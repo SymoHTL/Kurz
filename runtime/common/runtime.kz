@@ -4878,7 +4878,8 @@ void Queue(byte* state) {
 // changed under the lock of the parked threads, at 24 and 32 the first and the last actor of the shared queue, at 40 its count, at
 // 48 the count of the workers, at 64 the main thread's record, at 72 the time the first restart's pause ends, the largest `long`
 // for none (`PauseNoted`), at 80 the count of the parked workers, at 84 the count of the workers woken to look for work that have
-// found none since (`NotifyOne`), and from 128 the record of each worker. Written by the main thread before the first worker starts,
+// found none since (`NotifyOne`), at 96 the first of the frees that the threads let go of as they park (`LeftFrees`), and from 128 the
+// record of each worker. Written by the main thread before the first worker starts,
 // and read by every thread after it.
 static mut byte* scheduler = null
 
@@ -5613,15 +5614,17 @@ void Woken(byte* record) {
 // The park of the worker of the record `record` that found nothing to take at `now` (`WorkerTurn`): under the lock of the parked
 // threads it marks itself parked, and a worker that looked for work stops looking; then the fence of `Notified` and a last look at the
 // queues it takes from and at the time the first pause ends, which ends the park where a queue holds an actor or a pause was made since
-// its first look (`Pause`). Only after that look, under the lock again and while no waker took it off the parked ones, it counts itself
+// its first look (`Pause`). Only after that look it puts its list of the frees on the scheduler's (`Flushed`), and its epoch is then the
+// largest `long`, since a parked thread reads no record (`Reclaimed`), so that a thread that reads it parked takes and makes those
+// frees (section 6, the owner, 2026-11-28, #678, comment 7244105840, "Flush frees at park"). Then, under the lock again and while no
+// waker took it off the parked ones, it counts itself
 // parked with nothing pending, where no activation sleeps among its timers (`Sleeping`), the timers of its calls that wait counting for
 // nothing, as on one thread (`RootLoop`; U18, U42), its poller holds no registration and no restart's pause pends (section 6: Go's
 // `checkdead` counts the timers and the poller), as Go's `stopm` puts a thread on the idle list after the last look of `findrunnable` at
 // the run queues (not checked at source), so that the main thread never counts a worker whose last look finds an actor.
 // Where it is the last worker to park with nothing pending while the top-level code waits, it wakes the main thread, which then
 // reads whether anything is left (`RootSlept`; section 6, the owner's `deadlock` of the top-level code, the mechanism assumed there,
-// Go's `checkdead` run by the thread that goes idle last). Its epoch is then the largest `long`, since a parked thread reads no
-// record (`Reclaimed`), and it waits in its poller to the first of its timers' deadlines and the restarts' pauses, or without end, its
+// Go's `checkdead` run by the thread that goes idle last). It waits in its poller to the first of its timers' deadlines and the restarts' pauses, or without end, its
 // `eventfd` ending the wait, and is taken off the parked ones (`Woken`). Before it looks, it gives back the pages of other threads
 // it holds (`std.Given`; section 3, issue 673).
 void WorkerPark(byte* record, long now) {
@@ -5646,6 +5649,8 @@ void WorkerPark(byte* record, long now) {
             return
         }
 
+        Flushed()
+        AtomicLong.FromPtr(Ptr<long>(record + 88)).Store(Never(), MemoryOrder.Release)
         mut bool last = false
         if empty {
             Lock(IdleLock())
@@ -5662,7 +5667,6 @@ void WorkerPark(byte* record, long now) {
             MainWoken()
         }
 
-        AtomicLong.FromPtr(Ptr<long>(record + 88)).Store(Never(), MemoryOrder.Release)
         mut long wait = Never()
         if due != Never() {
             wait = due - now
@@ -5777,6 +5781,15 @@ void Deferred(byte* link, long kind) {
     raw {
         long epoch = AtomicLong.FromPtr(Ptr<long>(scheduler)).FetchAdd(1, MemoryOrder.SeqCst)
         *Ptr<long>(link) = epoch * 4 + kind
+        FreeKept(link)
+    }
+}
+
+// The free at `link`, stamped as `Deferred` stamps it, put at the end of the thread's list of the frees (`deferredFirst`), its link of
+// the one after it null: a free the thread defers (`Deferred`), and one of the scheduler's list whose epoch not every thread passed
+// (`Reclaimed`).
+void FreeKept(byte* link) {
+    raw {
         *Ptr<byte*>(link + 8) = null
         if deferredLast == null {
             deferredFirst = link
@@ -5788,13 +5801,71 @@ void Deferred(byte* link, long kind) {
     }
 }
 
+// The list of the frees that the threads let go of as they park or wait (`Flushed`), at 96 of the scheduler's block, its first free,
+// null for none: the lists of those threads one after the other, each linked as the thread's list is, so that any thread that frees
+// takes them (`Reclaimed`).
+AtomicPtr<byte> LeftFrees() {
+    raw {
+        return AtomicPtr<byte>.FromPtr(Ptr<byte*>(scheduler + 96))
+    }
+}
+
+// The thread's list of the frees, where it holds any, put whole at the start of the scheduler's list (`LeftFrees`) and the thread's
+// list emptied, as the thread parks (`WorkerPark`) or the main thread's wait finds nothing left to run (`RootReclaimed`): a
+// compare-exchange of release for each try, the last free's link set to the start it found before it, so that a thread that takes the
+// list reads every link and stamp the thread wrote, and the frees of a thread that runs no turn are made by any thread that frees, as
+// crossbeam-epoch pushes a thread's bag of garbage to its global queue (not checked at source; section 6, the owner, 2026-11-28, #678,
+// comment 7244105840, "Flush frees at park").
+void Flushed() {
+    raw {
+        byte* first = deferredFirst
+        if first == null {
+            return
+        }
+
+        byte* last = deferredLast
+        deferredFirst = null
+        deferredLast = null
+        AtomicPtr<byte> head = LeftFrees()
+        mut byte* seen = head.Load(MemoryOrder.Relaxed)
+        mut bool going = true
+        while going {
+            *Ptr<byte*>(last + 8) = seen
+            match head.CompareExchange(seen, first, MemoryOrder.Release, MemoryOrder.Relaxed) {
+                byte* stored => going = false
+                NotExchanged<byte*> missed => seen = missed.Value
+            }
+        }
+    }
+}
+
+// The free at `link` made, of the kind its stamp holds (`Deferred`): its page's heap freed whole (`std.HeapFree`), an actor's queues
+// drained first (`Unreached`), or its stack given back to the system (`sys.StackFree`).
+void FreeMade(byte* link) {
+    raw {
+        long kind = *Ptr<long>(link) % 4
+        if kind == 0 {
+            Unreached(link + 56)
+            std.HeapFree(link - 136)
+        } else if kind == 1 {
+            std.HeapFree(link - 48)
+        } else {
+            sys.StackFree(link - 424 + 512, *Ptr<long>(link - 424 + 400))
+        }
+    }
+}
+
 // The frees of the thread's list made whose epoch is less than the epoch every thread of the scheduler read at its last turn, the main
 // thread's held while it reads records (`Pinned`), the largest `long` for a thread that is parked or reads none, as Erlang's thread
-// progress delays a free to the moment every scheduler has passed a point it reports (not checked at source): each its page's heap freed
-// whole (`std.HeapFree`), an actor's queues drained first (`Unreached`), or its stack given back to the system (`sys.StackFree`).
+// progress delays a free to the moment every scheduler has passed a point it reports (not checked at source), each by its kind
+// (`FreeMade`); then the scheduler's list of the frees that the threads let go of (`LeftFrees`), where it holds any, taken whole by one
+// exchange, its frees whose epoch is less made too and the rest put at the end of the thread's list (`FreeKept`), as crossbeam-epoch's
+// collector takes the bags of its global queue (not checked at source; section 6, the owner, 2026-11-28, #678, "Flush frees at park").
+// One load of that list at each turn where it holds none.
 void Reclaimed() {
     raw {
-        if deferredFirst == null {
+        AtomicPtr<byte> left = LeftFrees()
+        if deferredFirst == null && left.Load(MemoryOrder.Relaxed) == null {
             return
         }
 
@@ -5814,14 +5885,20 @@ void Reclaimed() {
                 deferredLast = null
             }
 
-            long kind = *Ptr<long>(link) % 4
-            if kind == 0 {
-                Unreached(link + 56)
-                std.HeapFree(link - 136)
-            } else if kind == 1 {
-                std.HeapFree(link - 48)
-            } else {
-                sys.StackFree(link - 424 + 512, *Ptr<long>(link - 424 + 400))
+            FreeMade(link)
+        }
+
+        if left.Load(MemoryOrder.Relaxed) != null {
+            mut byte* link = left.Swap(null, MemoryOrder.AcqRel)
+            while link != null {
+                byte* after = *Ptr<byte*>(link + 8)
+                if *Ptr<long>(link) / 4 < least {
+                    FreeMade(link)
+                } else {
+                    FreeKept(link)
+                }
+
+                link = after
             }
         }
     }
@@ -6128,10 +6205,11 @@ void PauseNoted() {
 // sleep to that deadline (`RootLoop`; section 6, the owner, comment 6946657505, Q3 of comment 6946532526, "tokio block_on"): at each turn the block of a child the
 // top-level code spawned run (`RootBlock`; U33), else, under the lock of the parked threads, the mark that it waits set and whether
 // anything is left read: a worker that is not parked with nothing pending, an actor in the shared queue, a restart's pause, a
-// registration of its own poller or a block to run; where nothing is, `false`, so that `Answer` raises `deadlock`, as on one thread;
-// else the pages of other threads it holds given back (`std.Given`; section 3, issue 673), and the wait in its poller to the
-// deadline, which its `eventfd` ends (`MainWoken`). True where the reply was set or the deadline
-// passed.
+// registration of its own poller or a block to run; where nothing is, the frees that the threads let go of made and the look made
+// again (`RootReclaimed`), since such a free answers a call pushed to an actor after its end, and where there were none, `false`, so
+// that `Answer` raises `deadlock`, as on one thread; else the pages of other threads it holds given back (`std.Given`; section 3,
+// issue 673), and the wait in its poller to the deadline, which its `eventfd` ends (`MainWoken`). True where the reply was set or
+// the deadline passed.
 bool RootSlept(byte* reply, long deadline) {
     raw {
         while reply == null || ReplyState(reply) == 0 {
@@ -6153,12 +6231,14 @@ bool RootSlept(byte* reply, long deadline) {
                     AtomicLong.FromPtr(Ptr<long>(scheduler + 72)).Load(MemoryOrder.Acquire) == Never()
                 Unlock(IdleLock())
                 if dead && ReplyState(reply) == 0 && !RootPending() {
-                    RootWaitEnded()
-                    return false
+                    if !RootReclaimed() {
+                        RootWaitEnded()
+                        return false
+                    }
+                } else {
+                    std.Given()
+                    Polled(deadline - now)
                 }
-
-                std.Given()
-                Polled(deadline - now)
             }
         }
 
@@ -6174,6 +6254,26 @@ void RootWaitEnded() {
         Lock(IdleLock())
         *Ptr<int>(scheduler + 20) = 0
         Unlock(IdleLock())
+    }
+}
+
+// Whether the scheduler's list of the frees that the threads let go of (`LeftFrees`) or the main thread's own held any where the
+// top-level code's wait found nothing left to run (`RootSlept`): the main thread, its epoch held as for a send (`Pinned`), makes the
+// frees every thread passed (`Reclaimed`), each parked thread's epoch the largest `long` before it counts itself parked
+// (`WorkerPark`), so that the free of an ended actor's first page answers `gone` a call pushed to its queue after its end
+// (`Unreached`; U20), and puts what is left of its own list on the scheduler's (`Flushed`), as crossbeam-epoch collects at any pin
+// (not checked at source; section 6, the owner, 2026-11-28, #678, comment 7244105840, "Flush frees at park").
+bool RootReclaimed() {
+    raw {
+        if deferredFirst == null && LeftFrees().Load(MemoryOrder.Relaxed) == null {
+            return false
+        }
+
+        Pinned()
+        Reclaimed()
+        Flushed()
+        Unpinned()
+        return true
     }
 }
 

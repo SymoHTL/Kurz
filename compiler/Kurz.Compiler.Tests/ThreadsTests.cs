@@ -465,6 +465,68 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>
+    /// U20, U25, U35: a call of the top-level code that looked an actor up before the crash's <c>stop</c> ended it, and pushes its message
+    /// after the end drained its inbox, raises <c>actor-gone</c> on worker threads, as <c>actors/crash-stop.kz</c> shows: the free of the
+    /// ended actor's first page, which answers such a message <c>gone</c> (the runtime's <c>Unreached</c>), waits on the list of the
+    /// worker that ended it for every thread to pass a turn, and a worker that parks puts that list on the scheduler's, which the main
+    /// thread makes where its wait finds nothing left to run (<c>Flushed</c>, <c>RootReclaimed</c>; section 6, the owner, 2026-11-28,
+    /// #678, comment 7244105840, "Flush frees at park"), so that the wait does not raise <c>deadlock</c>. The runtime is edited so that an
+    /// actor's end waits for the call at line 18 to look it up, a word of the scheduler's block that the edit alone writes (at 120), and
+    /// that call, after its look-up, waits with its epoch held while the actor has not ended, and 50 ms more, in which the worker drains the inbox,
+    /// defers the free while the main thread's epoch holds it back and parks, and waits 50 ms more after its push, so that a worker the push
+    /// woke runs its turn while that epoch still holds the free back and parks again: the order that 7 of 2000 runs of the case on four
+    /// worker threads took on 2026-11-28, made in every run, where only the main thread's wait is left to make the free. Without the end's
+    /// wait the look-up came after the end in 20 of 30 runs, which raise <c>actor-gone</c> at the look-up whatever the free does.
+    /// </summary>
+    [Fact]
+    public void A_call_pushed_to_an_actor_after_its_crash_s_stop_drained_it_raises_actor_gone_on_worker_threads()
+    {
+        const string text = """
+            actor Flaky {
+                pub void Fail() {
+                    throw "flaky"
+                }
+
+                pub int Ping() => 1
+            }
+
+            actor Other {
+                pub int Ping() => 2
+            }
+
+            f = spawn Flaky() on crash stop
+            o = spawn Other()
+            print(f.Ping())
+            send f.Fail()
+            print(o.Ping())
+            print(f.Ping())
+
+            """;
+        var late = ListTests.Edited(("runtime/common/runtime.kz",
+            "    long fileCount = long(file.Bytes.Count)\n    Pinned()\n    byte* state = Lookup(index, number)\n",
+            "    long fileCount = long(file.Bytes.Count)\n    Pinned()\n    byte* state = Lookup(index, number)\n"
+            + "    if state != null && line == 18 && file == \"program.kz\" {\n        raw {\n"
+            + "            AtomicInt.FromPtr(Ptr<int>(scheduler + 120)).Store(1, MemoryOrder.Release)\n"
+            + "            while AtomicInt.FromPtr(Ptr<int>(state - 88)).Load(MemoryOrder.Acquire) != 3 {\n            }\n\n"
+            + "            long due = PauseClock() + 50000000\n            while PauseClock() < due {\n            }\n        }\n    }\n\n"),
+            ("runtime/common/runtime.kz",
+            "        Pushed(state - 144, message)\n        int life = *Ptr<int>(state - 88)\n        if Threaded() || (life != 1 && life != 5) {\n            Wake(state)\n        }\n",
+            "        Pushed(state - 144, message)\n        int life = *Ptr<int>(state - 88)\n        if Threaded() || (life != 1 && life != 5) {\n            Wake(state)\n        }\n\n"
+            + "        if line == 18 && file == \"program.kz\" {\n            long after = PauseClock() + 50000000\n"
+            + "            while PauseClock() < after {\n            }\n        }\n"),
+            ("runtime/common/runtime.kz", "void EndActor(byte* state) {\n    Moved(state)\n",
+            "void EndActor(byte* state) {\n    raw {\n        if Threaded() {\n"
+            + "            while AtomicInt.FromPtr(Ptr<int>(scheduler + 120)).Load(MemoryOrder.Acquire) == 0 {\n            }\n        }\n    }\n\n"
+            + "    Moved(state)\n"));
+        if (Ran(text, "threads-stop-late", "export KURZ_THREADS=4; ", late) is { } run)
+        {
+            Assert.Equal(1, run.Code);
+            Assert.Equal(["1", "2"], run.Output);
+            Assert.EndsWith("error: actor-gone at program.kz:18\n", run.Error, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// U13, U21, U22, U35: the crash of <c>Parent</c> on a worker thread ends its child, under a hold of the child that its crash's thread
     /// takes (the runtime's <c>HeldAlone</c>, <c>EndChildren</c>), before its restart, so that the top-level
     /// code, whose call of <c>Kid</c> waits in the inbox behind <c>Boom</c> for that restart, finds the child ended: its call of

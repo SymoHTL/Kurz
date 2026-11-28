@@ -1,0 +1,37 @@
+---
+name: a-free-a-parked-thread-holds-is-made-by-no-thread
+description: On the worker threads of section 6 (U35), a free deferred to the list of the thread that let go of the block is made at that thread's turns alone, and a parked thread runs none; the free of an ended actor's first page answers `gone` a call pushed after the end's drain, so a free a parked worker held left that call with no answer, and the top-level code raised `deadlock` at it in 7 of 2000 runs of `actors/crash-stop.kz` on four worker threads (issue 678, 2026-11-28); a free that something waits on is made by any thread once its thread parks
+metadata:
+  type: feedback
+---
+
+On worker threads a block that another thread may still read is freed once every thread passed a turn
+since (T16 2): the thread that let go of it stamps it with the epoch of the frees and keeps it on a list
+of its own (`Deferred`), and makes it at the start of a turn where every thread's epoch passed the stamp
+(`Reclaimed`). A thread that parks runs no turn, and its epoch counts as passed, so a free it holds as it
+parks waits for a wake of that thread, which may not come.
+
+The free of an ended actor's first page does more than give memory back: it drains the queues of the
+record, so that a call a sender pushed after the end's drain, having looked the actor up before the end,
+is answered `gone` (`Unreached`; U20). On 2026-11-28 the forge's Arm job met the shape in
+`RunTests`' crash cases on four threads, and a probe found it on x86-64 in 7 of 2000 runs of
+`actors/crash-stop.kz` with `KURZ_THREADS=4`, built from `main` at `362a1b7` (issue 678, comment
+7243182985): the worker ended `Flaky` while the main thread held its epoch around the call at line 23,
+its last turns could not make the free, it parked, and the main thread's wait found every worker parked
+with nothing pending and raised `deadlock` while the message stood in the queue of a record no thread
+freed. Every run on one thread passes it, since one thread frees at once.
+
+Since issue 678 a worker that parks puts its list on one list of the scheduler (`Flushed`), which any
+thread that makes frees takes (`Reclaimed`), the main thread among them before it raises `deadlock`
+(`RootReclaimed`), as crossbeam-epoch pushes a thread's bag of garbage to its global queue (the owner,
+2026-11-28, issue 678, "Flush frees at park"). The order is made in every run by
+`ThreadsTests.A_call_pushed_to_an_actor_after_its_crash_s_stop_drained_it_raises_actor_gone_on_worker_threads`,
+whose edit of the runtime holds the end back while the call has not looked the actor up and holds the call's epoch
+around its push: without the end's wait the look-up came after the end in 20 of 30 runs, which raise
+`actor-gone` whatever the free does, and a first form of the test that held the epoch before the push
+alone stayed green with no free by the main thread, a woken worker making it.
+
+**How to apply:** before a deferred free carries a duty beyond memory (an answer, a wake, a count
+another thread reads), read who makes it where its thread parks or ends, and hold the order with a test
+whose edit of the runtime makes it in every run; count a forced order's runs that reach it, since a
+window that the program's own order closes first passes in the runs that miss it.

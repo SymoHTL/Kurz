@@ -6911,7 +6911,10 @@ heap of its callee *(assumed in §6)*; the message's heap of its own is freed wh
 ends (§6, the owner, 2026-11-26, #519, comment 7192965131), and an ended actor's first page is freed once every
 thread has passed a turn since its end (§6, the owner, 2026-11-20, #519, comment 7051492844, T16, 2), a parked
 worker and the main thread outside a `send` or a call of the top-level code counting as having passed one
-*(assumed in §6)*. A wait of the top-level
+*(assumed in §6)*; a worker that parks puts the frees it deferred on one list of the scheduler, which a thread that makes frees
+takes, the main thread among them where its wait finds nothing left to run, before it raises `deadlock`, so that a call pushed
+to an actor after its end drained its inbox raises `actor-gone` at its line (§6, the owner, 2026-11-28, issue 678, comment
+7244105840, "Flush frees at park"; the mechanism assumed there). A wait of the top-level
 code raises `deadlock` at the line of its call where no worker thread has an actor to run or spins, no
 timer is pending, the timers of the calls that wait counting for nothing and an activation asleep
 counting, and no poller holds a registration, a job handed to the pool of threads for blocking calls
