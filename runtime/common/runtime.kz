@@ -5616,7 +5616,7 @@ void Woken(byte* record) {
 // queues it takes from and at the time the first pause ends, which ends the park where a queue holds an actor or a pause was made since
 // its first look (`Pause`). Only after that look it puts its list of the frees on the scheduler's (`Flushed`), and its epoch is then the
 // largest `long`, since a parked thread reads no record (`Reclaimed`), so that a thread that reads it parked takes and makes those
-// frees (section 6, the owner, 2026-11-28, #678, comment 7243182985, "Flush frees at park"). Then, under the lock again and while no
+// frees (section 6, the owner, 2026-11-28, #678, comment 7244105840, "Flush frees at park"). Then, under the lock again and while no
 // waker took it off the parked ones, it counts itself
 // parked with nothing pending, where no activation sleeps among its timers (`Sleeping`), the timers of its calls that wait counting for
 // nothing, as on one thread (`RootLoop`; U18, U42), its poller holds no registration and no restart's pause pends (section 6: Go's
@@ -5815,7 +5815,7 @@ AtomicPtr<byte> LeftFrees() {
 // compare-exchange of release for each try, the last free's link set to the start it found before it, so that a thread that takes the
 // list reads every link and stamp the thread wrote, and the frees of a thread that runs no turn are made by any thread that frees, as
 // crossbeam-epoch pushes a thread's bag of garbage to its global queue (not checked at source; section 6, the owner, 2026-11-28, #678,
-// comment 7243182985, "Flush frees at park").
+// comment 7244105840, "Flush frees at park").
 void Flushed() {
     raw {
         byte* first = deferredFirst
@@ -6262,7 +6262,7 @@ void RootWaitEnded() {
 // frees every thread passed (`Reclaimed`), each parked thread's epoch the largest `long` before it counts itself parked
 // (`WorkerPark`), so that the free of an ended actor's first page answers `gone` a call pushed to its queue after its end
 // (`Unreached`; U20), and puts what is left of its own list on the scheduler's (`Flushed`), as crossbeam-epoch collects at any pin
-// (not checked at source; section 6, the owner, 2026-11-28, #678, comment 7243182985, "Flush frees at park").
+// (not checked at source; section 6, the owner, 2026-11-28, #678, comment 7244105840, "Flush frees at park").
 bool RootReclaimed() {
     raw {
         if deferredFirst == null && LeftFrees().Load(MemoryOrder.Relaxed) == null {

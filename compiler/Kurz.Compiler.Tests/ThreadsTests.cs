@@ -470,7 +470,7 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// ended actor's first page, which answers such a message <c>gone</c> (the runtime's <c>Unreached</c>), waits on the list of the
     /// worker that ended it for every thread to pass a turn, and a worker that parks puts that list on the scheduler's, which the main
     /// thread makes where its wait finds nothing left to run (<c>Flushed</c>, <c>RootReclaimed</c>; section 6, the owner, 2026-11-28,
-    /// #678, comment 7243182985, "Flush frees at park"), so that the wait does not raise <c>deadlock</c>. The runtime is edited so that an
+    /// #678, comment 7244105840, "Flush frees at park"), so that the wait does not raise <c>deadlock</c>. The runtime is edited so that an
     /// actor's end waits for the call at line 18 to look it up, a word of the scheduler's block that the edit alone writes (at 120), and
     /// that call, after its look-up, waits with its epoch held while the actor has not ended, and 50 ms more, in which the worker drains the inbox,
     /// defers the free while the main thread's epoch holds it back and parks, and waits 50 ms more after its push, so that a worker the push

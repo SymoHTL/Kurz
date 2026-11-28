@@ -2349,7 +2349,7 @@ turn with a fence of sequential consistency after it (`WorkerTurn`), as the main
 list of the frees on the scheduler's with one compare-exchange, its epoch the largest count before it counts itself parked, and a
 thread that makes frees takes that list with one exchange, the main thread among them, its epoch held, where its wait finds
 nothing left to run, before it raises `deadlock`, as crossbeam-epoch pushes a thread's bag of garbage to its global queue (issue
-678, comment 7243182985: `Flushed`, `LeftFrees`, `FreeKept`, `RootReclaimed`; `ThreadsTests` holds the order of a call pushed
+678, comment 7244105840: `Flushed`, `LeftFrees`, `FreeKept`, `RootReclaimed`; `ThreadsTests` holds the order of a call pushed
 after the end's drain, in which the free waited on a parked worker's list and the wait raised `deadlock`); the main thread reading the
 block of its call's message after the push only under the lock of the process, where its wait found nothing left to run (`Answer`),
 and holding its epoch around a `send` or a call of the top-level code (`Pinned`). A message on one thread pays, at each form on its path

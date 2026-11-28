@@ -6877,7 +6877,7 @@ worker and the main thread outside a `send` or a call of the top-level code coun
 *(assumed in §6)*; a worker that parks puts the frees it deferred on one list of the scheduler, which a thread that makes frees
 takes, the main thread among them where its wait finds nothing left to run, before it raises `deadlock`, so that a call pushed
 to an actor after its end drained its inbox raises `actor-gone` at its line (§6, the owner, 2026-11-28, issue 678, comment
-7243182985, "Flush frees at park"; the mechanism assumed there). A wait of the top-level
+7244105840, "Flush frees at park"; the mechanism assumed there). A wait of the top-level
 code raises `deadlock` at the line of its call where no worker thread has an actor to run or spins, no
 timer is pending, the timers of the calls that wait counting for nothing and an activation asleep
 counting, and no poller holds a registration, a job handed to the pool of threads for blocking calls
