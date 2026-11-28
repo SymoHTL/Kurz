@@ -6209,9 +6209,10 @@ name in them, a second one, and a block that does not open on the line of its pa
 it (J14; §9, Q19 (a)), which keep a crash to a piece of
 code, have no rule here but where each word is a name, and where, inside a header's brackets, arms, blocks and
 parentheses, each is the block's word again, but for `attempt`'s block, whose rules are U46 to U50, and
-`compiler/README.md` says what the build does with `retry`'s; in
-the condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a `match` each word is a
-name, so that a variable of either name stands there, as a struct literal is no condition in Rust *(assumed: §6, the
+`compiler/README.md` says what the build does with `retry`'s, while `retry` is a name nowhere, `reserved-word`
+where a name stands (J9; §9, the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)); in
+the condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a `match` `attempt` is a
+name, so that a variable of that name stands there, as a struct literal is no condition in Rust *(assumed: §6, the
 owner, 2026-11-13, #519, comment 6847932993, Q10, which makes the words words only where they stand, so that a variable
 may be named as one)*, and inside that header's brackets, arms and blocks it is the block's word again, as Rust
 reads a struct literal there (§6, the owner, 2026-11-17, #570, comment 6961064167, Q3, "Block's words

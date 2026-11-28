@@ -1898,10 +1898,8 @@ public sealed class ParserTests
     [InlineData("x = retry {\n    f()\n}", "(assign-or-declare x (retry {(call f)}))")]
     [InlineData("x = retry 3 {\n    f()\n}", "(assign-or-declare x (retry {(call f)}))")]
     [InlineData("retry n as attempt {\n    f()\n} else {\n    g()\n}", "(retry {(call f)})")]
-    [InlineData("retry(3)", "(call retry (int 3))")]
     [InlineData("attempt = 1", "(assign-or-declare attempt (int 1))")]
     [InlineData("if attempt {\n    f()\n}", "(if attempt {(call f)})")]
-    [InlineData("while retry {\n    f()\n}", "(while retry {(call f)})")]
     [InlineData("if g(() => attempt {\n    f()\n}) {\n}", "(if (call g (lambda () (attempt {(call f)}))) {})")]
     [InlineData("if (attempt {\n    f()\n}) {\n}", "(if (paren (attempt {(call f)})) {})")]
     [InlineData("if g(attempt {\n    f()\n}) {\n}", "(if (call g (attempt {(call f)})) {})")]
@@ -1912,12 +1910,28 @@ public sealed class ParserTests
     {
         // section 6: `attempt { ... }` parses, and section 9: a use of `std/`'s `retry`, with no count or with one, `as` and `else`
         // (Q19 (a) of comment 7229762585), for the checker to refuse; before the block of an `if`, a `while`, a `for`
-        // or a `match` the word is a name, so that a variable of either name stands in a condition, as a struct literal is no condition in
+        // or a `match` the word `attempt` is a name, so that a variable of that name stands in a condition, as a struct literal is no condition in
         // Rust; inside the header's brackets, arms and blocks, a lambda's body and the block of `on crash` among them, the word is the
         // form again, as Rust reads a struct literal there (U28; section 6, the owner, 2026-11-17, #570, comment 6961064167, Q3, "Block's
         // words"; its parentheses too, assumed: section 6, the answer naming none; the name in the header itself assumed: section 6,
         // comment 6847932993, Q10)
         Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("retry(3)")]
+    [InlineData("while retry {\n    f()\n}")]
+    [InlineData("every = 1")]
+    [InlineData("x = every")]
+    [InlineData("int every = 1")]
+    [InlineData("void F(int retry) {\n}")]
+    [InlineData("f = every => 1")]
+    public void The_word_of_a_keyword_of_std_is_no_name(string program)
+    {
+        // J9, J14: `retry` and `every` are no names in any file, where a variable, a parameter or a name of an expression stands (record
+        // section 9, the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)), and the word stands as the name, so the line reports
+        // nothing more (E1)
+        Assert.Equal([(ErrorIds.ReservedWord, 1)], Errors(program));
     }
 
     [Theory]

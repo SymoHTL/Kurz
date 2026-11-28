@@ -3,7 +3,8 @@
 A keyword that transforms code is declared in Kurz, with a pattern and a template, and each use of it
 stands as the code its template fills (§9; issue 667, the owner's answers of 2026-11-27, comment
 7215318330, and the forms of comment 7229158580 at their leans, the owner, 2026-11-28, comment
-7236862510, "Keep all ten leans (Recommended)", each rule marked as it stands). This chapter holds the
+7236862510, "Keep all ten leans (Recommended)", and the answers Q20 to Q28 of the owner, 2026-11-28, comment
+7240123573, each rule marked as it stands). This chapter holds the
 declaration of a file, its pattern, a use where a statement stands and what it fills. A use as an
 expression, the list that uses add to, `kurz expand`, a package's keywords and those of `std/` are rules
 the build answers `not supported` or holds no case of (J11 to J14).
@@ -59,14 +60,20 @@ takes a block the template runs apart (J6; §9, Q10 (a)); and `<name attempt>` t
 (J7; §9, Q6). An optional part stands between `[` and `]` and starts with a fixed word, by which a use
 shows that it writes the part. The template names a slot by its name alone, as a function's body names
 its parameters (§9, Q9 (a)), and a block slot stands alone as a statement of the template, where it runs.
-A slot the template names nowhere, a block slot that stands anywhere else, a slot named twice, two
-expression slots with no fixed word between them, an expression slot followed by `else` or `with`, which
-go on from an expression, and an optional part that does not start with a fixed word are `syntax` at the
-slot's line (E4) *(assumed: readings of the build, said back on issue 667)*. A repeated part (§9, Q18 (a)),
+A pattern may be empty, as `keyword k0 { ... }`'s, whose use is its word alone (J3) *(assumed: the build's
+reading)*. A slot the template names nowhere, a block slot that stands anywhere else, two slots of the
+pattern with one name, two expression slots with no fixed word between them, an expression slot followed
+by `else` or `with`, which go on from an expression, and an optional part that does not start with a fixed
+word are `syntax` at the line of the pattern (E4) *(assumed: readings of the build, said back on issue
+667)*. A use of a keyword whose pattern is not read, for two slots of one name, two expression slots with
+no fixed word between them, an expression slot before `else` or `with`, an optional part without its fixed
+word or a form `not supported`, reports nothing more and stands as an empty block, to the end of its
+statement (E1) *(assumed: the build's reading)*. A repeated part (§9, Q18 (a)),
 an optional part inside another and an expression slot inside an optional part are `not supported`.
 
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz
+// `<block body> <int times>` is a pattern J2 admits: its one defect is `times`, which the template names nowhere
 keyword twice <block body> <int times> {
     body
     body
@@ -96,7 +103,11 @@ A use stands where a statement does: the keyword's word first, then what its pat
 to the end of the line or the closing brace of the pattern's last block (§9, rule 1). A fixed word is
 written as it stands. An expression slot takes an expression, read as the condition of an `if` is, so
 that a `{` after it opens the pattern's block. A block slot takes a block that opens on the line (C1), a
-name slot takes a name, and an optional part is written where the use writes its first word. A use that
+name slot takes a name, and an optional part is written where the use writes its first word, on the line
+of the brace that closes the slot before it, as an `if`'s `else` is *(assumed: the build's reading)*. A
+keyword's word that `=` follows starts no use: it is `reserved-word` (J9). A word that no keyword of the file
+names starts no use, and is an unknown name where it names nothing (V10; §9, the owner, 2026-11-28, issue 667,
+comment 7240123573, Q22 (b)). A use that
 its pattern does not match is `keyword-no-match` at the line where it leaves the pattern (§9, Q16 (a)).
 
 Case: [keywords/no-match.kz](../corpus/keywords/no-match.kz)
@@ -119,9 +130,9 @@ repeat {
 At each use the template is filled with what the use wrote and checked as code written by hand (§9, Q1,
 "Template per use"). The filled template stands in the use's place as a block, so that the variables it
 declares live in that block. An error inside it points at the use's line, and names each name of the template
-as the template wrote it, not as the expansion took it (§9, rule 4); the line of the
-expansion that rule 4 adds to the error is `not supported` by this build, which names the use's line
-alone.
+as the template wrote it, not as the expansion took it, since an error points at the developer's source and
+not at the expansion (§9, rule 4); this build does not add the line of the expansion that rule 4 adds to the
+error, and names the use's line alone.
 
 Case: [keywords/repeat.kz](../corpus/keywords/repeat.kz)
 
@@ -175,13 +186,14 @@ Case: [keywords/type-error-at-the-use.kz](../corpus/keywords/type-error-at-the-u
 
 A `return`, `break` or `continue` in a block slot acts on the function and the loop around the use, as in
 C#'s `lock` (§9, Q3, "The enclosing function"). In a block the template runs apart, written `<detached
-block>` (§9, Q10 (a)), a `return`, `break` or `continue`
-that would leave the block is `keyword-jump` at its line (§9, Q3). The build refuses two jumps it
-cannot make as Q3 says *(assumed: the build's reading of Q3, said back on issue 667)*. In a block slot
-that the template puts inside a loop of its own, a `break` or `continue` that would leave the block is
-`keyword-jump` at its line, since it would act on the template's loop. A plain block slot that the
-template puts inside a lambda is `keyword-jump` at the slot's line, since a `return` in it would leave
-the lambda.
+block job>` (§9, Q10 (a)), a `return`, `break` or `continue`
+that would leave the block is `keyword-jump` at its line (§9, Q3). In a plain block slot that the template
+puts inside a loop of its own, a `break` or `continue` that would leave the block ends the loop around the
+use, as Q3 says, and this build says `not supported` at it, since its expansion would make the jump act on
+the template's loop (§9, the owner, 2026-11-28, issue 667, comment 7240123573, Q21 (b)). A plain block slot
+that the template puts inside an `attempt`, whose `return` ends its block (§6), is `keyword-jump` at the
+slot's line in the pattern (§9, Q24 (a)), and so is one inside a lambda or a function of the template, since
+a `return` in it would leave that code *(assumed: the build's reading of Q3, said back on issue 667)*.
 
 Case: [keywords/return-leaves-the-function.kz](../corpus/keywords/return-leaves-the-function.kz)
 ```kurz
@@ -203,23 +215,8 @@ print(Positive(5))
 print(Positive(-2))
 ```
 
-Case: [keywords/break-in-a-template-loop.kz](../corpus/keywords/break-in-a-template-loop.kz)
-```kurz
-keyword repeat <int times> <block body> {
-    mut i = 0
-    while i < times {
-        body
-        i = i + 1
-    }
-}
-
-for x in [1, 2] {
-    print(x)
-    repeat 2 {
-        break
-    }
-}
-```
+No case: a `break` or `continue` that a template's loop would take is `not supported` by this build, which no
+case can expect.
 
 Case: [keywords/return-from-a-detached-block.kz](../corpus/keywords/return-from-a-detached-block.kz)
 ```kurz
@@ -246,13 +243,19 @@ print(F())
 
 ### J7 (decided, §9) Names
 
-A name the template declares is its own: no name of the use reaches it, and the use's block reads the
+A name the template declares is its own, in a string's hole too (L6): no name of the use reaches it, and the use's block reads the
 use's variables, as the hygiene of `macro_rules!` gives it (§9, rule 6 *(assumed: said back on issue 667,
 not objected to in comment 7215318330)*).
 A name slot gives the template's variable of its name the name the use writes, so that the use's block
 reads that variable (§9, Q6, "The use names it"); where the optional part that holds the slot is not
-written, the variable is the template's own. A name the template uses and does not declare, a function's
-or a type's, is read where the keyword is declared. A member after `.` or `?.`, a parameter's name before
+written, the variable is the template's own *(assumed: the build's reading, said back on issue 667, comment
+7229762585)*. A name the template uses and does not declare reads a function or a type of the file, and
+no variable (§9, the owner, 2026-11-28, issue 667, comment 7240123573, Q26 (a)): a variable of the file
+that it names, one at the outermost level of the top-level code or state outside a function (R13), is
+`unknown-name` at the line where the template writes it, and each use of that keyword reports nothing more
+(E1); a variable or a member around a use that it names is `unknown-name` at the use's line, since a
+function's or a type's name is no variable's (V9) *(assumed: the build's reading, the id F16's and the
+lines)*. A member after `.` or `?.`, a parameter's name before
 `:` in a call and a field's name in the braces of `with` are no variables of the template *(assumed: the build's reading, said back on issue 667, comment 7230457821)*.
 
 Case: [keywords/names-kept-apart.kz](../corpus/keywords/names-kept-apart.kz)
@@ -303,12 +306,29 @@ each 2 {
 }
 ```
 
+Case: [keywords/free-name-not-captured.kz](../corpus/keywords/free-name-not-captured.kz)
+```kurz
+keyword show {
+    print(x)
+}
+
+for x in [1, 2] {
+    show
+}
+```
+
 ### J8 (decided, §9) Keywords inside templates
 
-A template may use keywords, its own among them (§9, Q7, "Yes, depth 64"). A use whose keywords used
-inside expansions reach a depth past 64 is `keyword-depth` at its line. A keyword whose template uses it
-again, itself or through another keyword's template, is `keyword-depth` at that use in the template,
-since its expansions have no end *(assumed: the build's reading of Q7, said back on issue 667, comment 7230457821)*.
+A template may use keywords, its own among them (§9, Q7, "Yes, depth 64"). Each template is read once, where
+it is declared, as a use one level deep: the template is the first level, and a keyword used inside a
+template fills its own template one level deeper (§9, the owner, 2026-11-28, issue 667, comment 7240123573,
+Q20 (a)). A use that would fill a template at a level past 64 is `keyword-depth` at the line of the use in
+the template read at its declaration, the line every token of the expansions inside it takes (J4), whether
+or not the file uses the keyword; a use written by hand fills its template at the first level, as the read
+at the declaration does, so that it reaches no level that read did not (§9, Q20 (a)). A keyword whose
+template uses it again, itself or through another keyword's template, is `keyword-depth` at that use in the
+template, since its expansions have no end: no template that reaches its own keyword builds, since nothing
+in a template stops its expansion (§9, Q20 (a)).
 
 Case: [keywords/own-template.kz](../corpus/keywords/own-template.kz)
 ```kurz
@@ -528,10 +548,14 @@ Case: [keywords/nested-and-before.kz](../corpus/keywords/nested-and-before.kz)
 A keyword cannot be declared as a built-in keyword, nor as another keyword (§9, rule 8). A built-in
 keyword is a core word of L18, a type's name of L19 or a word of a form that stands where a statement
 starts: `keyword`, `within`, `test`, `check`, `advance`, `mock`, `const`, `attempt`, `restart`, `stop`
-and `escalate`; `retry`, the keyword of `std/` (J14; §9, Q19 (a)), is another keyword, which no file declares
-again; a keyword is declared once in a file. Each of these is `keyword-redefined` at the
-word. A keyword's word is no name in its file: before `=`, and alone where an expression stands, it is
-`reserved-word` at its line (L12) *(assumed: the build's readings of rule 8, said back on issue 667)*.
+and `escalate`; `retry` and `every`, the keywords of `std/` (J14; §9, Q19 (a), and the owner, 2026-11-28,
+issue 667, comment 7240123573, Q25 (a)), are other keywords, which no file declares again; a keyword is
+declared once in a file. Each of these is `keyword-redefined` at the word. A keyword's word is no name in
+its file: before `=` at the start of a statement, and alone where an expression stands, it is
+`reserved-word` at its line (L12) *(assumed: the build's readings of rule 8, said back on issue 667)*. The
+words `retry` and `every` are no names in any file (§9, Q25 (a)): before `=`, where an expression stands,
+`retry(3)` among it, and as the name a declaration, a parameter or a lambda's parameter gives, each is
+`reserved-word` at its line (L12) *(assumed: the build's reading of the places)*.
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -549,12 +573,25 @@ keyword twice <block body> {
 twice = 2
 ```
 
+Case: [keywords/std-word.kz](../corpus/keywords/std-word.kz)
+```kurz
+keyword every <block body> {
+    body
+}
+```
+
+Case: [keywords/std-word-is-no-name.kz](../corpus/keywords/std-word-is-no-name.kz)
+```kurz
+retry(3)
+```
+
 ### J10 (decided, §9) The grant
 
 A keyword is declared by a package that has the grant `keywords`, and a package that uses its keywords
 needs nothing (§9, the owner, 2026-10-30, "Definer, `allow keywords`"). While the build reads no
 `project.kz`, only `std/` and a case whose header grants `keywords`, `// allow: keywords` as `raw`'s is
-(R7), may declare a keyword (§9, Q15 (a)). A declaration without the grant is `keyword-grant` at its line.
+(R7), may declare a keyword (§9, Q15 (a)); this build's `std/` declares no keyword (J14), so that a case's
+header line is the one grant it reads. A declaration without the grant is `keyword-grant` at its line.
 
 Case: [keywords/no-grant.kz](../corpus/keywords/no-grant.kz)
 ```kurz
@@ -571,7 +608,10 @@ twice {
 ### J11 (decided, §9) A keyword as an expression
 
 A keyword can stand as an expression, whose value is its expansion's (§9, Q4, "Yes"), and where it may
-stand is read from its template's shape (§9, Q11 (a)). This
+stand is read from its template's shape (§9, Q11 (a)): a template of declarations stands where declarations
+do, a template whose last statement is an expression may also stand as an expression, with that
+expression's value, and any other template stands as a statement (§9, Q11 (a) of issue 667, comment
+7229158580). This
 build answers a use as an expression `not
 supported`.
 
@@ -580,16 +620,24 @@ No case: the build answers such a use `not supported`, which no case can expect.
 ### J12 (decided, §9) The list that uses add to
 
 Each use of a keyword whose pattern names a list adds an entry to it, and the program reads the list at its
-start (§9, Q5, "A list read at start"). The list is named after the pattern, `into routes`; a use that
+start (§9, Q5, "A list read at start"). The list is named by a clause after the pattern, `keyword route
+<verb v> <string path> <method handler> into routes { Route(v, path, handler) }`, where `routes` is a list
+declared at the top level of the keyword's package and the template's value is the entry; a use that
 adds an entry stands at the top level of a file, and the entries are read in the order of the files'
-paths, then of the uses in each file (§9, Q12 (a), Q13 (a), Q14 (a)). This build reads no list.
+paths, then of the uses in each file (§9, Q12 (a), Q13 (a), Q14 (a)). The list is a top-level variable of
+the keyword's package, a list of the template value's type, which code reads as any list, and the build
+fills it from the uses it reads (§9, the owner, 2026-11-28, issue 667, comment 7240123573, Q27 (a)). This
+build reads no `into`.
 
 No case: the build reads no list.
 
 ### J13 (decided, §9) `kurz expand`
 
 A command shows what each use expands to (§9, rule 4, "kurz expand + editor"): `kurz expand FILE` prints
-the file with each use replaced by its expansion (§9, Q17 (a)). The command `kurz` has no `expand` in this build.
+the file with each use replaced by its expansion, each expansion under a comment that names the use's line,
+and exits with 1 and the errors where the file does not check (§9, Q17 (a)). A use inside an expansion is
+printed expanded, and the printed file holds the fresh names J7 takes, so that it checks as it stands (§9,
+the owner, 2026-11-28, issue 667, comment 7240123573, Q28 (a) and (a)). The command `kurz` has no `expand` in this build.
 
 No case: no command of the build prints an expansion.
 
@@ -598,9 +646,13 @@ No case: no command of the build prints an expansion.
 The keywords of `std/` come with the prelude, and a package's keywords are named in the file's `use`
 line (§9, Q8, "In the prelude"); `pub keyword` makes a keyword visible outside its package (§9
 *(assumed: said back on issue 667, not objected to in comment 7215318330)*). `retry` is one of them,
-`keyword retry <int times> <block body> [else <block fallback>]`, its template a loop over `attempt`, and
-the one `retry`, §6's form with no count retired (§9, the owner, 2026-11-28, issue 667, comment
-7236862510, Q19 (a) of comment 7229762585). `std/` declares no keyword, and the build reads no package,
-so that a use of `retry`, `retry 3 { ... }` or the retired `retry { ... }`, is `not supported`.
+`keyword retry <int times> [as <name n>] <detached block body> [else <block fallback>]`, its template a
+loop over `attempt`, and the one `retry`, §6's form with no count retired (§9, the owner, 2026-11-28, issue
+667, comment 7236862510, Q19 (a) of comment 7229762585; its name slot and its detached body, the owner,
+2026-11-28, comment 7240123573, Q23 (a) and Q24 (a)). `std/` declares no keyword, and the build reads no package,
+so that a use of `retry`, `retry 3 { ... }` or the retired `retry { ... }`, is `not supported`. While
+`std/` declares no keyword, `retry` starts a use where a number or a name follows it on its line, and
+where neither they nor a `{` follow it, it stands where a name of an expression does, `reserved-word` (J9),
+`retry(3)` and `retry (n) { ... }` among it *(assumed: the build's reading)*.
 
 No case: `std/` declares no keyword, and the build reads no package.

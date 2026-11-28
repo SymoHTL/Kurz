@@ -9,7 +9,7 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
   statement and expression form the reference shows; and chapter 21's keywords, each use where a
   statement stands filled from its template, the section "What the parser fills of a keyword"), `Semantics/` checks a tree the parser read
   without an error against the rules of chapters 1 to 3, 5, 6, 8 to 10, the raw forms of 11 and
-  the calls on files of 13 and the hashes of 14 (the section "What the checker reads" below) and says `not supported` to a construct of the
+  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10) (the section "What the checker reads" below) and says `not supported` to a construct of the
   other chapters, and keeps what it found out, node by node, for a code generator
   (`Semantics/SemanticModel.cs`: the type and constant of every expression, the variable or
   function every name means, the variable every declaration makes, the function every call picks
@@ -2904,11 +2904,13 @@ error; a lambda's block after a `=>` that ends its line is the reading on F7 bel
 ## What the parser fills of a keyword
 
 The parser reads a file's keywords (chapter 21) before its statements: a first pass finds every
-`keyword` that starts a line at the top level with a name after it on that line and reads its pattern,
-then reads each template as statements, so that a use can stand before its declaration and inside
+`keyword` that starts a line at the top level with a name or a core word after it on that line and reads its pattern,
+then reads each template as statements, once, as a use one level deep, so that a use can stand before its declaration and inside
 another keyword's template (J1, J8). A declaration stands in the tree's list of keywords
 (`ProgramSyntax.Keywords`) and in no list of statements: the checker reads that list for the grant
-`keywords` alone (J10), and the emitter meets no declaration.
+`keywords` (J10) and for the names each template reads and does not declare (`KeywordDeclaration.Free`),
+of which one that is a variable of the file is `unknown-name` at the line of the template (J7), and the
+emitter meets no declaration.
 
 A use where a statement stands is matched against its pattern and stands in the tree as a block, which
 the checker and the emitter read as code written by hand (J3, J4):
@@ -2924,19 +2926,29 @@ the checker and the emitter read as code written by hand (J3, J4):
   a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
   of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use
   writes none (J7);
-- a jump that would leave a detached block, or a block the template puts in a loop of its own, is
-  `keyword-jump` at the jump, and a plain block slot that the template puts inside a lambda is
-  `keyword-jump` at the declaration (J6);
-- each use inside an expansion is one more level, and a use past 64 levels is `keyword-depth`; a
-  keyword whose template reaches a use of itself is `keyword-depth` at that use (J8, an assumed reading of Q7 said back on issue 667).
+- the block of a use carries its keyword's word (`Block.Expands`), and the checker reads a name the
+  template reads and does not declare, where a variable or a member around the use takes it, as
+  `unknown-name` at the use, and the block of a keyword whose template names a variable of the file with
+  what it reports dropped (J7);
+- a jump that would leave a detached block is `keyword-jump` at the jump, and a plain block slot that the
+  template puts inside a lambda, a function or an `attempt` is `keyword-jump` at the slot's line in the
+  pattern (J6);
+- each template is read at its declaration as the first level, each use inside an expansion is one more
+  level, and a use past 64 levels is `keyword-depth`; a keyword whose template reaches a use of itself is
+  `keyword-depth` at that use (J8, Q20 (a));
+- a use of a keyword whose pattern was not read is passed over to the end of its statement and stands as
+  an empty block (E1).
 
 The parser says `not supported` to a keyword used as an expression (J11), a repeated part of a
-pattern, an optional part inside another and an expression slot inside an optional part (J2). It reads
+pattern, an optional part inside another and an expression slot inside an optional part (J2), and to a
+`break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). It reads
 no list that uses add to (J12), the command has no `expand` (J13), `std/` declares no keyword and the
 build reads no package (J14). The line of the expansion that rule 4 of the record's section 9 adds to
 an error is not written: an error inside an expansion names the use's line alone. `KeywordTests` holds
-each of these shapes in a program of its own, with a chain of 66 keywords past the depth beside a chain
-of 10 that builds.
+each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
+the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
+keywords of `std/`, `retry` and `every`, are `reserved-word` where a name is declared, before `=` and
+where an expression stands (J9).
 
 ## Readings the reference leaves open to the front end
 
@@ -3071,7 +3083,8 @@ that sit under a rule by its id. Every one is pinned by a test.
   `else` after it as after a call (U46), and says `not supported` to for `retry`, which a count, an `as` name and an
   `else` block may follow too, `std/`'s keyword, which this build's `std/` does not declare (section 9, J14),
   but in the condition, the collection or the subject before the block of an `if`, a `while`, a `for`
-  or a `match` the word is a name, as a struct literal is no condition in Rust, and inside that header's parentheses,
+  or a `match` `attempt` is a name, as a struct literal is no condition in Rust, and `retry` is
+  `reserved-word` (J9, Q25 (a)), and inside that header's parentheses,
   brackets, arms and blocks the expression again, as Rust reads a struct literal there (U28; assumed: section 6, comment
   6847932993, Q10). The checker says
   `not supported` to the clauses but `stack` and a policy, and reads a policy's

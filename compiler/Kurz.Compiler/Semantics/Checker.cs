@@ -47,6 +47,8 @@ public sealed partial class Checker
     private readonly HashSet<string> stateNames = new(StringComparer.Ordinal); // R13: the names of the state outside a function, declared with the functions and types
     private readonly List<(VariableDeclaration Declaration, bool Named)> stateDeclarations = [];
     private readonly Dictionary<string, VariableSymbol> statics = new(StringComparer.Ordinal); // R13: that state, which every function reaches, at the error type while its declaration is not checked
+    private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
+    private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a))
     private readonly Dictionary<DataSymbol, List<DataSymbol>> baseCycles = [];
     private readonly Dictionary<string, KurzType> topLevel = new(StringComparer.Ordinal);
     private readonly List<VariableSymbol> declared = [];
@@ -397,7 +399,7 @@ public sealed partial class Checker
         foreach (var keyword in program.Keywords.Where(_ => !allowKeywords))
         {
             // J10: a package that defines keywords needs `allow keywords` (record section 9, the owner, 2026-10-30, "Definer, `allow keywords`");
-            // while the build reads no project file, the grant is a corpus case's header line alone, as `raw`'s is (assumed, #667, comment 7229158580, Q15 (a))
+            // while the build reads no project file, the grant is a corpus case's header line alone, as `raw`'s is (record section 9, Q15 (a), the owner, 2026-11-28, #667, comment 7236862510)
             Report(ErrorIds.KeywordGrant, keyword.Line, $"a `keyword` needs the grant `keywords`, which a case's header line `// allow: keywords` gives while the build reads no `project.kz` (J10)");
         }
 
@@ -501,6 +503,7 @@ public sealed partial class Checker
         CheckStaticFields(); // K18: before every body, which reads their types
         CollectReserved(program.Statements);
         RefuseReservedTypeParameters(); // F16
+        RefuseTemplatesThatNameVariables(program.Keywords); // J7
         CheckFieldDefaults(); // K7
 
         FindReaders();
@@ -642,6 +645,54 @@ public sealed partial class Checker
     /// one of the top-level code, so that a lambda's parameter inside a top-level function stays a declaration there, is the
     /// record's reading.
     /// </summary>
+    /// <summary>
+    /// J7: a template reads the functions and the types of the file, and a variable of the file that it names, one at the outermost level
+    /// of the top-level code or state outside a function (R13), is an error at its declaration, at the line where the template writes it,
+    /// as a top-level function reads no top-level variable (F16; record section 9, the owner, 2026-11-28, issue 667, comment 7240123573,
+    /// Q26 (a); assumed: the id `unknown-name`, as F16's, and the line of the name in the template). Each use of such a keyword reports
+    /// nothing more (E1, <see cref="CheckExpansion"/>).
+    /// </summary>
+    private void RefuseTemplatesThatNameVariables(IEnumerable<KeywordDeclaration> keywords)
+    {
+        foreach (var keyword in keywords)
+        {
+            if (!keywordsByWord.TryAdd(keyword.Word, keyword))
+            {
+                continue; // `keyword-redefined`: the uses fill the first declaration
+            }
+
+            foreach (var (name, line) in keyword.Free.Where(f => reservedTopLevel.Contains(f.Key) || statics.ContainsKey(f.Key)))
+            {
+                Report(ErrorIds.UnknownName, line, $"`{name}` is a variable of the file, which the template of `{keyword.Word}` does not read: a template reads the functions and the types of the file, and takes a value as a slot (J7)");
+                keywordsRefused.Add(keyword.Word);
+            }
+        }
+    }
+
+    /// <summary>
+    /// J7: the block a use of a keyword fills, whose template's free names resolve among the functions and the types of the file alone,
+    /// so that a variable or a member around the use that one of them names is no capture but <c>unknown-name</c> at the use (rule 6;
+    /// record section 9, Q26 (a)): a function's or a type's name is never a variable's (V9), so only a variable or a member can take one.
+    /// The block of a keyword refused at its declaration is read with what it reports dropped (E1).
+    /// </summary>
+    private Flow CheckExpansion(Block b, KeywordDeclaration keyword)
+    {
+        if (keywordsRefused.Contains(keyword.Word))
+        {
+            Push();
+            var refused = CheckBlock(b);
+            Pop(commit: false);
+            return refused;
+        }
+
+        foreach (var name in keyword.Free.Keys.Where(name => Lookup(name, capture: false).Variable is not null || IsMemberName(name)))
+        {
+            Report(ErrorIds.UnknownName, b.Line, $"the template of `{keyword.Word}` reads `{name}`, which is no function or type of the file: a template reads no variable or member around its use (J7)");
+        }
+
+        return CheckBlock(b);
+    }
+
     private void CollectReserved(IEnumerable<Statement> statements)
     {
         foreach (var s in statements)
@@ -2332,6 +2383,8 @@ public sealed partial class Checker
     {
         switch (statement)
         {
+            case Block { Expands: { } word } b when keywordsByWord.TryGetValue(word, out var keyword):
+                return CheckExpansion(b, keyword);
             case Block b:
                 return CheckBlock(b);
             case VariableDeclaration v:

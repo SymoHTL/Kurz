@@ -11093,12 +11093,12 @@ pub byte* CopyBytes(byte* bytes, long count) {
 // Whether every block the copy reaches goes into the memo: in a call with more than one copied argument,
 // where a later argument may reach a block by a path that holds no count of it, the argument itself.
 pub bool CopyEvery() {
-    mut bool every = false
+    mut bool all = false
     raw {
-        every = *Ptr<long>(copySession + 56) != 0
+        all = *Ptr<long>(copySession + 56) != 0
     }
 
-    return every
+    return all
 }
 
 // The slot of `source` in a memo of `slots` slots of three words, a power of two: the one that holds it,
