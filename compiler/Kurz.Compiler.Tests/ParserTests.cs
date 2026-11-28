@@ -1926,6 +1926,7 @@ public sealed class ParserTests
     [InlineData("int every = 1")]
     [InlineData("void F(int retry) {\n}")]
     [InlineData("f = every => 1")]
+    [InlineData("f = (every) => 1")]
     public void The_word_of_a_keyword_of_std_is_no_name(string program)
     {
         // J9, J14: `retry` and `every` are no names in any file, where a variable, a parameter or a name of an expression stands (record

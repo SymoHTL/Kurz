@@ -33,12 +33,25 @@ public sealed partial class Parser
     /// </summary>
     private static readonly HashSet<string> StdKeywordWords = new(StringComparer.Ordinal) { "retry", "every" };
 
-    /// <summary>J9: a word of a keyword of <c>std/</c> where a name stands is <c>reserved-word</c>, and the word stands as the name, so that the rest is read (E1).</summary>
-    private void NoStdKeywordName(Token token, string what)
+    /// <summary>
+    /// J9: a word of a keyword of <c>std/</c>, or of a keyword this file declares, where a name stands is <c>reserved-word</c>, the two in
+    /// the same places (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)), and the word stands as the name,
+    /// so that the rest is read (E1).
+    /// </summary>
+    private void NoKeywordName(Token token, string what)
     {
-        if (token.Kind == TokenKind.Name && StdKeywordWords.Contains(token.Text))
+        if (token.Kind != TokenKind.Name)
+        {
+            return;
+        }
+
+        if (StdKeywordWords.Contains(token.Text))
         {
             Report(ErrorIds.ReservedWord, token.Line, $"`{token.Text}` is the word of a keyword of `std/`, and cannot be {what} (J9, J14)");
+        }
+        else if (table.ByWord.ContainsKey(token.Text))
+        {
+            Report(ErrorIds.ReservedWord, token.Line, $"`{token.Text}` is a keyword this file declares, and cannot be {what} (J9)");
         }
     }
 
@@ -552,20 +565,14 @@ public sealed partial class Parser
     {
         statement = null;
         var token = Current;
-        if (Peek().Kind == TokenKind.Assign && StdKeywordWords.Contains(token.Text))
+        if (Peek().Kind == TokenKind.Assign && (StdKeywordWords.Contains(token.Text) || table.ByWord.ContainsKey(token.Text)))
         {
-            NoStdKeywordName(token, "a variable's name");
+            NoKeywordName(token, "a variable's name");
             return false; // the word stands as the name, so that the rest of the line is read (E1)
         }
 
         if (table.ByWord.TryGetValue(token.Text, out var used))
         {
-            if (Peek().Kind == TokenKind.Assign)
-            {
-                Report(ErrorIds.ReservedWord, token.Line, $"`{token.Text}` is a keyword this file declares, and no name (J9)");
-                return false; // the word stands as the name, so that the rest of the line is read (E1)
-            }
-
             statement = ParseKeywordUse(used);
             return true;
         }
@@ -587,7 +594,10 @@ public sealed partial class Parser
             : "a keyword is declared at the top level of a file alone (J1)");
     }
 
-    /// <summary>J9, J11 where an expression starts with a keyword's word: a use there is <c>not supported</c>, and the word alone is no name.</summary>
+    /// <summary>
+    /// J11 where an expression starts with a keyword's word: a use there is <c>not supported</c>; the word alone is no name, which
+    /// <see cref="NoKeywordName"/> says where the name stands (J9).
+    /// </summary>
     private void KeywordInExpression()
     {
         var token = Current;
@@ -602,8 +612,6 @@ public sealed partial class Parser
             Keep(Diagnostic.NotSupported(token.Line, $"a keyword used as an expression, `{token.Text}` (J11)"));
             throw new ParseError(token.Line, string.Empty) { Reported = true };
         }
-
-        Report(ErrorIds.ReservedWord, token.Line, $"`{token.Text}` is a keyword this file declares, and no name (J9)");
     }
 
     /// <summary>J3, J4: a use, matched against its pattern, and the block its template fills in its place.</summary>

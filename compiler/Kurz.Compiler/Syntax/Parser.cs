@@ -227,7 +227,7 @@ public sealed partial class Parser
     {
         if (At(TokenKind.Name))
         {
-            NoStdKeywordName(Current, what); // J9: the word of a keyword of `std/` is no name in any file (Q25 (a))
+            NoKeywordName(Current, what); // J9: the word of a keyword of `std/` is no name in any file (Q25 (a)), a file's keyword none in it (Q30 (a))
             return Advance();
         }
 
@@ -1772,6 +1772,7 @@ public sealed partial class Parser
         TypeSyntax? type = null;
         if (typesOptional && At(TokenKind.Name) && Peek().Kind is TokenKind.Comma or TokenKind.RightParen)
         {
+            NoKeywordName(Current, "a parameter's name"); // J9: a lambda's parameter, `(every) => 1` (Q25 (a), Q30 (a))
             var only = Advance();
             return new Parameter(start.Line, mut, null, only.Text, null, move);
         }
@@ -2754,11 +2755,11 @@ public sealed partial class Parser
                 Advance();
                 return ParseStringLiteral(token);
             case TokenKind.Name:
-                KeywordInExpression(); // J9, J11: a keyword's word is no name, and its use as an expression is not supported
+                KeywordInExpression(); // J11: a use of a keyword the file declares as an expression is not supported
                 Advance();
                 if (At(TokenKind.Arrow) && !noLambda)
                 {
-                    NoStdKeywordName(token, "a parameter's name"); // J9 (Q25 (a))
+                    NoKeywordName(token, "a parameter's name"); // J9 (Q25 (a), Q30 (a))
                     Advance(); // F7: `x => ...`, a lambda written as in C#
                     return ParseLambdaBody(token.Line, [new Parameter(token.Line, false, null, token.Text, null)]);
                 }
@@ -2797,7 +2798,18 @@ public sealed partial class Parser
                     return new AttemptExpression(token.Line, token.Text, ParseBlock());
                 }
 
-                NoStdKeywordName(token, "a name"); // J9: `retry(3)` and `while every {` (Q25 (a))
+                if (token.Text == "every" && headers == 0 && Current.Line == token.Line
+                    && Current.Kind is TokenKind.IntegerLiteral or TokenKind.UnitLiteral or TokenKind.Name)
+                {
+                    // section 9: a use of `std/`'s keyword `every`, `every 5min { ... }`, is `not supported` at the use, as a use of `retry`
+                    // is, since this build's `std/` declares no keyword (J14; the owner, 2026-11-28, issue 667, comment 7243136952, Q29
+                    // (a)), and the rest of the use is passed over with its block (E1); that a use starts where a number, with a unit or
+                    // none, or a name follows the word on its line is the build's own reading, as `retry`'s is (assumed)
+                    Keep(Diagnostic.NotSupported(token.Line, "`every`, the keyword of `std/` that runs a block on a schedule (section 9, J14)"));
+                    throw new ParseError(token.Line, string.Empty) { Reported = true };
+                }
+
+                NoKeywordName(token, "a name"); // J9: `retry(3)`, `while every {` (Q25 (a)) and a file's keyword alone (Q30 (a))
                 return new NameExpression(token.Line, token.Text);
             case TokenKind.Keyword:
                 switch (token.Text)

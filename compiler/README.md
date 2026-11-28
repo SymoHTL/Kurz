@@ -2956,8 +2956,9 @@ build reads no package (J14). The line of the expansion that rule 4 of the recor
 an error is not written: an error inside an expansion names the use's line alone. `KeywordTests` holds
 each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
 the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
-keywords of `std/`, `retry` and `every`, are `reserved-word` where a name is declared, before `=` and
-where an expression stands (J9).
+keywords of `std/`, `retry` and `every`, and the word of a keyword the file declares, are
+`reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), and
+the parser says `not supported` to a use of `every` (J14, Q29 (a)).
 
 ## Readings the reference leaves open to the front end
 

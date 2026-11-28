@@ -550,12 +550,11 @@ keyword is a core word of L18, a type's name of L19 or a word of a form that sta
 starts: `keyword`, `within`, `test`, `check`, `advance`, `mock`, `const`, `attempt`, `restart`, `stop`
 and `escalate`; `retry` and `every`, the keywords of `std/` (J14; §9, Q19 (a), and the owner, 2026-11-28,
 issue 667, comment 7240123573, Q25 (a)), are other keywords, which no file declares again; a keyword is
-declared once in a file. Each of these is `keyword-redefined` at the word. A keyword's word is no name in
-its file: before `=` at the start of a statement, and alone where an expression stands, it is
-`reserved-word` at its line (L12) *(assumed: the build's readings of rule 8, said back on issue 667)*. The
-words `retry` and `every` are no names in any file (§9, Q25 (a)): before `=`, where an expression stands,
-`retry(3)` among it, and as the name a declaration, a parameter or a lambda's parameter gives, each is
-`reserved-word` at its line (L12) *(assumed: the build's reading of the places)*.
+declared once in a file. Each of these is `keyword-redefined` at the word. The words `retry` and `every`
+are no names in any file (§9, Q25 (a)), and a keyword's word is no name in its file, in the same places
+(§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)): before `=`, where an expression
+stands, `retry(3)` among it, and as the name a declaration, a parameter or a lambda's parameter gives,
+each is `reserved-word` at its line (L12). A use of `every` is no such name: it is `not supported` (J14).
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -650,9 +649,11 @@ line (§9, Q8, "In the prelude"); `pub keyword` makes a keyword visible outside 
 loop over `attempt`, and the one `retry`, §6's form with no count retired (§9, the owner, 2026-11-28, issue
 667, comment 7236862510, Q19 (a) of comment 7229762585; its name slot and its detached body, the owner,
 2026-11-28, comment 7240123573, Q23 (a) and Q24 (a)). `std/` declares no keyword, and the build reads no package,
-so that a use of `retry`, `retry 3 { ... }` or the retired `retry { ... }`, is `not supported`. While
-`std/` declares no keyword, `retry` starts a use where a number or a name follows it on its line, and
-where neither they nor a `{` follow it, it stands where a name of an expression does, `reserved-word` (J9),
+so that a use of `retry`, `retry 3 { ... }` or the retired `retry { ... }`, is `not supported`, and so is a
+use of `every`, `every 5min { ... }`, at the use (§9, the owner, 2026-11-28, issue 667, comment 7243136952,
+Q29 (a)). While `std/` declares no keyword, `retry` starts a use where a number or a name follows it on
+its line, and `every` where a number, with a unit or none, or a name does; where none of these follows,
+nor a `{` after `retry`, the word stands where a name of an expression does, `reserved-word` (J9),
 `retry(3)` and `retry (n) { ... }` among it *(assumed: the build's reading)*.
 
 No case: `std/` declares no keyword, and the build reads no package.

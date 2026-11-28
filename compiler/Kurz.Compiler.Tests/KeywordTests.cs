@@ -146,6 +146,42 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
+    [InlineData("int repeat = 1\n", 8)]
+    [InlineData("mut repeat = 1\n", 8)]
+    [InlineData("int repeat() => 1\n", 8)]
+    [InlineData("data P(int repeat)\n", 8)]
+    [InlineData("void F(int repeat) {\n}\n", 8)]
+    [InlineData("for repeat in [1, 2] {\n}\n", 8)]
+    [InlineData("void Run((int) => int f) {\n}\n\nRun(repeat => 1)\n", 11)]
+    [InlineData("void Run((int) => int f) {\n}\n\nRun((repeat) => 1)\n", 11)]
+    [InlineData("void Run((int) => int f) {\n}\n\nRun((int repeat) => 1)\n", 11)]
+    [InlineData("x = repeat\n", 8)]
+    [InlineData("print(repeat)\n", 8)]
+    public void A_keyword_the_file_declares_is_no_name_where_a_word_of_std_is_none(string use, int line)
+    {
+        // J9: the name of a declaration, a parameter and a lambda's parameter, before `=` (`A_use_is_held_to_its_pattern_and_its_errors_point_at_the_use`) and where an
+        // expression stands, as the words of `std/` are no names (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952,
+        // Q30 (a)), and the word stands as the name, so the program reports nothing more (E1)
+        Assert.Equal(("reserved-word", line), Error(Repeat + use));
+    }
+
+    [Theory]
+    [InlineData("every 5min {\n    print(1)\n}\n", 1)]
+    [InlineData("every interval {\n}\n", 1)]
+    [InlineData("every 5min per node {\n}\n", 1)]
+    [InlineData("every 30s after done {\n}\n", 1)]
+    [InlineData("x = every 30s {\n}\n", 1)]
+    [InlineData("print(1)\n\nevery 5 {\n    print(2)\n}\n", 3)]
+    public void A_use_of_every_is_not_supported_at_the_use(string program, int line)
+    {
+        // J14: this build's `std/` declares no keyword `every`, so that a use of it is `not supported` at the use, as a use of `retry` is,
+        // and no `reserved-word` (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)); the use is passed
+        // over with its block, so the program reports nothing more (E1); `every` with no number or name after it stays no name
+        // (`ParserTests.The_word_of_a_keyword_of_std_is_no_name`)
+        Assert.Equal(("not supported", line), Error(program));
+    }
+
+    [Theory]
     [InlineData("keyword if <block body> {\n    body\n}\n", "keyword-redefined", 1)]
     [InlineData("keyword within <block body> {\n    body\n}\n", "keyword-redefined", 1)]
     [InlineData("keyword twice <block body> {\n    body\n}\n\nkeyword twice <block body> {\n    body\n}\n", "keyword-redefined", 5)]
