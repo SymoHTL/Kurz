@@ -906,6 +906,55 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>
+    /// U35, U60, U61, U62, the other order of
+    /// <see cref="A_crash_on_a_worker_thread_whose_block_waits_behind_a_wait_that_parked_on_it_raises_deadlock_at_that_wait"/>: on worker
+    /// threads the child crashes while its supervisor's message spins for 20 ms, so that its block waits behind that message before the
+    /// supervisor's call of it, and the call's own walk at its park finds the loop and raises <c>deadlock</c> at its line with the loop's
+    /// text (T63 2), whichever of the park and the crash comes first (section 6, the owner, 2026-11-28, issue 673, comment 7236862307,
+    /// Q3; the mechanism assumed there).
+    /// </summary>
+    [Fact]
+    public void A_call_on_a_worker_thread_to_a_child_whose_block_already_waits_behind_its_message_raises_deadlock_at_that_call()
+    {
+        const string text = """
+            actor Worker {
+                pub void Fail() {
+                    throw "worker fails"
+                }
+
+                pub int Ping() => 2
+            }
+
+            actor Boss {
+                pub int Go() {
+                    kid = spawn Worker() on crash (c) {
+                        print("never")
+                        restart
+                    }
+
+                    send kid.Fail()
+                    start = instant.Now
+                    while start.Elapsed < 20ms {
+                    }
+
+                    return kid.Ping()
+                }
+            }
+
+            b = spawn Boss()
+            print(b.Go())
+
+            """;
+        const string logged = @"Boss#1 crashed: deadlock ""Boss#1 waits at program\.kz:21 on Worker#2 in chain [0-9a-f]{32}\\nWorker#2 waits for the decision of Boss#1 on its crash in chain [0-9a-f]{32}"" at program\.kz:21";
+        if (Ran(text, "threads-block-wait-before-park", "export KURZ_THREADS=4; ") is { } run)
+        {
+            Assert.Equal(1, run.Code);
+            Assert.Empty(run.Output);
+            Assert.Equal([logged, "error: callee-crashed at program.kz:26"], Logged(run.Error).Select(line => Regex.IsMatch(line, $"^{logged}$") ? logged : line));
+        }
+    }
+
+    /// <summary>
     /// A program with a <c>spawn</c>, started after <paramref name="setup"/>, ends with the exit code 1 and <paramref name="error"/> alone,
     /// before its first statement, while a program with no <c>spawn</c> under <paramref name="setup"/>, which reads no
     /// <c>KURZ_THREADS</c>, runs.

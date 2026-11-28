@@ -507,6 +507,10 @@ public sealed class ModelTests
     /// the hold; then the takes of the actor's entries, each resuming the activation where the word is set (<c>RunTake</c>), as long as it
     /// neither returned nor crashed. The mark of a loop that a crash closes (<c>Marked</c>; issue 673) is no input of the model: it
     /// resumes the activation only to walk the line again, which parks it where no loop stands, as a take that finds the word unset.
+    /// Where the walk finds the loop, the resumed activation raises <c>deadlock</c> while its reply still stands in the callee's inbox,
+    /// a branch this strand does not model: the raise is its actor's crash, whose fall unhooks the reply its header still names
+    /// (<c>Fall</c>), as at any raise after a wait, so that the callee's answer finds no waiter, the order that <see cref="Crash"/>
+    /// models for the crash of a waiter whose reply has no answer.
     /// </summary>
     private static Strand Waiting(int at, Break broken)
     {

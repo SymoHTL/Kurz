@@ -6794,7 +6794,9 @@ int Answer(byte* reply, byte* message, string file, int line) {
 // The walk of `Answer` again for the activation `header`, which waits on the reply `reply` that a crash marked (`Closed`,
 // `LoopClosed`), on the heap `heap` of its message, at the line `line` of the file `file`: where the line leads back to it, its
 // timer taken off and `deadlock` raised at that line with the loop's text, as at its park; else nothing, and the wait goes on
-// (the owner, 2026-11-28, issue 673, comment 7236862307, Q3, and comment 7237520177).
+// (the owner, 2026-11-28, issue 673, comment 7236862307, Q3, and comment 7237520177). The walk runs with `heap` in use, and where it
+// raises nothing it puts back the null that `Answer` set as the heap in use before its loop of switches, which `Answer` replaces
+// with `heap` once the loop ends.
 void ClosedWalk(byte* header, byte* reply, byte* heap, string file, int line) {
     raw {
         std.HeapUse(heap)

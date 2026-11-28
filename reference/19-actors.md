@@ -3272,9 +3272,10 @@ actor left to run on any thread, no timer pending and nothing registered with th
 `error: deadlock at <file>:<n>`, the line of that call, and the exit code 1, so that two actors that
 call each other from different chains and wait for each other do not hang silently
 (§6, "Deadlocks"; the owner, 2026-11-15, #519, comment 6892812780, Q4, "deadlock at top-level
-wait"). Layer 3 raises first in an actor whose wait closes a loop, and at the crash that closes one (U61, U62), so that on
-one thread this end is reached by a loop that a call an actor's start keeps out closes, whose error names that call's place
-(U22), and by a loop that layer 3 does not see, whose waits then stand below the error line, which ends with a colon (U64)
+wait"). Layer 3 raises first in an actor whose wait closes a loop, and, for a loop a crash closes, at the supervisor's turn
+after the crash marked its wait (U61, U62), so that on one thread this end is reached by what layer 3 does not see (U64): a
+loop that a call an actor's start keeps out closes, whose error names that call's place (U22), and any other loop that no wait
+closes, which no known case reaches, whose waits then stand under the error line, which ends with a colon (U64)
 (§6, the owner, 2026-11-20, #519, comment 7051071630, T70 1; the owner, 2026-11-21, #519, comment 7060155980, T85 2; the
 owner, 2026-11-28, issue 673, comment 7237520177, which took a loop that a crash closes out of this end). A call that waits in a function the top-level code called is the top-level code's, at its
 own line. Where a call that an actor's start keeps out closes the loop, the error names that call's
@@ -3285,18 +3286,19 @@ owner, 2026-11-21, #599, comment 7067131310, several 2; comment 7067139953, the 
 the count of its calls where more than one, at most 10 such lines and then `... and K more` (U22)
 (§6, the owner, 2026-11-21, #599, comment 7067639209, the order 1, the same place 1, the cap 1). Two chains that cross through two different methods, as `deadlock.kz`'s do, `Left.Ask` waiting on `Right.Value` and
 `Right.Ask` on `Left.Value`, are no loop of U56, whose loop comes back to a type on it (§6, the owner, 2026-11-20, #519, comment 7051071630, T40 (c)), so
-that `deadlock.kz` reaches its run with no `vouch` (the owner, 2026-11-21, #519, comment 7060155980, T76 1). A deadline of a call that waits in a message is nothing left to run (U42) *(assumed: T6 of comment 6967625156)*. A loop that layer 3 does not see (U64) and that the top-level code never waits on stays until the bound of a call in it
-raises `call-timeout` at that call's line (U36, U34), or, where no bound holds or the program ends first, until the end of
+that `deadlock.kz` reaches its run with no `vouch` (the owner, 2026-11-21, #519, comment 7060155980, T76 1). A deadline of a call that waits in a message is nothing left to run (U42) *(assumed: T6 of comment 6967625156)*. A loop that layer 3 does not see (U64), a loop that a call an actor's start keeps out closes (U22) or one no known case
+reaches, and that the top-level code never waits on stays until the bound of a call in it
+raises `call-timeout` at that call's line (U36), or, where no bound holds or the program ends first, until the end of
 the program, where U13 drops it.
 
 Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 ```kurz
 // `Boom`'s crash takes `Outer`'s wait on its read out of the poller, which `park-read-crash.kz` holds (S10, U20). Then the restart
 // of `Holder` runs its constructor, whose call of `Ask` waits on `Taker`, whose call of `Peek` waits in `Holder`'s inbox for that
-// constructor, a loop that layer 3 does not see (U22), its calls' bounds standing (U42): the top-level code's wait on `Get` finds
-// no actor left to run, no timer pending and nothing registered with the poller, so that it is `deadlock`, at the line of the
-// call kept out (U18, U22), and not a wait in the poller without end.
-// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22 and U42 it passes through
+// constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
+// the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
+// is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
+// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22, U42 and U64 it passes through
 actor Helper {
     pub void Poke(Napper n) {
         print(n.Boom())
@@ -6791,7 +6793,7 @@ waits in its kept inbox, and the calls queued in its inbox go on waiting, until 
 owner, 2026-11-16, #519, comment 6926540546, "Keep: it waits"), so that a message of the supervisor, an actor,
 that calls its own child once the child's block is queued behind that message gets `deadlock` at that call (U60, U62)
 (§6, the owner, 2026-11-20, #519, comment 7051071630, T63 2), and so does one whose call already waits in the child's inbox
-when the child crashes, at the crash (U61) (§6, the owner, 2026-11-28, issue 673, comment 7237520177, which retired "and one
+when the child crashes, at the supervisor's turn after the crash marked its wait (U61) (§6, the owner, 2026-11-28, issue 673, comment 7237520177, which retired "and one
 whose call already waits in the child's inbox when the child crashes ends only by the call's timeout", with "§6's
 `call-timeout` at the line of that call, and a wait of the top-level code on that message is `deadlock` (U18) at the line of
 that wait where no timeout holds (U64)"); and the
@@ -6898,9 +6900,9 @@ build for Windows assumed there). Each worker
 thread has a poller and timers of its own, and a wake of an actor on another thread is a push to that
 thread's queue and one write of its `eventfd`, the wake of a thread on Linux (§6, the owner, 2026-11-26, #519, comment
 7189038384, T88), the one system the build starts worker threads on (§6, assumed there). A worker whose `eventfd` or record the system refuses ends the start with `thread-refused` too
-*(assumed in §6)*, and so does one whose page of the clock the system refuses at its start, where each worker maps it, the main
-thread ending with `allocation-failed (4096 bytes)` at its first read of the clock where its page is refused (§6, the owner,
-2026-11-28, issue 673, comment 7236862307, Q2). A message to an actor on another thread is built in a heap of its own and copied
+*(assumed in §6)*, and so does one whose page of the clock the system refuses at its start, where each worker maps it (§6, the owner,
+2026-11-28, issue 673, comment 7236862307, Q2), the main thread ending with `allocation-failed (4096 bytes)` at its first
+read of the clock where its page is refused *(assumed in §6)*. A message to an actor on another thread is built in a heap of its own and copied
 into the receiver's heap by the receiver at its turn, and a result into the waiter's heap as its wait
 returns (§6, the owner, 2026-11-20, #519, comment 7051492844, T17, 1); since a sender cannot know the
 thread that takes its receiver, on worker threads every message the code of an actor or of the top
@@ -9349,10 +9351,15 @@ ends there, and the wait parks, raising nothing; each hop of the line is a diffe
 a loop, which a check of Brent's kind stops, so that a walk is bounded by the actors that wait (T65 1 of that comment); and the
 waiter's own call that gets in and that no activation runs yet, a call back through `this` among them (U10, U17), makes no
 edge (U60). A crash whose block of `on crash` waits behind its supervisor's current message makes the edge from the child to
-the supervisor (U60) with no wait that parks, and the runtime follows the line from the supervisor's waiting call then too: where
-it leads back to the supervisor, that wait closes the loop (U62) at once, whichever of the park and the crash came first, on
-one thread and on worker threads (§6, the owner, 2026-11-28, issue 673, comment 7236862307, Q3, and comment 7237520177,
-"Walk everywhere, retire T63 2 part (Recommended)", for one thread).
+the supervisor (U60) with no wait that parks, and the runtime follows the line then too, from the wait of the supervisor's
+top activation where that activation waits on a call: where it leads back to the supervisor, that wait closes the loop (U62),
+whichever of the park and the crash came first, on one thread and on worker threads (§6, the owner, 2026-11-28, issue 673,
+comment 7236862307, Q3, and comment 7237520177, "Walk everywhere, retire T63 2 part (Recommended)", for one thread). The crash
+marks the reply of that wait and wakes the supervisor, and the wait raises `deadlock` where the supervisor's activation runs
+again, at its turn, its own walk confirming the loop; where the call's bound passes before that turn, the wait raises
+`call-timeout` (U36) and no `deadlock` *(assumed in §6, the mechanism)*. The top-level code as the supervisor runs the block
+in its wait (U33), so that no wait of it closes such a loop, and a test's own actor as the supervisor is an actor as any other,
+whose `deadlock` fails the test (Y5) *(assumed: a reading of the build)*.
 
 Case: [actors/deadlock.kz](../corpus/actors/deadlock.kz)
 
@@ -9421,7 +9428,8 @@ Case: [tests/test-deadlock.kz](../corpus/tests/test-deadlock.kz)
 U18's end of the process stays for what layer 3 does not see: on one thread, a loop that a call an actor's start keeps out
 closes, which the error names by that call's place first, the walk running only where no such call closes the loop (U22, Y5)
 (§6, "Deadlocks", layer 3; the owner, 2026-11-20, #519, comment 7051071630, T70 1, which replaces the part of Q4 of comment
-6892812780 that kept layer 3 off one thread). That `deadlock` names the loop: one walk at U18's end follows the line from
+6892812780 that kept layer 3 off one thread). For any other loop that layer 3 does not see, one that no wait closes and that
+no known case reaches, that `deadlock` names the loop: one walk at U18's end follows the line from
 the top-level code's call (U60), and where it runs into a loop, the error line ends with a colon and the loop's waits stand
 below it in U63's form, one line for each, each with its chain's ID where U63 gives one, from the first wait of the loop the walk meets; where
 the line ends before any loop, the error line stands alone (the owner, 2026-11-21, #519, comment 7060155980, T85 2).
@@ -9434,9 +9442,11 @@ in its inbox and the child's block of `on crash` waits behind that call's messag
 the top-level code's wait on that message finds nothing left to run, its deadline standing (U42)", with T63 2 of comment
 7051071630 for it.
 
-No case: the cases whose walk at U18's end met a loop, each a loop that a crash closed after its supervisor's call waited,
-raise `deadlock` at that call since that answer (U61), and no case is known of a loop that layer 3 does not see and that
-this walk meets.
+Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
+
+No case: of the walk at U18's end. The cases whose walk met a loop, each a loop that a crash closed after its supervisor's
+call waited, raise `deadlock` at that call since that answer (U61), and no case is known of a loop that layer 3 does not
+see, that no call kept out by a start closes, and that this walk meets.
 
 ### U65 (decided, §6) `vouch` and layer 3
 

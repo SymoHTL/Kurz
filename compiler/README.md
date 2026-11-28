@@ -473,7 +473,7 @@ system through the target's `Release`. `HeapFree` frees a heap whole, as the end
 (record, section 3): its blocks of more than 262144 bytes join the blocks the thread keeps as `Free`
 gives them, and its pages go to the pools of the thread that carved them, one for each size, from which a heap
 that needs a page of that size takes it first: a page of another thread's piece is held by the thread that frees it,
-at most 32 of one owner, and pushed with one exchange onto a list of the thread that carved it, which the word at byte
+at most 31 of one owner, the 32nd pushed at once, and pushed with one exchange onto a list of the thread that carved it, which the word at byte
 512 of its piece names (`Freed`, `Given`, which a worker calls too when it parks and the main thread before it sleeps),
 and that thread takes the list into its pools where an allocation finds its pool of a size empty (`Returned`; record,
 section 3, issue 673); the pieces a thread carved and the blocks it keeps stay its own.
@@ -2419,8 +2419,9 @@ waiter whose wait closes a loop raises `deadlock` at its call with the loop's wa
 `Deadlocked`); a crash whose block waits behind its supervisor, an edge that no park walks, follows the line from the
 supervisor's waiting call and marks that wait where the line leads back, and the wait walks the line again as it goes on and
 raises so, on one thread and on worker threads (`LoopClosed`, `Closed`; issue 673, comments 7236862307 and 7237520177); a loop that layer 3 does not see ends at U18 where the top-level code
-waits on it, its waits below the error line, which one walk from the top-level code's call finds (`Stuck`; U64), and
-else stays to the bound of a call in it (U36, U34) or the end of the program; a crash in a message is the crash of its actor (U19): the runtime stores it in the
+waits on it, a loop that a call an actor's start keeps out closes at the line of that call with no walk (`Kept`; U22, U64),
+and any other such loop, which no known case reaches, with its waits under the error line, which one walk from the top-level
+code's call finds (`Stuck`; U64), and else stays to the bound of a call in it (U36) or the end of the program; a crash in a message is the crash of its actor (U19): the runtime stores it in the
 activation's header and switches to the scheduler's stack, frees the actor's heap whole but for its
 first block, the record and the state, copies the messages of its inbox into a new heap, ends the
 open copy sessions of its activations, unhooks the reply each parked activation waits on by the swap
