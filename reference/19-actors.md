@@ -6914,12 +6914,13 @@ worker and the main thread outside a `send` or a call of the top-level code coun
 *(assumed in §6)*; a worker that parks puts the frees it deferred on one list of the scheduler, which a thread that makes frees
 takes, the main thread among them where its wait finds nothing left to run, before it raises `deadlock`, so that a call pushed
 to an actor after its end drained its inbox raises `actor-gone` at its line (§6, the owner, 2026-11-28, issue 678, comment
-7244105840, "Flush frees at park"; the mechanism assumed there). A wait of the top-level
-code raises `deadlock` at the line of its call where no worker thread has an actor to run or spins, no
-timer is pending, the timers of the calls that wait counting for nothing and an activation asleep
-counting, and no poller holds a registration, a job handed to the pool of threads for blocking calls
-among them, so that a pending job of that pool keeps the `deadlock` from being raised, as Go's
-`checkdead` *(assumed in §6)*. The build starts worker threads on Linux alone, where the count is more
+7244105840, "Flush frees at park"; the mechanism assumed there). Where no worker thread has an actor
+to run or spins, no timer is pending, the timers of the calls that wait counting for nothing and an
+activation asleep counting, and no poller holds a registration, a job handed to the pool of threads for
+blocking calls among them, so that a pending job of that pool keeps the `deadlock` from being raised, as
+Go's `checkdead` *(assumed in §6)*, a wait of the top-level code takes and makes those frees, looks
+again where a list held one, and raises `deadlock` at the line of its call only where the lists held
+none (§6, the mechanism assumed there). The build starts worker threads on Linux alone, where the count is more
 than 1, and takes the count from `KURZ_THREADS` and the cores alone, since it reads no `project.kz` and
 so no line `threads = N`; a build for Windows runs every actor on the main thread and reads no
 `KURZ_THREADS`, so that no value of it ends a start there (§6 for the start on Linux alone and its count,

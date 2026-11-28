@@ -6258,11 +6258,16 @@ void RootWaitEnded() {
 }
 
 // Whether the scheduler's list of the frees that the threads let go of (`LeftFrees`) or the main thread's own held any where the
-// top-level code's wait found nothing left to run (`RootSlept`): the main thread, its epoch held as for a send (`Pinned`), makes the
-// frees every thread passed (`Reclaimed`), each parked thread's epoch the largest `long` before it counts itself parked
-// (`WorkerPark`), so that the free of an ended actor's first page answers `gone` a call pushed to its queue after its end
-// (`Unreached`; U20), and puts what is left of its own list on the scheduler's (`Flushed`), as crossbeam-epoch collects at any pin
-// (not checked at source; section 6, the owner, 2026-11-28, #678, comment 7244105840, "Flush frees at park").
+// top-level code's wait found nothing left to run (`RootSlept`): the main thread, the epoch of the process stored anew as its own as
+// for a send (`Pinned`), makes the frees every thread passed (`Reclaimed`), each parked thread's epoch the largest `long` before it
+// counts itself parked (`WorkerPark`), so that the free of an ended actor's first page answers `gone` a call pushed to its queue after
+// its end (`Unreached`; U20), and puts what is left of its own list on the scheduler's (`Flushed`), as crossbeam-epoch collects at any
+// pin (not checked at source; section 6, the owner, 2026-11-28, #678, comment 7244105840, "Flush frees at park"). True where a list
+// held one is no spin of `RootSlept`: it calls this only where it read every worker parked with nothing pending, each such worker's
+// epoch the largest `long`, and the pin stores an epoch more than the stamp of every free deferred before it (`Deferred`), so that a
+// free the pass keeps is one the pass itself deferred, the heaps of the messages `Unreached` drains and the stacks of their blocks
+// past the pool (`OwnLeft`, `BlockLeft`, `Give`), whose frees defer nothing (`FreeMade`), or one a worker let go of after a wake took
+// it off the parked ones since that read, which the look after it finds running or parked again with the largest `long`.
 bool RootReclaimed() {
     raw {
         if deferredFirst == null && LeftFrees().Load(MemoryOrder.Relaxed) == null {

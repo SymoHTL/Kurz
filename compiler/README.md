@@ -2350,7 +2350,7 @@ arguments are copied into the receiver's heap at its turn, and a result into the
 passed a turn since (issue 519, comment 7192965131: `Deferred`, `Reclaimed`, `Reclaims`), a worker storing the epoch at its
 turn with a fence of sequential consistency after it (`WorkerTurn`), as the main thread's pin does; a worker that parks puts its
 list of the frees on the scheduler's with one compare-exchange, its epoch the largest count before it counts itself parked, and a
-thread that makes frees takes that list with one exchange, the main thread among them, its epoch held, where its wait finds
+thread that makes frees takes that list with one exchange, the main thread among them, its epoch stored anew as a send's pin stores it, where its wait finds
 nothing left to run, before it raises `deadlock`, as crossbeam-epoch pushes a thread's bag of garbage to its global queue (issue
 678, comment 7244105840: `Flushed`, `LeftFrees`, `FreeKept`, `RootReclaimed`; `ThreadsTests` holds the order of a call pushed
 after the end's drain, in which the free waited on a parked worker's list and the wait raised `deadlock`); the main thread reading the
