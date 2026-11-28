@@ -1625,8 +1625,11 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   wake that follows and then no more, its pipe left to that holder, so that the call gives the child's status with a bound and
   without one; the child's end is polled through a descriptor of its process (`pidfd_open`) with a bound or without one,
   so that a child with no pipe parks its actor in the poller to its end (S10), and where the system refuses one to a wait with
-  no bound the wait looks at the child (`waitid`, which leaves it to be waited for) at each wake while a lock is held
-  elsewhere and waits for it in `waitpid` after its pipes, so that such a wait works where the system refuses one, and a look
+  no bound with `ENOSYS` the wait looks at the child (`waitid`, which leaves it to be waited for) at each wake while a lock is
+  held elsewhere and waits for it after its pipes in `waitpid`, in a job of the pool of threads for blocking calls (`ChildWaited`,
+  the job's kind 4) made once the call gave its mapping back, so that the thread that runs its actor stays free, while any other
+  failure of the descriptor ends the wait with it, `Output()`'s and `Status()`'s child killed and waited for as at a bound
+  (§12: the owner, 2026-11-28, issue 39, comment 7240793758), and a look
   the system refuses ends the
   wait with the system's error at once, the child left to a later `Wait()` or `Kill()` and the bytes read given back, as a
   read that failed ends it (S19, the owner's "Child's end decides"; S20). The call is in flight on each pipe's `File` (S5) from before the runtime's call

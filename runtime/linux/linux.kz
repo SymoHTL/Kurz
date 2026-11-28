@@ -3721,7 +3721,8 @@ extern "C" byte* PoolThread(byte* own) {
 
 // The call of the job `job` made on the thread of the pool that took it (`PoolThread`), by the code that makes it on any thread,
 // since that thread's page holds no waiter of blocking calls (`Handing`), its result put at 16: kind 1 a read of the descriptor at
-// 40 into the job's bytes at 64, 2 a write of them, 3 the opening of the path at 64, to write where 40 holds 1.
+// 40 into the job's bytes at 64, 2 a write of them, 3 the opening of the path at 64, to write where 40 holds 1, 4 the wait for the
+// child whose number stands at 64, its status written at 68 (`ChildWaited`).
 void JobRun(byte* job) {
     mut long result = -22
     raw {
@@ -3734,6 +3735,8 @@ void JobRun(byte* job) {
             result = WriteFile(fd, job + 64, count)
         } else if kind == 3 {
             result = OpenFile(job + 64, *Ptr<long>(job + 40) == 1)
+        } else if kind == 4 {
+            result = Reaped(*Ptr<int>(job + 64), Ptr<int>(job + 68))
         }
 
         *Ptr<long>(job + 16) = result
@@ -3799,7 +3802,7 @@ pub void ManyWaiter(extern "C" (int*, int, long, byte*) => int wait) {
 // from one no thread ends.
 pub long JobUnmade() => -4102
 
-// The job of a call on `fd` (-1 for a call on a path) handed to the pool of threads for blocking calls (`BlockingWaiter`), of the
+// The job of a call on `fd` (-1 for a call on a path or the wait for a child) handed to the pool of threads for blocking calls (`BlockingWaiter`), of the
 // kind `kind` (`JobRun`), mapped with `count` bytes of its own at 64: at 0 the next job queued or done, at 8 its kind, at 16 its
 // result, the mark of `JobUnmade` before a thread of the pool made the call (`PoolLost`), at 24 the block of its wait, which the scheduler writes and drops
 // where the caller's actor fell (`BlockingWaited`), at 32 its size, one page where `count` fits in it, taken from `keptJobs`
@@ -3930,7 +3933,7 @@ pub void JobDropped(byte* job) {
 // The call of `Drive` whose wait for its child in the poller a fall of its actor ended (`ChildPolled`), its room at `record`, 65536
 // bytes into the mapping `RunCommand` or `WaitSpawned` made: the pipes it holds to the child closed where it owns them (at 36), the
 // input's among them, as `RunCommand` closes them after `Drive`, the descriptor of the child's process (at 40) closed, which the
-// call opened for the child's end, `RunCommand` for S18's and S20's and `WaitSpawned` for each wait of S19 whose child's end it had
+// call opened for the child's end, `RunCommand` for S10's and S20's and `WaitSpawned` for each wait of S19 whose child's end it had
 // not seen, and closes after `Drive`, -1 where it opened none, the system refusing it, and no handle holds, and the mapping, of the
 // size at 44, given back, so that a crash over the
 // wait leaves none of them behind; the child is left to run and is not waited for, as Rust's `Child` that is dropped leaves it
@@ -5086,6 +5089,57 @@ pub void | IoError ChildKill(int* state, string program) {
     }
 }
 
+// The child `pid` waited for in `waitpid` on this thread, the call made again where a signal interrupted it (`EINTR`, 4), its
+// status written at `into`: the status, which is never less than 0, or the failure, less than 0.
+long Reaped(int pid, int* into) {
+    mut long result = 0
+    raw {
+        mut int r = waitpid(pid, into, 0)
+        while r < 0 && *__errno_location() == 4 {
+            r = waitpid(pid, into, 0)
+        }
+
+        if r < 0 {
+            result = -long(*__errno_location())
+        } else {
+            result = long(*into)
+        }
+    }
+
+    return result
+}
+
+// S10: the child `pid` waited for with no bound where the system refuses the descriptor of its process, `ENOSYS` (38), as a kernel
+// before Linux 5.3 does: its status, or the failure, less than 0. The wait is a job on the pool of threads for blocking calls (`Handing`,
+// kind 4), so that the actor that waits parks while the child runs and the thread that runs it stays free, as Tokio hands a blocking
+// call to `spawn_blocking` (section 12: the owner, 2026-11-28, issue 39, comment 7240793758, "Job on the pool"), at the cost of a
+// thread of the pool for each such child; where no job is handed, the top-level code's wait with nothing else left to run among
+// them (`Handing`), it is made on this thread, its status in a page of its own.
+long ChildWaited(int pid) {
+    byte* job = Handing(4, -1, 8)
+    if job != null {
+        raw {
+            *Ptr<int>(job + 64) = pid
+        }
+
+        long got = Handed(job)
+        Unhanded(job)
+        return got
+    }
+
+    mut long waited = -12
+    byte* room = Memory(4096)
+    if room != null {
+        raw {
+            waited = Reaped(pid, Ptr<int>(room))
+        }
+
+        Release(room, 4096)
+    }
+
+    return waited
+}
+
 // The child at `state` waited for, its pipes `outFd` and `errFd` read into `out` and `err` until their ends
 // (`Drive`), each from the wake that took the lock of its reader, at `outReader` and `errReader`, null where
 // none is held, by `take`, which `held` names, under its bound: the status `waitpid` gave, or a failure below
@@ -5093,10 +5147,14 @@ pub void | IoError ChildKill(int* state, string program) {
 // it gave, or -4100 again, with what its pipes still give, read to their ends or to the deadline. The child's
 // end is polled through the descriptor of its process, with a bound or without one, so that a child with no
 // pipe parks its actor in the poller to its end (S10, issue 661, Q14 (a)); where the system refuses that
-// descriptor to a wait with no bound, `Drive` looks at the child at each wake while a lock another holder holds
-// is still to take, so that that lock is given up at the child's end, and `waitpid` waits for it after the pipes.
+// descriptor to a wait with no bound, `ENOSYS` alone, `Drive` looks at the child at each wake while a lock another
+// holder holds is still to take, so that that lock is given up at the child's end, and the wait for it after the
+// pipes is a job on the pool of threads for blocking calls, made once the mapping is given back (`ChildWaited`); any
+// other failure of the descriptor ends the wait with it, as it ends one with a bound (S10, S20; section 12: the
+// owner, 2026-11-28, issue 39, comment 7240793758).
 long WaitSpawned(int* state, int outFd, byte* outReader, int errFd, byte* errReader, extern "C" (byte*, long*) => long take, int* held, mut Bytes out, mut Bytes err) {
     mut long failure = 0
+    mut bool pooled = false
     raw {
         if state[1] == 2 {
             return -4100
@@ -5114,8 +5172,11 @@ long WaitSpawned(int* state, int outFd, byte* outReader, int errFd, byte* errRea
         if state[1] == 0 {
             process = int(syscall(434, long(state[0]), long(0)))
             if process < 0 {
-                if deadline >= 0 {
-                    failure = -long(*__errno_location())
+                int refusal = *__errno_location()
+                if deadline >= 0 || refusal != 38 {
+                    failure = -long(refusal)
+                } else {
+                    pooled = true
                 }
 
                 process = -1
@@ -5140,7 +5201,7 @@ long WaitSpawned(int* state, int outFd, byte* outReader, int errFd, byte* errRea
             close(process)
         }
 
-        if state[1] == 0 && (failure == 0 || failure == -4100) {
+        if state[1] == 0 && (failure == 0 || failure == -4100) && !pooled {
             mut int r = waitpid(state[0], state + 4, 0)
             while r < 0 && *__errno_location() == 4 {
                 r = waitpid(state[0], state + 4, 0)
@@ -5157,6 +5218,23 @@ long WaitSpawned(int* state, int outFd, byte* outReader, int errFd, byte* errRea
     }
 
     Release(memory, 65536 + 128)
+    if pooled && failure == 0 {
+        mut int child = 0
+        raw {
+            child = state[0]
+        }
+
+        long reaped = ChildWaited(child)
+        raw {
+            if reaped < 0 {
+                failure = reaped
+            } else {
+                state[4] = int(reaped)
+                state[1] = 1
+            }
+        }
+    }
+
     if failure < 0 {
         return failure
     }
@@ -5409,7 +5487,7 @@ long Lift(int* fds, long k) {
 //
 // With `Timeout(d)` the bound runs from the start the child's report says, read on the monotonic clock and
 // held at the largest `long` where it passes it; the child's end is polled with its pipes through a
-// descriptor of the process, `pidfd_open` (434 on x86-64), as Rust's `Child` waits on one on Linux, which a
+// descriptor of the process, `pidfd_open` (434 on every architecture), as Rust's `Child` waits on one on Linux, which a
 // call with no bound opens too (S10). When the
 // bound has passed, a bound of 0 or below at the first look, the pipes are closed unread, so that a descriptor
 // another process still holds does not hold the call; a child that has not ended is killed with `SIGKILL` (9)
@@ -5601,6 +5679,8 @@ long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err,
     }
 
     mut long waitResult = 0
+    mut bool pooled = false
+    mut int child = 0
     raw {
         // the layout of the memory: the buffer of a read, 65536 bytes; 128 bytes for the nine descriptors (0),
         // the room a fall over the wait for the child reads (36, `ChildDropped`), the child's report (48), the four
@@ -5865,13 +5945,19 @@ long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err,
         }
 
         // S10: the child's end as an entry of `poll` with a bound or without one (issue 661, Q14 (a)); where the system refuses
-        // the descriptor, a call with no bound waits for the child in `waitpid` after its pipes (§12, assumed there)
+        // the descriptor, `ENOSYS` alone, a call with no bound waits for the child after its pipes in a job on the pool of threads
+        // for blocking calls (`ChildWaited`), and any other failure of the descriptor ends the call with it, the child killed and
+        // waited for, as a call with a bound ends (§12: the owner, 2026-11-28, issue 39, comment 7240793758; the kill assumed there)
         if failure == 0 && purpose != 2 {
             process = int(syscall(434, long(pid), long(0)))
             if process < 0 {
-                if bounded {
-                    failure = -long(*__errno_location())
+                int refusal = *__errno_location()
+                if bounded || refusal != 38 {
+                    failure = -long(refusal)
                     kill(pid, 9)
+                } else {
+                    pooled = true
+                    child = pid
                 }
 
                 process = -1
@@ -5911,7 +5997,7 @@ long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err,
             k = k + 2
         }
 
-        if pid > 0 {
+        if pid > 0 && !pooled {
             mut int r = waitpid(pid, waited, 0)
             while r < 0 && *__errno_location() == 4 {
                 r = waitpid(pid, waited, 0)
@@ -5936,6 +6022,14 @@ long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err,
     }
 
     Release(memory, size)
+    if pooled {
+        // S10: the wait made once the mapping is given back, so that a fall over it leaves the job alone, which the drain gives back
+        long reaped = ChildWaited(child)
+        if waitResult == 0 {
+            return reaped
+        }
+    }
+
     return waitResult
 }
 

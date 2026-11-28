@@ -42,7 +42,11 @@ definition, as Rust's `T: Send` (§6, the owner, 2026-11-27, #519, comment 72153
 *(assumed, as §6 marks them: `Crosses` met by a type's structure, a value of a type parameter
 without it in a message `send-needs-word` at the definition, at the line of the method's parameter or
 result whose type is that parameter, with a word or none, since such a parameter may stand for a type
-that never crosses, as Rust sends no `T` without `Send`, moved or not (U12), and a `spawn` whose type argument
+that never crosses, as Rust sends no `T` without `Send`, moved or not (U12), so that the error stands
+with `move` written too, the word it names being the limit `Crosses` and not a word at the call, and
+outside the order of the line that names an interface, a generic actor that names an interface with its
+own type parameter standing open with T19's question (§14), the place of its `send-needs-word` part of
+that question, and a `spawn` whose type argument
 does not cross `type-mismatch` there, as an argument that does not meet its limit is (T19))*; the
 build says `not supported` to a generic actor.
 
@@ -53,7 +57,7 @@ method taking no `within` (U36, U41), a `within` at such a call and on the inter
 line, as at any call that is no call through an actor's reference (U41), and its crash and deadline at the line of that call (U20);
 `send` before any call through the interface is `syntax`, whatever the value holds, since `send`
 stands before a call through an actor's reference by its written type, its text naming the
-interface's method (U6); a parameter or a result of a
+interface's method (U6); a parameter not written `move`, or a result, of a
 method of such an interface that does not cross into an actor with no word is `send-needs-word`
 (U12) at the line that names the interface, since no word stands at a call through it but the
 `move` of a parameter written `move`; `==` and a
@@ -76,7 +80,8 @@ result that does not cross gets one error at that line, the first of `pointer-cr
 `send-needs-word` and `mut-in-message` that applies to it, as U16 orders an argument's (the same
 comment, "Each parameter, U16's order (Recommended)") *(assumed, as §6 marks it: the errors of that
 line in the order of the interfaces after the actor's name, of each interface's methods as its source
-writes them, and of each method's parameters, then its result, as U16 orders a call's arguments)*; an arm of another interface the actor names
+writes them, and of each method's parameters, then its result, as U16 orders a call's arguments, the
+actor's `missing-member` errors at that line standing before them, as the build reports them, a reading of the build)*; an arm of another interface the actor names
 takes such a value, tested at run time as C4 tests a class that implements both (the same comment,
 "Yes, run-time test (Recommended)"), and an actor that names the interface counts where C4 counts the
 classes of the program, for the cases an arm of the interface covers and for `unreachable-arm` (the
@@ -533,7 +538,8 @@ interface Holder {
 }
 
 // a call through the interface would carry the pointer into the actor, so the line that names the interface refuses it; the
-// method's own pointer parameter raises nothing at its declaration, `pointer-crosses` standing at a message's argument (U12)
+// method's own pointer parameter raises nothing at its declaration, a call through the actor's own reference meeting
+// `pointer-crosses` at its argument (U12), and the interface's at the line that names it (U1)
 actor Keeper : Holder {
     pub void Hold(long* p) {
         print(1)
@@ -579,6 +585,29 @@ actor Sink : Logger {
 
 Logger l = spawn Sink()
 send l.Note("a")
+```
+
+Case: [actors/call-loop-interface-this.kz](../corpus/actors/call-loop-interface-this.kz)
+```kurz
+// `s` is a local of the interface's type set from `this`, no local of the actor's own type, so the call
+// through it is a call through `Store`, an edge to every actor that implements it, `Cache` among them, and
+// the edge from `Cache` to itself is `call-loop` at the call (U57; §6: the owner, 2026-11-27, #39, comment
+// 7220200988, "An edge like any (Recommended)"); `vouch-interface-this.kz` takes the edge out with `vouch`
+interface Store {
+    long Get()
+}
+
+actor Cache : Store {
+    pub long Get() => 1
+
+    pub long Again() {
+        Store s = this
+        return s.Get() + 1
+    }
+}
+
+c = spawn Cache()
+print(c.Get())
 ```
 
 Case: [actors/interface-call-loop.kz](../corpus/actors/interface-call-loop.kz)
@@ -4174,8 +4203,11 @@ Case: [system/park-file-drained.kz](../corpus/system/park-file-drained.kz)
 // one more. `Reader`'s read of a file makes the pool before the first count. An opening that ended after the fall, its descriptor
 // closed as that one's is, would give the same count, and the test of the suite
 // `FileTests.A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall` runs this file on a runtime whose fall
-// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. S10 alone is
-// the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes through
+// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. The case and
+// its test rest on a margin of time that no rule fixes: the opening ends and the scheduler takes its end within the 0.3 seconds
+// between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in; an end after the throw passes the case unseen and
+// ends the test's run with 71. S10 alone is the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes
+// through
 string Text(Bytes bytes) {
     text = string.FromUtf8(bytes) else {
         InvalidUtf8 => "?"
@@ -6772,8 +6804,8 @@ its whole cores, rounded down and at least 1, as Rust's `available_parallelism` 
 `KURZ_THREADS` ends the process before its first statement with the line `error: threads-variable
 (<the value>)` on standard error and the exit code 1, as a bad `KURZ_LOG` ends it with `log-filter`
 (P5) *(assumed in §6)*. A program built for Linux reads `KURZ_THREADS` only where it has a `spawn` or a form that
-splits its work, a build for Windows reading it nowhere, so that no value of it ends a start there (§2), the forms that start the worker threads, as it reads `KURZ_LOG` (P5) *(assumed in
-§6: the form that splits its work)*, and a value that is not UTF-8 ends its start with `error: threads-variable (not
+splits its work, the forms that start the worker threads, as it reads `KURZ_LOG` (P5) *(assumed in
+§6: the form that splits its work)*, a build for Windows reading it nowhere, so that no value of it ends a start there (§2, assumed there), and a value that is not UTF-8 ends its start with `error: threads-variable (not
 unicode)` (§6, the owner, 2026-11-26, #519, comment 7189038384). A worker thread that the system refuses at its start ends the program with an
 error line and an id of its own and the exit code 1, as tokio's `Builder::build` returns an
 `io::Error` (§6, the owner, 2026-11-17, #572, comment 6961064484, Q2, "Error line + exit 1
@@ -6798,13 +6830,15 @@ owner, 2026-11-26, #519, comment 7198702144, 1); a supervisor that is running ac
 ends or waits (U22) *(assumed in §6)*. In a case marked `// threads: 1` (chapter 0) one thread runs the
 actors that are ready first in, first out, the top-level code's wait running them (§6, the owner,
 2026-11-17, #570, comment 6961064167, Q1, "FIFO, as the build (Recommended)"), under any seed of
-`kurz test` (Y11; §2, the owner, 2026-11-27, issue 657, comment 7215317771, Q4), the mark being the
+the runner's build of it (Y11; §2, the owner, 2026-11-27, issue 657, comment 7215317771, Q4), the mark being the
 corpus runner's, as `// expect:` is, so that the same file run with `kurz test` by hand takes the order
-its seed draws where its count of threads is more than 1 (Y11; §2, the owner, 2026-11-28, issue 39,
-comment 7236862019, Q1 of comment 7228411861). A program built for
+its seed draws where its count of threads is more than 1 or the build is for Windows (Y11; §2, the owner, 2026-11-28, issue 39,
+comment 7236862019, Q1 of comment 7228411861, the build for Windows assumed there). A program built for
 Linux and run with `KURZ_THREADS` set to 1 runs so too, every actor on the main thread (§6, the owner,
 2026-11-27, #519, comment 7215317481, Q5 of comment 7207859311) and first in, first out, as the one thread runs them (§6, the owner,
-2026-11-17, #570, comment 6961064167, Q1), and so does a build of `kurz test` for Linux whose count is
+2026-11-17, #570, comment 6961064167, Q1), and so does one whose count is 1 because, where `KURZ_THREADS` is
+not set, the process may use one core (§2, the owner, 2026-11-28, issue 39, comment 7236862019, Q5 of
+comment 7228411861), and so does a build of `kurz test` for Linux whose count is
 1, `KURZ_THREADS` set to 1 or, where it is not set, a process that may use one core, under any seed (Y11;
 §2, the owner, 2026-11-28, issue 39, comment 7236862019, Q5 of comment 7228411861), a build for Windows
 reading no `KURZ_THREADS`; the tests of `kurz test` run every actor on one thread, with a count of more
@@ -8997,28 +9031,7 @@ print(a.Save())
 
 Case: [actors/call-loop-unreached.kz](../corpus/actors/call-loop-unreached.kz)
 
-Case: [actors/vouch-interface-this.kz](../corpus/actors/vouch-interface-this.kz)
-```kurz
-// `s` is a local of the interface's type set from `this`, no local of the actor's own type, so the call
-// through it is a call through `Store`, an edge to every actor that implements it, `Cache` among them (U57),
-// which `vouch` takes out of the graph of U56 as before any call through the interface; without the word
-// the build says `call-loop` at that line
-interface Store {
-    long Get()
-}
-
-actor Cache : Store {
-    pub long Get() => 1
-
-    pub long Again() {
-        Store s = this
-        return vouch s.Get() + 1
-    }
-}
-
-c = spawn Cache()
-print(c.Get())
-```
+Case: [actors/call-loop-interface-this.kz](../corpus/actors/call-loop-interface-this.kz)
 
 ### U58 (decided, §6) `vouch`
 
@@ -9188,6 +9201,27 @@ Case: [actors/vouch-same-chain.kz](../corpus/actors/vouch-same-chain.kz)
 Case: [actors/vouch-own-method.kz](../corpus/actors/vouch-own-method.kz)
 
 Case: [actors/vouch-interface-this.kz](../corpus/actors/vouch-interface-this.kz)
+```kurz
+// `s` is a local of the interface's type set from `this`, no local of the actor's own type, so the call
+// through it is a call through `Store`, an edge to every actor that implements it, `Cache` among them (U57),
+// which `vouch` takes out of the graph of U56 as before any call through the interface; without the word
+// the build says `call-loop` at that line, as `call-loop-interface-this.kz` holds
+interface Store {
+    long Get()
+}
+
+actor Cache : Store {
+    pub long Get() => 1
+
+    pub long Again() {
+        Store s = this
+        return vouch s.Get() + 1
+    }
+}
+
+c = spawn Cache()
+print(c.Get())
+```
 
 ### U59 (decided, §6, §12) A `vouch` that covers no loop
 

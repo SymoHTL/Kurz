@@ -8,8 +8,11 @@
 // ends only once a writer opens the FIFO and closes it, and its wait for the child with no bound parks `Runner` in the poller on
 // the descriptor of the child's process (S10), so that the one thread runs `Ticker` meanwhile and the top-level code goes on to
 // write the FIFO. A runtime that waited for such a child in `waitpid` on the thread that runs every actor would wait without end,
-// since nothing could open the FIFO to write. S10 alone is the subject, the wait for a spawned child with no pipe and no bound in
-// the poller; S19 and U18 it passes through
+// since nothing could open the FIFO to write. The output holds where the system gives the descriptor of the child's process
+// (`pidfd_open`, Linux 5.3 and on), and where it refuses it with `ENOSYS`, the wait then a job on the pool of threads for blocking
+// calls, which leaves the one thread free (S10; the owner, 2026-11-28, issue 39, comment 7240793758); any other failure of the
+// descriptor ends the wait with the system's error, where this output does not hold. S10 alone is the subject, the
+// wait for a spawned child with no pipe and no bound in the poller; S19 and U18 it passes through
 void | IoError | ExitError Reads() {
     child = Command.New("sh").Arg("-c").Arg("cat park-spawn-wait > /dev/null").Spawn()
     child.Wait()

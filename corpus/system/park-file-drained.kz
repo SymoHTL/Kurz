@@ -15,8 +15,11 @@
 // one more. `Reader`'s read of a file makes the pool before the first count. An opening that ended after the fall, its descriptor
 // closed as that one's is, would give the same count, and the test of the suite
 // `FileTests.A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall` runs this file on a runtime whose fall
-// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. S10 alone is
-// the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes through
+// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. The case and
+// its test rest on a margin of time that no rule fixes: the opening ends and the scheduler takes its end within the 0.3 seconds
+// between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in; an end after the throw passes the case unseen and
+// ends the test's run with 71. S10 alone is the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes
+// through
 string Text(Bytes bytes) {
     text = string.FromUtf8(bytes) else {
         InvalidUtf8 => "?"

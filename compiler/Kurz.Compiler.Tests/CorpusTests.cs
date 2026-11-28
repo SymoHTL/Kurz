@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Corpus;
@@ -395,28 +396,27 @@ public sealed class CorpusTests
     /// A case that declares a C function the runtime or the standard library declares gives it the types one of their declarations
     /// gives it (knowledge/a-c-function-is-declared-as-the-runtime-declares-it.md): the emitter keeps one declaration for each text,
     /// so that another type of a parameter is a second declaration of one name, which clang refuses where the program reaches both
-    /// calls and which builds unseen where it reaches the case's call alone.
+    /// calls and which builds unseen where it reaches the case's call alone. Each target has a set of its own, `runtime/common/`,
+    /// `std/`, the system's directory and the architecture's, and a case is held to the set of every target it builds for, the
+    /// targets of its `// system:` line alone where it has one, so that one target's shape of a name passes no case on another.
     /// </summary>
     [Fact]
     public void A_case_declares_a_c_function_as_the_runtime_and_the_standard_library_declare_it()
     {
-        var declared = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
-        var files = Directory.EnumerateFiles(Path.Combine(Root, "runtime"), "*.kz", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(Path.Combine(Root, "std"), "*.kz", SearchOption.AllDirectories));
-        foreach (var file in files)
+        var targets = new Dictionary<string, Dictionary<string, SortedSet<string>>>(StringComparer.Ordinal);
+        var shared = Directory.EnumerateFiles(Path.Combine(Root, "runtime", "common"), "*.kz", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(Path.Combine(Root, "std"), "*.kz", SearchOption.AllDirectories)).ToList();
+        foreach (var system in new[] { "linux", "windows" })
         {
-            foreach (var function in CFunctions(file))
+            var own = Directory.EnumerateFiles(Path.Combine(Root, "runtime", system), "*.kz", SearchOption.TopDirectoryOnly).ToList();
+            foreach (var arch in Directory.EnumerateDirectories(Path.Combine(Root, "runtime", system)))
             {
-                if (!declared.TryGetValue(function.Name, out var shapes))
-                {
-                    shapes = new SortedSet<string>(StringComparer.Ordinal);
-                    declared[function.Name] = shapes;
-                }
-
-                shapes.Add(Shape(function));
+                var files = shared.Concat(own).Concat(Directory.EnumerateFiles(arch, "*.kz", SearchOption.AllDirectories));
+                targets[$"{system}/{Path.GetFileName(arch)}"] = Declared(files.SelectMany(CFunctions));
             }
         }
 
+        Assert.Equal(["linux/arm64", "linux/x86-64", "windows/arm64", "windows/x86-64"], targets.Keys.Order(StringComparer.Ordinal));
         var held = 0;
         var wrong = new List<string>();
         foreach (var relativePath in CaseFiles())
@@ -427,21 +427,83 @@ public sealed class CorpusTests
                 continue; // a case that does not compile is never emitted, and no declaration of it meets the runtime's
             }
 
-            foreach (var function in tree.Statements.OfType<ExternBlock>().SelectMany(b => b.Functions))
-            {
-                if (declared.TryGetValue(function.Name, out var shapes))
-                {
-                    held++;
-                    if (!shapes.Contains(Shape(function)))
-                    {
-                        wrong.Add($"{relativePath}:{function.Line}: {Shape(function)}, where the runtime or the standard library has {string.Join(" or ", shapes)}");
-                    }
-                }
-            }
+            var (unlike, named) = Unlike(targets, header.RunsOn, tree.Statements.OfType<ExternBlock>().SelectMany(b => b.Functions), relativePath);
+            wrong.AddRange(unlike);
+            held += named;
         }
 
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
         Assert.True(held >= 10, $"only {held} declarations of the corpus name a C function the runtime or the standard library declares");
+    }
+
+    [Fact]
+    public void A_shape_of_one_target_passes_no_case_that_builds_for_another()
+    {
+        // the positive control of the fact before: a name two targets declare with two shapes, `pick`, holds a case that builds for
+        // both to each target's shape, and a case of the one system to that system's alone
+        static IEnumerable<ExternFunction> Of(string text) =>
+            Parser.Parse(SourceText.FromBytes("c.kz", Encoding.UTF8.GetBytes(text), out _)!, new DiagnosticBag()).Statements.OfType<ExternBlock>().SelectMany(b => b.Functions);
+        var targets = new Dictionary<string, Dictionary<string, SortedSet<string>>>(StringComparer.Ordinal)
+        {
+            ["linux/x86-64"] = Declared(Of("extern \"C\" {\n    int pick(int n)\n}\n")),
+            ["windows/x86-64"] = Declared(Of("extern \"C\" {\n    long pick(long n)\n}\n")),
+        };
+        var linuxShape = Of("extern \"C\" {\n    int pick(int n)\n}\n").ToList();
+        Assert.Equal((0, 1), (Unlike(targets, "linux", linuxShape, "a.kz").Wrong.Count, Unlike(targets, "linux", linuxShape, "a.kz").Named));
+        var both = Unlike(targets, null, linuxShape, "a.kz");
+        Assert.Equal(["a.kz:2: int pick(int), where the runtime and the standard library of windows/x86-64 have long pick(long)"], both.Wrong);
+        Assert.Equal(1, both.Named);
+    }
+
+    /// <summary>The shapes of <paramref name="functions"/> by their names.</summary>
+    private static Dictionary<string, SortedSet<string>> Declared(IEnumerable<ExternFunction> functions)
+    {
+        var declared = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        foreach (var function in functions)
+        {
+            if (!declared.TryGetValue(function.Name, out var shapes))
+            {
+                shapes = new SortedSet<string>(StringComparer.Ordinal);
+                declared[function.Name] = shapes;
+            }
+
+            shapes.Add(Shape(function));
+        }
+
+        return declared;
+    }
+
+    /// <summary>
+    /// The declarations of <paramref name="functions"/>, the C functions of the case at <paramref name="place"/>, that a target the case
+    /// builds for declares with other types, each target of <paramref name="runsOn"/> where it is not null, one line for each, and the
+    /// count of the case's declarations that name a function some target it builds for declares.
+    /// </summary>
+    private static (List<string> Wrong, int Named) Unlike(Dictionary<string, Dictionary<string, SortedSet<string>>> targets, string? runsOn, IEnumerable<ExternFunction> functions, string place)
+    {
+        var wrong = new List<string>();
+        var named = 0;
+        foreach (var function in functions)
+        {
+            var seen = false;
+            foreach (var (target, declared) in targets.Where(t => runsOn is null || t.Key.StartsWith(runsOn + "/", StringComparison.Ordinal)))
+            {
+                if (declared.TryGetValue(function.Name, out var shapes))
+                {
+                    seen = true;
+                    if (!shapes.Contains(Shape(function)))
+                    {
+                        wrong.Add($"{place}:{function.Line}: {Shape(function)}, where the runtime and the standard library of {target} have {string.Join(" or ", shapes)}");
+                    }
+                }
+            }
+
+            if (seen)
+            {
+                named++;
+            }
+        }
+
+        return (wrong, named);
     }
 
     /// <summary>The C functions the <c>extern "C"</c> blocks of the file at <paramref name="path"/> declare.</summary>
