@@ -2345,7 +2345,12 @@ arguments are copied into the receiver's heap at its turn, and a result into the
 `MessageQueued`, `Adopted`, `ResultHeap`, `ResultOwn`); an ended actor's first page is freed once every thread passed a turn since
 (T16 2), and a message's heap of its own when the message ends, its memory taken back the same way, once every thread
 passed a turn since (issue 519, comment 7192965131: `Deferred`, `Reclaimed`, `Reclaims`), a worker storing the epoch at its
-turn with a fence of sequential consistency after it (`WorkerTurn`), as the main thread's pin does, the main thread reading the
+turn with a fence of sequential consistency after it (`WorkerTurn`), as the main thread's pin does; a worker that parks puts its
+list of the frees on the scheduler's with one compare-exchange, its epoch the largest count before it counts itself parked, and a
+thread that makes frees takes that list with one exchange, the main thread among them, its epoch held, where its wait finds
+nothing left to run, before it raises `deadlock`, as crossbeam-epoch pushes a thread's bag of garbage to its global queue (issue
+678, comment 7244105840: `Flushed`, `LeftFrees`, `FreeKept`, `RootReclaimed`; `ThreadsTests` holds the order of a call pushed
+after the end's drain, in which the free waited on a parked worker's list and the wait raised `deadlock`); the main thread reading the
 block of its call's message after the push only under the lock of the process, where its wait found nothing left to run (`Answer`),
 and holding its epoch around a `send` or a call of the top-level code (`Pinned`). A message on one thread pays, at each form on its path
 that only the worker threads go on in, the test of the worker threads, a load and a branch, and no call (the owner, 2026-11-26, issue 519, comment
