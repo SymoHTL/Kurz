@@ -201,6 +201,9 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
 {
     /// <summary>J4, J7: the word of the keyword whose use this block fills, whose template's free names the checker reads; null for any other block.</summary>
     public string? Expands { get; init; }
+
+    /// <summary>Z1: the block <c>parallel { ... }</c>, whose statements run at once and which is no scope, the names its statements declare standing after it (Z2); false for any other block.</summary>
+    public bool Parallel { get; init; }
 }
 
 /// <summary>

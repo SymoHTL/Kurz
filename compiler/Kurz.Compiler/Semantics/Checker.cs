@@ -707,6 +707,9 @@ public sealed partial class Checker
                 case AssignOrDeclare a:
                     reservedTopLevel.Add(a.Name);
                     break;
+                case Block { Parallel: true } p:
+                    CollectReserved(p.Statements); // Z2: the names its statements declare stand at the outermost level
+                    break;
                 default:
                     break;
             }
@@ -2385,6 +2388,8 @@ public sealed partial class Checker
         {
             case Block { Expands: { } word } b when keywordsByWord.TryGetValue(word, out var keyword):
                 return CheckExpansion(b, keyword);
+            case Block { Parallel: true } p:
+                return CheckParallel(p); // Z1
             case Block b:
                 return CheckBlock(b);
             case VariableDeclaration v:
@@ -2873,9 +2878,9 @@ public sealed partial class Checker
         if (variable is not null)
         {
             RequireRawForState(variable, a.Line);
-            if (captured)
+            if (Taken(variable, captured, a.Name, "assign it") is { } taken)
             {
-                Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{a.Name}` and cannot assign it (F11)");
+                Report(ErrorIds.CaptureAssign, a.Line, taken);
             }
             else if (!variable.Mut)
             {
@@ -3017,9 +3022,9 @@ public sealed partial class Checker
             {
                 // a value the checker does not read, a class instance among them: whether the path changes is its chapter's question (K1, K2)
             }
-            else if (captured)
+            else if (Taken(variable, captured, name.Name, "change it") is { } taken)
             {
-                Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{name.Name}` and cannot change it (F11)");
+                Report(ErrorIds.CaptureAssign, a.Line, taken);
             }
             else if (!variable.Mut)
             {

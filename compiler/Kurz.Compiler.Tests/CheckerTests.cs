@@ -9359,4 +9359,58 @@ public sealed class CheckerTests
         // the positive control: the same actor whose block names a value of its own
         Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "1", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_reads_no_variable_another_statement_assigns()
+    {
+        // Z2: the names the statements declare stand after the block, and in the top-level code a top-level function declares none of them
+        // (F16); Z3: a read of another statement's variable, an earlier one's or one a statement written after it declares, in a block, a
+        // lambda or a `parallel` block of the statement, is `sibling-read` at the read
+        Assert.Empty(Errors("parallel {\n    a = 1\n    b = 2\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 7)], Errors("parallel {\n    a = 1\n    b = 2\n}\n\nint F() {\n    a = 3\n    return a\n}\n\nprint(a + b + F())\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 2)], Errors("parallel {\n    b = a + 1\n    a = 2\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("n = 3\nparallel {\n    a = 1\n    if n > 1 {\n        print(a)\n    }\n}\nprint(a)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("int Apply(() => int f) => f()\n\nparallel {\n    a = 1\n    b = Apply(() => a)\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("parallel {\n    a = 1\n    parallel {\n        b = 2\n        c = a\n    }\n}\nprint(b + c)\n"));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_assigns_no_variable_declared_before_it_or_by_another_statement()
+    {
+        // Z4 (assumed): an assignment, a change through a path and passing as `mut` of a variable from before the block or of another
+        // statement are `capture-assign` at the change, in the block's own text; a variable of the statement's own changes as any does
+        Assert.Equal([(ErrorIds.CaptureAssign, 3)], Errors("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
+        Assert.EndsWith("(Z4, F11)", ErrorText("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 4)], Errors("parallel {\n    mut a = 1\n    b = 2\n    a = 3\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 5)], Errors("data P(int X)\n\nmut p = P(1)\nparallel {\n    p.X = 2\n    q = 1\n}\nprint(p.X + q)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 7)], Errors("void Bump(mut int x) {\n    x = x + 1\n}\n\nmut n = 0\nparallel {\n    Bump(mut n)\n    m = 1\n}\nprint(n + m)\n"));
+        Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        mut x = i\n        x = x + 1\n        print(x)\n    }\n    y = 3\n}\nprint(y)\n"));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_takes_values_and_a_mutable_instance_only_after_copy()
+    {
+        // Z5: a value and an immutable instance with no word, a mutable instance after `copy`, and one read bare is `capture-needs-word` at
+        // the name; an instance the statement makes is its own; a read inside a `parallel` block of a statement reports once
+        const string box = "class Box(mut int N)\nclass Point(int X)\n\nint Get(Box x) => x.N\n\n";
+        Assert.Empty(Errors(box + "b = Box(1)\np = Point(2)\nn = 3\nparallel {\n    v = Get(copy b) + p.X + n\n    w = 1\n}\nprint(v + w)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(box + "b = Box(1)\nparallel {\n    v = Get(copy b)\n    w = b.N\n}\nprint(v + w)\n"));
+        Assert.Empty(Errors(box + "parallel {\n    for i in [1] {\n        b = Box(i)\n        print(b.N)\n    }\n    w = 2\n}\nprint(w)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(box + "b = Box(1)\nparallel {\n    parallel {\n        v = b.N\n        w = 1\n    }\n    z = 2\n}\nprint(v + w + z)\n"));
+    }
+
+    [Fact]
+    public void What_this_build_does_not_read_in_a_parallel_block_is_not_supported()
+    {
+        // Z1 (#525, Q14 (a), the default while the question is open): a `return` or a `break` that leaves a statement, where one of a loop
+        // inside the statement stays the loop's; Z5: `move` of a variable from before the block, and a method of the actor around it
+        NotSupportedAt(4, "Z1", "int F(int n) {\n    parallel {\n        if n > 1 {\n            return n\n        }\n        m = 1\n    }\n\n    return m\n}\n\nprint(F(1))\n");
+        NotSupportedAt(4, "Z1", "for i in [1, 2] {\n    parallel {\n        if i > 1 {\n            break\n        }\n        m = i\n    }\n    print(m)\n}\n");
+        Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        if i > 1 {\n            break\n        }\n        print(i)\n    }\n    m = 1\n}\nprint(m)\n"));
+        NotSupportedAt(7, "Z5, U12", "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nb = Box(1)\nparallel {\n    v = Take(move b)\n    w = 1\n}\nprint(v + w)\n");
+        const string actor = "actor A {\n    pub int Get() => 1\n\n    pub int Go() {\n        parallel {\n            x = @\n            y = 1\n        }\n\n        return x + y\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
+        NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "this.Get()", StringComparison.Ordinal));
+        Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "2", StringComparison.Ordinal)));
+    }
 }

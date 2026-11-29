@@ -184,6 +184,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Theory]
     [InlineData("keyword if <block body> {\n    body\n}\n", "keyword-redefined", 1)]
     [InlineData("keyword within <block body> {\n    body\n}\n", "keyword-redefined", 1)]
+    [InlineData("keyword parallel <block body> {\n    body\n}\n", "keyword-redefined", 1)]
     [InlineData("keyword twice <block body> {\n    body\n}\n\nkeyword twice <block body> {\n    body\n}\n", "keyword-redefined", 5)]
     [InlineData("keyword twice <block body> <int n> {\n    body\n}\n", "syntax", 1)]
     [InlineData("keyword twice <block body> {\n    f(body)\n}\n", "syntax", 1)]

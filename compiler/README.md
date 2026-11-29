@@ -7,9 +7,9 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
   skipped, the two-byte line break of Windows editors read as one, in a `"""` block too), `Syntax/`
   turns it into tokens and a syntax tree (the syntax of chapters 1 to 11: every declaration,
   statement and expression form the reference shows; and chapter 21's keywords, each use where a
-  statement stands filled from its template, the section "What the parser fills of a keyword"), `Semantics/` checks a tree the parser read
+  statement stands filled from its template, the section "What the parser fills of a keyword", and chapter 22's `parallel` block), `Semantics/` checks a tree the parser read
   without an error against the rules of chapters 1 to 3, 5, 6, 8 to 10, the raw forms of 11 and
-  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10) (the section "What the checker reads" below) and says `not supported` to a construct of the
+  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10), and 22's `parallel` block (the section "What the checker reads" below) and says `not supported` to a construct of the
   other chapters, and keeps what it found out, node by node, for a code generator
   (`Semantics/SemanticModel.cs`: the type and constant of every expression, the variable or
   function every name means, the variable every declaration makes, the function every call picks
@@ -2250,6 +2250,12 @@ choice Rust refuses raises `invalid-ordering-at-run-time` at the call's line (`E
 `EmitterTests` pins the instructions and the choice). A view crossing into an actor, or out of one as
 a waiting call's result, is the checker's `pointer-crosses`, as a pointer's crossing is (U12, R19).
 
+A `parallel` block (Z1) is emitted as its statements one after another, in the order they are written,
+on the caller's thread and in the scope around the block, so that the variables they declare live to
+the end of that scope (Z2); a statement's error case and its exception leave as those of any statement
+do, the earliest statement's first (Z6, Z7). No thread, split or heap is made for the block (issue 525,
+comment 7249734733, Q13 (a), the default while the question is open).
+
 ### The tests and `check`
 
 `check condition` (Y6) is emitted in every build: its condition, and where it is one of the six
@@ -3296,6 +3302,16 @@ keep a lambda and the corpus case of a throw in the text of an instantiation, ev
 `ThrowSets.Kinds`, the walk of every corpus case and of `std/`, a runtime that
 throws nothing, and a kind of `RuntimeKind` for each run-time row of the error table and one for `invalid-argument`
 after them.
+
+The checker reads chapter 22's `parallel` block (`Semantics/Checker.Parallel.cs`): its statements in
+the scope around it (Z2), a name a statement written after another declares standing, while that other
+is read, for a variable of the error type that counts as a sibling's; `sibling-read` at a read of a
+sibling's variable (Z3); `capture-assign` at a change of a variable from before the block or of a
+sibling, in the places that give it for a lambda (Z4, F11); and what a statement takes from before the
+block by U12's crossing, `capture-needs-word` at a mutable instance read without `copy` (Z5). It says
+`not supported` to a `return`, `break` or `continue` that would leave a statement, to `move` of a
+variable from before the block, to a statement that names `this` or a member of the type around it, and
+to a value that reaches a pointer or a view, that no word makes cross or that the build does not copy.
 
 ### What the checker does not read
 

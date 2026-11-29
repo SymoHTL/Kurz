@@ -1,0 +1,223 @@
+# 22. Parallel work
+
+A `parallel` block runs its statements at once, as rayon's `join` in Rust runs its two closures and
+C#'s `Task.WhenAll` the tasks started together (§6, "Parallel work"; issue 525, the owner, 2026-11-13,
+comment 6850177383, Q1, "View + parallel block (Recommended)", and the answers of comments 6850539472
+and 6853074945, each rule marked as it stands). This chapter holds the block. Section 6's other form,
+the parallel view `xs.Parallel()`, has no rule in this chapter.
+
+### Z1 (decided, §6) `parallel { ... }`
+
+`parallel`, where a statement starts and before a block that opens on its line (C1), is a `parallel`
+block, whose statements run at once (§6, "Forms", Q1). Anywhere else `parallel` is a name, as the words
+of section 6 are (§6, 2026-11-13, issue 519, Q10); a keyword named `parallel` is `keyword-redefined`
+(J9). Any statement may stand in the block, a loop, a block and a `parallel` block among them, and the
+block stands wherever a statement does *(assumed: the record's "its statements", read in the product
+pass of issue 525, comment 7249734733)*. This build runs the statements one after another on the
+caller's thread, in the order they are written, so that what a program prints is one of the orders a
+run at once can give and the block gives no speed, and it says `not supported` to a `return`, `break`
+or `continue` that would leave a statement, a jump inside a lambda or a loop of the statement staying
+that lambda's or loop's (issue 525, comment 7249734733, Q13 (a) and Q14 (a), the defaults while the
+questions are open).
+
+Case: [parallel/two-statements.kz](../corpus/parallel/two-statements.kz)
+```kurz
+int Sum(int x, int y) {
+    parallel {
+        a = x * 2
+        b = y + 1
+    }
+    return a + b
+}
+
+// the block is no scope: the names its statements declare stand after it
+parallel {
+    c = 2
+    d = 3
+}
+print(c + d)
+print(Sum(2, 2))
+```
+
+Case: [parallel/word-is-a-name.kz](../corpus/parallel/word-is-a-name.kz)
+```kurz
+// `parallel` is a word only before a block where a statement starts
+parallel = 3
+print(parallel)
+```
+
+### Z2 (assumed, §6) The block is no scope
+
+The block is no scope, unlike every other block (§3, "Lifetimes"): the variables its statements
+declare stand after it, to the end of the block around it (§6, "Forms", Q1). A statement declares, by
+`name = value` (V8) or by a declaration (V1), the names no variable before the block holds, at its own
+level, a `parallel` block at that level among it; a variable declared in a block inside the statement
+is that block's alone *(assumed: what section 8's `name = expression` gives a statement of the block,
+which no answer named, §6, "Forms")*. In the top-level code the names the block declares are
+variables of its outermost level, which a top-level function does not declare (F16).
+
+Case: [parallel/two-statements.kz](../corpus/parallel/two-statements.kz)
+
+### Z3 (decided, §6) `sibling-read`
+
+A statement that reads a variable another statement of the same block assigns is the compile error
+`sibling-read`, at the read, since the statements run at once (§6, the owner, 2026-11-13, issue 525,
+comment 6850539472, "Compile error (Recommended)"; assumed: the name, which the question did not ask).
+A read in a block, a lambda or a `parallel` block of the statement counts, and so does a read of a name
+that a statement written after it declares. A statement that needs another's value stands after the
+block.
+
+Case: [parallel/sibling-read.kz](../corpus/parallel/sibling-read.kz)
+```kurz
+// the second statement reads `a`, which the first assigns, while both run at once
+parallel {
+    a = 2
+    b = a + 1
+}
+print(b)
+```
+
+### Z4 (assumed, §6) A statement assigns no variable of another
+
+A statement assigns no variable declared before the block or by another statement of it, as a lambda
+assigns none around it (F11): an assignment of one, a change through a path from it and passing it as
+`mut` are `capture-assign`, at the change *(assumed: what section 4's rule that a lambda cannot assign
+the variables around it, 2026-10-02, gives a statement of the block, which no answer named, §6,
+"Forms")*. A variable the statement declares is its own and changes as any variable does.
+
+Case: [parallel/assigns-before.kz](../corpus/parallel/assigns-before.kz)
+```kurz
+// a statement runs beside the others and assigns no variable declared before the block
+mut total = 0
+parallel {
+    a = 2
+    total = 3
+}
+print(total + a)
+```
+
+### Z5 (decided, §6) What a statement takes
+
+A statement takes values, immutable class instances and actors' references freely, and a mutable
+class instance from before the block only after `copy` at its use, the argument of a call, which makes
+a deep copy where the statement runs; a read with no word is `capture-needs-word`, at the first such
+read, by section 6's rule of what crosses between actors (U12) (§6, "What a body may change", the
+owner, 2026-11-13, issue 525, comment 6850177383, Q4, "Actor crossing rule (Recommended)", and comment
+6850539472, "At the use in the body (Recommended)"). Section 6 lets one statement take such an instance
+after `move`. This build says `not supported` to `move` of a variable declared before the block, to a
+statement that names `this`, a field, a method or a property of the type around it, to a value that
+reaches a pointer or a view, and to a value no word makes cross or that the build does not copy, as it
+does for the block of an `attempt` (U47).
+
+Case: [parallel/needs-copy.kz](../corpus/parallel/needs-copy.kz)
+```kurz
+class Cart(mut int Items)
+
+int Count(Cart c) => c.Items
+
+// a statement takes the mutable instance `cart` with `copy` before it, and bare it is the error
+cart = Cart(2)
+parallel {
+    n = Count(copy cart)
+    m = cart.Items
+}
+print(n + m)
+```
+
+Case: [parallel/copy-crosses.kz](../corpus/parallel/copy-crosses.kz)
+```kurz
+class Cart(mut int Items)
+
+data Box(int Size)
+
+int Grow(Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// a value crosses with no word, and `copy` gives a statement a deep copy of the instance
+cart = Cart(2)
+box = Box(5)
+parallel {
+    n = Grow(copy cart)
+    m = box.Size
+}
+print(n + m)
+print(cart.Items)
+```
+
+### Z6 (decided, §6) A statement's error case
+
+Section 5's unwrap rule holds at the block as at a call: where a statement's call gives a case of its
+error side that the statement does not keep, the case leaves the function around the block (O1), the
+statements before the failed one still run and one written after it that has not started stays
+unstarted; where two statements fail, the case of the earliest leaves (§6, "A body's error case", the
+owner, 2026-11-13, issue 525, comment 6850177383, Q6, "Unwrap, earliest item (Recommended)", and
+comment 6850539472, "Keep both (Recommended)") *(assumed: that the earliest statement is the one
+written first, a reading the record marks as not put to the owner)*.
+
+Case: [parallel/earliest-case.kz](../corpus/parallel/earliest-case.kz)
+```kurz
+data NotFound
+data Denied
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+int | Denied Check(int id) {
+    if id == 1 {
+        return 1
+    }
+    return Denied
+}
+
+// both statements fail, and the case of the one written first leaves the function
+int | NotFound | Denied Both(int id) {
+    parallel {
+        a = Check(id)
+        b = Find(id)
+    }
+    return a + b
+}
+
+match Both(2) {
+    int n => print(n)
+    NotFound => print("not found")
+    Denied => print("denied")
+}
+```
+
+### Z7 (decided, §6) A statement that crashes
+
+A statement's exception is the caller's own, at the block, once the other statements stopped: the
+caller's actor crashes with it, its supervisor handles it and the log line names the statement's
+place, a second exception is dropped, and a crash leaves before another statement's error case (§6, "A
+body that crashes", the owner, 2026-11-13, issue 525, comment 6850177383, Q7, "Caller's actor crashes
+(Recommended)", and comment 6853074945, "The crash, as Rust (Recommended)"). In the top-level code the
+program ends with the exception at the statement's line, as a crash of the top-level code does
+*(assumed: the record's "as if the body's code were its own", read in the product pass of issue 525,
+comment 7249734733)*. A caller that has to live writes the block inside `attempt` (U46).
+
+Case: [parallel/crash.kz](../corpus/parallel/crash.kz)
+```kurz
+// a statement's exception is the caller's own, at the statement's line
+mut xs = List<int>()
+xs.Add(1)
+parallel {
+    a = 1
+    b = xs[1]
+}
+print(a + b)
+```
+
+### Z8 (decided, §6) A target with one thread
+
+On a target with one thread, AVR, an ESP32 with one core and WebAssembly, the block runs its statements
+one after another on the caller's thread, with no speed and no error (§6, "A target with one thread",
+the owner, 2026-11-13, issue 525, comment 6850177383, Q10, "Run one by one (Recommended)").
+
+No case: a case is built for the machine the runner runs on, which has more than one thread.

@@ -551,7 +551,7 @@ public sealed partial class Emitter
                     break;
                 }
 
-            case Block b when b.Statements.Count > 0:
+            case Block { Parallel: false } b when b.Statements.Count > 0:
                 for (var i = 0; i < b.Statements.Count - 1 && !fn.Terminated; i++)
                 {
                     EmitStatement(b.Statements[i]);

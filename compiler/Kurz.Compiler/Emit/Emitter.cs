@@ -741,6 +741,9 @@ public sealed partial class Emitter
     {
         switch (statement)
         {
+            case Block { Parallel: true } p:
+                EmitStatements(p.Statements); // Z1, Z2: this build runs the statements one after another, in the scope around the block
+                break;
             case Block b:
                 EmitBlock(b);
                 break;

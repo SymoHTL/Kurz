@@ -1,0 +1,236 @@
+using Kurz.Compiler.Syntax;
+
+namespace Kurz.Compiler.Semantics;
+
+/// <summary>
+/// Chapter 22: the block <c>parallel { ... }</c>, whose statements run at once (Z1). It is no scope: a statement declares the names no
+/// variable before the block holds, and they stand after it (Z2). A statement that reads a variable another statement of the block
+/// assigns is <c>sibling-read</c> (Z3); one that assigns a variable declared before the block or by another statement is
+/// <c>capture-assign</c>, as a lambda's assignment of a variable around it (Z4, F11); and what a statement takes from around the block
+/// crosses as a message's arguments do, a mutable class instance only after <c>copy</c>, else <c>capture-needs-word</c> (Z5, U12). This
+/// build runs the statements one after another on the caller's thread, in the order they are written (<c>compiler/README.md</c>), and
+/// says <c>not supported</c> to a jump that leaves a statement (Z1), to <c>move</c> of a variable around the block, to a statement that
+/// names the type around it, and to a value no word makes cross or that the build does not copy (Z5).
+/// </summary>
+public sealed partial class Checker
+{
+    /// <summary>Z2 to Z5: the innermost <c>parallel</c> block being read, null outside one.</summary>
+    private ParallelRead? parallel;
+
+    /// <summary>Z1, Z5: what a <c>parallel</c> block reported, so that a block inside a statement of another reports it once.</summary>
+    private readonly HashSet<object> parallelReported = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>A <c>parallel</c> block being read.</summary>
+    private sealed class ParallelRead
+    {
+        public ParallelRead? Outer { get; init; }
+
+        /// <summary>Z4, Z5: the variables visible where the block starts.</summary>
+        public HashSet<VariableSymbol> Around { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Z3, Z4: the variables another statement declares, those of the statements read before and a stand-in for each name a statement after declares.</summary>
+        public HashSet<VariableSymbol> Siblings { get; } = new(ReferenceEqualityComparer.Instance);
+    }
+
+    /// <summary>
+    /// Z1 to Z5: the statements of the block in the order they are written, in the scope around it (Z2). While a statement is read, each
+    /// name a statement after it declares stands for a variable of the error type that counts as another statement's, so that a read of
+    /// it is <c>sibling-read</c> and no <c>unknown-name</c> (E1); the names of a statement read before it are the variables it declared.
+    /// </summary>
+    private Flow CheckParallel(Block block)
+    {
+        if (parallel is null)
+        {
+            parallelReported.Clear(); // a body read again, as the checker reads some, reports again
+        }
+
+        var read = new ParallelRead { Outer = parallel };
+        for (var s = frame.Scope; s is not null; s = s.Parent)
+        {
+            read.Around.UnionWith(s.Variables.Values);
+        }
+
+        JumpsOut(block);
+        var declares = block.Statements.Select(s => Declared(s).ToHashSet(StringComparer.Ordinal)).ToList();
+        PushNested(block.Statements);
+        blockDepth++;
+        var flow = Flow.Completes;
+        var unreached = frame.Unreached;
+        parallel = read;
+        for (var i = 0; i < block.Statements.Count; i++)
+        {
+            var statement = block.Statements[i];
+            var standIns = new List<VariableSymbol>();
+            foreach (var name in declares.Skip(i + 1).SelectMany(d => d).Distinct(StringComparer.Ordinal).Where(n => !declares[i].Contains(n) && Declarable(n)).ToList())
+            {
+                var standIn = new VariableSymbol(name, Types.Error, false, VariableKind.Local, statement.Line) { Read = true };
+                frame.Scope.Variables[name] = standIn;
+                read.Siblings.Add(standIn);
+                standIns.Add(standIn);
+            }
+
+            var before = new HashSet<VariableSymbol>(frame.Scope.Variables.Values, ReferenceEqualityComparer.Instance);
+            if (CheckStatement(statement) == Flow.Ends)
+            {
+                flow = Flow.Ends;
+                frame.Unreached = true; // F3, N3: the statements after it are never reached, as in a block that runs them in order
+            }
+
+            foreach (var standIn in standIns)
+            {
+                if (frame.Scope.Variables.TryGetValue(standIn.Name, out var held) && ReferenceEquals(held, standIn))
+                {
+                    frame.Scope.Variables.Remove(standIn.Name);
+                }
+
+                read.Siblings.Remove(standIn);
+            }
+
+            read.Siblings.UnionWith(frame.Scope.Variables.Values.Where(v => !before.Contains(v))); // Z3: what this statement declared
+            Crossings(statement, read);
+        }
+
+        parallel = read.Outer;
+        frame.Unreached = unreached;
+        blockDepth--;
+        PopNested();
+        return flow;
+    }
+
+    /// <summary>Z2: the names a statement of the block declares at its own level, a <c>parallel</c> block in it among that level.</summary>
+    private static IEnumerable<string> Declared(Statement statement) => statement switch
+    {
+        AssignOrDeclare a => [a.Name],
+        VariableDeclaration v when !IsState(v) => [v.Name],
+        Block { Parallel: true } inner => inner.Statements.SelectMany(Declared),
+        _ => [],
+    };
+
+    /// <summary>Z2 with V9 and F16: whether a statement's <c>name = value</c> or declaration of <paramref name="name"/> declares a variable here.</summary>
+    private bool Declarable(string name) =>
+        Lookup(name, capture: false).Variable is null && !IsDeclaredName(name) && !IsTypeParameterName(name) && frame.Reserved?.Contains(name) != true;
+
+    /// <summary>
+    /// Z1: a <c>return</c>, <c>break</c> or <c>continue</c> that would leave a statement of the block is <c>not supported</c>, a jump inside
+    /// a lambda or a loop of the statement excepted (#525, comment 7249734733, Q14 (a), the default while the question is open).
+    /// </summary>
+    private void JumpsOut(Block block) =>
+        new KeywordWalk((s, loops, lambda) =>
+        {
+            if (!lambda && (s is ReturnStatement || (loops == 0 && s is BreakStatement or ContinueStatement)) && parallelReported.Add(s))
+            {
+                NotSupported(s.Line, "a `return`, `break` or `continue` that leaves a statement of a `parallel` block (Z1)");
+            }
+        }).Statements(block.Statements);
+
+    /// <summary>
+    /// Z5, U12: what a statement takes from around the block crosses as a message's arguments do: a value, an immutable class instance
+    /// and an actor's reference with no word, and a value that needs a word only where each read of it in the statement is the argument
+    /// of a call after <c>copy</c>, else <c>capture-needs-word</c> at the first other read. A value that reaches a pointer or a view, one
+    /// no word makes cross, one the build does not copy, <c>move</c> of a variable around the block, and <c>this</c> or a member of the
+    /// type around it are <c>not supported</c>.
+    /// </summary>
+    private void Crossings(Statement statement, ParallelRead read)
+    {
+        var names = new List<NameExpression>();
+        var worded = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance);
+        var moved = new List<NameExpression>();
+        ThisExpression? self = null;
+        SyntaxCopy.Walk(statement, e =>
+        {
+            switch (e)
+            {
+                case NameExpression n:
+                    names.Add(n);
+                    break;
+                case ThisExpression t:
+                    self ??= t;
+                    break;
+                case CallExpression c:
+                    foreach (var x in c.Arguments)
+                    {
+                        if (Unwrap(x.Value) is NameExpression argument && x.Word == ArgumentWord.Copy)
+                        {
+                            worded.Add(argument);
+                        }
+                        else if (Unwrap(x.Value) is NameExpression taken && x.Word == ArgumentWord.Move)
+                        {
+                            worded.Add(taken); // a word, whose `move` this build does not read
+                            moved.Add(taken);
+                        }
+                    }
+
+                    break;
+                default:
+                    break;
+            }
+        });
+        var member = names.FirstOrDefault(n => !model.IsVariable(n) && IsMemberName(n.Name));
+        if ((self ?? (Node?)member) is { } named && parallelReported.Add(named))
+        {
+            NotSupported(named.Line, "a statement of a `parallel` block that names `this`, a field, a method or a property of the type around it, which this build does not take into the statement (Z5)");
+        }
+
+        foreach (var n in moved.Where(n => model.IsVariable(n) && read.Around.Contains(model.VariableOf(n)) && parallelReported.Add(n)))
+        {
+            NotSupported(n.Line, $"`move {n.Name}` in a statement of a `parallel` block, of a variable declared before the block, which this build does not end where the block starts (Z5, U12)");
+        }
+
+        foreach (var group in names.Where(n => model.IsVariable(n) && read.Around.Contains(model.VariableOf(n))).GroupBy(model.VariableOf))
+        {
+            var v = group.Key;
+            if (Types.IsError(v.Type))
+            {
+                continue;
+            }
+
+            var reads = group.OrderBy(n => n.Line).ToList();
+            var (kind, why, limited, raw) = CrossingOf(v.Type);
+            if (raw is not null)
+            {
+                Once(reads[0], () => NotSupported(reads[0].Line, $"a statement of a `parallel` block that takes `{v.Name}`, which reaches {raw} (Z5, U12)"));
+            }
+            else if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n)) is { } bare)
+            {
+                Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"a statement of a `parallel` block takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy, or `move` (Z5, U12)"));
+            }
+            else if (kind == ActorCrossing.Never || limited is not null)
+            {
+                Once(reads[0], () => NotSupported(reads[0].Line, $"{limited ?? why}, taken by a statement of a `parallel` block (Z5, U12)"));
+            }
+        }
+    }
+
+    /// <summary>Reports at <paramref name="at"/> once, whichever <c>parallel</c> block reads it first.</summary>
+    private void Once(NameExpression at, Action report)
+    {
+        if (parallelReported.Add(at))
+        {
+            report();
+        }
+    }
+
+    /// <summary>Z3: a read of a variable another statement of a <c>parallel</c> block around the read declares, that block's or an outer one's.</summary>
+    private void SiblingRead(NameExpression n, VariableSymbol variable)
+    {
+        for (var p = parallel; p is not null; p = p.Outer)
+        {
+            if (p.Siblings.Contains(variable))
+            {
+                Report(ErrorIds.SiblingRead, n.Line, $"a statement of a `parallel` block reads `{n.Name}`, which another statement of the block assigns: the statements run at once (Z3)");
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// F11, Z4: the text of <c>capture-assign</c> for a change of <paramref name="variable"/>, which <paramref name="change"/> names, where a
+    /// lambda reads it from around it, or a statement of a <c>parallel</c> block reads it from before the block or from another statement;
+    /// null where the change is the code's own.
+    /// </summary>
+    private string? Taken(VariableSymbol variable, bool captured, string name, string change) =>
+        captured ? $"a lambda reads `{name}` and cannot {change} (F11)"
+        : parallel is { } p && (p.Around.Contains(variable) || p.Siblings.Contains(variable))
+        ? $"a statement of a `parallel` block reads `{name}`, declared before the block or by another of its statements, and cannot {change}: the statements run at once (Z4, F11)"
+        : null;
+}
