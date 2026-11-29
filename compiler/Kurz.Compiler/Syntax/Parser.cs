@@ -2755,7 +2755,11 @@ public sealed partial class Parser
                 Advance();
                 return ParseStringLiteral(token);
             case TokenKind.Name:
-                KeywordInExpression(); // J11: a use of a keyword the file declares as an expression is not supported
+                if (KeywordInExpression() is { } used)
+                {
+                    return used; // J11: a use of a keyword the file declares, as an expression
+                }
+
                 Advance();
                 if (At(TokenKind.Arrow) && !noLambda)
                 {

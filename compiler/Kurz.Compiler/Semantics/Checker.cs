@@ -403,6 +403,8 @@ public sealed partial class Checker
             Report(ErrorIds.KeywordGrant, keyword.Line, $"a `keyword` needs the grant `keywords`, which a case's header line `// allow: keywords` gives while the build reads no `project.kz` (J10)");
         }
 
+        DeclareKeywords(program.Keywords); // J11: before every expression, a use as an expression among them
+
         // T15, D18, S1, C6, X7, H7: the data types of the case `string.FromUtf8` returns besides its string, of the case an enum's `From`
         // returns besides its value, of the case a call on a file returns where it failed, of the entry of a loop over a map and of the cases
         // a number type's `Parse` and `Hex.Decode` return where they read nothing, declared before the file's own types, so that a
@@ -503,7 +505,7 @@ public sealed partial class Checker
         CheckStaticFields(); // K18: before every body, which reads their types
         CollectReserved(program.Statements);
         RefuseReservedTypeParameters(); // F16
-        RefuseTemplatesThatNameVariables(program.Keywords); // J7
+        RefuseTemplatesThatNameVariables(); // J7
         CheckFieldDefaults(); // K7
 
         FindReaders();
@@ -652,20 +654,29 @@ public sealed partial class Checker
     /// Q26 (a); assumed: the id `unknown-name`, as F16's, and the line of the name in the template). Each use of such a keyword reports
     /// nothing more (E1, <see cref="CheckExpansion"/>).
     /// </summary>
-    private void RefuseTemplatesThatNameVariables(IEnumerable<KeywordDeclaration> keywords)
+    private void RefuseTemplatesThatNameVariables()
     {
-        foreach (var keyword in keywords)
+        foreach (var keyword in keywordsByWord.Values)
         {
-            if (!keywordsByWord.TryAdd(keyword.Word, keyword))
-            {
-                continue; // `keyword-redefined`: the uses fill the first declaration
-            }
-
             foreach (var (name, line) in keyword.Free.Where(f => reservedTopLevel.Contains(f.Key) || statics.ContainsKey(f.Key)))
             {
                 Report(ErrorIds.UnknownName, line, $"`{name}` is a variable of the file, which the template of `{keyword.Word}` does not read: a template reads the functions and the types of the file, and takes a value as a slot (J7)");
                 keywordsRefused.Add(keyword.Word);
             }
+        }
+    }
+
+    /// <summary>
+    /// J7, J11: each keyword the file declares, by its word, the first where a word is declared again (<c>keyword-redefined</c>), whose
+    /// declaration the uses fill; read before every expression, a default's among them, where a use as an expression can stand, and so
+    /// before the refusal of a template that names a variable of the file (<see cref="RefuseTemplatesThatNameVariables"/>), which waits for
+    /// the variables of the top-level code.
+    /// </summary>
+    private void DeclareKeywords(IEnumerable<KeywordDeclaration> keywords)
+    {
+        foreach (var keyword in keywords)
+        {
+            keywordsByWord.TryAdd(keyword.Word, keyword);
         }
     }
 
@@ -685,12 +696,70 @@ public sealed partial class Checker
             return refused;
         }
 
+        ReadsNoVariable(b, keyword);
+        return CheckBlock(b);
+    }
+
+    /// <summary>J7: a free name of the template that a variable or a member around the use takes is <c>unknown-name</c> at the use (rule 6, Q26 (a)).</summary>
+    private void ReadsNoVariable(Block b, KeywordDeclaration keyword)
+    {
         foreach (var name in keyword.Free.Keys.Where(name => Lookup(name, capture: false).Variable is not null || IsMemberName(name)))
         {
             Report(ErrorIds.UnknownName, b.Line, $"the template of `{keyword.Word}` reads `{name}`, which is no function or type of the file: a template reads no variable or member around its use (J7)");
         }
+    }
 
-        return CheckBlock(b);
+    /// <summary>
+    /// J11: a use of a keyword as an expression, its block read as <see cref="CheckExpansion"/> reads a use's, in a scope of its own: the
+    /// statements before the last as statements, and the last, the expression, against what the place around the use expects, its type
+    /// the use's (record section 9, Q4, Q11 (a)) and no constant, since the statements before it run where the use is evaluated (assumed:
+    /// the build's reading of Q4). An empty block, a use whose error the parser reported, is the error and reports nothing more (E1).
+    /// </summary>
+    private Typed CheckKeywordExpression(KeywordExpression k, KurzType? expected, bool keepCases, IReadOnlyList<KurzType>? given)
+    {
+        var b = k.Expansion;
+        if (b.Statements is not [.., ExpressionStatement last])
+        {
+            return Typed.Error; // the parser reported the use's error (E1)
+        }
+
+        var keyword = b.Expands is { } word && keywordsByWord.TryGetValue(word, out var declared) ? declared
+            : throw new InvalidOperationException($"the use as an expression at line {k.Line} fills no keyword the checker read");
+
+        var refused = keywordsRefused.Contains(keyword.Word);
+        if (refused)
+        {
+            Push();
+        }
+        else
+        {
+            ReadsNoVariable(b, keyword);
+        }
+
+        PushScope();
+        PushNested(b.Statements);
+        blockDepth++;
+        var unreached = frame.Unreached;
+        foreach (var s in b.Statements.SkipLast(1))
+        {
+            if (CheckStatement(s) == Flow.Ends)
+            {
+                frame.Unreached = true; // F3, N3: what follows it is never reached
+            }
+        }
+
+        var typed = CheckExpression(last.Expression, expected, keepCases, given);
+        frame.Unreached = unreached;
+        blockDepth--;
+        PopNested();
+        PopScope();
+        if (refused)
+        {
+            Pop(commit: false);
+            return Typed.Error;
+        }
+
+        return typed.IsError ? Typed.Error : new Typed(typed.Type);
     }
 
     private void CollectReserved(IEnumerable<Statement> statements)

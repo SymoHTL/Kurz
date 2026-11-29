@@ -130,6 +130,7 @@ public static class SyntaxCopy
                 ParenthesizedExpression p => p with { Inner = Expression(p.Inner) },
                 SpawnExpression s => s with { Call = (CallExpression)Expression(s.Call), Policy = s.Policy is { Block: { } block } p ? p with { Block = (LambdaExpression)Expression(block) } : s.Policy },
                 AttemptExpression a => a with { Body = Block(a.Body) },
+                KeywordExpression k => k with { Expansion = Block(k.Expansion) },
                 _ => throw new InvalidOperationException($"the expression `{e.GetType().Name}` has no copy"),
             };
         }

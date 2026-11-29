@@ -125,6 +125,8 @@ public sealed partial class Checker
                 return CheckSpawn(s); // U2
             case AttemptExpression a:
                 return CheckAttempt(a, expected, keepCases); // U46
+            case KeywordExpression k:
+                return CheckKeywordExpression(k, expected, keepCases, given); // J11
             default:
                 throw new InvalidOperationException(expression.GetType().Name);
         }

@@ -5,9 +5,9 @@ stands as the code its template fills (§9; issue 667, the owner's answers of 20
 7215318330, and the forms of comment 7229158580 at their leans, the owner, 2026-11-28, comment
 7236862510, "Keep all ten leans (Recommended)", and the answers Q20 to Q28 of the owner, 2026-11-28, comment
 7240123573, each rule marked as it stands). This chapter holds the
-declaration of a file, its pattern, a use where a statement stands and what it fills. A use as an
-expression, the list that uses add to, `kurz expand`, a package's keywords and those of `std/` are rules
-the build answers `not supported` or holds no case of (J11 to J14).
+declaration of a file, its pattern, a use where a statement stands, a use as an expression and what each
+fills. The list that uses add to, `kurz expand`, a package's keywords and those of `std/` are rules
+the build answers `not supported` or holds no case of (J12 to J14).
 
 ### J1 (assumed, §9) `keyword word <pattern> { template }`, at the top level
 
@@ -610,11 +610,61 @@ A keyword can stand as an expression, whose value is its expansion's (§9, Q4, "
 stand is read from its template's shape (§9, Q11 (a)): a template of declarations stands where declarations
 do, a template whose last statement is an expression may also stand as an expression, with that
 expression's value, and any other template stands as a statement (§9, Q11 (a) of issue 667, comment
-7229158580). This
-build answers a use as an expression `not
-supported`.
+7229158580). A use as an expression whose template ends in no expression, a declaration, a loop or a
+block slot, is `keyword-place` at the use (§9, Q16 (a)). The use's type is that expression's, read at
+each use as the rest of its expansion is (J4). A use as an expression starts where a `{`, or an
+expression on the word's line, follows the word, and at the word alone where the pattern is empty (J2),
+and it ends where its pattern ends, so that an operator after a use that ends in a block goes on from its
+value, while an expression slot at the pattern's end takes the whole expression after it (J3)
+*(assumed: the build's reading)*. The expansion runs where the use is evaluated, after the operands on
+its left, where `&&` or `||` reaches it, and at each round of a loop; a use stands wherever an expression
+stands that starts no statement, and a place that takes no such expression, a parameter's default, refuses
+it with that place's own error, as it refuses a `match`; and a template that ends in a call with no value
+gives a use with no value, which a place of a value refuses as it refuses such a call *(assumed: the
+build's readings, §9, put to the owner on issue 667, comment 7248104738, Q1, Q2 and Q4)*.
 
-No case: the build answers such a use `not supported`, which no case can expect.
+Case: [keywords/expression-value.kz](../corpus/keywords/expression-value.kz)
+```kurz
+keyword twice <int n> {
+    m = n * 2
+    m
+}
+
+keyword greet <string who> {
+    s = "hi {who}"
+    s
+}
+
+keyword timed <block body> {
+    body
+    1
+}
+
+keyword seven {
+    7
+}
+
+print(twice 3)
+print(greet "ann")
+v = timed {
+    print("in")
+} + 1
+print(v)
+print(seven + 1)
+```
+
+Case: [keywords/expression-place.kz](../corpus/keywords/expression-place.kz)
+```kurz
+keyword twin <block body> {
+    body
+    body
+}
+
+x = twin {
+    print(1)
+}
+print(x)
+```
 
 ### J12 (decided, §9) The list that uses add to
 

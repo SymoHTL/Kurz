@@ -1083,6 +1083,9 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     Expression(el.Call);
                     Arms(el.Arms);
                     break;
+                case KeywordExpression k:
+                    Block(k.Expansion); // J11: the block the use fills, its last statement the value
+                    break;
                 case ListLiteral list:
                     foreach (var item in list.Items)
                     {

@@ -229,6 +229,9 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
                 // owner, 2026-11-28, issue 667, comment 7240123573, Q24 (a))
                 Block(a.Body, 0, true);
                 break;
+            case KeywordExpression k:
+                Statement(k.Expansion, loops, lambda); // J11: the block a use fills, as the block of a use that stands as a statement
+                break;
 
             // a literal, a name, `this` and a member of a type hold no expression the walk reads
         }

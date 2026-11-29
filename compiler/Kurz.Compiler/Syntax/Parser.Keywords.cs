@@ -595,27 +595,45 @@ public sealed partial class Parser
     }
 
     /// <summary>
-    /// J11 where an expression starts with a keyword's word: a use there is <c>not supported</c>; the word alone is no name, which
-    /// <see cref="NoKeywordName"/> says where the name stands (J9).
+    /// J11 where an expression starts with a keyword's word: a use, matched against its pattern to the pattern's end, so that an operator
+    /// after it goes on from its value (assumed: the build's reading), whose value is its expansion's last statement where that is an
+    /// expression (record section 9, Q4 "Yes", Q11 (a)), and <c>keyword-place</c> at the use where the expansion ends in anything else (Q16
+    /// (a)). A use starts where a <c>{</c>, or an expression on the word's line, follows the word, and at the word alone where the pattern
+    /// is empty (J2; assumed: the build's reading); elsewhere the word alone is no name, which <see cref="NoKeywordName"/> says where the
+    /// name stands (J9). A use whose declaration or depth reported its error stands as an empty expansion, which reports nothing more (E1).
+    /// Null where the word starts no use.
     /// </summary>
-    private void KeywordInExpression()
+    private KeywordExpression? KeywordInExpression()
     {
         var token = Current;
-        if (!table.ByWord.ContainsKey(token.Text))
+        if (!table.ByWord.TryGetValue(token.Text, out var keyword))
         {
-            return;
+            return null;
         }
 
         var next = Peek();
-        if (next.Kind == TokenKind.LeftBrace || (next.Line == token.Line && CanStartExpression(next.Kind)))
+        var alone = !keyword.Unread && keyword.Pattern is [];
+        if (!alone && next.Kind != TokenKind.LeftBrace && (next.Line != token.Line || !CanStartExpression(next.Kind)))
         {
-            Keep(Diagnostic.NotSupported(token.Line, $"a keyword used as an expression, `{token.Text}` (J11)"));
-            throw new ParseError(token.Line, string.Empty) { Reported = true };
+            return null;
         }
+
+        var deep = expansionDepth >= KeywordDepthLimit;
+        var expansion = ParseKeywordUse(keyword, asExpression: true);
+        if (expansion.Statements is [.., ExpressionStatement] || keyword.Unread || keyword.Broken || deep)
+        {
+            return new KeywordExpression(token.Line, expansion);
+        }
+
+        Report(ErrorIds.KeywordPlace, token.Line, $"`{token.Text}` cannot stand as an expression: its template ends in no expression (Q11)");
+        return new KeywordExpression(token.Line, new Block(expansion.Line, [], expansion.EndLine));
     }
 
-    /// <summary>J3, J4: a use, matched against its pattern, and the block its template fills in its place.</summary>
-    private Block ParseKeywordUse(Keyword keyword)
+    /// <summary>
+    /// J3, J4: a use, matched against its pattern, and the block its template fills in its place; a use as an expression ends where its
+    /// pattern does (J11), a use as a statement with its line.
+    /// </summary>
+    private Block ParseKeywordUse(Keyword keyword, bool asExpression = false)
     {
         var word = Advance();
         if (keyword.Unread)
@@ -644,7 +662,7 @@ public sealed partial class Parser
 
         var values = new Dictionary<string, object>(StringComparer.Ordinal);
         MatchPattern(keyword, keyword.Pattern, values);
-        if (!EndsStatement())
+        if (!asExpression && !EndsStatement())
         {
             throw NoMatch(keyword, $"the line goes on after its pattern, with {Current}");
         }
