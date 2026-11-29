@@ -29,6 +29,27 @@ C#'s `nint` and `nuint` are not among them: a size or an index is an `int` or a 
 2026-10-09, against pointer-sized types whose width follows the target, under which
 `constant-overflow` (T6) would depend on the target and a value of that type could not be sent
 between machines without naming a width; the cost is that ported interop code writes `long`).
+Each number type has C#'s `MaxValue` and `MinValue`, its largest and its smallest value: the ends of
+an integer type's range (T3), an unsigned type's `MinValue` 0, the largest finite `float` or `double`
+and its negation, and `decimal`'s (§4, the owner, 2026-11-29, issue 626, comments 7253279344, Q3, and
+7258003647, Q-M). *(assumed, §4: that each is a constant, which folds as a literal does (T6), and
+stands where a constant does, a parameter's default (F12) among them)* Another type has neither: a
+member of a type's name that it does not have is `unknown-name`, as any such member is.
+
+Case: [types/number-limits.kz](../corpus/types/number-limits.kz)
+```kurz
+print(sbyte.MaxValue)
+print(sbyte.MinValue)
+print(byte.MaxValue)
+print(byte.MinValue)
+print(int.MaxValue)
+print(int.MinValue)
+print(ulong.MaxValue)
+print(long.MinValue)
+print(float.MaxValue)
+print(double.MinValue)
+print(decimal.MaxValue)
+```
 
 Case: [types/long.kz](../corpus/types/long.kz)
 ```kurz
@@ -78,7 +99,7 @@ print(x)
 ### T6 (decided, §4) A constant that overflows is an error
 
 An expression made only of literals whose result leaves the range of its type is the compile error
-`constant-overflow`. Under `+%`, `-%` and `*%` (T12) such an expression folds to the wrapped value
+`constant-overflow`, and so is one with a `MaxValue` or a `MinValue` (T2) among them, `int.MaxValue + 1`. Under `+%`, `-%` and `*%` (T12) such an expression folds to the wrapped value
 instead, as the operator promises for every value: `2147483647 +% 1` is `-2147483648`. A conversion
 (T10) to an integer type written on a constant that does not fit its target, `byte(300)`, is
 `constant-overflow`, as C# refuses a constant cast that does not fit (the owner, 2026-10-09, against both being
@@ -134,6 +155,11 @@ Case: [types/constant-conversion-overflow.kz](../corpus/types/constant-conversio
 ```kurz
 print(byte(300))
 // 300 lies outside the range of byte, so the written conversion of the constant is the error (T6)
+```
+
+Case: [types/number-limit-overflow.kz](../corpus/types/number-limit-overflow.kz)
+```kurz
+print(int.MaxValue + 1)
 ```
 
 ### T7 (decided, §4) No implicit narrowing
