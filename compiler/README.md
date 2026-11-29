@@ -2967,7 +2967,8 @@ A use where an expression stands (J11) is matched against its pattern to the pat
 its line after it, and stands in the tree as a `KeywordExpression`, which holds the block it fills, made
 as for a use where a statement stands. The block's last statement is the use's value where it is an expression, and the use is
 `keyword-place` at its line where that statement is anything else, a declaration, a loop or the block of
-a block slot (Q11 (a), Q16 (a)). A use starts where a `{`, or an expression on the word's line, follows
+a block slot (Q11 (a), Q16 (a)); a last statement that is a use of another keyword, whose own block ends
+in an expression, stands as that use as an expression (`EndingInValue`). A use starts where a `{`, or an expression on the word's line, follows
 the word, and at the word alone where the pattern is empty; elsewhere the word stands as the name, which
 is `reserved-word` (J9). The checker reads the block in a scope of its own, the statements before the
 last as statements and the last against what the place around the use expects, its type the use's and

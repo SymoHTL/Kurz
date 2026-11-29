@@ -215,6 +215,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword twice <block body> <int n> {\n    body\n}\n\nx = twice {\n} 2\n", "syntax", 1)]
     [InlineData("keyword twice <int n> {\n    m = n * 2\n    m\n}\n\nvoid F(int a = twice 3) {\n    print(a)\n}\n\nF()\n", "default-not-constant", 6)]
     [InlineData("keyword shown <int n> {\n    print(total)\n    n\n}\n\ntotal = 1\nprint(shown 2)\n", "unknown-name", 2)]
+    [InlineData("keyword twin <block body> {\n    body\n    body\n}\n\nkeyword bad <int n> {\n    x = twin {\n        print(n)\n    }\n    x\n}\n\nprint(bad 1)\n", "keyword-place", 7)]
     public void A_use_as_an_expression_stands_where_its_template_s_shape_lets_it(string program, string id, int line)
     {
         // J11: a template whose last statement is no expression, a block slot or a declaration, is `keyword-place` at the use (Q11 (a),
@@ -231,6 +232,15 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // J11: the use's value is the call's, which a `void` function's body runs for what it does (F4)
         var program = "keyword say <string s> {\n    print(s)\n}\n\nvoid F() => say \"b\"\n\nF()\n";
         Assert.Equal(["b"], Printed(program, "keyword-void"));
+    }
+
+    [Fact]
+    public void A_use_as_an_expression_inside_a_template_is_filled_at_each_use_of_the_template()
+    {
+        // J8, J11: a template's use of a keyword as an expression is read where the template is declared, as a use one level deep, and
+        // filled at each use of the template (record section 9, Q20 (a); issue 667, comment 7248104738, Q7)
+        var program = Valued + "keyword quad <int n> {\n    q = twice n\n    twice q\n}\n\nprint(quad 3)\nprint(quad 1 + 1)\n";
+        Assert.Equal(["12", "8"], Printed(program, "keyword-value-nested"));
     }
 
     [Theory]

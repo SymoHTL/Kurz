@@ -615,7 +615,9 @@ block slot, is `keyword-place` at the use (§9, Q16 (a)). The use's type is that
 each use as the rest of its expansion is (J4). A use as an expression starts where a `{`, or an
 expression on the word's line, follows the word, and at the word alone where the pattern is empty (J2),
 and it ends where its pattern ends, so that an operator after a use that ends in a block goes on from its
-value, while an expression slot at the pattern's end takes the whole expression after it (J3)
+value, while an expression slot at the pattern's end takes the whole expression after it (J3), and a
+template whose last statement is a use of another keyword ends in an expression where that keyword's
+template does, with the value of that use, as an arm takes the value of a block at its end (O5)
 *(assumed: the build's reading)*. The expansion runs where the use is evaluated, after the operands on
 its left, where `&&` or `||` reaches it, and at each round of a loop; a use stands wherever an expression
 stands that starts no statement, and a place that takes no such expression, a parameter's default, refuses

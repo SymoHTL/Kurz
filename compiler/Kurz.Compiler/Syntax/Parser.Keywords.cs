@@ -619,7 +619,7 @@ public sealed partial class Parser
         }
 
         var deep = expansionDepth >= KeywordDepthLimit;
-        var expansion = ParseKeywordUse(keyword, asExpression: true);
+        var expansion = EndingInValue(ParseKeywordUse(keyword, asExpression: true));
         if (expansion.Statements is [.., ExpressionStatement] || keyword.Unread || keyword.Broken || deep)
         {
             return new KeywordExpression(token.Line, expansion);
@@ -627,6 +627,25 @@ public sealed partial class Parser
 
         Report(ErrorIds.KeywordPlace, token.Line, $"`{token.Text}` cannot stand as an expression: its template ends in no expression (Q11)");
         return new KeywordExpression(token.Line, new Block(expansion.Line, [], expansion.EndLine));
+    }
+
+    /// <summary>
+    /// J11: an expansion whose last statement is a use of another keyword, read as a statement where the template writes it, ends in
+    /// that use's value where the use's own expansion ends in an expression, as an arm's block takes the value of a block at its end (O5;
+    /// assumed: the build's reading of Q11 (a), the template's shape read through the use at its end). The use then stands as an
+    /// expression at the end of the block, and the block is unchanged otherwise.
+    /// </summary>
+    private static Block EndingInValue(Block expansion)
+    {
+        if (expansion.Statements is not [.., Block { Expands: not null } use])
+        {
+            return expansion;
+        }
+
+        var valued = EndingInValue(use);
+        return valued.Statements is [.., ExpressionStatement]
+            ? expansion with { Statements = [.. expansion.Statements.SkipLast(1), new ExpressionStatement(use.Line, new KeywordExpression(use.Line, valued))] }
+            : expansion;
     }
 
     /// <summary>
