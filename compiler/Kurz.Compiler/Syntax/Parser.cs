@@ -2801,8 +2801,9 @@ public sealed partial class Parser
                 if (token.Text == "loop" && At(TokenKind.LeftBrace) && headers == 0)
                 {
                     // C11: `loop { ... }`, Rust's loop, which stands as a statement and where a value does (section 8, the owner, 2026-11-29,
-                    // issue 667, comment 7258061080, Q1); `loop` is a word only where a `{` follows it on its line, and a name elsewhere and
-                    // before the block of an `if`, a `while`, a `for` or a `match`, as `attempt` is (assumed: the reading of the answer)
+                    // issue 667, comment 7258771307, Q1 of comment 7258061080); `loop` is a word only where a `{` follows it on its line,
+                    // and a name elsewhere and before the block of an `if`, a `while`, a `for` or a `match`, as `attempt` is (assumed: the
+                    // reading of the answer)
                     return new LoopExpression(token.Line, ParseBlock());
                 }
 

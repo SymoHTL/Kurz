@@ -910,7 +910,7 @@ its breaks' values, as the arms of a `match` used as a value have one (C9): wher
 or expected, each value has to fit it (T1), and where none is, the values have one type, or the
 `loop` is the compile error `type-mismatch`. A `break v` in a `while` or a `for` (C5, C6) is the
 compile error `break-value`, as Rust's E0571 is (§8, the owner, 2026-11-29, issue 667, comment
-7258061080, Q1). *(assumed, §8: that `loop` is a word only where a `{` follows it and a statement or
+7258771307, Q1 of comment 7258061080). *(assumed, §8: that `loop` is a word only where a `{` follows it and a statement or
 an expression stands, and a name elsewhere; that a `break v` leaves the innermost loop and is
 `break-outside-loop` in a lambda (C7); that a `break` with no value in a `loop` whose other breaks
 give values is `break-value` too; that a `loop` used as a statement drops its value; and that a
