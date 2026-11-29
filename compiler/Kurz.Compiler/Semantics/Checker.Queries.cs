@@ -162,7 +162,7 @@ public sealed partial class Checker
             return true;
         }
 
-        Report(ErrorIds.TypeMismatch, line, $"{what}, and {Types.A(type)} is no number (X12, T2)");
+        Report(ErrorIds.TypeMismatch, line, $"{what}, and {Types.A(type)} is no number: `Sum` takes a selector that gives one (X12, T2)");
         return false;
     }
 
@@ -174,7 +174,7 @@ public sealed partial class Checker
     {
         if (Types.NonNull(type) is not null)
         {
-            Report(ErrorIds.TypeMismatch, line, $"{what}, {Types.A(type)}: the result is null for an empty list, so a value that may be null is none it orders (X12, N1)");
+            Report(ErrorIds.TypeMismatch, line, $"{what}, {Types.A(type)}: the result is null for an empty list, so a value that may be null is none it orders, and a selector that gives a value that is not nullable is one (X12, N1)");
             return false;
         }
 

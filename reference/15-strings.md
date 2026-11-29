@@ -1066,9 +1066,11 @@ print(xs.OrderBy(x => -x))
 An empty list's `Sum` is 0 of its type, its `Any` is `false` and its `All` `true`. `Sum` adds the values
 of a number type of T2 alone, and the sum keeps that type, with no widening, as C#'s `Sum` keeps it;
 `Min` and `Max`, with a selector and without one, order the types `Sort` orders, a `double` as X8 orders
-it; and `OrderBy` sorts as `SortBy` does (X8), stable, the key called once for each item, into a new
-list, the list it is called on left as it was *(assumed, §12: the defaults of the build's product pass,
-issue 626, comment 7256204901, Q-D2, Q-D3 and Q-D4, not put to the owner)*.
+it; and `OrderBy` sorts as `SortBy` does (X8), stable, a nullable key with `null` before every value,
+the key called once for each item, into a new list, the list it is called on left as it was. A list these
+members make stands in the build report as an allocation, not as a copy (§3) *(assumed, §12: the
+defaults of the build's product pass, issue 626, comment 7256204901, Q-D2, Q-D3, Q-D4 and Q-F, not put
+to the owner)*.
 
 Case: [strings/list-queries-empty.kz](../corpus/strings/list-queries-empty.kz)
 ```kurz
@@ -1095,6 +1097,15 @@ print(xs.OrderBy(s => s.Bytes.Count))
 // the list called on stays as it was
 print(xs)
 print([3.5, -1.0, 2.0].OrderBy(x => x))
+```
+
+Case: [strings/list-orderby-nullable-key.kz](../corpus/strings/list-orderby-nullable-key.kz)
+```kurz
+data Person(string Name, int? Age)
+
+people = [Person("Ann", 31), Person("Bo", 40), Person("Cy", null)]
+// a nullable key sorts with `null` before every value, as a key of `SortBy` does
+print(people.OrderBy(p => p.Age).Select(p => p.Name))
 ```
 
 A function an argument gives is called once for each item, in order, as `Where`'s test is (M9); `Any`
@@ -1159,6 +1170,21 @@ Case: [strings/list-sum-overflow.kz](../corpus/strings/list-sum-overflow.kz)
 ```kurz
 xs = [2147483647, 1]
 // the sum keeps the item type, as `+` does
+print(xs.Sum())
+```
+
+Case: [strings/list-sum-decimal.kz](../corpus/strings/list-sum-decimal.kz)
+```kurz
+xs = [1.5m, 2.25m]
+// a `decimal` sum keeps the digits after the point, as `+` on two `decimal` values does
+print(xs.Sum())
+print(xs.Sum(x => x * 2m - 1m) + 1m)
+```
+
+Case: [strings/list-sum-decimal-overflow.kz](../corpus/strings/list-sum-decimal-overflow.kz)
+```kurz
+xs = [79228162514264337593543950335m, 1m]
+// a `decimal` sum raises `overflow` in every build, as `+` on two `decimal` values does
 print(xs.Sum())
 ```
 
