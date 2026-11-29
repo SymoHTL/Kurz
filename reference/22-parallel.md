@@ -74,6 +74,33 @@ print(a[2] + b[0])
 print(xs.Count)
 ```
 
+Case: [parallel/actor-before.kz](../corpus/parallel/actor-before.kz)
+```kurz
+actor Counter {
+    mut int count = 0
+
+    pub int Bump(int amount) {
+        count = count + amount
+        return count
+    }
+}
+
+// an actor spawned before the block crosses into the statements by its reference, and keeps running after them
+k = spawn Counter()
+parallel {
+    a = k.Bump(3)
+    b = k.Bump(4)
+}
+
+if a > b {
+    print(a)
+} else {
+    print(b)
+}
+
+print(k.Bump(9))
+```
+
 Case: [parallel/spawn-ends.kz](../corpus/parallel/spawn-ends.kz)
 ```kurz
 actor Worker {
@@ -245,6 +272,8 @@ print(cart.Items)
 
 Case: [parallel/values-cross.kz](../corpus/parallel/values-cross.kz)
 
+Case: [parallel/actor-before.kz](../corpus/parallel/actor-before.kz)
+
 ### Z6 (decided, §6) A statement's error case
 
 Section 5's unwrap rule holds at the block as at a call: where a statement's call gives a case of its
@@ -365,6 +394,34 @@ v = attempt {
     Crashed c => -1
 }
 print(v)
+```
+
+Case: [parallel/crash-before-case.kz](../corpus/parallel/crash-before-case.kz)
+```kurz
+data Denied
+
+int | Denied Check(int id) {
+    if id > 5 {
+        return id
+    }
+
+    return Denied
+}
+
+// a statement's crash leaves before another statement's error case, the case's statement written first
+int | Denied Both(List<int> items) {
+    parallel {
+        a = Check(1)
+        b = items[5]
+    }
+
+    return a + b
+}
+
+match Both([1]) {
+    int n => print(n)
+    Denied => print("denied")
+}
 ```
 
 ### Z8 (decided, §6) A target with one thread
