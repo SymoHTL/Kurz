@@ -6850,6 +6850,57 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_query_of_a_list_takes_a_function_of_one_item_and_gives_a_new_list_or_a_value()
+    {
+        // X12: the queries beside `Where`, by place and by C#'s parameter names, on a list no `mut` variable holds, since none changes it,
+        // a function value standing for a lambda, and a lambda that reads the list it is called on
+        Assert.Empty(Errors("xs = [3, 1]\nprint(xs.Select(x => \"{x}\"))\nxs.ForEach(x => print(x))\nprint(xs.Any())\nprint(xs.Any(test: x => x > 1))\nprint(xs.All(x => x > 1))\nprint(xs.Sum())\nprint(xs.Sum(selector: x => double(x)))\nprint(xs.Min())\nprint(xs.Max(x => -x))\nprint(xs.Aggregate((a, b) => a + b))\nprint(xs.Aggregate(seed: \"\", func: (acc, x) => \"{acc}{x}\"))\nprint(xs.Aggregate(func: (acc, x) => acc + long(x), seed: 0L))\nprint(xs.OrderBy(keySelector: x => -x))"));
+        Assert.Empty(Errors("f = (int x) => x * 2\nxs = [1]\nprint(xs.Select(f))\nprint(xs.Select(x => xs.Count + x))"));
+        Assert.Empty(Errors("mut xs = [1]\nprint(xs.Select(x => xs.Count + x))"));
+
+        // the result types: a list of what the selector gives, the item type's sum, `T?` for `Min`, `Max` and the fold with no seed, the
+        // seed's type for the fold from it, and the list's own type for `OrderBy`
+        Assert.Empty(Errors("List<string> a = [1].Select(x => \"{x}\")\nint? b = [1].Min()\nlong c = [1L].Sum()\nList<int> d = [2, 1].OrderBy(x => x)\nstring e = [1].Aggregate(\"\", (acc, x) => \"{acc}{x}\")\nint? f = [1].Aggregate((p, q) => p + q)\nbool g = [1].Any()\nprint(a)\nprint(b)\nprint(c)\nprint(d)\nprint(e)\nprint(f)\nprint(g)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 1)], Errors("int b = [1].Min()\nprint(b)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 1)], Errors("int f = [1].Aggregate((p, q) => p + q)\nprint(f)"));
+
+        // a form of the call that fits none is `argument-mismatch`, a lambda of another count of parameters among them, as `SortBy`'s
+        // key is (X8)
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(x => x, x => x))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(key: x => x))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select((a, b) => a))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.OrderBy(selector: x => x))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Any(x => true, x => true))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.All())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(0, func: (a, b) => a, 1))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(start: 0, func: (a, b) => a))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(0, seed: (a, b) => a))"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("xs = [1]\nprint(xs.Select<int>(x => x))"));
+
+        // a function of another type is `type-mismatch`: no function, another parameter type, one that gives nothing, a test that is no
+        // `bool`, and a function of the fold that gives another type than the seed's
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Select((string s) => 1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(x => print(x)))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Any(x => 1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(\"\", (acc, x) => x))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate((a, b) => \"s\"))"));
+
+        // `Sum` adds a number type alone, `Min` and `Max` order a type `Sort` orders (X8) but no nullable one, whose null would not say
+        // whether the list was empty, and `OrderBy` sorts by a key `Sort` orders, its nullable form among them
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [\"a\"]\nprint(xs.Sum())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Sum(x => \"a\"))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1]\nprint(xs.Sum())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1]\nprint(xs.Min())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Max(x => x == 1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [[1]]\nprint(xs.Min())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.OrderBy(x => [x]))"));
+        Assert.Empty(Errors("int? Pick(int x) {\n    return null\n}\n\nprint([1].OrderBy(x => Pick(x)))"));
+    }
+
+    [Fact]
     public void A_member_or_a_function_no_rule_names_is_unknown()
     {
         // V10: a member or a function no rule names, and `Parse` on a type that is no number type

@@ -1,0 +1,36 @@
+// expect: output
+// | key 1
+// | key 2
+// | key 3
+// | [-1, -2, -3]
+// | key 1
+// | key 2
+// | key 3
+// | [3, 2, 1]
+// | test 1
+// | test 2
+// | true
+// | test 1
+// | false
+// | false
+// rules: X12
+
+bool Big(int x) {
+    print("test {x}")
+    return x > 1
+}
+
+int Key(int x) {
+    print("key {x}")
+    return -x
+}
+
+xs = [1, 2, 3]
+// a function is called once for each item, in order
+print(xs.Select(x => Key(x)))
+print(xs.OrderBy(x => Key(x)))
+// `Any` and `All` end at the first item that decides
+print(xs.Any(x => Big(x)))
+print(xs.All(x => Big(x)))
+// an empty list calls none
+print(List<int>().Any(x => Big(x)))

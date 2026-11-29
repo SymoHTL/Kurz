@@ -1756,6 +1756,11 @@ public sealed partial class Checker
 
         if (target.Type is ListType list)
         {
+            if (CheckListQuery(c, m, list) is { } query)
+            {
+                return query; // X12
+            }
+
             switch (m.Member)
             {
                 case "IndexOf":

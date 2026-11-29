@@ -1,0 +1,16 @@
+// expect: output
+// | 1234
+// | 5
+// | 1234
+// | 90
+// | abc
+// rules: X12
+
+xs = [1, 2, 3, 4]
+// without a seed, from the first item; a list of one item gives it with no call
+print(xs.Aggregate((a, b) => a * 10 + b))
+print([5].Aggregate((a, b) => a * 10 + b))
+// from the seed, whose type the result takes
+print(xs.Aggregate("", (acc, x) => "{acc}{x}"))
+print(xs.Aggregate(seed: 100L, func: (acc, x) => acc - long(x)))
+print(["b", "c"].Aggregate("a", (acc, x) => "{acc}{x}"))
