@@ -2405,7 +2405,28 @@ public sealed partial class Parser
 
     // ---- expressions ---------------------------------------------------------------------------
 
-    private Expression ParseExpression() => ParseCoalesce();
+    private Expression ParseExpression() => ParseConditional();
+
+    // T40: C#'s `c ? a : b`, binding less tightly than N4's `??` and grouping to the right, as in C#, so `a ?? b ? c : d` is `(a ?? b) ? c : d` and
+    // `c ? x : d ? y : z` is `c ? x : (d ? y : z)`; its side after `?` is any expression, a conditional among them. A `?` that `.`,
+    // `?` or `[` follows is N5's or N4's, `?.`, `??` and `?[` (ParsePostfix), as C# reads them, and the line goes on after the `?` and
+    // after the `:`, as after an operator at a line's end (L4) *(assumed: Q-B2 of issue 626, comment 7256204901, at its default)*
+    private Expression ParseConditional()
+    {
+        var condition = ParseCoalesce();
+        if (!At(TokenKind.Question))
+        {
+            return condition;
+        }
+
+        var question = Advance();
+        SkipNewlines();
+        var then = ParseConditional();
+        Expect(TokenKind.Colon, "the `:` of `c ? a : b` (T40)");
+        SkipNewlines();
+        var other = ParseConditional();
+        return new ConditionalExpression(question.Line, condition, then, other);
+    }
 
     private Expression ParseCoalesce()
     {
@@ -2968,6 +2989,13 @@ public sealed partial class Parser
             if (!inner.At(TokenKind.EndOfFile))
             {
                 throw new ParseError(inner.Current.Line, $"an interpolation holds one expression; found {inner.Current}"); // E1: the line of that token
+            }
+
+            if (expression is ConditionalExpression conditional)
+            {
+                // T40: a `:` outside parentheses in a hole starts its format in C#, so a conditional stands there in parentheses, `{(c ? a : b)}`
+                // *(assumed: Q-A of issue 626, comment 7256204901, at its default)*
+                throw new ParseError(conditional.Line, "a conditional in an interpolation stands in parentheses, `{(c ? a : b)}`, as in C#, where a `:` in a hole starts its format (T40)");
             }
 
             segments.Add(new HoleSegment(expression, hole.Source));

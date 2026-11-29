@@ -2730,12 +2730,13 @@ public sealed partial class Checker
     /// run time (<c>Emitter.Positive</c>), for every form of the bound: the line where the bound starts, the line of its first token,
     /// as an error of the whole is read (E1), and not the line of its node, which for a sum continued after an operator at a line's
     /// end (L4) is its last operator's (section 6, the owner, 2026-11-24, issue 39, comment 7144769568, "Start line"). The first token
-    /// of a binary operator, a range, a member, an index, a call, an <c>else</c> and a <c>with</c> is that of the part on its left;
-    /// every other node starts on its own line.
+    /// of a binary operator, a conditional, a range, a member, an index, a call, an <c>else</c> and a <c>with</c> is that of the part on
+    /// its left; every other node starts on its own line.
     /// </summary>
     internal static int BoundLine(Expression bound) => bound switch
     {
         BinaryExpression b => BoundLine(b.Left),
+        ConditionalExpression c => BoundLine(c.Condition), // T40
         RangeExpression r => BoundLine(r.Start),
         MemberAccess m => BoundLine(m.Target),
         IndexExpression i => BoundLine(i.Target),

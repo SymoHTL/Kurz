@@ -1049,6 +1049,11 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     Expression(b.Left);
                     Expression(b.Right);
                     break;
+                case ConditionalExpression c:
+                    Expression(c.Condition); // T40
+                    Expression(c.Then);
+                    Expression(c.Else);
+                    break;
                 case RangeExpression r:
                     Expression(r.Start);
                     Expression(r.End);

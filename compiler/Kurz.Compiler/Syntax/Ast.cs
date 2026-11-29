@@ -134,6 +134,9 @@ public sealed record UnaryExpression(int Line, TokenKind Operator, Expression Op
 /// <summary>A binary operator of T18, T22 or T12, or N4's <c>??</c>; the line is the operator's (E1).</summary>
 public sealed record BinaryExpression(int Line, TokenKind Operator, Expression Left, Expression Right) : Expression(Line);
 
+/// <summary>T40: C#'s conditional, <c>c ? a : b</c>, <c>a</c> where the condition holds and <c>b</c> where it does not; the line is the <c>?</c>'s (E1).</summary>
+public sealed record ConditionalExpression(int Line, Expression Condition, Expression Then, Expression Else) : Expression(Line);
+
 /// <summary><c>a..b</c> or <c>a..&lt;b</c> (C8); the line is the operator's.</summary>
 public sealed record RangeExpression(int Line, Expression Start, Expression End, bool Inclusive) : Expression(Line);
 

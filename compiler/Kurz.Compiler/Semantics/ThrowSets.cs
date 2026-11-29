@@ -104,6 +104,7 @@ public sealed class ThrowSets
         [typeof(IndexExpression)] = "its target and its index",
         [typeof(UnaryExpression)] = "its operand",
         [typeof(BinaryExpression)] = "its operands",
+        [typeof(ConditionalExpression)] = "its condition and its sides",
         [typeof(RangeExpression)] = "its ends",
         [typeof(LambdaExpression)] = "nothing where it is made but what its body builds: its body where a value of its type is called",
         [typeof(MatchExpression)] = "its subject and its arms",
@@ -1036,6 +1037,11 @@ public sealed class ThrowSets
                 case BinaryExpression b:
                     Expression(b.Left);
                     Expression(b.Right);
+                    break;
+                case ConditionalExpression c:
+                    Expression(c.Condition); // T40: either side can run
+                    Expression(c.Then);
+                    Expression(c.Else);
                     break;
                 case RangeExpression r:
                     Expression(r.Start);

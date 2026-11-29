@@ -3568,6 +3568,39 @@ public sealed class CheckerTests
     private const string Email = "string? Email(int id) {\n    if id == 1 {\n        return \"a\"\n    }\n    return null\n}\n\n";
 
     [Fact]
+    public void A_conditional_is_one_of_its_sides_of_the_type_one_side_widens_to()
+    {
+        // T40: the type the other side widens to, the nullable type beside `null`, or the one written or expected around it
+        Assert.Equal("double", TypeOf("n = 1\nx = n > 0 ? 1 : 2.5\nprint(x)", "x"));
+        Assert.Equal("double", TypeOf("n = 1\nx = n > 0 ? 2.5 : n\nprint(x)", "x"));
+        Assert.Equal("long", TypeOf("n = 1\nlong m = 2\nx = n > 0 ? n : m\nprint(x)", "x"));
+        Assert.Equal("int?", TypeOf("n = 1\nx = n > 0 ? n : null\nprint(x ?? 0)", "x"));
+        Assert.Equal("string?", TypeOf("n = 1\nx = n > 0 ? null : \"a\"\nprint(x ?? \"b\")", "x"));
+        Assert.Equal("uint", TypeOf("uint u = 3\nx = u > 1 ? 1 : u\nprint(x)", "x")); // L17: a side of literals takes the other side's type
+        Assert.Equal([(ErrorIds.ConstantOverflow, 2)], Errors("byte b = 3\nx = b > 1 ? 300 : b\nprint(x)")); // and holds to its range
+        Assert.Equal("int?", TypeOf("n = 1\nx = n > 0 ? (null) : n\nprint(x ?? 0)", "x")); // `null` is read after the other side, in parentheses too
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nx = n > 0 ? null : null\nprint(x)")); // N6: two sides of no type
+        Clean("n = 1\nlong x = n > 0 ? 1 : 2\nprint(x)");
+        Clean("n = 1\nprint(n > 0 ? 1 : 2)");
+        Clean("n = 1\nprint(n > 0 ? \"a\" : n < 0 ? \"b\" : \"c\")");
+        Clean("n = 1\nprint(\"{(n > 0 ? 1 : 2)}\")");
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nx = n > 0 ? 1 : \"a\"\nprint(x)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("n = 1\nx = n > 0 ?\n    \"a\" : 2\nprint(x)")); // at the side after the `:`
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nint x = n > 0 ? 1 : 2.5\nprint(x)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nprint(n ? 1 : 2)")); // C3
+
+        // a side of no value (O10); a value on its own is no statement (F5)
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nn = 1\nx = n > 0 ? Note() : 2\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("n = 1\nn > 0 ? n : 2"));
+
+        // N3: each side is read with what the condition shows there, and after the conditional holds what both sides keep
+        Clean("string? s = null\nprint(s != null ? s.Bytes.Count : 0)");
+        Clean("string? s = null\nprint(s == null ? 0 : s.Bytes.Count)");
+        Assert.Equal([(ErrorIds.NullableUnchecked, 2)], Errors("string? s = null\nprint(s == null ? s.Bytes.Count : 0)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 3)], Errors("string? s = null\nx = s != null ? s.Bytes.Count : 0\nprint(s.Bytes.Count + x)"));
+    }
+
+    [Fact]
     public void A_nullable_type_is_its_type_or_null_and_a_call_of_one_is_a_value_of_it()
     {
         // N1, N8: a call's nullable result is the value, not the success of an outcome list; N4: `??` gives the type it makes nullable
