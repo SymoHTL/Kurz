@@ -44,6 +44,7 @@ public sealed class CorpusTests
         ErrorIds.Syntax, ErrorIds.Semicolon, ErrorIds.ReservedWord, ErrorIds.BracesRequired, ErrorIds.UnknownEscape, ErrorIds.BlockIndentation,
         ErrorIds.KeywordRedefined, ErrorIds.KeywordNoMatch, ErrorIds.KeywordDepth, ErrorIds.KeywordJump, // J3, J6, J8, J9: the parser fills a use
         ErrorIds.KeywordPlace, // J11: the parser reads where a use stands from its template's shape
+        ErrorIds.KeywordEntry, // J12: the parser reads where a use that adds to a list stands, and the list's declaration
     ];
 
     /// <summary>

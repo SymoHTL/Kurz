@@ -6,8 +6,8 @@ stands as the code its template fills (§9; issue 667, the owner's answers of 20
 7236862510, "Keep all ten leans (Recommended)", and the answers Q20 to Q28 of the owner, 2026-11-28, comment
 7240123573, each rule marked as it stands). This chapter holds the
 declaration of a file, its pattern, a use where a statement stands, a use as an expression and what each
-fills. The list that uses add to, `kurz expand`, a package's keywords and those of `std/` are rules
-the build answers `not supported` or holds no case of (J12 to J14).
+fills, and the list that uses add to. `kurz expand`, a package's keywords and those of `std/` are rules
+the build answers `not supported` or holds no case of (J13, J14).
 
 ### J1 (assumed, §9) `keyword word <pattern> { template }`, at the top level
 
@@ -677,10 +677,103 @@ declared at the top level of the keyword's package and the template's value is t
 adds an entry stands at the top level of a file, and the entries are read in the order of the files'
 paths, then of the uses in each file (§9, Q12 (a), Q13 (a), Q14 (a)). The list is a top-level variable of
 the keyword's package, a list of the template value's type, which code reads as any list, and the build
-fills it from the uses it reads (§9, the owner, 2026-11-28, issue 667, comment 7240123573, Q27 (a)). This
-build reads no `into`.
+fills it from the uses it reads (§9, the owner, 2026-11-28, issue 667, comment 7240123573, Q27 (a)).
+While the build reads one file, the file is the keyword's package (§9, the owner, 2026-11-29, issue 667,
+comment 7253278614, Q32 (a)). The author declares the list at the top level with its type and no value,
+`List<Route> routes`, and it is read-only, so that a change of it is the error a change of a variable
+without `mut` is (§9, Q33 (a), Q39 (a), and Q40 of comment 7255855111). Each entry is a value the build
+computes: what a parameter's default holds (F12), and a lambda that captures nothing; any other entry is
+`keyword-entry-value` at its use (§9, Q34 (a), and Q41 of comment 7255907243). A use anywhere but the top
+level of the file, in a function, a block, a loop or another keyword's template, and a use as an
+expression, which has no value, are `keyword-entry` at the use (§9, Q35 (a), Q36 (a)); two keywords may
+add to one list, each entry held to its type (§9, Q37 (a)); and a template with `into` that ends in no
+expression, or in a call with no value, is `keyword-place` at its declaration, once, with J11's text (§9,
+Q38 (a)). The list is made where it is declared, from the uses' values in their order, and an entry's
+names are read there; an entry computed from a name, `n * 2` of a slot `n`, needs code at run time; and a
+list declared with `mut`, as another type than a `List`, with a value or not at all is `keyword-entry`
+*(assumed: the build's reading)*.
 
-No case: the build reads no list.
+Case: [keywords/into-list.kz](../corpus/keywords/into-list.kz)
+```kurz
+data Route(string Path, (int) => int Handler)
+
+keyword route <string path> to <(int) => int handler> into routes {
+    Route(path, handler)
+}
+
+route "/double" to x => x * 2
+
+List<Route> routes
+
+route "/square" to x => x * x
+route "/neg" to x => -x
+
+for r in routes {
+    h = r.Handler
+    print("{r.Path} {h(3)}")
+}
+
+print(routes.Count)
+```
+
+Case: [keywords/into-away-from-top-level.kz](../corpus/keywords/into-away-from-top-level.kz)
+```kurz
+data Route(string Path, (int) => int Handler)
+
+keyword route <string path> to <(int) => int handler> into routes {
+    Route(path, handler)
+}
+
+List<Route> routes
+
+void Add() {
+    // an entry is added at the top level of the file alone
+    route "/f" to x => x
+}
+```
+
+Case: [keywords/into-entry-value.kz](../corpus/keywords/into-entry-value.kz)
+```kurz
+data Route(string Path, (int) => int Handler)
+
+keyword route <string path> to <(int) => int handler> into routes {
+    Route(path, handler)
+}
+
+factor = 2
+
+List<Route> routes
+
+route "/times" to x => x * factor
+
+print(routes.Count)
+```
+
+Case: [keywords/into-read-only.kz](../corpus/keywords/into-read-only.kz)
+```kurz
+data Route(string Path, (int) => int Handler)
+
+keyword route <string path> to <(int) => int handler> into routes {
+    Route(path, handler)
+}
+
+List<Route> routes
+
+route "/one" to x => x
+
+routes.Add(Route("/two", x => x + 1))
+```
+
+Case: [keywords/into-template-without-value.kz](../corpus/keywords/into-template-without-value.kz)
+```kurz
+keyword note <string text> into notes {
+    string t = text
+}
+
+List<string> notes
+
+note "a"
+```
 
 ### J13 (decided, §9) `kurz expand`
 

@@ -217,6 +217,13 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
 public sealed record VariableDeclaration(int Line, Modifiers Modifiers, TypeSyntax? Type, string Name, Expression? Value) : Statement(Line)
 {
     public bool Mut => (Modifiers & Modifiers.Mut) != 0;
+
+    /// <summary>
+    /// J12: the list a keyword's <c>into</c> names, declared at the top level with its type and no value, <c>List&lt;Route&gt; routes</c>;
+    /// the parser gives it a <see cref="ListLiteral"/> of the entries its uses add, each a <see cref="KeywordExpression"/>, in the order of
+    /// the uses, which the checker holds to values the build computes.
+    /// </summary>
+    public bool Filled { get; init; }
 }
 
 /// <summary><c>name = expression</c>: a declaration or an assignment, which V8 decides by the names in scope.</summary>
