@@ -9585,8 +9585,10 @@ public sealed class CheckerTests
     public void A_body_of_a_parallel_view_takes_values_and_a_mutable_instance_only_after_copy()
     {
         // Z12: a body takes a value and an immutable instance with no word, a mutable instance, captured or as its item, after `copy`,
-        // and one read bare is `capture-needs-word` at the name; an instance the body makes is its own
+        // and one read bare is `capture-needs-word` at the name; an instance the body makes is its own; an assignment of a variable it
+        // captured is a lambda's `capture-assign` (F11)
         const string box = "class Box(mut int N)\nclass Point(int X)\n\nint Get(Box x) => x.N\n\n";
+        Assert.Equal([(ErrorIds.CaptureAssign, 3)], Errors("mut n = 0\nprint([1, 2].Parallel().Sum(x => {\n    n = x\n    return x\n}))\nprint(n)\n"));
         Assert.Empty(Errors(box + "n = 3\np = Point(2)\nb = Box(1)\nprint([1, 2].Parallel().Sum(x => x + n + p.X + Get(copy b)))\n"));
         Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Sum(x => x + b.N))\n"));
         Assert.Equal("a body of a parallel view takes `b`, which reaches an instance of `Box`, whose field `N` is `mut`, only with `copy` before it, for a deep copy (Z12, U12)", ErrorText(box + "b = Box(1)\nprint([1, 2].Parallel().Sum(x => x + b.N))\n"));
@@ -9599,8 +9601,9 @@ public sealed class CheckerTests
     public void What_this_build_does_not_read_of_a_parallel_view_is_not_supported()
     {
         // Z10 (Q15 (a), the default while the question is open): a view stands only before a member and as the collection of a `for`
-        // loop; Z9 (Q16 (a)): `Min` and `Max`, and `Sum` of a narrow integer; Z12: a body that is a variable, where `move` of the item
-        // is any lambda's `move-reachable` (U12); Z13: a body of `Select` whose result is a union
+        // loop; Z9 (Q16, open): `Min` and `Max`, and `Sum` of a narrow integer and of a `decimal`; Z12: a body that is a variable, a body
+        // that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
+        // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy` or `Sum` whose result is a union
         NotSupportedAt(1, "Z10", "v = [1, 2].Parallel()\nprint(1)\n");
         NotSupportedAt(1, "Z10", "print([1, 2].Parallel())\n");
         NotSupportedAt(3, "Z10", "int Count(List<int> xs) => xs.Count\n\nprint(Count([1].Parallel()))\n");
@@ -9608,8 +9611,14 @@ public sealed class CheckerTests
         NotSupportedAt(1, "Z9", "print([1, 2].Parallel().Min())\n");
         NotSupportedAt(1, "Z9", "print([1, 2].Parallel().Max())\n");
         NotSupportedAt(2, "Z9", "byte a = 1\nprint([a].Parallel().Sum())\n");
+        NotSupportedAt(2, "Z9", "decimal d = 1.5\nprint([d].Parallel().Sum())\n");
         Assert.Empty(Errors("long a = 1\nprint([a].Parallel().Sum())\nprint([1.5].Parallel().Sum(x => x * 2.0))\n"));
         NotSupportedAt(2, "Z12", "f = (int x) => x * 2\nprint([1, 2].Parallel().Sum(f))\n");
+        NotSupportedSeeingStdAt(4, "Z12", "actor A {\n    pub int Get() => 1\n\n    pub int Go() => [1, 2].Parallel().Sum(x => x + Get())\n}\n\na = spawn A()\nprint(a.Go())\n");
+        NotSupportedSeeingStdAt(4, "Z12", "actor B {\n    int n = 1\n\n    pub int Go() => [1, 2].Parallel().Sum(x => x + n)\n}\n\nb = spawn B()\nprint(b.Go())\n");
+        var pointer = Assert.Single(NotSupported(PointerAttempt + "mut long word = 5\nptr = &word\nprint([1].Parallel().Sum(x => Look(ptr)))\n", "raw"));
+        Assert.StartsWith("13: a body of a parallel view that takes `ptr`", pointer);
+        Assert.EndsWith("(Z12, U12)", pointer);
         Assert.Empty(Errors("int Twice(int x) => x * 2\n\nprint([1, 2].Parallel().Sum(x => Twice(x)))\n"));
         Assert.Equal([(ErrorIds.MoveReachable, 6)], Errors("class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nbs = [Box(1)]\nprint(bs.Parallel().Sum(b => Take(move b)))\n"));
         const string union = "data NotFound\n\nint | NotFound r = NotFound\n";
