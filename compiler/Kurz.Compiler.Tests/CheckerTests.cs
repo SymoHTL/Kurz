@@ -9579,6 +9579,11 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.TypeMismatch, 1)], Errors("print([\"a\"].Parallel().Sum())\n"));
         Assert.Equal([(ErrorIds.ArgumentMismatch, 1)], Errors("print([1].Parallel().Select((a, b) => a).ToList())\n"));
         Assert.Equal([(ErrorIds.TypeMismatch, 5)], Errors("void Show(int x) {\n    print(x)\n}\n\nprint([1].Parallel().Select(x => Show(x)).ToList())\n"));
+        // Q16: `Min` and `Max` of the items or of each item's result give a `T?`, of a type a sort orders, and of another `type-mismatch`
+        Assert.Equal("int?", TypeOf("m = [3, 1].Parallel().Min()\nprint(m ?? 0)\n", "m"));
+        Assert.Equal("string?", TypeOf("m = [3, 1].Parallel().Max(x => \"{x}\")\nprint(m ?? \"\")\n", "m"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("class Box(int N)\n\nprint([Box(1)].Parallel().Min() == null)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("class Box(int N)\n\nprint([1].Parallel().Max(x => Box(x)) == null)\n"));
     }
 
     [Fact]
@@ -9601,15 +9606,15 @@ public sealed class CheckerTests
     public void What_this_build_does_not_read_of_a_parallel_view_is_not_supported()
     {
         // Z10 (Q15 (a), the default while the question is open): a view stands only before a member and as the collection of a `for`
-        // loop; Z9 (Q16, open): `Min` and `Max`, and `Sum` of a narrow integer and of a `decimal`; Z12: a body that is a variable, a body
+        // loop; Z9: `Min` and `Max` of a nullable type, and `Sum` of a narrow integer and of a `decimal`; Z12: a body that is a variable, a body
         // that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
-        // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy` or `Sum` whose result is a union
+        // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union
         NotSupportedAt(1, "Z10", "v = [1, 2].Parallel()\nprint(1)\n");
         NotSupportedAt(1, "Z10", "print([1, 2].Parallel())\n");
         NotSupportedAt(3, "Z10", "int Count(List<int> xs) => xs.Count\n\nprint(Count([1].Parallel()))\n");
         Assert.Empty(Errors("for x in [1, 2].Parallel() {\n    print(x)\n}\nprint(([1, 2].Parallel()).Sum())\n"));
-        NotSupportedAt(1, "Z9", "print([1, 2].Parallel().Min())\n");
-        NotSupportedAt(1, "Z9", "print([1, 2].Parallel().Max())\n");
+        NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Min() == null)\n");
+        NotSupportedAt(3, "Z13", "int? Maybe(int x) => x\n\nprint([1, 2].Parallel().Max(x => Maybe(x)) == null)\n");
         NotSupportedAt(2, "Z9", "byte a = 1\nprint([a].Parallel().Sum())\n");
         NotSupportedAt(2, "Z9", "decimal d = 1.5\nprint([d].Parallel().Sum())\n");
         Assert.Empty(Errors("long a = 1\nprint([a].Parallel().Sum())\nprint([1.5].Parallel().Sum(x => x * 2.0))\n"));

@@ -70,8 +70,9 @@ public sealed partial class Checker
     /// Z9: a member of a parallel view of <paramref name="view"/>'s items, each of section 4's meaning or, where section 4 has none,
     /// LINQ's (issue 525, comment 7250308116): <c>Select(selector)</c>, <c>Where(test)</c> and <c>OrderBy(keySelector)</c> give a view;
     /// <c>ToList()</c> a list; <c>ForEach(action)</c> nothing; <c>Sum()</c> of numbers and <c>Sum(selector)</c> a number; <c>Any(test)</c>
-    /// and <c>All(test)</c> a <c>bool</c>; <c>Aggregate(seed, func)</c>, rayon's <c>reduce</c>, a value of the items' type. <c>Min</c> and
-    /// <c>Max</c> are <c>not supported</c>, as what they give for an empty view is the owner's open question (Q16).
+    /// and <c>All(test)</c> a <c>bool</c>; <c>Aggregate(seed, func)</c>, rayon's <c>reduce</c>, a value of the items' type; <c>Min()</c>
+    /// and <c>Max()</c> of the items, and <c>Min(selector)</c> and <c>Max(selector)</c> of each item's result, a <c>T?</c>, <c>null</c> for
+    /// a view with no items (issue 525, comment 7253279135, Q16).
     /// </summary>
     private Typed CheckViewMember(ParallelViewType view, MemberAccess m, CallExpression c)
     {
@@ -111,10 +112,11 @@ public sealed partial class Checker
                 return ViewSlots(c, CallKind.ViewAggregate, [new Slot("seed", item, false, false, false), new Slot("func", func, false, false, false)], item, $"{item} Aggregate({item} seed, {func} func)");
             case "ToList":
                 return ViewSlots(c, CallKind.ViewToList, [], new ListType(item), $"List<{item}> ToList()");
+            case "Min" or "Max" when c.Arguments.Count == 0:
+                return Least(item, c, m.Member) ? ViewSlots(c, m.Member == "Min" ? CallKind.ViewMin : CallKind.ViewMax, [], Types.Nullable(item), $"{item}? {m.Member}()") : Typed.Error;
             case "Min" or "Max":
-                NotSupported(c.Line, $"`{m.Member}` on a parallel view, whose result for a view with no items is open (Z9)");
-                CheckArgumentsLoosely(c);
-                return Typed.Error;
+                var kind = m.Member == "Min" ? CallKind.ViewMin : CallKind.ViewMax;
+                return ViewFunctionMember(view, c, m.Member, "selector", kind, f => ViewResult(f.Result, c, m.Member) && Least(f.Result, c, m.Member) ? Types.Nullable(f.Result) : null);
             default:
                 Report(ErrorIds.UnknownName, m.Line, $"{Types.A(view)} has no member `{m.Member}` (Z9, V10)");
                 CheckArgumentsLoosely(c);
@@ -208,6 +210,22 @@ public sealed partial class Checker
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Z9: what <c>Min</c> and <c>Max</c> compare, a type a sort orders (X8), of which a nullable one is <c>not supported</c>, as whether
+    /// its <c>null</c> is a value they give or one they pass over is no answer's (issue 525, comment 7253279135, Q16, answers the empty view
+    /// alone).
+    /// </summary>
+    private bool Least(KurzType type, CallExpression c, string member)
+    {
+        if (Types.NonNull(type) is not null)
+        {
+            NotSupported(c.Line, $"`{member}` of {Types.A(type)} on a parallel view, whose `null` this build neither gives nor passes over (Z9)");
+            return false;
+        }
+
+        return Orders(type, c.Line, $"`{member}` compares the values of {Types.A(type)}");
     }
 
     /// <summary>

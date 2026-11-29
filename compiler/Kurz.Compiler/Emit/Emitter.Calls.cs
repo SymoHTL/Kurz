@@ -85,7 +85,7 @@ public sealed partial class Emitter
             CallKind.ListSortBy => EmitListSortBy(c, info),
             CallKind.ViewOpen or CallKind.ViewSelect or CallKind.ViewWhere or CallKind.ViewOrderBy => throw new InvalidOperationException($"a parallel view stands at line {c.Line} where no member reads it: the checker reports it (Z10)"),
             CallKind.ViewToList => ViewList(ViewReceiver(c)),
-            CallKind.ViewForEach or CallKind.ViewSum or CallKind.ViewAny or CallKind.ViewAll or CallKind.ViewAggregate => EmitViewRead(c, info),
+            CallKind.ViewForEach or CallKind.ViewSum or CallKind.ViewAny or CallKind.ViewAll or CallKind.ViewAggregate or CallKind.ViewMin or CallKind.ViewMax => EmitViewRead(c, info),
             CallKind.StringSearch => EmitStringSearch(c),
             CallKind.StringTrim => EmitStringTrim(c),
             CallKind.StringSplit => EmitStringSplit(c),

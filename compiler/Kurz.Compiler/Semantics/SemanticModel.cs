@@ -176,6 +176,12 @@ public enum CallKind
     /// <summary>A parallel view's <c>Aggregate(seed, func)</c>, rayon's <c>reduce</c> (Z9).</summary>
     ViewAggregate,
 
+    /// <summary>A parallel view's <c>Min()</c> or <c>Min(selector)</c>, a <c>T?</c>, <c>null</c> for a view with no items (Z9).</summary>
+    ViewMin,
+
+    /// <summary>A parallel view's <c>Max()</c> or <c>Max(selector)</c>, a <c>T?</c>, <c>null</c> for a view with no items (Z9).</summary>
+    ViewMax,
+
     /// <summary>A string's <c>Contains</c>, <c>StartsWith</c>, <c>EndsWith</c> or <c>IndexOf</c>, of a <c>string</c> or of a <c>char</c>, which the argument's type names (X1).</summary>
     StringSearch,
 

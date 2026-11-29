@@ -1,6 +1,7 @@
 using Kurz.Compiler.Semantics;
 using Kurz.Compiler.Syntax;
 using FunctionType = Kurz.Compiler.Semantics.FunctionType;
+using UnionType = Kurz.Compiler.Semantics.UnionType;
 
 namespace Kurz.Compiler.Emit;
 
@@ -197,6 +198,76 @@ public sealed partial class Emitter
                         fn.Emit($"store {item} {after}, ptr {held}");
                     });
                     value = fn.Value($"load {item}, ptr {held}");
+                    break;
+                }
+
+            case CallKind.ViewMin or CallKind.ViewMax:
+                {
+                    // Q16: the least or the greatest item, or what the selector gives for it, ordered as a sort orders it (X8), the first of
+                    // equal ones in the items' order, and null for a view with no items
+                    var result = (UnionType)Sub(info.Result);
+                    var type = Types.NonNull(result)!;
+                    var ir = Ir(type);
+                    (string Code, string Environment)? selector = c.Arguments.Count == 1
+                        ? Parts(Arguments(c, info, _ => new FunctionType([element], type), _ => false, _ => null, cConvention: false, owned: false).Single())
+                        : null;
+                    var less = SortLess(type, c.Line);
+                    var min = info.Kind == CallKind.ViewMin;
+                    var best = fn.Alloca(ir, min ? "min" : "max");
+                    var found = fn.Alloca("i1", "found");
+                    fn.Emit($"store i1 false, ptr {found}");
+                    EachItem(list, element, x =>
+                    {
+                        // a selector's result is this code's own; an item is the list's, held once more where it is kept
+                        var candidate = selector is { } s ? fn.Value($"call {ir} {s.Code}(ptr {s.Environment}, {item} {x})") : x;
+                        var compare = fn.Label("compare");
+                        var take = fn.Label("take");
+                        var pass = fn.Label("pass");
+                        var next = fn.Label("next");
+                        fn.CondBranch(fn.Value($"load i1, ptr {found}"), compare, take);
+                        fn.Block(compare);
+                        var held = fn.Value($"load {ir}, ptr {best}");
+                        var better = min ? fn.Value($"call i1 {less}({ir} {candidate}, {ir} {held})") : fn.Value($"call i1 {less}({ir} {held}, {ir} {candidate})");
+                        var replace = fn.Label("replace");
+                        fn.CondBranch(better, replace, pass);
+                        fn.Block(replace);
+                        if (Counted(type))
+                        {
+                            Release(held, type);
+                        }
+
+                        fn.Branch(take);
+                        fn.Block(take);
+                        if (Counted(type) && selector is null)
+                        {
+                            Retain(candidate, type);
+                        }
+
+                        fn.Emit($"store {ir} {candidate}, ptr {best}");
+                        fn.Emit($"store i1 true, ptr {found}");
+                        fn.Branch(next);
+                        fn.Block(pass);
+                        if (Counted(type) && selector is not null)
+                        {
+                            Release(candidate, type);
+                        }
+
+                        fn.Branch(next);
+                        fn.Block(next);
+                    });
+                    var answer = fn.Alloca(Ir(result), "least");
+                    var some = fn.Label("some");
+                    var none = fn.Label("none");
+                    var given = fn.Label("given");
+                    fn.CondBranch(fn.Value($"load i1, ptr {found}"), some, none);
+                    fn.Block(some);
+                    fn.Emit($"store {Ir(result)} {WithNull(result, type, fn.Value($"load {ir}, ptr {best}"), c.Line)}, ptr {answer}");
+                    fn.Branch(given);
+                    fn.Block(none);
+                    fn.Emit($"store {Ir(result)} {MakeUnion(result, Types.Null, "zeroinitializer")}, ptr {answer}");
+                    fn.Branch(given);
+                    fn.Block(given);
+                    value = fn.Value($"load {Ir(result)}, ptr {answer}");
                     break;
                 }
 

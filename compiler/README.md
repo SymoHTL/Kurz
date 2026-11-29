@@ -3368,13 +3368,14 @@ variable from before the block, to a statement that names `this` or a member of 
 to a value that reaches a pointer or a view, that no word makes cross or that the build does not copy.
 
 It reads the parallel view `xs.Parallel()` of a list (`Semantics/Checker.ParallelView.cs`): its members,
-`Select`, `Where`, `OrderBy`, `ToList`, `ForEach`, `Sum`, `Any`, `All` and `Aggregate`, each typed as its
-body and its slots give, with `unknown-name` at another member (Z9); and what each body takes, its item
-and what it captures, by the block's crossing rule, `capture-needs-word` at a mutable instance read
-without `copy` (Z12, U12). It says `not supported` to a view that stands anywhere but before a member
-and as the collection of a `for` loop (Z10), to `Min` and `Max` and to `Sum` of a narrow integer or a
-`decimal` (Z9), to a body that is no lambda written at the call (Z12), and to a body of `Select`,
-`OrderBy` or `Sum` whose result is a union (Z13).
+`Select`, `Where`, `OrderBy`, `ToList`, `ForEach`, `Sum`, `Min`, `Max`, `Any`, `All` and `Aggregate`,
+each typed as its body and its slots give, `Min` and `Max` as a `T?` that is `null` for no items, with
+`unknown-name` at another member (Z9); and what each body takes, its item and what it captures, by the
+block's crossing rule, `capture-needs-word` at a mutable instance read without `copy` (Z12, U12). It
+says `not supported` to a view that stands anywhere but before a member and as the collection of a `for`
+loop (Z10), to `Min` and `Max` of a nullable type and to `Sum` of a narrow integer or a `decimal` (Z9),
+to a body that is no lambda written at the call (Z12), and to a body of `Select`, `OrderBy`, `Sum`,
+`Min` or `Max` whose result is a union (Z13).
 
 ### What the checker does not read
 

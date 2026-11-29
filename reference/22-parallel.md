@@ -447,9 +447,13 @@ has none, LINQ's *(assumed: the readings of the product pass of issue 525, comme
 `All(test)` `true` for a view with no items, and `Aggregate(seed, func)` is rayon's `reduce`: the
 seed is the result for a view with no items and `func` joins two values, so that a `func` whose
 result depends on how the items are split gives a result that changes from run to run, as rayon's
-does (§6, "Forms"). A member the view does not have is `unknown-name` (V10). This build says `not
-supported` to `Min` and `Max`, whose result for a view with no items is open (issue 525, comment
-7250308116, Q16), and to `Sum` of a type narrower than 32 bits or of `decimal`.
+does (§6, "Forms"). `Min()` and `Max()` give the least and the greatest item, and `Min(selector)`
+and `Max(selector)` the least and the greatest of the items' results, of a type a sort orders and
+ordered as a sort orders it (X8), as a `T?`, `null` for a view with no items, as Rust's
+`Iterator::min` gives an `Option<T>` (§6, "What a view gives", the owner, 2026-11-29, issue 525,
+comment 7253279135, Q16) *(assumed: the two forms, as `Sum` has them and as LINQ's `Min` has them)*.
+A member the view does not have is `unknown-name` (V10). This build says `not supported` to `Min`
+and `Max` of a nullable type, and to `Sum` of a type narrower than 32 bits or of `decimal`.
 
 Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
 ```kurz
@@ -468,6 +472,19 @@ xs = [3, 5, 8]
 print(xs.Parallel().Any(x => x > 7))
 print(xs.Parallel().All(x => x > 3))
 print(xs.Parallel().Aggregate(0, (a, b) => a + b))
+```
+
+Case: [parallel/view-min-max.kz](../corpus/parallel/view-min-max.kz)
+```kurz
+xs = [4, 1, 7]
+none = List<int>()
+words = ["fig", "pear", "apple"]
+
+// `Min` and `Max` give the least and the greatest value as a `T?`, and `null` for a view with no items
+print(xs.Parallel().Min() ?? -1)
+print(xs.Parallel().Max(x => x * 2) ?? -1)
+print(none.Parallel().Min() ?? -1)
+print(words.Parallel().Max() ?? "none")
 ```
 
 ### Z10 (decided, §6) Where a view is read
@@ -556,7 +573,7 @@ Section 5's unwrap rule holds at the read as at one call: where a body gives a c
 that the read does not keep, the case of the earliest item in the input's order leaves the caller,
 and the items after it that have not started stay unstarted (§6, "A body's error case", the owner,
 2026-11-13, issue 525, comment 6850177383, Q6, "Unwrap, earliest item (Recommended)"). This build
-says `not supported` to a body of `Select`, `OrderBy` or `Sum` whose result is a union, whose cases it
+says `not supported` to a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union, whose cases it
 does not take out at the read.
 
 No case: this build gives no body an error case to take out.
