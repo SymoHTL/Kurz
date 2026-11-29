@@ -1099,6 +1099,31 @@ print(xs)
 print([3.5, -1.0, 2.0].OrderBy(x => x))
 ```
 
+Case: [strings/list-query-source-written.kz](../corpus/strings/list-query-source-written.kz)
+```kurz
+// a list a query makes is a list of its own: a write to the list it was called on does not reach it,
+// for a list of one item, of two and of none
+mut xs = [3]
+ys = xs.OrderBy(x => x)
+xs[0] = 5
+print(ys)
+print(xs)
+mut zs = [2, 1]
+ws = zs.OrderBy(x => x)
+zs[0] = 9
+print(ws)
+print(zs)
+mut es = List<int>()
+fs = es.OrderBy(x => x)
+es.Add(4)
+print(fs)
+print(es)
+mut one = [7]
+two = one.Select(x => x)
+one[0] = 8
+print(two)
+```
+
 Case: [strings/list-orderby-nullable-key.kz](../corpus/strings/list-orderby-nullable-key.kz)
 ```kurz
 data Person(string Name, int? Age)
