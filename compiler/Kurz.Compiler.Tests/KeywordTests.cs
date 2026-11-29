@@ -194,7 +194,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_use_as_an_expression_runs_where_the_expression_around_it_reaches_it()
     {
         // J11, J5: the expansion runs where the use is evaluated, after the operands on its left, where `&&` or `||` reaches it, and at each
-        // round of a loop (assumed: the build's reading of Q2 of comment 7215318330, issue 667, comment 7248104738, Q1)
+        // round of a loop (Q2 of comment 7215318330; issue 667, comment 7248104738, Q1, the owner's answer in comment 7253278614)
         var program = Valued + "print(Mark(1) + twice Count())\nprint(false && (twice Count()) == 10)\nprint(true && (twice Count()) == 10)\n"
             + "print(true || (twice Count()) == 10)\nfor i in [1, 2] {\n    print(twice Mark(i))\n}\n";
         Assert.Equal(["mark 1", "counted", "11", "false", "counted", "true", "true", "mark 1", "2", "mark 2", "4"], Printed(program, "keyword-order"));
@@ -221,7 +221,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // J11: a template whose last statement is no expression, a block slot or a declaration, is `keyword-place` at the use (Q11 (a),
         // Q16 (a)); one that ends in a call with no value gives a use with no value, which the place of a value refuses as it refuses such a
         // call, and a place that takes no such expression, a parameter's default, refuses it with its own error, as it refuses a `match`
-        // (assumed: the build's readings, issue 667, comment 7248104738, Q2 and Q4); a use of a keyword whose declaration has its error, a
+        // (issue 667, comment 7248104738, Q2 and Q4, the owner's answer in comment 7253278614); a use of a keyword whose declaration has its error, a
         // pattern J2 refuses or a template that names a variable of the file (J7), reports nothing more (E1)
         Assert.Equal((id, line), Error(program));
     }

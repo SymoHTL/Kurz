@@ -622,8 +622,8 @@ template does, with the value of that use, as an arm takes the value of a block 
 its left, where `&&` or `||` reaches it, and at each round of a loop; a use stands wherever an expression
 stands that starts no statement, and a place that takes no such expression, a parameter's default, refuses
 it with that place's own error, as it refuses a `match`; and a template that ends in a call with no value
-gives a use with no value, which a place of a value refuses as it refuses such a call *(assumed: the
-build's readings, §9, put to the owner on issue 667, comment 7248104738, Q1, Q2 and Q4)*.
+gives a use with no value, which a place of a value refuses as it refuses such a call (§9, the owner,
+2026-11-29, issue 667, comment 7253278614, Q1, Q2 and Q4 of comment 7248104738).
 
 Case: [keywords/expression-value.kz](../corpus/keywords/expression-value.kz)
 ```kurz
