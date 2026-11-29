@@ -13,12 +13,17 @@ block, whose statements run at once (§6, "Forms", Q1). Anywhere else `parallel`
 of section 6 are (§6, 2026-11-13, issue 519, Q10); a keyword named `parallel` is `keyword-redefined`
 (J9). Any statement may stand in the block, a loop, a block and a `parallel` block among them, and the
 block stands wherever a statement does *(assumed: the record's "its statements", read in the product
-pass of issue 525, comment 7249734733)*. This build runs the statements one after another on the
-caller's thread, in the order they are written, so that what a program prints is one of the orders a
-run at once can give and the block gives no speed, and it says `not supported` to a `return`, `break`
-or `continue` that would leave a statement, a jump inside a lambda or a loop of the statement staying
-that lambda's or loop's (issue 525, comment 7249734733, Q13 (a) and Q14 (a), the defaults while the
-questions are open).
+pass of issue 525, comment 7249734733)*. Each statement of a block of two or more runs as the block
+of an `attempt` runs (U46), on the scheduler's threads, with a heap of its own into which what it takes
+is deep-copied at its start, and the caller's heap takes over that heap at the block's end, so that
+the values the statements declare stand after it with no copy (§6, "Reads and memory", the owner,
+2026-11-29, issue 525, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)");
+the caller waits on the statements in the order they are written, and a block of one statement runs
+it in place. An actor a statement spawns is the statement's child and ends with it, so that a call of
+it after the block is `actor-gone` (§6, "Reads and memory", the owner, 2026-11-29, issue 525, comment
+7254363008, "Ends with it (Recommended)"). This build says `not supported` to a `return`, `break` or
+`continue` that would leave a statement, a jump inside a lambda or a loop of the statement staying that
+lambda's or loop's (issue 525, comment 7253279135, Q14, "not supported (Recommended)").
 
 Case: [parallel/two-statements.kz](../corpus/parallel/two-statements.kz)
 ```kurz
@@ -46,6 +51,96 @@ parallel = 3
 print(parallel)
 ```
 
+Case: [parallel/values-cross.kz](../corpus/parallel/values-cross.kz)
+```kurz
+List<int> Doubled(List<int> items) {
+    mut ys = List<int>()
+    for x in items {
+        ys.Add(x * 2)
+    }
+
+    return ys
+}
+
+// the lists the statements make stand after the block with no copy, and the list one takes is copied into its heap
+xs = [1, 2, 3]
+parallel {
+    a = Doubled(xs)
+    b = Doubled([7])
+}
+
+print(a.Count + b.Count)
+print(a[2] + b[0])
+print(xs.Count)
+```
+
+Case: [parallel/spawn-ends.kz](../corpus/parallel/spawn-ends.kz)
+```kurz
+actor Worker {
+    pub int Get() => 7
+}
+
+// an actor a statement spawns is the statement's child and ends with it, as one the block of an `attempt` spawns
+parallel {
+    w = spawn Worker()
+    b = 2
+}
+print(w.Get() + b)
+```
+
+Case: [parallel/fall-unhooks.kz](../corpus/parallel/fall-unhooks.kz)
+```kurz
+// the crash of a call of the chain, which runs on top of the code that waits on the block's first statement, takes the reply of
+// the second statement off its message too: that statement ends after the code's stack went back to the system, the pool full
+actor Sleeper {
+    pub void Nap(int i) {
+        if i >= 0 {
+            Environment.Sleep(20ms)
+        }
+    }
+}
+
+actor Helper {
+    pub int Ask(Napper napper) {
+        Environment.Sleep(100ms)
+        return napper.Boom()
+    }
+}
+
+actor Napper {
+    pub void Outer(Helper helper) {
+        me = this
+        parallel {
+            a = helper.Ask(me)
+            b = Late()
+        }
+
+        print(a + b)
+    }
+
+    pub int Boom() {
+        xs = [1]
+        return xs[5]
+    }
+}
+
+int Late() {
+    Environment.Sleep(200ms)
+    return 1
+}
+
+for i in 0..<70 {
+    s = spawn Sleeper()
+    send s.Nap(i)
+}
+
+h = spawn Helper()
+n = spawn Napper()
+send n.Outer(h)
+Environment.Sleep(400ms)
+print("done")
+```
+
 ### Z2 (assumed, §6) The block is no scope
 
 The block is no scope, unlike every other block (§3, "Lifetimes"): the variables its statements
@@ -57,6 +152,8 @@ which no answer named, §6, "Forms")*. In the top-level code the names the block
 variables of its outermost level, which a top-level function does not declare (F16).
 
 Case: [parallel/two-statements.kz](../corpus/parallel/two-statements.kz)
+
+Case: [parallel/values-cross.kz](../corpus/parallel/values-cross.kz)
 
 ### Z3 (decided, §6) `sibling-read`
 
@@ -146,6 +243,8 @@ print(n + m)
 print(cart.Items)
 ```
 
+Case: [parallel/values-cross.kz](../corpus/parallel/values-cross.kz)
+
 ### Z6 (decided, §6) A statement's error case
 
 Section 5's unwrap rule holds at the block as at a call: where a statement's call gives a case of its
@@ -154,7 +253,10 @@ statements before the failed one still run and one written after it that has not
 unstarted; where two statements fail, the case of the earliest leaves (§6, "A body's error case", the
 owner, 2026-11-13, issue 525, comment 6850177383, Q6, "Unwrap, earliest item (Recommended)", and
 comment 6850539472, "Keep both (Recommended)") *(assumed: that the earliest statement is the one
-written first, a reading the record marks as not put to the owner)*.
+written first, a reading the record marks as not put to the owner)*. The block starts every statement
+where it starts, so that none stays unstarted, and the values of the other statements are let go of
+before the case leaves *(assumed: that statements which run at once (Z1) all start with the block, as
+the tasks of `Task.WhenAll` are started together, a reading of the build not put to the owner)*.
 
 Case: [parallel/earliest-case.kz](../corpus/parallel/earliest-case.kz)
 ```kurz
@@ -192,13 +294,45 @@ match Both(2) {
 }
 ```
 
+Case: [parallel/leave-lets-go.kz](../corpus/parallel/leave-lets-go.kz)
+```kurz
+data Denied(string Why)
+
+List<int> | Denied Load(int n) {
+    if n > 0 {
+        return [n, n]
+    }
+
+    return Denied("no {n}")
+}
+
+// the statements that ran to their end let go of their lists, and of the two that fail the one written later lets go of its case
+int | Denied Both() {
+    parallel {
+        xs = Load(2)
+        ys = Load(0)
+        zs = Load(3)
+        ws = Load(-1)
+    }
+
+    return xs.Count + ys.Count + zs.Count + ws.Count
+}
+
+match Both() {
+    int n => print(n)
+    Denied d => print(d.Why)
+}
+```
+
 ### Z7 (decided, §6) A statement that crashes
 
 A statement's exception is the caller's own, at the block, once the other statements stopped: the
 caller's actor crashes with it, its supervisor handles it and the log line names the statement's
 place, a second exception is dropped, and a crash leaves before another statement's error case (§6, "A
 body that crashes", the owner, 2026-11-13, issue 525, comment 6850177383, Q7, "Caller's actor crashes
-(Recommended)", and comment 6853074945, "The crash, as Rust (Recommended)"). In the top-level code the
+(Recommended)", and comment 6853074945, "The crash, as Rust (Recommended)"); where two statements crash,
+the exception of the one written first is raised *(assumed: as `await Task.WhenAll` raises the first
+task's, a reading of the build not put to the owner)*. In the top-level code the
 program ends with the exception at the statement's line, as a crash of the top-level code does
 *(assumed: the record's "as if the body's code were its own", read in the product pass of issue 525,
 comment 7249734733)*. A caller that has to live writes the block inside `attempt` (U46).

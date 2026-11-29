@@ -7,10 +7,11 @@ namespace Kurz.Compiler.Semantics;
 /// variable before the block holds, and they stand after it (Z2). A statement that reads a variable another statement of the block
 /// assigns is <c>sibling-read</c> (Z3); one that assigns a variable declared before the block or by another statement is
 /// <c>capture-assign</c>, as a lambda's assignment of a variable around it (Z4, F11); and what a statement takes from around the block
-/// crosses as a message's arguments do, a mutable class instance only after <c>copy</c>, else <c>capture-needs-word</c> (Z5, U12). This
-/// build runs the statements one after another on the caller's thread, in the order they are written (<c>compiler/README.md</c>), and
-/// says <c>not supported</c> to a jump that leaves a statement (Z1), to <c>move</c> of a variable around the block, to a statement that
-/// names the type around it, and to a value no word makes cross or that the build does not copy (Z5).
+/// crosses as a message's arguments do, a mutable class instance only after <c>copy</c>, else <c>capture-needs-word</c> (Z5, U12). The
+/// emitter runs each statement of a block of two or more as the block of an <c>attempt</c> runs, which the model records of it
+/// (<see cref="ParallelStatement"/>; <c>compiler/README.md</c>), and the checker says <c>not supported</c> to a jump that leaves a
+/// statement (Z1), to <c>move</c> of a variable around the block, to a statement that names the type around it, and to a value no word
+/// makes cross or that the build does not copy (Z5).
 /// </summary>
 public sealed partial class Checker
 {
@@ -36,6 +37,7 @@ public sealed partial class Checker
     /// Z1 to Z5: the statements of the block in the order they are written, in the scope around it (Z2). While a statement is read, each
     /// name a statement after it declares stands for a variable of the error type that counts as another statement's, so that a read of
     /// it is <c>sibling-read</c> and no <c>unknown-name</c> (E1); the names of a statement read before it are the variables it declared.
+    /// What each statement takes from before the block and what it declares are recorded for the emitter (<see cref="ParallelStatement"/>).
     /// </summary>
     private Flow CheckParallel(Block block)
     {
@@ -44,10 +46,24 @@ public sealed partial class Checker
             parallelReported.Clear(); // a body read again, as the checker reads some, reports again
         }
 
+        // the variables visible where the block starts, those of the functions around a lambda it stands in among them, as `Lookup` finds them
         var read = new ParallelRead { Outer = parallel };
-        for (var s = frame.Scope; s is not null; s = s.Parent)
+        var around = frame;
+        var scope = around.Scope;
+        while (true)
         {
-            read.Around.UnionWith(s.Variables.Values);
+            for (var s = scope; s is not null; s = s.Parent)
+            {
+                read.Around.UnionWith(s.Variables.Values);
+            }
+
+            if (!around.IsLambda || around.Outer is null)
+            {
+                break;
+            }
+
+            scope = around.CapturedScope;
+            around = around.Outer;
         }
 
         JumpsOut(block);
@@ -57,6 +73,7 @@ public sealed partial class Checker
         var flow = Flow.Completes;
         var unreached = frame.Unreached;
         parallel = read;
+        var recorded = new List<ParallelStatement>();
         for (var i = 0; i < block.Statements.Count; i++)
         {
             var statement = block.Statements[i];
@@ -86,10 +103,12 @@ public sealed partial class Checker
                 read.Siblings.Remove(standIn);
             }
 
-            read.Siblings.UnionWith(frame.Scope.Variables.Values.Where(v => !before.Contains(v))); // Z3: what this statement declared
-            Crossings(statement, read);
+            var declared = frame.Scope.Variables.Values.Where(v => !before.Contains(v)).ToList();
+            read.Siblings.UnionWith(declared); // Z3: what this statement declared
+            recorded.Add(new ParallelStatement(Crossings(statement, read), declared));
         }
 
+        model.RecordParallel(block, recorded);
         parallel = read.Outer;
         frame.Unreached = unreached;
         blockDepth--;
@@ -112,7 +131,7 @@ public sealed partial class Checker
 
     /// <summary>
     /// Z1: a <c>return</c>, <c>break</c> or <c>continue</c> that would leave a statement of the block is <c>not supported</c>, a jump inside
-    /// a lambda or a loop of the statement excepted (#525, comment 7249734733, Q14 (a), the default while the question is open).
+    /// a lambda or a loop of the statement excepted (#525, comment 7253279135, Q14, "not supported (Recommended)").
     /// </summary>
     private void JumpsOut(Block block) =>
         new KeywordWalk((s, loops, lambda) =>
@@ -128,9 +147,10 @@ public sealed partial class Checker
     /// and an actor's reference with no word, and a value that needs a word only where each read of it in the statement is the argument
     /// of a call after <c>copy</c>, else <c>capture-needs-word</c> at the first other read. A value that reaches a pointer or a view, one
     /// no word makes cross, one the build does not copy, <c>move</c> of a variable around the block, and <c>this</c> or a member of the
-    /// type around it are <c>not supported</c>.
+    /// type around it are <c>not supported</c>. The variables it takes, in the order of their first read, which the emitter copies into
+    /// the statement's heap.
     /// </summary>
-    private void Crossings(Statement statement, ParallelRead read)
+    private List<VariableSymbol> Crossings(Statement statement, ParallelRead read)
     {
         var names = new List<NameExpression>();
         var worded = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance);
@@ -176,9 +196,11 @@ public sealed partial class Checker
             NotSupported(n.Line, $"`move {n.Name}` in a statement of a `parallel` block, of a variable declared before the block, which this build does not end where the block starts (Z5, U12)");
         }
 
+        var taken = new List<VariableSymbol>();
         foreach (var group in names.Where(n => model.IsVariable(n) && read.Around.Contains(model.VariableOf(n))).GroupBy(model.VariableOf))
         {
             var v = group.Key;
+            taken.Add(v);
             if (Types.IsError(v.Type))
             {
                 continue;
@@ -199,6 +221,8 @@ public sealed partial class Checker
                 Once(reads[0], () => NotSupported(reads[0].Line, $"{limited ?? why}, taken by a statement of a `parallel` block (Z5, U12)"));
             }
         }
+
+        return taken;
     }
 
     /// <summary>Reports at <paramref name="at"/> once, whichever <c>parallel</c> block reads it first.</summary>

@@ -2250,11 +2250,27 @@ choice Rust refuses raises `invalid-ordering-at-run-time` at the call's line (`E
 `EmitterTests` pins the instructions and the choice). A view crossing into an actor, or out of one as
 a waiting call's result, is the checker's `pointer-crosses`, as a pointer's crossing is (U12, R19).
 
-A `parallel` block (Z1) is emitted as its statements one after another, in the order they are written,
-on the caller's thread and in the scope around the block, so that the variables they declare live to
-the end of that scope (Z2); a statement's error case and its exception leave as those of any statement
-do, the earliest statement's first (Z6, Z7). No thread, split or heap is made for the block (issue 525,
-comment 7249734733, Q13 (a), the default while the question is open).
+A `parallel` block (Z1) of two or more statements is emitted as one child for each statement, made as
+an `attempt`'s child is (`ParallelNew`, U46), in `Emit/Emitter.Parallel.cs`: each statement is a function
+of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out)`, which gives the result of the function
+around the block where that is a union, so that a case the statement does not keep leaves through it,
+and else nothing, and which writes the values the statement declares into `%out`. Its message runs it
+on the child's stack in a heap of its own (`ParallelHeapNew`), into which what the statement takes is
+copied at its start as a lambda's environment crosses (`CopyEnvironmentInto`). The code around the
+block queues every statement with one clock (`ParallelNow`, `ParallelQueued`) and waits on each in the
+order they are written (`ParallelWaited`), and then, where every statement ran to its end, takes over
+each statement's heap (`std.HeapTake`) and declares the values in the scope around the block, so that
+they live to the end of that scope with no copy (Z2); where the earliest case a statement does not keep
+leaves, the values of the other statements are let go of first (Z6); and where a statement crashed,
+ended or was dropped at its deadline, it takes over the heaps of those that ran, frees the others and
+raises, at that statement's line, the crash of the earliest such statement (`ParallelCrashed`),
+`actor-gone` or `call-timeout` (Z7). A fall of the code while it waits on a statement, a crash of a
+call of its chain, takes the replies of the statements after it off their messages
+(`ParallelUnhooked`), since their replies stand in the frame the fall gives back. A block of one
+statement is emitted as that statement in place. What this build leaves: a statement's heap that the
+fall finds unstarted, or answered and not taken, is not freed; and the trace of a statement's crash
+names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
+2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").
 
 ### The tests and `check`
 
@@ -2407,10 +2423,12 @@ runtime runs, each message on a stack of its own ("The runtime"), its state word
 each reply of its calls by a swap, changed by atomic operations that hold on any number of threads ("What the
 emitter emits"), while the lifetimes of the message a crash's swap reads and of the record of the waiter's actor,
 which the owner of a reply reads after its store, hold where no worker thread runs, in a program on one thread with no line `threads`
-(U35): the start of a program built for Linux with a `spawn` reads `KURZ_THREADS` and ends with `threads-variable`
+(U35): the start of a program built for Linux with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
+`KURZ_THREADS` and ends with `threads-variable`
 where U35 refuses its value, `0` among them, and otherwise keeps the count it gives, or the cores the process may use
 where it is not set, counted as Rust 1.90.0's `available_parallelism` counts them, its affinity and the CPU quota of its
-control group (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` where that count is more
+control group (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
+block where that count is more
 than 1 (`workersAsked`, `WorkersStart`; the paragraph of the worker threads), a program run with `KURZ_THREADS` set to 1 or in a
 process that may use one core, and every test of `kurz test`, running every actor on the main thread, as a case marked
 `// threads: 1` runs; `ActorTests`, whose programs hold the actors of that one thread, runs each with `KURZ_THREADS` set to 1,

@@ -55,9 +55,21 @@ public sealed partial class Emitter
             throw Unsupported(l.Line, $"a lambda that reads a variable of type `{vector}`, whose environment is not aligned to it (R18)");
         }
 
+        var (made, environment) = Enclosed(key, name, captures, types, l.Line);
+        lambdas.Enqueue(new PendingLambda(unit, l, map, name, environment, captures, display) { Features = features, Origin = origin });
+        return Temp(made, type);
+    }
+
+    /// <summary>
+    /// F15: the function value of the code <paramref name="name"/> with an environment of the values of <paramref name="captures"/>, of
+    /// the types <paramref name="types"/>, allocated where it is made: its count, 1, the function that lets go of it, then the values, each
+    /// held once more; the IR type of that environment beside it, named after <paramref name="key"/>. A lambda's (<see cref="EmitLambda"/>)
+    /// and a statement's of a <c>parallel</c> block (<see cref="EmitParallel"/>).
+    /// </summary>
+    private (string Value, string Environment) Enclosed(string key, string name, IReadOnlyList<VariableSymbol> captures, List<KurzType> types, int line)
+    {
         var environment = $"%\"env.{key}\"";
         module.Global($"{environment} = type {{ i64, ptr{string.Concat(types.Select(t => ", " + Ir(t)))} }}");
-        lambdas.Enqueue(new PendingLambda(unit, l, map, name, environment, captures, display) { Features = features, Origin = origin });
         var drop = Helper($"drop.{key}", "void", ["ptr"], () =>
         {
             for (var i = 0; i < types.Count; i++)
@@ -77,7 +89,7 @@ public sealed partial class Emitter
         fn.Emit($"store ptr {drop}, ptr {fn.Value($"getelementptr {environment}, ptr {p}, i32 0, i32 1")}");
         for (var i = 0; i < types.Count; i++)
         {
-            var value = fn.Value($"load {Ir(types[i])}, ptr {Place(captures[i], l.Line)}");
+            var value = fn.Value($"load {Ir(types[i])}, ptr {Place(captures[i], line)}");
             if (Counted(types[i]))
             {
                 Retain(value, types[i]);
@@ -86,7 +98,7 @@ public sealed partial class Emitter
             fn.Emit($"store {Ir(types[i])} {value}, ptr {Capture(environment, p, i)}");
         }
 
-        return Temp(fn.Value($"insertvalue %kz.fn {{ ptr {name}, ptr null }}, ptr {p}, 1"), type);
+        return (fn.Value($"insertvalue %kz.fn {{ ptr {name}, ptr null }}, ptr {p}, 1"), environment);
     }
 
     /// <summary>The address of the value of the variable at <paramref name="index"/> that the environment holds.</summary>

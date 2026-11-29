@@ -3186,13 +3186,15 @@ static mut int workerCount = 0
 // whatever `KURZ_THREADS` holds (section 2, assumed there).
 static mut bool oneAsked = false
 
-// The count of worker threads the first `spawn` starts (`WorkersStart`), the count `KURZ_THREADS` set, or where it is not set the
+// The count of worker threads the first `spawn`, or the first statement of a `parallel` block (Z1), starts (`WorkersStart`), the count
+// `KURZ_THREADS` set, or where it is not set the
 // cores the process may use (section 6, the owner, 2026-11-17, #519, comment 6946657505, Q4), where that count is more than 1, else 0,
 // so that a program run with `KURZ_THREADS` set to 1, or on one core, runs every actor on the main thread in its waits, first in,
 // first out, as a case marked `// threads: 1` runs (U35), and `kurz test`, which sets `workersAsked` to 0, too (`RunTests`).
 static mut int workersAsked = 0
 
-// The count of worker threads of a program with a `spawn` (U35), `found` as the target's `Variable` gave it for `KURZ_THREADS`:
+// The count of worker threads of a program with a `spawn` or a `parallel` block of two or more statements (U35, Z1), `found` as the
+// target's `Variable` gave it for `KURZ_THREADS`:
 // its value, a whole number written in digits alone, above 0 and no greater than 2147483647, the greatest `int`, as tokio reads
 // `TOKIO_WORKER_THREADS`, or the cores the process may use where the variable is not set (`sys.Cores`). Any other value, an empty
 // one among them, ends the process before the program's first statement with `error: threads-variable (<the value>)` on standard
@@ -4397,6 +4399,13 @@ pub string ActorText(string name, long number) {
 // (`Kept`; U18, U22, U52; section 6, the owner, 2026-11-21, #599, comment 7060156109, Q6 1), and the actor it reaches
 // at 72, the edge of its wait, whose place the wait line reads too (`Looped`, `LoopText`; U60, U63).
 pub void Enqueue(long index, long number, byte* message, bool bounded, long bound, string file, int line) {
+    Queued(index, number, message, bounded, bound, file, line, -1)
+}
+
+// The queueing of `Enqueue`, its deadlines computed from the clock `clock`, which a `parallel` block reads once for all its
+// statements (`ParallelQueued`), or, where it is -1, which no reading of the clock gives and which `Enqueue` passes, from the clock
+// read here, inside the entry into the scheduler, so that a fault in that read counts as one inside it (`sys.Entered`).
+void Queued(long index, long number, byte* message, bool bounded, long bound, string file, int line, long clock) {
     sys.Entered()
     long fileCount = long(file.Bytes.Count)
     Pinned()
@@ -4409,7 +4418,11 @@ pub void Enqueue(long index, long number, byte* message, bool bounded, long boun
 
     raw {
         *Ptr<byte*>(message) = null
-        long now = PauseClock()
+        mut long now = clock
+        if now < 0 {
+            now = PauseClock()
+        }
+
         mut long deadline = Never()
         mut long block = rootBlock
         if running == null {
@@ -9048,7 +9061,10 @@ void Fell(byte* state, byte* header, bool hasText, byte* id, long idCount, byte*
                 Fall(up, *Ptr<byte*>(up - 8), null)
             }
 
-            BlockLogged(message)
+            if *Ptr<long>(taker + 8) == 0 || reply == null {
+                BlockLogged(message) // a statement of a `parallel` block whose code waits writes none: that code's crash does (`ParallelNew`)
+            }
+
             EndActor(taker)
             return
         }
@@ -9177,7 +9193,10 @@ void FellHeld(byte* state, byte* header, bool hasText, byte* id, long idCount, b
                 *Ptr<byte*>(reply + 88) = message
             }
 
-            BlockLogged(message)
+            if *Ptr<long>(state + 8) == 0 || reply == null {
+                BlockLogged(message) // a statement of a `parallel` block whose code waits writes none: that code's crash does (`ParallelNew`)
+            }
+
             Fall(state, header, null)
             EndActor(state)
             return
@@ -9521,7 +9540,8 @@ void RootEnded() {
 // the swap the callee takes it by (`ReplyTaken`), so that the callee runs to its end and its reply goes
 // nowhere, and where the callee took it first, the callee owns it and writes into the activation's frame,
 // whose stack stays out of the pool while the word is 0, but for the reply of a sleep, which names no message
-// and is only taken off the timers (`Slept`; S28); the call it runs, whose reply it takes the same
+// and is only taken off the timers (`Slept`; S28), and where it waits on a statement of a `parallel` block, the replies of the
+// statements after it taken off their messages the same way (`ParallelUnhooked`); the call it runs, whose reply it takes the same
 // way, is answered `callee crashed`, which wakes its caller (U20); and its stack goes back to the pool. The
 // heaps of their own of the messages the actor's code was building are freed (`MessageHeapNew`). The calls
 // of the top activation's side list go to the front of the inbox, which is kept, the crashing message
@@ -9596,6 +9616,12 @@ void Fall(byte* state, byte* header, byte* kept) {
             if waited != null && ReplyState(waited) == 0 && *Ptr<byte*>(at + 432) != null && ReplyTaken(*Ptr<byte*>(at + 432)) == null {
                 while ReplyState(waited) == 0 {
                 }
+            }
+
+            // a statement of a `parallel` block that the activation waits on, whose reply holds the mark (`ParallelWaited`): the
+            // replies of the statements after it, which wait in the frame too, taken off their messages the same way
+            if waited != null && *Ptr<byte*>(at + 432) != null && *Ptr<byte*>(waited + 32) == ParallelMark() {
+                ParallelUnhooked(waited)
             }
 
             byte* taken = *Ptr<byte*>(at + 328)
@@ -10754,6 +10780,131 @@ pub byte* Attempted(byte* reply, byte* message, string file, int line) {
 
     Raise("call-timeout", file, line)
     return null
+}
+
+// ---- the statements of a `parallel` block (chapter 22, Z1, Z7) -------------------------------------
+
+// The child of a statement of a `parallel` block (Z1), which runs as the block of an `attempt` runs (section 6, "Copy in, take over
+// out": the owner, 2026-11-29, issue 525, comment 7253577417): an `attempt`'s child (`AttemptNew`) whose state's second word, which no
+// field takes, marks it, so that its crash writes no log line of its own while the caller waits on it (`Fell`, `FellHeld`), since the
+// crash is the caller's, whose own crash writes it (Z7; `ParallelCrashed`); a crash whose reply the caller's fall took off its message
+// writes it as an `attempt`'s child writes it (`ParallelUnhooked`).
+pub byte* ParallelNew(byte* name) {
+    byte* state = AttemptNew(name)
+    raw {
+        *Ptr<long>(state + 8) = 1
+    }
+
+    return state
+}
+
+// The heap of a statement of a `parallel` block (Z1), which the statement's values are made in and which the code around the block
+// takes over at its end (`std.HeapTake`), a heap no actor lists (`Listed`), since the statement can still run on another thread where the
+// crash of that code's actor frees what is listed with it. A heap the system refuses ends the process as a refused allocation does.
+pub byte* ParallelHeapNew() {
+    byte* heap = std.HeapNew(0)
+    if heap == null {
+        AllocationFailed(0)
+    }
+
+    return heap
+}
+
+// The clock a `parallel` block reads once, before its first statement is queued (`ParallelQueued`).
+pub long ParallelNow() => PauseClock()
+
+// The message `message` of a statement of a `parallel` block queued as `Enqueue` queues a call's, with no bound of its own, its deadline
+// computed from the clock `now` that the block read before its first statement (`ParallelNow`): where the deadline of the code that
+// runs the block passed, the first statement raises `call-timeout` before any statement waits in that code's frame, and no later one
+// raises while statements before it wait there (Z1).
+pub void ParallelQueued(long index, long number, byte* message, string file, int line, long now) {
+    Queued(index, number, message, true, 9223372036854775807, file, line, now)
+}
+
+// The mark of the reply of a statement of a `parallel` block that its code waits on, at the reply's word 32 (`ParallelWaited`), which
+// `Fall` reads: an address in the shared words, which no other reply holds there, since a call's holds null or the reply after it
+// among the timers, in a frame, and a reply whose deadline is none never joins the timers (`TimerAdd`).
+byte* ParallelMark() {
+    raw {
+        return Shared()
+    }
+}
+
+// The wait of the code that runs a `parallel` block for the reply `reply` of the message `message` of one of its statements, at the
+// line `line` of the file `file`, as an `attempt` waits (`Attempted`), but raising nothing, so that the block waits for every
+// statement before it raises (Z7): 1 where the statement's values stand in the reply, 2 where its child crashed, the message of the
+// crash then in the reply at 88, on worker threads copied first into the heap the waiter's code runs in (`PendingAdopted`), 3 where
+// the child ended and 4 where the message was dropped at its deadline. The reply holds the mark of a statement's (`ParallelMark`), and at
+// 96 the reply of the statement after it, null for the last, each reply its message at 104, so that a fall of the code that waits takes
+// the replies of the statements after it off their messages too (`ParallelUnhooked`).
+pub int ParallelWaited(byte* reply, byte* message, string file, int line) {
+    raw {
+        *Ptr<long>(reply + 16) = Never()
+        *Ptr<byte*>(reply + 32) = ParallelMark()
+    }
+
+    int kind = Answer(reply, message, file, line)
+    if kind == 2 {
+        raw {
+            byte* crashed = *Ptr<byte*>(reply + 88)
+            if crashed != null && *Ptr<byte*>(crashed + 48) != null {
+                *Ptr<byte*>(reply + 88) = PendingAdopted(crashed, std.HeapCurrent())
+            }
+        }
+    }
+
+    return kind
+}
+
+// The crash of the code that runs a `parallel` block with the crash of one of its statements, whose message `message` stands in the
+// heap that code runs in (`ParallelWaited`), once every statement ended (Z7): its id, its place, its text and its thrown value, as a
+// block's escalation passes a child's crash up (`Escalate`), so that the actor that takes it writes the log line with the statement's
+// place; where the top-level code takes it, the end of the process with the statement's error line, as a crash of the top-level code
+// ends it.
+pub void ParallelCrashed(byte* message) {
+    raw {
+        byte* header = running
+        if header == null || Taker(*Ptr<byte*>(header + 320)) == null {
+            escalated = message
+            EndsEscalated()
+        }
+
+        thrownNumber = *Ptr<long>(message + 152)
+        thrownSlot = *Ptr<byte*>(message + 160)
+        thrownCopy = *Ptr<byte*>(message + 168)
+        *Ptr<long>(header + 448) = 1
+        if *Ptr<long>(message + 112) != 0 {
+            *Ptr<long>(header + 448) = 2
+        }
+
+        *Ptr<byte*>(header + 456) = *Ptr<byte*>(message + 72)
+        *Ptr<long>(header + 464) = *Ptr<long>(message + 80)
+        *Ptr<byte*>(header + 472) = *Ptr<byte*>(message + 88)
+        *Ptr<long>(header + 480) = *Ptr<long>(message + 96)
+        *Ptr<long>(header + 488) = *Ptr<long>(message + 104)
+        *Ptr<byte*>(header + 496) = *Ptr<byte*>(message + 120)
+        *Ptr<long>(header + 504) = *Ptr<long>(message + 128)
+        sys.Switch(header, threadSide)
+    }
+}
+
+// The statements of a `parallel` block after the one whose reply `reply` a falling activation waits on (`Fall`; Z1), whose replies stand
+// in that activation's frame too: each reply that holds no answer taken off its message, at the reply's word 104, by the swap the
+// statement takes it by (`ReplyTaken`), as `Fall` takes the reply the activation waits on, so that the statement runs to its end and its
+// values go nowhere, its run freeing its heap, and where the statement took it first, waited for while the statement writes into the
+// frame; the reply after each at its word 96.
+void ParallelUnhooked(byte* reply) {
+    raw {
+        mut byte* at = *Ptr<byte*>(reply + 96)
+        while at != null {
+            if ReplyState(at) == 0 && ReplyTaken(*Ptr<byte*>(at + 104)) == null {
+                while ReplyState(at) == 0 {
+                }
+            }
+
+            at = *Ptr<byte*>(at + 96)
+        }
+    }
 }
 
 // ---- the stacks of actors (design record, section 6) ---------------------------------------------
