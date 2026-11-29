@@ -211,25 +211,4 @@ public sealed partial class Emitter
 
         return value;
     }
-
-    /// <summary><paramref name="each"/> for every item of the list, in order, until it branches to the label it is given, where the loop ends.</summary>
-    private void EachItemUntil(string list, KurzType element, Action<string, string> each)
-    {
-        var count = ListCount(list);
-        var items = fn.Value($"call ptr {StdFunction("ListItems")}(ptr {list})");
-        var counter = fn.Alloca("i32", "item");
-        fn.Emit($"store i32 0, ptr {counter}");
-        var check = fn.Label("items");
-        var body = fn.Label("item");
-        var done = fn.Label("items.done");
-        fn.Block(check);
-        var i = fn.Value($"load i32, ptr {counter}");
-        fn.CondBranch(fn.Value($"icmp slt i32 {i}, {count}"), body, done);
-        fn.Block(body);
-        var wide = fn.Value($"sext i32 {i} to i64");
-        each(fn.Value($"load {Ir(element)}, ptr {fn.Value($"getelementptr {Ir(element)}, ptr {items}, i64 {wide}")}"), done);
-        fn.Emit($"store i32 {fn.Value($"add i32 {i}, 1")}, ptr {counter}");
-        fn.Branch(check);
-        fn.Block(done);
-    }
 }

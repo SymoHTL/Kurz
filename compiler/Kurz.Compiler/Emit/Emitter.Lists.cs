@@ -515,7 +515,13 @@ public sealed partial class Emitter
     private string ListCount(string list) => fn.Value($"call i32 {StdFunction("ListCount")}(ptr {list})");
 
     /// <summary><paramref name="each"/> for every item of the list, in order, read as the type of its items.</summary>
-    private void EachItem(string list, KurzType element, Action<string> each)
+    private void EachItem(string list, KurzType element, Action<string> each) => EachItemUntil(list, element, (item, _) => each(item));
+
+    /// <summary>
+    /// <paramref name="each"/> for every item of the list, in order, read as the type of its items, until it branches to the label it is
+    /// given, where the loop ends (Z9's <c>Any</c> and <c>All</c>).
+    /// </summary>
+    private void EachItemUntil(string list, KurzType element, Action<string, string> each)
     {
         var count = ListCount(list);
         var items = fn.Value($"call ptr {StdFunction("ListItems")}(ptr {list})");
@@ -529,7 +535,7 @@ public sealed partial class Emitter
         fn.CondBranch(fn.Value($"icmp slt i32 {i}, {count}"), body, done);
         fn.Block(body);
         var wide = fn.Value($"sext i32 {i} to i64");
-        each(fn.Value($"load {Ir(element)}, ptr {fn.Value($"getelementptr {Ir(element)}, ptr {items}, i64 {wide}")}"));
+        each(fn.Value($"load {Ir(element)}, ptr {fn.Value($"getelementptr {Ir(element)}, ptr {items}, i64 {wide}")}"), done);
         fn.Emit($"store i32 {fn.Value($"add i32 {i}, 1")}, ptr {counter}");
         fn.Branch(check);
         fn.Block(done);
