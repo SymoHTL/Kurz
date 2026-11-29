@@ -240,6 +240,7 @@ public sealed partial class Checker
         WithExpression w => View(w.Target),
         BinaryExpression { Operator: TokenKind.QuestionQuestion } b when View(b.Left) is { } left => Types.NonNull(left),
         MatchExpression m => Agreed(ArmValues(m.Arms), null),
+        LoopExpression l => Agreed(LoopValues(l), null), // C11: the values its breaks give, as a `match`'s arms
         ElseExpression { Call: CallExpression call } x when View(call) is { } whole => Agreed(ArmValues(x.Arms), whole is UnionType u && Types.NonNull(u) is null ? u.Cases[0] : whole),
         _ => null,
     };

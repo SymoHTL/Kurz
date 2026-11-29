@@ -2396,6 +2396,15 @@ public sealed partial class Checker
             case Assignment a:
                 CheckAssignment(a);
                 return Flow.Completes;
+            case ExpressionStatement { Expression: LoopExpression l } e:
+                {
+                    // C11: a `loop` as a statement drops its value, as a `match` as a statement drops its arms'; it ends only through a
+                    // `break` of its own that can be reached, as a `while true` does
+                    var (typed, ends) = CheckLoopExpression(l, null, statement: true);
+                    RecordThrough(e.Expression, typed);
+                    return ends ? Flow.Completes : Flow.Ends;
+                }
+
             case ExpressionStatement e:
                 CheckExpressionStatement(e);
                 return IsExit(e.Expression) ? Flow.Ends : Flow.Completes; // S23: no path goes on after `Environment.Exit`, as after a `throw`
@@ -2473,10 +2482,14 @@ public sealed partial class Checker
                 {
                     NotSupported(b.Line, "`break` in a loop over `T.Fields`, which is unrolled (T33)");
                 }
-                else if (!frame.Unreached)
+                else
                 {
-                    frame.Loops[^1].Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
-                    frame.Loops[^1].BreakMoves.Add(frame.Moves);
+                    CheckBreakValue(b, frame.Loops[^1]); // C11
+                    if (!frame.Unreached)
+                    {
+                        frame.Loops[^1].Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
+                        frame.Loops[^1].BreakMoves.Add(frame.Moves);
+                    }
                 }
 
                 return Flow.Ends;

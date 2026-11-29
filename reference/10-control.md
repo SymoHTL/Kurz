@@ -702,7 +702,7 @@ Inside a loop, `break` leaves the loop and `continue` goes on with the next roun
 `match` arm (C4) they still mean the loop around the `match`, unlike C#, where `break` leaves a
 `switch`: an arm ends where its statement ends and needs no `break`. Inside a lambda (F7) there is
 no loop around them: `break` or `continue` there, or outside every loop, is the compile error
-`break-outside-loop`. *(proposed)*
+`break-outside-loop`. *(proposed)* A `break` with a value is C11's.
 
 Case: [control/break-in-match.kz](../corpus/control/break-in-match.kz)
 ```kurz
@@ -900,3 +900,86 @@ section 14).
 
 No case: the compiler reports such an arm as `type-mismatch` under C4, and a case of the corpus
 holds the compiler to its header.
+
+### C11 (decided, §8) `loop` and `break` with a value
+
+`loop { }` runs its block again from its end and from a `continue`, and only a `break` leaves it,
+as Rust's `loop` does. It is the one loop whose `break` takes a value: `break v` leaves it with `v`,
+which is the loop's value, so that a `loop` stands where a value does. Its type is the one type of
+its breaks' values, as the arms of a `match` used as a value have one (C9): where a type is written
+or expected, each value has to fit it (T1), and where none is, the values have one type, or the
+`loop` is the compile error `type-mismatch`. A `break v` in a `while` or a `for` (C5, C6) is the
+compile error `break-value`, as Rust's E0571 is (§8, the owner, 2026-11-29, issue 667, comment
+7258061080, Q1). *(assumed, §8: that `loop` is a word only where a `{` follows it and a statement or
+an expression stands, and a name elsewhere; that a `break v` leaves the innermost loop and is
+`break-outside-loop` in a lambda (C7); that a `break` with no value in a `loop` whose other breaks
+give values is `break-value` too; that a `loop` used as a statement drops its value; and that a
+`loop` with no `break` never ends)* A `loop` none of whose breaks gives a value, where a value
+stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there.
+*(proposed)*
+
+Case: [control/loop-value.kz](../corpus/control/loop-value.kz)
+```kurz
+mut n = 1
+square = loop {
+    if n * n > 20 {
+        break n * n
+    }
+    n = n + 1
+}
+print(square)
+
+mut i = 0
+third = loop {
+    i = i + 1
+    if i < 3 {
+        continue
+    }
+    match i {
+        3 => break "third"
+        else => print(i)
+    }
+}
+print(third)
+
+print(loop {
+    break 4
+})
+
+mut k = 0
+loop {
+    k = k + 1
+    while true {
+        break
+    }
+    if k == 7 {
+        break
+    }
+}
+print(k)
+
+loop = 2
+print(loop)
+```
+
+Case: [control/break-value-in-while.kz](../corpus/control/break-value-in-while.kz)
+```kurz
+mut i = 0
+while i < 3 {
+    i = i + 1
+    break i
+}
+```
+
+Case: [control/loop-break-types.kz](../corpus/control/loop-break-types.kz)
+```kurz
+mut n = 0
+x = loop {
+    n = n + 1
+    if n == 2 {
+        break "two"
+    }
+    break n
+}
+print(x)
+```

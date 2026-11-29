@@ -123,6 +123,8 @@ public sealed partial class Emitter
                 return Temp(EmitWith(w), type);
             case MatchExpression m:
                 return Temp(EmitMatch(m.Subject, m.Arms, type)!, type);
+            case LoopExpression l:
+                return Temp(EmitLoop(l) ?? throw new InvalidOperationException($"a `loop` whose breaks give no value stands as a value at line {l.Line}: the checker reports it"), type);
             case ElseExpression el:
                 return Temp(EmitElse(el, asValue: true) ?? throw new InvalidOperationException($"`else` with a `void` success stands as a value at line {el.Line}: the checker reports it"), type);
             case LambdaExpression l:
