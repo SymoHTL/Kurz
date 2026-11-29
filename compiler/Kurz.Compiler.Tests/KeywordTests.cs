@@ -301,8 +301,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J9: no core word, no word of a form or of a keyword of `std/` (Q25 (a)), no keyword twice; J2: every slot named in the template,
         // a block slot alone on its line, an end for each expression slot, an optional part that starts with a word, and a use of a
-        // keyword whose pattern was not read passed over (E1); J6: a plain block slot in a function or an `attempt` of the template, as in
-        // a lambda (Q24 (a)); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
+        // keyword whose pattern was not read passed over (E1); J6: a plain block slot in an `attempt` of the template (Q24 (a)), and in a
+        // function, as in a lambda (assumed in record section 9: the build's reading of Q3); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
         // and an expression slot in an optional part are not supported by this build; J5: an expression slot's variable is declared
         // without `mut`, so the template cannot assign it (V7), at the use's line
         Assert.Equal((id, line), Error(program));
@@ -316,9 +316,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var diagnostics = Compile(program).Diagnostics;
         var error = Assert.Single(diagnostics.Items, d => d.IsError);
         Assert.Equal((ErrorIds.AssignImmutable, 7), (error.Id, error.Line));
-        Assert.Contains("`n`", error.Message, StringComparison.Ordinal);
-        Assert.NotEmpty(diagnostics.Taken);
-        Assert.All(diagnostics.Taken, fresh => Assert.DoesNotContain(fresh, error.Message, StringComparison.Ordinal));
+        Assert.Contains("`n` was declared without `mut`", error.Message, StringComparison.Ordinal);
+        Assert.Contains("n_1", diagnostics.Taken); // the fresh name of the slot's variable, the first the file's expansions take
+        Assert.DoesNotContain("n_1", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

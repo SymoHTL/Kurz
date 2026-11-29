@@ -641,13 +641,6 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// F16: the names of the variables at the outermost level of the top-level code, which live for the whole program; a loop
-    /// variable, a variable inside a block of the top-level code and a parameter of a lambda there reserve no name, since no
-    /// function can mean them (the owner, 2026-10-21). That the name an arm binds reserves none either, and that the lambda is
-    /// one of the top-level code, so that a lambda's parameter inside a top-level function stays a declaration there, is the
-    /// record's reading.
-    /// </summary>
-    /// <summary>
     /// J7: a template reads the functions and the types of the file, and a variable of the file that it names, one at the outermost level
     /// of the top-level code or state outside a function (R13), is an error at its declaration, at the line where the template writes it,
     /// as a top-level function reads no top-level variable (F16; record section 9, the owner, 2026-11-28, issue 667, comment 7240123573,
@@ -762,6 +755,13 @@ public sealed partial class Checker
         return typed.IsError ? Typed.Error : new Typed(typed.Type);
     }
 
+    /// <summary>
+    /// F16: the names of the variables at the outermost level of the top-level code, which live for the whole program; a loop
+    /// variable, a variable inside a block of the top-level code and a parameter of a lambda there reserve no name, since no
+    /// function can mean them (the owner, 2026-10-21). That the name an arm binds reserves none either, and that the lambda is
+    /// one of the top-level code, so that a lambda's parameter inside a top-level function stays a declaration there, is the
+    /// record's reading.
+    /// </summary>
     private void CollectReserved(IEnumerable<Statement> statements)
     {
         foreach (var s in statements)

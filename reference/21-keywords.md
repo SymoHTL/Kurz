@@ -581,7 +581,7 @@ keyword every <block body> {
 
 Case: [keywords/std-word-is-no-name.kz](../corpus/keywords/std-word-is-no-name.kz)
 ```kurz
-retry(3)
+long retry = 3
 ```
 
 ### J10 (decided, §9) The grant

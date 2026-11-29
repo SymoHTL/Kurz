@@ -30,7 +30,8 @@ namespace Kurz.Compiler.Tests;
 /// is <c>TimedOut</c> on a stream's read and write and a listener's <c>Accept</c> alone (S9);
 /// a line is whole across the reads of the buffer, a <c>\r</c> in front of a <c>\n</c> in the next read is not part of it, a close gives
 /// up the bytes the buffer holds, and a loop over the lines holds its file (S16); the child of a <c>fork</c> reads a descriptor that took
-/// the number of the pool's <c>eventfd</c> as its data comes (S10); and a build for Windows says
+/// the number of the pool's <c>eventfd</c> as its data comes, and a fall over a job whose end the scheduler took gives the job back and
+/// closes the descriptor its opening gave (S10); and a build for Windows says
 /// <c>not supported</c> at a call on a file or a socket, and at a loop over a file's lines (S11). Each program runs under
 /// the runtime of this machine and under the fenced allocator of <see cref="ListTests.Fenced"/>, where no other runtime is named; on
 /// Windows each is held to the build's refusal instead.
@@ -108,24 +109,130 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(4), $"the run took {clock.Elapsed}");
     }
 
+    /// <summary>
+    /// S10: <c>Outer</c> opens a FIFO, a call on the pool of threads for blocking calls that ends once a writer opens it, and <c>Boom</c>,
+    /// a call <c>Helper</c> makes in the chain of <c>Outer</c>'s message (U17), is let in over that wait and sleeps 0.4 seconds before it
+    /// throws. The top-level code opens the FIFO to write 0.1 seconds in, so that the opening's job ends while <c>Boom</c> sleeps and the
+    /// scheduler takes its end before the crash: the fall gives that job back and closes the descriptor the opening gave, as it closes one
+    /// whose job ends after the fall (issue 661, the product pass, comment 7182792402, Q3), so that the count of the process's open
+    /// descriptors, which the system lists in <c>/proc/self/fd</c>, is the same once the crash is over as before it. A fall that left the
+    /// job would leave one more. <c>Reader</c>'s read of a file makes the pool before the first count.
+    /// </summary>
+    private const string Drained = """
+        string Text(Bytes bytes) {
+            text = string.FromUtf8(bytes) else {
+                InvalidUtf8 => "?"
+            }
+
+            return text
+        }
+
+        actor Helper {
+            pub void Poke(Napper n) {
+                print(n.Boom())
+            }
+        }
+
+        actor Napper {
+            pub int Outer(Helper helper) {
+                send helper.Poke(this)
+                f = File.Open("park-file-drained") else {
+                    IoError e => return -1
+                }
+
+                f.Close() else {
+                    IoError e => return -2
+                }
+
+                return 1
+            }
+
+            pub int Boom() {
+                Environment.Sleep(400ms)
+                throw "boom"
+            }
+        }
+
+        actor Caller(Napper N, Helper H) {
+            pub void Go() {
+                print(N.Outer(H))
+            }
+
+            pub string Done() => "done"
+        }
+
+        actor Reader {
+            pub string Read() {
+                bytes = File.ReadAll("park-file-drained.txt") else {
+                    IoError e => return "read {e.Kind}"
+                }
+
+                return Text(bytes)
+            }
+        }
+
+        void | IoError | ExitError Main() {
+            k = File.Create("park-file-drained.txt")
+            k.Write("k".Bytes)
+            k.Close()
+            Command.New("mkfifo").Arg("park-file-drained").Status()
+            reader = spawn Reader()
+            print(reader.Read())
+            before = Directory.List("/proc/self/fd").Count
+            poker = spawn Helper() on crash stop
+            napper = spawn Napper()
+            c = spawn Caller(napper, poker) on crash (e) {
+                match e.Reason {
+                    RuntimeError r => print(r.Kind)
+                }
+
+                restart
+            }
+
+            send c.Go()
+            Environment.Sleep(100ms)
+            w = File.Create("park-file-drained")
+            w.Close()
+            print(c.Done())
+            print(Directory.List("/proc/self/fd").Count - before)
+            File.Delete("park-file-drained")
+            File.Delete("park-file-drained.txt")
+        }
+
+        Main() else {
+            IoError e => print(e)
+            ExitError e => print(e)
+        }
+        """;
+
     [Fact]
     public void A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall()
     {
-        // S10: the case `park-file-drained` falls over the opening of a FIFO whose end the scheduler took while `Boom` slept, and no fact
-        // the program reads tells that fall from one over a job still running, whose descriptor the drain closes as the fall closes the
-        // taken one's. On a runtime whose fall over a job whose end it did not take ends the program with 71, on one thread as the
-        // case's header asks, the case prints as its header says only where its fall met a job whose end was taken; the same program
-        // whose writer opens the FIFO a second in, after the fall, ends with 71, so that the edit stands in the branch of a job still
-        // running. The run rests on the case's margin of time, which no rule fixes: the opening ends and the scheduler takes its end
-        // within the 0.3 seconds between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in, and a loaded
-        // machine that misses it ends the first run with 71. A build for Windows makes no call on a file (S11), and the case stands
-        // among those it leaves out
+        // S10: the program `Drained`, on one thread, prints its text, the crash's kind, `done` and no descriptor more after
+        // the crash than before it, under this machine's runtime and the fenced one, the log line of the crash left out (E3). No fact
+        // the program reads tells its fall over a job whose end the scheduler took from one over a job still running, whose descriptor
+        // the drain closes as the fall closes the taken one's. On a runtime whose fall over a job whose end it did not take ends the
+        // program with 71, the program prints the same only where its fall met a job whose end was taken; the same program whose writer
+        // opens the FIFO a second in, after the fall, ends with 71, so that the edit stands in the branch of a job still running. The runs
+        // rest on a margin of time that no rule fixes, so that the program is no case of the corpus: the opening ends and the scheduler
+        // takes its end within the 0.3 seconds between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in, and a
+        // loaded machine that misses it ends the run on the edited runtime with 71. A build for Windows makes no call on a file (S11)
+        RefusedOnWindows(Compile(Drained, Builder.CheckRuntime(Target.Windows)));
         if (Builder.HostTarget == Target.Windows)
         {
             return;
         }
 
-        var text = File.ReadAllText(Path.Combine(CorpusTests.Root, "corpus", "system", "park-file-drained.kz"));
+        foreach (var (runtime, suffix) in new[] { (toolchain.Runtime, ""), (ListTests.Fenced, "-fenced") })
+        {
+            var compilation = Compile(Drained, runtime);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ran = Toolchain.Run(toolchain.Build(compilation.Program, "park-file-drained" + suffix), null, "1");
+            Assert.Equal(["k", "CalleeCrashed", "done", "0"], ran.Output);
+            Assert.Equal((0, ""), (ran.Code, RunTests.LeftOut(ran.Error, ["S10", "U20"])));
+        }
+
+        var text = Drained;
         var running = ListTests.Edited(("runtime/common/runtime.kz", "                if *Ptr<long>(waited) == 0 {\n                    *Ptr<byte*>(job + 24) = null\n",
             "                if *Ptr<long>(waited) == 0 {\n                    sys.Exit(71)\n                    *Ptr<byte*>(job + 24) = null\n"));
         var taken = Compile(text, running);

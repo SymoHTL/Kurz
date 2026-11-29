@@ -428,9 +428,10 @@ public sealed partial class Parser
 
     /// <summary>
     /// J6, J7: the names the template declares, each slot's use, and where a block slot runs: a block slot stands alone as a statement,
-    /// a plain one in no lambda, function or <c>attempt</c> of the template (its <c>return</c> would leave that code; record section 9,
-    /// the owner, 2026-11-28, issue 667, comment 7240123573, Q24 (a)), and every slot is named in the template; and the names the
-    /// template reads and does not declare.
+    /// a plain one in no <c>attempt</c> of the template (its <c>return</c> would end the attempt's block; record section 9, the owner,
+    /// 2026-11-28, issue 667, comment 7240123573, Q24 (a)) and in no lambda or function of it (its <c>return</c> would leave that code;
+    /// assumed in record section 9: the build's reading of Q3), and every slot is named in the template; and the names the template reads
+    /// and does not declare.
     /// </summary>
     private void Learn(Keyword keyword)
     {

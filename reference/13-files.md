@@ -2117,7 +2117,7 @@ Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 // constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
 // the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
 // is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
-// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22, U42 and U64 it passes through
+// U18 and U64's branch of a call kept out are the subjects, the end of the top-level code's wait once nothing is registered; S10, U20, U22 and U42 it passes through
 actor Helper {
     pub void Poke(Napper n) {
         print(n.Boom())
@@ -3095,108 +3095,6 @@ Main() else {
 }
 ```
 
-Case: [system/park-file-drained.kz](../corpus/system/park-file-drained.kz)
-```kurz
-// `Outer` opens a FIFO, a call on the pool of threads for blocking calls (S10) that ends once a writer opens it, and `Boom`, a call
-// `Helper` makes in the chain of `Outer`'s message (U17), is let in over that wait and sleeps 0.4 seconds before it throws. The
-// top-level code opens the FIFO to write 0.1 seconds in, so that the opening's job ends while `Boom` sleeps and the scheduler takes
-// its end before the crash: the fall gives that job back and closes the descriptor the opening gave, as it closes one whose job
-// ends after the fall (issue 661, the product pass, comment 7182792402, Q3), so that the count of the process's open descriptors,
-// which the system lists in `/proc/self/fd`, is the same once the crash is over as before it. A fall that left the job would leave
-// one more. `Reader`'s read of a file makes the pool before the first count. An opening that ended after the fall, its descriptor
-// closed as that one's is, would give the same count, and the test of the suite
-// `FileTests.A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall` runs this file on a runtime whose fall
-// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. The case and
-// its test rest on a margin of time that no rule fixes: the opening ends and the scheduler takes its end within the 0.3 seconds
-// between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in; an end after the throw passes the case unseen and
-// ends the test's run with 71. S10 alone is the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes
-// through
-string Text(Bytes bytes) {
-    text = string.FromUtf8(bytes) else {
-        InvalidUtf8 => "?"
-    }
-
-    return text
-}
-
-actor Helper {
-    pub void Poke(Napper n) {
-        print(n.Boom())
-    }
-}
-
-actor Napper {
-    pub int Outer(Helper helper) {
-        send helper.Poke(this)
-        f = File.Open("park-file-drained") else {
-            IoError e => return -1
-        }
-
-        f.Close() else {
-            IoError e => return -2
-        }
-
-        return 1
-    }
-
-    pub int Boom() {
-        Environment.Sleep(400ms)
-        throw "boom"
-    }
-}
-
-actor Caller(Napper N, Helper H) {
-    pub void Go() {
-        print(N.Outer(H))
-    }
-
-    pub string Done() => "done"
-}
-
-actor Reader {
-    pub string Read() {
-        bytes = File.ReadAll("park-file-drained.txt") else {
-            IoError e => return "read {e.Kind}"
-        }
-
-        return Text(bytes)
-    }
-}
-
-void | IoError | ExitError Main() {
-    k = File.Create("park-file-drained.txt")
-    k.Write("k".Bytes)
-    k.Close()
-    Command.New("mkfifo").Arg("park-file-drained").Status()
-    reader = spawn Reader()
-    print(reader.Read())
-    before = Directory.List("/proc/self/fd").Count
-    poker = spawn Helper() on crash stop
-    napper = spawn Napper()
-    c = spawn Caller(napper, poker) on crash (e) {
-        match e.Reason {
-            RuntimeError r => print(r.Kind)
-        }
-
-        restart
-    }
-
-    send c.Go()
-    Environment.Sleep(100ms)
-    w = File.Create("park-file-drained")
-    w.Close()
-    print(c.Done())
-    print(Directory.List("/proc/self/fd").Count - before)
-    File.Delete("park-file-drained")
-    File.Delete("park-file-drained.txt")
-}
-
-Main() else {
-    IoError e => print(e)
-    ExitError e => print(e)
-}
-```
-
 Case: [system/park-file-fork-wait.kz](../corpus/system/park-file-fork-wait.kz)
 ```kurz
 // `Opener`'s opening of a FIFO runs on the pool of threads for blocking calls (S10) and waits for a writer, and the top-level code
@@ -3428,29 +3326,33 @@ Main() else {
 
 Case: [system/park-file-fork-done.kz](../corpus/system/park-file-fork-done.kz)
 ```kurz
-// `Reader`'s opening of a file runs on the pool of threads for blocking calls (S10), and `Forker`, whose message runs while that
-// opening waits, holds the thread that runs every actor, which the header's `// threads: 1` makes one, until the pool's thread has
-// ended the job, then forks before the scheduler takes the job's end. It reads the end from the descriptors the process opened
-// since the top-level code read the open ones before its `send`, so that no descriptor the process held at its start counts: in
-// the build these are the pool's `eventfd` and the poller, which the hand of the job made and armed, and the file's, which the
-// opening makes, a detail of the build that no rule fixes. The pool's thread signals the `eventfd` once it has put the opening's
-// result in the job and the job among the jobs done, so that the `eventfd` and the poller turn readable then and stay so while no
-// turn of the scheduler reads them, and a file is readable once open; every new descriptor readable is the job's end, read and not
-// waited for. The case rests on the scheduler's look at the poller at every 61st turn of one thread while a registration waits
-// (`RunTurn`), which the few turns of this program before `Forker`'s do not reach, a detail of the build that no rule fixes. The
-// child of a `fork` drops the pool and ends the waits on it, and the opening the parent's thread ended keeps its descriptor in the
-// child, which then reads the file through a pool of its own; a child that ended that wait with `Other` and the number 125,
-// `ECANCELED`, as a job no thread of the pool ended before the `fork`, would print `child open Other 125`. The child's descriptor is the parent's, one open file
-// whose offset both move, and the child's read of one byte fills the read buffer of its `File` with one read of the system, which
-// takes the file's two bytes (S3), so that it gives `f`, and the parent, which waits for the child, reads at the end of the file.
-// S10 alone is the subject, the waits on the pool in the child of a `fork` whose jobs the parent's threads ended; R7, S3 and U17 it
-// passes through
+// `Reader`'s opening of a FIFO runs on the pool of threads for blocking calls (S10) and waits for a writer, and `Forker`, whose
+// message runs while that opening waits, holds the thread that runs every actor, which the header's `// threads: 1` makes one, from
+// its start to its `fork`. It opens the FIFO to write with a call of the C library, which returns once the pool's thread has opened
+// it to read, writes two bytes into it and closes it, and reads the job's end with no wait of the scheduler, then forks. The
+// opening's job cannot end before `Forker`'s message starts, since no other writer opens the FIFO, and no turn of the scheduler runs
+// while `Forker` holds the thread, so that the job has ended and the scheduler has not taken its end at the `fork`, an order the
+// FIFO's opening holds. It reads the end from the descriptors the process opened since the top-level code read the open ones before
+// its `send`, so that no descriptor the process held at its start counts: in the build these are the pool's `eventfd`, the poller
+// where no earlier call made it, and the FIFO's, which the opening makes, a detail of the build that no rule fixes. The pool's thread
+// signals the `eventfd` once it has put the opening's result in the job and the job among the jobs done, so that the `eventfd` and
+// the poller turn readable then and stay so while no turn of the scheduler reads them, and the FIFO holds the two bytes; every new
+// descriptor readable is the job's end, read and not waited for. The child of a `fork` drops the pool and ends the waits on it, and
+// the opening the parent's thread ended keeps its descriptor in the child, which then reads the FIFO through a pool of its own; a
+// child that ended that wait with `Other` and the number 125, `ECANCELED`, as a job no thread of the pool ended before the `fork`,
+// would print `child open Other 125`. The child's descriptor is the parent's, and the child's read of one byte fills the read buffer
+// of its `File` with one read of the system, which takes the FIFO's two bytes (S3), so that it gives `f`, and the parent, which waits
+// for the child, reads the end of the FIFO, which no writer holds open. S10 alone is the subject, the waits on the pool in the child
+// of a `fork` whose jobs the parent's threads ended; R7, S3 and U17 it passes through
 extern "C" {
     int fork()
     int waitpid(int pid, int* status, int options)
     int fcntl(int fd, int cmd, ...)
     int poll(void* fds, ulong count, int timeout)
     int usleep(int microseconds)
+    int open(byte* path, int mode, ...)
+    long write(int fd, byte* bytes, long count)
+    int close(int fd)
     void _exit(int code)
 }
 
@@ -3483,7 +3385,7 @@ actor Reader {
     mut string got = "none"
 
     pub void Read() {
-        f = File.Open("park-file-fork-done.txt") else {
+        f = File.Open("park-file-fork-done") else {
             IoError e => {
                 got = "open {e.Kind} {e.Code}"
                 return
@@ -3509,8 +3411,26 @@ actor Reader {
 
 actor Forker {
     pub string Fork(Reader r, ulong before) {
+        path = "park-file-fork-done\0"
+        bytes = "fg"
+        mut long written = 0
         mut int child = 0
         mut int ended = 0
+        raw {
+            // the FIFO opened to write (`O_WRONLY`), a call that holds the thread and returns once the pool's thread has opened it
+            // to read; the two bytes written and the descriptor closed, so that the FIFO holds them and no writer holds it open
+            w = open(path.Pointer, 1)
+            if w >= 0 {
+                written = write(w, bytes.Pointer, 2)
+                close(w)
+            }
+        }
+
+        // an opening or a write that failed ends the case before the `fork`
+        if written != 2 {
+            return "no write to the FIFO"
+        }
+
         raw {
             // each descriptor from 3 to 63 that `fcntl` finds open and `before` does not hold asked whether it is readable
             // (`POLLIN`, at once), every 1 ms, to a bound of 10 seconds that no run meets
@@ -3569,20 +3489,19 @@ actor Forker {
     }
 }
 
-void | IoError Main() {
-    k = File.Create("park-file-fork-done.txt")
-    k.Write("fg".Bytes)
-    k.Close()
+void | IoError | ExitError Main() {
+    Command.New("mkfifo").Arg("park-file-fork-done").Status()
     r = spawn Reader()
     f = spawn Forker()
     before = Held()
     send r.Read()
     print(f.Fork(r, before))
-    File.Delete("park-file-fork-done.txt")
+    File.Delete("park-file-fork-done")
 }
 
 Main() else {
     IoError e => print(e)
+    ExitError e => print(e)
 }
 ```
 
