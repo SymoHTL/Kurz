@@ -2,14 +2,14 @@
 // | CalleeCrashed
 // | done
 // threads: 1
-// rules: S10, U18, U20, U22, U42
+// rules: S10, U18, U20, U22, U42, U64
 
 // `Boom`'s crash takes `Outer`'s wait on its read out of the poller, which `park-read-crash.kz` holds (S10, U20). Then the restart
 // of `Holder` runs its constructor, whose call of `Ask` waits on `Taker`, whose call of `Peek` waits in `Holder`'s inbox for that
-// constructor, a loop that layer 3 does not see (U22), its calls' bounds standing (U42): the top-level code's wait on `Get` finds
-// no actor left to run, no timer pending and nothing registered with the poller, so that it is `deadlock`, at the line of the
-// call kept out (U18, U22), and not a wait in the poller without end.
-// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22 and U42 it passes through
+// constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
+// the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
+// is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
+// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22, U42 and U64 it passes through
 actor Helper {
     pub void Poke(Napper n) {
         print(n.Boom())

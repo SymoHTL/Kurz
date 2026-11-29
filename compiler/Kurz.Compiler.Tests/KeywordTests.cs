@@ -16,13 +16,6 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
     private static readonly string[] Granted = ["keywords"];
 
-    private static DiagnosticBag Read(string program)
-    {
-        var diagnostics = new DiagnosticBag();
-        Parser.Parse(SourceText.FromString("test.kz", program), diagnostics);
-        return diagnostics;
-    }
-
     private Compilation Compile(string program, string[]? grants = null) =>
         Builder.Compile(SourceText.FromString("program.kz", program), grants ?? Granted, toolchain.Runtime, testBuild: true);
 
@@ -106,12 +99,13 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
-    [InlineData("for x in [1, 2] {\n    repeat 2 {\n        break\n    }\n}\n", 10)]
-    [InlineData("for x in [1, 2] {\n    repeat 2 {\n        continue\n    }\n}\n", 10)]
-    public void A_jump_out_of_a_block_its_template_puts_in_a_loop_is_refused(string use, int line)
+    [InlineData("for x in [1, 2] {\n    print(x)\n    repeat 2 {\n        break\n    }\n}\n", 11)]
+    [InlineData("for x in [1, 2] {\n    print(x)\n    repeat 2 {\n        continue\n    }\n}\n", 11)]
+    public void A_jump_out_of_a_block_its_template_puts_in_a_loop_is_not_supported(string use, int line)
     {
-        // J6: the `break` would act on the template's loop and not on the loop around the use, which Q3 names: refused at the jump
-        Assert.Equal(("keyword-jump", line), Error(Repeat + use));
+        // J6: the `break` ends the loop around the use (Q3), and this build's expansion would make it act on the template's loop: not
+        // supported at the jump (record section 9, the owner, 2026-11-28, issue 667, comment 7240123573, Q21 (b))
+        Assert.Equal(("not supported", line), Error(Repeat + use));
     }
 
     [Fact]
@@ -152,12 +146,52 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
+    [InlineData("int repeat = 1\n", 8)]
+    [InlineData("mut repeat = 1\n", 8)]
+    [InlineData("int repeat() => 1\n", 8)]
+    [InlineData("data P(int repeat)\n", 8)]
+    [InlineData("void F(int repeat) {\n}\n", 8)]
+    [InlineData("for repeat in [1, 2] {\n}\n", 8)]
+    [InlineData("void Run((int) => int f) {\n}\n\nRun(repeat => 1)\n", 11)]
+    [InlineData("void Run((int) => int f) {\n}\n\nRun((repeat) => 1)\n", 11)]
+    [InlineData("void Run((int) => int f) {\n}\n\nRun((int repeat) => 1)\n", 11)]
+    [InlineData("x = repeat\n", 8)]
+    [InlineData("print(repeat)\n", 8)]
+    public void A_keyword_the_file_declares_is_no_name_where_a_word_of_std_is_none(string use, int line)
+    {
+        // J9: the name of a declaration, a parameter and a lambda's parameter, before `=` (`A_use_is_held_to_its_pattern_and_its_errors_point_at_the_use`) and where an
+        // expression stands, as the words of `std/` are no names (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952,
+        // Q30 (a)), and the word stands as the name, so the program reports nothing more (E1)
+        Assert.Equal(("reserved-word", line), Error(Repeat + use));
+    }
+
+    [Theory]
+    [InlineData("every 5min {\n    print(1)\n}\n", 1)]
+    [InlineData("every interval {\n}\n", 1)]
+    [InlineData("every 5min per node {\n}\n", 1)]
+    [InlineData("every 30s after done {\n}\n", 1)]
+    [InlineData("x = every 30s {\n}\n", 1)]
+    [InlineData("print(1)\n\nevery 5 {\n    print(2)\n}\n", 3)]
+    public void A_use_of_every_is_not_supported_at_the_use(string program, int line)
+    {
+        // J14: this build's `std/` declares no keyword `every`, so that a use of it is `not supported` at the use, as a use of `retry` is,
+        // and no `reserved-word` (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)); the use is passed
+        // over with its block, so the program reports nothing more (E1); `every` with no number or name after it stays no name
+        // (`ParserTests.The_word_of_a_keyword_of_std_is_no_name`)
+        Assert.Equal(("not supported", line), Error(program));
+    }
+
+    [Theory]
     [InlineData("keyword if <block body> {\n    body\n}\n", "keyword-redefined", 1)]
     [InlineData("keyword within <block body> {\n    body\n}\n", "keyword-redefined", 1)]
     [InlineData("keyword twice <block body> {\n    body\n}\n\nkeyword twice <block body> {\n    body\n}\n", "keyword-redefined", 5)]
     [InlineData("keyword twice <block body> <int n> {\n    body\n}\n", "syntax", 1)]
     [InlineData("keyword twice <block body> {\n    f(body)\n}\n", "syntax", 1)]
     [InlineData("keyword twice <int a> <int b> {\n    print(a + b)\n}\n", "syntax", 1)]
+    [InlineData("keyword twice <int a> <int b> {\n    print(a + b)\n}\n\ntwice 1 2\n", "syntax", 1)]
+    [InlineData("keyword every <block body> {\n    body\n}\n", "keyword-redefined", 1)]
+    [InlineData("keyword wrap <block body> {\n    void G() {\n        body\n    }\n\n    G()\n}\n", "keyword-jump", 1)]
+    [InlineData("keyword guard <block body> {\n    attempt {\n        body\n    }\n}\n", "keyword-jump", 1)]
     [InlineData("keyword twice [<block body>] {\n    body\n}\n", "syntax", 1)]
     [InlineData("keyword twice <block body> {\n    twice {\n        body\n    }\n}\n", "keyword-depth", 2)]
     [InlineData("int F() {\n    keyword twice <block body> {\n        body\n    }\n\n    return 1\n}\n", "syntax", 2)]
@@ -167,10 +201,12 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword twice <int n> <block body> {\n    n = 2\n    print(n)\n    body\n}\n\ntwice 1 {\n}\n", "assign-immutable", 7)]
     public void A_declaration_is_held_to_its_rules(string program, string id, int line)
     {
-        // J9: no core word, no word of a form, no keyword twice; J2: every slot named in the template, a block slot alone on its line,
-        // an end for each expression slot, an optional part that starts with a word; J8: a keyword in its own template; J1: the top level;
-        // J2: a repeated part, an optional part inside another and an expression slot in an optional part are not supported by this build;
-        // J5: an expression slot's variable is declared without `mut`, so the template cannot assign it (V7), at the use's line
+        // J9: no core word, no word of a form or of a keyword of `std/` (Q25 (a)), no keyword twice; J2: every slot named in the template,
+        // a block slot alone on its line, an end for each expression slot, an optional part that starts with a word, and a use of a
+        // keyword whose pattern was not read passed over (E1); J6: a plain block slot in a function or an `attempt` of the template, as in
+        // a lambda (Q24 (a)); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
+        // and an expression slot in an optional part are not supported by this build; J5: an expression slot's variable is declared
+        // without `mut`, so the template cannot assign it (V7), at the use's line
         Assert.Equal((id, line), Error(program));
     }
 
@@ -179,10 +215,43 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J7, record section 9, rule 4: the error points at what the developer wrote, `n`, and not at the name the expansion took for it
         const string program = "keyword twice <int n> <block body> {\n    n = 2\n    print(n)\n    body\n}\n\ntwice 1 {\n}\n";
-        var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError);
+        var diagnostics = Compile(program).Diagnostics;
+        var error = Assert.Single(diagnostics.Items, d => d.IsError);
         Assert.Equal((ErrorIds.AssignImmutable, 7), (error.Id, error.Line));
-        Assert.Contains("`n` was declared without `mut`", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("n_", error.Message, StringComparison.Ordinal);
+        Assert.Contains("`n`", error.Message, StringComparison.Ordinal);
+        Assert.NotEmpty(diagnostics.Taken);
+        Assert.All(diagnostics.Taken, fresh => Assert.DoesNotContain(fresh, error.Message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_use_after_a_move_inside_an_expansion_is_one_error()
+    {
+        // E1 with J7: the error names the template's `cart`, so the bag gives a copy of it, and the checker still finds the diagnostic it
+        // added among the bag's to keep the first of the two reads alone (`DiagnosticBag.Holds`)
+        const string program = "class Cart(mut int Items)\n\nactor Shop {\n    pub void Add(Cart c) {\n        print(c.Items)\n    }\n}\n\n"
+            + "keyword shop {\n    cart = Cart(1)\n    s = spawn Shop()\n    s.Add(move cart)\n    print(cart.Items)\n    print(cart.Items)\n}\n\nshop\n";
+        Assert.Equal(("used-after-move", 17), Error(program));
+    }
+
+    [Theory]
+    [InlineData("keyword show {\n    print(x)\n}\n\nfor x in [1, 2] {\n    show\n}\n", 6)]
+    [InlineData("keyword show {\n    print(n)\n}\n\nvoid F(int n) {\n    show\n}\n\nF(1)\n", 6)]
+    [InlineData("x = 1\nprint(x)\n\nkeyword show {\n    print(x)\n}\n\nshow\n", 5)]
+    [InlineData("x = 1\nprint(x)\n\nkeyword show {\n    print(x)\n}\n\nvoid F() {\n    show\n}\n\nF()\n", 5)]
+    public void A_template_reads_no_variable_of_the_file_or_around_its_use(string program, int line)
+    {
+        // J7: a name the template reads and does not declare is a function or a type of the file (record section 9, the owner, 2026-11-28,
+        // issue 667, comment 7240123573, Q26 (a)): a variable around the use that it names is no capture but `unknown-name` at the use,
+        // and a variable of the file is `unknown-name` at the declaration, at the line where the template writes it, each use of that
+        // keyword reporting nothing more (E1)
+        Assert.Equal(("unknown-name", line), Error(program));
+    }
+
+    [Fact]
+    public void A_template_reads_a_function_of_the_file()
+    {
+        // J7: the control: a function's name is the one name a template reads that it does not declare, and no variable takes it (V9)
+        Assert.Equal(["2"], Printed("int Two() => 2\n\nkeyword show {\n    print(Two())\n}\n\nshow\n", "keyword-function"));
     }
 
     [Fact]
@@ -192,13 +261,19 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(("keyword-grant", 1), Error("keyword twice <block body> {\n    body\n}\n", []));
     }
 
+    /// <summary>J8: a chain of <paramref name="count"/> keywords <c>k0</c> to <c>k(count - 1)</c>, each template using the one after it, the last printing 1.</summary>
+    private static string Chain(int count) =>
+        string.Concat(Enumerable.Range(0, count).Select(i => i < count - 1 ? $"keyword k{i} {{\n    k{i + 1}\n}}\n\n" : $"keyword k{i} {{\n    print(1)\n}}\n\n"));
+
     [Fact]
-    public void Keywords_inside_templates_reach_their_depth_past_64_with_an_error()
+    public void A_chain_of_templates_past_64_levels_is_an_error_at_its_declaration_and_one_of_64_builds()
     {
-        // J8: a chain of 66 keywords, each template using the one after it, is refused (record section 9, Q7, as rustc's `recursion_limit`)
-        var program = string.Concat(Enumerable.Range(0, 66).Select(i => i < 65 ? $"keyword k{i} {{\n    k{i + 1}\n}}\n\n" : $"keyword k{i} {{\n    print(1)\n}}\n\n")) + "k0\n";
-        Assert.Contains(Read(program).Items, d => d.Id == "keyword-depth");
-        var short64 = string.Concat(Enumerable.Range(0, 10).Select(i => i < 9 ? $"keyword k{i} {{\n    k{i + 1}\n}}\n\n" : $"keyword k{i} {{\n    print(1)\n}}\n\n")) + "k0\n";
-        Assert.Empty(Read(short64).Items); // the control, a chain of ten
+        // J8: each template is read once at its declaration, as a use one level deep (record section 9, Q7, and the owner, 2026-11-28,
+        // issue 667, comment 7240123573, Q20 (a)): a chain of 65 with no use is `keyword-depth` at the use in the first template, `k1`
+        // at line 2, and a chain of 64 builds, its use `k0` filled 64 levels deep, so that both sides of the limit hold
+        var chain65 = Chain(65);
+        Assert.Equal(("keyword-depth", 2), Error(chain65));
+        var chain64 = Chain(64) + "k0\n";
+        Assert.Equal(["1"], Printed(chain64, "keyword-chain-64"));
     }
 }

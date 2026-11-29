@@ -9,7 +9,7 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
   statement and expression form the reference shows; and chapter 21's keywords, each use where a
   statement stands filled from its template, the section "What the parser fills of a keyword"), `Semantics/` checks a tree the parser read
   without an error against the rules of chapters 1 to 3, 5, 6, 8 to 10, the raw forms of 11 and
-  the calls on files of 13 and the hashes of 14 (the section "What the checker reads" below) and says `not supported` to a construct of the
+  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10) (the section "What the checker reads" below) and says `not supported` to a construct of the
   other chapters, and keeps what it found out, node by node, for a code generator
   (`Semantics/SemanticModel.cs`: the type and constant of every expression, the variable or
   function every name means, the variable every declaration makes, the function every call picks
@@ -473,7 +473,7 @@ system through the target's `Release`. `HeapFree` frees a heap whole, as the end
 (record, section 3): its blocks of more than 262144 bytes join the blocks the thread keeps as `Free`
 gives them, and its pages go to the pools of the thread that carved them, one for each size, from which a heap
 that needs a page of that size takes it first: a page of another thread's piece is held by the thread that frees it,
-at most 32 of one owner, and pushed with one exchange onto a list of the thread that carved it, which the word at byte
+at most 31 of one owner, the 32nd pushed at once, and pushed with one exchange onto a list of the thread that carved it, which the word at byte
 512 of its piece names (`Freed`, `Given`, which a worker calls too when it parks and the main thread before it sleeps),
 and that thread takes the list into its pools where an allocation finds its pool of a size empty (`Returned`; record,
 section 3, issue 673); the pieces a thread carved and the blocks it keeps stay its own.
@@ -1629,8 +1629,11 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   wake that follows and then no more, its pipe left to that holder, so that the call gives the child's status with a bound and
   without one; the child's end is polled through a descriptor of its process (`pidfd_open`) with a bound or without one,
   so that a child with no pipe parks its actor in the poller to its end (S10), and where the system refuses one to a wait with
-  no bound the wait looks at the child (`waitid`, which leaves it to be waited for) at each wake while a lock is held
-  elsewhere and waits for it in `waitpid` after its pipes, so that such a wait works where the system refuses one, and a look
+  no bound with `ENOSYS` the wait looks at the child (`waitid`, which leaves it to be waited for) at each wake while a lock is
+  held elsewhere and waits for it after its pipes in `waitpid`, in a job of the pool of threads for blocking calls (`ChildWaited`,
+  the job's kind 4) made once the call gave its mapping back, so that the thread that runs its actor stays free, while any other
+  failure of the descriptor ends the wait with it, `Output()`'s and `Status()`'s child killed and waited for as at a bound
+  (§12: the owner, 2026-11-28, issue 39, comment 7240793758), and a look
   the system refuses ends the
   wait with the system's error at once, the child left to a later `Wait()` or `Kill()` and the bytes read given back, as a
   read that failed ends it (S19, the owner's "Child's end decides"; S20). The call is in flight on each pipe's `File` (S5) from before the runtime's call
@@ -2347,7 +2350,7 @@ arguments are copied into the receiver's heap at its turn, and a result into the
 passed a turn since (issue 519, comment 7192965131: `Deferred`, `Reclaimed`, `Reclaims`), a worker storing the epoch at its
 turn with a fence of sequential consistency after it (`WorkerTurn`), as the main thread's pin does; a worker that parks puts its
 list of the frees on the scheduler's with one compare-exchange, its epoch the largest count before it counts itself parked, and a
-thread that makes frees takes that list with one exchange, the main thread among them, its epoch held, where its wait finds
+thread that makes frees takes that list with one exchange, the main thread among them, its epoch stored anew as a send's pin stores it, where its wait finds
 nothing left to run, before it raises `deadlock`, as crossbeam-epoch pushes a thread's bag of garbage to its global queue (issue
 678, comment 7244105840: `Flushed`, `LeftFrees`, `FreeKept`, `RootReclaimed`; `ThreadsTests` holds the order of a call pushed
 after the end's drain, in which the free waited on a parked worker's list and the wait raised `deadlock`); the main thread reading the
@@ -2421,8 +2424,9 @@ waiter whose wait closes a loop raises `deadlock` at its call with the loop's wa
 `Deadlocked`); a crash whose block waits behind its supervisor, an edge that no park walks, follows the line from the
 supervisor's waiting call and marks that wait where the line leads back, and the wait walks the line again as it goes on and
 raises so, on one thread and on worker threads (`LoopClosed`, `Closed`; issue 673, comments 7236862307 and 7237520177); a loop that layer 3 does not see ends at U18 where the top-level code
-waits on it, its waits below the error line, which one walk from the top-level code's call finds (`Stuck`; U64), and
-else stays to the bound of a call in it (U36, U34) or the end of the program; a crash in a message is the crash of its actor (U19): the runtime stores it in the
+waits on it, a loop that a call an actor's start keeps out closes at the line of that call with no walk (`Kept`; U22, U64),
+and any other such loop, which no known case reaches, with its waits under the error line, which one walk from the top-level
+code's call finds (`Stuck`; U64), and else stays to the bound of a call in it (U36) or the end of the program; a crash in a message is the crash of its actor (U19): the runtime stores it in the
 activation's header and switches to the scheduler's stack, frees the actor's heap whole but for its
 first block, the record and the state, copies the messages of its inbox into a new heap, ends the
 open copy sessions of its activations, unhooks the reply each parked activation waits on by the swap
@@ -2924,11 +2928,13 @@ error; a lambda's block after a `=>` that ends its line is the reading on F7 bel
 ## What the parser fills of a keyword
 
 The parser reads a file's keywords (chapter 21) before its statements: a first pass finds every
-`keyword` that starts a line at the top level with a name after it on that line and reads its pattern,
-then reads each template as statements, so that a use can stand before its declaration and inside
+`keyword` that starts a line at the top level with a name or a core word after it on that line and reads its pattern,
+then reads each template as statements, once, as a use one level deep, so that a use can stand before its declaration and inside
 another keyword's template (J1, J8). A declaration stands in the tree's list of keywords
 (`ProgramSyntax.Keywords`) and in no list of statements: the checker reads that list for the grant
-`keywords` alone (J10), and the emitter meets no declaration.
+`keywords` (J10) and for the names each template reads and does not declare (`KeywordDeclaration.Free`),
+of which one that is a variable of the file is `unknown-name` at the line of the template (J7), and the
+emitter meets no declaration.
 
 A use where a statement stands is matched against its pattern and stands in the tree as a block, which
 the checker and the emitter read as code written by hand (J3, J4):
@@ -2944,19 +2950,30 @@ the checker and the emitter read as code written by hand (J3, J4):
   a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
   of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use
   writes none (J7);
-- a jump that would leave a detached block, or a block the template puts in a loop of its own, is
-  `keyword-jump` at the jump, and a plain block slot that the template puts inside a lambda is
-  `keyword-jump` at the declaration (J6);
-- each use inside an expansion is one more level, and a use past 64 levels is `keyword-depth`; a
-  keyword whose template reaches a use of itself is `keyword-depth` at that use (J8, an assumed reading of Q7 said back on issue 667).
+- the block of a use carries its keyword's word (`Block.Expands`), and the checker reads a name the
+  template reads and does not declare, where a variable or a member around the use takes it, as
+  `unknown-name` at the use, and the block of a keyword whose template names a variable of the file with
+  what it reports dropped (J7);
+- a jump that would leave a detached block is `keyword-jump` at the jump, and a plain block slot that the
+  template puts inside a lambda, a function or an `attempt` is `keyword-jump` at the slot's line in the
+  pattern (J6);
+- each template is read at its declaration as the first level, each use inside an expansion is one more
+  level, and a use past 64 levels is `keyword-depth`; a keyword whose template reaches a use of itself is
+  `keyword-depth` at that use (J8, Q20 (a));
+- a use of a keyword whose pattern was not read is passed over to the end of its statement and stands as
+  an empty block (E1).
 
 The parser says `not supported` to a keyword used as an expression (J11), a repeated part of a
-pattern, an optional part inside another and an expression slot inside an optional part (J2). It reads
+pattern, an optional part inside another and an expression slot inside an optional part (J2), and to a
+`break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). It reads
 no list that uses add to (J12), the command has no `expand` (J13), `std/` declares no keyword and the
 build reads no package (J14). The line of the expansion that rule 4 of the record's section 9 adds to
 an error is not written: an error inside an expansion names the use's line alone. `KeywordTests` holds
-each of these shapes in a program of its own, with a chain of 66 keywords past the depth beside a chain
-of 10 that builds.
+each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
+the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
+keywords of `std/`, `retry` and `every`, and the word of a keyword the file declares, are
+`reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), and
+the parser says `not supported` to a use of `every` (J14, Q29 (a)).
 
 ## Readings the reference leaves open to the front end
 
@@ -3091,7 +3108,8 @@ that sit under a rule by its id. Every one is pinned by a test.
   `else` after it as after a call (U46), and says `not supported` to for `retry`, which a count, an `as` name and an
   `else` block may follow too, `std/`'s keyword, which this build's `std/` does not declare (section 9, J14),
   but in the condition, the collection or the subject before the block of an `if`, a `while`, a `for`
-  or a `match` the word is a name, as a struct literal is no condition in Rust, and inside that header's parentheses,
+  or a `match` `attempt` is a name, as a struct literal is no condition in Rust, and `retry` is
+  `reserved-word` (J9, Q25 (a)), and inside that header's parentheses,
   brackets, arms and blocks the expression again, as Rust reads a struct literal there (U28; assumed: section 6, comment
   6847932993, Q10). The checker says
   `not supported` to the clauses but `stack` and a policy, and reads a policy's

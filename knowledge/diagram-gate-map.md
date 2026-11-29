@@ -112,7 +112,9 @@ flowchart TD
         walked; and the runtime under runtime/ with the standard library under std/, embedded in the compiler, red
         on a file the compiler carries other than the tree's, on a file out of its place, on a diagnostic of its check
         for any target, or on a function common/ or std/ calls that a target's directory gives with other parameters
-        or another result;
+        or another result; a case that expects no error whose `extern "C"` block declares a C function that runtime/ or
+        std/ declares for a target the case builds for, with types none of that target's declarations gives it, and
+        fewer than ten such declarations in the corpus (`CorpusTests.A_case_declares_a_c_function_as_the_runtime_and_the_standard_library_declare_it`);
         and the corpus runner, which builds every case that expects a run and that the compiler emits with the
         pinned clang and runs it with `KURZ_THREADS` taken away, on the threads U35 gives a program where it is not
         set, a case marked `// threads: 1` on one, a case of `kurz test` with the seed 0 (Y11), one marked

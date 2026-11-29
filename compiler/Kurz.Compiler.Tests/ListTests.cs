@@ -910,10 +910,10 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         mut plans = Map<string, Plan>()
         plans["ann"] = Plan.Pro
         print(plans)
-        mut every = List<Map<string, int>>()
-        every.Add(Plus(base))
-        every.Add(Map<string, int>())
-        print(every.Where(x => (x["z"] ?? 0) > 0))
+        mut several = List<Map<string, int>>()
+        several.Add(Plus(base))
+        several.Add(Map<string, int>())
+        print(several.Where(x => (x["z"] ?? 0) > 0))
         print(Plus(base)["z"] ?? 0)
         """;
 

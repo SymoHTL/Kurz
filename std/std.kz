@@ -112,7 +112,7 @@ void Pooled(byte* page, long size) {
 // page's piece names by its pools and which stands at 96 of those pools, as mimalloc's page takes a free
 // from another thread on a list of its own (`xthread_free`, not checked at source), so that the thread
 // that makes heaps another thread frees takes its pages back (`Returned`): the freeing thread holds such
-// pages, at most 32 of one owner, and pushes them with one exchange (`Given`) (section 3: the owner,
+// pages, at most 31 of one owner, the 32nd pushed at once, and pushes them with one exchange (`Given`) (section 3: the owner,
 // 2026-11-28, issue 673, comment 7236862307, Q1).
 void Freed(byte* page, long size) {
     raw {
@@ -137,7 +137,7 @@ void Freed(byte* page, long size) {
     }
 }
 
-// The pages this thread freed of another thread's pieces and holds, at most 32 of one owner, pushed onto
+// The pages this thread freed of another thread's pieces and holds, at most 31 of one owner, the 32nd pushed at once, onto
 // that owner's list by one exchange (`Given`): the owner's pools, the first and the last page, the count.
 thread static mut long stashOwner = 0
 thread static mut long stashFirst = 0

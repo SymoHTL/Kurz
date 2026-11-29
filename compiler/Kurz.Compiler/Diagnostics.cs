@@ -88,12 +88,16 @@ public sealed partial class DiagnosticBag
     /// <summary>
     /// Each diagnostic as it was added, but that a name an expansion took reads as its template wrote it, so that an error points at what
     /// the developer wrote and not at the expansion (record section 9, rule 4): <c>`n` was declared without `mut`</c>, not <c>`n_1`</c>.
-    /// The bag keeps the diagnostics as they were added, so that one is taken back by its reference (<see cref="Remove"/>).
+    /// The bag keeps the diagnostics as they were added: where a message or a help names a taken name, this list gives a copy, so that
+    /// <see cref="Remove"/> and <see cref="Holds"/> take the diagnostic <see cref="Add"/> got, and never one read back from here.
     /// </summary>
     public IReadOnlyList<Diagnostic> Items => taken.Count == 0 ? items : items.Select(Written).ToList();
 
     /// <summary>J7: a name that an expansion took for <paramref name="written"/>, a name that no identifier of the file holds.</summary>
     internal void Took(string fresh, string written) => taken[fresh] = written;
+
+    /// <summary>J7: the names the expansions took, each in the place of a name its template wrote.</summary>
+    internal IReadOnlyCollection<string> Taken => taken.Keys;
 
     [GeneratedRegex(@"[\p{L}_][\p{L}\p{N}_]*")]
     private static partial Regex Name();
@@ -114,6 +118,9 @@ public sealed partial class DiagnosticBag
 
     /// <summary>Takes back a diagnostic added before, by its reference: T33's generic check of a function that turned out to read its type in its copies alone.</summary>
     internal void Remove(Diagnostic diagnostic) => items.RemoveAll(d => ReferenceEquals(d, diagnostic));
+
+    /// <summary>Whether the bag holds a diagnostic added before, by its reference, as <see cref="Remove"/> takes it back.</summary>
+    internal bool Holds(Diagnostic diagnostic) => items.Any(d => ReferenceEquals(d, diagnostic));
 
     public void Error(string id, int line, string message) => items.Add(Diagnostic.Error(id, line, message));
 

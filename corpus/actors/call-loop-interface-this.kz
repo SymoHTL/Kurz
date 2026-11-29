@@ -1,0 +1,22 @@
+// expect: error call-loop at 17
+// rules: U57, U1
+
+// `s` is a local of the interface's type set from `this`, no local of the actor's own type, so the call
+// through it is a call through `Store`, an edge to every actor that implements it, `Cache` among them, and
+// the edge from `Cache` to itself is `call-loop` at the call (U57; §6: the owner, 2026-11-27, #39, comment
+// 7220200988, "An edge like any (Recommended)"); `vouch-interface-this.kz` takes the edge out with `vouch`
+interface Store {
+    long Get()
+}
+
+actor Cache : Store {
+    pub long Get() => 1
+
+    pub long Again() {
+        Store s = this
+        return s.Get() + 1
+    }
+}
+
+c = spawn Cache()
+print(c.Get())

@@ -1811,9 +1811,17 @@ without actors)*. A program without actors serves one connection at a time (§12
 child's wait (S19), parks the actor in the same way, the child's pipes and the descriptor of its
 process waiting under `epoll`, with a bound (S20) or without one, with no thread of the pool for each
 child (§12, the owner, 2026-11-26, issue 661, comment 7189038013, Q14 (a)), so that a child with no
-pipe, or one whose pipes ended, parks its actor to its end; where the system refuses the descriptor of a
-process to a wait with no bound, the wait looks at the child as S19 says and waits for it in `waitpid`
-on the thread that runs its actor after its pipes (§12, assumed there). Retired by that answer, for a
+pipe, or one whose pipes ended, parks its actor to its end. Where the system refuses the descriptor of a
+process to a wait with no bound with `ENOSYS`, as a kernel before Linux 5.3 does, the wait looks at the
+child as S19 says and waits for it after its pipes in `waitpid`, in a job on the pool of threads for
+blocking calls, so that the thread that runs its actor stays free, at the cost of a thread of the pool
+for each such child, on such a system alone; any other failure of the descriptor, `EMFILE` and `ENOMEM`
+among them, ends the wait with the system's error, as it ends a wait with a bound (S20) (§12, the owner,
+2026-11-28, issue 39, comment 7240793758, "Job on the pool (Recommended)"), and the child of `Output()`
+or `Status()` is then killed and waited for, as at a bound that passed *(assumed in §12)*. The cases of
+this rule's wait with no bound, `park-command-status` and `park-spawn-wait`, print as they say on such a
+system too. Retired by the answer of 2026-11-28: the wait in `waitpid` on the thread that runs its actor
+where the system refuses the descriptor to a wait with no bound, a reading of the build. Retired by Q14 (a), for a
 wait with no bound: "and the descriptor of its process too where a bound is set (S20), which the wait
 opens for that bound alone", the build's reading, under which a child with no pipe held the thread that
 runs its actor to its end. A crash of the actor over such a wait closes what the call holds: for S18 its pipes to the
@@ -2106,10 +2114,10 @@ Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 ```kurz
 // `Boom`'s crash takes `Outer`'s wait on its read out of the poller, which `park-read-crash.kz` holds (S10, U20). Then the restart
 // of `Holder` runs its constructor, whose call of `Ask` waits on `Taker`, whose call of `Peek` waits in `Holder`'s inbox for that
-// constructor, a loop that layer 3 does not see (U22), its calls' bounds standing (U42): the top-level code's wait on `Get` finds
-// no actor left to run, no timer pending and nothing registered with the poller, so that it is `deadlock`, at the line of the
-// call kept out (U18, U22), and not a wait in the poller without end.
-// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22 and U42 it passes through
+// constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
+// the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
+// is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
+// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22, U42 and U64 it passes through
 actor Helper {
     pub void Poke(Napper n) {
         print(n.Boom())
@@ -2810,8 +2818,11 @@ Case: [system/park-command-status.kz](../corpus/system/park-command-status.kz)
 // reading a FIFO, which ends only once a writer opens the FIFO and closes it, and the wait parks `Runner` in the poller on the
 // descriptor of the child's process (S10), so that the one thread runs `Ticker` meanwhile and the top-level code goes on to write
 // the FIFO. A runtime that waited for such a child in `waitpid` on the thread that runs every actor would wait without end, since
-// nothing could open the FIFO to write. S10 alone is the subject, the wait for a child with no pipe and no bound in the poller;
-// S18 and U18 it passes through
+// nothing could open the FIFO to write. The output holds where the system gives the descriptor of the child's process
+// (`pidfd_open`, Linux 5.3 and on), and where it refuses it with `ENOSYS`, the wait then a job on the pool of threads for blocking
+// calls, which leaves the one thread free (S10; the owner, 2026-11-28, issue 39, comment 7240793758); any other failure of the
+// descriptor ends the wait with the system's error, where this output does not hold. S10 alone is the subject, the
+// wait for a child with no pipe and no bound in the poller; S18 and U18 it passes through
 void | IoError | ExitError Reads() {
     Command.New("sh").Arg("-c").Arg("cat park-command-status > /dev/null").Status()
 }
@@ -2859,8 +2870,11 @@ Case: [system/park-spawn-wait.kz](../corpus/system/park-spawn-wait.kz)
 // ends only once a writer opens the FIFO and closes it, and its wait for the child with no bound parks `Runner` in the poller on
 // the descriptor of the child's process (S10), so that the one thread runs `Ticker` meanwhile and the top-level code goes on to
 // write the FIFO. A runtime that waited for such a child in `waitpid` on the thread that runs every actor would wait without end,
-// since nothing could open the FIFO to write. S10 alone is the subject, the wait for a spawned child with no pipe and no bound in
-// the poller; S19 and U18 it passes through
+// since nothing could open the FIFO to write. The output holds where the system gives the descriptor of the child's process
+// (`pidfd_open`, Linux 5.3 and on), and where it refuses it with `ENOSYS`, the wait then a job on the pool of threads for blocking
+// calls, which leaves the one thread free (S10; the owner, 2026-11-28, issue 39, comment 7240793758); any other failure of the
+// descriptor ends the wait with the system's error, where this output does not hold. S10 alone is the subject, the
+// wait for a spawned child with no pipe and no bound in the poller; S19 and U18 it passes through
 void | IoError | ExitError Reads() {
     child = Command.New("sh").Arg("-c").Arg("cat park-spawn-wait > /dev/null").Spawn()
     child.Wait()
@@ -3092,8 +3106,11 @@ Case: [system/park-file-drained.kz](../corpus/system/park-file-drained.kz)
 // one more. `Reader`'s read of a file makes the pool before the first count. An opening that ended after the fall, its descriptor
 // closed as that one's is, would give the same count, and the test of the suite
 // `FileTests.A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall` runs this file on a runtime whose fall
-// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. S10 alone is
-// the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes through
+// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. The case and
+// its test rest on a margin of time that no rule fixes: the opening ends and the scheduler takes its end within the 0.3 seconds
+// between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in; an end after the throw passes the case unseen and
+// ends the test's run with 71. S10 alone is the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes
+// through
 string Text(Bytes bytes) {
     text = string.FromUtf8(bytes) else {
         InvalidUtf8 => "?"
@@ -3189,8 +3206,8 @@ Case: [system/park-file-fork-wait.kz](../corpus/system/park-file-fork-wait.kz)
 // (U18). The parent waits for the child, then opens the FIFO to write, so that its own opening ends. The top-level code forks once
 // the opening has reached the pool, which it reads and does not wait for: it sleeps 1 ms at a time, each sleep a wait that runs
 // `Opener` on the one thread the header's `// threads: 1` gives, until the process holds more descriptors past the three standard
-// ones than before the `send`. The opening's hand makes them, the pool's `eventfd` and the poller it is armed in, and queues the
-// job before `Opener` parks, and only then does the top-level code run again; a `fork` before the hand would leave the child's
+// ones than before the `send`. The opening's hand adds the pool's `eventfd`, and the poller it is armed in where no earlier call
+// made it, and queues the job before `Opener` parks, and only then does the top-level code run again; a `fork` before the hand would leave the child's
 // opening waiting for a writer to the limit of the run. S10 alone is the subject, the waits on the pool in the child of a `fork`; R7
 // and U18 it passes through
 extern "C" {
@@ -3413,14 +3430,17 @@ Case: [system/park-file-fork-done.kz](../corpus/system/park-file-fork-done.kz)
 ```kurz
 // `Reader`'s opening of a file runs on the pool of threads for blocking calls (S10), and `Forker`, whose message runs while that
 // opening waits, holds the thread that runs every actor, which the header's `// threads: 1` makes one, until the pool's thread has
-// ended the job, then forks before the scheduler takes the job's end. It reads the end from the descriptors the process holds past
-// the three standard ones: the hand of the job made the poller and the pool's `eventfd`, whose registration it armed, and the
-// opening makes the file's. The pool's thread signals the `eventfd` once it has put the opening's result in the job and the job
-// among the jobs done, so that the `eventfd` and the poller turn readable then and stay so while no turn of the scheduler reads
-// them, and a file is readable once open; every descriptor past the three readable is the job's end, read and not waited for. The
+// ended the job, then forks before the scheduler takes the job's end. It reads the end from the descriptors the process opened
+// since the top-level code read the open ones before its `send`, so that no descriptor the process held at its start counts: in
+// the build these are the pool's `eventfd` and the poller, which the hand of the job made and armed, and the file's, which the
+// opening makes, a detail of the build that no rule fixes. The pool's thread signals the `eventfd` once it has put the opening's
+// result in the job and the job among the jobs done, so that the `eventfd` and the poller turn readable then and stay so while no
+// turn of the scheduler reads them, and a file is readable once open; every new descriptor readable is the job's end, read and not
+// waited for. The case rests on the scheduler's look at the poller at every 61st turn of one thread while a registration waits
+// (`RunTurn`), which the few turns of this program before `Forker`'s do not reach, a detail of the build that no rule fixes. The
 // child of a `fork` drops the pool and ends the waits on it, and the opening the parent's thread ended keeps its descriptor in the
 // child, which then reads the file through a pool of its own; a child that ended that wait with `Other` and the number 125,
-// `ECANCELED`, as a job no thread made, would print `child open Other 125`. The child's descriptor is the parent's, one open file
+// `ECANCELED`, as a job no thread of the pool ended before the `fork`, would print `child open Other 125`. The child's descriptor is the parent's, one open file
 // whose offset both move, and the child's read of one byte fills the read buffer of its `File` with one read of the system, which
 // takes the file's two bytes (S3), so that it gives `f`, and the parent, which waits for the child, reads at the end of the file.
 // S10 alone is the subject, the waits on the pool in the child of a `fork` whose jobs the parent's threads ended; R7, S3 and U17 it
@@ -3432,6 +3452,23 @@ extern "C" {
     int poll(void* fds, ulong count, int timeout)
     int usleep(int microseconds)
     void _exit(int code)
+}
+
+// The descriptors from 3 to 63 that `fcntl` finds open, one bit of the `ulong` each.
+ulong Held() {
+    mut ulong held = 0UL
+    raw {
+        mut int fd = 3
+        while fd < 64 {
+            if fcntl(fd, 1) >= 0 {
+                held = held | 1UL << fd
+            }
+
+            fd = fd + 1
+        }
+    }
+
+    return held
 }
 
 string Text(Bytes bytes) {
@@ -3471,12 +3508,12 @@ actor Reader {
 }
 
 actor Forker {
-    pub string Fork(Reader r) {
+    pub string Fork(Reader r, ulong before) {
         mut int child = 0
         mut int ended = 0
         raw {
-            // each descriptor from 3 to 63 that `fcntl` finds open asked whether it is readable (`POLLIN`, at once), every 1 ms,
-            // to a bound of 10 seconds that no run meets
+            // each descriptor from 3 to 63 that `fcntl` finds open and `before` does not hold asked whether it is readable
+            // (`POLLIN`, at once), every 1 ms, to a bound of 10 seconds that no run meets
             p = List<byte>.Allocate(8)
             mut int tries = 0
             while ended == 0 && tries < 10000 {
@@ -3484,7 +3521,7 @@ actor Forker {
                 mut int ready = 0
                 mut int fd = 3
                 while fd < 64 {
-                    if fcntl(fd, 1) >= 0 {
+                    if ((before >> fd) & 1UL) == 0UL && fcntl(fd, 1) >= 0 {
                         opened = opened + 1
                         *Ptr<int>(p) = fd
                         *Ptr<int>(p + 4) = 1
@@ -3538,8 +3575,9 @@ void | IoError Main() {
     k.Close()
     r = spawn Reader()
     f = spawn Forker()
+    before = Held()
     send r.Read()
-    print(f.Fork(r))
+    print(f.Fork(r, before))
     File.Delete("park-file-fork-done.txt")
 }
 

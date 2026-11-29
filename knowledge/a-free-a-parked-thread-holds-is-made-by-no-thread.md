@@ -8,8 +8,8 @@ metadata:
 On worker threads a block that another thread may still read is freed once every thread passed a turn
 since (T16 2): the thread that let go of it stamps it with the epoch of the frees and keeps it on a list
 of its own (`Deferred`), and makes it at the start of a turn where every thread's epoch passed the stamp
-(`Reclaimed`). A thread that parks runs no turn, and its epoch counts as passed, so a free it holds as it
-parks waits for a wake of that thread, which may not come.
+(`Reclaimed`). Before issue 678 a thread that parked ran no turn, and its epoch counted as passed, so a
+free it held as it parked waited for a wake of that thread, which might not come.
 
 The free of an ended actor's first page does more than give memory back: it drains the queues of the
 record, so that a call a sender pushed after the end's drain, having looked the actor up before the end,

@@ -1,0 +1,11 @@
+// expect: error unknown-name at 10
+// allow: keywords
+// rules: J7
+
+keyword show {
+    print(x)
+}
+
+for x in [1, 2] {
+    show
+}

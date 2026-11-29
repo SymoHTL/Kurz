@@ -197,7 +197,11 @@ public sealed record MatchArm(int Line, Pattern Pattern, Statement Body);
 public abstract record Statement(int Line) : Node(Line);
 
 /// <summary>Statements between braces. <paramref name="EndLine"/> is the line of the closing brace.</summary>
-public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int EndLine) : Statement(Line);
+public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int EndLine) : Statement(Line)
+{
+    /// <summary>J4, J7: the word of the keyword whose use this block fills, whose template's free names the checker reads; null for any other block.</summary>
+    public string? Expands { get; init; }
+}
 
 /// <summary>
 /// A declaration with <c>mut</c> or a written type (V2, V3, V4, V9): <c>mut x = 1</c>, <c>int x = 1</c>, <c>mut int x = 1</c>. Every
@@ -474,10 +478,14 @@ public sealed record KeywordSlot(int Line, KeywordSlotKind Kind, TypeSyntax? Typ
 public sealed record KeywordOptional(int Line, IReadOnlyList<KeywordElement> Elements) : KeywordElement(Line);
 
 /// <summary>
-/// <c>keyword retry &lt;int times&gt; &lt;block body&gt; { ... }</c> (J1, record section 9): the keyword's word, its pattern and its template,
+/// <c>keyword repeat &lt;int times&gt; &lt;block body&gt; { ... }</c> (J1, record section 9): the keyword's word, its pattern and its template,
 /// which the parser fills at each use (J4). The declaration stands in <see cref="ProgramSyntax.Keywords"/> and in no list of statements.
 /// </summary>
-public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<KeywordElement> Pattern, Block Template) : Statement(Line);
+public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<KeywordElement> Pattern, Block Template) : Statement(Line)
+{
+    /// <summary>J7: each name the template reads and does not declare, at the line where the template first writes it.</summary>
+    public IReadOnlyDictionary<string, int> Free { get; init; } = new Dictionary<string, int>();
+}
 
 /// <summary>One file: its statements and declarations in source order (F5), and the keywords it declares (J1).</summary>
 public sealed record ProgramSyntax(IReadOnlyList<Statement> Statements)

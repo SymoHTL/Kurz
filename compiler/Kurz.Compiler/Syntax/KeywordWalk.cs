@@ -2,8 +2,9 @@ namespace Kurz.Compiler.Syntax;
 
 /// <summary>
 /// J6, J7: a walk of a keyword's template, or of a block a use gives, that shows <paramref name="statement"/> each statement with the
-/// loops around it inside the walk and whether a lambda stands between it and the walk's start (a loop around the lambda is none for
-/// it), <paramref name="expression"/> each expression, and <paramref name="pattern"/> the pattern of each arm.
+/// loops around it inside the walk and whether a lambda, a function's body or an <c>attempt</c>'s block stands between it and the walk's
+/// start (a loop around it is none for the statement), <paramref name="expression"/> each expression, and <paramref name="pattern"/>
+/// the pattern of each arm.
 /// </summary>
 internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action<Expression>? expression = null, Action<Pattern>? pattern = null)
 {
@@ -96,8 +97,16 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
                 }
 
                 break;
+            case FunctionDeclaration f:
+                Optional(f.ExpressionBody, 0, true); // a function's body is read as a lambda's: a jump there is the function's
+                if (f.BlockBody is { } functionBody)
+                {
+                    Block(functionBody, 0, true);
+                }
 
-            // a break, a continue, a decision, a mock and a declaration hold nothing the walk reads
+                break;
+
+            // a break, a continue, a decision, a mock and a type's declaration hold nothing the walk reads
         }
     }
 
@@ -216,7 +225,9 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
 
                 break;
             case AttemptExpression a:
-                Block(a.Body, loops, lambda);
+                // a `return` in an attempt's block ends the block (section 6), so the walk reads it as a lambda's (record section 9, the
+                // owner, 2026-11-28, issue 667, comment 7240123573, Q24 (a))
+                Block(a.Body, 0, true);
                 break;
 
             // a literal, a name, `this` and a member of a type hold no expression the walk reads

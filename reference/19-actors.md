@@ -42,7 +42,11 @@ definition, as Rust's `T: Send` (§6, the owner, 2026-11-27, #519, comment 72153
 *(assumed, as §6 marks them: `Crosses` met by a type's structure, a value of a type parameter
 without it in a message `send-needs-word` at the definition, at the line of the method's parameter or
 result whose type is that parameter, with a word or none, since such a parameter may stand for a type
-that never crosses, as Rust sends no `T` without `Send`, moved or not (U12), and a `spawn` whose type argument
+that never crosses, as Rust sends no `T` without `Send`, moved or not (U12), so that the error stands
+with `move` written too, the word it names being the limit `Crosses` and not a word at the call, and
+outside the order of the line that names an interface, a generic actor that names an interface with its
+own type parameter standing open with T19's question (§14), the place of its `send-needs-word` part of
+that question, and a `spawn` whose type argument
 does not cross `type-mismatch` there, as an argument that does not meet its limit is (T19))*; the
 build says `not supported` to a generic actor.
 
@@ -53,7 +57,7 @@ method taking no `within` (U36, U41), a `within` at such a call and on the inter
 line, as at any call that is no call through an actor's reference (U41), and its crash and deadline at the line of that call (U20);
 `send` before any call through the interface is `syntax`, whatever the value holds, since `send`
 stands before a call through an actor's reference by its written type, its text naming the
-interface's method (U6); a parameter or a result of a
+interface's method (U6); a parameter not written `move`, or a result, of a
 method of such an interface that does not cross into an actor with no word is `send-needs-word`
 (U12) at the line that names the interface, since no word stands at a call through it but the
 `move` of a parameter written `move`; `==` and a
@@ -76,7 +80,8 @@ result that does not cross gets one error at that line, the first of `pointer-cr
 `send-needs-word` and `mut-in-message` that applies to it, as U16 orders an argument's (the same
 comment, "Each parameter, U16's order (Recommended)") *(assumed, as §6 marks it: the errors of that
 line in the order of the interfaces after the actor's name, of each interface's methods as its source
-writes them, and of each method's parameters, then its result, as U16 orders a call's arguments)*; an arm of another interface the actor names
+writes them, and of each method's parameters, then its result, as U16 orders a call's arguments, the
+actor's `missing-member` errors at that line standing before them, as the build reports them, a reading of the build)*; an arm of another interface the actor names
 takes such a value, tested at run time as C4 tests a class that implements both (the same comment,
 "Yes, run-time test (Recommended)"), and an actor that names the interface counts where C4 counts the
 classes of the program, for the cases an arm of the interface covers and for `unreachable-arm` (the
@@ -533,7 +538,8 @@ interface Holder {
 }
 
 // a call through the interface would carry the pointer into the actor, so the line that names the interface refuses it; the
-// method's own pointer parameter raises nothing at its declaration, `pointer-crosses` standing at a message's argument (U12)
+// method's own pointer parameter raises nothing at its declaration, a call through the actor's own reference meeting
+// `pointer-crosses` at its argument (U12), and the interface's at the line that names it (U1)
 actor Keeper : Holder {
     pub void Hold(long* p) {
         print(1)
@@ -579,6 +585,29 @@ actor Sink : Logger {
 
 Logger l = spawn Sink()
 send l.Note("a")
+```
+
+Case: [actors/call-loop-interface-this.kz](../corpus/actors/call-loop-interface-this.kz)
+```kurz
+// `s` is a local of the interface's type set from `this`, no local of the actor's own type, so the call
+// through it is a call through `Store`, an edge to every actor that implements it, `Cache` among them, and
+// the edge from `Cache` to itself is `call-loop` at the call (U57; §6: the owner, 2026-11-27, #39, comment
+// 7220200988, "An edge like any (Recommended)"); `vouch-interface-this.kz` takes the edge out with `vouch`
+interface Store {
+    long Get()
+}
+
+actor Cache : Store {
+    pub long Get() => 1
+
+    pub long Again() {
+        Store s = this
+        return s.Get() + 1
+    }
+}
+
+c = spawn Cache()
+print(c.Get())
 ```
 
 Case: [actors/interface-call-loop.kz](../corpus/actors/interface-call-loop.kz)
@@ -3243,9 +3272,10 @@ actor left to run on any thread, no timer pending and nothing registered with th
 `error: deadlock at <file>:<n>`, the line of that call, and the exit code 1, so that two actors that
 call each other from different chains and wait for each other do not hang silently
 (§6, "Deadlocks"; the owner, 2026-11-15, #519, comment 6892812780, Q4, "deadlock at top-level
-wait"). Layer 3 raises first in an actor whose wait closes a loop, and at the crash that closes one (U61, U62), so that on
-one thread this end is reached by a loop that a call an actor's start keeps out closes, whose error names that call's place
-(U22), and by a loop that layer 3 does not see, whose waits then stand below the error line, which ends with a colon (U64)
+wait"). Layer 3 raises first in an actor whose wait closes a loop, and, for a loop a crash closes, at the supervisor's turn
+after the crash marked its wait (U61, U62), so that on one thread this end is reached by what layer 3 does not see (U64): a
+loop that a call an actor's start keeps out closes, whose error names that call's place (U22), and any other loop that no wait
+closes, which no known case reaches, whose waits then stand under the error line, which ends with a colon (U64)
 (§6, the owner, 2026-11-20, #519, comment 7051071630, T70 1; the owner, 2026-11-21, #519, comment 7060155980, T85 2; the
 owner, 2026-11-28, issue 673, comment 7237520177, which took a loop that a crash closes out of this end). A call that waits in a function the top-level code called is the top-level code's, at its
 own line. Where a call that an actor's start keeps out closes the loop, the error names that call's
@@ -3256,18 +3286,19 @@ owner, 2026-11-21, #599, comment 7067131310, several 2; comment 7067139953, the 
 the count of its calls where more than one, at most 10 such lines and then `... and K more` (U22)
 (§6, the owner, 2026-11-21, #599, comment 7067639209, the order 1, the same place 1, the cap 1). Two chains that cross through two different methods, as `deadlock.kz`'s do, `Left.Ask` waiting on `Right.Value` and
 `Right.Ask` on `Left.Value`, are no loop of U56, whose loop comes back to a type on it (§6, the owner, 2026-11-20, #519, comment 7051071630, T40 (c)), so
-that `deadlock.kz` reaches its run with no `vouch` (the owner, 2026-11-21, #519, comment 7060155980, T76 1). A deadline of a call that waits in a message is nothing left to run (U42) *(assumed: T6 of comment 6967625156)*. A loop that layer 3 does not see (U64) and that the top-level code never waits on stays until the bound of a call in it
-raises `call-timeout` at that call's line (U36, U34), or, where no bound holds or the program ends first, until the end of
+that `deadlock.kz` reaches its run with no `vouch` (the owner, 2026-11-21, #519, comment 7060155980, T76 1). A deadline of a call that waits in a message is nothing left to run (U42) *(assumed: T6 of comment 6967625156)*. A loop that layer 3 does not see (U64), a loop that a call an actor's start keeps out closes (U22) or one no known case
+reaches, and that the top-level code never waits on stays until the bound of a call in it
+raises `call-timeout` at that call's line (U36), or, where no bound holds or the program ends first, until the end of
 the program, where U13 drops it.
 
 Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 ```kurz
 // `Boom`'s crash takes `Outer`'s wait on its read out of the poller, which `park-read-crash.kz` holds (S10, U20). Then the restart
 // of `Holder` runs its constructor, whose call of `Ask` waits on `Taker`, whose call of `Peek` waits in `Holder`'s inbox for that
-// constructor, a loop that layer 3 does not see (U22), its calls' bounds standing (U42): the top-level code's wait on `Get` finds
-// no actor left to run, no timer pending and nothing registered with the poller, so that it is `deadlock`, at the line of the
-// call kept out (U18, U22), and not a wait in the poller without end.
-// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22 and U42 it passes through
+// constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
+// the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
+// is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
+// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22, U42 and U64 it passes through
 actor Helper {
     pub void Poke(Napper n) {
         print(n.Boom())
@@ -4109,8 +4140,11 @@ Case: [system/park-file-drained.kz](../corpus/system/park-file-drained.kz)
 // one more. `Reader`'s read of a file makes the pool before the first count. An opening that ended after the fall, its descriptor
 // closed as that one's is, would give the same count, and the test of the suite
 // `FileTests.A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall` runs this file on a runtime whose fall
-// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. S10 alone is
-// the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes through
+// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. The case and
+// its test rest on a margin of time that no rule fixes: the opening ends and the scheduler takes its end within the 0.3 seconds
+// between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in; an end after the throw passes the case unseen and
+// ends the test's run with 71. S10 alone is the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes
+// through
 string Text(Bytes bytes) {
     text = string.FromUtf8(bytes) else {
         InvalidUtf8 => "?"
@@ -6256,9 +6290,10 @@ name in them, a second one, and a block that does not open on the line of its pa
 it (J14; §9, Q19 (a)), which keep a crash to a piece of
 code, have no rule here but where each word is a name, and where, inside a header's brackets, arms, blocks and
 parentheses, each is the block's word again, but for `attempt`'s block, whose rules are U46 to U50, and
-`compiler/README.md` says what the build does with `retry`'s; in
-the condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a `match` each word is a
-name, so that a variable of either name stands there, as a struct literal is no condition in Rust *(assumed: §6, the
+`compiler/README.md` says what the build does with `retry`'s, while `retry` is a name nowhere, `reserved-word`
+where a name stands (J9; §9, the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)); in
+the condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a `match` `attempt` is a
+name, so that a variable of that name stands there, as a struct literal is no condition in Rust *(assumed: §6, the
 owner, 2026-11-13, #519, comment 6847932993, Q10, which makes the words words only where they stand, so that a variable
 may be named as one)*, and inside that header's brackets, arms and blocks it is the block's word again, as Rust
 reads a struct literal there (§6, the owner, 2026-11-17, #570, comment 6961064167, Q3, "Block's words
@@ -6758,7 +6793,7 @@ waits in its kept inbox, and the calls queued in its inbox go on waiting, until 
 owner, 2026-11-16, #519, comment 6926540546, "Keep: it waits"), so that a message of the supervisor, an actor,
 that calls its own child once the child's block is queued behind that message gets `deadlock` at that call (U60, U62)
 (§6, the owner, 2026-11-20, #519, comment 7051071630, T63 2), and so does one whose call already waits in the child's inbox
-when the child crashes, at the crash (U61) (§6, the owner, 2026-11-28, issue 673, comment 7237520177, which retired "and one
+when the child crashes, at the supervisor's turn after the crash marked its wait (U61) (§6, the owner, 2026-11-28, issue 673, comment 7237520177, which retired "and one
 whose call already waits in the child's inbox when the child crashes ends only by the call's timeout", with "§6's
 `call-timeout` at the line of that call, and a wait of the top-level code on that message is `deadlock` (U18) at the line of
 that wait where no timeout holds (U64)"); and the
@@ -6821,8 +6856,8 @@ its whole cores, rounded down and at least 1, as Rust's `available_parallelism` 
 `KURZ_THREADS` ends the process before its first statement with the line `error: threads-variable
 (<the value>)` on standard error and the exit code 1, as a bad `KURZ_LOG` ends it with `log-filter`
 (P5) *(assumed in §6)*. A program built for Linux reads `KURZ_THREADS` only where it has a `spawn` or a form that
-splits its work, a build for Windows reading it nowhere, so that no value of it ends a start there (§2), the forms that start the worker threads, as it reads `KURZ_LOG` (P5) *(assumed in
-§6: the form that splits its work)*, and a value that is not UTF-8 ends its start with `error: threads-variable (not
+splits its work, the forms that start the worker threads, as it reads `KURZ_LOG` (P5) *(assumed in
+§6: the form that splits its work)*, a build for Windows reading it nowhere, so that no value of it ends a start there (§2, assumed there), and a value that is not UTF-8 ends its start with `error: threads-variable (not
 unicode)` (§6, the owner, 2026-11-26, #519, comment 7189038384). A worker thread that the system refuses at its start ends the program with an
 error line and an id of its own and the exit code 1, as tokio's `Builder::build` returns an
 `io::Error` (§6, the owner, 2026-11-17, #572, comment 6961064484, Q2, "Error line + exit 1
@@ -6847,13 +6882,15 @@ owner, 2026-11-26, #519, comment 7198702144, 1); a supervisor that is running ac
 ends or waits (U22) *(assumed in §6)*. In a case marked `// threads: 1` (chapter 0) one thread runs the
 actors that are ready first in, first out, the top-level code's wait running them (§6, the owner,
 2026-11-17, #570, comment 6961064167, Q1, "FIFO, as the build (Recommended)"), under any seed of
-`kurz test` (Y11; §2, the owner, 2026-11-27, issue 657, comment 7215317771, Q4), the mark being the
+the runner's build of it (Y11; §2, the owner, 2026-11-27, issue 657, comment 7215317771, Q4), the mark being the
 corpus runner's, as `// expect:` is, so that the same file run with `kurz test` by hand takes the order
-its seed draws where its count of threads is more than 1 (Y11; §2, the owner, 2026-11-28, issue 39,
-comment 7236862019, Q1 of comment 7228411861). A program built for
+its seed draws where its count of threads is more than 1 or the build is for Windows (Y11; §2, the owner, 2026-11-28, issue 39,
+comment 7236862019, Q1 of comment 7228411861, the build for Windows assumed there). A program built for
 Linux and run with `KURZ_THREADS` set to 1 runs so too, every actor on the main thread (§6, the owner,
 2026-11-27, #519, comment 7215317481, Q5 of comment 7207859311) and first in, first out, as the one thread runs them (§6, the owner,
-2026-11-17, #570, comment 6961064167, Q1), and so does a build of `kurz test` for Linux whose count is
+2026-11-17, #570, comment 6961064167, Q1), and so does one whose count is 1 because, where `KURZ_THREADS` is
+not set, the process may use one core (§2, the owner, 2026-11-28, issue 39, comment 7236862019, Q5 of
+comment 7228411861), and so does a build of `kurz test` for Linux whose count is
 1, `KURZ_THREADS` set to 1 or, where it is not set, a process that may use one core, under any seed (Y11;
 §2, the owner, 2026-11-28, issue 39, comment 7236862019, Q5 of comment 7228411861), a build for Windows
 reading no `KURZ_THREADS`; the tests of `kurz test` run every actor on one thread, with a count of more
@@ -6863,9 +6900,9 @@ build for Windows assumed there). Each worker
 thread has a poller and timers of its own, and a wake of an actor on another thread is a push to that
 thread's queue and one write of its `eventfd`, the wake of a thread on Linux (§6, the owner, 2026-11-26, #519, comment
 7189038384, T88), the one system the build starts worker threads on (§6, assumed there). A worker whose `eventfd` or record the system refuses ends the start with `thread-refused` too
-*(assumed in §6)*, and so does one whose page of the clock the system refuses at its start, where each worker maps it, the main
-thread ending with `allocation-failed (4096 bytes)` at its first read of the clock where its page is refused (§6, the owner,
-2026-11-28, issue 673, comment 7236862307, Q2). A message to an actor on another thread is built in a heap of its own and copied
+*(assumed in §6)*, and so does one whose page of the clock the system refuses at its start, where each worker maps it (§6, the owner,
+2026-11-28, issue 673, comment 7236862307, Q2), the main thread ending with `allocation-failed (4096 bytes)` at its first
+read of the clock where its page is refused *(assumed in §6)*. A message to an actor on another thread is built in a heap of its own and copied
 into the receiver's heap by the receiver at its turn, and a result into the waiter's heap as its wait
 returns (§6, the owner, 2026-11-20, #519, comment 7051492844, T17, 1); since a sender cannot know the
 thread that takes its receiver, on worker threads every message the code of an actor or of the top
@@ -6877,12 +6914,13 @@ worker and the main thread outside a `send` or a call of the top-level code coun
 *(assumed in §6)*; a worker that parks puts the frees it deferred on one list of the scheduler, which a thread that makes frees
 takes, the main thread among them where its wait finds nothing left to run, before it raises `deadlock`, so that a call pushed
 to an actor after its end drained its inbox raises `actor-gone` at its line (§6, the owner, 2026-11-28, issue 678, comment
-7244105840, "Flush frees at park"; the mechanism assumed there). A wait of the top-level
-code raises `deadlock` at the line of its call where no worker thread has an actor to run or spins, no
-timer is pending, the timers of the calls that wait counting for nothing and an activation asleep
-counting, and no poller holds a registration, a job handed to the pool of threads for blocking calls
-among them, so that a pending job of that pool keeps the `deadlock` from being raised, as Go's
-`checkdead` *(assumed in §6)*. The build starts worker threads on Linux alone, where the count is more
+7244105840, "Flush frees at park"; the mechanism assumed there). Where no worker thread has an actor
+to run or spins, no timer is pending, the timers of the calls that wait counting for nothing and an
+activation asleep counting, and no poller holds a registration, a job handed to the pool of threads for
+blocking calls among them, so that a pending job of that pool keeps the `deadlock` from being raised, as
+Go's `checkdead` *(assumed in §6)*, a wait of the top-level code takes and makes those frees, looks
+again where a list held one, and raises `deadlock` at the line of its call only where the lists held
+none (§6, the mechanism assumed there). The build starts worker threads on Linux alone, where the count is more
 than 1, and takes the count from `KURZ_THREADS` and the cores alone, since it reads no `project.kz` and
 so no line `threads = N`; a build for Windows runs every actor on the main thread and reads no
 `KURZ_THREADS`, so that no value of it ends a start there (§6 for the start on Linux alone and its count,
@@ -9051,28 +9089,7 @@ print(a.Save())
 
 Case: [actors/call-loop-unreached.kz](../corpus/actors/call-loop-unreached.kz)
 
-Case: [actors/vouch-interface-this.kz](../corpus/actors/vouch-interface-this.kz)
-```kurz
-// `s` is a local of the interface's type set from `this`, no local of the actor's own type, so the call
-// through it is a call through `Store`, an edge to every actor that implements it, `Cache` among them (U57),
-// which `vouch` takes out of the graph of U56 as before any call through the interface; without the word
-// the build says `call-loop` at that line
-interface Store {
-    long Get()
-}
-
-actor Cache : Store {
-    pub long Get() => 1
-
-    pub long Again() {
-        Store s = this
-        return vouch s.Get() + 1
-    }
-}
-
-c = spawn Cache()
-print(c.Get())
-```
+Case: [actors/call-loop-interface-this.kz](../corpus/actors/call-loop-interface-this.kz)
 
 ### U58 (decided, §6) `vouch`
 
@@ -9242,6 +9259,27 @@ Case: [actors/vouch-same-chain.kz](../corpus/actors/vouch-same-chain.kz)
 Case: [actors/vouch-own-method.kz](../corpus/actors/vouch-own-method.kz)
 
 Case: [actors/vouch-interface-this.kz](../corpus/actors/vouch-interface-this.kz)
+```kurz
+// `s` is a local of the interface's type set from `this`, no local of the actor's own type, so the call
+// through it is a call through `Store`, an edge to every actor that implements it, `Cache` among them (U57),
+// which `vouch` takes out of the graph of U56 as before any call through the interface; without the word
+// the build says `call-loop` at that line, as `call-loop-interface-this.kz` holds
+interface Store {
+    long Get()
+}
+
+actor Cache : Store {
+    pub long Get() => 1
+
+    pub long Again() {
+        Store s = this
+        return vouch s.Get() + 1
+    }
+}
+
+c = spawn Cache()
+print(c.Get())
+```
 
 ### U59 (decided, §6, §12) A `vouch` that covers no loop
 
@@ -9317,10 +9355,15 @@ ends there, and the wait parks, raising nothing; each hop of the line is a diffe
 a loop, which a check of Brent's kind stops, so that a walk is bounded by the actors that wait (T65 1 of that comment); and the
 waiter's own call that gets in and that no activation runs yet, a call back through `this` among them (U10, U17), makes no
 edge (U60). A crash whose block of `on crash` waits behind its supervisor's current message makes the edge from the child to
-the supervisor (U60) with no wait that parks, and the runtime follows the line from the supervisor's waiting call then too: where
-it leads back to the supervisor, that wait closes the loop (U62) at once, whichever of the park and the crash came first, on
-one thread and on worker threads (§6, the owner, 2026-11-28, issue 673, comment 7236862307, Q3, and comment 7237520177,
-"Walk everywhere, retire T63 2 part (Recommended)", for one thread).
+the supervisor (U60) with no wait that parks, and the runtime follows the line then too, from the wait of the supervisor's
+top activation where that activation waits on a call: where it leads back to the supervisor, that wait closes the loop (U62),
+whichever of the park and the crash came first, on one thread and on worker threads (§6, the owner, 2026-11-28, issue 673,
+comment 7236862307, Q3, and comment 7237520177, "Walk everywhere, retire T63 2 part (Recommended)", for one thread). The crash
+marks the reply of that wait and wakes the supervisor, and the wait raises `deadlock` where the supervisor's activation runs
+again, at its turn, its own walk confirming the loop; where the call's bound passes before that turn, the wait raises
+`call-timeout` (U36) and no `deadlock` *(assumed in §6, the mechanism)*. The top-level code as the supervisor runs the block
+in its wait (U33), so that no wait of it closes such a loop, and a test's own actor as the supervisor is an actor as any other,
+whose `deadlock` fails the test (Y5) *(assumed: a reading of the build)*.
 
 Case: [actors/deadlock.kz](../corpus/actors/deadlock.kz)
 
@@ -9389,7 +9432,8 @@ Case: [tests/test-deadlock.kz](../corpus/tests/test-deadlock.kz)
 U18's end of the process stays for what layer 3 does not see: on one thread, a loop that a call an actor's start keeps out
 closes, which the error names by that call's place first, the walk running only where no such call closes the loop (U22, Y5)
 (§6, "Deadlocks", layer 3; the owner, 2026-11-20, #519, comment 7051071630, T70 1, which replaces the part of Q4 of comment
-6892812780 that kept layer 3 off one thread). That `deadlock` names the loop: one walk at U18's end follows the line from
+6892812780 that kept layer 3 off one thread). For any other loop that layer 3 does not see, one that no wait closes and that
+no known case reaches, that `deadlock` names the loop: one walk at U18's end follows the line from
 the top-level code's call (U60), and where it runs into a loop, the error line ends with a colon and the loop's waits stand
 below it in U63's form, one line for each, each with its chain's ID where U63 gives one, from the first wait of the loop the walk meets; where
 the line ends before any loop, the error line stands alone (the owner, 2026-11-21, #519, comment 7060155980, T85 2).
@@ -9402,9 +9446,11 @@ in its inbox and the child's block of `on crash` waits behind that call's messag
 the top-level code's wait on that message finds nothing left to run, its deadline standing (U42)", with T63 2 of comment
 7051071630 for it.
 
-No case: the cases whose walk at U18's end met a loop, each a loop that a crash closed after its supervisor's call waited,
-raise `deadlock` at that call since that answer (U61), and no case is known of a loop that layer 3 does not see and that
-this walk meets.
+Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
+
+No case: of the walk at U18's end. The cases whose walk met a loop, each a loop that a crash closed after its supervisor's
+call waited, raise `deadlock` at that call since that answer (U61), and no case is known of a loop that layer 3 does not
+see, that no call kept out by a start closes, and that this walk meets.
 
 ### U65 (decided, §6) `vouch` and layer 3
 

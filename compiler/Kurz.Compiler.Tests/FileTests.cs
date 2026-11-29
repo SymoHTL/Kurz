@@ -116,7 +116,10 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // taken one's. On a runtime whose fall over a job whose end it did not take ends the program with 71, on one thread as the
         // case's header asks, the case prints as its header says only where its fall met a job whose end was taken; the same program
         // whose writer opens the FIFO a second in, after the fall, ends with 71, so that the edit stands in the branch of a job still
-        // running. A build for Windows makes no call on a file (S11), and the case stands among those it leaves out
+        // running. The run rests on the case's margin of time, which no rule fixes: the opening ends and the scheduler takes its end
+        // within the 0.3 seconds between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in, and a loaded
+        // machine that misses it ends the first run with 71. A build for Windows makes no call on a file (S11), and the case stands
+        // among those it leaves out
         if (Builder.HostTarget == Target.Windows)
         {
             return;
@@ -134,6 +137,67 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var late = Compile(text.Replace("Environment.Sleep(100ms)", "Environment.Sleep(1000ms)", StringComparison.Ordinal), running);
         Assert.True(late.Program is not null, string.Join("; ", late.Diagnostics.Sorted));
         Assert.Equal(71, Toolchain.Run(toolchain.Build(late.Program, "park-file-drained-running"), "0", "1").Code);
+    }
+
+    /// <summary>The runtime whose opening of the descriptor of a child's process, in `RunCommand` and in `WaitSpawned`, fails with
+    /// the error number <paramref name="number"/> and makes no call.</summary>
+    private static CheckedRuntime DescriptorRefused(int number) => ListTests.Edited(
+        ("runtime/linux/linux.kz", "            process = int(syscall(434, long(pid), long(0)))\n", $"            *__errno_location() = {number}\n            process = -1\n"),
+        ("runtime/linux/linux.kz", "            process = int(syscall(434, long(state[0]), long(0)))\n", $"            *__errno_location() = {number}\n            process = -1\n"));
+
+    [Fact]
+    public void A_wait_with_no_bound_whose_descriptor_the_system_refuses_is_a_job_on_the_pool_and_another_failure_ends_it()
+    {
+        // S10, section 12 (the owner, 2026-11-28, issue 39, comment 7240793758, "Job on the pool"): on a runtime whose descriptor of a
+        // child's process fails with `ENOSYS` (38), as a kernel before Linux 5.3 refuses it, the cases `park-command-status` and
+        // `park-spawn-wait` print as their headers say, on one thread, the wait for the child a job on the pool of threads for blocking
+        // calls while that thread runs `Ticker` and the top-level code writes the FIFO; a wait in `waitpid` on that thread would wait
+        // without end and meet the limit of a run. On one whose descriptor fails with `EMFILE` (24), a wait with no bound ends with
+        // that failure, `Status()`'s and `Wait()`'s, as one with a bound does (S20). A build for Windows makes no call on a file (S11),
+        // and the cases stand among those it leaves out
+        if (Builder.HostTarget == Target.Windows)
+        {
+            return;
+        }
+
+        var refused = DescriptorRefused(38);
+        foreach (var name in new[] { "park-command-status", "park-spawn-wait" })
+        {
+            var text = File.ReadAllText(Path.Combine(CorpusTests.Root, "corpus", "system", name + ".kz"));
+            var compilation = Compile(text, refused);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var run = Toolchain.Run(toolchain.Build(compilation.Program, name + "-refused"), "0", "1");
+            Assert.Equal(["tick", "ended"], run.Output);
+            Assert.Equal((0, ""), (run.Code, run.Error));
+        }
+
+        const string failing = """
+            void | IoError | ExitError Ran() {
+                Command.New("true").Status()
+            }
+
+            void | IoError | ExitError Waited() {
+                child = Command.New("true").Spawn()
+                child.Wait()
+            }
+
+            Ran() else {
+                IoError e => print("ran {e.Kind} {e.Code}")
+                ExitError e => print("ran {e}")
+            }
+
+            Waited() else {
+                IoError e => print("waited {e.Kind} {e.Code}")
+                ExitError e => print("waited {e}")
+            }
+
+            print("done")
+            """;
+        var failed = Compile(failing, DescriptorRefused(24));
+        Assert.True(failed.Program is not null, string.Join("; ", failed.Diagnostics.Sorted));
+        var ended = Toolchain.Run(toolchain.Build(failed.Program, "descriptor-failed"));
+        Assert.Equal(["ran Other 24", "waited Other 24", "done"], ended.Output);
+        Assert.Equal((0, ""), (ended.Code, ended.Error));
     }
 
     [Fact]

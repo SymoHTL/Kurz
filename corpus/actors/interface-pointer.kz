@@ -1,4 +1,4 @@
-// expect: error pointer-crosses at 11
+// expect: error pointer-crosses at 12
 // allow: raw
 // rules: U1
 
@@ -7,7 +7,8 @@ interface Holder {
 }
 
 // a call through the interface would carry the pointer into the actor, so the line that names the interface refuses it; the
-// method's own pointer parameter raises nothing at its declaration, `pointer-crosses` standing at a message's argument (U12)
+// method's own pointer parameter raises nothing at its declaration, a call through the actor's own reference meeting
+// `pointer-crosses` at its argument (U12), and the interface's at the line that names it (U1)
 actor Keeper : Holder {
     pub void Hold(long* p) {
         print(1)

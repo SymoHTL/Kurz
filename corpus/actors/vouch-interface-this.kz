@@ -1,11 +1,11 @@
 // expect: output
 // | 1
-// rules: U58, U57
+// rules: U58
 
 // `s` is a local of the interface's type set from `this`, no local of the actor's own type, so the call
 // through it is a call through `Store`, an edge to every actor that implements it, `Cache` among them (U57),
 // which `vouch` takes out of the graph of U56 as before any call through the interface; without the word
-// the build says `call-loop` at that line
+// the build says `call-loop` at that line, as `call-loop-interface-this.kz` holds
 interface Store {
     long Get()
 }

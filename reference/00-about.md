@@ -12,13 +12,16 @@ stands (chapter 21). The rest of actors, distribution, keywords, jobs,
 their forms, answer `not supported` and state what the record decides of them (Y8 to Y10), packages, clients
 and what the build proves, its contracts, laws and tests with parameters (sections 6, 7 and 9 to 13 of the
 record) are outside it. No rule of this reference reads the forms of what the build proves: the build reads
-`requires`, `ensures`, `invariant`, `law` and the parameters of a test as text no rule gives a meaning, and
-refuses each at the first token it cannot read there (E4): `requires` or `ensures` after a function's
-parameters, and the parameters of a test, stand where the block's `{` stands and are `braces-required` at
-the line of the function or the test (C1); `invariant` in a class's body reads as the type of a field and is
-`syntax` at its line, where the field's `=` stands (E4); `law` in an interface reads as a method with a body
-and is `syntax` at its line (K7), with `unknown-name` for the word read as a type (V10) at the same line, two
-errors that no case holds, since a case expects one (E1).
+`requires`, `ensures`, `invariant`, `law` and the parameters of a test as text no rule gives a meaning. It
+refuses `requires`, `ensures`, `invariant` and the parameters of a test at the first token it cannot read
+there: `requires` or `ensures` after a
+function's parameters, and the parameters of a test, stand where the block's `{` stands and are
+`braces-required` at the line of the function or the test (C1); `invariant` in a class's body reads as the
+type of a field and is `syntax` at its line, where the field's `=` stands (E4), the parser's error, which
+ends the build before any name is read, so that the word raises no `unknown-name`. `law` stands apart: in an
+interface it reads as a method with a body, whose `syntax` at its line is the checker's (K7), which reads
+the word as a type too, with `unknown-name` (V10) at the same line, two errors that no case holds, since a
+case expects one (E1).
 
 ## The status of a rule
 

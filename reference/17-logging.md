@@ -197,11 +197,15 @@ digits (Recommended)"). A key or a name is written as a `string` field's value i
 (Recommended)"), and the node stands there only in a program that names nodes (Q6, "Only where nodes
 are named (Recommended)"), written as a `string` field's value is *(assumed in §12)*. A key that is a
 `secret`, or holds a secret field, is the compile error `secret-logged` at each log call written in
-a method of such an actor, at the call's line, whatever its level, which P3 reads when the program
-runs (§12, the owner, 2026-11-27, #39, comment 7223019465, "Compile error (Recommended)"; the calls
-and their line, the owner, 2026-11-28, issue 39, comment 7236862019, "Calls in its methods
-(Recommended)", to question 2 of comment 7228411861), a line that a function writes while such an
-actor's message runs writes the key as `[secret]` (§12, the owner, 2026-11-28, issue 39, comment
+the body of such an actor, in its methods, its properties, its fields' defaults and the lambdas they
+hold, as the category of a call counts those members, at the call's line, whatever its level, which
+P3 reads when the program runs (§12, the owner, 2026-11-27, #39, comment 7223019465, "Compile error
+(Recommended)"; the calls and their line, the owner, 2026-11-28, issue 39, comment 7236862019, "Calls
+in its methods (Recommended)", to question 2 of comment 7228411861; the members, the owner,
+2026-11-28, issue 39, comment 7240793758, "Every call in the body (Recommended)", at the cost of a
+check of every member's body in the compiler), every other line written while such an actor's message
+runs, a top-level function's, a lambda's written outside that body, or a method's or a property's of
+another type, writes the key as `[secret]` (§12, the owner, 2026-11-28, issue 39, comment
 7236862019, question 2 of comment 7228411861), and the line of such an actor's crash writes the key as `[secret]` (§12, the owner,
 2026-11-27, #39, comment 7223109037, "Key as [secret] (Recommended)"). A line written outside every
 actor's message, the top-level code's among them, holds nothing in their place (Q2, "Nothing

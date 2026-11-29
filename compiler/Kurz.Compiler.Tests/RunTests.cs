@@ -353,9 +353,11 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             "Left#1 waits at actors/waitline-vouch.kz:12 on Right#2 in chain <chain>",
     };
 
-    /// <summary>U63, U64: a case whose <c>deadlock</c> names its loop below its error line, by its <c>rules:</c> line.</summary>
+    /// <summary>U63, U64: a case whose <c>deadlock</c> names its loop below its error line, by its <c>rules:</c> line. A case of U64
+    /// that names U22 too is U64's loop that a call an actor's start keeps out closes, whose error names that call's place and no
+    /// loop (U22).</summary>
     private static bool NamesALoop(CaseHeader header) =>
-        header.ErrorId == "deadlock" && (header.Rules.Contains("U63") || header.Rules.Contains("U64"));
+        header.ErrorId == "deadlock" && (header.Rules.Contains("U63") || (header.Rules.Contains("U64") && !header.Rules.Contains("U22")));
 
     public static TheoryData<string> RunnableCases()
     {

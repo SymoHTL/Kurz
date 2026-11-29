@@ -12,8 +12,8 @@
 // (U18). The parent waits for the child, then opens the FIFO to write, so that its own opening ends. The top-level code forks once
 // the opening has reached the pool, which it reads and does not wait for: it sleeps 1 ms at a time, each sleep a wait that runs
 // `Opener` on the one thread the header's `// threads: 1` gives, until the process holds more descriptors past the three standard
-// ones than before the `send`. The opening's hand makes them, the pool's `eventfd` and the poller it is armed in, and queues the
-// job before `Opener` parks, and only then does the top-level code run again; a `fork` before the hand would leave the child's
+// ones than before the `send`. The opening's hand adds the pool's `eventfd`, and the poller it is armed in where no earlier call
+// made it, and queues the job before `Opener` parks, and only then does the top-level code run again; a `fork` before the hand would leave the child's
 // opening waiting for a writer to the limit of the run. S10 alone is the subject, the waits on the pool in the child of a `fork`; R7
 // and U18 it passes through
 extern "C" {

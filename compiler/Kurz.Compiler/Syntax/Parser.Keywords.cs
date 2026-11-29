@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Kurz.Compiler.Syntax;
 
 /// <summary>
-/// Keywords that transform code (record section 9, chapter 21). A declaration, <c>keyword retry &lt;int times&gt; &lt;block body&gt; { ... }</c>,
+/// Keywords that transform code (record section 9, chapter 21). A declaration, <c>keyword repeat &lt;int times&gt; &lt;block body&gt; { ... }</c>,
 /// stands at the top level of a file (J1) and is read before the file's statements, its pattern (J2) and then its template, so that a use
 /// can stand before it and in another keyword's template. A use stands where a statement does and matches the pattern (J3); the parser
 /// puts the block its template fills in its place (J4). The template is read again from its tokens at each use: every token stands on
@@ -19,13 +19,41 @@ public sealed partial class Parser
 
     /// <summary>
     /// J9: the words the parser reads as forms where a statement starts, which no keyword can be declared as, beside the core words of L18
-    /// and the types of L19, and <c>retry</c>, the keyword of <c>std/</c> (record section 9, the owner, 2026-11-28, #667, comment 7236862510,
-    /// Q19 (a)), which no keyword can be declared as either, as another keyword (rule 8).
+    /// and the types of L19, and the words of the keywords of <c>std/</c> (<see cref="StdKeywordWords"/>), which no keyword can be declared
+    /// as either, as another keyword (rule 8).
     /// </summary>
     private static readonly HashSet<string> StatementWords =new HashSet<string>(StringComparer.Ordinal)
     {
-        "keyword", "within", "test", "check", "advance", "mock", "const", "attempt", "retry", "restart", "stop", "escalate",
+        "keyword", "within", "test", "check", "advance", "mock", "const", "attempt", "retry", "every", "restart", "stop", "escalate",
     };
+
+    /// <summary>
+    /// J9, J14: the words of the keywords of <c>std/</c>, <c>retry</c> (record section 9, the owner, 2026-11-28, #667, comment 7236862510,
+    /// Q19 (a)) and <c>every</c>, which are no names in any file (the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)).
+    /// </summary>
+    private static readonly HashSet<string> StdKeywordWords = new(StringComparer.Ordinal) { "retry", "every" };
+
+    /// <summary>
+    /// J9: a word of a keyword of <c>std/</c>, or of a keyword this file declares, where a name stands is <c>reserved-word</c>, the two in
+    /// the same places (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)), and the word stands as the name,
+    /// so that the rest is read (E1).
+    /// </summary>
+    private void NoKeywordName(Token token, string what)
+    {
+        if (token.Kind != TokenKind.Name)
+        {
+            return;
+        }
+
+        if (StdKeywordWords.Contains(token.Text))
+        {
+            Report(ErrorIds.ReservedWord, token.Line, $"`{token.Text}` is the word of a keyword of `std/`, and cannot be {what} (J9, J14)");
+        }
+        else if (table.ByWord.ContainsKey(token.Text))
+        {
+            Report(ErrorIds.ReservedWord, token.Line, $"`{token.Text}` is a keyword this file declares, and cannot be {what} (J9)");
+        }
+    }
 
     private KeywordTable table = KeywordTable.None;
     private Func<IReadOnlyList<Token>, IReadOnlyList<Token>>? expansion; // J4: how the tokens of a hole of the template being read stand at the use
@@ -94,7 +122,7 @@ public sealed partial class Parser
 
         public required IReadOnlyList<Token> PatternTokens { get; init; } // with an end of file
 
-        public required IReadOnlyList<Token> TemplateTokens { get; init; } // between the braces
+        public required List<Token> TemplateTokens { get; init; } // between the braces
 
         public IReadOnlyList<KeywordElement> Pattern { get; set; } = [];
 
@@ -102,13 +130,17 @@ public sealed partial class Parser
 
         public bool Broken { get; set; } // an error of the declaration was reported: a use reads its slots and stands as an empty block (E1)
 
+        public bool Unread { get; set; } // its pattern was not read: a use is passed over to the end of its statement and stands as an empty block (E1)
+
+        public Dictionary<string, int> Free { get; } = new(StringComparer.Ordinal); // J7: the names the template reads and does not declare, each at its first line
+
         public int State { get; set; } // 0: the template is unread, 1: being read, 2: read
 
         public HashSet<string> Binders { get; } = new(StringComparer.Ordinal); // the names the template declares, renamed at each use (J7)
 
         public HashSet<string> InLoop { get; } = new(StringComparer.Ordinal); // the block slots the template puts inside a loop of its own (J6)
 
-        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line));
+        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free };
     }
 
     private static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
@@ -188,7 +220,12 @@ public sealed partial class Parser
         {
             table.ByStart[keyword.Start] = keyword;
             var word = keyword.Word.Text;
-            if (keyword.Word.Kind == TokenKind.Keyword || CoreWords.IsReserved(word) || StatementWords.Contains(word))
+            if (StdKeywordWords.Contains(word))
+            {
+                Report(ErrorIds.KeywordRedefined, keyword.Word.Line, $"`{word}` is the word of a keyword of `std/`, and no file declares it again (J9, J14)");
+                keyword.Broken = true;
+            }
+            else if (keyword.Word.Kind == TokenKind.Keyword || CoreWords.IsReserved(word) || StatementWords.Contains(word))
             {
                 Report(ErrorIds.KeywordRedefined, keyword.Word.Line, $"`{word}` is a word of the language, and no keyword can be declared as it (J9)");
                 keyword.Broken = true;
@@ -231,6 +268,7 @@ public sealed partial class Parser
             }
 
             keyword.Broken = true;
+            keyword.Unread = true;
             return [];
         }
     }
@@ -254,7 +292,7 @@ public sealed partial class Parser
                 {
                     Advance();
                     Advance();
-                    kind = KeywordSlotKind.DetachedBlock; // record section 9, Q10 (a) (assumed, #667, comment 7229158580)
+                    kind = KeywordSlotKind.DetachedBlock; // record section 9, Q10 (a) (the owner, 2026-11-28, #667, comment 7236862510)
                 }
                 else if (Current is { Kind: TokenKind.Name, Text: "name" } && Peek().Kind == TokenKind.Name)
                 {
@@ -358,7 +396,9 @@ public sealed partial class Parser
 
     /// <summary>
     /// J4: the template read once at its declaration, its lines its own, to report its errors there and to learn what it declares and
-    /// where it runs its blocks. A use inside it is read too, so that a keyword used in its own template is found here (J8).
+    /// where it runs its blocks. It is read as a use one level deep, and a use inside it is read too, so that a chain past the depth and
+    /// a keyword used in its own template are found here, whether or not the file uses the keyword (J8; record section 9, the owner,
+    /// 2026-11-28, issue 667, comment 7240123573, Q20 (a)).
     /// </summary>
     private void ReadTemplate(Keyword keyword)
     {
@@ -388,7 +428,9 @@ public sealed partial class Parser
 
     /// <summary>
     /// J6, J7: the names the template declares, each slot's use, and where a block slot runs: a block slot stands alone as a statement,
-    /// a plain one in no lambda of the template (its <c>return</c> would leave the lambda), and every slot is named in the template.
+    /// a plain one in no lambda, function or <c>attempt</c> of the template (its <c>return</c> would leave that code; record section 9,
+    /// the owner, 2026-11-28, issue 667, comment 7240123573, Q24 (a)), and every slot is named in the template; and the names the
+    /// template reads and does not declare.
     /// </summary>
     private void Learn(Keyword keyword)
     {
@@ -425,6 +467,14 @@ public sealed partial class Parser
                         if (f.Second is { } second)
                         {
                             Declare(second.Name);
+                        }
+
+                        break;
+                    case FunctionDeclaration f:
+                        Declare(f.Name);
+                        foreach (var parameter in f.Parameters)
+                        {
+                            Declare(parameter.Name);
                         }
 
                         break;
@@ -481,13 +531,25 @@ public sealed partial class Parser
             }
             else if (seen.GetValueOrDefault(slot.Name) != alone.GetValueOrDefault(slot.Name))
             {
-                Declared(ErrorIds.Syntax, slot.Line, $"the block `{slot.Name}` stands alone as a statement of the template of `{keyword.Word.Text}`, where it runs (J6)");
+                Declared(ErrorIds.Syntax, slot.Line, $"the block `{slot.Name}` is named in the template of `{keyword.Word.Text}` other than as a statement of its own; a block slot stands alone as a statement, where it runs (J2)");
                 keyword.Broken = true;
             }
             else if (inLambda.Contains(slot.Name))
             {
-                Declared(ErrorIds.KeywordJump, slot.Line, $"the block `{slot.Name}` stands in a lambda of the template of `{keyword.Word.Text}`, where a `return` in it would leave the lambda: a block the template runs apart is `<detached block {slot.Name}>` (J6)");
+                Declared(ErrorIds.KeywordJump, slot.Line, $"the block `{slot.Name}` stands in a lambda, a function or an `attempt` of the template of `{keyword.Word.Text}`, where a `return` in it would leave that code: a block the template runs apart is `<detached block {slot.Name}>` (J6)");
                 keyword.Broken = true;
+            }
+        }
+
+        // J7: a name the template reads and neither declares nor takes as a slot, written in the template's own tokens (a use inside it
+        // brings the names of its template, which are that template's), at its first line, for the checker (record section 9, Q26 (a))
+        for (var i = 0; i < keyword.TemplateTokens.Count; i++)
+        {
+            var token = keyword.TemplateTokens[i];
+            if (token.Kind == TokenKind.Name && named.Contains(token.Text) && !slots.ContainsKey(token.Text) && !keyword.Binders.Contains(token.Text)
+                && !NamedByItsPlace(keyword.TemplateTokens, i, inWith: false))
+            {
+                keyword.Free.TryAdd(token.Text, token.Line);
             }
         }
     }
@@ -503,14 +565,14 @@ public sealed partial class Parser
     {
         statement = null;
         var token = Current;
+        if (Peek().Kind == TokenKind.Assign && (StdKeywordWords.Contains(token.Text) || table.ByWord.ContainsKey(token.Text)))
+        {
+            NoKeywordName(token, "a variable's name");
+            return false; // the word stands as the name, so that the rest of the line is read (E1)
+        }
+
         if (table.ByWord.TryGetValue(token.Text, out var used))
         {
-            if (Peek().Kind == TokenKind.Assign)
-            {
-                Report(ErrorIds.ReservedWord, token.Line, $"`{token.Text}` is a keyword this file declares, and no name (J9)");
-                return false; // the word stands as the name, so that the rest of the line is read (E1)
-            }
-
             statement = ParseKeywordUse(used);
             return true;
         }
@@ -532,7 +594,10 @@ public sealed partial class Parser
             : "a keyword is declared at the top level of a file alone (J1)");
     }
 
-    /// <summary>J9, J11 where an expression starts with a keyword's word: a use there is <c>not supported</c>, and the word alone is no name.</summary>
+    /// <summary>
+    /// J11 where an expression starts with a keyword's word: a use there is <c>not supported</c>; the word alone is no name, which
+    /// <see cref="NoKeywordName"/> says where the name stands (J9).
+    /// </summary>
     private void KeywordInExpression()
     {
         var token = Current;
@@ -547,14 +612,36 @@ public sealed partial class Parser
             Keep(Diagnostic.NotSupported(token.Line, $"a keyword used as an expression, `{token.Text}` (J11)"));
             throw new ParseError(token.Line, string.Empty) { Reported = true };
         }
-
-        Report(ErrorIds.ReservedWord, token.Line, $"`{token.Text}` is a keyword this file declares, and no name (J9)");
     }
 
     /// <summary>J3, J4: a use, matched against its pattern, and the block its template fills in its place.</summary>
     private Block ParseKeywordUse(Keyword keyword)
     {
         var word = Advance();
+        if (keyword.Unread)
+        {
+            // E1: the declaration's pattern has its error; the use is passed over to the end of its statement, with the brackets and
+            // braces that open on its line, and stands as an empty block
+            for (var depth = 0; !At(TokenKind.EndOfFile) && (depth > 0 || !At(TokenKind.Newline)); Advance())
+            {
+                if (Current.Kind is TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace)
+                {
+                    depth++;
+                }
+                else if (Current.Kind is TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace)
+                {
+                    if (depth == 0)
+                    {
+                        break; // the brace of a block around the use
+                    }
+
+                    depth--;
+                }
+            }
+
+            return new Block(word.Line, [], tokens[index - 1].Line);
+        }
+
         var values = new Dictionary<string, object>(StringComparer.Ordinal);
         MatchPattern(keyword, keyword.Pattern, values);
         if (!EndsStatement())
@@ -567,7 +654,7 @@ public sealed partial class Parser
         {
             // J8: a use inside the template being read, through that template or another's, would have no end; the error is the
             // declaration's, so it reaches the bag whatever becomes of a speculative parse around it
-            diagnostics.Add(Diagnostic.Error(ErrorIds.KeywordDepth, word.Line, $"the template of `{keyword.Word.Text}` uses `{keyword.Word.Text}` again, so its expansions reach a depth past {KeywordDepthLimit} (J8)"));
+            diagnostics.Add(Diagnostic.Error(ErrorIds.KeywordDepth, word.Line, $"this use of `{keyword.Word.Text}` stands inside the expansion of its own template, through that template or another keyword's, so its expansions have no end and reach a depth past {KeywordDepthLimit} (J8)"));
             keyword.Broken = true;
         }
 
@@ -690,13 +777,15 @@ public sealed partial class Parser
             s is ExpressionStatement { Expression: NameExpression n } && blocks.TryGetValue(n.Name, out var b)
                 ? placed.Add(b) ? b : SyntaxCopy.Copy(b, (_, _) => null)
                 : null);
-        return new Block(line, [.. front, .. filled.Statements], last);
+        return new Block(line, [.. front, .. filled.Statements], last) { Expands = keyword.Word.Text }; // J7: the checker reads its free names
     }
 
     /// <summary>
     /// J6: a jump of the use's block that would land elsewhere than where it is written: in a block the template runs apart, any
-    /// <c>return</c>, <c>break</c> or <c>continue</c> that leaves it; in a block the template puts inside a loop of its own, a
-    /// <c>break</c> or <c>continue</c> that leaves it, which would act on the template's loop and not on the loop around the use.
+    /// <c>return</c>, <c>break</c> or <c>continue</c> that leaves it, <c>keyword-jump</c>; in a block the template puts inside a loop of
+    /// its own, a <c>break</c> or <c>continue</c> that leaves it, which ends the loop around the use (Q3) and which this build's expansion
+    /// would make act on the template's loop, <c>not supported</c> (record section 9, the owner, 2026-11-28, issue 667, comment
+    /// 7240123573, Q21 (b)).
     /// </summary>
     private void Jumps(Keyword keyword, KeywordSlot slot, Block block)
     {
@@ -715,11 +804,13 @@ public sealed partial class Parser
                 ContinueStatement when loops == 0 => "continue",
                 _ => null,
             };
-            if (jump is not null)
+            if (jump is not null && detached)
             {
-                Report(ErrorIds.KeywordJump, s.Line, detached
-                    ? $"`{jump}` cannot leave the block of `{keyword.Word.Text}`, which its template runs apart (J6)"
-                    : $"`{jump}` in the block of `{keyword.Word.Text}` would act on a loop of its template, and not on the loop around the use (J6)");
+                Report(ErrorIds.KeywordJump, s.Line, $"`{jump}` cannot leave the block of `{keyword.Word.Text}`, which its template runs apart (J6)");
+            }
+            else if (jump is not null)
+            {
+                Keep(Diagnostic.NotSupported(s.Line, $"a `{jump}` in the block of `{keyword.Word.Text}` that ends the loop around the use, from inside a loop of its template (J6)"));
             }
         }).Statements(block.Statements);
     }
@@ -727,7 +818,9 @@ public sealed partial class Parser
     /// <summary>
     /// J4, J7: the tokens of a template as they stand at a use: each on the use's line, and each name the template declares or a slot
     /// names renamed, but a member's after <c>.</c> or <c>?.</c>, a parameter's before <c>:</c> in a call, and a field's before
-    /// <c>=</c> in the braces of <c>with</c>.
+    /// <c>=</c> in the braces of <c>with</c>. A name between <c>(</c> or <c>,</c> and <c>:</c> is a call's argument name wherever an
+    /// expansion can stand, since a call's arguments are the one expression that writes <c>name:</c>; a form that writes <c>name:</c>
+    /// outside a call's parentheses needs those parentheses tracked here, as <c>withs</c> tracks the braces of <c>with</c>.
     /// </summary>
     private static List<Token> Renamed(IReadOnlyList<Token> written, Dictionary<string, string> renames, int line)
     {

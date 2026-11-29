@@ -227,6 +227,7 @@ public sealed partial class Parser
     {
         if (At(TokenKind.Name))
         {
+            NoKeywordName(Current, what); // J9: the word of a keyword of `std/` is no name in any file (Q25 (a)), a file's keyword none in it (Q30 (a))
             return Advance();
         }
 
@@ -1771,6 +1772,7 @@ public sealed partial class Parser
         TypeSyntax? type = null;
         if (typesOptional && At(TokenKind.Name) && Peek().Kind is TokenKind.Comma or TokenKind.RightParen)
         {
+            NoKeywordName(Current, "a parameter's name"); // J9: a lambda's parameter, `(every) => 1` (Q25 (a), Q30 (a))
             var only = Advance();
             return new Parameter(start.Line, mut, null, only.Text, null, move);
         }
@@ -2753,19 +2755,22 @@ public sealed partial class Parser
                 Advance();
                 return ParseStringLiteral(token);
             case TokenKind.Name:
-                KeywordInExpression(); // J9, J11: a keyword's word is no name, and its use as an expression is not supported
+                KeywordInExpression(); // J11: a use of a keyword the file declares as an expression is not supported
                 Advance();
                 if (At(TokenKind.Arrow) && !noLambda)
                 {
+                    NoKeywordName(token, "a parameter's name"); // J9 (Q25 (a), Q30 (a))
                     Advance(); // F7: `x => ...`, a lambda written as in C#
                     return ParseLambdaBody(token.Line, [new Parameter(token.Line, false, null, token.Text, null)]);
                 }
 
                 if (token.Text == "retry" && headers == 0 && Current.Line == token.Line && Current.Kind is TokenKind.IntegerLiteral or TokenKind.Name)
                 {
-                    // section 9: a use of `std/`'s keyword `retry` with its count, `retry 3 { ... }`, with `as attempt` and its `else` block
-                    // where it writes them, the one `retry` (the owner, 2026-11-28, #667, comment 7236862510, Q19 (a)), read for the checker to
-                    // say `not supported` to, since this build's `std/` declares no keyword (J14)
+                    // section 9: a use of `std/`'s keyword `retry` with its count, `retry 3 { ... }`, with `as n` and its `else` block where
+                    // it writes them, the one `retry` (the owner, 2026-11-28, #667, comment 7236862510, Q19 (a), and comment 7240123573, Q23
+                    // (a)), read for the checker to say `not supported` to, since this build's `std/` declares no keyword (J14); that a use
+                    // starts where a number or a name follows the word on its line is the build's own reading (assumed: no comment of #667
+                    // said it back)
                     Header();
                     if (Current.Kind == TokenKind.Name && Current.Text == "as" && Peek().Kind == TokenKind.Name)
                     {
@@ -2786,13 +2791,25 @@ public sealed partial class Parser
                 if (token.Text is "attempt" or "retry" && At(TokenKind.LeftBrace) && headers == 0)
                 {
                     // section 6: `attempt { ... }`, its block, which the checker reads (U46), and `retry { ... }`, a use of `std/`'s `retry`
-                    // with no count, section 6's form retired (Q19 (a)), which the checker says `not supported` to; the words stay
-                    // names elsewhere, and before the block of an `if`, a `while`, a `for` or a `match` outside brackets and braces, so that a
-                    // variable of either name stands in a condition (U28; assumed: section 6, comment 6847932993, Q10, as Rust reads a struct
-                    // literal in a condition)
+                    // with no count, section 6's form retired (Q19 (a)), which the checker says `not supported` to; `attempt` stays a
+                    // name elsewhere, and before the block of an `if`, a `while`, a `for` or a `match` outside brackets and braces, so that a
+                    // variable of that name stands in a condition (U28; assumed: section 6, comment 6847932993, Q10, as Rust reads a struct
+                    // literal in a condition), while `retry` is no name (J9, Q25 (a))
                     return new AttemptExpression(token.Line, token.Text, ParseBlock());
                 }
 
+                if (token.Text == "every" && headers == 0 && Current.Line == token.Line
+                    && Current.Kind is TokenKind.IntegerLiteral or TokenKind.UnitLiteral or TokenKind.Name)
+                {
+                    // section 9: a use of `std/`'s keyword `every`, `every 5min { ... }`, is `not supported` at the use, as a use of `retry`
+                    // is, since this build's `std/` declares no keyword (J14; the owner, 2026-11-28, issue 667, comment 7243136952, Q29
+                    // (a)), and the rest of the use is passed over with its block (E1); that a use starts where a number, with a unit or
+                    // none, or a name follows the word on its line is the build's own reading, as `retry`'s is (assumed)
+                    Keep(Diagnostic.NotSupported(token.Line, "`every`, the keyword of `std/` that runs a block on a schedule (section 9, J14)"));
+                    throw new ParseError(token.Line, string.Empty) { Reported = true };
+                }
+
+                NoKeywordName(token, "a name"); // J9: `retry(3)`, `while every {` (Q25 (a)) and a file's keyword alone (Q30 (a))
                 return new NameExpression(token.Line, token.Text);
             case TokenKind.Keyword:
                 switch (token.Text)

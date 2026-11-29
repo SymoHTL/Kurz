@@ -358,7 +358,7 @@ public sealed partial class Checker
     /// <summary>E1: one <c>used-after-move</c> for each variable and the moves it names, the first in the file.</summary>
     private void KeepOneUseAfterMove()
     {
-        foreach (var group in movedUses.Where(u => diagnostics.Items.Any(d => ReferenceEquals(d, u.Diagnostic))).GroupBy(u => (u.Variable, u.Moves)))
+        foreach (var group in movedUses.Where(u => diagnostics.Holds(u.Diagnostic)).GroupBy(u => (u.Variable, u.Moves)))
         {
             foreach (var later in group.OrderBy(u => u.Diagnostic.Line).Skip(1))
             {

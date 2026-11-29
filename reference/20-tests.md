@@ -226,7 +226,9 @@ its own; the run goes on with the test after it (§11, the owner, 2026-11-20, is
 7051499099, Q2 of comment 6992687784 at its lean) *(assumed: F5 of comment 6993110710, a reading of the
 build said back there, for the line `deadlock` names)*. A test's code runs as its actor's, its calls of
 one chain (U17), and the runner's wait meets `deadlock` where the test's actor waits on a message only it
-can run, a block of its child's policy among them. *(assumed: a reading of U17 and U18, proposed with the reading of comment 6998754650 and not put to the owner)* Layer 3 raises first where it sees the loop (U61, U62): at a crash of the test's child that closes a loop through the test's call, that call raises `deadlock` at its line, and the test fails with that crash of its actor, its words the crash's, as `tests/test-deadlock.kz` shows (§6, the owner, 2026-11-28, issue 673, comment 7237520177). The runner is the
+can run. *(assumed: a reading of U17 and U18, proposed with the reading of comment 6998754650 and not put to the owner)* Retired
+on 2026-11-28 by the owner's answer of issue 673, comment 7237520177, under which layer 3 raises a loop that a child's block
+closes (U61), of that reading: "a block of its child's policy among them". Layer 3 raises first where it sees the loop (U61, U62): at a crash of the test's child that closes a loop through the test's call, that call raises `deadlock` at its line, and the test fails with that crash of its actor, its words the crash's, as `tests/test-deadlock.kz` shows (§6, the owner, 2026-11-28, issue 673, comment 7237520177). The runner is the
 root actor, which runs the tests in place of the program's statements, and each test's actor is its child
 with the policy `stop` (U25), so that a crash of the test's actor fails that test and nothing restarts
 (§11, the owner, 2026-11-20, comment 7051499099, Q13 (a) of comment 6998786049 at its lean). A `deadlock` that a call an actor's start keeps out closes (U22) names that
