@@ -9380,8 +9380,7 @@ public sealed class CheckerTests
         // Z4 (assumed): an assignment, a change through a path and passing as `mut` of a variable from before the block or of another
         // statement are `capture-assign` at the change, in the block's own text; a variable of the statement's own changes as any does
         Assert.Equal([(ErrorIds.CaptureAssign, 3)], Errors("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
-        Assert.EndsWith("(Z4, F11)", ErrorText("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
-        Assert.Equal([(ErrorIds.CaptureAssign, 4)], Errors("parallel {\n    mut a = 1\n    b = 2\n    a = 3\n}\nprint(a + b)\n"));
+        Assert.Equal("a statement of a `parallel` block cannot assign `n`, which is declared before the block or by another of its statements, since the statements run at once: give the statement a variable of its own, or change `n` after the block (Z4, F11)", ErrorText("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));        Assert.Equal([(ErrorIds.CaptureAssign, 4)], Errors("parallel {\n    mut a = 1\n    b = 2\n    a = 3\n}\nprint(a + b)\n"));
         Assert.Equal([(ErrorIds.CaptureAssign, 5)], Errors("data P(int X)\n\nmut p = P(1)\nparallel {\n    p.X = 2\n    q = 1\n}\nprint(p.X + q)\n"));
         Assert.Equal([(ErrorIds.CaptureAssign, 7)], Errors("void Bump(mut int x) {\n    x = x + 1\n}\n\nmut n = 0\nparallel {\n    Bump(mut n)\n    m = 1\n}\nprint(n + m)\n"));
         Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        mut x = i\n        x = x + 1\n        print(x)\n    }\n    y = 3\n}\nprint(y)\n"));
@@ -9411,6 +9410,12 @@ public sealed class CheckerTests
         const string actor = "actor A {\n    pub int Get() => 1\n\n    pub int Go() {\n        parallel {\n            x = @\n            y = 1\n        }\n\n        return x + y\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
         NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "Get()", StringComparison.Ordinal));
         NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "this.Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(7, "Z5", "actor B {\n    int n = 1\n\n    pub int Go() {\n        parallel {\n            m = 2\n            x = n\n        }\n\n        return x + m\n    }\n}\n\nb = spawn B()\nprint(b.Go())\n");
         Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "2", StringComparison.Ordinal)));
+
+        // a pointer a statement takes from before the block, which this build does not take across (Z5, U12)
+        var pointer = Assert.Single(NotSupported(PointerAttempt + "mut long word = 5\nptr = &word\nparallel {\n    x = Look(ptr)\n    y = 1\n}\nprint(x + y)\n", "raw"));
+        Assert.StartsWith("14: a statement of a `parallel` block that takes `ptr`", pointer);
+        Assert.EndsWith("(Z5, U12)", pointer);
     }
 }

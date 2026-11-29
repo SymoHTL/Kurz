@@ -751,7 +751,7 @@ public sealed partial class Checker
         }
 
         var path = string.Join(".", fields.Select(m => m.Member).Prepend(name.Name));
-        if (Taken(variable!, captured, name.Name, "change it") is { } taken)
+        if (Taken(variable!, captured, name.Name, "change @") is { } taken)
         {
             Report(ErrorIds.CaptureAssign, a.Line, taken);
         }
@@ -1415,7 +1415,7 @@ public sealed partial class Checker
                         return Types.Error;
                     }
 
-                    if (Taken(variable, captured, n.Name, "assign it") is { } taken)
+                    if (Taken(variable, captured, n.Name, "assign @") is { } taken)
                     {
                         Report(ErrorIds.CaptureAssign, place.Line, taken);
                     }

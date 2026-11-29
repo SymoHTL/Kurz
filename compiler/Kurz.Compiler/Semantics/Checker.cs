@@ -2878,7 +2878,7 @@ public sealed partial class Checker
         if (variable is not null)
         {
             RequireRawForState(variable, a.Line);
-            if (Taken(variable, captured, a.Name, "assign it") is { } taken)
+            if (Taken(variable, captured, a.Name, "assign @") is { } taken)
             {
                 Report(ErrorIds.CaptureAssign, a.Line, taken);
             }
@@ -3022,7 +3022,7 @@ public sealed partial class Checker
             {
                 // a value the checker does not read, a class instance among them: whether the path changes is its chapter's question (K1, K2)
             }
-            else if (Taken(variable, captured, name.Name, "change it") is { } taken)
+            else if (Taken(variable, captured, name.Name, "change @") is { } taken)
             {
                 Report(ErrorIds.CaptureAssign, a.Line, taken);
             }

@@ -1,4 +1,5 @@
 // expect: output
+// | runs
 // | denied
 // rules: Z6
 
@@ -19,9 +20,10 @@ int | Denied Check(int id) {
     return Denied
 }
 
-// both statements fail, and the case of the one written first leaves the function
+// the statement before the failed ones still runs, and of the two that fail the case of the one written first leaves
 int | NotFound | Denied Both(int id) {
     parallel {
+        print("runs")
         a = Check(id)
         b = Find(id)
     }

@@ -2299,7 +2299,7 @@ public sealed partial class Checker
             return;
         }
 
-        if (Taken(variable, captured, name.Name, "change it") is { } taken)
+        if (Taken(variable, captured, name.Name, "change @") is { } taken)
         {
             Report(ErrorIds.CaptureAssign, line, taken);
         }
@@ -3704,7 +3704,7 @@ public sealed partial class Checker
         }
 
         var path = string.Join(".", members.Select(m => m.Member).Prepend(name.Name));
-        if (Taken(variable, captured, name.Name, "pass it as `mut`") is { } taken)
+        if (Taken(variable, captured, name.Name, "pass @ as `mut`") is { } taken)
         {
             Report(ErrorIds.CaptureAssign, a.Line, taken);
         }

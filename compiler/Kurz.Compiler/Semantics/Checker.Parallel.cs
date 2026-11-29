@@ -217,20 +217,20 @@ public sealed partial class Checker
         {
             if (p.Siblings.Contains(variable))
             {
-                Report(ErrorIds.SiblingRead, n.Line, $"a statement of a `parallel` block reads `{n.Name}`, which another statement of the block assigns: the statements run at once (Z3)");
+                Report(ErrorIds.SiblingRead, n.Line, $"a statement of a `parallel` block reads `{n.Name}`, which another statement of the block assigns, while the statements run at once: read it after the block (Z3)");
                 return;
             }
         }
     }
 
     /// <summary>
-    /// F11, Z4: the text of <c>capture-assign</c> for a change of <paramref name="variable"/>, which <paramref name="change"/> names, where a
-    /// lambda reads it from around it, or a statement of a <c>parallel</c> block reads it from before the block or from another statement;
-    /// null where the change is the code's own.
+    /// F11, Z4: the text of <c>capture-assign</c> for a change of <paramref name="variable"/>, which <paramref name="change"/> names with
+    /// <c>@</c> for the variable, where a lambda reads it from around it, or a statement of a <c>parallel</c> block changes one from before
+    /// the block or of another statement; null where the change is the code's own.
     /// </summary>
     private string? Taken(VariableSymbol variable, bool captured, string name, string change) =>
-        captured ? $"a lambda reads `{name}` and cannot {change} (F11)"
+        captured ? $"a lambda reads `{name}` and cannot {change.Replace("@", "it", StringComparison.Ordinal)} (F11)"
         : parallel is { } p && (p.Around.Contains(variable) || p.Siblings.Contains(variable))
-        ? $"a statement of a `parallel` block reads `{name}`, declared before the block or by another of its statements, and cannot {change}: the statements run at once (Z4, F11)"
+        ? $"a statement of a `parallel` block cannot {change.Replace("@", $"`{name}`", StringComparison.Ordinal)}, which is declared before the block or by another of its statements, since the statements run at once: give the statement a variable of its own, or change `{name}` after the block (Z4, F11)"
         : null;
 }

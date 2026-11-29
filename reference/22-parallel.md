@@ -175,9 +175,10 @@ int | Denied Check(int id) {
     return Denied
 }
 
-// both statements fail, and the case of the one written first leaves the function
+// the statement before the failed ones still runs, and of the two that fail the case of the one written first leaves
 int | NotFound | Denied Both(int id) {
     parallel {
+        print("runs")
         a = Check(id)
         b = Find(id)
     }
@@ -212,6 +213,24 @@ parallel {
     b = xs[1]
 }
 print(a + b)
+```
+
+Case: [parallel/crash-in-attempt.kz](../corpus/parallel/crash-in-attempt.kz)
+```kurz
+xs = [1, 2]
+
+// a statement's exception is the code's own, so `attempt` around the block holds it as `Crashed`
+v = attempt {
+    parallel {
+        a = xs[0]
+        b = xs[5]
+    }
+
+    return a + b
+} else {
+    Crashed c => -1
+}
+print(v)
 ```
 
 ### Z8 (decided, §6) A target with one thread
