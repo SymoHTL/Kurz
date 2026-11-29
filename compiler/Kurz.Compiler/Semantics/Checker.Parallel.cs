@@ -192,7 +192,7 @@ public sealed partial class Checker
             }
             else if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n)) is { } bare)
             {
-                Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"a statement of a `parallel` block takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy, or `move` (Z5, U12)"));
+                Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"a statement of a `parallel` block takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy (Z5, U12)"));
             }
             else if (kind == ActorCrossing.Never || limited is not null)
             {
