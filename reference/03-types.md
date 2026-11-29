@@ -99,7 +99,9 @@ print(x)
 ### T6 (decided, §4) A constant that overflows is an error
 
 An expression made only of literals whose result leaves the range of its type is the compile error
-`constant-overflow`, and so is one with a `MaxValue` or a `MinValue` (T2) among them, `int.MaxValue + 1`. Under `+%`, `-%` and `*%` (T12) such an expression folds to the wrapped value
+`constant-overflow`, and so is one with a `MaxValue` or a `MinValue` (T2) among them,
+`int.MaxValue + 1` *(assumed, §4: Q-N of issue 626, comment 7256204901, that each is a constant)*.
+Under `+%`, `-%` and `*%` (T12) such an expression folds to the wrapped value
 instead, as the operator promises for every value: `2147483647 +% 1` is `-2147483648`. A conversion
 (T10) to an integer type written on a constant that does not fit its target, `byte(300)`, is
 `constant-overflow`, as C# refuses a constant cast that does not fit (the owner, 2026-10-09, against both being
