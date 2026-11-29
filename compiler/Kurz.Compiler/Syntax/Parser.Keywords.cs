@@ -310,7 +310,7 @@ public sealed partial class Parser
 
             if (v.Type is not NamedType { Name: "List", TypeArguments: [_] })
             {
-                Report(ErrorIds.KeywordEntry, v.Line, $"`{v.Name}` is a list keywords fill, declared as a `List` of its entries' type, `List<Route> {v.Name}` (J12, Q40)");
+                Report(ErrorIds.KeywordEntry, v.Line, $"`{v.Name}` is a list keywords fill, declared as a `List` of its entries' type, `List<T> {v.Name}` (J12, Q40)");
                 result.Add(v); // no value: the checker declares it unreadable, and its uses report nothing more (E1)
                 continue;
             }
@@ -324,8 +324,8 @@ public sealed partial class Parser
             var list = keyword.Into!.Text;
             var declared = statements.Any(s => s is VariableDeclaration { Name: var n } && n == list || s is AssignOrDeclare { Name: var m } && m == list);
             Report(ErrorIds.KeywordEntry, keyword.Into.Line, declared
-                ? $"`{keyword.Word.Text}` adds to `{list}`, which is declared with a value: a list keywords fill is declared with its type and no value, `List<Route> {list}` (J12, Q40)"
-                : $"`{keyword.Word.Text}` adds to `{list}`, which the file does not declare: a list keywords fill is declared at the top level of the file with its type and no value, `List<Route> {list}` (J12, Q40)");
+                ? $"`{keyword.Word.Text}` adds to `{list}`, which is declared with a value: a list keywords fill is declared with its type and no value, `List<T> {list}` (J12, Q40)"
+                : $"`{keyword.Word.Text}` adds to `{list}`, which the file does not declare: a list keywords fill is declared at the top level of the file with its type and no value, `List<T> {list}` (J12, Q40)");
         }
 
         return result;
