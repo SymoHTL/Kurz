@@ -167,13 +167,13 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
 
     /// <summary>
     /// E3: what a case wrote on standard error, <paramref name="written"/>, with the log line of each crash left out where its <c>rules:</c>
-    /// line, <paramref name="rules"/>, names a rule of a crash, U19 to U34 or the rules of <c>attempt</c>, U46 to U50, and whole in every
-    /// other case, where such a line is a crash the case does not show (E3, assumed there: the fix of T3 of the reading of issue 39, comment
-    /// 6926929175, which named U19 to U24, the rules of a crash at that head, the policy and its block, U25 to U34, and <c>attempt</c>, U46
-    /// to U50, having come since).
+    /// line, <paramref name="rules"/>, names a rule of a crash, U19 to U34, the rules of <c>attempt</c>, U46 to U50, or the crash of a
+    /// statement of a <c>parallel</c> block, Z7, and whole in every other case, where such a line is a crash the case does not show (E3,
+    /// assumed there: the fix of T3 of the reading of issue 39, comment 6926929175, which named U19 to U24, the rules of a crash at that
+    /// head, the policy and its block, U25 to U34, <c>attempt</c>, U46 to U50, and Z7 having come since).
     /// </summary>
     internal static string LeftOut(string written, IReadOnlyList<string> rules) =>
-        rules.Any(r => r[0] == 'U' && int.Parse(r[1..], System.Globalization.CultureInfo.InvariantCulture) is (>= 19 and <= 34) or (>= 46 and <= 50))
+        rules.Any(r => r == "Z7" || (r[0] == 'U' && int.Parse(r[1..], System.Globalization.CultureInfo.InvariantCulture) is (>= 19 and <= 34) or (>= 46 and <= 50)))
             ? CrashLine().Replace(written, string.Empty) : written;
 
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on files and sockets, the reads of the command line, the environment and the clock, the calls on processes, the log calls, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 999. The number for Windows is measured by one run of the Windows job with the number set to 999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
@@ -631,7 +631,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     [Fact]
     public void The_runner_leaves_out_the_log_line_of_a_crash_alone_and_in_a_case_of_a_crash_alone()
     {
-        // E3: a case that names a rule of a crash, U19 to U34 or U46 to U50, shows its output without the line of each crash; a line of another category
+        // E3: a case that names a rule of a crash, U19 to U34, U46 to U50 or Z7, shows its output without the line of each crash; a line of another category
         // or level stays, and so does the line of a crash in a case that names none of those rules, so that each turns its case red; the
         // crash's span of P8 holds its chain, or the type alone where the crash carries none, and a line an actor writes stays
         const string crash = "2026-11-16T10:00:00.000Z Error Shop{chain=4bf92f35a1b2c3d4e5f60718293a4b5c}: Kurz.Actor: Shop#1 crashed: thrown \"no stock\" at shop.kz:3\n";
@@ -649,6 +649,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         Assert.Equal(crash, LeftOut(crash, ["U45"]));
         Assert.Equal(crash, LeftOut(crash, ["U51"]));
         Assert.Equal(crash, LeftOut(crash, ["P3"]));
+        Assert.Equal(string.Empty, LeftOut(crash, ["Z7"]));
+        Assert.Equal(crash, LeftOut(crash, ["Z6"]));
     }
 
     [Fact]

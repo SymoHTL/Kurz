@@ -288,7 +288,7 @@ waits (U25, U26) *(assumed: as §6 marks those traces)*.
 The log line of an actor's crash on standard error (U24), a line in P7's layout at `Error` with the
 category `Kurz.Actor`, is left out by the corpus runner, so that a case that expects an output can show a
 restart *(assumed: the taken points of comment 6899225864, for a case that expects an exception too)*, in
-a case whose `rules:` line names a rule of a crash, U19 to U34, and in no other, every other line on
+a case whose `rules:` line names a rule of a crash, U19 to U34 or the crash of a statement of a `parallel` block (Z7), and in no other, every other line on
 standard error but the error line and the trace a case expects, and such a line in another case,
 turning a case red *(assumed: §6, the fix of T3 of the
 reading of issue 39, comment 6926929175, which the answer of 2026-11-16 on pull request 554, comment
