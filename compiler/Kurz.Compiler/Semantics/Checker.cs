@@ -3295,7 +3295,9 @@ public sealed partial class Checker
         {
             var outer = loopSource;
             loopSource = Unwrap(f.Collection) as CallExpression;
+            ViewPlace(f.Collection, may: true); // Z10: a parallel view stands as a loop's collection
             var t = CheckExpression(f.Collection, null);
+            ViewPlace(f.Collection, may: false);
             loopSource = outer;
             if (Unwrap(f.Collection) is CallExpression lines && model.HasCall(lines) && model.CallOf(lines).Kind is CallKind.FileLines or CallKind.StdinLines && t.Type is UnionType pulls)
             {
@@ -3313,6 +3315,7 @@ public sealed partial class Checker
                 element = t.Type switch
                 {
                     ListType l => Types.Read(l.Element), // R3
+                    ParallelViewType v => v.Element, // Z9: a loop reads the view
                     ErrorType or VoidType => Types.Error,
                     MapType m when f.Second is null => new DataType(dataTypes["Entry"], [m.Key, m.Value]), // C6: a value of `Entry<K, V>`
                     MapType m => m.Key,

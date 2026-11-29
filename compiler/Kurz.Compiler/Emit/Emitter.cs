@@ -1150,6 +1150,12 @@ public sealed partial class Emitter
             return;
         }
 
+        if (TypeOf(f.Collection) is ParallelViewType view)
+        {
+            EmitForInList(f, new ListType(view.Element), ViewList(f.Collection)); // Z9: the loop reads the view
+            return;
+        }
+
         if (TypeOf(f.Collection) is MapType map)
         {
             EmitForInMap(f, map);

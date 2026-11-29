@@ -9565,4 +9565,56 @@ public sealed class CheckerTests
         Assert.StartsWith("14: a statement of a `parallel` block that takes `ptr`", pointer);
         Assert.EndsWith("(Z5, U12)", pointer);
     }
+
+    [Fact]
+    public void A_parallel_view_has_the_members_of_section_4_and_no_other()
+    {
+        // Z9: the members of section 4's meaning, each of the type its body gives or a list's member of the name has; another member is
+        // `unknown-name`, `Sum` of what is no number `type-mismatch`, and a body of another form `argument-mismatch` or `type-mismatch`
+        Assert.Equal("List<bool>", TypeOf("ys = [1, 2].Parallel().Select(x => x > 1).ToList()\nprint(ys.Count)\n", "ys"));
+        Assert.Equal("int", TypeOf("n = [1, 2, 3].Parallel().Aggregate(0, (a, b) => a + b)\nprint(n)\n", "n"));
+        Assert.Equal("bool", TypeOf("b = [1, 2].Parallel().OrderBy(x => -x).All(x => x > 0)\nprint(b)\n", "b"));
+        Assert.Empty(Errors("xs = [1, 2]\nxs.Parallel().ForEach(x => print(x))\n"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print([1].Parallel().Count())\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 1)], Errors("print([\"a\"].Parallel().Sum())\n"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 1)], Errors("print([1].Parallel().Select((a, b) => a).ToList())\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 5)], Errors("void Show(int x) {\n    print(x)\n}\n\nprint([1].Parallel().Select(x => Show(x)).ToList())\n"));
+    }
+
+    [Fact]
+    public void A_body_of_a_parallel_view_takes_values_and_a_mutable_instance_only_after_copy()
+    {
+        // Z12: a body takes a value and an immutable instance with no word, a mutable instance, captured or as its item, after `copy`,
+        // and one read bare is `capture-needs-word` at the name; an instance the body makes is its own
+        const string box = "class Box(mut int N)\nclass Point(int X)\n\nint Get(Box x) => x.N\n\n";
+        Assert.Empty(Errors(box + "n = 3\np = Point(2)\nb = Box(1)\nprint([1, 2].Parallel().Sum(x => x + n + p.X + Get(copy b)))\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Sum(x => x + b.N))\n"));
+        Assert.Equal("a body of a parallel view takes `b`, which reaches an instance of `Box`, whose field `N` is `mut`, only with `copy` before it, for a deep copy (Z12, U12)", ErrorText(box + "b = Box(1)\nprint([1, 2].Parallel().Sum(x => x + b.N))\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "bs = [Box(1)]\nprint(bs.Parallel().Any(b => b.N > 0))\n"));
+        Assert.Empty(Errors(box + "bs = [Box(1)]\nprint(bs.Parallel().Where(b => Get(copy b) > 0).Select(b => Get(copy b)).Sum())\n"));
+        Assert.Empty(Errors(box + "print([1, 2].Parallel().Sum(x => Box(x).N))\n"));
+    }
+
+    [Fact]
+    public void What_this_build_does_not_read_of_a_parallel_view_is_not_supported()
+    {
+        // Z10 (Q15 (a), the default while the question is open): a view stands only before a member and as the collection of a `for`
+        // loop; Z9 (Q16 (a)): `Min` and `Max`, and `Sum` of a narrow integer; Z12: a body that is a variable, where `move` of the item
+        // is any lambda's `move-reachable` (U12); Z13: a body of `Select` whose result is a union
+        NotSupportedAt(1, "Z10", "v = [1, 2].Parallel()\nprint(1)\n");
+        NotSupportedAt(1, "Z10", "print([1, 2].Parallel())\n");
+        NotSupportedAt(3, "Z10", "int Count(List<int> xs) => xs.Count\n\nprint(Count([1].Parallel()))\n");
+        Assert.Empty(Errors("for x in [1, 2].Parallel() {\n    print(x)\n}\nprint(([1, 2].Parallel()).Sum())\n"));
+        NotSupportedAt(1, "Z9", "print([1, 2].Parallel().Min())\n");
+        NotSupportedAt(1, "Z9", "print([1, 2].Parallel().Max())\n");
+        NotSupportedAt(2, "Z9", "byte a = 1\nprint([a].Parallel().Sum())\n");
+        Assert.Empty(Errors("long a = 1\nprint([a].Parallel().Sum())\nprint([1.5].Parallel().Sum(x => x * 2.0))\n"));
+        NotSupportedAt(2, "Z12", "f = (int x) => x * 2\nprint([1, 2].Parallel().Sum(f))\n");
+        Assert.Empty(Errors("int Twice(int x) => x * 2\n\nprint([1, 2].Parallel().Sum(x => Twice(x)))\n"));
+        Assert.Equal([(ErrorIds.MoveReachable, 6)], Errors("class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nbs = [Box(1)]\nprint(bs.Parallel().Sum(b => Take(move b)))\n"));
+        const string union = "data NotFound\n\nint | NotFound r = NotFound\n";
+        NotSupportedAt(4, "Z13", union + "print([1].Parallel().Select(x => r).ToList().Count)\n");
+        NotSupportedAt(4, "Z13", union + "print([1].Parallel().OrderBy(x => r).ToList().Count)\n");
+        NotSupportedAt(4, "Z13", union + "print([1].Parallel().Sum(x => r))\n");
+    }
 }
