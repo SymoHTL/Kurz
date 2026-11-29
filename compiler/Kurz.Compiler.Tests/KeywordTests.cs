@@ -429,6 +429,19 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal((id, line), Error(Routes + rest));
     }
 
+    [Fact]
+    public void A_type_and_no_value_declare_nothing_where_no_into_names_the_name()
+    {
+        // J12: a written type and no value is the form of a list keywords fill alone, and where no `into` names the name it is refused, as
+        // a written type with no value is everywhere else, at its line (record section 9, Q40: "a form a list that an `into` names takes
+        // alone"); the control is the same declaration that an `into` names, which builds. The line reads as on the base, a `syntax` error
+        // of the declaration, with the name it does not declare an unknown name there
+        var errors = Compile("List<int> xs\n\nprint(1)\n").Diagnostics.Items.Where(d => d.IsError).ToList();
+        Assert.Contains(errors, e => e.Id == "syntax");
+        Assert.All(errors, e => Assert.Equal(1, e.Line));
+        Assert.Equal(["0"], Printed("keyword one into xs {\n    1\n}\n\nList<int> xs\n\nprint(xs.Count)\n", "keyword-into-none"));
+    }
+
     [Theory]
     [InlineData("keyword step <string n> into steps {\n    s = n\n}\n\nList<string> steps\n\nstep \"a\"\n", "keyword-place", 1)]
     [InlineData("keyword say <string n> into steps {\n    print(n)\n}\n\nList<string> steps\n\nsay \"a\"\nsay \"b\"\n\nprint(steps.Count)\n", "keyword-place", 1)]
