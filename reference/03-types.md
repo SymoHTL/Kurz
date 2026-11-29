@@ -4146,13 +4146,14 @@ Case: [types/promotion.kz](../corpus/types/promotion.kz)
 
 `c ? a : b` is `a` where the condition `c` holds and `b` where it does not, as C#'s conditional
 operator: the condition is a `bool` (C3), and each side runs on its branch alone (§4, the owner,
-2026-11-29, issue 626, comment 7253279344, Q1). Its type is the one written or expected around it,
-which each side fits (T1); where none is, the type of the side the other widens to (T8, T23), so that
-an `int` and a `double` give a `double`, and beside `null` the other side's nullable type (N1), so
-that `c ? 1 : null` is an `int?` (§4, the owner, 2026-11-29, comment 7258003647, Q-B of comment
-7256204901). Two sides neither of which widens to the other, an `int` and a `string`, are
-`type-mismatch` at the side after the `:`, and a side of another type than the one written or
-expected is `type-mismatch` at that side. *(assumed, §4: Q-B2 of comment 7256204901, at its default:
+2026-11-29, issue 626, comment 7253279344, Q1). Its type is the type of the side the other widens
+to (T8, T23), so that an `int` and a `double` give a `double`, and beside `null` the other side's
+nullable type (N1), so that `c ? 1 : null` is an `int?`; two sides neither of which widens to the
+other, an `int` and a `string`, are `type-mismatch` (§4, the owner, 2026-11-29, comment 7258003647,
+Q-B of comment 7256204901). *(assumed, §4: a type written or expected around it is its type, which
+each side fits (T1), as a written type reaches an operand, so `long x = c ? 1 : 2` is a `long` and a
+side of another type is `type-mismatch` at that side; and the error of two sides stands at the side
+after the `:`)* *(assumed, §4: Q-B2 of comment 7256204901, at its default:
 it binds less tightly than `??` and groups to the right, as in C#, so `a ?? b ? c : d` is
 `(a ?? b) ? c : d` and `c ? x : d ? y : z` is `c ? x : (d ? y : z)`; a `?` that `.`, `?` or `[`
 follows is N5's or N4's, so a list literal after the `?` stands in parentheses; and the line goes on
