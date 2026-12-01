@@ -3238,7 +3238,8 @@ R16), resolves the fields and bases of the data types and then judges the pointe
 name, then the C declarations and the signatures, checks the state's initial values and the
 defaults, then every function body, then the top level. Every expression gets a type, and an
 expression made of literals and constants gets its value too, so that `byte c = 200 + 100` is
-`constant-overflow` where T6 and L17 put it and `10 / 0` is `constant-divide-by-zero`. A call is
+`constant-overflow` where T6 and L17 put it and `10 / 0` is `constant-divide-by-zero`; a number
+type's `MaxValue` and `MinValue` are such constants, `int.MaxValue + 1` that error (T2). A call is
 resolved as F12 to F14 and D11 say: named arguments are bound to parameters, type arguments are
 inferred from the arguments (T27: no widening between them, and a literal takes what the other
 arguments fix; that a data type and one derived from it meet at the base, in whatever order the
