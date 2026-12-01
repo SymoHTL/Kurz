@@ -117,6 +117,7 @@ public static class SyntaxCopy
                 IndexExpression i => i with { Target = Expression(i.Target), Index = Expression(i.Index) },
                 UnaryExpression u => u with { Operand = Expression(u.Operand) },
                 BinaryExpression b => b with { Left = Expression(b.Left), Right = Expression(b.Right) },
+                ConditionalExpression c => c with { Condition = Expression(c.Condition), Then = Expression(c.Then), Else = Expression(c.Else) }, // T40
                 RangeExpression r => r with { Start = Expression(r.Start), End = Expression(r.End) },
                 LambdaExpression l => l with
                 {

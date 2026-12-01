@@ -182,6 +182,7 @@ public sealed partial class Checker
         IndexExpression i => [i.Target, i.Index],
         UnaryExpression u => [u.Operand],
         BinaryExpression b => [b.Left, b.Right],
+        ConditionalExpression c => [c.Condition, c.Then, c.Else], // T40
         RangeExpression r => [r.Start, r.End],
         WithExpression w => [w.Target, .. w.Assignments.Select(a => a.Value)],
         ListLiteral l => l.Items,
@@ -305,6 +306,8 @@ public sealed partial class Checker
                 return HeldBy(i.Target).Select(h => h with { Type = model.TypeOf(i).Type, Text = $"an item of `{h.Path}`", Read = i, Item = true }).ToList();
             case BinaryExpression { Operator: TokenKind.QuestionQuestion } b:
                 return [.. HeldBy(b.Left), .. HeldBy(b.Right)];
+            case ConditionalExpression c:
+                return [.. HeldBy(c.Then), .. HeldBy(c.Else)]; // T40: the value of either side
             case MatchExpression m:
                 return ArmValues(m.Arms).SelectMany(HeldBy).ToList();
             case ElseExpression x:

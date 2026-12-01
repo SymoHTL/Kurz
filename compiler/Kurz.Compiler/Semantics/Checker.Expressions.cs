@@ -95,6 +95,8 @@ public sealed partial class Checker
                 return CheckUnary(u, expected);
             case BinaryExpression b:
                 return CheckBinary(b, expected);
+            case ConditionalExpression c:
+                return CheckConditional(c, expected); // T40
             case RangeExpression r:
                 CheckRange(r);
                 Report(ErrorIds.Syntax, r.Line, "a range stands in a `for` loop (C8)");

@@ -185,6 +185,11 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
                 Expression(b.Left, loops, lambda);
                 Expression(b.Right, loops, lambda);
                 break;
+            case ConditionalExpression c:
+                Expression(c.Condition, loops, lambda); // T40
+                Expression(c.Then, loops, lambda);
+                Expression(c.Else, loops, lambda);
+                break;
             case RangeExpression r:
                 Expression(r.Start, loops, lambda);
                 Expression(r.End, loops, lambda);

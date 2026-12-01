@@ -180,6 +180,7 @@ internal static class SyntaxPrinter
         ListLiteral l => "(list" + string.Concat(l.Items.Select(item => " " + Print(item))) + ")",
         UnaryExpression u => $"({Op(u.Operator)} {Print(u.Operand)})",
         BinaryExpression b => $"({Op(b.Operator)} {Print(b.Left)} {Print(b.Right)})",
+        ConditionalExpression c => $"(?: {Print(c.Condition)} {Print(c.Then)} {Print(c.Else)})",
         RangeExpression r => $"({(r.Inclusive ? ".." : "..<")} {Print(r.Start)} {Print(r.End)})",
         AttemptExpression a => $"({a.Word} {Print(a.Body)})",
         LoopExpression l => $"(loop {Print(l.Body)})",

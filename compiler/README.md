@@ -3680,7 +3680,7 @@ round can ask about it by the rule's id.
   a local, written or taking such a value; a parameter of a lambda, written or given by the call it
   is passed to; the names of a loop over a list or a map; an item of a list or a map; a field of a
   `data` value, also after `?.` or `?[`; the result of a call of a function or of a value of a
-  function type; a `with`; the value after `??`; a list literal; a `match` and an `else` whose arms
+  function type; a `with`; the value after `??`; a conditional whose sides give one type; a list literal; a `match` and an `else` whose arms
   and success give one type; and a type argument written in the call. A value of `T?` that a check
   narrowed (N2) is read as `T`, and a value whose type in the copy is not the one its type in the text
   becomes there is read on the type the copy binds.
@@ -3749,7 +3749,7 @@ round can ask about it by the rule's id.
   target and a `with`'s target before what follows them, and an interpolation's holes as written, a
   hole of a `string` holding what it read until the interpolation is made and a hole of another type
   made text where it stands (the owner, 2026-10-29, "Refuse, as Rust"); a hole closes on its line, so
-  what changes a place inside one is a `mut` argument. Either side of `??` is its value (N4). A statement inside an arm is read on its own, while
+  what changes a place inside one is a `mut` argument. Either side of `??` or of `c ? a : b` is its value (N4, T40). A statement inside an arm is read on its own, while
   what it changes, a `mut` argument, an assignment or a `mut` method, changes it within the
   expression around the arm; and one `changed-while-held` is reported for each change, at its line,
   however many reads it meets and statements it stands in (E1). A `mut` method of a `data` type
