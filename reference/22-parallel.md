@@ -536,7 +536,9 @@ among them, so that no view is read twice *(assumed: how this build reads the ru
 block's)*. It runs the bodies one after another on the caller's thread, each member's over the items
 in their order, so that what a program prints is one of the orders a run at once can give and the
 view gives no speed (issue 525, comment 7250308116, Q15 (a), which the owner chose in comment
-7253279135, "Caller's thread, as Q13 (Recommended)"; section 6, "Threads").
+7253279135, "Caller's thread, as Q13 (Recommended)"; section 6, "Threads"). `Any` and `All` end at the
+first item that decides, as a list's do in X12's case, and run no body past it *(assumed: how this build
+reads Q15 (a))*.
 
 Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
 

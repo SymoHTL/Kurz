@@ -184,8 +184,9 @@ public sealed partial class Checker
     /// <summary>
     /// X12: C#'s two forms of <c>Aggregate</c> (section 12, the owner, 2026-11-29, issue 626, comment 7258003647, Q-D):
     /// <c>Aggregate(func)</c>, the items folded from the first, a <c>T?</c> that is null for an empty list, and <c>Aggregate(seed, func)</c>,
-    /// folded from the seed, whose type the accumulator and the result take, as C#'s <c>TAccumulate</c> is the seed's. A parallel view's
-    /// <c>Aggregate</c> takes the same two forms (Z9), recorded as <paramref name="kind"/> and naming <paramref name="rule"/> in its errors.
+    /// folded from the seed, whose type the accumulator and the result take, as C#'s <c>TAccumulate</c> is the seed's.
+    /// A parallel view's <c>Aggregate</c> takes the same two forms (Z9), recorded as <paramref name="kind"/> and naming
+    /// <paramref name="rule"/> in its errors.
     /// </summary>
     private Typed CheckAggregate(CallExpression c, ListType list, CallKind kind = CallKind.ListAggregate, string rule = "X12")
     {

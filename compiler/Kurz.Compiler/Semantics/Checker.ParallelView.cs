@@ -168,8 +168,8 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// Z9: a member of one argument, a function of one item whose result its body gives, as C#'s <c>Select</c> infers its <c>TResult</c>
-    /// from its <c>selector</c> (X8's <c>SortBy</c>); <paramref name="result"/> gives the call's type, or null where it reported why not.
+    /// Z9: a member of one argument, a function of one item whose result type is the type its body gives, as X8's <c>SortBy</c> reads
+    /// its key's; <paramref name="result"/> gives the call's type, or null where it reported why not.
     /// </summary>
     private Typed ViewFunctionMember(ParallelViewType view, CallExpression c, string member, string slot, CallKind kind, Func<FunctionType, KurzType?> result)
     {
