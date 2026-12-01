@@ -104,6 +104,7 @@ public sealed class ThrowSets
         [typeof(IndexExpression)] = "its target and its index",
         [typeof(UnaryExpression)] = "its operand",
         [typeof(BinaryExpression)] = "its operands",
+        [typeof(ConditionalExpression)] = "its condition and its sides",
         [typeof(RangeExpression)] = "its ends",
         [typeof(LambdaExpression)] = "nothing where it is made but what its body builds: its body where a value of its type is called",
         [typeof(MatchExpression)] = "its subject and its arms",
@@ -112,6 +113,7 @@ public sealed class ThrowSets
         [typeof(ParenthesizedExpression)] = "its inner expression",
         [typeof(SpawnExpression)] = "the actor's construction, its code under escalate or a block, and the block's body; for the loops the spawn it is, the construction being the spawned actor's code (U56)",
         [typeof(AttemptExpression)] = "nothing where it runs but what its block builds, whose throws its child's crash holds; for the loops its block, as the code that runs it (U49, U56); `retry`: no code, the checker refuses it",
+        [typeof(LoopExpression)] = "its body",
         [typeof(KeywordExpression)] = "the statements of the block its use fills (J11)",
         [typeof(Block)] = "its statements",
         [typeof(VariableDeclaration)] = "its value",
@@ -122,7 +124,7 @@ public sealed class ThrowSets
         [typeof(WhileStatement)] = "its condition and its body",
         [typeof(ForInStatement)] = "its collection, its body or its passes, and its arms",
         [typeof(MatchStatement)] = "its subject and its arms",
-        [typeof(BreakStatement)] = "no code",
+        [typeof(BreakStatement)] = "its value",
         [typeof(ContinueStatement)] = "no code",
         [typeof(ReturnStatement)] = "its value",
         [typeof(ThrowStatement)] = "its value, and the throw",
@@ -1038,6 +1040,11 @@ public sealed class ThrowSets
                     Expression(b.Left);
                     Expression(b.Right);
                     break;
+                case ConditionalExpression c:
+                    Expression(c.Condition); // T40: either side can run
+                    Expression(c.Then);
+                    Expression(c.Else);
+                    break;
                 case RangeExpression r:
                     Expression(r.Start);
                     Expression(r.End);
@@ -1100,6 +1107,9 @@ public sealed class ThrowSets
                         unit.Edges.Add(new Edge(a, null, Runs: false)); // U46: what its block builds, and nothing it throws, which `Crashed` holds
                     }
 
+                    break;
+                case LoopExpression l:
+                    Statement(l.Body); // C11: its body, whose breaks give its value
                     break;
                 case SpawnExpression s:
                     Call(s.Call);
@@ -1199,7 +1209,10 @@ public sealed class ThrowSets
                 case MatchStatement m:
                     Match(m.Subject, m.Arms);
                     break;
-                case BreakStatement or ContinueStatement or UseStatement or ConstAssertStatement or ExternBlock or FunctionDeclaration or FieldDeclaration or ConstructorDeclaration or TypeDeclaration or DecisionStatement:
+                case BreakStatement b:
+                    Optional(b.Value); // C11: the value of `break v`
+                    break;
+                case ContinueStatement or UseStatement or ConstAssertStatement or ExternBlock or FunctionDeclaration or FieldDeclaration or ConstructorDeclaration or TypeDeclaration or DecisionStatement:
                     break;
                 case TestDeclaration or MockStatement:
                     break;

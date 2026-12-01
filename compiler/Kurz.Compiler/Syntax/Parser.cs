@@ -533,7 +533,7 @@ public sealed partial class Parser
                 case "for": return ParseFor();
                 case "match" when CanStartExpression(Peek().Kind): return ParseMatchStatement();
                 // `match` with no value after it is a variable of that name (L12), an expression statement below
-                case "break": Advance(); return new BreakStatement(token.Line); // C7
+                case "break": Advance(); return new BreakStatement(token.Line) { Value = EndsStatement() ? null : ParseExpression() }; // C7, C11
                 case "continue": Advance(); return new ContinueStatement(token.Line); // C7
                 case "return" when deciding:
                     // U29: the block decides with its words, and a path of it ends with one (assumed: S3 of issue 519, comment 6907441402)
@@ -602,6 +602,12 @@ public sealed partial class Parser
             if (token.Text == "within" && TryWithin(out var within))
             {
                 return within!; // U38: the block `within d { ... }`; the word stays a name elsewhere (U40)
+            }
+
+            if (token.Text == "parallel" && Peek().Kind == TokenKind.LeftBrace)
+            {
+                Advance();
+                return ParseBlock() with { Parallel = true }; // Z1: the block `parallel { ... }`; the word stays a name elsewhere (Z1, L12)
             }
 
             if (token.Text == "const" && Peek() is { Kind: TokenKind.Name, Text: "assert" } && Peek(2).Kind == TokenKind.LeftParen
@@ -2412,7 +2418,28 @@ public sealed partial class Parser
 
     // ---- expressions ---------------------------------------------------------------------------
 
-    private Expression ParseExpression() => ParseCoalesce();
+    private Expression ParseExpression() => ParseConditional();
+
+    // T40: C#'s `c ? a : b`, binding less tightly than N4's `??` and grouping to the right, as in C#, so `a ?? b ? c : d` is `(a ?? b) ? c : d` and
+    // `c ? x : d ? y : z` is `c ? x : (d ? y : z)`; its side after `?` is any expression, a conditional among them. A `?` that `.`,
+    // `?` or `[` follows is N5's or N4's, `?.`, `??` and `?[` (ParsePostfix), as C# reads them, and the line goes on after the `?` and
+    // after the `:`, as after an operator at a line's end (L4) *(assumed: Q-B2 of issue 626, comment 7256204901, at its default)*
+    private Expression ParseConditional()
+    {
+        var condition = ParseCoalesce();
+        if (!At(TokenKind.Question))
+        {
+            return condition;
+        }
+
+        var question = Advance();
+        SkipNewlines();
+        var then = ParseConditional();
+        Expect(TokenKind.Colon, "the `:` of `c ? a : b` (T40)");
+        SkipNewlines();
+        var other = ParseConditional();
+        return new ConditionalExpression(question.Line, condition, then, other);
+    }
 
     private Expression ParseCoalesce()
     {
@@ -2809,6 +2836,15 @@ public sealed partial class Parser
                     return new AttemptExpression(token.Line, token.Text, ParseBlock());
                 }
 
+                if (token.Text == "loop" && At(TokenKind.LeftBrace) && headers == 0)
+                {
+                    // C11: `loop { ... }`, Rust's loop, which stands as a statement and where a value does (section 8, the owner, 2026-11-29,
+                    // issue 667, comment 7258771307, Q1 of comment 7258061080); `loop` is a word only where a `{` follows it on its line,
+                    // and a name elsewhere and before the block of an `if`, a `while`, a `for` or a `match`, as `attempt` is (assumed: the
+                    // reading of the answer)
+                    return new LoopExpression(token.Line, ParseBlock());
+                }
+
                 if (token.Text == "every" && headers == 0 && Current.Line == token.Line
                     && Current.Kind is TokenKind.IntegerLiteral or TokenKind.UnitLiteral or TokenKind.Name)
                 {
@@ -2979,6 +3015,13 @@ public sealed partial class Parser
             if (!inner.At(TokenKind.EndOfFile))
             {
                 throw new ParseError(inner.Current.Line, $"an interpolation holds one expression; found {inner.Current}"); // E1: the line of that token
+            }
+
+            if (expression is ConditionalExpression conditional)
+            {
+                // T40: a `:` outside parentheses in a hole starts its format in C#, so a conditional stands there in parentheses, `{(c ? a : b)}`
+                // *(assumed: Q-A of issue 626, comment 7256204901, at its default)*
+                throw new ParseError(conditional.Line, "a conditional in an interpolation stands in parentheses, `{(c ? a : b)}`, as in C#, where a `:` in a hole starts its format (T40)");
             }
 
             segments.Add(new HoleSegment(expression, hole.Source));

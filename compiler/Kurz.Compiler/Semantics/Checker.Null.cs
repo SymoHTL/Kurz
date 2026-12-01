@@ -25,6 +25,27 @@ internal sealed class LoopExits
 
     /// <summary>T33: a loop over <c>T.Fields</c>, unrolled into a pass for each field, whose <c>break</c> and <c>continue</c> are <c>not supported</c>.</summary>
     public bool Unrolled { get; init; }
+
+    /// <summary>C11: a <c>loop</c>, the one loop whose <c>break</c> takes a value.</summary>
+    public bool Valued { get; init; }
+
+    /// <summary>C11: the type written or expected around a <c>loop</c> used as a value, which each <c>break</c>'s value fits.</summary>
+    public KurzType? Expected { get; init; }
+
+    /// <summary>C11: the type and the line of each <c>break v</c> of a <c>loop</c>, in their order.</summary>
+    public List<(KurzType Type, int Line)> Values { get; } = [];
+
+    /// <summary>C11: the line of each <c>break</c> with no value of a <c>loop</c>.</summary>
+    public List<int> Bare { get; } = [];
+
+    /// <summary>C11: the value of each <c>break v</c> of <see cref="Values"/>, in their order.</summary>
+    public List<Expression> Given { get; } = [];
+
+    /// <summary>C11: a <c>break v</c> of the <c>loop</c> whose value was reported, so that the loop reports nothing more of its value (E1).</summary>
+    public bool Reported { get; set; }
+
+    /// <summary>U12, C11: the regions of the values of a <c>loop</c>'s breaks, which its value joins, as a <c>match</c>'s value joins its arms'.</summary>
+    public ImmutableHashSet<int> Regions { get; set; } = [];
 }
 
 /// <summary>
@@ -312,7 +333,14 @@ public sealed partial class Checker
     /// own that can be reached, as the end point of C#'s <c>while (true)</c> is reached only through one (F3), and the same constant decides
     /// both; the body of one whose condition is the constant <c>false</c> is never reached, as in C#.
     /// </summary>
-    private bool CheckLoop(Expression? condition, Block body, Action? round = null)
+    private bool CheckLoop(Expression? condition, Block body, Action? round = null) => CheckLoop(condition, body, round, endless: false, expected: null, out _);
+
+    /// <summary>
+    /// <see cref="CheckLoop(Expression?, Block, Action?)"/>, and for a <c>loop</c> (C11, <paramref name="endless"/>), which has no
+    /// condition and ends only through a <c>break</c> of its own that can be reached, as a <c>while true</c> does; <paramref name="final"/>
+    /// is what the reading that stands found at its <c>break</c>s, their values among them.
+    /// </summary>
+    private bool CheckLoop(Expression? condition, Block body, Action? round, bool endless, KurzType? expected, out LoopExits final)
     {
         var head = frame.Known;
         var before = frame.Moves; // U12: a round starts with what the rounds before it may have moved, which a read meets as moved in an earlier round
@@ -338,7 +366,7 @@ public sealed partial class Checker
                 (whenTrue, whenFalse) = ConditionTests(condition, calls);
             }
 
-            var exits = new LoopExits();
+            var exits = new LoopExits { Valued = endless, Expected = expected };
             frame.Loops.Add(exits);
             frame.Known = tested.Union(whenTrue);
             frame.LoopDepth++;
@@ -362,7 +390,8 @@ public sealed partial class Checker
             if (next.Count == head.Count && nextMoves.Same(headMoves))
             {
                 Pop(commit: true);
-                var forever = constant == true;
+                final = exits;
+                var forever = endless || constant == true;
                 var leaves = forever ? exits.Breaks : exits.Breaks.Prepend(tested.Union(whenFalse));
                 frame.Known = Join(leaves, tested);
                 var movesLeaving = forever ? exits.BreakMoves : exits.BreakMoves.Prepend(testedMoves);
@@ -426,6 +455,109 @@ public sealed partial class Checker
         }
 
         return Typed.Error;
+    }
+
+    /// <summary>
+    /// T40: <c>c ? a : b</c> is <c>a</c> where the condition holds and <c>b</c> where it does not, as in C# (section 4, the owner,
+    /// 2026-11-29, issue 626, comment 7253279344, Q1). The condition is a <c>bool</c> (C3); each side runs on its branch alone, read
+    /// with what the condition shows there (N3, R18) and with what was moved before the conditional (U12), as a branch of an <c>if</c>
+    /// is, and after it holds what both sides keep. A side made of literals alone takes the other side's number type, as an operand
+    /// does (L17). The type is <see cref="SidesType"/>'s.
+    /// </summary>
+    private Typed CheckConditional(ConditionalExpression c, KurzType? expected)
+    {
+        CheckCondition(c.Condition);
+        var start = frame.Known;
+        var startMoves = frame.Moves;
+        var (whenTrue, whenFalse) = Tests(c.Condition);
+        var thenFirst = expected is not null || !TakesOther(c.Then, c.Else);
+        var first = thenFirst ? c.Then : c.Else;
+        var second = thenFirst ? c.Else : c.Then;
+        var (firstValue, firstKnown, firstMoves) = Side(first, start.Union(thenFirst ? whenTrue : whenFalse), startMoves, expected);
+        var reach = expected is not null ? expected
+            : IsNull(second) ? (firstValue.IsError ? Types.Error // the other side's error was reported, a `null` there N6's among them (E1)
+                : firstValue.Type is PointerType ? firstValue.Type // R10: a pointer takes `null` itself
+                : Types.Nullable(firstValue.Type)) // N1: `null` beside a side of a type is that type's case `null`
+            : TakesOther(second, first) ? Reach(firstValue.Type)
+            : null;
+        var (secondValue, secondKnown, secondMoves) = Side(second, start.Union(thenFirst ? whenFalse : whenTrue), startMoves, reach);
+        frame.Known = Join([firstKnown, secondKnown], start);
+        frame.Moves = MoveState.Join([firstMoves, secondMoves], startMoves);
+        return new Typed(thenFirst ? SidesType(c, firstValue, secondValue, expected) : SidesType(c, secondValue, firstValue, expected));
+    }
+
+    /// <summary>
+    /// T40: whether a side is read after the other and takes its type: <c>null</c> beside a side that is not <c>null</c> (N6, which gives
+    /// <c>null</c> no type of its own), and a side of literals alone beside one that is neither literals alone nor <c>null</c> (L17).
+    /// </summary>
+    private static bool TakesOther(Expression side, Expression other) =>
+        IsNull(side) ? !IsNull(other) : IsLiteralOnly(side) && !IsLiteralOnly(other) && !IsNull(other);
+
+    /// <summary>T40: the literal <c>null</c>, in parentheses or not.</summary>
+    private static bool IsNull(Expression e) => e is NullLiteral || (e is ParenthesizedExpression p && IsNull(p.Inner));
+
+    /// <summary>T40: one side of a conditional, read from what holds on its branch; what holds at its end.</summary>
+    private (Typed Value, ImmutableHashSet<NullPath> Known, MoveState Moves) Side(Expression side, ImmutableHashSet<NullPath> known, MoveState moves, KurzType? expected)
+    {
+        frame.Known = known;
+        frame.Moves = moves;
+        RecordGuards(side); // R18: the side runs where the condition showed what it shows, as the right side of `&&` does
+        var value = CheckExpression(side, expected);
+        return (value, frame.Known, frame.Moves);
+    }
+
+    /// <summary>
+    /// T40: the type of <c>c ? a : b</c>: the one written or expected around it, which each side fits (T1); where none is, the type of
+    /// the side the other widens to (T8, T23), and beside <c>null</c> the other side's nullable type (N1), so that <c>c ? 1 : null</c> is
+    /// an <c>int?</c> (section 4, the owner, 2026-11-29, issue 626, comment 7258003647, Q-B). Two sides neither of which widens to the
+    /// other are <c>type-mismatch</c> at the side after the <c>:</c>, and a side of no value, a call with a <c>void</c> success, is O10's
+    /// <c>syntax</c>.
+    /// </summary>
+    private KurzType SidesType(ConditionalExpression c, Typed then, Typed other, KurzType? expected)
+    {
+        if (then.IsError || other.IsError)
+        {
+            return Types.Error;
+        }
+
+        if (Types.IsVoid(then.Type) || Types.IsVoid(other.Type))
+        {
+            Report(ErrorIds.Syntax, (Types.IsVoid(then.Type) ? c.Then : c.Else).Line, "a call with a `void` success used as a value (O10)");
+            return Types.Error;
+        }
+
+        if (expected is not null && !Types.IsError(expected))
+        {
+            var fits = true;
+            foreach (var (value, side) in new[] { (then, c.Then), (other, c.Else) })
+            {
+                if (!Types.Assignable(value.Type, expected))
+                {
+                    ReportMismatch(value.Type, expected, side.Line, $"a side of `c ? a : b` is {Types.A(value.Type)} where {Types.A(expected)} is required", "T40");
+                    fits = false;
+                }
+            }
+
+            return fits ? expected : Types.Error;
+        }
+
+        if (Types.Assignable(then.Type, other.Type))
+        {
+            return other.Type;
+        }
+
+        if (Types.Assignable(other.Type, then.Type))
+        {
+            return then.Type;
+        }
+
+        if (then.Type is NullType || other.Type is NullType)
+        {
+            return Types.Nullable(then.Type is NullType ? other.Type : then.Type);
+        }
+
+        Report(ErrorIds.TypeMismatch, c.Else.Line, $"the side after `:` is {Types.A(other.Type)} where the side after `?` is {Types.A(then.Type)}: one side of `c ? a : b` widens to the other's type (T40)");
+        return Types.Error;
     }
 
     /// <summary>N5: whether the member is read in a chain of <c>?.</c> or <c>?[</c>: the chain goes on through members and the calls of members until a parenthesis ends it.</summary>

@@ -1,0 +1,37 @@
+// expect: output
+// | runs
+// | denied
+// rules: Z6
+
+data NotFound
+data Denied
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+int | Denied Check(int id) {
+    if id == 1 {
+        return 1
+    }
+    return Denied
+}
+
+// the statement before the failed ones still runs, and of the two that fail the case of the one written first leaves
+int | NotFound | Denied Both(int id) {
+    parallel {
+        print("runs")
+        a = Check(id)
+        b = Find(id)
+    }
+    return a + b
+}
+
+match Both(2) {
+    int n => print(n)
+    NotFound => print("not found")
+    Denied => print("denied")
+}

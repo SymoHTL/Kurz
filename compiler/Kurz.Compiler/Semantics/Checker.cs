@@ -848,6 +848,9 @@ public sealed partial class Checker
                 case AssignOrDeclare a:
                     reservedTopLevel.Add(a.Name);
                     break;
+                case Block { Parallel: true } p:
+                    CollectReserved(p.Statements); // Z2: the names its statements declare stand at the outermost level
+                    break;
                 default:
                     break;
             }
@@ -2526,6 +2529,8 @@ public sealed partial class Checker
         {
             case Block { Expands: { } word } b when keywordsByWord.TryGetValue(word, out var keyword):
                 return CheckExpansion(b, keyword);
+            case Block { Parallel: true } p:
+                return CheckParallel(p); // Z1
             case Block b:
                 return CheckBlock(b);
             case VariableDeclaration v:
@@ -2537,6 +2542,15 @@ public sealed partial class Checker
             case Assignment a:
                 CheckAssignment(a);
                 return Flow.Completes;
+            case ExpressionStatement { Expression: LoopExpression l } e:
+                {
+                    // C11: a `loop` as a statement drops its value, as a `match` as a statement drops its arms'; it ends only through a
+                    // `break` of its own that can be reached, as a `while true` does
+                    var (typed, ends) = CheckLoopExpression(l, null, statement: true);
+                    RecordThrough(e.Expression, typed);
+                    return ends ? Flow.Completes : Flow.Ends;
+                }
+
             case ExpressionStatement e:
                 CheckExpressionStatement(e);
                 return IsExit(e.Expression) ? Flow.Ends : Flow.Completes; // S23: no path goes on after `Environment.Exit`, as after a `throw`
@@ -2614,10 +2628,14 @@ public sealed partial class Checker
                 {
                     NotSupported(b.Line, "`break` in a loop over `T.Fields`, which is unrolled (T33)");
                 }
-                else if (!frame.Unreached)
+                else
                 {
-                    frame.Loops[^1].Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
-                    frame.Loops[^1].BreakMoves.Add(frame.Moves);
+                    CheckBreakValue(b, frame.Loops[^1]); // C11
+                    if (!frame.Unreached)
+                    {
+                        frame.Loops[^1].Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
+                        frame.Loops[^1].BreakMoves.Add(frame.Moves);
+                    }
                 }
 
                 return Flow.Ends;
@@ -2871,12 +2889,13 @@ public sealed partial class Checker
     /// run time (<c>Emitter.Positive</c>), for every form of the bound: the line where the bound starts, the line of its first token,
     /// as an error of the whole is read (E1), and not the line of its node, which for a sum continued after an operator at a line's
     /// end (L4) is its last operator's (section 6, the owner, 2026-11-24, issue 39, comment 7144769568, "Start line"). The first token
-    /// of a binary operator, a range, a member, an index, a call, an <c>else</c> and a <c>with</c> is that of the part on its left;
-    /// every other node starts on its own line.
+    /// of a binary operator, a conditional, a range, a member, an index, a call, an <c>else</c> and a <c>with</c> is that of the part on
+    /// its left; every other node starts on its own line.
     /// </summary>
     internal static int BoundLine(Expression bound) => bound switch
     {
         BinaryExpression b => BoundLine(b.Left),
+        ConditionalExpression c => BoundLine(c.Condition), // T40
         RangeExpression r => BoundLine(r.Start),
         MemberAccess m => BoundLine(m.Target),
         IndexExpression i => BoundLine(i.Target),
@@ -3024,9 +3043,9 @@ public sealed partial class Checker
         if (variable is not null)
         {
             RequireRawForState(variable, a.Line);
-            if (captured)
+            if (Taken(variable, captured, a.Name, "assign @") is { } taken)
             {
-                Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{a.Name}` and cannot assign it (F11)");
+                Report(ErrorIds.CaptureAssign, a.Line, taken);
             }
             else if (!variable.Mut)
             {
@@ -3168,9 +3187,9 @@ public sealed partial class Checker
             {
                 // a value the checker does not read, a class instance among them: whether the path changes is its chapter's question (K1, K2)
             }
-            else if (captured)
+            else if (Taken(variable, captured, name.Name, "change @") is { } taken)
             {
-                Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{name.Name}` and cannot change it (F11)");
+                Report(ErrorIds.CaptureAssign, a.Line, taken);
             }
             else if (!variable.Mut)
             {

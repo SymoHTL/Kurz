@@ -95,6 +95,8 @@ public sealed partial class Checker
                 return CheckUnary(u, expected);
             case BinaryExpression b:
                 return CheckBinary(b, expected);
+            case ConditionalExpression c:
+                return CheckConditional(c, expected); // T40
             case RangeExpression r:
                 CheckRange(r);
                 Report(ErrorIds.Syntax, r.Line, "a range stands in a `for` loop (C8)");
@@ -115,6 +117,8 @@ public sealed partial class Checker
                 return CheckLambda(l, (expected is null ? null : Types.NonNull(expected) ?? expected) as FunctionType, given: given);
             case MatchExpression m:
                 return new Typed(CheckMatch(m.Subject, m.Arms, isExpression: true, expected, m.Line).Type);
+            case LoopExpression l:
+                return CheckLoopExpression(l, expected, statement: false).Type; // C11
             case WithExpression w:
                 return CheckWith(w);
             case ElseExpression e:
@@ -495,6 +499,7 @@ public sealed partial class Checker
         {
             variable.Read = true;
             model.RecordName(n, variable);
+            SiblingRead(n, variable); // Z3
             UseOfMoved(n, variable, n.Line); // U12
             if (ReferenceEquals(variable, model.Arguments))
             {

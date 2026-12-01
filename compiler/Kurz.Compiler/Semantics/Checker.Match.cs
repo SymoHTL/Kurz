@@ -371,8 +371,11 @@ public sealed partial class Checker
         cases.Count > 0 && cases.All(c => covered.Any(t => IsCaseOf(c, t)) || (c is PrimitiveType { Kind: Primitive.Bool } && literals.Count(l => l.Value is BoolConstant) == 2) || (c is EnumType e && EveryValueNamed(e, literals))
             || (c is NullType && literals.Any(l => l.Value is NullConstant)));
 
-    /// <summary>C9: the type the arms of a <c>match</c> expression share, or the one written or expected around it; an arm of another type is reported at that arm (E1).</summary>
-    private KurzType ArmsType(List<(KurzType Type, int Line)> armTypes, KurzType? expected)
+    /// <summary>
+    /// C9: the type the arms of a <c>match</c> expression share, or the one written or expected around it; an arm of another type is
+    /// reported at that arm (E1). C11 holds the values of a <c>loop</c>'s <c>break</c>s to the same rule (<paramref name="breaks"/>).
+    /// </summary>
+    private KurzType ArmsType(List<(KurzType Type, int Line)> armTypes, KurzType? expected, bool breaks = false)
     {
         if (armTypes.Count == 0 || armTypes.Any(a => Types.IsError(a.Type)))
         {
@@ -385,7 +388,9 @@ public sealed partial class Checker
             {
                 if (!Types.Assignable(type, expected))
                 {
-                    ReportMismatch(type, expected, armLine, $"the arm is {Types.A(type)} where {Types.A(expected)} is required", "C9");
+                    ReportMismatch(type, expected, armLine, breaks
+                        ? $"the `break` gives {Types.A(type)} where {Types.A(expected)} is required"
+                        : $"the arm is {Types.A(type)} where {Types.A(expected)} is required", breaks ? "C11" : "C9");
                 }
             }
 
@@ -397,12 +402,91 @@ public sealed partial class Checker
         {
             if (!Types.Same(type, first))
             {
-                Report(ErrorIds.TypeMismatch, armLine, $"the arm is {Types.A(type)} where the arms above are `{first}`: the arms of a `match` used as a value have one type (C9)");
+                Report(ErrorIds.TypeMismatch, armLine, breaks
+                    ? $"the `break` gives {Types.A(type)} where the breaks before it give `{first}`: the breaks of a `loop` give one type (C11)"
+                    : $"the arm is {Types.A(type)} where the arms above are `{first}`: the arms of a `match` used as a value have one type (C9)");
                 return Types.Error;
             }
         }
 
         return first;
+    }
+
+    /// <summary>
+    /// C11: <c>loop { ... }</c>, read as a <c>while true</c> is (<see cref="CheckLoop(Expression?, Block, Action?, bool, KurzType?, out LoopExits)"/>),
+    /// its type the one type of its <c>break</c>s' values, as the arms of a <c>match</c> used as a value have one (C9); a <c>break</c> with
+    /// no value beside them is <c>break-value</c>, and a loop that gives no value where one stands is the error a call with a <c>void</c>
+    /// success is there (O10). Returns its type, <c>void</c> where it gives none as a <paramref name="statement"/>, and whether it can end.
+    /// </summary>
+    private (Typed Type, bool Ends) CheckLoopExpression(LoopExpression l, KurzType? expected, bool statement)
+    {
+        var ends = CheckLoop(null, l.Body, round: null, endless: true, expected: statement ? null : expected, out var exits);
+        loopExits[l] = exits;
+        if (exits.Reported)
+        {
+            return (Typed.Error, ends);
+        }
+
+        if (exits.Values.Count == 0)
+        {
+            if (!statement)
+            {
+                Report(ErrorIds.Syntax, l.Line, "a `loop` none of whose breaks gives a value, used as a value (C11, O10)");
+                return (Typed.Error, ends);
+            }
+
+            return (new Typed(Types.Void), ends);
+        }
+
+        foreach (var bare in exits.Bare)
+        {
+            Report(ErrorIds.BreakValue, bare, "a `break` with no value in a `loop` whose other breaks give one: each `break` of it gives a value (C11)");
+        }
+
+        var type = ArmsType(exits.Values, statement ? null : expected, breaks: true);
+        return (exits.Bare.Count > 0 ? Typed.Error : new Typed(type), ends);
+    }
+
+    /// <summary>
+    /// C11: the value of <c>break v</c>, checked against what is written or expected around the <c>loop</c> it leaves, <paramref name="loop"/>;
+    /// a <c>break v</c> that leaves a <c>while</c> or a <c>for</c> is <c>break-value</c>, as Rust's E0571 is, and a value of no type, a call
+    /// with a <c>void</c> success, is O10's error. A <c>break</c> with no value in a <c>loop</c> is kept for the loop to read.
+    /// </summary>
+    private void CheckBreakValue(BreakStatement b, LoopExits loop)
+    {
+        if (b.Value is null)
+        {
+            if (loop.Valued)
+            {
+                loop.Bare.Add(b.Line);
+            }
+
+            return;
+        }
+
+        if (!loop.Valued)
+        {
+            Report(ErrorIds.BreakValue, b.Line, "`break` with a value leaves a `loop` alone: a `while` or a `for` gives no value (C11)");
+            CheckExpression(b.Value, null); // its names are read all the same (E1)
+            return;
+        }
+
+        var t = CheckExpression(b.Value, loop.Expected, keepCases: Types.KeepsCases(loop.Expected));
+        if (Types.IsVoid(t.Type))
+        {
+            Report(ErrorIds.Syntax, b.Line, "a call with a `void` success used as a value (O10)");
+            loop.Reported = true;
+        }
+        else if (t.IsError)
+        {
+            loop.Reported = true;
+        }
+        else
+        {
+            loop.Values.Add((t.Type, b.Line));
+            loop.Given.Add(b.Value);
+            loop.Regions = loop.Regions.Union(RegionOf(b.Value)); // U12: read where the `break` stands, with the tags its variables hold there
+        }
     }
 
     /// <summary>
@@ -689,7 +773,7 @@ public sealed partial class Checker
                     break;
                 }
 
-            case Block b:
+            case Block { Parallel: false } b:
                 PushScope();
                 PushNested(b.Statements);
                 blockDepth++;

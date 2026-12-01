@@ -182,6 +182,7 @@ public static class ErrorIds
     public const string ReservedWord = "reserved-word";
     public const string CaptureAssign = "capture-assign";
     public const string CaptureNeedsWord = "capture-needs-word";
+    public const string SiblingRead = "sibling-read"; // Z3: a statement of a `parallel` block reads a variable another statement of it declares
     public const string ReversedRange = "reversed-range";
     public const string AmbiguousCall = "ambiguous-call";
     public const string LimitNotInterface = "limit-not-interface";
@@ -194,6 +195,7 @@ public static class ErrorIds
     public const string BlockIndentation = "block-indentation";
     public const string ThrowNeedsValue = "throw-needs-value";
     public const string BreakOutsideLoop = "break-outside-loop";
+    public const string BreakValue = "break-value";
     public const string UnknownEscape = "unknown-escape";
     public const string StaticState = "static-state";
     public const string StaticMismatch = "static-mismatch";

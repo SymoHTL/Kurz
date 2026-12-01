@@ -900,7 +900,10 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     }
 
                     break;
-                case BreakStatement or ContinueStatement:
+                case BreakStatement b:
+                    Expression(b.Value); // C11: the value of `break v`
+                    break;
+                case ContinueStatement:
                     break;
                 default:
                     Missing.Add($"{s.Line}: a statement the walk does not know, {s.GetType().Name}");
@@ -1051,6 +1054,11 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     Expression(b.Left);
                     Expression(b.Right);
                     break;
+                case ConditionalExpression c:
+                    Expression(c.Condition); // T40
+                    Expression(c.Then);
+                    Expression(c.Else);
+                    break;
                 case RangeExpression r:
                     Expression(r.Start);
                     Expression(r.End);
@@ -1100,6 +1108,9 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     break;
                 case SpawnExpression spawn:
                     Expression(spawn.Call); // U2: the construction of the actor's state
+                    break;
+                case LoopExpression loop:
+                    Block(loop.Body); // C11: the body, whose breaks give its value
                     break;
                 case AttemptExpression attempt:
                     Need(model.HasAttempt(attempt), attempt.Line, "`attempt`");

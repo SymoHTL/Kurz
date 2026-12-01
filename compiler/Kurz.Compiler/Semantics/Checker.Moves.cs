@@ -117,6 +117,9 @@ public sealed partial class Checker
     // variables an earlier reading ended here, and a variable a lambda captures is in scope where it is made, so that its block has not ended
     private readonly Dictionary<VariableSymbol, ImmutableHashSet<int>> endedTags = new(ReferenceEqualityComparer.Instance);
 
+    // C11: what the reading that stands found at the breaks of each `loop`, their values and the regions of those (LoopExits)
+    private readonly Dictionary<LoopExpression, LoopExits> loopExits = new(ReferenceEqualityComparer.Instance);
+
     private int RegionTag(object node)
     {
         if (!regionTags.TryGetValue(node, out var tag))
@@ -188,8 +191,10 @@ public sealed partial class Checker
             ListLiteral l => Union(l.Items.Select(RegionOf)),
             WithExpression w => Union([RegionOf(w.Target), .. w.Assignments.Select(a => RegionOf(a.Value))]), // read as a call that takes both
             BinaryExpression b => RegionOf(b.Left).Union(RegionOf(b.Right)), // U12 (assumed): an operator's value joins its operands' regions
+            ConditionalExpression c => RegionOf(c.Then).Union(RegionOf(c.Else)), // T40, U12 (assumed): the value of either side joins both sides' regions, as a `match`'s joins its arms'
             MatchExpression m => Union([RegionOf(m.Subject), .. m.Arms.Select(a => ArmRegion(a.Body))]),
             ElseExpression x => Union([RegionOf(x.Call), .. x.Arms.Select(a => ArmRegion(a.Body))]), // U12 (assumed): an `else` binding joins its call's region
+            LoopExpression l => loopExits.TryGetValue(l, out var exits) ? exits.Regions : Unkept, // C11: a `loop` joins its breaks' values' regions, as a `match` its arms'
             KeywordExpression k => ArmRegion(k.Expansion), // J11: its value's, as a block's tail is read
             SpawnExpression or NullLiteral => [], // U12 (assumed): a `spawn` gives a region of its own
             UnaryExpression u => RegionOf(u.Operand),

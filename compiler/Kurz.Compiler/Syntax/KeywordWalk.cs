@@ -72,6 +72,9 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
             case ThrowStatement t:
                 Optional(t.Value, loops, lambda);
                 break;
+            case BreakStatement b:
+                Optional(b.Value, loops, lambda);
+                break;
             case RawBlock r:
                 Block(r.Body, loops, lambda);
                 break;
@@ -182,6 +185,11 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
                 Expression(b.Left, loops, lambda);
                 Expression(b.Right, loops, lambda);
                 break;
+            case ConditionalExpression c:
+                Expression(c.Condition, loops, lambda); // T40
+                Expression(c.Then, loops, lambda);
+                Expression(c.Else, loops, lambda);
+                break;
             case RangeExpression r:
                 Expression(r.Start, loops, lambda);
                 Expression(r.End, loops, lambda);
@@ -228,6 +236,9 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
                 // a `return` in an attempt's block ends the block (section 6), so the walk reads it as a lambda's (record section 9, the
                 // owner, 2026-11-28, issue 667, comment 7240123573, Q24 (a))
                 Block(a.Body, 0, true);
+                break;
+            case LoopExpression l:
+                Block(l.Body, loops + 1, lambda);
                 break;
             case KeywordExpression k:
                 Statement(k.Expansion, loops, lambda); // J11: the block a use fills, as the block of a use that stands as a statement

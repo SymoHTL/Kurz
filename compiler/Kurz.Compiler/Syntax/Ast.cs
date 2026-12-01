@@ -134,6 +134,9 @@ public sealed record UnaryExpression(int Line, TokenKind Operator, Expression Op
 /// <summary>A binary operator of T18, T22 or T12, or N4's <c>??</c>; the line is the operator's (E1).</summary>
 public sealed record BinaryExpression(int Line, TokenKind Operator, Expression Left, Expression Right) : Expression(Line);
 
+/// <summary>T40: C#'s conditional, <c>c ? a : b</c>, <c>a</c> where the condition holds and <c>b</c> where it does not; the line is the <c>?</c>'s (E1).</summary>
+public sealed record ConditionalExpression(int Line, Expression Condition, Expression Then, Expression Else) : Expression(Line);
+
 /// <summary><c>a..b</c> or <c>a..&lt;b</c> (C8); the line is the operator's.</summary>
 public sealed record RangeExpression(int Line, Expression Start, Expression End, bool Inclusive) : Expression(Line);
 
@@ -166,6 +169,12 @@ public sealed record SpawnExpression(int Line, CallExpression Call, CrashPolicy?
 /// the checker says <c>not supported</c> to it.
 /// </summary>
 public sealed record AttemptExpression(int Line, string Word, Block Body) : Expression(Line);
+
+/// <summary>
+/// <c>loop { ... }</c>, the block that repeats until a <c>break</c> leaves it, whose <c>break</c> may give it a value (C11), as Rust's
+/// <c>loop</c>; it stands as a statement and where a value does.
+/// </summary>
+public sealed record LoopExpression(int Line, Block Body) : Expression(Line);
 
 /// <summary>
 /// J11: a use of a keyword where an expression stands, <paramref name="Expansion"/> the block its template fills (J4), whose last
@@ -207,6 +216,9 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
 {
     /// <summary>J4, J7: the word of the keyword whose use this block fills, whose template's free names the checker reads; null for any other block.</summary>
     public string? Expands { get; init; }
+
+    /// <summary>Z1: the block <c>parallel { ... }</c>, whose statements run at once and which is no scope, the names its statements declare standing after it (Z2); false for any other block.</summary>
+    public bool Parallel { get; init; }
 }
 
 /// <summary>
@@ -254,8 +266,12 @@ public sealed record LoopName(int Line, string Name) : Node(Line);
 /// <summary><c>match value { }</c> as a statement (C4, C9).</summary>
 public sealed record MatchStatement(int Line, Expression Subject, IReadOnlyList<MatchArm> Arms) : Statement(Line);
 
-/// <summary><c>break</c> (C7).</summary>
-public sealed record BreakStatement(int Line) : Statement(Line);
+/// <summary><c>break</c> (C7), or <c>break v</c>, which gives the <c>loop</c> it leaves the value <see cref="Value"/> (C11).</summary>
+public sealed record BreakStatement(int Line) : Statement(Line)
+{
+    /// <summary>The value of <c>break v</c>, written on the line of <c>break</c>; null for a <c>break</c> alone.</summary>
+    public Expression? Value { get; init; }
+}
 
 /// <summary><c>continue</c> (C7).</summary>
 public sealed record ContinueStatement(int Line) : Statement(Line);

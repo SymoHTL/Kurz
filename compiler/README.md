@@ -7,9 +7,9 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
   skipped, the two-byte line break of Windows editors read as one, in a `"""` block too), `Syntax/`
   turns it into tokens and a syntax tree (the syntax of chapters 1 to 11: every declaration,
   statement and expression form the reference shows; and chapter 21's keywords, each use where a
-  statement stands filled from its template, the section "What the parser fills of a keyword"), `Semantics/` checks a tree the parser read
+  statement stands filled from its template, the section "What the parser fills of a keyword", and chapter 22's `parallel` block), `Semantics/` checks a tree the parser read
   without an error against the rules of chapters 1 to 3, 5, 6, 8 to 10, the raw forms of 11 and
-  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10) (the section "What the checker reads" below) and says `not supported` to a construct of the
+  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10), and 22's `parallel` block (the section "What the checker reads" below) and says `not supported` to a construct of the
   other chapters, and keeps what it found out, node by node, for a code generator
   (`Semantics/SemanticModel.cs`: the type and constant of every expression, the variable or
   function every name means, the variable every declaration makes, the function every call picks
@@ -946,7 +946,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `overflow` in every build where it leaves the range, the comparisons, a field, a map's key and its
   text, a duration's (S25);
 - `if`, `while`, `for` over a range, which raises `reversed-range-at-run-time` (C8), `break`,
-  `continue` and `return` (chapter 10), and `throw` of a value (O6);
+  `continue` and `return` (chapter 10), `loop` and its `break v`, whose value goes into a slot of the
+  loop's type before the jump lets go of the body's temporaries and variables, as an arm's value goes into a
+  `match`'s, a `break v` out of a guarded block being `not supported` (C11), and `throw` of a value (O6);
 - `data` types and their values, made with defaults and arguments by name (D1, D2, D8, D11), their
   fields (D14), `with` (D5), an assignment into a path, its value first (M4), each `mut` member of a list or a map
   at the end of one, `Add`, `Clear`, `Remove`, `list[i] = value` and `map[key] = value` (M5, M9), a value of a
@@ -2250,6 +2252,28 @@ choice Rust refuses raises `invalid-ordering-at-run-time` at the call's line (`E
 `EmitterTests` pins the instructions and the choice). A view crossing into an actor, or out of one as
 a waiting call's result, is the checker's `pointer-crosses`, as a pointer's crossing is (U12, R19).
 
+A `parallel` block (Z1) of two or more statements is emitted as one child for each statement, made as
+an `attempt`'s child is (`ParallelNew`, U46), in `Emit/Emitter.Parallel.cs`: each statement is a function
+of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out)`, which gives the result of the function
+around the block where that is a union, so that a case the statement does not keep leaves through it,
+and else nothing, and which writes the values the statement declares into `%out`. Its message runs it
+on the child's stack in a heap of its own (`ParallelHeapNew`), into which what the statement takes is
+copied at its start as a lambda's environment crosses (`CopyEnvironmentInto`). The code around the
+block queues every statement with one clock (`ParallelNow`, `ParallelQueued`) and waits on each in the
+order they are written (`ParallelWaited`), and then, where every statement ran to its end, takes over
+each statement's heap (`std.HeapTake`) and declares the values in the scope around the block, so that
+they live to the end of that scope with no copy (Z2); where the earliest case a statement does not keep
+leaves, the values of the other statements are let go of first (Z6); and where a statement crashed,
+ended or was dropped at its deadline, it takes over the heaps of those that ran, frees the others and
+raises, at that statement's line, the crash of the earliest such statement (`ParallelCrashed`),
+`actor-gone` or `call-timeout` (Z7). A fall of the code while it waits on a statement, a crash of a
+call of its chain, takes the replies of the statements after it off their messages
+(`ParallelUnhooked`), since their replies stand in the frame the fall gives back. A block of one
+statement is emitted as that statement in place. What this build leaves: a statement's heap that the
+fall finds unstarted, or answered and not taken, is not freed; and the trace of a statement's crash
+names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
+2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").
+
 ### The tests and `check`
 
 `check condition` (Y6) is emitted in every build: its condition, and where it is one of the six
@@ -2401,10 +2425,12 @@ runtime runs, each message on a stack of its own ("The runtime"), its state word
 each reply of its calls by a swap, changed by atomic operations that hold on any number of threads ("What the
 emitter emits"), while the lifetimes of the message a crash's swap reads and of the record of the waiter's actor,
 which the owner of a reply reads after its store, hold where no worker thread runs, in a program on one thread with no line `threads`
-(U35): the start of a program built for Linux with a `spawn` reads `KURZ_THREADS` and ends with `threads-variable`
+(U35): the start of a program built for Linux with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
+`KURZ_THREADS` and ends with `threads-variable`
 where U35 refuses its value, `0` among them, and otherwise keeps the count it gives, or the cores the process may use
 where it is not set, counted as Rust 1.90.0's `available_parallelism` counts them, its affinity and the CPU quota of its
-control group (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` where that count is more
+control group (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
+block where that count is more
 than 1 (`workersAsked`, `WorkersStart`; the paragraph of the worker threads), a program run with `KURZ_THREADS` set to 1 or in a
 process that may use one core, and every test of `kurz test`, running every actor on the main thread, as a case marked
 `// threads: 1` runs; `ActorTests`, whose programs hold the actors of that one thread, runs each with `KURZ_THREADS` set to 1,
@@ -3279,7 +3305,7 @@ It raises these ids of the table: `type-mismatch`, `narrowing-conversion`, `sign
 `unused-variable`, `assign-immutable`, `capture-assign`, `mut-required`, `mut-at-call`, `changed-while-held`,
 `argument-mismatch`, `ambiguous-call`, `cannot-infer`, `duplicate-function`, `not-visible`, `reference-cycle`,
 `default-not-constant`, `base-cycle`, `enum-number`, `missing-return`, `throw-needs-value`, `unlisted-case`,
-`match-not-exhaustive`, `unreachable-arm`, `reversed-range`, `break-outside-loop`, `nullable-unchecked`,
+`match-not-exhaustive`, `unreachable-arm`, `reversed-range`, `break-outside-loop`, `break-value`, `nullable-unchecked`,
 `string-index`, `no-text`, `raw-not-allowed`, `raw-required`, `counted-pointee`, `asm-operand`, `named-asm-label`, `binary-asm-label`,
 `naked-not-allowed`, `naked-body`, `static-state`, `static-mismatch`, `static-cycle`, `field-unassigned`, `native-not-allowed`, `native-type`, `intrinsic-unguarded`, `lane-out-of-range`,
 `equal-by-unknown`, `equals-method`, `mutable-key`, `spawn-required`, `send-result`, `actor-field-public`,
@@ -3330,6 +3356,16 @@ keep a lambda and the corpus case of a throw in the text of an instantiation, ev
 `ThrowSets.Kinds`, the walk of every corpus case and of `std/`, a runtime that
 throws nothing, and a kind of `RuntimeKind` for each run-time row of the error table and one for `invalid-argument`
 after them.
+
+The checker reads chapter 22's `parallel` block (`Semantics/Checker.Parallel.cs`): its statements in
+the scope around it (Z2), a name a statement written after another declares standing, while that other
+is read, for a variable of the error type that counts as a sibling's; `sibling-read` at a read of a
+sibling's variable (Z3); `capture-assign` at a change of a variable from before the block or of a
+sibling, in the places that give it for a lambda (Z4, F11); and what a statement takes from before the
+block by U12's crossing, `capture-needs-word` at a mutable instance read without `copy` (Z5). It says
+`not supported` to a `return`, `break` or `continue` that would leave a statement, to `move` of a
+variable from before the block, to a statement that names `this` or a member of the type around it, and
+to a value that reaches a pointer or a view, that no word makes cross or that the build does not copy.
 
 ### What the checker does not read
 
@@ -3696,7 +3732,7 @@ round can ask about it by the rule's id.
   a local, written or taking such a value; a parameter of a lambda, written or given by the call it
   is passed to; the names of a loop over a list or a map; an item of a list or a map; a field of a
   `data` value, also after `?.` or `?[`; the result of a call of a function or of a value of a
-  function type; a `with`; the value after `??`; a list literal; a `match` and an `else` whose arms
+  function type; a `with`; the value after `??`; a conditional whose sides give one type; a list literal; a `match` and an `else` whose arms
   and success give one type; and a type argument written in the call. A value of `T?` that a check
   narrowed (N2) is read as `T`, and a value whose type in the copy is not the one its type in the text
   becomes there is read on the type the copy binds.
@@ -3765,7 +3801,7 @@ round can ask about it by the rule's id.
   target and a `with`'s target before what follows them, and an interpolation's holes as written, a
   hole of a `string` holding what it read until the interpolation is made and a hole of another type
   made text where it stands (the owner, 2026-10-29, "Refuse, as Rust"); a hole closes on its line, so
-  what changes a place inside one is a `mut` argument. Either side of `??` is its value (N4). A statement inside an arm is read on its own, while
+  what changes a place inside one is a `mut` argument. Either side of `??` or of `c ? a : b` is its value (N4, T40). A statement inside an arm is read on its own, while
   what it changes, a `mut` argument, an assignment or a `mut` method, changes it within the
   expression around the arm; and one `changed-while-held` is reported for each change, at its line,
   however many reads it meets and statements it stands in (E1). A `mut` method of a `data` type

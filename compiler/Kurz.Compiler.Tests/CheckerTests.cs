@@ -1970,6 +1970,31 @@ public sealed class CheckerTests
         Clean("mut xs = List<int>()\nxs.Add(1)\nfor x in xs {\n    if x == 2 {\n        continue\n    }\n    if x == 4 {\n        break\n    }\n    print(x)\n}");
     }
 
+    [Fact]
+    public void A_break_with_a_value_leaves_a_loop_alone_and_the_values_of_its_breaks_have_one_type()
+    {
+        // C11: the values fit the type written or expected, or have one type where none is
+        Clean("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 3 {\n        break n\n    }\n}\nprint(x)");
+        Clean("long x = loop {\n    break 1\n}\nprint(x)");
+        Clean("string? s = loop {\n    break null\n}\nprint(s ?? \"none\")");
+        Clean("print(loop {\n    break 4\n})");
+        Clean("loop {\n    break 4\n}"); // a statement drops the value
+        Clean("loop = 2\nprint(loop)"); // a name where no `{` follows
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break \"two\"\n    }\n    break n\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("int x = loop {\n    break \"a\"\n}\nprint(x)"));
+
+        // `break-value`: a value out of a `while` or a `for`, the innermost loop among them, and a `break` with none beside breaks with one
+        Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("mut i = 0\nwhile i < 3 {\n    break i\n}"));
+        Assert.Equal([(ErrorIds.BreakValue, 2)], Errors("for i in 1..3 {\n    break i\n}"));
+        Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("x = loop {\n    while true {\n        break 1\n    }\n    break 2\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.BreakValue, 5)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break\n    }\n    break n\n}\nprint(x)"));
+
+        // a lambda has no loop around it (C7); a value of no type, and a `loop` that gives none where a value stands (O10, E4)
+        Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("x = loop {\n    f = () => { break 1 }\n    f()\n    break 2\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nx = loop {\n    break Note()\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = loop {\n    break\n}\nprint(x)"));
+    }
+
     [Theory]
     [InlineData("for i in 3..2 {\n    print(i)\n}", ErrorIds.ReversedRange, 1)]
     [InlineData("for i in 3..<2 {\n    print(i)\n}", ErrorIds.ReversedRange, 1)]
@@ -3588,6 +3613,39 @@ public sealed class CheckerTests
 
     /// <summary>A function of a nullable result, on lines 1 to 7: a program after it starts on line 8.</summary>
     private const string Email = "string? Email(int id) {\n    if id == 1 {\n        return \"a\"\n    }\n    return null\n}\n\n";
+
+    [Fact]
+    public void A_conditional_is_one_of_its_sides_of_the_type_one_side_widens_to()
+    {
+        // T40: the type the other side widens to, the nullable type beside `null`, or the one written or expected around it
+        Assert.Equal("double", TypeOf("n = 1\nx = n > 0 ? 1 : 2.5\nprint(x)", "x"));
+        Assert.Equal("double", TypeOf("n = 1\nx = n > 0 ? 2.5 : n\nprint(x)", "x"));
+        Assert.Equal("long", TypeOf("n = 1\nlong m = 2\nx = n > 0 ? n : m\nprint(x)", "x"));
+        Assert.Equal("int?", TypeOf("n = 1\nx = n > 0 ? n : null\nprint(x ?? 0)", "x"));
+        Assert.Equal("string?", TypeOf("n = 1\nx = n > 0 ? null : \"a\"\nprint(x ?? \"b\")", "x"));
+        Assert.Equal("uint", TypeOf("uint u = 3\nx = u > 1 ? 1 : u\nprint(x)", "x")); // L17: a side of literals takes the other side's type
+        Assert.Equal([(ErrorIds.ConstantOverflow, 2)], Errors("byte b = 3\nx = b > 1 ? 300 : b\nprint(x)")); // and holds to its range
+        Assert.Equal("int?", TypeOf("n = 1\nx = n > 0 ? (null) : n\nprint(x ?? 0)", "x")); // `null` is read after the other side, in parentheses too
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nx = n > 0 ? null : null\nprint(x)")); // N6: two sides of no type
+        Clean("n = 1\nlong x = n > 0 ? 1 : 2\nprint(x)");
+        Clean("n = 1\nprint(n > 0 ? 1 : 2)");
+        Clean("n = 1\nprint(n > 0 ? \"a\" : n < 0 ? \"b\" : \"c\")");
+        Clean("n = 1\nprint(\"{(n > 0 ? 1 : 2)}\")");
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nx = n > 0 ? 1 : \"a\"\nprint(x)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("n = 1\nx = n > 0 ?\n    \"a\" : 2\nprint(x)")); // at the side after the `:`
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nint x = n > 0 ? 1 : 2.5\nprint(x)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nprint(n ? 1 : 2)")); // C3
+
+        // a side of no value (O10); a value on its own is no statement (F5)
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nn = 1\nx = n > 0 ? Note() : 2\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("n = 1\nn > 0 ? n : 2"));
+
+        // N3: each side is read with what the condition shows there, and after the conditional holds what both sides keep
+        Clean("string? s = null\nprint(s != null ? s.Bytes.Count : 0)");
+        Clean("string? s = null\nprint(s == null ? 0 : s.Bytes.Count)");
+        Assert.Equal([(ErrorIds.NullableUnchecked, 2)], Errors("string? s = null\nprint(s == null ? s.Bytes.Count : 0)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 3)], Errors("string? s = null\nx = s != null ? s.Bytes.Count : 0\nprint(s.Bytes.Count + x)"));
+    }
 
     [Fact]
     public void A_nullable_type_is_its_type_or_null_and_a_call_of_one_is_a_value_of_it()
@@ -9395,5 +9453,65 @@ public sealed class CheckerTests
 
         // the positive control: the same actor whose block names a value of its own
         Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "1", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_reads_no_variable_another_statement_assigns()
+    {
+        // Z2: the names the statements declare stand after the block, and in the top-level code a top-level function declares none of them
+        // (F16); Z3: a read of another statement's variable, an earlier one's or one a statement written after it declares, in a block, a
+        // lambda or a `parallel` block of the statement, is `sibling-read` at the read
+        Assert.Empty(Errors("parallel {\n    a = 1\n    b = 2\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 7)], Errors("parallel {\n    a = 1\n    b = 2\n}\n\nint F() {\n    a = 3\n    return a\n}\n\nprint(a + b + F())\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 2)], Errors("parallel {\n    b = a + 1\n    a = 2\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("n = 3\nparallel {\n    a = 1\n    if n > 1 {\n        print(a)\n    }\n}\nprint(a)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("int Apply(() => int f) => f()\n\nparallel {\n    a = 1\n    b = Apply(() => a)\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("parallel {\n    a = 1\n    parallel {\n        b = 2\n        c = a\n    }\n}\nprint(b + c)\n"));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_assigns_no_variable_declared_before_it_or_by_another_statement()
+    {
+        // Z4 (assumed): an assignment, a change through a path and passing as `mut` of a variable from before the block or of another
+        // statement are `capture-assign` at the change, in the block's own text; a variable of the statement's own changes as any does
+        Assert.Equal([(ErrorIds.CaptureAssign, 3)], Errors("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
+        Assert.Equal("a statement of a `parallel` block cannot assign `n`, which is declared before the block or by another of its statements, since the statements run at once: give the statement a variable of its own, or change `n` after the block (Z4, F11)", ErrorText("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 4)], Errors("parallel {\n    mut a = 1\n    b = 2\n    a = 3\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 5)], Errors("data P(int X)\n\nmut p = P(1)\nparallel {\n    p.X = 2\n    q = 1\n}\nprint(p.X + q)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 7)], Errors("void Bump(mut int x) {\n    x = x + 1\n}\n\nmut n = 0\nparallel {\n    Bump(mut n)\n    m = 1\n}\nprint(n + m)\n"));
+        Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        mut x = i\n        x = x + 1\n        print(x)\n    }\n    y = 3\n}\nprint(y)\n"));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_takes_values_and_a_mutable_instance_only_after_copy()
+    {
+        // Z5: a value and an immutable instance with no word, a mutable instance after `copy`, and one read bare is `capture-needs-word` at
+        // the name; an instance the statement makes is its own; a read inside a `parallel` block of a statement reports once
+        const string box = "class Box(mut int N)\nclass Point(int X)\n\nint Get(Box x) => x.N\n\n";
+        Assert.Empty(Errors(box + "b = Box(1)\np = Point(2)\nn = 3\nparallel {\n    v = Get(copy b) + p.X + n\n    w = 1\n}\nprint(v + w)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(box + "b = Box(1)\nparallel {\n    v = Get(copy b)\n    w = b.N\n}\nprint(v + w)\n"));
+        Assert.Empty(Errors(box + "parallel {\n    for i in [1] {\n        b = Box(i)\n        print(b.N)\n    }\n    w = 2\n}\nprint(w)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(box + "b = Box(1)\nparallel {\n    parallel {\n        v = b.N\n        w = 1\n    }\n    z = 2\n}\nprint(v + w + z)\n"));
+    }
+
+    [Fact]
+    public void What_this_build_does_not_read_in_a_parallel_block_is_not_supported()
+    {
+        // Z1 (#525, Q14 (a), the default while the question is open): a `return` or a `break` that leaves a statement, where one of a loop
+        // inside the statement stays the loop's; Z5: `move` of a variable from before the block, and a method of the actor around it
+        NotSupportedAt(4, "Z1", "int F(int n) {\n    parallel {\n        if n > 1 {\n            return n\n        }\n        m = 1\n    }\n\n    return m\n}\n\nprint(F(1))\n");
+        NotSupportedAt(4, "Z1", "for i in [1, 2] {\n    parallel {\n        if i > 1 {\n            break\n        }\n        m = i\n    }\n    print(m)\n}\n");
+        Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        if i > 1 {\n            break\n        }\n        print(i)\n    }\n    m = 1\n}\nprint(m)\n"));
+        NotSupportedAt(7, "Z5, U12", "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nb = Box(1)\nparallel {\n    v = Take(move b)\n    w = 1\n}\nprint(v + w)\n");
+        const string actor = "actor A {\n    pub int Get() => 1\n\n    pub int Go() {\n        parallel {\n            x = @\n            y = 1\n        }\n\n        return x + y\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
+        NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "this.Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(7, "Z5", "actor B {\n    int n = 1\n\n    pub int Go() {\n        parallel {\n            m = 2\n            x = n\n        }\n\n        return x + m\n    }\n}\n\nb = spawn B()\nprint(b.Go())\n");
+        Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "2", StringComparison.Ordinal)));
+
+        // a pointer a statement takes from before the block, which this build does not take across (Z5, U12)
+        var pointer = Assert.Single(NotSupported(PointerAttempt + "mut long word = 5\nptr = &word\nparallel {\n    x = Look(ptr)\n    y = 1\n}\nprint(x + y)\n", "raw"));
+        Assert.StartsWith("14: a statement of a `parallel` block that takes `ptr`", pointer);
+        Assert.EndsWith("(Z5, U12)", pointer);
     }
 }
