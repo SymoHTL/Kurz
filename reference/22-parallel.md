@@ -452,10 +452,10 @@ the items' order on the caller's thread (Z10). `Min()` and `Max()` give the leas
 and `Max(selector)` the least and the greatest of the items' results, of a type a sort orders and
 ordered as a sort orders it (X8), as a `T?`, `null` for a view with no items, as Rust's
 `Iterator::min` gives an `Option<T>` (§6, "What a view gives", the owner, 2026-11-29, issue 525,
-comment 7253279135, Q16) *(assumed: the two forms, as `Sum` has them and as LINQ's `Min` has them)*.
+comment 7253279135, Q16) *(assumed: the two forms, as `Sum` has them and as LINQ's `Min` has them, the reading of the product pass of issue 525, comment 7250308116)*.
 A member the view does not have is `unknown-name` (V10). This build says `not supported` to `Min`
 and `Max` of a nullable type, to `Aggregate(func)` of a nullable type, and to `Sum` of a type
-narrower than 32 bits or of `decimal`.
+narrower than 32 bits or of `decimal` *(assumed: limits of this build, not put to the owner)*.
 
 Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
 ```kurz
@@ -533,12 +533,14 @@ owner, 2026-11-13, issue 525, comment 6850177383, Q2, "Lazy, run at read"). This
 in the expression that makes it, before one of its members or as the collection of a `for` loop, and
 says `not supported` to a view that stands anywhere else, a variable's value, an argument or a result
 among them, so that no view is read twice *(assumed: how this build reads the rule, as Z1 reads the
-block's)*. It runs the bodies one after another on the caller's thread, each member's over the items
-in their order, so that what a program prints is one of the orders a run at once can give and the
-view gives no speed (issue 525, comment 7250308116, Q15 (a), which the owner chose in comment
-7253279135, "Caller's thread, as Q13 (Recommended)"; section 6, "Threads"). `Any` and `All` end at the
-first item that decides, as a list's do in X12's case, and run no body past it *(assumed: how this build
-reads Q15 (a))*.
+block's, not put to the owner, in the place of the compile error `chain-read-twice` at a second read
+that the product pass of issue 525, comment 7250308116, proposed)*. It runs the bodies one after
+another on the caller's thread, each member's over the items in their order, so that what a program
+prints is one of the orders a run at once can give and the view gives no speed (issue 525, comment
+7250308116, Q15 (a), which the owner chose in comment 7253279135, "Caller's thread, as Q13
+(Recommended)"; section 6, "Threads"). `Any` and `All` end at the first item that decides, as a
+list's do in X12's case `strings/list-query-calls.kz`, and run no body past it *(assumed: how this
+build reads Q15 (a), not put to the owner)*.
 
 Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
 
@@ -588,7 +590,7 @@ lambda, so that an assignment of a variable it captured is `capture-assign` (F11
 `not supported` to a body that names `this`, a field, a method or a property of
 the type around it, to a body that is no lambda written at the call, and to a value that reaches a
 pointer or a view, that no word makes cross or that the build does not copy, as it does for a
-statement of a `parallel` block (Z5).
+statement of a `parallel` block (Z5) *(assumed: limits of this build, as Z5's, not put to the owner)*.
 
 Case: [parallel/view-copy.kz](../corpus/parallel/view-copy.kz)
 ```kurz
@@ -623,7 +625,7 @@ that the read does not keep, the case of the earliest item in the input's order 
 and the items after it that have not started stay unstarted (§6, "A body's error case", the owner,
 2026-11-13, issue 525, comment 6850177383, Q6, "Unwrap, earliest item (Recommended)"). This build
 says `not supported` to a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union, whose cases it
-does not take out at the read.
+does not take out at the read *(assumed: a limit of this build, not put to the owner)*.
 
 No case: this build gives no body an error case to take out.
 
