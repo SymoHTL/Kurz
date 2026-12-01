@@ -547,8 +547,8 @@ Case: [keywords/nested-and-before.kz](../corpus/keywords/nested-and-before.kz)
 
 A keyword cannot be declared as a built-in keyword, nor as another keyword (§9, rule 8). A built-in
 keyword is a core word of L18, a type's name of L19 or a word of a form that stands where a statement
-starts: `keyword`, `within`, `test`, `check`, `advance`, `mock`, `const`, `attempt`, `restart`, `stop`
-and `escalate`; `retry` and `every`, the keywords of `std/` (J14; §9, Q19 (a), and the owner, 2026-11-28,
+starts: `keyword`, `within`, `test`, `check`, `advance`, `mock`, `const`, `attempt`, `restart`, `stop`,
+`escalate` and `parallel` (Z1); `retry` and `every`, the keywords of `std/` (J14; §9, Q19 (a), and the owner, 2026-11-28,
 issue 667, comment 7240123573, Q25 (a)), are other keywords, which no file declares again; a keyword is
 declared once in a file. Each of these is `keyword-redefined` at the word. The words `retry` and `every`
 are no names in any file (§9, Q25 (a)), and a keyword's word is no name in its file, in the same places

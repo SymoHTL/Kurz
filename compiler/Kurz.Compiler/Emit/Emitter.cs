@@ -279,6 +279,12 @@ public sealed partial class Emitter
                 origin = lambda.Origin;
                 EmitLambdaFunction(lambda);
             }
+            else if (parallelStatements.Count > 0)
+            {
+                var statement = parallelStatements.Dequeue();
+                origin = statement.Origin;
+                EmitParallelStatement(statement); // Z1: a statement of a `parallel` block, after the function it stands in
+            }
             else if (prepared < tabled.Count)
             {
                 PrepareTable(tabled[prepared++]); // K6: what a table holds, which can name more functions
@@ -744,6 +750,9 @@ public sealed partial class Emitter
     {
         switch (statement)
         {
+            case Block { Parallel: true } p:
+                EmitParallel(p); // Z1, Z2: each statement on the scheduler's threads, its values in the scope around the block
+                break;
             case Block b:
                 EmitBlock(b);
                 break;

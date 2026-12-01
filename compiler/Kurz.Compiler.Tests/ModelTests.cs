@@ -249,8 +249,8 @@ public sealed class ModelTests
     /// </summary>
     private static Strand Sender(string name, int at, bool workers, Break broken) => new(name, at,
     [
-        new("Enqueue", "Pushed(state - 144, message)", _ => true, s => { s[Mail]++; s[at] = 1; }),
-        new("Enqueue", "int life = *Ptr<int>(state - 88)", _ => true, s => { s[at] = workers || s[Life] != 1 ? 2 : -1; }, ["if Threaded() || (life != 1 && life != 5) {"]),
+        new("Queued","Pushed(state - 144, message)", _ => true, s => { s[Mail]++; s[at] = 1; }),
+        new("Queued","int life = *Ptr<int>(state - 88)", _ => true, s => { s[at] = workers || s[Life] != 1 ? 2 : -1; }, ["if Threaded() || (life != 1 && life != 5) {"]),
         .. Woken(at, 2, -1, workers, broken),
     ]);
 
@@ -516,7 +516,7 @@ public sealed class ModelTests
     {
         var late = broken == Break.WaiterAfterEnqueue;
         Move stored = new("ReplyWaiter", "*Ptr<byte*>(reply + 8) = running", _ => true, s => { s[Waiter] = 1; s[at] = late ? 2 : 1; });
-        Move queued = new("Enqueue", "Pushed(state - 144, message)", _ => true, s => { s[Published] = 1; s[at] = late ? 1 : 2; });
+        Move queued = new("Queued","Pushed(state - 144, message)", _ => true, s => { s[Published] = 1; s[at] = late ? 1 : 2; });
         int Then(int[] s) => s[Returned] != 0 || s[Crashed] != 0 ? -1 : 7;
         return new("waiter", at,
         [
@@ -681,7 +681,7 @@ public sealed class ModelTests
         return new("waiter", at,
         [
             new("ReplyWaiter", "*Ptr<byte*>(reply + 8) = running", _ => true, s => { s[Waiter] = 1; s[at] = 1; }),
-            new("Enqueue", "Pushed(state - 144, message)", _ => true, s => { s[Published] = 1; s[at] = 2; }),
+            new("Queued","Pushed(state - 144, message)", _ => true, s => { s[Published] = 1; s[at] = 2; }),
             new("Answer", "TimerAdd(reply)", _ => true, s => { s[Listed] = 1; s[at] = 3; }),
             new("Answer", "while ReplyState(reply) == 0 && !Waited(reply)", _ => true, s =>
             {
@@ -871,7 +871,7 @@ public sealed class ModelTests
                 s[Link + s[at + 1]] = message;
                 s[at] = broken == Break.WakeBeforeLink ? (last ? -1 : place + 3) : place + 2;
             });
-            Move woken = new("Enqueue", "Wake(state)", _ => true, s =>
+            Move woken = new("Queued","Wake(state)", _ => true, s =>
             {
                 s[Wakes]++;
                 s[at] = broken == Break.WakeBeforeLink ? place + 2 : (last ? -1 : place + 3);

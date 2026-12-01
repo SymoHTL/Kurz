@@ -2299,9 +2299,9 @@ public sealed partial class Checker
             return;
         }
 
-        if (captured)
+        if (Taken(variable, captured, name.Name, "change @") is { } taken)
         {
-            Report(ErrorIds.CaptureAssign, line, $"a lambda reads `{name.Name}` and cannot change it (F11)");
+            Report(ErrorIds.CaptureAssign, line, taken);
         }
         else if (!variable.Mut)
         {
@@ -3704,9 +3704,9 @@ public sealed partial class Checker
         }
 
         var path = string.Join(".", members.Select(m => m.Member).Prepend(name.Name));
-        if (captured)
+        if (Taken(variable, captured, name.Name, "pass @ as `mut`") is { } taken)
         {
-            Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{name.Name}` and cannot pass it as `mut` (F11)");
+            Report(ErrorIds.CaptureAssign, a.Line, taken);
         }
         else if (!variable.Mut)
         {

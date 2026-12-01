@@ -4016,7 +4016,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         // the error line names the scheduler's own line where the fault is, the call of `Burn` that did not fit, in the edited runtime's file
-        const string at = "pub void Enqueue(long index, long number, byte* message, bool bounded, long bound, string file, int line) {\n    sys.Entered()\n";
+        const string at = "void Queued(long index, long number, byte* message, bool bounded, long bound, string file, int line, long clock) {\n    sys.Entered()\n";
         var run = BuildAndRun(text, Burning("runtime/common/runtime.kz", at), "actor-fault-scheduler");
         var (crashes, rest) = Logged(run.Error);
         Assert.Empty(crashes);
@@ -4188,7 +4188,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(s.Go())
 
             """;
-        const string at = "pub void Enqueue(long index, long number, byte* message, bool bounded, long bound, string file, int line) {\n    sys.Entered()\n";
+        const string at = "void Queued(long index, long number, byte* message, bool bounded, long bound, string file, int line, long clock) {\n    sys.Entered()\n";
         (string Path, string Old, string New)[] edits = [("runtime/common/runtime.kz", at, Check + at + "    CheckArmed()\n"), Armed("CheckArm()")];
         var run = BuildAndRun(text, ListTests.Edited(edits), "actor-check-scheduler");
         var (crashes, rest) = Logged(run.Error);
