@@ -131,6 +131,8 @@ public static class SyntaxCopy
                 ParenthesizedExpression p => p with { Inner = Expression(p.Inner) },
                 SpawnExpression s => s with { Call = (CallExpression)Expression(s.Call), Policy = s.Policy is { Block: { } block } p ? p with { Block = (LambdaExpression)Expression(block) } : s.Policy },
                 AttemptExpression a => a with { Body = Block(a.Body) },
+                LoopExpression l => l with { Body = Block(l.Body) },
+                KeywordExpression k => k with { Expansion = Block(k.Expansion) },
                 _ => throw new InvalidOperationException($"the expression `{e.GetType().Name}` has no copy"),
             };
         }
@@ -169,7 +171,8 @@ public static class SyntaxCopy
             WhileStatement w => w with { Condition = Expression(w.Condition), Body = Block(w.Body) },
             ForInStatement f => f with { Collection = Expression(f.Collection), Body = Block(f.Body), Second = f.Second is null ? null : f.Second with { } },
             MatchStatement m => m with { Subject = Expression(m.Subject), Arms = m.Arms.Select(Arm).ToList() },
-            BreakStatement or ContinueStatement => s with { },
+            BreakStatement b => b with { Value = Optional(b.Value) },
+            ContinueStatement => s with { },
             ReturnStatement r => r with { Value = Optional(r.Value) },
             ThrowStatement t => t with { Value = Optional(t.Value) },
             RawBlock r => r with { Body = Block(r.Body) },

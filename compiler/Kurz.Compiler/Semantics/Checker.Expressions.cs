@@ -117,6 +117,8 @@ public sealed partial class Checker
                 return CheckLambda(l, (expected is null ? null : Types.NonNull(expected) ?? expected) as FunctionType, given: given);
             case MatchExpression m:
                 return new Typed(CheckMatch(m.Subject, m.Arms, isExpression: true, expected, m.Line).Type);
+            case LoopExpression l:
+                return CheckLoopExpression(l, expected, statement: false).Type; // C11
             case WithExpression w:
                 return CheckWith(w);
             case ElseExpression e:
@@ -127,6 +129,8 @@ public sealed partial class Checker
                 return CheckSpawn(s); // U2
             case AttemptExpression a:
                 return CheckAttempt(a, expected, keepCases); // U46
+            case KeywordExpression k:
+                return CheckKeywordExpression(k, expected, keepCases, given); // J11
             default:
                 throw new InvalidOperationException(expression.GetType().Name);
         }
@@ -654,6 +658,19 @@ public sealed partial class Checker
         return Typed.Error;
     }
 
+    /// <summary>
+    /// T2: the largest or the smallest value of a number type, C#'s <c>MaxValue</c> and <c>MinValue</c> (section 4, the owner, 2026-11-29,
+    /// issue 626, comments 7253279344, Q3, and 7258003647, Q-M): the ends of an integer type's range (T3), the largest finite <c>float</c>
+    /// or <c>double</c> and its negation, and <c>decimal</c>'s, each a constant, which folds as a literal does (T6).
+    /// </summary>
+    private static Typed Limit(PrimitiveType type, bool max) => type.Kind switch
+    {
+        Primitive.Float => new Typed(type, new RealConstant(max ? float.MaxValue : float.MinValue)),
+        Primitive.Double => new Typed(type, new RealConstant(max ? double.MaxValue : double.MinValue)),
+        Primitive.Decimal => new Typed(type, new DecimalConstant(max ? decimal.MaxValue : decimal.MinValue)),
+        _ => new Typed(type, new IntegerConstant(max ? Types.Range(type).Max : Types.Range(type).Min)),
+    };
+
     private Typed CheckMember(MemberAccess m)
     {
         if (fieldGets.TryGetValue(m, out var pass))
@@ -738,6 +755,11 @@ public sealed partial class Checker
             {
                 model.RecordMonotonicRead(m); // S25: the monotonic clock (section 12, the owner, 2026-11-04, the monotonic clock, Q1 (a))
                 return new Typed(Types.Instant);
+            }
+
+            if (m.Member is "MaxValue" or "MinValue" && Types.ByName.TryGetValue(n.Name, out var number) && Types.IsNumber(number))
+            {
+                return Limit(number, m.Member == "MaxValue"); // T2
             }
 
             if (IsBuiltInName(n.Name) || functions.ContainsKey(n.Name))

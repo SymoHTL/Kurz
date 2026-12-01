@@ -134,12 +134,15 @@ public sealed partial class Checker
 
     /// <summary>
     /// Whether the expression runs a call as it runs: a call, a <c>spawn</c>, an <c>attempt</c>, which waits for its child as a call waits
-    /// (U49), a property's read, a <c>match</c> with a statement in an arm, or a part that does (U17, M7).
+    /// (U49), a property's read, a <c>match</c> with a statement in an arm, a <c>loop</c>, whose body is statements (C11), a keyword's use with a statement before its value (J11), or a
+    /// part
+    /// that does (U17, M7).
     /// </summary>
     private bool Calls(Expression e) =>
-        e is CallExpression or SpawnExpression or AttemptExpression
+        e is CallExpression or SpawnExpression or AttemptExpression or LoopExpression
         || model.PropertyCallOf(e) is not null
         || (e is MatchExpression m && m.Arms.Any(a => a.Body is Block))
+        || e is KeywordExpression { Expansion.Statements.Count: > 1 }
         || Parts(e).Any(Calls);
 
     private void Conflict(IReadOnlyList<Held> held, object node, Change change)
@@ -167,8 +170,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// The expressions directly inside one that the checker read as its parts, as they run with it; a lambda's body runs when the
-    /// lambda is called, what stands after <c>mut</c> is passed, not read, a statement of an arm is read on its own, and the call
-    /// <c>T.Make</c> became stands for <c>T.Make</c> (T33).
+    /// lambda is called, what stands after <c>mut</c> is passed, not read, a statement of an arm or of a keyword's expansion is read on its
+    /// own, and the call <c>T.Make</c> became stands for <c>T.Make</c> (T33).
     /// </summary>
     private IEnumerable<Expression> Parts(Expression e) => e switch
     {
@@ -187,6 +190,7 @@ public sealed partial class Checker
         MatchExpression m => [m.Subject, .. ArmValues(m.Arms)],
         ElseExpression x => [x.Call, .. ArmValues(x.Arms)],
         SpawnExpression s => [s.Call],
+        KeywordExpression k => ValueOf(k.Expansion), // J11: its value, the last statement of the block it fills
         _ => [],
     };
 
@@ -202,7 +206,7 @@ public sealed partial class Checker
 
     /// <summary>
     /// The changes made while the expression runs: the arguments after <c>mut</c> and the <c>mut</c> methods of its calls, and the
-    /// assignments and the calls in the statements of its arms.
+    /// assignments and the calls in the statements of its arms and of a keyword's expansion (J11).
     /// </summary>
     private IEnumerable<(object Node, Change Change)> Muts(Expression e)
     {
@@ -213,6 +217,8 @@ public sealed partial class Checker
         {
             MatchExpression m => Muts(m.Subject).Concat(m.Arms.SelectMany(a => Muts(a.Body))),
             ElseExpression x => Muts(x.Call).Concat(x.Arms.SelectMany(a => Muts(a.Body))),
+            LoopExpression l => Muts(l.Body), // C11: the statements of its body
+            KeywordExpression k => Muts(k.Expansion),
             _ => own.Concat(Parts(e).SelectMany(Muts)),
         };
     }
@@ -230,6 +236,7 @@ public sealed partial class Checker
         MatchStatement m => Muts(m.Subject).Concat(m.Arms.SelectMany(a => Muts(a.Body))),
         ReturnStatement { Value: { } v } => Muts(v),
         ThrowStatement { Value: { } v } => Muts(v),
+        BreakStatement { Value: { } v } => Muts(v),
         RawBlock r => Muts(r.Body),
         WithinStatement w => Muts(w.Bound).Concat(Muts(w.Body)),
         AssertionStatement a => Muts(a.Condition),
@@ -305,6 +312,10 @@ public sealed partial class Checker
                 return ArmValues(m.Arms).SelectMany(HeldBy).ToList();
             case ElseExpression x:
                 return ArmValues(x.Arms).SelectMany(HeldBy).ToList();
+            case LoopExpression l:
+                return LoopValues(l).SelectMany(HeldBy).ToList(); // C11: the values its breaks give, as a `match` holds its arms'
+            case KeywordExpression k:
+                return ValueOf(k.Expansion).SelectMany(HeldBy).ToList(); // J11: its value, as an arm's
             case LambdaExpression l:
                 return Captured(l);
             default:
@@ -319,13 +330,16 @@ public sealed partial class Checker
     /// <summary>
     /// The variables that the lambdas in an expression read and that its value can keep (the owner, 2026-10-25, "Refuse, as Rust's
     /// borrow" and "Refuse if it can keep it"): a lambda's own, and those of the parts of a value of a type that can hold a function
-    /// value, a call's result, a <c>with</c>, a field and an arm's value among them. A value of another type keeps none, as Rust's
+    /// value, a call's result, a <c>with</c>, a field, an arm's value and the value of a <c>loop</c>'s <c>break</c> among them. A value of another type keeps none, as Rust's
     /// borrow of a closure ends with a call whose result does not hold it.
     /// </summary>
     private IReadOnlyList<Held> Kept(Expression e) =>
         e is LambdaExpression l ? Captured(l)
-        : model.HasType(e) && HoldsFunction(model.TypeOf(e).Type, []) ? Parts(e).SelectMany(Kept).ToList()
+        : model.HasType(e) && HoldsFunction(model.TypeOf(e).Type, []) ? Parts(e).Concat(LoopValues(e)).SelectMany(Kept).ToList()
         : [];
+
+    /// <summary>C11: the values the breaks of a <c>loop</c> give, which the checker read as statements of its body; none for any other expression.</summary>
+    private List<Expression> LoopValues(Expression e) => e is LoopExpression l && loopExits.TryGetValue(l, out var exits) ? exits.Given : [];
 
     /// <summary>
     /// Whether a value of the type can hold a function value: a function type, a type parameter, which may stand for one, a list or
