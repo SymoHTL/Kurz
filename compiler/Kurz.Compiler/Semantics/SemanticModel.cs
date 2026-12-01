@@ -574,6 +574,9 @@ public sealed class SemanticModel
     /// <summary>The type of an expression, and its value where it is a constant; for a call that stands as a value, its success (O2).</summary>
     public Typed TypeOf(Expression expression) => types.TryGetValue(expression, out var t) ? t : throw Missing("expression", expression.Line);
 
+    /// <summary>The type of an expression the checker read, null for one it did not reach.</summary>
+    internal Typed? TryTypeOf(Expression expression) => types.GetValueOrDefault(expression);
+
     /// <summary>Whether the checker typed the expression.</summary>
     public bool HasType(Expression expression) => types.ContainsKey(expression);
 

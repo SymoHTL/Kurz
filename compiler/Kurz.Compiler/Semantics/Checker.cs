@@ -49,6 +49,8 @@ public sealed partial class Checker
     private readonly Dictionary<string, VariableSymbol> statics = new(StringComparer.Ordinal); // R13: that state, which every function reaches, at the error type while its declaration is not checked
     private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
     private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a))
+    private readonly HashSet<KeywordExpression> entries = new(ReferenceEqualityComparer.Instance); // J12: the uses' values that fill a list a keyword names
+    private readonly HashSet<string> entriesWithoutValue = new(StringComparer.Ordinal); // J12: the keywords whose `keyword-place` for a value-less entry was reported (Q38 (a))
     private readonly Dictionary<DataSymbol, List<DataSymbol>> baseCycles = [];
     private readonly Dictionary<string, KurzType> topLevel = new(StringComparer.Ordinal);
     private readonly List<VariableSymbol> declared = [];
@@ -759,7 +761,77 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
+        if (!typed.IsError && Types.IsVoid(typed.Type) && entries.Contains(k))
+        {
+            // J12: an entry is the template's value, so a template that ends in a call with no value is `keyword-place` at the declaration,
+            // once, with J11's text, as one that ends in a declaration or a loop is (record section 9, Q38 (a)); the entry reports nothing more (E1)
+            if (entriesWithoutValue.Add(keyword.Word))
+            {
+                Report(ErrorIds.KeywordPlace, keyword.Line, $"`{keyword.Word}` cannot stand as an expression: its template ends in no expression (Q11)");
+            }
+
+            return Typed.Error;
+        }
+
         return typed.IsError ? Typed.Error : new Typed(typed.Type);
+    }
+
+    /// <summary>
+    /// J12: each entry of a list keywords fill is a value the build computes (record section 9, Q34 (a)): what a parameter's default holds,
+    /// a literal, literals that T6 folds and a <c>data</c> value of such values (F12), and a lambda that captures nothing (the owner,
+    /// 2026-11-29, issue 667, Q41 asked again, "Capture-free lambda (Recommended)"); a use's expansion may name such a value first, as a
+    /// slot's binding does (J5; assumed: the build's reading). Any other entry is <c>keyword-entry-value</c> at its use.
+    /// </summary>
+    private void CheckEntries(ListLiteral list)
+    {
+        foreach (var entry in list.Items.OfType<KeywordExpression>())
+        {
+            if (model.TryTypeOf(entry) is not { IsError: false } || BuildKnown(entry, new HashSet<string>(StringComparer.Ordinal)))
+            {
+                continue;
+            }
+
+            Report(ErrorIds.KeywordEntryValue, entry.Line, $"the entry this use of `{entry.Expansion.Expands}` adds needs code at run time: an entry is a value the build computes, a literal, a `data` value of such values or a lambda that captures nothing (J12, Q34)");
+        }
+    }
+
+    /// <summary>J12: whether the build computes the value, with <paramref name="known"/> the names an expansion bound to such values before it.</summary>
+    private bool BuildKnown(Expression value, HashSet<string> known)
+    {
+        if (model.TryTypeOf(value) is { Constant: not null })
+        {
+            return true;
+        }
+
+        switch (value)
+        {
+            case KeywordExpression { Expansion.Statements: [.., ExpressionStatement last] } k:
+                foreach (var s in k.Expansion.Statements.SkipLast(1))
+                {
+                    var (name, bound) = s switch
+                    {
+                        VariableDeclaration { Value: { } v } d => (d.Name, v),
+                        AssignOrDeclare a => (a.Name, a.Value),
+                        _ => (null, null),
+                    };
+                    if (name is null || !BuildKnown(bound!, known))
+                    {
+                        return false;
+                    }
+
+                    known.Add(name);
+                }
+
+                return BuildKnown(last.Expression, known);
+            case NameExpression n:
+                return known.Contains(n.Name);
+            case LambdaExpression l:
+                return model.LambdaOf(l).Captures.Count == 0;
+            case CallExpression c:
+                return model.TryCallOf(c) is { Kind: CallKind.DataNew } && c.Arguments.All(a => BuildKnown(a.Value, known));
+            default:
+                return false;
+        }
     }
 
     private void CollectReserved(IEnumerable<Statement> statements)
@@ -2901,7 +2973,17 @@ public sealed partial class Checker
             return;
         }
 
+        if (v is { Filled: true, Value: ListLiteral filled })
+        {
+            entries.UnionWith(filled.Items.OfType<KeywordExpression>()); // J12: the uses' values, read as the list's items
+        }
+
         var t = CheckExpression(v.Value, declared, keepCases: Types.KeepsCases(declared));
+        if (v is { Filled: true, Value: ListLiteral list })
+        {
+            CheckEntries(list); // an entry whose own reading has its error reports nothing more (E1)
+        }
+
         var type = declared ?? t.Type;
         if (Types.IsVoid(t.Type))
         {
