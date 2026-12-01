@@ -751,9 +751,9 @@ public sealed partial class Checker
         }
 
         var path = string.Join(".", fields.Select(m => m.Member).Prepend(name.Name));
-        if (captured)
+        if (Taken(variable!, captured, name.Name, "change @") is { } taken)
         {
-            Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{name.Name}` and cannot change it (F11)");
+            Report(ErrorIds.CaptureAssign, a.Line, taken);
         }
         else if (!variable!.Mut)
         {
@@ -1415,9 +1415,9 @@ public sealed partial class Checker
                         return Types.Error;
                     }
 
-                    if (captured)
+                    if (Taken(variable, captured, n.Name, "assign @") is { } taken)
                     {
-                        Report(ErrorIds.CaptureAssign, place.Line, $"a lambda reads `{n.Name}` and cannot assign it (F11)");
+                        Report(ErrorIds.CaptureAssign, place.Line, taken);
                     }
                     else if (!variable.Mut)
                     {

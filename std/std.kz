@@ -452,6 +452,121 @@ pub void HeapReset(byte* heap) {
     sys.Left()
 }
 
+// The heap `from` taken over whole by the heap `into`, so that every block `from` holds is a block of `into`
+// with no copy, as a statement of a `parallel` block gives its heap to the code around the block at its end
+// (section 6, "Copy in, take over out": the owner, 2026-11-29, issue 525, comment 7253577417): each page of
+// `from` named `into` by the words of its piece's table and put in front of the pages of `into`, so that
+// `HeapReset`'s walk to the first page of `into` reaches it; its blocks of more than 262144 bytes named
+// `into` by their headers and put in front of those of `into`; its free blocks put in front of those of
+// `into` of each size class, or its table taken where `into` has none; and its record, the rest of its newest
+// page and its table where `into` keeps its own given to the size classes of `into` (`Spread`). The bytes of
+// the newest page of `into` stay the ones its allocations take next. Nothing may use `from` after it. The
+// code that holds `into` calls it, once the code that held `from` ended.
+pub void HeapTake(byte* into, byte* from) {
+    sys.Entered()
+    raw {
+        byte* rest = *Ptr<byte*>(from)
+        byte* end = *Ptr<byte*>(from + 8)
+        byte* newest = *Ptr<byte*>(from + 16)
+        byte* big = *Ptr<byte*>(from + 24)
+        long* gone = *Ptr<long*>(from + 32)
+
+        mut byte* page = newest
+        mut byte* oldest = newest
+        while page != null {
+            long* table = Ptr<long>(long(page) & -1048576)
+            long at = (long(page) & 1048575) >> 8
+            mut long i = 0
+            while i < *Ptr<long>(page + 8) >> 8 {
+                table[at + i] = long(into)
+                i = i + 1
+            }
+
+            oldest = page
+            page = *Ptr<byte*>(page)
+        }
+
+        *Ptr<byte*>(oldest) = *Ptr<byte*>(into + 16)
+        *Ptr<byte*>(into + 16) = newest
+
+        mut byte* block = big
+        mut byte* last = null
+        while block != null {
+            *Ptr<byte*>(block + 24) = into
+            last = block
+            block = *Ptr<byte*>(block + 8)
+        }
+
+        if last != null {
+            byte* first = *Ptr<byte*>(into + 24)
+            *Ptr<byte*>(last + 8) = first
+            if first != null {
+                *Ptr<byte*>(first + 16) = last
+            }
+
+            *Ptr<byte*>(into + 24) = big
+        }
+
+        mut long* heads = *Ptr<long*>(into + 32)
+        if heads == null && gone != null {
+            heads = gone
+            *Ptr<long*>(into + 32) = gone
+            if into == serving {
+                servingHeads = gone
+            }
+        } else if gone != null {
+            mut long k = 0
+            while k < 16 {
+                long taken = gone[k]
+                if taken != 0 {
+                    mut long tail = taken
+                    while *Ptr<long>(tail) != 0 {
+                        tail = *Ptr<long>(tail)
+                    }
+
+                    *Ptr<long>(tail) = heads[k]
+                    heads[k] = taken
+                }
+
+                k = k + 1
+            }
+
+            Spread(heads, Ptr<byte>(gone), Ptr<byte>(gone) + 128)
+        }
+
+        if heads == null {
+            heads = Heads(into)
+        }
+
+        if heads != null {
+            Spread(heads, rest, end)
+            Spread(heads, from, from + 48)
+        }
+    }
+
+    sys.Left()
+}
+
+// The bytes from `p` to `end`, a multiple of 16 bytes at an address that is one, given to the size classes of
+// the table `heads` as free blocks, each the largest of its class that fits in what is left (`HeapTake`).
+void Spread(long* heads, byte* p, byte* end) {
+    raw {
+        mut long at = long(p)
+        while long(end) - at >= 16 {
+            mut long room = 16
+            mut long k = 0
+            while room * 2 <= long(end) - at && k < 14 {
+                room = room * 2
+                k = k + 1
+            }
+
+            *Ptr<long>(at) = heads[k]
+            heads[k] = at
+            at = at + room
+        }
+    }
+}
+
 // `room` bytes from the newest page of `heap`, which takes a new page where that page is too small: twice
 // the size of the one before it, up to 65536 bytes, and the smallest power of two that holds the page's
 // header and `room` where that is larger. The rest of a page left behind is not carved again. Null where

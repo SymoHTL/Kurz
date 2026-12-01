@@ -7,9 +7,9 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
   skipped, the two-byte line break of Windows editors read as one, in a `"""` block too), `Syntax/`
   turns it into tokens and a syntax tree (the syntax of chapters 1 to 11: every declaration,
   statement and expression form the reference shows; and chapter 21's keywords, each use where a
-  statement stands filled from its template, the section "What the parser fills of a keyword"), `Semantics/` checks a tree the parser read
+  statement stands filled from its template, the section "What the parser fills of a keyword", and chapter 22's `parallel` block), `Semantics/` checks a tree the parser read
   without an error against the rules of chapters 1 to 3, 5, 6, 8 to 10, the raw forms of 11 and
-  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10) (the section "What the checker reads" below) and says `not supported` to a construct of the
+  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10), and 22's `parallel` block (the section "What the checker reads" below) and says `not supported` to a construct of the
   other chapters, and keeps what it found out, node by node, for a code generator
   (`Semantics/SemanticModel.cs`: the type and constant of every expression, the variable or
   function every name means, the variable every declaration makes, the function every call picks
@@ -2252,6 +2252,28 @@ choice Rust refuses raises `invalid-ordering-at-run-time` at the call's line (`E
 `EmitterTests` pins the instructions and the choice). A view crossing into an actor, or out of one as
 a waiting call's result, is the checker's `pointer-crosses`, as a pointer's crossing is (U12, R19).
 
+A `parallel` block (Z1) of two or more statements is emitted as one child for each statement, made as
+an `attempt`'s child is (`ParallelNew`, U46), in `Emit/Emitter.Parallel.cs`: each statement is a function
+of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out)`, which gives the result of the function
+around the block where that is a union, so that a case the statement does not keep leaves through it,
+and else nothing, and which writes the values the statement declares into `%out`. Its message runs it
+on the child's stack in a heap of its own (`ParallelHeapNew`), into which what the statement takes is
+copied at its start as a lambda's environment crosses (`CopyEnvironmentInto`). The code around the
+block queues every statement with one clock (`ParallelNow`, `ParallelQueued`) and waits on each in the
+order they are written (`ParallelWaited`), and then, where every statement ran to its end, takes over
+each statement's heap (`std.HeapTake`) and declares the values in the scope around the block, so that
+they live to the end of that scope with no copy (Z2); where the earliest case a statement does not keep
+leaves, the values of the other statements are let go of first (Z6); and where a statement crashed,
+ended or was dropped at its deadline, it takes over the heaps of those that ran, frees the others and
+raises, at that statement's line, the crash of the earliest such statement (`ParallelCrashed`),
+`actor-gone` or `call-timeout` (Z7). A fall of the code while it waits on a statement, a crash of a
+call of its chain, takes the replies of the statements after it off their messages
+(`ParallelUnhooked`), since their replies stand in the frame the fall gives back. A block of one
+statement is emitted as that statement in place. What this build leaves: a statement's heap that the
+fall finds unstarted, or answered and not taken, is not freed; and the trace of a statement's crash
+names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
+2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").
+
 ### The tests and `check`
 
 `check condition` (Y6) is emitted in every build: its condition, and where it is one of the six
@@ -2403,10 +2425,12 @@ runtime runs, each message on a stack of its own ("The runtime"), its state word
 each reply of its calls by a swap, changed by atomic operations that hold on any number of threads ("What the
 emitter emits"), while the lifetimes of the message a crash's swap reads and of the record of the waiter's actor,
 which the owner of a reply reads after its store, hold where no worker thread runs, in a program on one thread with no line `threads`
-(U35): the start of a program built for Linux with a `spawn` reads `KURZ_THREADS` and ends with `threads-variable`
+(U35): the start of a program built for Linux with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
+`KURZ_THREADS` and ends with `threads-variable`
 where U35 refuses its value, `0` among them, and otherwise keeps the count it gives, or the cores the process may use
 where it is not set, counted as Rust 1.90.0's `available_parallelism` counts them, its affinity and the CPU quota of its
-control group (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` where that count is more
+control group (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
+block where that count is more
 than 1 (`workersAsked`, `WorkersStart`; the paragraph of the worker threads), a program run with `KURZ_THREADS` set to 1 or in a
 process that may use one core, and every test of `kurz test`, running every actor on the main thread, as a case marked
 `// threads: 1` runs; `ActorTests`, whose programs hold the actors of that one thread, runs each with `KURZ_THREADS` set to 1,
@@ -3314,6 +3338,16 @@ keep a lambda and the corpus case of a throw in the text of an instantiation, ev
 `ThrowSets.Kinds`, the walk of every corpus case and of `std/`, a runtime that
 throws nothing, and a kind of `RuntimeKind` for each run-time row of the error table and one for `invalid-argument`
 after them.
+
+The checker reads chapter 22's `parallel` block (`Semantics/Checker.Parallel.cs`): its statements in
+the scope around it (Z2), a name a statement written after another declares standing, while that other
+is read, for a variable of the error type that counts as a sibling's; `sibling-read` at a read of a
+sibling's variable (Z3); `capture-assign` at a change of a variable from before the block or of a
+sibling, in the places that give it for a lambda (Z4, F11); and what a statement takes from before the
+block by U12's crossing, `capture-needs-word` at a mutable instance read without `copy` (Z5). It says
+`not supported` to a `return`, `break` or `continue` that would leave a statement, to `move` of a
+variable from before the block, to a statement that names `this` or a member of the type around it, and
+to a value that reaches a pointer or a view, that no word makes cross or that the build does not copy.
 
 ### What the checker does not read
 
