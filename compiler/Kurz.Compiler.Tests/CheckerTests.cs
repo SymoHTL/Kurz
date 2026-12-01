@@ -3689,6 +3689,32 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_format_after_a_hole_s_colon_is_a_standard_numeric_format_of_a_number()
+    {
+        // X13 (issue 626, Q4, Q-G, Q-E/I, Q-M, Q4-B and Q4-D): D, E, F, G, N, P and X in either case, with a precision of 0 to 99 or none,
+        // read by the build; D and X take an integer, the others every number type, and a nullable number takes its number's formats
+        Clean("n = 5\nprint(\"{n:D3}|{n:x}|{n:E2}|{n:F}|{n:G0}|{n:n1}|{n:P99}|{n:X00}\")");
+        Clean("d = 2.5\nfloat f = 1\nm = 1.5m\nprint(\"{d:F2}|{f:e}|{m:N0}|{d:G17}|{m:p}\")");
+        Clean("int? n = null\ndouble? d = 1.5\nprint(\"{n:D3}|{d:F1}\")");
+        Clean("ulong u = 7\nsbyte s = -1\nprint(\"{u:X16}|{s:X}|{(u > 1 ? 1 : 2):D2}\")");
+        Clean("n = 5\nLog.Information(\"n {n:D3}\")");
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:Q}\")"));
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:F100}\")"));
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:}\")"));
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:C2}\")")); // Q-G: no C, which takes a culture
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:F2 }\")"));
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:0.00}\")")); // no custom format
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("s = \"a\"\nprint(\"{s:F2}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("string? s = null\nprint(\"{s:F2}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("b = true\nprint(\"{b:D}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("d = 2.5\nprint(\"{d:D}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("m = 2.5m\nprint(\"{m:x2}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("double? d = null\nprint(\"{d:X}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 3)], Errors("s = \"a\"\nprint(\n    \"{s:F2}\")")); // at the hole's line
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("s = \"a\"\nLog.Information(\"s {s:F2}\")")); // in a log call's template
+    }
+
+    [Fact]
     public void A_nullable_type_is_its_type_or_null_and_a_call_of_one_is_a_value_of_it()
     {
         // N1, N8: a call's nullable result is the value, not the success of an outcome list; N4: `??` gives the type it makes nullable
@@ -7936,6 +7962,7 @@ public sealed class CheckerTests
     [Theory]
     [InlineData("bool Check() => true\n\nconst assert(Check(), \"x\")", "6: a call in a `const assert`, which the build does not evaluate while the program compiles (T37)")]
     [InlineData("const assert([1, 2] == [1, 2], \"x\")", "4: a condition of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name` and constant type arguments (T37)")]
+    [InlineData("const assert(true, \"{1:D3}\")", "4: a format in a hole of the text of a `const assert`, `D3`, which the build writes when the program runs (X13, T37)")]
     [InlineData("const assert(true, \"{1.5}\")", "4: a hole of the text of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name` and constant type arguments (T37)")]
     public void A_const_assert_beyond_what_the_build_evaluates_is_not_supported(string program, string expected)
     {

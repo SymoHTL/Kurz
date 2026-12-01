@@ -2991,12 +2991,29 @@ public sealed partial class Parser
             }
 
             var hole = (HolePart)part;
+            // X13: a `:` outside parentheses, brackets and braces starts the hole's format, as in C#; the format is no Kurz text, so the
+            // hole is lexed once into a bag nobody reads to find that `:`, and the expression before it is lexed again below
+            var end = hole.Offset + hole.Source.Length;
+            string? format = null;
+            if (FormatColon(new Lexer(source, new DiagnosticBag(), hole.Offset, end).Lex()) is ({ } colon, var question))
+            {
+                if (question is not null)
+                {
+                    // T40: a `:` outside parentheses in a hole starts its format in C#, so a conditional stands there in parentheses, `{(c ? a : b)}`
+                    // *(assumed: Q-A of issue 626, comment 7256204901, at its default)*
+                    throw new ParseError(question.Line, "a conditional in an interpolation stands in parentheses, `{(c ? a : b)}`, as in C#, where a `:` in a hole starts its format (T40)");
+                }
+
+                format = hole.Source[(colon.Offset - hole.Offset + 1)..];
+                end = colon.Offset;
+            }
+
             // the hole's lexer reports into a bag of its own, and its errors go the way of every report: a
             // speculative parse that is rewound lexes the hole again, so they wait in `pending` with the rest;
             // a line it flagged is a bad line of this parser too, so that the inner parse failing on that
             // token adds no second `syntax`
             var holeBag = new DiagnosticBag();
-            var holeTokens = new Lexer(source, holeBag, hole.Offset, hole.Offset + hole.Source.Length).Lex();
+            var holeTokens = new Lexer(source, holeBag, hole.Offset, end).Lex();
             foreach (var diagnostic in holeBag.Items)
             {
                 Keep(diagnostic);
@@ -3019,16 +3036,38 @@ public sealed partial class Parser
                 throw new ParseError(inner.Current.Line, $"an interpolation holds one expression; found {inner.Current}"); // E1: the line of that token
             }
 
-            if (expression is ConditionalExpression conditional)
-            {
-                // T40: a `:` outside parentheses in a hole starts its format in C#, so a conditional stands there in parentheses, `{(c ? a : b)}`
-                // *(assumed: Q-A of issue 626, comment 7256204901, at its default)*
-                throw new ParseError(conditional.Line, "a conditional in an interpolation stands in parentheses, `{(c ? a : b)}`, as in C#, where a `:` in a hole starts its format (T40)");
-            }
-
-            segments.Add(new HoleSegment(expression, hole.Source));
+            segments.Add(new HoleSegment(expression, hole.Source[..(end - hole.Offset)], format));
         }
 
         return new StringLiteral(token.Line, segments);
+    }
+
+    /// <summary>
+    /// X13: the first `:` of a hole's tokens outside parentheses, brackets and braces, which starts the hole's format, with the first `?`
+    /// before it at that depth, the conditional of T40 that stands in parentheses; null for a hole with no such `:`.
+    /// </summary>
+    private static (Token Colon, Token? Question)? FormatColon(IReadOnlyList<Token> tokens)
+    {
+        var depth = 0;
+        Token? question = null;
+        foreach (var token in tokens)
+        {
+            switch (token.Kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace:
+                    depth++;
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace:
+                    depth--;
+                    break;
+                case TokenKind.Question when depth == 0:
+                    question ??= token;
+                    break;
+                case TokenKind.Colon when depth == 0:
+                    return (token, question);
+            }
+        }
+
+        return null;
     }
 }
