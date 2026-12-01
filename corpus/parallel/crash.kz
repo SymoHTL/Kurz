@@ -1,0 +1,11 @@
+// expect: throws index-out-of-range at 9
+// rules: Z7
+
+// a statement's exception is the caller's own, at the statement's line
+mut xs = List<int>()
+xs.Add(1)
+parallel {
+    a = 1
+    b = xs[1]
+}
+print(a + b)

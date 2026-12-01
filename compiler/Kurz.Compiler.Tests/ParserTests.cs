@@ -92,6 +92,12 @@ public sealed class ParserTests
     [InlineData("print(1..n << 1)", "(call print (.. (int 1) (<< n (int 1))))")]
     [InlineData("print(a < 1..n)", "(call print (< a (.. (int 1) n)))")]
     [InlineData("print(1..n == r)", "(call print (== (.. (int 1) n) r))")]
+    [InlineData("print(a ?? b ? c : d)", "(call print (?: (?? a b) c d))")] // T40: less tightly than `??`, as in C#
+    [InlineData("print(a ? b : c ? d : e)", "(call print (?: a b (?: c d e)))")] // grouping to the right
+    [InlineData("print(a ? b ? c : d : e)", "(call print (?: a (?: b c d) e))")]
+    [InlineData("print(a || b ? c + 1 : d)", "(call print (?: (|| a b) (+ c (int 1)) d))")]
+    [InlineData("print(a ?\n    b :\n    c)", "(call print (?: a b c))")] // L4: the line goes on after the `?` and the `:`
+    [InlineData("print(a ? b?.c : d?[0])", "(call print (?: a (?. b c) (index d (int 0))))")] // N5: `?.` and `?[` stay N5's
     public void Operators_bind_as_t18_t22_t12_and_n4_say(string program, string tree)
     {
         // T18, T22 and T12: "the precedence they have in C#", `+%` and `-%` with `+` and `-`, `*%` with `*`; N4: `??` as in C#;
@@ -1660,6 +1666,14 @@ public sealed class ParserTests
     {
         // L3: a comment runs to the end of its line, which an interpolation (L6) does not reach: text no rule gives a meaning (E4)
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(\"{x // note}\")"));
+    }
+
+    [Fact]
+    public void A_conditional_in_a_hole_stands_in_parentheses()
+    {
+        // T40 (assumed: Q-A of issue 626, comment 7256204901, at its default): a `:` in a hole starts its format, as in C#
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(\"{n > 0 ? 1 : 2}\")"));
+        Assert.Empty(Errors("print(\"{(n > 0 ? 1 : 2)}\")"));
     }
 
     [Fact]

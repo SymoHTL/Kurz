@@ -117,19 +117,59 @@ public sealed partial class Emitter
                 return EmitUnary(u, type);
             case BinaryExpression b:
                 return EmitBinary(b, type);
+            case ConditionalExpression c:
+                return Temp(EmitConditional(c, type), type);
             case ParenthesizedExpression p:
                 return EmitExpression(p.Inner);
             case WithExpression w:
                 return Temp(EmitWith(w), type);
             case MatchExpression m:
                 return Temp(EmitMatch(m.Subject, m.Arms, type)!, type);
+            case LoopExpression l:
+                return Temp(EmitLoop(l) ?? throw new InvalidOperationException($"a `loop` whose breaks give no value stands as a value at line {l.Line}: the checker reports it"), type);
             case ElseExpression el:
                 return Temp(EmitElse(el, asValue: true) ?? throw new InvalidOperationException($"`else` with a `void` success stands as a value at line {el.Line}: the checker reports it"), type);
             case LambdaExpression l:
                 return EmitLambda(l, (FunctionType)type);
+            case KeywordExpression k:
+                return Temp(EmitKeywordValue(k, type), type);
             default:
                 throw Unsupported(e.Line, ExpressionName(e));
         }
+    }
+
+    /// <summary>
+    /// J11: a keyword's use as an expression, the block its use fills emitted where the use is evaluated, its variables held to the block's
+    /// end: the statements before the last as statements, and the last, the expression, converted to the use's type into a slot that the
+    /// code after the block reads, as an arm's value of a <c>match</c> is (C9); a jump among the statements leaves the block as it leaves
+    /// any (J6), and the slot is then read by no path.
+    /// </summary>
+    private string EmitKeywordValue(KeywordExpression k, KurzType type)
+    {
+        var statements = k.Expansion.Statements;
+        var last = (ExpressionStatement)statements[^1];
+        var slot = fn.Alloca(Ir(type), "keyword");
+        var done = fn.Label("expanded");
+        InScope(() =>
+        {
+            for (var i = 0; i < statements.Count - 1 && !fn.Terminated; i++)
+            {
+                EmitStatement(statements[i]);
+            }
+
+            if (!fn.Terminated)
+            {
+                InRegion(() => fn.Emit($"store {Ir(type)} {Convert(Owned(last.Expression), TypeOf(last.Expression), type, last.Line)}, ptr {slot}"));
+            }
+        });
+
+        if (!fn.Terminated)
+        {
+            fn.Branch(done);
+        }
+
+        fn.Block(done);
+        return fn.Value($"load {Ir(type)}, ptr {slot}");
     }
 
     /// <summary>
@@ -642,6 +682,51 @@ public sealed partial class Emitter
 
             default:
                 throw Unsupported(b.Line, $"the operator `{op}`");
+        }
+    }
+
+    /// <summary>
+    /// T40: <c>c ? a : b</c>, a value of its own that the caller makes a temporary of: the condition, then <c>a</c> where it holds and
+    /// <c>b</c> where it does not, each run there alone, owned and converted to the conditional's type, and letting go of what it makes
+    /// there, as the right side of <c>??</c> does.
+    /// </summary>
+    private string EmitConditional(ConditionalExpression c, KurzType type)
+    {
+        var slot = fn.Alloca(Ir(type), "conditional");
+        var test = EmitExpression(c.Condition);
+        var then = fn.Label("then");
+        var other = fn.Label("otherwise");
+        var done = fn.Label("conditioned");
+        fn.CondBranch(test, then, other);
+        fn.Block(then);
+        EmitSide(c.Then, type, slot);
+        fn.Branch(done);
+        fn.Block(other);
+        EmitSide(c.Else, type, slot);
+        fn.Branch(done);
+        fn.Block(done);
+        return fn.Value($"load {Ir(type)}, ptr {slot}");
+    }
+
+    /// <summary>
+    /// T40: a side of a conditional into <paramref name="slot"/>: in place, or, where a test in the condition guards it for sets the
+    /// function lacks, as a guarded block's function, as the right side of <c>&amp;&amp;</c> is (R18).
+    /// </summary>
+    private void EmitSide(Expression side, KurzType type, string slot)
+    {
+        void Store(string target) => InRegion(() => fn.Emit($"store {Ir(type)} {Convert(Owned(side), TypeOf(side), type, side.Line)}, ptr {target}"));
+        var guards = NewGuards(side);
+        if (guards.Count == 0)
+        {
+            Store(slot);
+        }
+        else if (guards.Any(g => Known(g) == false))
+        {
+            fn.Unreachable(); // the condition showed a set the target cannot have
+        }
+        else
+        {
+            EmitGuarded(guards, side.Line, [slot], given => Store(given[0]));
         }
     }
 

@@ -29,6 +29,27 @@ C#'s `nint` and `nuint` are not among them: a size or an index is an `int` or a 
 2026-10-09, against pointer-sized types whose width follows the target, under which
 `constant-overflow` (T6) would depend on the target and a value of that type could not be sent
 between machines without naming a width; the cost is that ported interop code writes `long`).
+Each number type has C#'s `MaxValue` and `MinValue`, its largest and its smallest value: the ends of
+an integer type's range (T3), an unsigned type's `MinValue` 0, the largest finite `float` or `double`
+and its negation, and `decimal`'s (§4, the owner, 2026-11-29, issue 626, comments 7253279344, Q3, and
+7258003647, Q-M). *(assumed, §4: that each is a constant, which folds as a literal does (T6), and
+stands where a constant does, a parameter's default (F12) among them)* Another type has neither: a
+member of a type's name that it does not have is `unknown-name`, as any such member is.
+
+Case: [types/number-limits.kz](../corpus/types/number-limits.kz)
+```kurz
+print(sbyte.MaxValue)
+print(sbyte.MinValue)
+print(byte.MaxValue)
+print(byte.MinValue)
+print(int.MaxValue)
+print(int.MinValue)
+print(ulong.MaxValue)
+print(long.MinValue)
+print(float.MaxValue)
+print(double.MinValue)
+print(decimal.MaxValue)
+```
 
 Case: [types/long.kz](../corpus/types/long.kz)
 ```kurz
@@ -78,7 +99,9 @@ print(x)
 ### T6 (decided, §4) A constant that overflows is an error
 
 An expression made only of literals whose result leaves the range of its type is the compile error
-`constant-overflow`. Under `+%`, `-%` and `*%` (T12) such an expression folds to the wrapped value
+`constant-overflow`, and so is one with a `MaxValue` or a `MinValue` (T2) among them,
+`int.MaxValue + 1` *(assumed, §4: Q-N of issue 626, comment 7256204901, that each is a constant)*.
+Under `+%`, `-%` and `*%` (T12) such an expression folds to the wrapped value
 instead, as the operator promises for every value: `2147483647 +% 1` is `-2147483648`. A conversion
 (T10) to an integer type written on a constant that does not fit its target, `byte(300)`, is
 `constant-overflow`, as C# refuses a constant cast that does not fit (the owner, 2026-10-09, against both being
@@ -134,6 +157,11 @@ Case: [types/constant-conversion-overflow.kz](../corpus/types/constant-conversio
 ```kurz
 print(byte(300))
 // 300 lies outside the range of byte, so the written conversion of the constant is the error (T6)
+```
+
+Case: [types/number-limit-overflow.kz](../corpus/types/number-limit-overflow.kz)
+```kurz
+print(int.MaxValue + 1)
 ```
 
 ### T7 (decided, §4) No implicit narrowing
@@ -4141,3 +4169,69 @@ print(1 << 33)
 ```
 
 Case: [types/promotion.kz](../corpus/types/promotion.kz)
+
+### T40 (decided, §4) The conditional operator `c ? a : b`
+
+`c ? a : b` is `a` where the condition `c` holds and `b` where it does not, as C#'s conditional
+operator: the condition is a `bool` (C3), and each side runs on its branch alone (§4, the owner,
+2026-11-29, issue 626, comment 7253279344, Q1). Its type is the type of the side the other widens
+to (T8, T23), so that an `int` and a `double` give a `double`, and beside `null` the other side's
+nullable type (N1), so that `c ? 1 : null` is an `int?`; two sides neither of which widens to the
+other, an `int` and a `string`, are `type-mismatch` (§4, the owner, 2026-11-29, comment 7258003647,
+Q-B of comment 7256204901). *(assumed, §4: a type written or expected around it is its type, which
+each side fits (T1), as a written type reaches an operand, so `long x = c ? 1 : 2` is a `long` and a
+side of another type is `type-mismatch` at that side; and the error of two sides stands at the side
+after the `:`)* *(assumed, §4: Q-B2 of comment 7256204901, at its default:
+it binds less tightly than `??` and groups to the right, as in C#, so `a ?? b ? c : d` is
+`(a ?? b) ? c : d` and `c ? x : d ? y : z` is `c ? x : (d ? y : z)`; a `?` that `.`, `?` or `[`
+follows is N5's or N4's, so a list literal after the `?` stands in parentheses; and the line goes on
+after the `?` and after the `:`, as after an operator at a line's end (L4))* *(assumed, §4: Q-A of that
+comment, at its default: a conditional in a hole of an interpolation stands in parentheses,
+`{(c ? a : b)}`, as in C#, where a `:` there starts the hole's format, and outside them it is
+`syntax`)* *(assumed, §4: the readings C# takes, and for a side of literals the reach a literal
+operand has: each side is read with what the condition shows on its branch (N3), so
+`s != null ? s.Bytes.Count : 0` reads `s` as not null after the `?`, and after the conditional holds
+what both sides keep; a side made of literals alone takes the other side's number type, as an
+operand does (L17), so `u > 1 ? 1 : u` on a `uint` is a `uint`, and `b > 1 ? 300 : b` on a `byte`
+is `constant-overflow`, where C# gives an `int`; a side of no value, a call with a `void` success,
+is `syntax` (O10); and a conditional on its own is no statement (F5))*
+
+Case: [types/conditional.kz](../corpus/types/conditional.kz)
+```kurz
+int Loud(int v) {
+    print("ran {v}")
+    return v
+}
+
+n = 7
+print(n > 5 ? "big" : "small")
+print(n > 10 ? "big" : "small")
+mut string? name = null
+print(name != null ? name.Bytes.Count : 0)
+name = "kurz"
+print(name != null ? name.Bytes.Count : 0)
+print(n > 5 ? n / 2 : 0.5)
+print(n > 10 ? n / 2 : 0.5)
+found = n > 5 ? n : null
+print(found ?? -1)
+missing = n > 10 ? n : null
+print(missing ?? -1)
+print(n < 0 ? "negative" : n == 0 ? "zero" : "positive")
+print(n > 5 ? Loud(1) : Loud(2))
+print("half: {(n > 5 ? n / 2 : 0)}")
+```
+
+Case: [types/conditional-sides.kz](../corpus/types/conditional-sides.kz)
+```kurz
+// neither side widens to the other's type: an `int` and a `string`
+n = 7
+x = n > 5 ? 1 : "one"
+print(x)
+```
+
+Case: [types/conditional-in-hole.kz](../corpus/types/conditional-in-hole.kz)
+```kurz
+// a `:` in a hole starts its format in C#, so a conditional stands there in parentheses, `{(n > 5 ? 1 : 2)}`
+n = 7
+print("{n > 5 ? 1 : 2}")
+```
