@@ -336,7 +336,8 @@ comment 6850539472, "Keep both (Recommended)") *(assumed: that the earliest stat
 written first, a reading the record marks as not put to the owner)*. The block starts every statement
 where it starts, so that none stays unstarted, and the values of the other statements are let go of
 before the case leaves *(assumed: that statements which run at once (Z1) all start with the block, as
-the tasks of `Task.WhenAll` are started together, a reading of the build not put to the owner)*.
+the tasks of `Task.WhenAll` are started together, a reading of the build not put to the owner)*. On a
+target with one thread every statement runs too (Z8).
 
 Case: [parallel/earliest-case.kz](../corpus/parallel/earliest-case.kz)
 ```kurz
@@ -486,6 +487,10 @@ match Both([1]) {
 
 On a target with one thread, AVR, an ESP32 with one core and WebAssembly, the block runs its statements
 one after another on the caller's thread, with no speed and no error (§6, "A target with one thread",
-the owner, 2026-11-13, issue 525, comment 6850177383, Q10, "Run one by one (Recommended)").
+the owner, 2026-11-13, issue 525, comment 6850177383, Q10, "Run one by one (Recommended)"). There every
+statement runs, one written after a statement whose error case leaves among them, and then the case of
+the earliest leaves (Z6), as on many threads (§6, "A target with one thread", the owner, 2026-12-01,
+issue 39, comment 7316469315, "All still run (Recommended)", against statements after a failed one never starting, at the cost of a
+program that prints one thing on one thread and another on many).
 
 No case: a case is built for the machine the runner runs on, which has more than one thread.

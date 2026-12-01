@@ -7020,6 +7020,20 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_fold_with_no_seed_refuses_a_list_of_a_nullable_item_type()
+    {
+        // X12: `Aggregate(func)` on a list of a nullable item type is `type-mismatch`, by place and by name, as `Min` and `Max` refuse that
+        // list, since its null would not say whether the list was empty or the fold gave null (the owner, 2026-12-01, issue 39, comment
+        // 7316469315, "Refuse, as Min/Max (Recommended)")
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1, null]\nprint(xs.Aggregate((a, b) => b))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1, null]\nprint(xs.Aggregate(func: (a, b) => b))"));
+
+        // the controls: the fold from a seed takes such a list, and the fold with no seed takes a list of a type that is not nullable
+        Assert.Empty(Errors("List<int?> xs = [1, null]\nprint(xs.Aggregate(0, (acc, x) => acc + (x ?? 0)))"));
+        Assert.Empty(Errors("List<int> xs = [1, 2]\nprint(xs.Aggregate((a, b) => a + b))"));
+    }
+
+    [Fact]
     public void A_member_or_a_function_no_rule_names_is_unknown()
     {
         // V10: a member or a function no rule names, and `Parse` on a type that is no number type

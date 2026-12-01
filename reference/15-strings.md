@@ -1045,7 +1045,19 @@ and the item, as C#'s two forms (§12, the owner, 2026-11-29, issue 626, comment
 forms"). `func` gives the type of the value so far, the item type `T` without a seed and the seed's type
 with one; the seed is read with no type expected, so that a literal takes its own type, `0` an `int` and
 `0L` a `long`, as C#'s inference takes `TAccumulate` from the seed, and a function of another type is
-`type-mismatch` *(assumed, §12: the build's reading)*.
+`type-mismatch` *(assumed, §12: the build's reading)*. `xs.Aggregate(func)` on a list whose item type is
+nullable is `type-mismatch`, as `Min` and `Max` of that list are: its `null` would not say whether the
+list was empty or the fold gave `null`, and `xs.Aggregate(seed, func)` folds such a list (§12, the
+owner, 2026-12-01, issue 39, comment 7316469315, "Refuse, as Min/Max (Recommended)", against a `null` that
+cannot tell an empty list from a fold that gave `null`, and against `not supported` in this build with
+the question left open).
+
+Case: [strings/list-aggregate-of-nullables.kz](../corpus/strings/list-aggregate-of-nullables.kz)
+```kurz
+List<int?> xs = [1, null]
+// a null result would not say whether the list was empty or the fold gave null
+print(xs.Aggregate((a, b) => b))
+```
 
 Case: [strings/list-queries.kz](../corpus/strings/list-queries.kz)
 ```kurz
@@ -1071,9 +1083,13 @@ of a number type of T2 alone, and the sum keeps that type, with no widening, as 
 `Min` and `Max`, with a selector and without one, order the types `Sort` orders, a `double` as X8 orders
 it; and `OrderBy` sorts as `SortBy` does (X8), stable, a nullable key with `null` before every value,
 the key called once for each item, into a new list, the list it is called on left as it was. A list these
-members make stands in the build report as an allocation, not as a copy (§3) *(assumed, §12: the
-defaults of the build's product pass, issue 626, comment 7256204901, Q-D2, Q-D3, Q-D4 and Q-F, proposed
-in the pass the owner answered, comment 7258003647, and not objected to)*.
+members make, the list of `OrderBy` aside, stands in the build report as an allocation, not as a copy (§3)
+*(assumed, §12: the defaults of the build's product pass, issue 626, comment 7256204901, Q-D2, Q-D3, Q-D4
+and Q-F, proposed in the pass the owner answered, comment 7258003647, and not objected to)*. The list
+`OrderBy` makes stands there as a copy, as the build makes it: a copy of the block of the list it is
+called on, sorted in place (M3) (§12, the owner, 2026-12-01, issue 39, comment 7316469315, "Report says
+copy (Recommended)", against a sort into a block the build allocates, at the cost of a change to the
+emitter).
 
 Case: [strings/list-queries-empty.kz](../corpus/strings/list-queries-empty.kz)
 ```kurz
