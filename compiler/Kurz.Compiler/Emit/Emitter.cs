@@ -100,6 +100,9 @@ public sealed partial class Emitter
     private KurzType returnType = Types.Void;
     private readonly Stack<(string Break, string Continue, int Regions, int Scopes)> loops = new();
 
+    // C11: the slot and the type of the value of each `loop` being emitted whose breaks give one, by its function and the label its breaks jump to
+    private readonly Dictionary<(IrFunction Fn, string Break), (string Slot, KurzType Type)> loopValues = [];
+
     /// <summary>
     /// A file the module holds code of: the program, a folder of the runtime or the standard library, with the prefix of its functions' IR
     /// names; <c>Runtime</c> marks the compiler's own code, the runtime's and the standard library's.
@@ -830,7 +833,19 @@ public sealed partial class Emitter
             case ForInStatement f:
                 EmitForIn(f);
                 break;
-            case BreakStatement:
+            case BreakStatement b:
+                if (b.Value is { } given)
+                {
+                    // C11: the value goes into the slot of the `loop` before the jump lets go of the temporaries and the variables of its
+                    // body, which the value may have been read from; a guarded block's function holds no slot of its caller's
+                    if (!loopValues.TryGetValue((fn, loops.Peek().Break), out var target))
+                    {
+                        throw Unsupported(b.Line, "a `break` with a value out of a guarded block (C11)");
+                    }
+
+                    InRegion(() => fn.Emit($"store {Ir(target.Type)} {Convert(Owned(given), TypeOf(given), target.Type, b.Line)}, ptr {target.Slot}"));
+                }
+
                 Leaving(loops.Peek().Regions, loops.Peek().Scopes);
                 fn.Branch(loops.Peek().Break);
                 break;
@@ -912,6 +927,13 @@ public sealed partial class Emitter
             case MatchExpression m:
                 EmitMatch(m.Subject, m.Arms, null);
                 break;
+            case LoopExpression l:
+                if (EmitLoop(l) is { } given)
+                {
+                    Temp(given, TypeOf(l)); // C11: the value of its breaks, which nothing holds
+                }
+
+                break;
             case KeywordExpression k:
                 EmitStatement(k.Expansion); // J11: the block the use fills, its last statement a call run for what it does
                 break;
@@ -921,6 +943,36 @@ public sealed partial class Emitter
     }
 
     private static Expression Unwrap(Expression e) => e is ParenthesizedExpression p ? Unwrap(p.Inner) : e;
+
+    /// <summary>
+    /// C11: <c>loop { ... }</c>, which runs its body again from its end and from a <c>continue</c> and leaves only through a <c>break</c>,
+    /// as Rust's <c>loop</c> does; the value of a <c>break v</c> goes into a slot of the loop's type, whose value the loop gives where it
+    /// leaves, owned, as an arm of a <c>match</c> gives its (C9). Null for a <c>loop</c> whose breaks give no value.
+    /// </summary>
+    private string? EmitLoop(LoopExpression l)
+    {
+        var type = TypeOf(l);
+        var start = fn.Label("loop");
+        var exit = fn.Label("loop.done");
+        var slot = Types.IsVoid(type) ? null : fn.Alloca(Ir(type), "loop");
+        if (slot is not null)
+        {
+            loopValues[(fn, exit)] = (slot, type);
+        }
+
+        fn.Block(start);
+        loops.Push((exit, start, regions.Count, scopes.Count));
+        EmitBlock(l.Body);
+        loops.Pop();
+        loopValues.Remove((fn, exit));
+        if (!fn.Terminated)
+        {
+            fn.Branch(start);
+        }
+
+        fn.Block(exit);
+        return slot is null ? null : fn.Value($"load {Ir(type)}, ptr {slot}");
+    }
 
     private void EmitIf(IfStatement i)
     {

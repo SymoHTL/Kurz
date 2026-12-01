@@ -533,7 +533,7 @@ public sealed partial class Parser
                 case "for": return ParseFor();
                 case "match" when CanStartExpression(Peek().Kind): return ParseMatchStatement();
                 // `match` with no value after it is a variable of that name (L12), an expression statement below
-                case "break": Advance(); return new BreakStatement(token.Line); // C7
+                case "break": Advance(); return new BreakStatement(token.Line) { Value = EndsStatement() ? null : ParseExpression() }; // C7, C11
                 case "continue": Advance(); return new ContinueStatement(token.Line); // C7
                 case "return" when deciding:
                     // U29: the block decides with its words, and a path of it ends with one (assumed: S3 of issue 519, comment 6907441402)
@@ -2800,6 +2800,15 @@ public sealed partial class Parser
                     // variable of that name stands in a condition (U28; assumed: section 6, comment 6847932993, Q10, as Rust reads a struct
                     // literal in a condition), while `retry` is no name (J9, Q25 (a))
                     return new AttemptExpression(token.Line, token.Text, ParseBlock());
+                }
+
+                if (token.Text == "loop" && At(TokenKind.LeftBrace) && headers == 0)
+                {
+                    // C11: `loop { ... }`, Rust's loop, which stands as a statement and where a value does (section 8, the owner, 2026-11-29,
+                    // issue 667, comment 7258771307, Q1 of comment 7258061080); `loop` is a word only where a `{` follows it on its line,
+                    // and a name elsewhere and before the block of an `if`, a `while`, a `for` or a `match`, as `attempt` is (assumed: the
+                    // reading of the answer)
+                    return new LoopExpression(token.Line, ParseBlock());
                 }
 
                 if (token.Text == "every" && headers == 0 && Current.Line == token.Line

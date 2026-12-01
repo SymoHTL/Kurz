@@ -115,6 +115,8 @@ public sealed partial class Checker
                 return CheckLambda(l, (expected is null ? null : Types.NonNull(expected) ?? expected) as FunctionType, given: given);
             case MatchExpression m:
                 return new Typed(CheckMatch(m.Subject, m.Arms, isExpression: true, expected, m.Line).Type);
+            case LoopExpression l:
+                return CheckLoopExpression(l, expected, statement: false).Type; // C11
             case WithExpression w:
                 return CheckWith(w);
             case ElseExpression e:

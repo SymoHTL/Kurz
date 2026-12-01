@@ -946,7 +946,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `overflow` in every build where it leaves the range, the comparisons, a field, a map's key and its
   text, a duration's (S25);
 - `if`, `while`, `for` over a range, which raises `reversed-range-at-run-time` (C8), `break`,
-  `continue` and `return` (chapter 10), and `throw` of a value (O6);
+  `continue` and `return` (chapter 10), `loop` and its `break v`, whose value goes into a slot of the
+  loop's type before the jump lets go of the body's temporaries and variables, as an arm's value goes into a
+  `match`'s, a `break v` out of a guarded block being `not supported` (C11), and `throw` of a value (O6);
 - `data` types and their values, made with defaults and arguments by name (D1, D2, D8, D11), their
   fields (D14), `with` (D5), an assignment into a path, its value first (M4), each `mut` member of a list or a map
   at the end of one, `Add`, `Clear`, `Remove`, `list[i] = value` and `map[key] = value` (M5, M9), a value of a
@@ -3261,7 +3263,7 @@ It raises these ids of the table: `type-mismatch`, `narrowing-conversion`, `sign
 `unused-variable`, `assign-immutable`, `capture-assign`, `mut-required`, `mut-at-call`, `changed-while-held`,
 `argument-mismatch`, `ambiguous-call`, `cannot-infer`, `duplicate-function`, `not-visible`, `reference-cycle`,
 `default-not-constant`, `base-cycle`, `enum-number`, `missing-return`, `throw-needs-value`, `unlisted-case`,
-`match-not-exhaustive`, `unreachable-arm`, `reversed-range`, `break-outside-loop`, `nullable-unchecked`,
+`match-not-exhaustive`, `unreachable-arm`, `reversed-range`, `break-outside-loop`, `break-value`, `nullable-unchecked`,
 `string-index`, `no-text`, `raw-not-allowed`, `raw-required`, `counted-pointee`, `asm-operand`, `named-asm-label`, `binary-asm-label`,
 `naked-not-allowed`, `naked-body`, `static-state`, `static-mismatch`, `static-cycle`, `field-unassigned`, `native-not-allowed`, `native-type`, `intrinsic-unguarded`, `lane-out-of-range`,
 `equal-by-unknown`, `equals-method`, `mutable-key`, `spawn-required`, `send-result`, `actor-field-public`,

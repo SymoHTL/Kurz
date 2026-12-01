@@ -168,6 +168,12 @@ public sealed record SpawnExpression(int Line, CallExpression Call, CrashPolicy?
 public sealed record AttemptExpression(int Line, string Word, Block Body) : Expression(Line);
 
 /// <summary>
+/// <c>loop { ... }</c>, the block that repeats until a <c>break</c> leaves it, whose <c>break</c> may give it a value (C11), as Rust's
+/// <c>loop</c>; it stands as a statement and where a value does.
+/// </summary>
+public sealed record LoopExpression(int Line, Block Body) : Expression(Line);
+
+/// <summary>
 /// J11: a use of a keyword where an expression stands, <paramref name="Expansion"/> the block its template fills (J4), whose last
 /// statement is an expression, the use's value (record section 9, Q4, Q11 (a)); an empty block where the use's error was reported (E1).
 /// </summary>
@@ -247,8 +253,12 @@ public sealed record LoopName(int Line, string Name) : Node(Line);
 /// <summary><c>match value { }</c> as a statement (C4, C9).</summary>
 public sealed record MatchStatement(int Line, Expression Subject, IReadOnlyList<MatchArm> Arms) : Statement(Line);
 
-/// <summary><c>break</c> (C7).</summary>
-public sealed record BreakStatement(int Line) : Statement(Line);
+/// <summary><c>break</c> (C7), or <c>break v</c>, which gives the <c>loop</c> it leaves the value <see cref="Value"/> (C11).</summary>
+public sealed record BreakStatement(int Line) : Statement(Line)
+{
+    /// <summary>The value of <c>break v</c>, written on the line of <c>break</c>; null for a <c>break</c> alone.</summary>
+    public Expression? Value { get; init; }
+}
 
 /// <summary><c>continue</c> (C7).</summary>
 public sealed record ContinueStatement(int Line) : Statement(Line);

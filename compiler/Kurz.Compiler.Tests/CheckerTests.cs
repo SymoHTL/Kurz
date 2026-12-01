@@ -1970,6 +1970,31 @@ public sealed class CheckerTests
         Clean("mut xs = List<int>()\nxs.Add(1)\nfor x in xs {\n    if x == 2 {\n        continue\n    }\n    if x == 4 {\n        break\n    }\n    print(x)\n}");
     }
 
+    [Fact]
+    public void A_break_with_a_value_leaves_a_loop_alone_and_the_values_of_its_breaks_have_one_type()
+    {
+        // C11: the values fit the type written or expected, or have one type where none is
+        Clean("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 3 {\n        break n\n    }\n}\nprint(x)");
+        Clean("long x = loop {\n    break 1\n}\nprint(x)");
+        Clean("string? s = loop {\n    break null\n}\nprint(s ?? \"none\")");
+        Clean("print(loop {\n    break 4\n})");
+        Clean("loop {\n    break 4\n}"); // a statement drops the value
+        Clean("loop = 2\nprint(loop)"); // a name where no `{` follows
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break \"two\"\n    }\n    break n\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("int x = loop {\n    break \"a\"\n}\nprint(x)"));
+
+        // `break-value`: a value out of a `while` or a `for`, the innermost loop among them, and a `break` with none beside breaks with one
+        Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("mut i = 0\nwhile i < 3 {\n    break i\n}"));
+        Assert.Equal([(ErrorIds.BreakValue, 2)], Errors("for i in 1..3 {\n    break i\n}"));
+        Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("x = loop {\n    while true {\n        break 1\n    }\n    break 2\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.BreakValue, 5)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break\n    }\n    break n\n}\nprint(x)"));
+
+        // a lambda has no loop around it (C7); a value of no type, and a `loop` that gives none where a value stands (O10, E4)
+        Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("x = loop {\n    f = () => { break 1 }\n    f()\n    break 2\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nx = loop {\n    break Note()\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = loop {\n    break\n}\nprint(x)"));
+    }
+
     [Theory]
     [InlineData("for i in 3..2 {\n    print(i)\n}", ErrorIds.ReversedRange, 1)]
     [InlineData("for i in 3..<2 {\n    print(i)\n}", ErrorIds.ReversedRange, 1)]

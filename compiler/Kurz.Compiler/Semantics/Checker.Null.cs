@@ -25,6 +25,27 @@ internal sealed class LoopExits
 
     /// <summary>T33: a loop over <c>T.Fields</c>, unrolled into a pass for each field, whose <c>break</c> and <c>continue</c> are <c>not supported</c>.</summary>
     public bool Unrolled { get; init; }
+
+    /// <summary>C11: a <c>loop</c>, the one loop whose <c>break</c> takes a value.</summary>
+    public bool Valued { get; init; }
+
+    /// <summary>C11: the type written or expected around a <c>loop</c> used as a value, which each <c>break</c>'s value fits.</summary>
+    public KurzType? Expected { get; init; }
+
+    /// <summary>C11: the type and the line of each <c>break v</c> of a <c>loop</c>, in their order.</summary>
+    public List<(KurzType Type, int Line)> Values { get; } = [];
+
+    /// <summary>C11: the line of each <c>break</c> with no value of a <c>loop</c>.</summary>
+    public List<int> Bare { get; } = [];
+
+    /// <summary>C11: the value of each <c>break v</c> of <see cref="Values"/>, in their order.</summary>
+    public List<Expression> Given { get; } = [];
+
+    /// <summary>C11: a <c>break v</c> of the <c>loop</c> whose value was reported, so that the loop reports nothing more of its value (E1).</summary>
+    public bool Reported { get; set; }
+
+    /// <summary>U12, C11: the regions of the values of a <c>loop</c>'s breaks, which its value joins, as a <c>match</c>'s value joins its arms'.</summary>
+    public ImmutableHashSet<int> Regions { get; set; } = [];
 }
 
 /// <summary>
@@ -312,7 +333,14 @@ public sealed partial class Checker
     /// own that can be reached, as the end point of C#'s <c>while (true)</c> is reached only through one (F3), and the same constant decides
     /// both; the body of one whose condition is the constant <c>false</c> is never reached, as in C#.
     /// </summary>
-    private bool CheckLoop(Expression? condition, Block body, Action? round = null)
+    private bool CheckLoop(Expression? condition, Block body, Action? round = null) => CheckLoop(condition, body, round, endless: false, expected: null, out _);
+
+    /// <summary>
+    /// <see cref="CheckLoop(Expression?, Block, Action?)"/>, and for a <c>loop</c> (C11, <paramref name="endless"/>), which has no
+    /// condition and ends only through a <c>break</c> of its own that can be reached, as a <c>while true</c> does; <paramref name="final"/>
+    /// is what the reading that stands found at its <c>break</c>s, their values among them.
+    /// </summary>
+    private bool CheckLoop(Expression? condition, Block body, Action? round, bool endless, KurzType? expected, out LoopExits final)
     {
         var head = frame.Known;
         var before = frame.Moves; // U12: a round starts with what the rounds before it may have moved, which a read meets as moved in an earlier round
@@ -338,7 +366,7 @@ public sealed partial class Checker
                 (whenTrue, whenFalse) = ConditionTests(condition, calls);
             }
 
-            var exits = new LoopExits();
+            var exits = new LoopExits { Valued = endless, Expected = expected };
             frame.Loops.Add(exits);
             frame.Known = tested.Union(whenTrue);
             frame.LoopDepth++;
@@ -362,7 +390,8 @@ public sealed partial class Checker
             if (next.Count == head.Count && nextMoves.Same(headMoves))
             {
                 Pop(commit: true);
-                var forever = constant == true;
+                final = exits;
+                var forever = endless || constant == true;
                 var leaves = forever ? exits.Breaks : exits.Breaks.Prepend(tested.Union(whenFalse));
                 frame.Known = Join(leaves, tested);
                 var movesLeaving = forever ? exits.BreakMoves : exits.BreakMoves.Prepend(testedMoves);
