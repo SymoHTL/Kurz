@@ -90,6 +90,19 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     }
 
     [Fact]
+    public void A_format_in_a_hole_formats_the_message_and_the_field_keeps_the_value_s_own_text()
+    {
+        // X13 (the owner, 2026-11-29, issue 626, Q4-C, "Message only"): the message takes the format, the field the value's own text, as
+        // .NET's message templates keep the value of `{Price:F2}` for its field; a nullable number writes `null` in both (Q4-D)
+        const string text = "price = 3.14159\nint? none = null\nLog.Information(\"price {price:F2} of { price :E1}, {none:D3}\")\n";
+        if (Logged(text, "log-format") is { } run)
+        {
+            Assert.Equal(0, run.Code);
+            Assert.Equal(["Information program: price 3.14 of 3.1E+000, null price=3.14159 price=3.14159 none=null"], run.Lines);
+        }
+    }
+
+    [Fact]
     public void The_category_is_the_class_whose_method_holds_the_call_and_outside_a_class_the_files_name()
     {
         const string text = "class Orders {\n    pub void Pay() {\n        Log.Information(\"in a method\")\n    }\n}\n\nvoid Top() {\n    Log.Information(\"in a function\")\n}\n\no = Orders()\no.Pay()\nTop()\nLog.Information(\"at the top\")\n";

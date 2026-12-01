@@ -1676,6 +1676,25 @@ public sealed class ParserTests
         Assert.Empty(Errors("print(\"{(n > 0 ? 1 : 2)}\")"));
     }
 
+    /// <summary>The expression's text and the format of each hole of the string the first statement's call takes.</summary>
+    private static List<(string Source, string? Format)> Holes(string text)
+    {
+        var (tree, _) = Parse(text);
+        var call = Assert.IsType<CallExpression>(Assert.IsType<ExpressionStatement>(tree.Statements[0]).Expression);
+        return [.. Assert.IsType<StringLiteral>(call.Arguments[0].Value).Segments.OfType<HoleSegment>().Select(h => (h.Source, h.Format))];
+    }
+
+    [Fact]
+    public void A_hole_s_format_runs_from_its_first_colon_outside_brackets_to_its_end()
+    {
+        // X13 (issue 626, Q4): the expression ends at the first `:` that stands outside its parentheses, brackets and braces, as C#'s
+        // interpolation reads it, and the rest of the hole is its format, which the checker reads; a `:` inside them is the expression's
+        Assert.Equal([("n", "F2"), ("n", null)], Holes("print(\"{n:F2} {n}\")"));
+        Assert.Equal([("xs[i]", "D3"), ("F(a: 1)", "X"), ("(c ? 1 : 2)", "D2")], Holes("print(\"{xs[i]:D3}{F(a: 1):X}{(c ? 1 : 2):D2}\")"));
+        Assert.Equal([(" n ", "D2"), ("n", "F2:G"), ("n", "")], Holes("print(\"{ n :D2}{n:F2:G}{n:}\")"));
+        Assert.Empty(Errors("print(\"{n:F2:G}\")")); // the checker refuses the format
+    }
+
     [Fact]
     public void A_core_word_after_a_dot_is_a_member_name_without_a_second_error()
     {
