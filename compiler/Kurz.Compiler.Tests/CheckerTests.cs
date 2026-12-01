@@ -9573,6 +9573,12 @@ public sealed class CheckerTests
         // `unknown-name`, `Sum` of what is no number `type-mismatch`, and a body of another form `argument-mismatch` or `type-mismatch`
         Assert.Equal("List<bool>", TypeOf("ys = [1, 2].Parallel().Select(x => x > 1).ToList()\nprint(ys.Count)\n", "ys"));
         Assert.Equal("int", TypeOf("n = [1, 2, 3].Parallel().Aggregate(0, (a, b) => a + b)\nprint(n)\n", "n"));
+        // Z9: `Aggregate` in a list's two forms (X12), from the first item a `T?`, from the seed the seed's type, and with no function
+        // `argument-mismatch`
+        Assert.Equal("int?", TypeOf("n = [1, 2].Parallel().Aggregate((a, b) => a + b)\nprint(n ?? 0)\n", "n"));
+        Assert.Equal("string", TypeOf("s = [1, 2].Parallel().Aggregate(\"\", (acc, x) => \"{acc}{x}\")\nprint(s)\n", "s"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate())\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (acc, x) => x))\n"));
         Assert.Equal("bool", TypeOf("b = [1, 2].Parallel().OrderBy(x => -x).All(x => x > 0)\nprint(b)\n", "b"));
         Assert.Empty(Errors("xs = [1, 2]\nxs.Parallel().ForEach(x => print(x))\n"));
         Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print([1].Parallel().Count())\n"));
@@ -9598,6 +9604,10 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Sum(x => x + b.N))\n"));
         Assert.Equal("a body of a parallel view takes `b`, which reaches an instance of `Box`, whose field `N` is `mut`, only with `copy` before it, for a deep copy (Z12, U12)", ErrorText(box + "b = Box(1)\nprint([1, 2].Parallel().Sum(x => x + b.N))\n"));
         Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "bs = [Box(1)]\nprint(bs.Parallel().Any(b => b.N > 0))\n"));
+        // the function of `Aggregate` is a body in either form (Z9)
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Aggregate(0, (a, x) => a + b.N))\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Aggregate((a, x) => a + b.N) ?? 0)\n"));
+        Assert.Empty(Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Aggregate(0, (a, x) => a + Get(copy b)))\n"));
         Assert.Empty(Errors(box + "bs = [Box(1)]\nprint(bs.Parallel().Where(b => Get(copy b) > 0).Select(b => Get(copy b)).Sum())\n"));
         Assert.Empty(Errors(box + "print([1, 2].Parallel().Sum(x => Box(x).N))\n"));
     }
@@ -9606,7 +9616,7 @@ public sealed class CheckerTests
     public void What_this_build_does_not_read_of_a_parallel_view_is_not_supported()
     {
         // Z10 (Q15 (a), which the owner chose in issue 525, comment 7253279135): a view stands only before a member and as the collection of a `for`
-        // loop; Z9: `Min` and `Max` of a nullable type, and `Sum` of a narrow integer and of a `decimal`; Z12: a body that is a variable, a body
+        // loop; Z9: `Min`, `Max` and `Aggregate` with no seed of a nullable type, and `Sum` of a narrow integer and of a `decimal`; Z12: a body that is a variable, a body
         // that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
         // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union
         NotSupportedAt(1, "Z10", "v = [1, 2].Parallel()\nprint(1)\n");
@@ -9614,6 +9624,8 @@ public sealed class CheckerTests
         NotSupportedAt(3, "Z10", "int Count(List<int> xs) => xs.Count\n\nprint(Count([1].Parallel()))\n");
         Assert.Empty(Errors("for x in [1, 2].Parallel() {\n    print(x)\n}\nprint(([1, 2].Parallel()).Sum())\n"));
         NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Min() == null)\n");
+        NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate((a, b) => a) == null)\n");
+        Assert.Empty(Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate(0, (acc, y) => acc + (y ?? 0)))\n"));
         NotSupportedAt(3, "Z13", "int? Maybe(int x) => x\n\nprint([1, 2].Parallel().Max(x => Maybe(x)) == null)\n");
         NotSupportedAt(2, "Z9", "byte a = 1\nprint([a].Parallel().Sum())\n");
         NotSupportedAt(2, "Z9", "decimal d = 1.5\nprint([d].Parallel().Sum())\n");

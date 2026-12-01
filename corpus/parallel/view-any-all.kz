@@ -2,11 +2,18 @@
 // | true
 // | false
 // | 16
+// | 358
+// | 120
+// | -1
 // rules: Z9
 
 xs = [3, 5, 8]
+none = List<int>()
 
-// `Any` and `All` test the items, and `Aggregate` joins them from its seed, as rayon's `reduce` does
+// `Any` and `All` test the items, and `Aggregate` folds them in their order, from its seed or from the first item, as a list's does (X12)
 print(xs.Parallel().Any(x => x > 7))
 print(xs.Parallel().All(x => x > 3))
 print(xs.Parallel().Aggregate(0, (a, b) => a + b))
+print(xs.Parallel().Aggregate("", (acc, x) => "{acc}{x}"))
+print(xs.Parallel().Aggregate((a, b) => a * b) ?? -1)
+print(none.Parallel().Aggregate((a, b) => a + b) ?? -1)

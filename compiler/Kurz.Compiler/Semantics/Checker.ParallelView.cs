@@ -70,7 +70,7 @@ public sealed partial class Checker
     /// Z9: a member of a parallel view of <paramref name="view"/>'s items, each of section 4's meaning or, where section 4 has none,
     /// LINQ's (issue 525, comment 7250308116): <c>Select(selector)</c>, <c>Where(test)</c> and <c>OrderBy(keySelector)</c> give a view;
     /// <c>ToList()</c> a list; <c>ForEach(action)</c> nothing; <c>Sum()</c> of numbers and <c>Sum(selector)</c> a number; <c>Any(test)</c>
-    /// and <c>All(test)</c> a <c>bool</c>; <c>Aggregate(seed, func)</c>, rayon's <c>reduce</c>, a value of the items' type; <c>Min()</c>
+    /// and <c>All(test)</c> a <c>bool</c>; <c>Aggregate(func)</c>, a <c>T?</c>, and <c>Aggregate(seed, func)</c>, a value of the seed's type, a list's two forms (X12); <c>Min()</c>
     /// and <c>Max()</c> of the items, and <c>Min(selector)</c> and <c>Max(selector)</c> of each item's result, a <c>T?</c>, <c>null</c> for
     /// a view with no items (issue 525, comment 7253279135, Q16).
     /// </summary>
@@ -108,8 +108,7 @@ public sealed partial class Checker
                 var action = new FunctionType([item], Types.Void);
                 return ViewSlots(c, CallKind.ViewForEach, [new Slot("action", action, false, false, false)], Types.Void, $"void ForEach({action} action)");
             case "Aggregate":
-                var func = new FunctionType([item, item], item);
-                return ViewSlots(c, CallKind.ViewAggregate, [new Slot("seed", item, false, false, false), new Slot("func", func, false, false, false)], item, $"{item} Aggregate({item} seed, {func} func)");
+                return ViewAggregate(item, c);
             case "ToList":
                 return ViewSlots(c, CallKind.ViewToList, [], new ListType(item), $"List<{item}> ToList()");
             case "Min" or "Max" when c.Arguments.Count == 0:
@@ -122,6 +121,31 @@ public sealed partial class Checker
                 CheckArgumentsLoosely(c);
                 return Typed.Error;
         }
+    }
+
+    /// <summary>
+    /// Z9: <c>Aggregate</c> in C#'s two forms, read as a list's are (X12; section 6, "Forms", the owner, 2026-11-29, issue 626, comment
+    /// 7258003647, Q-D), its function a body (Z12); <c>Aggregate(func)</c> of a nullable item type is <c>not supported</c>, as <c>Min</c>
+    /// and <c>Max</c> of one are, since its <c>null</c> would not tell a view with no items.
+    /// </summary>
+    private Typed ViewAggregate(KurzType item, CallExpression c)
+    {
+        if (c.Arguments.Count == 1 && Types.NonNull(item) is not null)
+        {
+            NotSupported(c.Line, $"`Aggregate` with no seed of {Types.A(item)} on a parallel view, whose `null` this build neither gives nor passes over (Z9)");
+            CheckArgumentsLoosely(c);
+            return Typed.Error;
+        }
+
+        var folded = CheckAggregate(c, new ListType(item), CallKind.ViewAggregate, "Z9");
+        if (!folded.IsError)
+        {
+            // the function is the one argument, or the one named `func`, or the second
+            var func = c.Arguments.Count == 1 ? c.Arguments[0] : c.Arguments.FirstOrDefault(a => a.Name == "func") ?? c.Arguments[1];
+            ViewBody(func.Value, CallKind.ViewAggregate);
+        }
+
+        return folded;
     }
 
     /// <summary>Z9: a member whose slots the call's arguments fit as any call's do (F13), each function among them a body (Z12).</summary>

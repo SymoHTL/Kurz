@@ -444,16 +444,18 @@ has none, LINQ's *(assumed: the readings of the product pass of issue 525, comme
 `List<T>`, `ForEach(action)` runs the action for each item, `Sum()` adds the items and
 `Sum(selector)` each item's result, of an integer type of 32 bits or more or a floating-point type,
 0 for a view with no items and overflowing as `+` does (T4, T5), `Any(test)` is `false` and
-`All(test)` `true` for a view with no items, and `Aggregate(seed, func)` is rayon's `reduce`: the
-seed is the result for a view with no items and `func` joins two values, so that a `func` whose
-result depends on how the items are split gives a result that changes from run to run, as rayon's
-does (§6, "Forms"). `Min()` and `Max()` give the least and the greatest item, and `Min(selector)`
+`All(test)` `true` for a view with no items, and `Aggregate` takes C#'s two forms, as a list's does
+(X12): `Aggregate(func)` folds the items from the first, a `T?`, `null` for a view with no items,
+and `Aggregate(seed, func)` folds them from the seed, whose type the result takes (§6, "Forms", the
+owner, 2026-11-29, issue 626, comment 7258003647, Q-D, "C#'s two forms"); this build folds them in
+the items' order on the caller's thread (Z10). `Min()` and `Max()` give the least and the greatest item, and `Min(selector)`
 and `Max(selector)` the least and the greatest of the items' results, of a type a sort orders and
 ordered as a sort orders it (X8), as a `T?`, `null` for a view with no items, as Rust's
 `Iterator::min` gives an `Option<T>` (§6, "What a view gives", the owner, 2026-11-29, issue 525,
 comment 7253279135, Q16) *(assumed: the two forms, as `Sum` has them and as LINQ's `Min` has them)*.
 A member the view does not have is `unknown-name` (V10). This build says `not supported` to `Min`
-and `Max` of a nullable type, and to `Sum` of a type narrower than 32 bits or of `decimal`.
+and `Max` of a nullable type, to `Aggregate(func)` of a nullable type, and to `Sum` of a type
+narrower than 32 bits or of `decimal`.
 
 Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
 ```kurz
@@ -467,11 +469,15 @@ print(xs.Parallel().Sum(x => x - 1))
 Case: [parallel/view-any-all.kz](../corpus/parallel/view-any-all.kz)
 ```kurz
 xs = [3, 5, 8]
+none = List<int>()
 
-// `Any` and `All` test the items, and `Aggregate` joins them from its seed, as rayon's `reduce` does
+// `Any` and `All` test the items, and `Aggregate` folds them in their order, from its seed or from the first item, as a list's does (X12)
 print(xs.Parallel().Any(x => x > 7))
 print(xs.Parallel().All(x => x > 3))
 print(xs.Parallel().Aggregate(0, (a, b) => a + b))
+print(xs.Parallel().Aggregate("", (acc, x) => "{acc}{x}"))
+print(xs.Parallel().Aggregate((a, b) => a * b) ?? -1)
+print(none.Parallel().Aggregate((a, b) => a + b) ?? -1)
 ```
 
 Case: [parallel/view-min-max.kz](../corpus/parallel/view-min-max.kz)
@@ -485,6 +491,30 @@ print(xs.Parallel().Min() ?? -1)
 print(xs.Parallel().Max(x => x * 2) ?? -1)
 print(none.Parallel().Min() ?? -1)
 print(words.Parallel().Max() ?? "none")
+```
+
+Case: [parallel/view-no-member.kz](../corpus/parallel/view-no-member.kz)
+```kurz
+xs = [1, 2]
+
+// a parallel view has the members Z9 names, and `Count` is none of them
+print(xs.Parallel().Count())
+```
+
+Case: [parallel/view-aggregate-forms.kz](../corpus/parallel/view-aggregate-forms.kz)
+```kurz
+xs = [1, 2]
+
+// `Aggregate` takes `func`, or `seed` and then `func`, as a list's does, and a call with neither fits no form
+print(xs.Parallel().Aggregate())
+```
+
+Case: [parallel/view-aggregate-type.kz](../corpus/parallel/view-aggregate-type.kz)
+```kurz
+xs = [1, 2]
+
+// from a seed, the function takes the seed's type and an item and gives the seed's type, and `x` is an `int`
+print(xs.Parallel().Aggregate("", (acc, x) => x))
 ```
 
 ### Z10 (decided, §6) Where a view is read
@@ -523,6 +553,13 @@ for n in xs.Parallel().Select(x => x * x).OrderBy(y => y) {
 
 ys = xs.Parallel().OrderBy(x => -x).ToList()
 print(ys[0])
+
+// `OrderBy` sorts stably: items of equal keys keep the order the sort before it gave them
+zs = [41, 12, 31, 22].Parallel().OrderBy(x => x).OrderBy(x => x % 10).ToList()
+print(zs[0])
+print(zs[1])
+print(zs[2])
+print(zs[3])
 ```
 
 ### Z12 (decided, §6) What a body takes

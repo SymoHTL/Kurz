@@ -2286,9 +2286,9 @@ A parallel view (Z9) is emitted where it is read (Z10), as its members one after
 thread (`Emit/Emitter.ParallelView.cs`): `Where` makes the list of the items its test keeps and `OrderBy`
 a sorted copy, through the helpers of the list's own `Where` and `SortBy` (X8), and `Select` the list of
 its selector's results; `ToList` gives the last such list, or the view's list with a count of its own
-where no member made one, a `for` loop reads that list as a list's loop does, and `ForEach`, `Sum`, `Any`,
-`All` and `Aggregate` call their body on each item in the input's order, `Any` and `All` ending at the
-first item that settles them. Each list a member made is released once the member after it has read it.
+where no member made one, a `for` loop reads that list as a list's loop does, `ForEach`, `Sum`, `Any`
+and `All` call their body on each item in the input's order, `Any` and `All` ending at the first item
+that settles them, and `Aggregate` folds the list through the list's own fold, in both its forms (X12). Each list a member made is released once the member after it has read it.
 No thread, split or heap is made for the view (issue 525, comment 7250308116, Q15 (a), which the owner
 chose in comment 7253279135; the record's section 6, "Threads").
 

@@ -184,9 +184,10 @@ public sealed partial class Checker
     /// <summary>
     /// X12: C#'s two forms of <c>Aggregate</c> (section 12, the owner, 2026-11-29, issue 626, comment 7258003647, Q-D):
     /// <c>Aggregate(func)</c>, the items folded from the first, a <c>T?</c> that is null for an empty list, and <c>Aggregate(seed, func)</c>,
-    /// folded from the seed, whose type the accumulator and the result take, as C#'s <c>TAccumulate</c> is the seed's.
+    /// folded from the seed, whose type the accumulator and the result take, as C#'s <c>TAccumulate</c> is the seed's. A parallel view's
+    /// <c>Aggregate</c> takes the same two forms (Z9), recorded as <paramref name="kind"/> and naming <paramref name="rule"/> in its errors.
     /// </summary>
-    private Typed CheckAggregate(CallExpression c, ListType list)
+    private Typed CheckAggregate(CallExpression c, ListType list, CallKind kind = CallKind.ListAggregate, string rule = "X12")
     {
         var element = list.Element;
         if (c.Arguments.Count != 2)
@@ -194,7 +195,7 @@ public sealed partial class Checker
             var folded = Types.Nullable(element);
             var func = new FunctionType([element, element], element);
             var candidate = new Candidate { Slots = [new Slot("func", func, false, false, false)], Result = folded };
-            return Record(c, CallKind.ListAggregate, Call([candidate], c, null, out var picked), picked);
+            return Record(c, kind, Call([candidate], c, null, out var picked), picked);
         }
 
         // by place, `seed` and then `func`, or by name in either order, as C#'s named arguments (F12)
@@ -202,7 +203,7 @@ public sealed partial class Checker
         var swapped = names is ("func", "seed");
         if (!swapped && (names.Item1 is not (null or "seed") || names.Item2 is not (null or "func")))
         {
-            Report(ErrorIds.ArgumentMismatch, c.Line, $"`Aggregate` takes `func`, or `seed` and then `func` (X12, D11)");
+            Report(ErrorIds.ArgumentMismatch, c.Line, $"`Aggregate` takes `func`, or `seed` and then `func` ({rule}, D11)");
             CheckArgumentsLoosely(c);
             return Typed.Error;
         }
@@ -226,10 +227,10 @@ public sealed partial class Checker
 
         if (!Types.Assignable(typed.Type, step))
         {
-            Report(ErrorIds.TypeMismatch, argument.Line, $"`Aggregate` takes a function of {Types.A(accumulator)}, the seed's type, and {Types.A(element)} that gives {Types.A(accumulator)}, where {Types.A(typed.Type)} stands (X12, F11)");
+            Report(ErrorIds.TypeMismatch, argument.Line, $"`Aggregate` takes a function of {Types.A(accumulator)}, the seed's type, and {Types.A(element)} that gives {Types.A(accumulator)}, where {Types.A(typed.Type)} stands ({rule}, F11)");
             return Typed.Error;
         }
 
-        return Record(c, CallKind.ListAggregate, new Typed(accumulator), new Candidate { Slots = [new Slot("seed", accumulator, false, false, false), new Slot("func", step, false, false, false)], Binding = swapped ? [1, 0] : [0, 1], Result = accumulator });
+        return Record(c, kind, new Typed(accumulator), new Candidate { Slots = [new Slot("seed", accumulator, false, false, false), new Slot("func", step, false, false, false)], Binding = swapped ? [1, 0] : [0, 1], Result = accumulator });
     }
 }

@@ -175,31 +175,9 @@ public sealed partial class Emitter
                 }
 
             case CallKind.ViewAggregate:
-                {
-                    // rayon's `reduce`: the seed, joined with each item by the function, each result the next one's first value
-                    var arguments = Arguments(c, info, j => j == 0 ? element : new FunctionType([element, element], element), _ => false, _ => null, cConvention: false, owned: false);
-                    var (code, environment) = Parts(arguments[1]);
-                    var held = fn.Alloca(item, "aggregate");
-                    fn.Emit($"store {arguments[0]}, ptr {held}");
-                    if (Counted(element))
-                    {
-                        Retain(fn.Value($"load {item}, ptr {held}"), element); // the seed, which the aggregate holds
-                    }
-
-                    EachItem(list, element, x =>
-                    {
-                        var before = fn.Value($"load {item}, ptr {held}");
-                        var after = fn.Value($"call {item} {code}(ptr {environment}, {item} {before}, {item} {x})");
-                        if (Counted(element))
-                        {
-                            Release(before, element);
-                        }
-
-                        fn.Emit($"store {item} {after}, ptr {held}");
-                    });
-                    value = fn.Value($"load {item}, ptr {held}");
-                    break;
-                }
+                // C#'s two forms, folded in the items' order through the list's own fold (X12), from the seed or from the first item
+                value = EmitAggregate(c, info, new ListType(element), list);
+                break;
 
             case CallKind.ViewMin or CallKind.ViewMax:
                 {
