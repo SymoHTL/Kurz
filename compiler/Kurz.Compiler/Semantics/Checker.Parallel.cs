@@ -8,7 +8,7 @@ namespace Kurz.Compiler.Semantics;
 /// assigns is <c>sibling-read</c> (Z3); one that assigns a variable declared before the block or by another statement is
 /// <c>capture-assign</c>, as a lambda's assignment of a variable around it (Z4, F11); and what a statement takes from around the block
 /// crosses as a message's arguments do, a mutable class instance only after <c>copy</c>, else <c>capture-needs-word</c> (Z5, U12). The
-/// emitter runs each statement of a block of two or more as the block of an <c>attempt</c> runs, which the model records of it
+/// emitter runs each statement of the block, the one of a block of one among them, as the block of an <c>attempt</c> runs, which the model records of it
 /// (<see cref="ParallelStatement"/>; <c>compiler/README.md</c>), and the checker says <c>not supported</c> to a jump that leaves a
 /// statement (Z1), to <c>move</c> of a variable around the block, to a statement that names the type around it, and to a value no word
 /// makes cross or that the build does not copy (Z5).
@@ -68,6 +68,7 @@ public sealed partial class Checker
 
         JumpsOut(block);
         var declares = block.Statements.Select(s => Declared(s).ToHashSet(StringComparer.Ordinal)).ToList();
+        var declaredIn = block.Statements.Select(s => DeclaredIn(s).ToHashSet(StringComparer.Ordinal)).ToList();
         PushNested(block.Statements);
         blockDepth++;
         var flow = Flow.Completes;
@@ -78,7 +79,7 @@ public sealed partial class Checker
         {
             var statement = block.Statements[i];
             var standIns = new List<VariableSymbol>();
-            foreach (var name in declares.Skip(i + 1).SelectMany(d => d).Distinct(StringComparer.Ordinal).Where(n => !declares[i].Contains(n) && Declarable(n)).ToList())
+            foreach (var name in declares.Skip(i + 1).SelectMany(d => d).Distinct(StringComparer.Ordinal).Where(n => !declaredIn[i].Contains(n) && Declarable(n)).ToList())
             {
                 var standIn = new VariableSymbol(name, Types.Error, false, VariableKind.Local, statement.Line) { Read = true };
                 frame.Scope.Variables[name] = standIn;
@@ -87,10 +88,10 @@ public sealed partial class Checker
             }
 
             var before = new HashSet<VariableSymbol>(frame.Scope.Variables.Values, ReferenceEqualityComparer.Instance);
+            frame.Unreached = unreached; // F3, N3: every statement starts with the block, so one that ends leaves the others reached
             if (CheckStatement(statement) == Flow.Ends)
             {
-                flow = Flow.Ends;
-                frame.Unreached = true; // F3, N3: the statements after it are never reached, as in a block that runs them in order
+                flow = Flow.Ends; // the block's flow ends as a whole, at its end
             }
 
             foreach (var standIn in standIns)
@@ -124,6 +125,30 @@ public sealed partial class Checker
         Block { Parallel: true } inner => inner.Statements.SelectMany(Declared),
         _ => [],
     };
+
+    /// <summary>
+    /// Z2, Z3: every name a statement of the block declares, at its own level or in a block or a lambda inside it, so that no stand-in for
+    /// a statement after it meets a name the statement declares for itself.
+    /// </summary>
+    private static HashSet<string> DeclaredIn(Statement statement)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        new KeywordWalk((s, _, _) =>
+        {
+            switch (s)
+            {
+                case AssignOrDeclare a:
+                    names.Add(a.Name);
+                    break;
+                case VariableDeclaration v when !IsState(v):
+                    names.Add(v.Name);
+                    break;
+                default:
+                    break;
+            }
+        }).Statements([statement]);
+        return names;
+    }
 
     /// <summary>Z2 with V9 and F16: whether a statement's <c>name = value</c> or declaration of <paramref name="name"/> declares a variable here.</summary>
     private bool Declarable(string name) =>

@@ -10890,9 +10890,10 @@ pub void ParallelCrashed(byte* message) {
 
 // The statements of a `parallel` block after the one whose reply `reply` a falling activation waits on (`Fall`; Z1), whose replies stand
 // in that activation's frame too: each reply that holds no answer taken off its message, at the reply's word 104, by the swap the
-// statement takes it by (`ReplyTaken`), as `Fall` takes the reply the activation waits on, so that the statement runs to its end and its
-// values go nowhere, its run freeing its heap, and where the statement took it first, waited for while the statement writes into the
-// frame; the reply after each at its word 96.
+// statement takes it by (`ReplyTaken`), as `Fall` takes the reply the activation waits on, so that a statement that runs takes its run
+// to its end and its values go nowhere, its run freeing its heap, and where the statement took it first, waited for while the statement
+// writes into the frame; the reply after each at its word 96. The heap of a statement whose child ends before it starts, and of one that
+// answered before the fall, is not freed, a limit of this build that `compiler/README.md` names.
 void ParallelUnhooked(byte* reply) {
     raw {
         mut byte* at = *Ptr<byte*>(reply + 96)

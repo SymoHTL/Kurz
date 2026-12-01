@@ -13,14 +13,14 @@ block, whose statements run at once (§6, "Forms", Q1). Anywhere else `parallel`
 of section 6 are (§6, 2026-11-13, issue 519, Q10); a keyword named `parallel` is `keyword-redefined`
 (J9). Any statement may stand in the block, a loop, a block and a `parallel` block among them, and the
 block stands wherever a statement does *(assumed: the record's "its statements", read in the product
-pass of issue 525, comment 7249734733)*. Each statement of a block of two or more runs as the block
-of an `attempt` runs (U46), on the scheduler's threads, with a heap of its own into which what it takes
+pass of issue 525, comment 7249734733)*. Each statement of the block, the one statement of a block of
+one among them, runs as the block of an `attempt` runs (U46), on the scheduler's threads, with a heap of its own into which what it takes
 is deep-copied at its start, and the caller's heap takes over that heap at the block's end, so that
 the values the statements declare stand after it with no copy (§6, "Reads and memory", the owner,
 2026-11-29, issue 525, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)");
-the caller waits on the statements in the order they are written, and a block of one statement runs
-it in place. An actor a statement spawns is the statement's child and ends with it, so that a call of
-it after the block is `actor-gone` (§6, "Reads and memory", the owner, 2026-11-29, issue 525, comment
+the caller waits on the statements in the order they are written. An actor a statement spawns is the
+statement's child and ends with it, in a block of one statement too, so that a call of it after the
+block is `actor-gone` (§6, "Reads and memory", the owner, 2026-11-29, issue 525, comment
 7254363008, "Ends with it (Recommended)"). This build says `not supported` to a `return`, `break` or
 `continue` that would leave a statement, a jump inside a lambda or a loop of the statement staying that
 lambda's or loop's (issue 525, comment 7253279135, Q14, "not supported (Recommended)").
@@ -62,7 +62,7 @@ List<int> Doubled(List<int> items) {
     return ys
 }
 
-// the lists the statements make stand after the block with no copy, and the list one takes is copied into its heap
+// the lists the statements make stand after the block with no copy
 xs = [1, 2, 3]
 parallel {
     a = Doubled(xs)
@@ -113,6 +113,19 @@ parallel {
     b = 2
 }
 print(w.Get() + b)
+```
+
+Case: [parallel/spawn-ends-one.kz](../corpus/parallel/spawn-ends-one.kz)
+```kurz
+actor Worker {
+    pub int Get() => 7
+}
+
+// the one statement of a block of one runs as a child too, and an actor it spawns ends with it
+parallel {
+    w = spawn Worker()
+}
+print(w.Get())
 ```
 
 Case: [parallel/fall-unhooks.kz](../corpus/parallel/fall-unhooks.kz)
@@ -176,11 +189,26 @@ declare stand after it, to the end of the block around it (§6, "Forms", Q1). A 
 level, a `parallel` block at that level among it; a variable declared in a block inside the statement
 is that block's alone *(assumed: what section 8's `name = expression` gives a statement of the block,
 which no answer named, §6, "Forms")*. In the top-level code the names the block declares are
-variables of its outermost level, which a top-level function does not declare (F16).
+variables of its outermost level, which a top-level function does not declare (F16). Where two
+statements declare one name at their own level, the first written declares it and the second's
+`name = value` assigns the first's variable, which is `capture-assign` at the second (Z4) *(assumed:
+the build's reading, which section 8's `name = expression` and Z4 give and a test of its checker
+holds)*; a name a statement declares in a block or a lambda inside it is that statement's own, beside a
+statement written after it that declares the same name at its own level.
 
 Case: [parallel/two-statements.kz](../corpus/parallel/two-statements.kz)
 
 Case: [parallel/values-cross.kz](../corpus/parallel/values-cross.kz)
+
+Case: [parallel/same-name.kz](../corpus/parallel/same-name.kz)
+```kurz
+// of two statements that declare one name, the first declares it and the second assigns the first's variable
+parallel {
+    mut a = 1
+    a = 2
+}
+print(a)
+```
 
 ### Z3 (decided, §6) `sibling-read`
 
@@ -220,18 +248,23 @@ parallel {
 print(total + a)
 ```
 
+Case: [parallel/same-name.kz](../corpus/parallel/same-name.kz)
+
 ### Z5 (decided, §6) What a statement takes
 
 A statement takes values, immutable class instances and actors' references freely, and a mutable
 class instance from before the block only after `copy` at its use, the argument of a call, which makes
-a deep copy where the statement runs; a read with no word is `capture-needs-word`, at the first such
-read, by section 6's rule of what crosses between actors (U12) (§6, "What a body may change", the
-owner, 2026-11-13, issue 525, comment 6850177383, Q4, "Actor crossing rule (Recommended)", and comment
-6850539472, "At the use in the body (Recommended)"). Section 6 lets one statement take such an instance
-after `move`. This build says `not supported` to `move` of a variable declared before the block, to a
-statement that names `this`, a field, a method or a property of the type around it, to a value that
-reaches a pointer or a view, and to a value no word makes cross or that the build does not copy, as it
-does for the block of an `attempt` (U47).
+a deep copy where the statement runs, or, in one statement, after `move`; a read with neither word is
+`capture-needs-word`, at the first such read, by section 6's rule of what crosses between actors (U12)
+(§6, "What a body may change", the owner, 2026-11-13, issue 525, comment 6850177383, Q4, "Actor crossing
+rule (Recommended)", and comment 6850539472, "At the use in the body (Recommended)"). Beside the deep
+copy each statement takes at its start (Z1), `copy` copies the statement's copy again where it stands,
+as before an argument of any call *(assumed, §6: the reading of Q4 beside Q13 asked again)*, and what
+`move` means in a statement is open (§14). Apart from the rule stand the limits of this build: it says
+`not supported` to `move` of a variable declared before the block, to a statement that names `this`, a
+field, a method or a property of the type around it, to a value that reaches a pointer or a view, and to
+a value no word makes cross or that the build does not copy, as it does for the block of an `attempt`
+(U47).
 
 Case: [parallel/needs-copy.kz](../corpus/parallel/needs-copy.kz)
 ```kurz
@@ -270,7 +303,25 @@ print(n + m)
 print(cart.Items)
 ```
 
-Case: [parallel/values-cross.kz](../corpus/parallel/values-cross.kz)
+Case: [parallel/list-copied.kz](../corpus/parallel/list-copied.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(List<Cart> items) {
+    c = items[0]
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// a list of mutable instances crosses into a statement only after `copy`, and the change the statement makes stays in its copy
+carts = [Cart(1)]
+parallel {
+    n = Grow(copy carts)
+    m = 0
+}
+print(n + m)
+print(carts[0].Items)
+```
 
 Case: [parallel/actor-before.kz](../corpus/parallel/actor-before.kz)
 
@@ -364,7 +415,14 @@ the exception of the one written first is raised *(assumed: as `await Task.WhenA
 task's, a reading of the build not put to the owner)*. In the top-level code the
 program ends with the exception at the statement's line, as a crash of the top-level code does
 *(assumed: the record's "as if the body's code were its own", read in the product pass of issue 525,
-comment 7249734733)*. A caller that has to live writes the block inside `attempt` (U46).
+comment 7249734733)*. "Once the other statements stopped" is a wait, not a cancel: the block waits for
+every other statement to end, as rayon's `join` waits for its other closure before it raises a panic
+again, and each runs to its end, since every statement starts with the block (Z6) and section 6 runs a
+started body to its end ("Stopping, and the deadline"); what they did stays done, a line they printed, a
+call they made and a `send` among it, and the values they declared die with the caller's crash
+*(assumed: the build's reading, which waits on every statement in the order they are written before it
+raises, and takes over the heap of each statement that ended before the crash)*. A caller that has to
+live writes the block inside `attempt` (U46).
 
 Case: [parallel/crash.kz](../corpus/parallel/crash.kz)
 ```kurz

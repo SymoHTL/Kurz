@@ -2260,7 +2260,7 @@ choice Rust refuses raises `invalid-ordering-at-run-time` at the call's line (`E
 `EmitterTests` pins the instructions and the choice). A view crossing into an actor, or out of one as
 a waiting call's result, is the checker's `pointer-crosses`, as a pointer's crossing is (U12, R19).
 
-A `parallel` block (Z1) of two or more statements is emitted as one child for each statement, made as
+A `parallel` block (Z1) is emitted as one child for each statement, made as
 an `attempt`'s child is (`ParallelNew`, U46), in `Emit/Emitter.Parallel.cs`: each statement is a function
 of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out)`, which gives the result of the function
 around the block where that is a union, so that a case the statement does not keep leaves through it,
@@ -2276,8 +2276,9 @@ ended or was dropped at its deadline, it takes over the heaps of those that ran,
 raises, at that statement's line, the crash of the earliest such statement (`ParallelCrashed`),
 `actor-gone` or `call-timeout` (Z7). A fall of the code while it waits on a statement, a crash of a
 call of its chain, takes the replies of the statements after it off their messages
-(`ParallelUnhooked`), since their replies stand in the frame the fall gives back. A block of one
-statement is emitted as that statement in place. What this build leaves: a statement's heap that the
+(`ParallelUnhooked`), since their replies stand in the frame the fall gives back. The one statement
+of a block of one is emitted as a child too, so that an actor it spawns ends with it (Z1), and such a
+block splits no work: alone, it makes a program read no `KURZ_THREADS` (U35). What this build leaves: a statement's heap that the
 fall finds unstarted, or answered and not taken, is not freed; and the trace of a statement's crash
 names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
 2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").

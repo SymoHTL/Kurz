@@ -9557,6 +9557,16 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("n = 3\nparallel {\n    a = 1\n    if n > 1 {\n        print(a)\n    }\n}\nprint(a)\n"));
         Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("int Apply(() => int f) => f()\n\nparallel {\n    a = 1\n    b = Apply(() => a)\n}\nprint(a + b)\n"));
         Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("parallel {\n    a = 1\n    parallel {\n        b = 2\n        c = a\n    }\n}\nprint(b + c)\n"));
+
+        // a name a statement declares in a block of its own is the statement's, beside a statement after it that declares the same name
+        Assert.Empty(Errors("n = 3\nparallel {\n    if n > 1 {\n        a = 1\n        print(a)\n    }\n    a = 2\n}\nprint(a)\n"));
+    }
+
+    [Fact]
+    public void Every_statement_of_a_parallel_block_starts_with_it_so_that_one_that_ends_leaves_the_others_reached()
+    {
+        // F3, N3 with Z1: the statement after a `throw` is reached, so what holds at its loop's `break` holds after the loop
+        Clean(Email + "data Stop(int N)\n\nparallel {\n    throw Stop(1)\n    for i in [1] {\n        mut e = Email(i)\n        while true {\n            if e != null {\n                break\n            }\n            e = Email(1)\n        }\n        print(e.Bytes.Count)\n    }\n}\n");
     }
 
     [Fact]
@@ -9587,7 +9597,7 @@ public sealed class CheckerTests
     [Fact]
     public void What_this_build_does_not_read_in_a_parallel_block_is_not_supported()
     {
-        // Z1 (#525, Q14 (a), the default while the question is open): a `return` or a `break` that leaves a statement, where one of a loop
+        // Z1 (the owner, #525, comment 7253279135, Q14, "not supported (Recommended)"): a `return` or a `break` that leaves a statement, where one of a loop
         // inside the statement stays the loop's; Z5: `move` of a variable from before the block, and a method of the actor around it
         NotSupportedAt(4, "Z1", "int F(int n) {\n    parallel {\n        if n > 1 {\n            return n\n        }\n        m = 1\n    }\n\n    return m\n}\n\nprint(F(1))\n");
         NotSupportedAt(4, "Z1", "for i in [1, 2] {\n    parallel {\n        if i > 1 {\n            break\n        }\n        m = i\n    }\n    print(m)\n}\n");
