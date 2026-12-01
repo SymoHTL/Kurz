@@ -9640,6 +9640,7 @@ public sealed class CheckerTests
         Assert.EndsWith("(Z12, U12)", pointer);
         Assert.Empty(Errors("int Twice(int x) => x * 2\n\nprint([1, 2].Parallel().Sum(x => Twice(x)))\n"));
         Assert.Equal([(ErrorIds.MoveReachable, 6)], Errors("class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nbs = [Box(1)]\nprint(bs.Parallel().Sum(b => Take(move b)))\n"));
+        Assert.Empty(Errors("class Box(mut int N)\n\nint Take(Box x) => x.N\n\nbs = [Box(1)]\nprint(bs.Parallel().Sum(b => Take(copy b)))\n"));
         const string union = "data NotFound\n\nint | NotFound r = NotFound\n";
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().Select(x => r).ToList().Count)\n");
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().OrderBy(x => r).ToList().Count)\n");
