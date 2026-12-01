@@ -624,11 +624,12 @@ no `=` after it, a value, a name, a call, an operator or a `loop` (C11) among th
 another keyword; every other last statement, a declaration, an assignment, a `return`, a `break`, a
 `continue`, a `throw`, an `if`, a `match` that starts its statement, a `while` or a `for` loop or a block
 slot among them, ends it in no expression)* *(assumed, §9: the build's reading: a use as an expression
-starts where a `{`, or an expression on the word's line, follows the word, and at the word alone where the
-pattern is empty (J2), and it ends where its pattern ends, so that a use of an empty pattern ends at its
-word, an operator after a use that ends in a block goes on from its value, and an expression slot at the
-pattern's end takes the whole expression after it (J3); where no use starts, the word alone of a keyword
-whose pattern is not empty among them, `x = twice`, the word is `reserved-word` (J9))* The expansion runs
+starts where a `{`, or an expression on the word's line, follows the word, and it ends where its pattern
+ends, so that an expression slot at the pattern's end takes the whole expression after it (J3); where no use starts, the word alone of a keyword
+whose pattern is not empty among them, `x = twice`, the word is `reserved-word` (J9))* A use of a keyword
+whose pattern is empty starts and ends at its word alone (J2), and an operator after a use that ends in
+a block goes on from its value, `timed { ... } + 1` (§9, the owner, 2026-12-01, issue 39, comment
+7313102556, Q-A, "Keep as built (Recommended)" for each). The expansion runs
 where the use is evaluated, after the operands on its left, where `&&` or `||` reaches it, and at each
 round of a loop; a use stands wherever an expression stands that starts no statement, and a place that
 takes no such expression, a parameter's default or a `const`, refuses it with that place's own error, as
@@ -661,7 +662,7 @@ print(greet "ann")
 
 Case: [keywords/expression-after-block.kz](../corpus/keywords/expression-after-block.kz)
 ```kurz
-// the build's reading: a use ends where its pattern ends, at the `}` of its block, so `+ 1` goes on from its value
+// a use ends where its pattern ends, at the `}` of its block, so `+ 1` goes on from its value
 keyword timed <block body> {
     body
     1

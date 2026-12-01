@@ -4,7 +4,7 @@
 // allow: keywords
 // rules: J11
 
-// the build's reading: a use ends where its pattern ends, at the `}` of its block, so `+ 1` goes on from its value
+// a use ends where its pattern ends, at the `}` of its block, so `+ 1` goes on from its value
 keyword timed <block body> {
     body
     1

@@ -496,6 +496,13 @@ uint y = x
 print(y)
 ```
 
+Case: [types/conditional-byte-reach.kz](../corpus/types/conditional-byte-reach.kz)
+```kurz
+// an integer literal beside a `byte` side takes the `byte`'s type, as a literal operand does, and 300 does not fit it
+byte b = 2
+print(b > 1 ? 300 : b)
+```
+
 ### L11 (decided, §4) Number literals
 
 Number literals take every form C# gives them: decimal digits; hexadecimal digits after `0x` or `0X` and

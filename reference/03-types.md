@@ -4219,12 +4219,15 @@ with what the condition shows on its branch (N3) and with what was moved before 
 (U12), so `s != null ? s.Bytes.Count : 0` reads `s` as not null after the `?`; after the
 conditional a variable stays narrowed where both sides narrow it (N3), and a value moved on either
 side counts as moved (U12); a side made of literals alone beside a side of a number type takes that
-type as a literal operand does (L17): an integer literal takes it, so `u > 1 ? 1 : u` on a `uint`
-is a `uint` and `b > 1 ? 300 : b` on a `byte` is `constant-overflow`, where C# gives an `int`,
-while a fraction literal beside a side of an integer type keeps its own type, which that side
+type as a literal operand does (L17): an integer literal takes it, as the owner's Q-B decides (issue 39,
+comment 7313102556), while a fraction literal beside a side of an integer type keeps its own type, which that side
 widens to, so `n > 5 ? n / 2 : 0.5` is a `double`; two sides of literals alone each keep their own
 type and take the type one widens to (T8, T23), so `c ? 1 : 2.5` is a `double`; a side of no value,
-a call with a `void` success, is `syntax` (O10); and a conditional on its own is no statement (F5))*
+a call with a `void` success, is `syntax` (O10); and a conditional on its own is no statement (F5))* An integer
+literal on one side beside a side of a number type takes that side's type, as a literal operand does
+(L17): `u > 1 ? 1 : u` on a `uint` is a `uint`, and `b > 1 ? 300 : b` on a `byte` is
+`constant-overflow`, where C# gives an `int` (§2, the owner, 2026-12-01, issue 39, comment
+7313102556, Q-B, "constant-overflow, as L17 (Recommended)").
 
 Case: [types/conditional.kz](../corpus/types/conditional.kz)
 ```kurz
@@ -4273,6 +4276,12 @@ uint u = 7
 x = u > 1 ? 1 : u
 uint y = x
 print(y)
+```
+Case: [types/conditional-byte-reach.kz](../corpus/types/conditional-byte-reach.kz)
+```kurz
+// an integer literal beside a `byte` side takes the `byte`'s type, as a literal operand does, and 300 does not fit it
+byte b = 2
+print(b > 1 ? 300 : b)
 ```
 
 Case: [types/conditional-null.kz](../corpus/types/conditional-null.kz)
