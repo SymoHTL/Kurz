@@ -390,4 +390,84 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var chain64 = Chain(64) + "k0\n";
         Assert.Equal(["1"], Printed(chain64, "keyword-chain-64"));
     }
+
+    /// <summary>J12: a keyword whose uses add a route to <c>routes</c>, on lines 1 to 5, the program's own lines from 6.</summary>
+    private const string Routes = """
+        data Route(string Path, (int) => int Handler)
+
+        keyword route <string path> to <(int) => int handler> into routes {
+            Route(path, handler)
+        }
+
+        """;
+
+    [Fact]
+    public void The_uses_of_a_keyword_with_into_fill_its_list_in_their_order()
+    {
+        // J12: each use at the top level adds its template's value, the list declared with its type and no value takes them in the order
+        // of the uses, one before the declaration among them, and an entry holds a lambda that captures nothing (record section 9, Q14 (a),
+        // Q33 (a), Q40, Q41)
+        var program = Routes + "route \"/double\" to x => x * 2\n\nList<Route> routes\n\nroute \"/square\" to x => x * x\nroute \"/neg\" to x => -x\n\n"
+            + "for r in routes {\n    h = r.Handler\n    print(\"{r.Path} {h(3)}\")\n}\n\nprint(routes.Count)\n";
+        Assert.Equal(["/double 6", "/square 9", "/neg -3", "3"], Printed(program, "keyword-into"));
+    }
+
+    [Fact]
+    public void Two_keywords_fill_one_list_and_a_list_no_use_fills_is_empty()
+    {
+        // J12: two keywords into one list, each entry held to its type, in the order of the uses (record section 9, Q37 (a)); a list whose
+        // keyword nothing uses holds no entry
+        var program = "data Step(string Name, int Cost)\n\nkeyword cheap <string name> into steps {\n    Step(name, 1)\n}\n\n"
+            + "keyword dear <string name> into steps {\n    Step(name, 10)\n}\n\nkeyword none into nothing {\n    0\n}\n\n"
+            + "List<Step> steps\nList<int> nothing\n\ncheap \"a\"\ndear \"b\"\ncheap \"c\"\n\nfor s in steps {\n    print(\"{s.Name} {s.Cost}\")\n}\n\nprint(nothing.Count)\n";
+        Assert.Equal(["a 1", "b 10", "c 1", "0"], Printed(program, "keyword-into-two"));
+    }
+
+    [Theory]
+    [InlineData("List<Route> routes\n\nvoid Add() {\n    route \"/f\" to x => x\n}\n", "keyword-entry", 9)]
+    [InlineData("List<Route> routes\n\nif true {\n    route \"/f\" to x => x\n}\n", "keyword-entry", 9)]
+    [InlineData("List<Route> routes\n\ny = route \"/e\" to x => x\n", "keyword-entry", 8)]
+    [InlineData("List<Route> routes\n\nkeyword twice <string p> {\n    route p to x => x\n}\n", "keyword-entry", 9)]
+    [InlineData("mut List<Route> routes\n", "keyword-entry", 6)]
+    [InlineData("Route routes\n", "keyword-entry", 6)]
+    [InlineData("route \"/a\" to x => x\n", "keyword-entry", 3)]
+    [InlineData("routes = [Route(\"/a\", x => x)]\n", "keyword-entry", 3)]
+    [InlineData("n = 2\n\nList<Route> routes\n\nroute \"/n\" to x => x * n\n\nprint(routes.Count)\n", "keyword-entry-value", 10)]
+    [InlineData("List<Route> routes\n\nroute 1 to x => x\n\nprint(routes.Count)\n", "type-mismatch", 8)]
+    [InlineData("List<Route> routes\n\nroutes.Add(Route(\"/a\", x => x))\n", "mut-required", 8)]
+    public void A_use_of_a_keyword_with_into_and_its_list_are_held_to_their_rules(string rest, string id, int line)
+    {
+        // J12: a use away from the top level of the file, in a function, a block or another keyword's template, and a use as an expression,
+        // is `keyword-entry` (record section 9, Q13 (a), Q35 (a), Q36 (a)), and so is a list declared with `mut`, of another type, with a
+        // value or not at all (Q39 (a), Q40; assumed: the build's reading, its id that of the list J12 names); an entry that needs code at
+        // run time, a lambda that captures a variable, is `keyword-entry-value` at its use (Q34 (a), Q41); an entry is held to
+        // the list's type at its use (Q37 (a)), and the list is read-only, as a variable without `mut` is (Q39 (a))
+        Assert.Equal((id, line), Error(Routes + rest));
+    }
+
+    [Fact]
+    public void A_type_and_no_value_declare_nothing_where_no_into_names_the_name()
+    {
+        // J12: a written type and no value is the form of a list keywords fill alone, and where no `into` names the name it is refused, as
+        // a written type with no value is everywhere else, at its line (record section 9, Q40: "a form a list that an `into` names takes
+        // alone"); the control is the same declaration that an `into` names, which builds. The line reads as on the base, a `syntax` error
+        // of the declaration, with the name it does not declare an unknown name there
+        var errors = Compile("List<int> xs\n\nprint(1)\n").Diagnostics.Items.Where(d => d.IsError).ToList();
+        Assert.Contains(errors, e => e.Id == "syntax");
+        Assert.All(errors, e => Assert.Equal(1, e.Line));
+        Assert.Equal(["0"], Printed("keyword one into xs {\n    1\n}\n\nList<int> xs\n\nprint(xs.Count)\n", "keyword-into-none"));
+    }
+
+    [Theory]
+    [InlineData("keyword step <string n> into steps {\n    s = n\n}\n\nList<string> steps\n\nstep \"a\"\n", "keyword-place", 1)]
+    [InlineData("keyword say <string n> into steps {\n    print(n)\n}\n\nList<string> steps\n\nsay \"a\"\nsay \"b\"\n\nprint(steps.Count)\n", "keyword-place", 1)]
+    [InlineData("keyword twice <int n> into nums {\n    m = n * 2\n    m\n}\n\nList<int> nums\n\ntwice 3\n\nprint(nums.Count)\n", "keyword-entry-value", 8)]
+    [InlineData("int Square(int k) => k * k\n\nkeyword num <int n> into nums {\n    Square(n)\n}\n\nList<int> nums\n\nnum 3\n\nprint(nums.Count)\n", "keyword-entry-value", 9)]
+    public void A_template_with_into_ends_in_a_value_the_build_computes(string program, string id, int line)
+    {
+        // J12: a template with `into` that ends in a declaration, a loop or a call with no value is `keyword-place` at its declaration,
+        // once, with J11's text (record section 9, Q38 (a)); an entry that is a call, or computed from a slot's value at run time, is
+        // `keyword-entry-value`, as the build reads no value through a name (assumed: the build's reading of Q34 (a))
+        Assert.Equal((id, line), Error(program));
+    }
 }
