@@ -1027,3 +1027,101 @@ Case: [strings/list-remove-at-without-mut.kz](../corpus/strings/list-remove-at-w
 xs = [1]
 print(xs.RemoveAt(0))
 ```
+
+### X13 (decided, §12) A format in a hole
+
+A hole of an interpolated string takes a format after a colon, `{x:F2}`, `{n:D3}`, `{n:N0}`, `{n:X}`,
+as C# writes one (§12, the owner, 2026-11-29, issue 626, comment 7253279344, Q4). A format is one of the
+letters `D`, `E`, `F`, `G`, `N`, `P` and `X`, with a precision of 0 to 99 digits after it or none (§12,
+comment 7258003647, Q-G, and comment 7307110030, Q4-B), in either case, `x` and `e` writing lower-case
+digits and exponent *(assumed, §12)*. It writes what .NET writes for that format with its invariant
+culture, the digits grouped by three with `,` and `.` before the decimals (§12, comment 7253279344)
+*(assumed, §12: `P` as that culture writes it, `12.50 %`)*: a `double` or a `float` is formatted from its
+exact value, a tie at the cut going to the even digit, and a `decimal` or an integer takes a tie away
+from zero (§12); `X` writes the bits of the value's own type; and where `G` with no precision would
+write a text that does not read back as the value, it writes the shortest digits that do, as the text
+of a `double` does (A14) *(assumed, §12)*. A format of a `decimal` keeps the sign of a result whose
+digits are all zero, `-0.001m` with `F2` as `-0.00`, as a `double`'s format does (§12, comment
+7307110030, Q4-A).
+
+Case: [strings/format-numbers.kz](../corpus/strings/format-numbers.kz)
+```kurz
+// a letter, then the count of digits it writes or none: groups of three with `,`, hexadecimal, lower case with a lower-case letter
+n = 1234567
+neg = -1234567
+print("{n:N0}|{n:X8}|{neg:x}|{neg:E2}|{n:D9}|{neg:P0}")
+// a `double` rounds its exact value, a tie to the even digit: 2.5 to 2, 0.125 to 0.12, and 2.675, a little less than 2.675, to 2.67
+d = 2.5
+e = 0.125
+f = 2.675
+print("{d:F0}|{e:F2}|{f:F2}|{d:E3}|{e:P1}")
+// a `decimal` rounds a tie away from zero, and `G` without a count keeps its trailing zeros
+m = 2.5m
+k = 0.125m
+z = 1.230m
+print("{m:F0}|{k:F2}|{z:G}|{z:G0}|{m:N3}")
+// a negative value whose digits round to zero keeps its sign, a `decimal` as a `double`
+small = -0.001m
+tiny = -0.001
+print("{small:F2}|{tiny:F2}")
+// `G` without a count writes the fewest digits that read back, with an exponent past 17 digits
+big = 1e16
+bigger = 123456789012345678.0
+third = 1.0 / 3.0
+print("{big:G}|{bigger:G}|{third:G5}|{third:g3}")
+float h = 2.5
+print("{h:F0}|{h:E1}")
+// `X` writes the bits of the type's own width
+sbyte s = -1
+byte b = 255
+print("{s:X}|{b:X4}|{s:D3}")
+```
+
+A format on a nullable number writes `null` where the value is null, as the hole without a format
+writes it (A4), and the format otherwise (§12, comment 7307110030, Q4-D).
+
+Case: [strings/format-nullable.kz](../corpus/strings/format-nullable.kz)
+```kurz
+// a nullable number writes `null` where it is null, as its hole without a format writes it, and its format otherwise
+int? a = 5
+int? b = null
+double? c = 2.5
+double? d = null
+print("{a:D3}|{b:D3}|{c:F2}|{d:E1}")
+```
+
+The format of a hole runs from its first `:` outside the hole's brackets and parentheses to the hole's
+end, so that `{xs[i]:D3}` and `{F(a: 1):X}` take a format, and a conditional in a hole stands in
+parentheses (T40) *(assumed, §12)*. In a hole of a log call's template (P2) the message takes the
+format and the field the value's own text (§12, comment 7307110030, Q4-C).
+
+A text after the colon that is no format is the compile error `unknown-format`, and a format on a value
+that is no number, or `D` or `X` on a number that is no integer, is the compile error
+`format-mismatch`, each at the line of the hole (§12, comment 7258003647, Q-E and Q-I) *(assumed, §12:
+the two ids and what each covers)*.
+
+Case: [strings/format-precision-too-large.kz](../corpus/strings/format-precision-too-large.kz)
+```kurz
+n = 5
+// a count of 0 to 99 digits
+print("{n:F100}")
+```
+
+Case: [strings/format-letter-unknown.kz](../corpus/strings/format-letter-unknown.kz)
+```kurz
+n = 5
+// `C` writes a currency, which takes a culture, and Kurz has none
+print("{n:C}")
+```
+
+Case: [strings/format-not-a-number.kz](../corpus/strings/format-not-a-number.kz)
+```kurz
+name = "Ann"
+print("{name:F2}")
+```
+
+Case: [strings/format-d-on-double.kz](../corpus/strings/format-d-on-double.kz)
+```kurz
+d = 2.5
+print("{d:D}")
+```

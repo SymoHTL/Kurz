@@ -116,9 +116,23 @@ public sealed partial class Emitter
                 continue;
             }
 
-            var hole = ((HoleSegment)segment).Expression;
-            var piece = Hole(hole);
-            message.Add(piece);
+            var holeSegment = (HoleSegment)segment;
+            var hole = holeSegment.Expression;
+            InterpolationPiece piece;
+            if (holeSegment.Format is { } format)
+            {
+                // X13: the message takes the format, and the field the value's own text, as .NET's message templates keep the value of
+                // `{Price:F2}` for its field (the owner, 2026-11-29, issue 626, Q4-C, "Message only")
+                var value = EmitExpression(hole);
+                message.Add(RegionPiece(FormattedPiece(value, TypeOf(hole), format)));
+                piece = RegionPiece(PieceOf(value, TypeOf(hole), hole.Line));
+            }
+            else
+            {
+                piece = Hole(hole);
+                message.Add(piece);
+            }
+
             fields.Add(LiteralPiece($" {site.Fields[field++]}="));
             fields.Add(TypeOf(hole) is PrimitiveType { Kind: Primitive.String }
                 ? new InterpolationPiece(Temp(fn.Value($"call %kz.str {RuntimeFunction("LogQuoted")}(%kz.str {piece.Value})"), Types.String), null, true)

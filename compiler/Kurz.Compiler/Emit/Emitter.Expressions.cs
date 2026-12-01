@@ -262,7 +262,7 @@ public sealed partial class Emitter
             pieces.Add(segment switch
             {
                 TextSegment t => LiteralPiece(t.Text),
-                HoleSegment h => Hole(h.Expression),
+                HoleSegment h => Hole(h.Expression, h.Format),
                 _ => throw new InvalidOperationException(segment.GetType().Name),
             });
         }
@@ -292,11 +292,81 @@ public sealed partial class Emitter
     /// </summary>
     private sealed record InterpolationPiece(string Value, bool? Signed, bool Bytes, bool Held = false);
 
-    /// <summary>The piece of a hole (<see cref="PieceOf"/>), a text it made a temporary of the region.</summary>
-    private InterpolationPiece Hole(Expression e)
+    /// <summary>
+    /// The piece of a hole (<see cref="PieceOf"/>), or of a hole with a format that of <see cref="FormattedPiece"/> (X13); a text it made
+    /// a temporary of the region.
+    /// </summary>
+    private InterpolationPiece Hole(Expression e, string? format = null) =>
+        RegionPiece(format is null ? PieceOf(EmitExpression(e), TypeOf(e), e.Line) : FormattedPiece(EmitExpression(e), TypeOf(e), format));
+
+    /// <summary>The piece, with a text the caller holds a count of made a temporary of the region, which lets go of it.</summary>
+    private InterpolationPiece RegionPiece(InterpolationPiece piece) =>
+        piece.Held ? piece with { Value = Temp(piece.Value, Types.String), Held = false } : piece;
+
+    /// <summary>
+    /// X13: the piece of a number with its format, which holds a byte whatever the number is: the text of <see cref="FormattedText"/>, and
+    /// of a nullable number <c>null</c> where it is null, as its hole without a format writes it (A4; the owner, 2026-11-29, issue 626,
+    /// Q4-D, "null, else the format").
+    /// </summary>
+    private InterpolationPiece FormattedPiece(string value, KurzType type, string format)
     {
-        var piece = PieceOf(EmitExpression(e), TypeOf(e), e.Line);
-        return piece.Held ? piece with { Value = Temp(piece.Value, Types.String), Held = false } : piece;
+        if (type is not UnionType union || Types.NonNull(type) is not { } number)
+        {
+            return new InterpolationPiece(FormattedText(value, type, format), null, true, true);
+        }
+
+        var slot = fn.Alloca("%kz.str", "formatted");
+        var none = fn.Label("null");
+        var some = fn.Label("number");
+        var done = fn.Label("formatted");
+        fn.CondBranch(IsCase(Tag(value, union), union, Types.Null), none, some);
+        fn.Block(none);
+        fn.Emit($"store %kz.str {StringValue("null")}, ptr {slot}");
+        fn.Branch(done);
+        fn.Block(some);
+        fn.Emit($"store %kz.str {FormattedText(Payload(value, union, number), number, format)}, ptr {slot}");
+        fn.Branch(done);
+        fn.Block(done);
+        return new InterpolationPiece(fn.Value($"load %kz.str, ptr {slot}"), null, true, true);
+    }
+
+    /// <summary>
+    /// X13: the text of a number with its format, made by the runtime's <c>Format</c> functions from the value, the letter as written and
+    /// the precision, -1 where the format writes none: an integer as a 64-bit value, and for <c>X</c> its bits at its own width, so that
+    /// a negative one shows its two's complement at that width, as .NET shows it.
+    /// </summary>
+    private string FormattedText(string value, KurzType type, string format)
+    {
+        var precision = format.Length > 1 ? int.Parse(format[1..], System.Globalization.CultureInfo.InvariantCulture) : -1;
+        var tail = $"i64 {Number(format[0])}, i64 {Number(precision)}";
+        switch (type)
+        {
+            case PrimitiveType p when Types.IsInteger(p) && format[0] is 'X' or 'x':
+                {
+                    var bits = Ir(type) == "i64" ? value : fn.Value($"zext {Ir(type)} {value} to i64");
+                    return fn.Value($"call %kz.str {RuntimeFunction("FormatHex")}(i64 {bits}, {tail})");
+                }
+
+            case PrimitiveType p when Types.IsInteger(p):
+                {
+                    var signed = Types.IsSigned(type);
+                    var wide = Resize(value, type, signed ? Types.Long : Types.ULong);
+                    return fn.Value($"call %kz.str {RuntimeFunction(signed ? "FormatLong" : "FormatULong")}(i64 {wide}, {tail})");
+                }
+
+            case PrimitiveType { Kind: Primitive.Double }:
+                return fn.Value($"call %kz.str {RuntimeFunction("FormatDouble")}(i64 {fn.Value($"bitcast double {value} to i64")}, {tail})");
+            case PrimitiveType { Kind: Primitive.Float }:
+                return fn.Value($"call %kz.str {RuntimeFunction("FormatFloat")}(i32 {fn.Value($"bitcast float {value} to i32")}, {tail})");
+            case PrimitiveType { Kind: Primitive.Decimal }:
+                {
+                    var (low, high) = DecimalWords(value);
+                    return fn.Value($"call %kz.str {RuntimeFunction("FormatDecimal")}(i64 {low}, i64 {high}, {tail})");
+                }
+
+            default:
+                throw new InvalidOperationException($"a format on {type.Text}, which the checker refuses (X13)");
+        }
     }
 
     /// <summary>
