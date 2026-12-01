@@ -134,8 +134,9 @@ public sealed partial class Checker
 
     /// <summary>
     /// Whether the expression runs a call as it runs: a call, a <c>spawn</c>, an <c>attempt</c>, which waits for its child as a call waits
-    /// (U49), a property's read, a <c>match</c> with a statement in an arm, a <c>loop</c>, whose body is statements (C11), a keyword's
-    /// use with a statement before its value (J11), or a part that does (U17, M7).
+    /// (U49), a property's read, a <c>match</c> with a statement in an arm, a <c>loop</c>, whose body is statements (C11), a keyword's use with a statement before its value (J11), or a
+    /// part
+    /// that does (U17, M7).
     /// </summary>
     private bool Calls(Expression e) =>
         e is CallExpression or SpawnExpression or AttemptExpression or LoopExpression
