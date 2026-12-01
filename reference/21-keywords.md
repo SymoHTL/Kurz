@@ -86,7 +86,7 @@ part is left out (J7); a `[` whose first word is a core word that starts no expr
 names no part where no part starts with that word, a word that two parts start with names no one part,
 and a group that no `]` closes is `syntax` at its line; and the template is read at its declaration with
 the code of every group in it (J8), so that an error of that code is the declaration's *(assumed: the
-build's readings)*.
+build's readings; the word that two parts start with put to the owner on issue 667, comment 7329081882)*.
 
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz
