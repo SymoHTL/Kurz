@@ -194,6 +194,7 @@ public static class ErrorIds
     public const string BlockIndentation = "block-indentation";
     public const string ThrowNeedsValue = "throw-needs-value";
     public const string BreakOutsideLoop = "break-outside-loop";
+    public const string BreakValue = "break-value";
     public const string UnknownEscape = "unknown-escape";
     public const string StaticState = "static-state";
     public const string StaticMismatch = "static-mismatch";
@@ -235,6 +236,7 @@ public static class ErrorIds
     public const string KeywordDepth = "keyword-depth";
     public const string KeywordJump = "keyword-jump";
     public const string KeywordGrant = "keyword-grant";
+    public const string KeywordPlace = "keyword-place";
     public const string UnknownFormat = "unknown-format";
     public const string FormatMismatch = "format-mismatch";
 

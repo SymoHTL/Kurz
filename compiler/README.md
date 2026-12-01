@@ -946,7 +946,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `overflow` in every build where it leaves the range, the comparisons, a field, a map's key and its
   text, a duration's (S25);
 - `if`, `while`, `for` over a range, which raises `reversed-range-at-run-time` (C8), `break`,
-  `continue` and `return` (chapter 10), and `throw` of a value (O6);
+  `continue` and `return` (chapter 10), `loop` and its `break v`, whose value goes into a slot of the
+  loop's type before the jump lets go of the body's temporaries and variables, as an arm's value goes into a
+  `match`'s, a `break v` out of a guarded block being `not supported` (C11), and `throw` of a value (O6);
 - `data` types and their values, made with defaults and arguments by name (D1, D2, D8, D11), their
   fields (D14), `with` (D5), an assignment into a path, its value first (M4), each `mut` member of a list or a map
   at the end of one, `Add`, `Clear`, `Remove`, `list[i] = value` and `map[key] = value` (M5, M9), a value of a
@@ -2963,7 +2965,22 @@ the checker and the emitter read as code written by hand (J3, J4):
 - a use of a keyword whose pattern was not read is passed over to the end of its statement and stands as
   an empty block (E1).
 
-The parser says `not supported` to a keyword used as an expression (J11), a repeated part of a
+A use where an expression stands (J11) is matched against its pattern to the pattern's end, with no end of
+its line after it, and stands in the tree as a `KeywordExpression`, which holds the block it fills, made
+as for a use where a statement stands. The block's last statement is the use's value where it is an expression, and the use is
+`keyword-place` at its line where that statement is anything else, a declaration, a loop or the block of
+a block slot (Q11 (a), Q16 (a)); a last statement that is a use of another keyword, whose own block ends
+in an expression, stands as that use as an expression (`EndingInValue`). A use starts where a `{`, or an expression on the word's line, follows
+the word, and at the word alone where the pattern is empty; elsewhere the word stands as the name, which
+is `reserved-word` (J9). The checker reads the block in a scope of its own, the statements before the
+last as statements and the last against what the place around the use expects, its type the use's and
+no constant, and the walk of `changed-while-held` counts the changes of every statement of the block, as
+of an arm of `else` (M7); it reads the file's keywords before any expression, so that a use in a default
+meets the default's own error. The emitter runs the statements where the use is evaluated, after the
+operands on its left, holds the block's variables to its end and stores the value in a slot that the code
+after the block reads, as an arm's value of a `match` is.
+
+The parser says `not supported` to a repeated part of a
 pattern, an optional part inside another and an expression slot inside an optional part (J2), and to a
 `break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). It reads
 no list that uses add to (J12), the command has no `expand` (J13), `std/` declares no keyword and the
@@ -3223,7 +3240,8 @@ R16), resolves the fields and bases of the data types and then judges the pointe
 name, then the C declarations and the signatures, checks the state's initial values and the
 defaults, then every function body, then the top level. Every expression gets a type, and an
 expression made of literals and constants gets its value too, so that `byte c = 200 + 100` is
-`constant-overflow` where T6 and L17 put it and `10 / 0` is `constant-divide-by-zero`. A call is
+`constant-overflow` where T6 and L17 put it and `10 / 0` is `constant-divide-by-zero`; a number
+type's `MaxValue` and `MinValue` are such constants, `int.MaxValue + 1` that error (T2). A call is
 resolved as F12 to F14 and D11 say: named arguments are bound to parameters, type arguments are
 inferred from the arguments (T27: no widening between them, and a literal takes what the other
 arguments fix; that a data type and one derived from it meet at the base, in whatever order the
@@ -3245,7 +3263,7 @@ It raises these ids of the table: `type-mismatch`, `narrowing-conversion`, `sign
 `unused-variable`, `assign-immutable`, `capture-assign`, `mut-required`, `mut-at-call`, `changed-while-held`,
 `argument-mismatch`, `ambiguous-call`, `cannot-infer`, `duplicate-function`, `not-visible`, `reference-cycle`,
 `default-not-constant`, `base-cycle`, `enum-number`, `missing-return`, `throw-needs-value`, `unlisted-case`,
-`match-not-exhaustive`, `unreachable-arm`, `reversed-range`, `break-outside-loop`, `nullable-unchecked`,
+`match-not-exhaustive`, `unreachable-arm`, `reversed-range`, `break-outside-loop`, `break-value`, `nullable-unchecked`,
 `string-index`, `no-text`, `raw-not-allowed`, `raw-required`, `counted-pointee`, `asm-operand`, `named-asm-label`, `binary-asm-label`,
 `naked-not-allowed`, `naked-body`, `static-state`, `static-mismatch`, `static-cycle`, `field-unassigned`, `native-not-allowed`, `native-type`, `intrinsic-unguarded`, `lane-out-of-range`,
 `equal-by-unknown`, `equals-method`, `mutable-key`, `spawn-required`, `send-result`, `actor-field-public`,

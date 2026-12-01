@@ -43,6 +43,7 @@ public sealed class CorpusTests
     [
         ErrorIds.Syntax, ErrorIds.Semicolon, ErrorIds.ReservedWord, ErrorIds.BracesRequired, ErrorIds.UnknownEscape, ErrorIds.BlockIndentation,
         ErrorIds.KeywordRedefined, ErrorIds.KeywordNoMatch, ErrorIds.KeywordDepth, ErrorIds.KeywordJump, // J3, J6, J8, J9: the parser fills a use
+        ErrorIds.KeywordPlace, // J11: the parser reads where a use stands from its template's shape
     ];
 
     /// <summary>
@@ -128,7 +129,7 @@ public sealed class CorpusTests
     }
 
     /// <summary>
-    /// Whether the front end is the side that raises the error a case expects. Nine of its ids are the front end's
+    /// Whether the front end is the side that raises the error a case expects. Ten of its ids are the front end's
     /// alone; <c>syntax</c> is raised by both sides, by the front end for text it cannot read and by the checker
     /// for the shapes E4 leaves to it, which the parser reads as sound (the readings in <c>compiler/README.md</c>:
     /// a value on its own as a statement, a <c>void</c> call where a value stands, D13's <c>match</c> on a set of

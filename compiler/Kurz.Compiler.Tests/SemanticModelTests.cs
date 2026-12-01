@@ -900,7 +900,10 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     }
 
                     break;
-                case BreakStatement or ContinueStatement:
+                case BreakStatement b:
+                    Expression(b.Value); // C11: the value of `break v`
+                    break;
+                case ContinueStatement:
                     break;
                 default:
                     Missing.Add($"{s.Line}: a statement the walk does not know, {s.GetType().Name}");
@@ -1008,6 +1011,8 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     break; // D13, D19: a name of a flags type or its `None`, a constant set a code generator reads whole
                 case MemberAccess when model.HasType(e) && model.TypeOf(e).Constant is StringConstant:
                     break; // T33: `f.Name` in a pass of a loop over `T.Fields`, a constant a code generator reads whole
+                case MemberAccess when model.HasType(e) && model.TypeOf(e).Constant is IntegerConstant or RealConstant or DecimalConstant:
+                    break; // T2: `int.MaxValue` and `MinValue`, constants a code generator reads whole
                 case MemberAccess m when model.IsClockRead(m):
                     break; // S15: `timestamp.Now`, a read of the clock a code generator reads whole
                 case MemberAccess m when model.IsMonotonicRead(m):
@@ -1088,6 +1093,9 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     Expression(el.Call);
                     Arms(el.Arms);
                     break;
+                case KeywordExpression k:
+                    Block(k.Expansion); // J11: the block the use fills, its last statement the value
+                    break;
                 case ListLiteral list:
                     foreach (var item in list.Items)
                     {
@@ -1100,6 +1108,9 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     break;
                 case SpawnExpression spawn:
                     Expression(spawn.Call); // U2: the construction of the actor's state
+                    break;
+                case LoopExpression loop:
+                    Block(loop.Body); // C11: the body, whose breaks give its value
                     break;
                 case AttemptExpression attempt:
                     Need(model.HasAttempt(attempt), attempt.Line, "`attempt`");
