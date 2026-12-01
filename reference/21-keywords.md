@@ -633,7 +633,9 @@ a block goes on from its value, `timed { ... } + 1` (§9, the owner, 2026-12-01,
 where the use is evaluated, after the operands on its left, where `&&` or `||` reaches it, and at each
 round of a loop; a use stands wherever an expression stands that starts no statement, and a place that
 takes no such expression, a parameter's default or a `const`, refuses it with that place's own error, as
-it refuses a `match`, a parameter's default with `default-not-constant` (F12); and a template that ends in
+it refuses a `match`, a parameter's default with `default-not-constant` (F12) and the condition of a `const assert`
+with `not supported` at the `const assert`'s line, as a condition beyond what the build evaluates while the
+program compiles (T37) *(assumed, §9: the build's reading for the `const`)*; and a template that ends in
 a call with no value gives a use with no value, which a place of a value refuses as it refuses such a
 call, with `syntax` (O10) (§9, the owner, 2026-11-29, issue 667, comment 7253278614, Q1, Q2 and Q4 of
 comment 7248104738).
