@@ -477,6 +477,28 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void MaxValue_and_MinValue_of_a_number_type_are_constants_that_fold()
+    {
+        // T2, T6: C#'s limits of every number type, each a constant: one past an integer's or a decimal's is constant-overflow, a floating
+        // one folds to an infinity, and one is a parameter's default (F12); a type that is no number has neither
+        foreach (var type in new[] { "sbyte", "byte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal" })
+        {
+            Assert.Empty(Errors($"print({type}.MaxValue)\nprint({type}.MinValue)"));
+        }
+
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("print(int.MaxValue + 1)"));
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("print(ulong.MinValue - 1)"));
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("print(decimal.MaxValue + 1)"));
+        Assert.Empty(Errors("print(int.MaxValue +% 1)"));
+        Assert.Empty(Errors("print(double.MaxValue * 2)"));
+        Assert.Empty(Errors("long x = long(int.MaxValue) + 1\nprint(x)"));
+        Assert.Empty(Errors("void Show(int n = int.MaxValue) {\n    print(n)\n}\nShow()"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(int.Epsilon)"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(bool.MaxValue)"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(duration.MaxValue)"));
+    }
+
+    [Fact]
     public void A_fraction_literal_under_a_written_integer_type_is_type_mismatch_as_a_literal_under_a_string_is()
     {
         // L10, L17
