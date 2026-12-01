@@ -631,8 +631,8 @@ public sealed partial class Parser
 
     /// <summary>
     /// J11: an expansion whose last statement is a use of another keyword, read as a statement where the template writes it, ends in
-    /// that use's value where the use's own expansion ends in an expression, as an arm's block takes the value of a block at its end (O5;
-    /// assumed: the build's reading of Q11 (a), the template's shape read through the use at its end). The use then stands as an
+    /// that use's value where the use's own expansion ends in an expression, as a block's last expression gives its value (record section
+    /// 9, the owner, 2026-12-01, issue 39, comment 7306828735, point 1, "Its value, as built (Recommended)"). The use then stands as an
     /// expression at the end of the block, and the block is unchanged otherwise.
     /// </summary>
     private static Block EndingInValue(Block expansion)
@@ -658,7 +658,8 @@ public sealed partial class Parser
         if (keyword.Unread)
         {
             // E1: the declaration's pattern has its error; the use is passed over to the end of its statement, with the brackets and
-            // braces that open on its line, and stands as an empty block
+            // braces that open on its line, and stands as an empty block; a use as an expression is passed over to a `,` or a closing
+            // bracket of the expression around it too, so that the arguments after it stay that expression's (J11)
             for (var depth = 0; !At(TokenKind.EndOfFile) && (depth > 0 || !At(TokenKind.Newline)); Advance())
             {
                 if (Current.Kind is TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace)
@@ -673,6 +674,10 @@ public sealed partial class Parser
                     }
 
                     depth--;
+                }
+                else if (asExpression && depth == 0 && Current.Kind == TokenKind.Comma)
+                {
+                    break; // the `,` before another argument or item of the expression around the use
                 }
             }
 

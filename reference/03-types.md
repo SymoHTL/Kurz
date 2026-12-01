@@ -393,6 +393,17 @@ uint u = i
 print(u)
 ```
 
+Case: [types/conditional-widening.kz](../corpus/types/conditional-widening.kz)
+```kurz
+// a fraction literal beside an `int` side keeps its own type, which the `int` widens to; two sides of literals take the type one widens to
+n = 7
+half = n > 5 ? n / 2 : 0.5
+print(half)
+print(half / 2)
+one = n > 5 ? 1 : 2.5
+print(one / 2)
+```
+
 ### T9 (decided, §4) No mixing of signed and unsigned
 
 An operation between a signed and an unsigned integer finds its common type as C# does (T18,
@@ -4179,54 +4190,198 @@ to (T8, T23), so that an `int` and a `double` give a `double`, and beside `null`
 nullable type (N1), so that `c ? 1 : null` is an `int?`; two sides neither of which widens to the
 other, an `int` and a `string`, are `type-mismatch` (§4, the owner, 2026-11-29, comment 7258003647,
 Q-B of comment 7256204901). *(assumed, §4: a type written or expected around it is its type, which
-each side fits (T1), as a written type reaches an operand, so `long x = c ? 1 : 2` is a `long` and a
-side of another type is `type-mismatch` at that side; and the error of two sides stands at the side
-after the `:`)* *(assumed, §4: Q-B2 of comment 7256204901, at its default:
-it binds less tightly than `??` and groups to the right, as in C#, so `a ?? b ? c : d` is
-`(a ?? b) ? c : d` and `c ? x : d ? y : z` is `c ? x : (d ? y : z)`; a `?` that `.`, `?` or `[`
-follows is N5's or N4's, so a list literal after the `?` stands in parentheses; and the line goes on
-after the `?` and after the `:`, as after an operator at a line's end (L4))* *(assumed, §4: Q-A of that
-comment, at its default: a conditional in a hole of an interpolation stands in parentheses,
-`{(c ? a : b)}`, as in C#, where a `:` there starts the hole's format, and outside them it is
-`syntax`)* *(assumed, §4: the readings C# takes, and for a side of literals the reach a literal
-operand has: each side is read with what the condition shows on its branch (N3), so
-`s != null ? s.Bytes.Count : 0` reads `s` as not null after the `?`, and after the conditional holds
-what both sides keep; a side made of literals alone takes the other side's number type, as an
-operand does (L17), so `u > 1 ? 1 : u` on a `uint` is a `uint`, and `b > 1 ? 300 : b` on a `byte`
-is `constant-overflow`, where C# gives an `int`; a side of no value, a call with a `void` success,
-is `syntax` (O10); and a conditional on its own is no statement (F5))*
+each side fits (T1), as a written type reaches an operand (L17), so `long x = c ? 1 : 2` is a `long`
+and a side of another type is `type-mismatch` at that side. The places that give it its type so are a
+declaration's written type, the type of the variable, the field or the place an assignment or a
+`with` writes, the function's result at a `return` and in an expression body, a lambda's among them,
+a field's type at its initial value, `bool` at a condition and at an operand of `&&` and `||` (C3),
+an index's type, `int` for a list's and the key's for a map's, the type of the left side of `??` at
+its right side (N4), and the type around a `match`, a `loop`'s `break`, a keyword's use as an
+expression (J11) or another conditional, which reaches the arms, the breaks, the value and the
+sides. Everywhere else the widening decides, a call's argument, a conversion's, `print`'s and an
+operand of an arithmetic operator or a comparison among them, so `print(n > 5 ? n / 2 : 0.5)` is a
+`double`. Two sides of `null` with none of those types around them are `type-mismatch` at the
+`null` after the `?`, as a `null` that no nullable type takes is (N6). The error of two sides stands
+at the side after the `:`, at the line where that side starts (E1))* *(assumed, §4: Q-B2 of comment
+7256204901, at its default, with the spaces as the build reads them: it binds less tightly than `??`
+and groups to the right, as in C#, so `a ?? b ? c : d` is `(a ?? b) ? c : d` and
+`c ? x : d ? y : z` is `c ? x : (d ? y : z)`; a `?` that `.` or `?` follows with no space between is
+N5's `?.` or N4's `??`, and one that a space parts from them is the conditional's, so `c ? .5 : 1.5`
+is a conditional of the fraction literal `.5` (L11); a `?` that `[` follows, with a space between or
+none, is N5's `?[`, so a list literal after the `?` stands in parentheses, `c ? ([1]) : [2]`; and the
+line goes on after the `?` and after the `:`, as after an operator at a line's end (L4))*
+*(assumed, §4: Q-A of that comment, at its default: a conditional that is the whole expression of a
+hole of an interpolation is `syntax`, as in C#, where a `:` there starts the hole's format, nested
+conditionals among them, and one anywhere else in the hole stands, in parentheses,
+`{(c ? a : b)}`, or in a call's, an index's or a list's brackets, `{f(c ? a : b)}`)* *(assumed, §4:
+the readings C# takes, and for a side of literals the reach a literal operand has: each side is read
+with what the condition shows on its branch (N3) and with what was moved before the conditional
+(U12), so `s != null ? s.Bytes.Count : 0` reads `s` as not null after the `?`; after the
+conditional a variable stays narrowed where both sides narrow it (N3), and a value moved on either
+side counts as moved (U12); a side made of literals alone beside a side of a number type takes that
+type as a literal operand does (L17): an integer literal takes it, so `u > 1 ? 1 : u` on a `uint`
+is a `uint` and `b > 1 ? 300 : b` on a `byte` is `constant-overflow`, where C# gives an `int`,
+while a fraction literal beside a side of an integer type keeps its own type, which that side
+widens to, so `n > 5 ? n / 2 : 0.5` is a `double`; two sides of literals alone each keep their own
+type and take the type one widens to (T8, T23), so `c ? 1 : 2.5` is a `double`; a side of no value,
+a call with a `void` success, is `syntax` (O10); and a conditional on its own is no statement (F5))*
 
 Case: [types/conditional.kz](../corpus/types/conditional.kz)
 ```kurz
+// the side after the `?` where the condition holds, the side after the `:` where it does not
+n = 7
+print(n > 5 ? "big" : "small")
+print(n > 10 ? "big" : "small")
+```
+
+Case: [types/conditional-runs.kz](../corpus/types/conditional-runs.kz)
+```kurz
+// each side runs on its branch alone: `Loud(2)` does not run
 int Loud(int v) {
     print("ran {v}")
     return v
 }
 
 n = 7
-print(n > 5 ? "big" : "small")
-print(n > 10 ? "big" : "small")
+print(n > 5 ? Loud(1) : Loud(2))
+```
+
+Case: [types/conditional-nested.kz](../corpus/types/conditional-nested.kz)
+```kurz
+// a conditional groups to the right, as in C#: the side after the first `:` is a conditional of its own
+n = 7
+print(n < 0 ? "negative" : n == 0 ? "zero" : "positive")
+z = 0
+print(z < 0 ? "negative" : z == 0 ? "zero" : "positive")
+```
+
+Case: [types/conditional-narrowing.kz](../corpus/types/conditional-narrowing.kz)
+```kurz
+// each side is read with what the condition shows on its branch: `name` is not null after the `?`
 mut string? name = null
 print(name != null ? name.Bytes.Count : 0)
 name = "kurz"
 print(name != null ? name.Bytes.Count : 0)
-print(n > 5 ? n / 2 : 0.5)
-print(n > 10 ? n / 2 : 0.5)
+```
+
+Case: [types/conditional-widening.kz](../corpus/types/conditional-widening.kz)
+
+Case: [types/conditional-literal-reach.kz](../corpus/types/conditional-literal-reach.kz)
+```kurz
+// an integer literal beside a `uint` side takes `uint`, as a literal operand does, so the conditional is a `uint`
+uint u = 7
+x = u > 1 ? 1 : u
+uint y = x
+print(y)
+```
+
+Case: [types/conditional-null.kz](../corpus/types/conditional-null.kz)
+```kurz
+// `null` beside a side of a type is that type's `null`, after the `:` or after the `?`
+n = 7
 found = n > 5 ? n : null
 print(found ?? -1)
 missing = n > 10 ? n : null
 print(missing ?? -1)
-print(n < 0 ? "negative" : n == 0 ? "zero" : "positive")
-print(n > 5 ? Loud(1) : Loud(2))
+first = n > 5 ? null : n
+print(first ?? -1)
+```
+
+Case: [types/conditional-lines.kz](../corpus/types/conditional-lines.kz)
+```kurz
+// the line goes on after the `?` and after the `:`
+n = 7
+size = n > 5 ?
+    "big" :
+    "small"
+print(size)
+other = n > 10 ?
+    "big" :
+    "small"
+print(other)
+```
+
+Case: [types/conditional-list.kz](../corpus/types/conditional-list.kz)
+```kurz
+// a `?` that `[` follows is `?[`, so a list literal after the `?` stands in parentheses
+n = 7
+xs = n > 5 ? ([1]) : [2, 3]
+print(xs.Count)
+```
+
+Case: [types/conditional-dot.kz](../corpus/types/conditional-dot.kz)
+```kurz
+// a space parts the `?` from the `.` of the fraction literal `.5`, so the `?` is the conditional's and not `?.`
+n = 7
+print(n > 5 ? .5 : 1.5)
+```
+
+Case: [types/conditional-hole-brackets.kz](../corpus/types/conditional-hole-brackets.kz)
+```kurz
+// a conditional stands in a hole inside parentheses or a call's brackets, where its `:` starts no format
+int Twice(int v) {
+    return v * 2
+}
+
+n = 7
 print("half: {(n > 5 ? n / 2 : 0)}")
+print("twice: {Twice(n > 5 ? n : 0)}")
 ```
 
 Case: [types/conditional-sides.kz](../corpus/types/conditional-sides.kz)
 ```kurz
-// neither side widens to the other's type: an `int` and a `string`
+// neither side widens to the other's type, an `int` and a `string`: the error stands at the line where the side after the `:` starts
 n = 7
-x = n > 5 ? 1 : "one"
+x = n > 5 ?
+    1 :
+    "one"
 print(x)
+```
+
+Case: [types/conditional-written-type.kz](../corpus/types/conditional-written-type.kz)
+```kurz
+// a written type reaches each side, which fits it: `2.5` does not fit an `int`, and the error stands at that side
+n = 7
+int x = n > 5 ?
+    1 :
+    2.5
+print(x)
+```
+
+Case: [types/conditional-condition.kz](../corpus/types/conditional-condition.kz)
+```kurz
+// the condition is a `bool`: an `int` is no condition
+n = 7
+print(n ? 1 : 2)
+```
+
+Case: [types/conditional-two-nulls.kz](../corpus/types/conditional-two-nulls.kz)
+```kurz
+// two sides of `null` with no type around them: the `null` after the `?` has no nullable type to take
+n = 7
+x = n > 5 ?
+    null :
+    null
+print(x)
+```
+
+Case: [types/conditional-no-value.kz](../corpus/types/conditional-no-value.kz)
+```kurz
+// a side of no value, a call with a `void` success, gives the conditional no value
+void Note() {
+    print("note")
+}
+
+n = 7
+x = n > 5 ? Note() : 2
+print(x)
+```
+
+Case: [types/conditional-statement.kz](../corpus/types/conditional-statement.kz)
+```kurz
+// a conditional on its own is no statement: its value goes nowhere
+n = 7
+n > 5 ? n : 0
 ```
 
 Case: [types/conditional-in-hole.kz](../corpus/types/conditional-in-hole.kz)

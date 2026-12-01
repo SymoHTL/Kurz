@@ -710,7 +710,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// T40: a side of a conditional into <paramref name="slot"/>: in place, or, where a test in the condition guards it for sets the
-    /// function lacks, as a guarded block's function, as the right side of <c>&amp;&amp;</c> is (R18).
+    /// function lacks, as a guarded block's function, as the right side of <c>&amp;&amp;</c> is (R18), which carries the line of the
+    /// statement that queued it, since a side can stand on a line after the statement's (L4).
     /// </summary>
     private void EmitSide(Expression side, KurzType type, string slot)
     {
@@ -726,7 +727,7 @@ public sealed partial class Emitter
         }
         else
         {
-            EmitGuarded(guards, side.Line, [slot], given => Store(given[0]));
+            EmitGuarded(guards, origin, [slot], given => Store(given[0]));
         }
     }
 

@@ -216,14 +216,29 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword twice <int n> {\n    m = n * 2\n    m\n}\n\nvoid F(int a = twice 3) {\n    print(a)\n}\n\nF()\n", "default-not-constant", 6)]
     [InlineData("keyword shown <int n> {\n    print(total)\n    n\n}\n\ntotal = 1\nprint(shown 2)\n", "unknown-name", 2)]
     [InlineData("keyword twin <block body> {\n    body\n    body\n}\n\nkeyword bad <int n> {\n    x = twin {\n        print(n)\n    }\n    x\n}\n\nprint(bad 1)\n", "keyword-place", 7)]
+    [InlineData("keyword twice <int a> <int b> {\n    a + b\n}\n\nint Sum(int a, int b) => a + b\n\nprint(Sum(twice 1, 2))\n", "syntax", 1)]
     public void A_use_as_an_expression_stands_where_its_template_s_shape_lets_it(string program, string id, int line)
     {
         // J11: a template whose last statement is no expression, a block slot or a declaration, is `keyword-place` at the use (Q11 (a),
         // Q16 (a)); one that ends in a call with no value gives a use with no value, which the place of a value refuses as it refuses such a
         // call, and a place that takes no such expression, a parameter's default, refuses it with its own error, as it refuses a `match`
         // (issue 667, comment 7248104738, Q2 and Q4, the owner's answer in comment 7253278614); a use of a keyword whose declaration has its error, a
-        // pattern J2 refuses or a template that names a variable of the file (J7), reports nothing more (E1)
+        // pattern J2 refuses or a template that names a variable of the file (J7), reports nothing more (E1), and one whose pattern was
+        // not read leaves the arguments after its `,` to the call around it
         Assert.Equal((id, line), Error(program));
+    }
+
+    [Fact]
+    public void A_use_as_an_expression_whose_statements_end_ends_the_statement_that_holds_it()
+    {
+        // J11, F3: a use whose block returns on every path ends the statement around it, as a block statement that ends does, so that the
+        // end of the function after it is never reached and needs no `return`; the control: a use whose block may complete does not
+        const string program = "keyword orZero <block body> {\n    body\n    0\n}\n\nint F(int a) {\n    if a > 1 {\n        return a\n    }\n\n"
+            + "    print(orZero {\n        return a + 10\n    } + 1)\n}\n\nprint(F(5))\nprint(F(0))\n";
+        Assert.Equal(["5", "10"], Printed(program, "keyword-value-ends"));
+        var completes = program.Replace("        return a + 10\n", "        if a > 0 {\n            return a + 10\n        }\n", StringComparison.Ordinal);
+        Assert.NotEqual(program, completes);
+        Assert.Equal(("missing-return", 6), Error(completes));
     }
 
     [Fact]

@@ -554,7 +554,8 @@ declared once in a file. Each of these is `keyword-redefined` at the word. The w
 are no names in any file (§9, Q25 (a)), and a keyword's word is no name in its file, in the same places
 (§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)): before `=`, where an expression
 stands, `retry(3)` among it, and as the name a declaration, a parameter or a lambda's parameter gives,
-each is `reserved-word` at its line (L12). A use of `every` is no such name: it is `not supported` (J14).
+each is `reserved-word` at its line (L12); where an expression stands, a file's keyword is so only where
+no use of it as an expression starts (J11) *(assumed, §9: Q30 (a) and Q2 of 2026-11-29 read together)*. A use of `every` is no such name: it is `not supported` (J14).
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -610,48 +611,75 @@ A keyword can stand as an expression, whose value is its expansion's (§9, Q4, "
 stand is read from its template's shape (§9, Q11 (a)): a template of declarations stands where declarations
 do, a template whose last statement is an expression may also stand as an expression, with that
 expression's value, and any other template stands as a statement (§9, Q11 (a) of issue 667, comment
-7229158580). A use as an expression whose template ends in no expression, a declaration, a loop or a
-block slot, is `keyword-place` at the use (§9, Q16 (a)). The use's type is that expression's, read at
-each use as the rest of its expansion is (J4). A use as an expression starts where a `{`, or an
-expression on the word's line, follows the word, and at the word alone where the pattern is empty (J2),
-and it ends where its pattern ends, so that an operator after a use that ends in a block goes on from its
-value, while an expression slot at the pattern's end takes the whole expression after it (J3), and a
-template whose last statement is a use of another keyword ends in an expression where that keyword's
-template does, with the value of that use, as an arm takes the value of a block at its end (O5)
-*(assumed: the build's reading)*. The expansion runs where the use is evaluated, after the operands on
-its left, where `&&` or `||` reaches it, and at each round of a loop; a use stands wherever an expression
-stands that starts no statement, and a place that takes no such expression, a parameter's default, refuses
-it with that place's own error, as it refuses a `match`; and a template that ends in a call with no value
-gives a use with no value, which a place of a value refuses as it refuses such a call (§9, the owner,
-2026-11-29, issue 667, comment 7253278614, Q1, Q2 and Q4 of comment 7248104738).
+7229158580). A template whose last statement is a use of another keyword, written there as a statement,
+ends in an expression where that keyword's template does, and a use as an expression of it has the value
+of that use, as a block's last expression gives its value (§9, the owner, 2026-12-01, issue 39, comment
+7306828735, point 1, "Its value, as built (Recommended)"). A use as an expression whose template ends in
+no expression is `keyword-place` at the use (§9, Q16 (a)); a use inside a template is so at the line
+where the template writes it, once, since each template is read once at its declaration, whether or not
+the file uses its keyword, and each use of that keyword reports nothing more (§9, Q20 (a); E1). The use's
+type is that expression's, read at each use as the rest of its expansion is (J4). *(assumed, §9: the
+build's reading: a template ends in an expression where its last statement is an expression alone, with
+no `=` after it, a value, a name, a call, an operator or a `loop` (C11) among them, or such a use of
+another keyword; every other last statement, a declaration, an assignment, a `return`, a `break`, a
+`continue`, a `throw`, an `if`, a `match` that starts its statement, a `while` or a `for` loop or a block
+slot among them, ends it in no expression)* *(assumed, §9: the build's reading: a use as an expression
+starts where a `{`, or an expression on the word's line, follows the word, and at the word alone where the
+pattern is empty (J2), and it ends where its pattern ends, so that a use of an empty pattern ends at its
+word, an operator after a use that ends in a block goes on from its value, and an expression slot at the
+pattern's end takes the whole expression after it (J3); where no use starts, the word alone of a keyword
+whose pattern is not empty among them, `x = twice`, the word is `reserved-word` (J9))* The expansion runs
+where the use is evaluated, after the operands on its left, where `&&` or `||` reaches it, and at each
+round of a loop; a use stands wherever an expression stands that starts no statement, and a place that
+takes no such expression, a parameter's default or a `const`, refuses it with that place's own error, as
+it refuses a `match`, a parameter's default with `default-not-constant` (F12); and a template that ends in
+a call with no value gives a use with no value, which a place of a value refuses as it refuses such a
+call, with `syntax` (O10) (§9, the owner, 2026-11-29, issue 667, comment 7253278614, Q1, Q2 and Q4 of
+comment 7248104738).
 
 Case: [keywords/expression-value.kz](../corpus/keywords/expression-value.kz)
 ```kurz
+// the use's value is the template's last statement, an expression, after the statements before it
 keyword twice <int n> {
     m = n * 2
     m
 }
 
+print(twice 3)
+```
+
+Case: [keywords/expression-string.kz](../corpus/keywords/expression-string.kz)
+```kurz
+// a `string` the template makes is the use's value after the block of the expansion ends
 keyword greet <string who> {
     s = "hi {who}"
     s
 }
 
+print(greet "ann")
+```
+
+Case: [keywords/expression-after-block.kz](../corpus/keywords/expression-after-block.kz)
+```kurz
+// the build's reading: a use ends where its pattern ends, at the `}` of its block, so `+ 1` goes on from its value
 keyword timed <block body> {
     body
     1
 }
 
-keyword seven {
-    7
-}
-
-print(twice 3)
-print(greet "ann")
 v = timed {
     print("in")
 } + 1
 print(v)
+```
+
+Case: [keywords/expression-word-alone.kz](../corpus/keywords/expression-word-alone.kz)
+```kurz
+// the build's reading: a keyword whose pattern is empty starts a use at its word alone
+keyword seven {
+    7
+}
+
 print(seven + 1)
 ```
 

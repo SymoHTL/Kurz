@@ -1,0 +1,11 @@
+// expect: error syntax at 10
+// rules: T40
+
+// a side of no value, a call with a `void` success, gives the conditional no value
+void Note() {
+    print("note")
+}
+
+n = 7
+x = n > 5 ? Note() : 2
+print(x)

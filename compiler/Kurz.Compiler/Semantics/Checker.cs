@@ -49,6 +49,7 @@ public sealed partial class Checker
     private readonly Dictionary<string, VariableSymbol> statics = new(StringComparer.Ordinal); // R13: that state, which every function reaches, at the error type while its declaration is not checked
     private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
     private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a))
+    private readonly HashSet<KeywordExpression> usesThatEnd = new(ReferenceEqualityComparer.Instance); // J11, F3: the uses as an expression whose statements end before the value
     private readonly Dictionary<DataSymbol, List<DataSymbol>> baseCycles = [];
     private readonly Dictionary<string, KurzType> topLevel = new(StringComparer.Ordinal);
     private readonly List<VariableSymbol> declared = [];
@@ -712,8 +713,10 @@ public sealed partial class Checker
     /// <summary>
     /// J11: a use of a keyword as an expression, its block read as <see cref="CheckExpansion"/> reads a use's, in a scope of its own: the
     /// statements before the last as statements, and the last, the expression, against what the place around the use expects, its type
-    /// the use's (record section 9, Q4, Q11 (a)) and no constant, since the statements before it run where the use is evaluated (assumed:
-    /// the build's reading of Q4). An empty block, a use whose error the parser reported, is the error and reports nothing more (E1).
+    /// the use's (record section 9, Q4, Q11 (a)) and no constant, since the statements before it run where the use is evaluated (record
+    /// section 9, the owner, 2026-11-29, issue 667, comment 7253278614, Q1). A use whose statements end, a <c>return</c> among them, ends
+    /// the statement that holds it where that statement runs it on every path (<see cref="CheckStatement"/>), as a block statement that
+    /// ends does (F3). An empty block, a use whose error the parser reported, is the error and reports nothing more (E1).
     /// </summary>
     private Typed CheckKeywordExpression(KeywordExpression k, KurzType? expected, bool keepCases, IReadOnlyList<KurzType>? given)
     {
@@ -740,16 +743,23 @@ public sealed partial class Checker
         PushNested(b.Statements);
         blockDepth++;
         var unreached = frame.Unreached;
+        var ends = false;
         foreach (var s in b.Statements.SkipLast(1))
         {
             if (CheckStatement(s) == Flow.Ends)
             {
+                ends = true;
                 frame.Unreached = true; // F3, N3: what follows it is never reached
             }
         }
 
         var typed = CheckExpression(last.Expression, expected, keepCases, given);
         frame.Unreached = unreached;
+        if (ends || EndsAlways(last.Expression))
+        {
+            usesThatEnd.Add(k);
+        }
+
         blockDepth--;
         PopNested();
         PopScope();
@@ -761,6 +771,37 @@ public sealed partial class Checker
 
         return typed.IsError ? Typed.Error : new Typed(typed.Type);
     }
+
+    /// <summary>J11, F3: the expressions a statement runs on every path, before what it does itself: its value, its target, its condition.</summary>
+    private static IEnumerable<Expression> Runs(Statement statement) => statement switch
+    {
+        ExpressionStatement e => [e.Expression],
+        VariableDeclaration { Value: { } value } => [value],
+        AssignOrDeclare a => [a.Value],
+        Assignment a => [a.Target, a.Value],
+        IfStatement i => [i.Condition],
+        WhileStatement w => [w.Condition],
+        _ => [],
+    };
+
+    /// <summary>
+    /// J11, F3: whether the expression runs, on every path through it, a use as an expression whose statements end: through its operands,
+    /// a call's callee and arguments, a member's target and an index; never through what runs on some paths alone, the right side of
+    /// <c>&amp;&amp;</c>, <c>||</c> and <c>??</c>, the sides of a conditional, what a chain of <c>?.</c> or <c>?[</c> skips and a lambda's body.
+    /// </summary>
+    private bool EndsAlways(Expression e) => e switch
+    {
+        KeywordExpression k => usesThatEnd.Contains(k),
+        ParenthesizedExpression p => EndsAlways(p.Inner),
+        UnaryExpression u => EndsAlways(u.Operand),
+        BinaryExpression { Operator: TokenKind.AmpersandAmpersand or TokenKind.BarBar or TokenKind.QuestionQuestion } b => EndsAlways(b.Left),
+        BinaryExpression b => EndsAlways(b.Left) || EndsAlways(b.Right),
+        ConditionalExpression c => EndsAlways(c.Condition),
+        CallExpression c => EndsAlways(c.Callee) || (!InChain(c) && c.Arguments.Any(a => EndsAlways(a.Value))),
+        MemberAccess m => EndsAlways(m.Target),
+        IndexExpression i => EndsAlways(i.Target) || (!i.Conditional && !InChain(i.Target) && EndsAlways(i.Index)),
+        _ => false,
+    };
 
     private void CollectReserved(IEnumerable<Statement> statements)
     {
@@ -2445,7 +2486,10 @@ public sealed partial class Checker
         expressionDepth = 0; // a statement in a lambda's block or in an arm has expressions of its own (M7)
         var flow = CheckStatementCore(statement);
         expressionDepth = depth;
-        return flow;
+
+        // J11, F3: a statement that runs a use as an expression whose statements end, on every path through it, ends there too, as a
+        // block statement that ends does, so that what follows it is never reached
+        return flow == Flow.Completes && usesThatEnd.Count > 0 && Runs(statement).Any(EndsAlways) ? Flow.Ends : flow;
     }
 
     private Flow CheckStatementCore(Statement statement)

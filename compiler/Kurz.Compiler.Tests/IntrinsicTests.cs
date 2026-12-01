@@ -103,6 +103,17 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
     }
 
     [Fact]
+    public void A_guarded_side_of_a_conditional_is_named_at_the_line_of_the_statement_that_holds_it()
+    {
+        // T40, R18: a side the condition guards is a guarded block's function, which carries the line of the statement that queued it,
+        // line 2 here, and not line 3, where the side stands after the `?` (L4)
+        var functions = Functions(Ir("v = Vector128.Create(1, 2, 3, 4)\nx = X86.Sse41.IsSupported ?\n    X86.Sse41.Extract(v, 2) :\n    0\nprint(x)\n"));
+        var side = Assert.Single(functions, f => f.Key.StartsWith("f.main.guarded.", StringComparison.Ordinal));
+        Assert.StartsWith("f.main.guarded.2.", side.Key, StringComparison.Ordinal);
+        Assert.Contains("extractelement <4 x i32>", side.Value.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_guarded_blocks_function_is_named_after_the_function_it_stands_in_in_the_trace_and_in_the_line_tables()
     {
         // section 13, the owner, 2026-11-02: `<function>.guarded`, in the pattern of a lambda's `main.lambda`, in the trace and in the

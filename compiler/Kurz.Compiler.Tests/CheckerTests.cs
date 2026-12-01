@@ -3632,7 +3632,8 @@ public sealed class CheckerTests
         Clean("n = 1\nprint(n > 0 ? \"a\" : n < 0 ? \"b\" : \"c\")");
         Clean("n = 1\nprint(\"{(n > 0 ? 1 : 2)}\")");
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nx = n > 0 ? 1 : \"a\"\nprint(x)"));
-        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("n = 1\nx = n > 0 ?\n    \"a\" : 2\nprint(x)")); // at the side after the `:`
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("n = 1\nx = n > 0 ? \"a\" :\n    2\nprint(x)")); // at the side after the `:`
+        Assert.Equal([(ErrorIds.TypeMismatch, 4)], Errors("n = 1\ns = \"a\"\nx = n > 0 ? s :\n    n +\n    1 +\n    2\nprint(x)")); // at its first line (E1)
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nint x = n > 0 ? 1 : 2.5\nprint(x)"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nprint(n ? 1 : 2)")); // C3
 

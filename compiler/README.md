@@ -2962,8 +2962,9 @@ the checker and the emitter read as code written by hand (J3, J4):
 - each template is read at its declaration as the first level, each use inside an expansion is one more
   level, and a use past 64 levels is `keyword-depth`; a keyword whose template reaches a use of itself is
   `keyword-depth` at that use (J8, Q20 (a));
-- a use of a keyword whose pattern was not read is passed over to the end of its statement and stands as
-  an empty block (E1).
+- a use of a keyword whose pattern was not read is passed over to the end of its statement, or, where an
+  expression stands, to a `,` or a closing bracket of the expression around it, and stands as an empty
+  block (E1).
 
 A use where an expression stands (J11) is matched against its pattern to the pattern's end, with no end of
 its line after it, and stands in the tree as a `KeywordExpression`, which holds the block it fills, made
@@ -2976,7 +2977,10 @@ is `reserved-word` (J9). The checker reads the block in a scope of its own, the 
 last as statements and the last against what the place around the use expects, its type the use's and
 no constant, and the walk of `changed-while-held` counts the changes of every statement of the block, as
 of an arm of `else` (M7); it reads the file's keywords before any expression, so that a use in a default
-meets the default's own error. The emitter runs the statements where the use is evaluated, after the
+meets the default's own error. A use whose statements end, a `return` among them, ends the statement that
+holds it where that statement runs it on every path, as a block statement that ends does (F3): through
+operands, a call's arguments, a member's target and an index, and never through the right side of `&&`,
+`||` and `??`, a conditional's sides, what a chain of `?.` or `?[` skips or a lambda's body. The emitter runs the statements where the use is evaluated, after the
 operands on its left, holds the block's variables to its end and stores the value in a slot that the code
 after the block reads, as an arm's value of a `match` is.
 
