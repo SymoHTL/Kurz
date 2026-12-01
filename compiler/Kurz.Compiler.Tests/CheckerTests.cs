@@ -9605,7 +9605,7 @@ public sealed class CheckerTests
     [Fact]
     public void What_this_build_does_not_read_of_a_parallel_view_is_not_supported()
     {
-        // Z10 (Q15 (a), the default while the question is open): a view stands only before a member and as the collection of a `for`
+        // Z10 (Q15 (a), which the owner chose in issue 525, comment 7253279135): a view stands only before a member and as the collection of a `for`
         // loop; Z9: `Min` and `Max` of a nullable type, and `Sum` of a narrow integer and of a `decimal`; Z12: a body that is a variable, a body
         // that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
         // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union

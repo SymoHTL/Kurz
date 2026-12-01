@@ -9,7 +9,7 @@ namespace Kurz.Compiler.Emit;
 /// Chapter 22: the parallel view <c>xs.Parallel()</c> (Z9). A view stands only before one of its members and as a loop's collection
 /// (Z10), so it is emitted where it is read: the read runs each member's bodies over the items, one member after another, each over
 /// the list the member before it gave, on the caller's thread and in the order of the items, one of the orders a run at once can give
-/// (Z10, Z11; issue 525, comment 7250308116, Q15 (a), the default while the question is open). <c>Select</c> gives a new list of the
+/// (Z10, Z11; issue 525, comment 7250308116, Q15 (a), which the owner chose in comment 7253279135). <c>Select</c> gives a new list of the
 /// results its body made, <c>Where</c> the list <c>Where</c> of a list gives (M9), <c>OrderBy</c> the list sorted as <c>SortBy</c>
 /// sorts one, stably (X8, Z11). A body is a lambda, called as a function value is (F11), which borrows its item; a crash in it is the
 /// caller's own (Z14).
