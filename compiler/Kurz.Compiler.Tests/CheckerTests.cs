@@ -1980,6 +1980,13 @@ public sealed class CheckerTests
         Clean("print(loop {\n    break 4\n})");
         Clean("loop {\n    break 4\n}"); // a statement drops the value
         Clean("loop = 2\nprint(loop)"); // a name where no `{` follows
+
+        // a name before the block of an `if` and of a `while`, as `attempt` is (U28; assumed, the build's reading), so that no loop is read
+        // there; a `{` on the line after it follows `loop` inside brackets alone, where the line break ends no statement, while a statement ends
+        // at the line break after `loop`, a name there, and its `{` stands where no statement starts
+        Clean("loop = true\nif loop {\n    print(\"if\")\n}\nwhile loop {\n    print(\"while\")\n    break\n}");
+        Clean("print(loop\n{\n    break 4\n})");
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("loop = 2\nx = loop\n{\n    print(\"block\")\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break \"two\"\n    }\n    break n\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("int x = loop {\n    break \"a\"\n}\nprint(x)"));
 
@@ -1993,6 +2000,37 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("x = loop {\n    f = () => { break 1 }\n    f()\n    break 2\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nx = loop {\n    break Note()\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = loop {\n    break\n}\nprint(x)"));
+    }
+
+    [Fact]
+    public void A_move_of_the_value_of_a_loop_ends_what_its_breaks_gave()
+    {
+        // U12, C11: a `loop` joins the regions of its breaks' values, as a `match` joins its arms', so that a `move` of its value ends the
+        // variable a `break` gave, at the read after the `move`
+        Assert.Equal([(ErrorIds.UsedAfterMove, 65)], Errors(MoveShop + "kept = Cart(5)\ngot = loop {\n    break kept\n}\nshop.Add(move got)\nprint(kept.Items)\n"));
+        Clean(MoveShop + "kept = Cart(5)\ngot = loop {\n    break kept\n}\nshop.Add(move got)\n");
+    }
+
+    [Fact]
+    public void A_change_in_a_loop_used_as_a_value_meets_what_the_expression_around_it_holds()
+    {
+        // M7, C11: the statements of a `loop` used as a value and the value of its `break` run while the expression around it holds what
+        // it read, so a call among them that takes `mut numbers` is `changed-while-held`, at that call, as in a keyword's use (J11); the
+        // same `loop` that reads `numbers` reports nothing
+        const string grow = "int Grow(mut List<int> xs) {\n    xs.Add(5)\n    return xs.Count\n}\n\nint Sum(List<int> xs, int n) => xs.Count + n\n\nmut numbers = List<int>()\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(grow + "print(Sum(numbers, loop {\n    Grow(mut numbers)\n    break 0\n}))"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(grow + "print(Sum(numbers, loop {\n    break Grow(mut numbers)\n}))"));
+        Assert.Empty(Errors(grow + "print(Sum(numbers, loop {\n    print(numbers.Count)\n    break numbers.Count\n}))"));
+    }
+
+    [Fact]
+    public void A_copy_of_a_function_that_reads_its_type_reads_the_value_of_a_loop_through_its_breaks()
+    {
+        // T19, C11: in a copy for `Square`, a `loop` whose `break` gives a parameter of `T` gives a value read through `T`'s limits, as
+        // an arm's value is, so that it reaches `Area` and not `Perimeter`, which `Square` alone declares, at the line of the copy's text
+        const string square = "interface Shape {\n    int Area()\n}\n\nclass Square(int Side) : Shape {\n    pub int Area() => Side * Side\n    pub int Perimeter() => 4 * Side\n}\n\nint Measure<T: Shape>(T item) {\n    print(T.Kind)\n    x = loop {\n        break item\n    }\n";
+        Assert.Equal([(ErrorIds.UnknownName, 15)], Errors(square + "    return x.Perimeter()\n}\n\nprint(Measure(Square(3)))"));
+        Clean(square + "    return x.Area()\n}\n\nprint(Measure(Square(3)))");
     }
 
     [Theory]

@@ -461,6 +461,20 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
     }
 
     [Fact]
+    public void A_break_with_a_value_out_of_a_guarded_block_is_not_supported_at_the_break()
+    {
+        // C11: the value of `break v` goes into a slot of the function the `loop` stands in, which the function of a guarded block does
+        // not hold, so the build says `not supported` at the `break`, a form it does not lower (compiler/README.md); the same `loop` whose
+        // `break v` stands outside the guarded block builds
+        const string text = "x = loop {\n    if X86.Sse41.IsSupported {\n        break 1\n    }\n    break 2\n}\nprint(x)\n";
+        var refused = Compile(text, toolchain.For(Cpu.Baseline), Cpu.Baseline);
+        Assert.Null(refused.Program);
+        var d = Assert.Single(refused.Diagnostics.Items);
+        Assert.Equal((DiagnosticKind.NotSupported, 3, "a `break` with a value out of a guarded block (C11)"), (d.Kind, d.Line, d.Message));
+        Assert.NotNull(Compile(text.Replace("break 1", "print(1)", StringComparison.Ordinal), toolchain.For(Cpu.Baseline), Cpu.Baseline).Program); // the positive control
+    }
+
+    [Fact]
     public void A_guarded_block_leaves_by_return_break_and_continue_and_holds_what_it_reads_under_the_fenced_allocator()
     {
         // `Pick` breaks and continues its loop from the block; `Name` returns a string it made after a test that leaves; the right
