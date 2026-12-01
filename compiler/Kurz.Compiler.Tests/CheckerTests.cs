@@ -9579,6 +9579,8 @@ public sealed class CheckerTests
         Assert.Equal("string", TypeOf("s = [1, 2].Parallel().Aggregate(\"\", (acc, x) => \"{acc}{x}\")\nprint(s)\n", "s"));
         Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate())\n"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (acc, x) => x))\n"));
+        Assert.EndsWith("(Z9, D11)", ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(start: 0, func: (a, b) => a + b))\n"));
+        Assert.EndsWith("(Z9, F11)", ErrorText("xs = [1]\nfold = (int a, int b) => a + b\nprint(xs.Parallel().Aggregate(\"\", fold))\n"));
         Assert.Equal("bool", TypeOf("b = [1, 2].Parallel().OrderBy(x => -x).All(x => x > 0)\nprint(b)\n", "b"));
         Assert.Empty(Errors("xs = [1, 2]\nxs.Parallel().ForEach(x => print(x))\n"));
         Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print([1].Parallel().Count())\n"));

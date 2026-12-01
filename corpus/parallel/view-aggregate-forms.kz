@@ -3,5 +3,5 @@
 
 xs = [1, 2]
 
-// `Aggregate` takes `func`, or `seed` and then `func`, as a list's does, and a call with neither fits no form
-print(xs.Parallel().Aggregate())
+// `Aggregate` takes `func`, or `seed` and then `func`, as a list's does, and an argument of another name fits no form
+print(xs.Parallel().Aggregate(start: 0, func: (a, b) => a + b))

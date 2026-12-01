@@ -505,16 +505,17 @@ Case: [parallel/view-aggregate-forms.kz](../corpus/parallel/view-aggregate-forms
 ```kurz
 xs = [1, 2]
 
-// `Aggregate` takes `func`, or `seed` and then `func`, as a list's does, and a call with neither fits no form
-print(xs.Parallel().Aggregate())
+// `Aggregate` takes `func`, or `seed` and then `func`, as a list's does, and an argument of another name fits no form
+print(xs.Parallel().Aggregate(start: 0, func: (a, b) => a + b))
 ```
 
 Case: [parallel/view-aggregate-type.kz](../corpus/parallel/view-aggregate-type.kz)
 ```kurz
 xs = [1, 2]
+fold = (int a, int b) => a + b
 
-// from a seed, the function takes the seed's type and an item and gives the seed's type, and `x` is an `int`
-print(xs.Parallel().Aggregate("", (acc, x) => x))
+// from a seed, the function takes the seed's type and an item and gives the seed's type, and `fold` takes two `int`s
+print(xs.Parallel().Aggregate("", fold))
 ```
 
 ### Z10 (decided, §6) Where a view is read

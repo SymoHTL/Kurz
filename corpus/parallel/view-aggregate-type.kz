@@ -1,7 +1,8 @@
-// expect: error type-mismatch at 7
+// expect: error type-mismatch at 8
 // rules: Z9
 
 xs = [1, 2]
+fold = (int a, int b) => a + b
 
-// from a seed, the function takes the seed's type and an item and gives the seed's type, and `x` is an `int`
-print(xs.Parallel().Aggregate("", (acc, x) => x))
+// from a seed, the function takes the seed's type and an item and gives the seed's type, and `fold` takes two `int`s
+print(xs.Parallel().Aggregate("", fold))
