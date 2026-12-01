@@ -240,6 +240,8 @@ public static class ErrorIds
     public const string KeywordPlace = "keyword-place";
     public const string KeywordEntry = "keyword-entry";
     public const string KeywordEntryValue = "keyword-entry-value";
+    public const string UnknownFormat = "unknown-format";
+    public const string FormatMismatch = "format-mismatch";
 
     /// <summary>L1 names this id in its rule and keeps it out of the table, which lists the ids cases expect: no corpus file can be a file that is not UTF-8.</summary>
     public const string InvalidSource = "invalid-source";
