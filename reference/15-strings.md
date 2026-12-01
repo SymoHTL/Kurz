@@ -1027,3 +1027,240 @@ Case: [strings/list-remove-at-without-mut.kz](../corpus/strings/list-remove-at-w
 xs = [1]
 print(xs.RemoveAt(0))
 ```
+
+### X12 (decided, §12) Queries of a list
+
+A list has the members of the parallel view (§6) beside `Where` (M9), each giving a new list or a value at
+once: `xs.Select(selector)`, a new list of what `selector` gives for each item, in their order;
+`xs.ForEach(action)`, which calls `action` for each item and gives nothing; `xs.Any()`, whether the list
+has an item, and `xs.Any(test)` and `xs.All(test)`, whether `test` gives `true` for an item and for every
+item; `xs.Sum()` and `xs.Sum(selector)`, the items, or what `selector` gives for them, added; `xs.Min()`
+and `xs.Max()`, the least and the greatest item, and `xs.Min(selector)` and `xs.Max(selector)`, the least
+and the greatest value `selector` gives, each `null` for an empty list, as the view's `Min` and `Max` give
+it (§6); and `xs.OrderBy(keySelector)`, a new list of the items sorted by the key, as C#'s LINQ names them
+(§12, the owner, 2026-11-29, issue 626, comment 7253279344, Q2, "The view's names, eager").
+`xs.Aggregate(func)` folds the items from the first one and gives `T?`, `null` for an empty list, and
+`xs.Aggregate(seed, func)` folds them from `seed` and gives the seed's type, `func` taking the value so far
+and the item, as C#'s two forms (§12, the owner, 2026-11-29, issue 626, comment 7258003647, Q-D, "C#'s two
+forms").
+
+Case: [strings/list-queries.kz](../corpus/strings/list-queries.kz)
+```kurz
+xs = [1, 3, 2]
+print(xs.Select(x => x * 10))
+print(xs.Select(x => "#{x}"))
+xs.ForEach(x => print(x))
+print(xs.Any())
+print(xs.Any(x => x > 2))
+print(xs.All(x => x > 2))
+print(xs.Sum())
+print(xs.Sum(x => long(x) * 1000000000))
+print(xs.Min())
+print(xs.Max())
+print(xs.Max(x => -x))
+print(xs.Aggregate((a, b) => a * b))
+print(xs.Aggregate("", (acc, x) => "{acc}{x}"))
+print(xs.OrderBy(x => -x))
+```
+
+An empty list's `Sum` is 0 of its type, its `Any` is `false` and its `All` `true`. `Sum` adds the values
+of a number type of T2 alone, and the sum keeps that type, with no widening, as C#'s `Sum` keeps it;
+`Min` and `Max`, with a selector and without one, order the types `Sort` orders, a `double` as X8 orders
+it; and `OrderBy` sorts as `SortBy` does (X8), stable, a nullable key with `null` before every value,
+the key called once for each item, into a new list, the list it is called on left as it was. A list these
+members make stands in the build report as an allocation, not as a copy (§3) *(assumed, §12: the
+defaults of the build's product pass, issue 626, comment 7256204901, Q-D2, Q-D3, Q-D4 and Q-F, not put
+to the owner)*.
+
+Case: [strings/list-queries-empty.kz](../corpus/strings/list-queries-empty.kz)
+```kurz
+xs = List<int>()
+print(xs.Select(x => x * 10))
+print(xs.Any())
+print(xs.Any(x => x > 2))
+// every item of an empty list passes, as it has none
+print(xs.All(x => x > 2))
+print(xs.Sum())
+// the least and the greatest of no items, and a fold with no seed of no items, are null
+print(xs.Min())
+print(xs.Max(x => -x))
+print(xs.Aggregate((a, b) => a * b))
+print(xs.Aggregate(7, (acc, x) => acc + x))
+print(xs.OrderBy(x => -x))
+```
+
+Case: [strings/list-orderby.kz](../corpus/strings/list-orderby.kz)
+```kurz
+xs = ["bb", "a", "cc", "d"]
+// a new list sorted by the key, items of equal keys in the order of the list
+print(xs.OrderBy(s => s.Bytes.Count))
+// the list called on stays as it was
+print(xs)
+print([3.5, -1.0, 2.0].OrderBy(x => x))
+```
+
+Case: [strings/list-query-source-written.kz](../corpus/strings/list-query-source-written.kz)
+```kurz
+// a list a query makes is a list of its own: a write to the list it was called on does not reach it,
+// for a list of one item, of two and of none
+mut xs = [3]
+ys = xs.OrderBy(x => x)
+xs[0] = 5
+print(ys)
+print(xs)
+mut zs = [2, 1]
+ws = zs.OrderBy(x => x)
+zs[0] = 9
+print(ws)
+print(zs)
+mut es = List<int>()
+fs = es.OrderBy(x => x)
+es.Add(4)
+print(fs)
+print(es)
+mut one = [7]
+two = one.Select(x => x)
+one[0] = 8
+print(two)
+```
+
+Case: [strings/list-orderby-nullable-key.kz](../corpus/strings/list-orderby-nullable-key.kz)
+```kurz
+data Person(string Name, int? Age)
+
+people = [Person("Ann", 31), Person("Bo", 40), Person("Cy", null)]
+// a nullable key sorts with `null` before every value, as a key of `SortBy` does
+print(people.OrderBy(p => p.Age).Select(p => p.Name))
+```
+
+A function an argument gives is called once for each item, in order, as `Where`'s test is (M9); `Any`
+and `All` end at the first item that decides, as C#'s `Any` and `All` and Rust's `any` and `all` end; and
+`Aggregate(func)` of a list of one item gives that item with no call, as C#'s does *(assumed, §12)*.
+
+Case: [strings/list-query-calls.kz](../corpus/strings/list-query-calls.kz)
+```kurz
+bool Big(int x) {
+    print("test {x}")
+    return x > 1
+}
+
+int Key(int x) {
+    print("key {x}")
+    return -x
+}
+
+xs = [1, 2, 3]
+// a function is called once for each item, in order
+print(xs.Select(x => Key(x)))
+print(xs.OrderBy(x => Key(x)))
+// `Any` and `All` end at the first item that decides
+print(xs.Any(x => Big(x)))
+print(xs.All(x => Big(x)))
+// an empty list calls none
+print(List<int>().Any(x => Big(x)))
+```
+
+Case: [strings/list-aggregate.kz](../corpus/strings/list-aggregate.kz)
+```kurz
+xs = [1, 2, 3, 4]
+// without a seed, from the first item; a list of one item gives it with no call
+print(xs.Aggregate((a, b) => a * 10 + b))
+print([5].Aggregate((a, b) => a * 10 + b))
+// from the seed, whose type the result takes
+print(xs.Aggregate("", (acc, x) => "{acc}{x}"))
+print(xs.Aggregate(seed: 100L, func: (acc, x) => acc - long(x)))
+print(["b", "c"].Aggregate("a", (acc, x) => "{acc}{x}"))
+```
+
+A sum of an integer type that leaves its type raises `overflow` in a test build and wraps in any other,
+as `+` does (T4, T5), and a `decimal` sum raises it in every build, as `+` on two `decimal` values does
+(T30) *(assumed, §12: the product pass's reading, issue 626, comment 7256204901, item 2)*. A `float`
+list is added in a `double` and the sum made a `float`, as .NET's `Sum` adds `float` values *(assumed,
+§12)*.
+
+Case: [strings/list-sum-float.kz](../corpus/strings/list-sum-float.kz)
+```kurz
+// a `float` list is added in a `double`, as .NET's `Sum` adds `float` values, and the sum made a `float`
+xs = [float(16777216), float(1), float(1)]
+print(xs.Sum())
+// added in a `float`, each step rounds back
+mut float total = float(0)
+for x in xs {
+    total = total + x
+}
+print(total)
+```
+
+Case: [strings/list-sum-overflow.kz](../corpus/strings/list-sum-overflow.kz)
+```kurz
+xs = [2147483647, 1]
+// the sum keeps the item type, as `+` does
+print(xs.Sum())
+```
+
+Case: [strings/list-sum-decimal.kz](../corpus/strings/list-sum-decimal.kz)
+```kurz
+xs = [1.5m, 2.25m]
+// a `decimal` sum keeps the digits after the point, as `+` on two `decimal` values does
+print(xs.Sum())
+print(xs.Sum(x => x * 2m - 1m) + 1m)
+```
+
+Case: [strings/list-sum-decimal-overflow.kz](../corpus/strings/list-sum-decimal-overflow.kz)
+```kurz
+xs = [79228162514264337593543950335m, 1m]
+// a `decimal` sum raises `overflow` in every build, as `+` on two `decimal` values does
+print(xs.Sum())
+```
+
+`Sum` of a type that is no number is `type-mismatch`, as is `Min` or `Max` of a type `Sort` does not
+order, and of a nullable type, items or values of the selector: its `null` would not say whether the list
+was empty, where C#'s `Min` of a nullable type skips the nulls *(assumed, §12: the reading of Q-D2 and
+Q-D4 of comment 7256204901, whose types are the number types and the types `<` orders, and `<` takes no
+nullable operand)*.
+
+Case: [strings/list-sum-of-strings.kz](../corpus/strings/list-sum-of-strings.kz)
+```kurz
+xs = ["a", "b"]
+print(xs.Sum())
+```
+
+Case: [strings/list-min-of-nullables.kz](../corpus/strings/list-min-of-nullables.kz)
+```kurz
+List<int?> xs = [1, null]
+// a null result would not say whether the list was empty
+print(xs.Min())
+```
+
+The parameters take C#'s names, `selector`, `action`, `keySelector`, `seed` and `func`, and `test` for
+`Any` and `All`, as `Where` names its test (M9), where C# names it `predicate`; the two arguments of
+`Aggregate` may be named in either order, as C#'s named arguments may (F12). A call that fits none of a
+member's forms, a lambda of another count of parameters than one among them, or two for `Aggregate`'s
+function, is `argument-mismatch`, and a function of another type `type-mismatch`, as for the key of
+`SortBy` (X8) *(assumed, §12)*.
+
+Case: [strings/list-select-two-parameters.kz](../corpus/strings/list-select-two-parameters.kz)
+```kurz
+xs = [1, 2]
+print(xs.Select((a, b) => a))
+```
+
+A function that changes the list through an instance whose field holds it (K2) leaves its change
+standing, and the query reads the list as it was read, which it holds with a count of its own across the
+calls, as `SortBy` reads it (X8), so that a `ForEach` that adds to the list calls its action for the items
+it read *(assumed, §12: the default of Q-C of comment 7256204901, a change held as one made by `SortBy`'s
+key is)*.
+
+Case: [strings/list-foreach-change.kz](../corpus/strings/list-foreach-change.kz)
+```kurz
+class Bag(mut List<int> Items) {
+    pub void Push(int x) {
+        Items.Add(x * 10)
+    }
+}
+
+b = Bag([1, 2])
+// the walk reads the list as it was read, and the change stands
+b.Items.ForEach(x => b.Push(x))
+print(b.Items)
+```

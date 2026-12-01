@@ -50,6 +50,33 @@ public enum CallKind
     /// <summary>A list's <c>Where</c> (M9).</summary>
     ListWhere,
 
+    /// <summary>A list's <c>Select</c> (X12).</summary>
+    ListSelect,
+
+    /// <summary>A list's <c>ForEach</c> (X12).</summary>
+    ListForEach,
+
+    /// <summary>A list's <c>Sum</c>, with a selector where the call has an argument (X12).</summary>
+    ListSum,
+
+    /// <summary>A list's <c>Min</c>, with a selector where the call has an argument (X12).</summary>
+    ListMin,
+
+    /// <summary>A list's <c>Max</c>, with a selector where the call has an argument (X12).</summary>
+    ListMax,
+
+    /// <summary>A list's <c>Any</c>, with a test where the call has an argument (X12).</summary>
+    ListAny,
+
+    /// <summary>A list's <c>All</c> (X12).</summary>
+    ListAll,
+
+    /// <summary>A list's <c>Aggregate</c>, from a seed where the call has two arguments (X12).</summary>
+    ListAggregate,
+
+    /// <summary>A list's <c>OrderBy</c> (X12).</summary>
+    ListOrderBy,
+
     /// <summary><c>Ptr&lt;T&gt;(x)</c> (R14); <see cref="CallInfo.Target"/> is the pointer type.</summary>
     PointerConversion,
 

@@ -1,0 +1,5 @@
+// expect: error type-mismatch at 5
+// rules: X12
+
+xs = ["a", "b"]
+print(xs.Sum())
