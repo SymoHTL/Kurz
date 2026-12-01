@@ -712,17 +712,47 @@ fills it from the uses it reads (§9, the owner, 2026-11-28, issue 667, comment 
 While the build reads one file, the file is the keyword's package (§9, the owner, 2026-11-29, issue 667,
 comment 7253278614, Q32 (a)). The author declares the list at the top level with its type and no value,
 `List<Route> routes`, and it is read-only, so that a change of it is the error a change of a variable
-without `mut` is (§9, Q33 (a), Q39 (a), and Q40 of comment 7255855111). Each entry is a value the build
-computes: what a parameter's default holds (F12), and a lambda that captures nothing; any other entry is
-`keyword-entry-value` at its use (§9, Q34 (a), and Q41 of comment 7255907243). A use anywhere but the top
-level of the file, in a function, a block, a loop or another keyword's template, and a use as an
-expression, which has no value, are `keyword-entry` at the use (§9, Q35 (a), Q36 (a)); two keywords may
-add to one list, each entry held to its type (§9, Q37 (a)); and a template with `into` that ends in no
-expression, or in a call with no value, is `keyword-place` at its declaration, once, with J11's text (§9,
-Q38 (a)). The list is made where it is declared, from the uses' values in their order, and an entry's
-names are read there; an entry computed from a name, `n * 2` of a slot `n`, needs code at run time; and a
-list declared with `mut`, as another type than a `List`, with a value or not at all is `keyword-entry`
-*(assumed: the build's reading)*.
+without `mut` is (§9, Q33 (a), Q39 (a), and Q40 of comment 7255855111). That form declares a list only
+where an `into` names it, and elsewhere it is an error (§9, Q40, "else an error"): `List<int> xs` that no
+`into` names is `syntax` at its line, as a declaration with a type and no value is wherever no rule gives
+it a meaning *(assumed: the build's reading, the id and the line)*. A list declared with `mut` or as
+another type than a `List` is `keyword-entry` at the declaration, and a list an `into` names that the file
+declares with a value, or does not declare at all, is `keyword-entry` at the `into` *(assumed: the build's
+reading, its id that of the list J12 names)*.
+
+Each entry is a value the build computes: what a parameter's default holds (F12), and a lambda that
+captures nothing (§9, Q34 (a), and Q41 of comment 7255907243). An entry takes one of these forms and no
+other: a constant, a literal or literals T6 folds, `-1` and `2 * 3` among them; a `data` value made of
+such values, `Route("/a", x => x)`, whose fields of its primary constructor take each argument or default;
+a name the use's expansion bound to such a value, a slot's value among them; and a lambda that captures
+nothing, one that reads no variable outside its parameters, since a lambda captures every variable around
+it that it reads, a top-level variable of the file among them (F11). Any other entry is
+`keyword-entry-value` at its use: a call of a function, a lambda that captures a variable, an operator on
+a name, `n * 2` and `-n` of a slot `n`, a string with a hole, `"/{p}"`, and a member read, `r.Path`
+*(assumed: the build's reading of where a value the build computes ends)*. An entry of another type than
+the list's items is `type-mismatch` at its use, as a value of one type where another is required is (T1;
+§9, Q37 (a), each entry held to the list's type; assumed: the id and the line). The build lays the list
+out as constant data, as `linkme` lays out its static array: one block that is never freed, its count
+marked as D8's constant is, its entries' `data` values constants beside it and a lambda's entry the
+address of its code with no environment, so that nothing runs at the program's start and the list costs
+nothing at run time but its bytes (§9, Q27 (a); the owner, 2026-12-01, issue 39, comment 7326739204, "Build
+it as data now"). A copy of the list that code changes is the program's, made where the change copies the
+list, as for any list other values hold (M3), and a loop that takes the list (U12) empties the places of
+such a copy *(assumed: the build's reading)*. This build says `not supported` to an entry it does not lay
+out so, a string in the room of a `string?` and a `data` value with fields in its body among them, at its
+use.
+
+A use anywhere but the top level of the file, in a function, a block, a loop or another keyword's
+template, and a use as an expression, which has no value, are `keyword-entry` at the use, never J11's
+`keyword-place` there (§9, Q35 (a), Q36 (a), "J11 does not apply"); two keywords may add to one list, each
+entry held to its type (§9, Q37 (a)). A template with `into` that ends in no expression, a declaration or
+a loop, or in a call with no value is `keyword-place` at its declaration, with J11's text (§9, Q38 (a) of
+comment 7249420175, which names the call with no value), once for each keyword, whether or not the file
+uses the keyword, as J8 reads a template at its declaration *(assumed: the build's reading of "once" and of
+a keyword with no use)*. Where the template ends in a declaration or a loop, each use of the keyword, as an
+expression or not, then reports nothing more (E1); where it ends in a call with no value, a use as an
+expression is `keyword-entry` at the use, which the build reports before it reads the call's type, and
+the declaration's `keyword-place` stands in a file without that use *(assumed: the build's reading)*.
 
 Case: [keywords/into-list.kz](../corpus/keywords/into-list.kz)
 ```kurz
@@ -778,6 +808,23 @@ List<Route> routes
 route "/times" to x => x * factor
 
 print(routes.Count)
+```
+
+Case: [keywords/into-entry-type.kz](../corpus/keywords/into-entry-type.kz)
+```kurz
+keyword name <string n> into names {
+    n
+}
+
+keyword num <int n> into names {
+    n
+}
+
+List<string> names
+
+num 3
+
+print(names.Count)
 ```
 
 Case: [keywords/into-read-only.kz](../corpus/keywords/into-read-only.kz)

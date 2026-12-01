@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Syntax;
 using Kurz.Compiler.Text;
@@ -463,11 +464,73 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword say <string n> into steps {\n    print(n)\n}\n\nList<string> steps\n\nsay \"a\"\nsay \"b\"\n\nprint(steps.Count)\n", "keyword-place", 1)]
     [InlineData("keyword twice <int n> into nums {\n    m = n * 2\n    m\n}\n\nList<int> nums\n\ntwice 3\n\nprint(nums.Count)\n", "keyword-entry-value", 8)]
     [InlineData("int Square(int k) => k * k\n\nkeyword num <int n> into nums {\n    Square(n)\n}\n\nList<int> nums\n\nnum 3\n\nprint(nums.Count)\n", "keyword-entry-value", 9)]
+    [InlineData("keyword say <string n> into said {\n    print(n)\n}\n\nList<string> said\n\nprint(said.Count)\n", "keyword-place", 1)]
+    [InlineData("keyword stage <string n> into stages {\n    s = n\n}\n\nList<string> stages\n", "keyword-place", 1)]
+    [InlineData("keyword note <string t> into notes {\n    s = t\n}\n\nList<string> notes\n\ny = note \"a\"\n", "keyword-place", 1)]
+    [InlineData("keyword say <string t> into notes {\n    print(t)\n}\n\nList<string> notes\n\ny = say \"a\"\n", "keyword-entry", 7)]
+    [InlineData("keyword neg <int n> into nums {\n    -n\n}\n\nList<int> nums\n\nneg 3\n\nprint(nums.Count)\n", "keyword-entry-value", 7)]
+    [InlineData("keyword page <string p> into paths {\n    \"/{p}\"\n}\n\nList<string> paths\n\npage \"a\"\n\nprint(paths.Count)\n", "keyword-entry-value", 7)]
+    [InlineData("data P(int X)\n\nkeyword px <P p> into xs {\n    p.X\n}\n\nList<int> xs\n\npx P(1)\n\nprint(xs.Count)\n", "keyword-entry-value", 9)]
     public void A_template_with_into_ends_in_a_value_the_build_computes(string program, string id, int line)
     {
         // J12: a template with `into` that ends in a declaration, a loop or a call with no value is `keyword-place` at its declaration,
-        // once, with J11's text (record section 9, Q38 (a)); an entry that is a call, or computed from a slot's value at run time, is
-        // `keyword-entry-value`, as the build reads no value through a name (assumed: the build's reading of Q34 (a))
+        // with J11's text (record section 9, Q38 (a)), once for each keyword, whether or not the file uses it (assumed: the build's reading
+        // of "once" and of a keyword with no use); a use of it as an expression reports nothing more where the template ends in a
+        // declaration (E1), and is `keyword-entry` at the use where it ends in a call with no value, before the call's type is read (Q36
+        // (a); assumed: the build's reading); an entry that is a call of a function, an operator on a name, a string with a hole or a
+        // member read is `keyword-entry-value` at its use, as the build reads no value through a name (assumed: the build's reading of Q34 (a))
         Assert.Equal((id, line), Error(program));
+    }
+
+    [Fact]
+    public void A_list_keywords_fill_is_constant_data_that_calls_loops_and_copies_read_and_never_free()
+    {
+        // J12: the list is laid out as constant data, a block that is never freed, its count marked as D8's constant is, its plain entries
+        // written in its items and a `data` block an entry holds a constant of its own with the same mark, a lambda's entry its code and no
+        // environment (record section 9, Q27 (a); the owner, 2026-12-01, issue 39, comment 7326739204, "Build it as data now"). The data
+        // is read-only memory, so a count that a retain or a release changed, or a block freed, ends the run; the reads after calls, loops
+        // and a copy that a `mut` variable changes print the entries
+        const string program = "data User(int Id, string Name)\ndata Admin(int Level) : User\n"
+            + "data Member(string Key, User Who, (int) => int Bump, int Weight = 2 * 3, string? Note = null, User? Boss = null)\n\n"
+            + "keyword user <int id> named <string name> into members {\n    Member(name, User(id, name), x => x + 1)\n}\n\n"
+            + "keyword admin <string name> rank <int level> into members {\n    who = Admin(-1, name, level)\n    Member(name, who, x => x * 2, 10, null, User(0, \"root\"))\n}\n\n"
+            + "List<Member> members\n\nuser 1 named \"ann\"\nadmin \"bob\" rank 3\nuser 2 named \"cy\"\n\n"
+            + "List<Member> Kept(List<Member> ms) => ms\n\n"
+            + "int Total(List<Member> ms) {\n    mut t = 0\n    for m in ms {\n        bump = m.Bump\n        t = t + m.Weight + bump(m.Who.Id)\n    }\n\n    return t\n}\n\n"
+            + "for round in [1, 2] {\n    print(Total(members))\n    kept = Kept(members)\n    print(kept.Count)\n}\n\n"
+            + "mut more = members\nmore.Add(Member(\"dan\", User(4, \"dan\"), x => x))\nprint(more.Count)\n\n"
+            + "for m in members {\n    note = m.Note ?? \"-\"\n    boss = m.Boss?.Name ?? \"-\"\n    print(\"{m.Key} {m.Who.Name} {m.Who.Id} {m.Weight} {note} {boss}\")\n}\n\nprint(members.Count)\n";
+        var compilation = Compile(program);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var ir = compilation.Program.Ir;
+        Assert.Matches(@"= private unnamed_addr constant \{ i64, i32, i32, \[3 x %""d\.Member""\] \} \{ i64 -9223372036854775808, i32 3, i32 3, ", ir);
+        Assert.Equal(4, Regex.Count(ir, @"= private unnamed_addr constant %""b\.[\w.]+"" \{ i64 -9223372036854775808, i32 [0-9]+, "));
+        Assert.Equal(["25", "3", "25", "3", "4", "ann ann 1 6 - -", "bob bob -1 10 - root", "cy cy 2 6 - -", "3"], Printed(program, "keyword-into-data"));
+    }
+
+    [Fact]
+    public void An_entry_the_build_does_not_lay_out_as_data_is_not_supported_at_its_use()
+    {
+        // J12: an entry converts into its type as a constant converts, and a string in the room of a `string?`, a union that keeps its
+        // tag, is a value the build does not lay out as data; `null` there, the tag of `null` and an empty room, builds (the test of the
+        // list read after calls and loops)
+        Assert.Equal(("not supported", 9), Error("data N(string? Text)\n\nkeyword note <string t> into notes {\n    N(t)\n}\n\nList<N> notes\n\nnote \"a\"\n\nprint(notes.Count)\n"));
+    }
+
+    [Fact]
+    public void A_loop_that_takes_a_list_keywords_fill_empties_a_copy_of_it()
+    {
+        // J12: a loop whose body moves its variable takes its list and empties each item's place (U12), and the list keywords fill is
+        // constant data that nothing writes, so the loop empties the places of a copy of it, as a write to a list other values hold copies
+        // it first (M3; record section 9, Q39 (a), "a copy where code needs a list to change")
+        const string program = "data User(int Id, string Name)\ndata Admin(int Level) : User\n\n"
+            + "keyword user <int id> named <string name> into users {\n    User(id, name)\n}\n\n"
+            + "keyword admin <int id> named <string name> into users {\n    Admin(id, name, 9)\n}\n\n"
+            + "keyword tag <string t> into tags {\n    t\n}\n\n"
+            + "List<User> users\nList<string> tags\n\nuser 1 named \"ann\"\nadmin 2 named \"bob\"\ntag \"x\"\ntag \"y\"\n\n"
+            + "void Keep(move User u) {\n    print(\"{u.Id} {u.Name}\")\n}\n\nvoid Say(move string s) {\n    print(s)\n}\n\n"
+            + "int Taken(move List<User> us) {\n    for u in us {\n        Keep(move u)\n    }\n\n    return 0\n}\n\n"
+            + "for round in [1, 2] {\n    print(Taken(copy users))\n}\n\nfor t in tags {\n    Say(move t)\n}\n";
+        Assert.Equal(["1 ann", "2 bob", "0", "1 ann", "2 bob", "0", "x", "y"], Printed(program, "keyword-into-taken"));
     }
 }

@@ -151,7 +151,7 @@ public sealed partial class Parser
 
         public HashSet<string> InLoop { get; } = new(StringComparer.Ordinal); // the block slots the template puts inside a loop of its own (J6)
 
-        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free };
+        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null };
     }
 
     private static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
@@ -285,7 +285,8 @@ public sealed partial class Parser
     /// <summary>
     /// J12: each list a keyword's <c>into</c> names, declared at the top level of the file with its type and no value (record section 9,
     /// Q40), takes the entries of the uses in the order they stand (Q14 (a), Q37 (a)), as a list literal of the uses' values, which the
-    /// checker holds to values the build computes (Q34 (a), Q41). The list is a <c>List</c> of the entries' type and read-only (Q33 (a),
+    /// checker holds to values the build computes (Q34 (a), Q41) and the emitter lays out as constant data (<c>Emitter.EntryList</c>; the
+    /// owner, 2026-12-01, issue 39, comment 7326739204, "Build it as data now"). The list is a <c>List</c> of the entries' type and read-only (Q33 (a),
     /// Q39 (a)): a <c>mut</c> on it, another type, a list declared with a value and a list the file does not declare are
     /// <c>keyword-entry</c> (assumed: the build's reading, its id that of the list J12 names).
     /// </summary>
@@ -760,7 +761,7 @@ public sealed partial class Parser
     /// 9, the owner, 2026-12-01, issue 39, comment 7306828735, point 1, "Its value, as built (Recommended)"). The use then stands as an
     /// expression at the end of the block, and the block is unchanged otherwise.
     /// </summary>
-    private static Block EndingInValue(Block expansion)
+    internal static Block EndingInValue(Block expansion)
     {
         if (expansion.Statements is not [.., Block { Expands: not null } use])
         {

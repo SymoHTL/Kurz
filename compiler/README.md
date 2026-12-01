@@ -3031,10 +3031,23 @@ of a type that is no `List` of one item type, and at the `into` for a list the f
 or not at all. The checker reads each entry as a use where an expression stands, against the list's item
 type, and holds it to a value the build computes (`CheckEntries`, `BuildKnown`): a constant, a `data` value
 of such values, a lambda that captures nothing, and a name the block binds to such a value before its last
-statement; a call, a lambda that captures a variable and arithmetic on a slot's value are
-`keyword-entry-value` at the use (Q34 (a), Q41). A change of the list is `mut-required`, as of any variable
-declared without `mut` (Q39 (a)). The emitter makes the list where it is declared, as it makes a list
-literal.
+statement; a call of a function, a lambda that captures a variable, an operator on a name, a string with a
+hole and a member read are `keyword-entry-value` at the use (Q34 (a), Q41). Before any entry, the checker
+reads the value of each template with `into` once, its expression slots variables of their types, and one
+that ends in a call with no value is `keyword-place` at the declaration, whether or not the file uses the
+keyword (`RefuseEntriesWithoutValue`). A change of the list is `mut-required`, as of any variable declared
+without `mut` (Q39 (a)). The emitter lays the list out as constant data (`EntryList`, the owner,
+2026-12-01, issue 39, comment 7326739204, "Build it as data now"): one block of the module whose count
+is `long.MinValue`, the mark of D8's constant, its items each entry's value as a constant, a `data` block an
+entry holds a constant of its own with the same mark and a lambda's entry its code with no environment, so
+that nothing runs at the program's start. The standard library's `ListRetain`, `ListRelease`, `ListCopy`,
+`ListReserve` and `BytesReserve` change no marked count, `ListShared` reads a marked block as held by others,
+so that a write copies it first, `CopyList` gives it to an actor's heap as it is, the retain and release of a
+`data` family test the mark where a list keywords fill can hold one of its blocks (`HoldsConstants`), and a
+loop that takes such a list empties the places of a copy of it (`Unmarked`). An entry that converts into
+the item type, or a field's, other than as a constant converts, a value other than `null` into the room of a
+union that keeps its tag among them, `"a"` where a `string?` is required, and a `data` value with fields in
+its body are `not supported` at the entry.
 
 The parser says `not supported` to a repeated part of a
 pattern, an optional part inside another and an expression slot inside an optional part (J2), and to a

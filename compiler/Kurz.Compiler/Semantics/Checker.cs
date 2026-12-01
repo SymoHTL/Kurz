@@ -509,6 +509,7 @@ public sealed partial class Checker
         CollectReserved(program.Statements);
         RefuseReservedTypeParameters(); // F16
         RefuseTemplatesThatNameVariables(); // J7
+        RefuseEntriesWithoutValue(); // J12
         CheckFieldDefaults(); // K7
 
         FindReaders();
@@ -670,6 +671,68 @@ public sealed partial class Checker
     }
 
     /// <summary>
+    /// J12: a template with <c>into</c> that ends in a call with no value is <c>keyword-place</c> at the keyword's declaration, with J11's
+    /// text (record section 9, Q38 (a) of comment 7249420175, which names the call with no value), once for each keyword, whether or not
+    /// the file uses the keyword, as J8 reads a template where it is declared (assumed: the build's reading of "once" and of a keyword with
+    /// no use). The template's value is read there once, its expression slots
+    /// variables of their types, as a function's parameters are, in a capture of its own whose diagnostics are dropped, since each use
+    /// reports its own (E1); a keyword whose template names a variable of the file reports nothing more (J7).
+    /// </summary>
+    private void RefuseEntriesWithoutValue()
+    {
+        foreach (var keyword in keywordsByWord.Values.Where(k => k.Fills && !keywordsRefused.Contains(k.Word)))
+        {
+            if (TemplateValue(keyword) is { IsError: false } value && Types.IsVoid(value.Type) && entriesWithoutValue.Add(keyword.Word))
+            {
+                Report(ErrorIds.KeywordPlace, keyword.Line, $"`{keyword.Word}` cannot stand as an expression: its template ends in no expression (Q11)");
+            }
+        }
+    }
+
+    /// <summary>J12: the type of a template's value, its last expression, read with its expression slots as variables of their types; null where it ends in none.</summary>
+    private Typed? TemplateValue(KeywordDeclaration keyword)
+    {
+        var template = Parser.EndingInValue(keyword.Template);
+        if (template.Statements is not [.., ExpressionStatement last])
+        {
+            return null; // the parser reported it (J12, Q38 (a))
+        }
+
+        IEnumerable<KeywordSlot> Slots(IEnumerable<KeywordElement> pattern) => pattern.SelectMany(e => e switch
+        {
+            KeywordSlot { Kind: KeywordSlotKind.Expression } slot => [slot],
+            KeywordOptional optional => Slots(optional.Elements),
+            _ => Enumerable.Empty<KeywordSlot>(),
+        });
+
+        var around = frame;
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel };
+        Push();
+        try
+        {
+            PushScope();
+            foreach (var slot in Slots(keyword.Pattern))
+            {
+                Declare(slot.Name, Resolve(slot.Type!), false, VariableKind.Parameter, slot.Line, slot);
+            }
+
+            foreach (var s in template.Statements.SkipLast(1))
+            {
+                CheckStatement(s);
+            }
+
+            var value = CheckExpression(last.Expression, null);
+            PopScope();
+            return value;
+        }
+        finally
+        {
+            Pop(commit: false);
+            frame = around;
+        }
+    }
+
+    /// <summary>
     /// J7, J11: each keyword the file declares, by its word, the first where a word is declared again (<c>keyword-redefined</c>), whose
     /// declaration the uses fill; read before every expression, a default's among them, where a use as an expression can stand, and so
     /// before the refusal of a template that names a variable of the file (<see cref="RefuseTemplatesThatNameVariables"/>), which waits for
@@ -774,7 +837,8 @@ public sealed partial class Checker
         if (!typed.IsError && Types.IsVoid(typed.Type) && entries.Contains(k))
         {
             // J12: an entry is the template's value, so a template that ends in a call with no value is `keyword-place` at the declaration,
-            // once, with J11's text, as one that ends in a declaration or a loop is (record section 9, Q38 (a)); the entry reports nothing more (E1)
+            // once, with J11's text, as one that ends in a declaration or a loop is (record section 9, Q38 (a)), which the read of the
+            // template at its declaration reported where it read the call's type (RefuseEntriesWithoutValue); the entry reports nothing more (E1)
             if (entriesWithoutValue.Add(keyword.Word))
             {
                 Report(ErrorIds.KeywordPlace, keyword.Line, $"`{keyword.Word}` cannot stand as an expression: its template ends in no expression (Q11)");

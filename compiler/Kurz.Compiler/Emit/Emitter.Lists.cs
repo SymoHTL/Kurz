@@ -3460,6 +3460,11 @@ public sealed partial class Emitter
     private void EmitForInList(ForInStatement f, ListType type)
     {
         var list = Owned(f.Collection);
+        if (Model.TakesItsList(f) && EmptyValue(type.Element) is not null)
+        {
+            list = Unmarked(list, type); // J12: a list keywords fill is constant data, whose places no loop empties
+        }
+
         regions[^1].Add((list, type)); // the statement's end, a `return` or a `break` lets go of it
         var variable = Model.DeclarationOf(f);
         var slot = fn.Alloca(Ir(type.Element), f.Variable);

@@ -927,7 +927,9 @@ pub byte* Reallocate(byte* p, long size, long grown) {
 // each, and from its 16th byte the items, each `item` bytes, as the item's type is laid out. A list
 // value is copied without its items, and a write into a block that other values hold first copies
 // the block (M3: storage is shared until one side writes; section 3: the counting is inserted by the
-// compiler). The emitted code holds the counts of the items' own blocks.
+// compiler). The emitted code holds the counts of the items' own blocks. A block whose count carries
+// the highest bit is a constant of the program, the list a keyword's uses fill (J12), held for ever:
+// no count of it changes, and a write to it copies it first, as to a block other values hold.
 
 // The count of the list's items.
 pub int ListCount(byte* block) {
@@ -951,21 +953,21 @@ pub byte* ListItems(byte* block) {
     return items
 }
 
-// One more list value holds the block.
+// One more list value holds the block; a constant's count stays as it is.
 pub void ListRetain(byte* block) {
     raw {
-        if block != null {
+        if block != null && *Ptr<long>(block) > 0 {
             *Ptr<long>(block) = *Ptr<long>(block) + 1
         }
     }
 }
 
 // One list value less holds the block: whether it was the last, after which the caller lets go of
-// the items' own blocks and frees the block with `ListFree`.
+// the items' own blocks and frees the block with `ListFree`; a constant's count stays as it is.
 pub bool ListRelease(byte* block) {
     mut bool last = false
     raw {
-        if block != null {
+        if block != null && *Ptr<long>(block) > 0 {
             long count = *Ptr<long>(block) - 1
             *Ptr<long>(block) = count
             last = count == 0
@@ -1003,12 +1005,12 @@ pub bool ListHasRoomFor(byte* block, long more) {
     return room
 }
 
-// Whether another list value holds the block too.
+// Whether another list value holds the block too, as every value holds a constant.
 pub bool ListShared(byte* block) {
     mut bool shared = false
     raw {
         if block != null {
-            shared = *Ptr<long>(block) > 1
+            shared = *Ptr<long>(block) != 1
         }
     }
 
@@ -1112,8 +1114,8 @@ pub byte* ListGrow(byte* block, long item, mut long asked) {
 }
 
 // For a write to a block other list values hold (M3): a copy of its items' bytes with room for one
-// more, the old block held by one value less, which never frees it. The caller counts the copied
-// items' own blocks. Null, with `asked` set, as `Moved` gives it.
+// more, the old block held by one value less, which never frees it, a constant as it is. The caller
+// counts the copied items' own blocks. Null, with `asked` set, as `Moved` gives it.
 pub byte* ListCopy(byte* block, long item, mut long asked) {
     mut long count = 0
     mut long room = 0
@@ -1125,7 +1127,9 @@ pub byte* ListCopy(byte* block, long item, mut long asked) {
     byte* p = Moved(block, count, room, item, mut asked)
     if p != null {
         raw {
-            *Ptr<long>(block) = *Ptr<long>(block) - 1
+            if *Ptr<long>(block) > 0 {
+                *Ptr<long>(block) = *Ptr<long>(block) - 1
+            }
         }
     }
 
@@ -1171,7 +1175,7 @@ pub byte* BytesReserve(byte* block, long more, mut long asked) {
         if block != null {
             count = long(*Ptr<int>(block + 8))
             room = long(*Ptr<int>(block + 12))
-            shared = *Ptr<long>(block) > 1
+            shared = *Ptr<long>(block) != 1
         }
     }
 
@@ -1213,7 +1217,9 @@ pub byte* BytesReserve(byte* block, long more, mut long asked) {
     if p != null && block != null {
         if shared {
             raw {
-                *Ptr<long>(block) = *Ptr<long>(block) - 1
+                if *Ptr<long>(block) > 0 {
+                    *Ptr<long>(block) = *Ptr<long>(block) - 1
+                }
             }
         } else {
             Free(block, 16 + room)
@@ -1316,7 +1322,7 @@ pub byte* ListReserve(byte* block, long more, long item, mut long asked) {
         if block != null {
             count = long(*Ptr<int>(block + 8))
             room = long(*Ptr<int>(block + 12))
-            shared = *Ptr<long>(block) > 1
+            shared = *Ptr<long>(block) != 1
         }
     }
 
@@ -1371,7 +1377,9 @@ pub byte* ListReserve(byte* block, long more, long item, mut long asked) {
 
     if p != null && shared {
         raw {
-            *Ptr<long>(block) = *Ptr<long>(block) - 1
+            if *Ptr<long>(block) > 0 {
+                *Ptr<long>(block) = *Ptr<long>(block) - 1
+            }
         }
     }
 

@@ -287,10 +287,10 @@ public sealed partial class Emitter
         });
     }
 
-    /// <summary>In a helper over a block of the family: the return where the count read carries the mark of the constant held for ever, if a type of the family has no fields.</summary>
+    /// <summary>In a helper over a block of the family: the return where the count read carries the mark of the constant held for ever, if a block of the family can be one (<see cref="HoldsConstants"/>).</summary>
     private void HeldForEver(DataSymbol family, string count)
     {
-        if (!layout.Derived(family).Any(d => Layout.Fields(new DataType(d, [])).Count == 0))
+        if (!HoldsConstants(family))
         {
             return;
         }

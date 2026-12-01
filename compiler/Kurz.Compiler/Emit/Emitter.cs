@@ -765,7 +765,9 @@ public sealed partial class Emitter
                 {
                     var variable = Model.DeclarationOf(v);
                     var type = Sub(variable.Type);
-                    var value = Owned(v.Value ?? throw new InvalidOperationException($"a variable without a value at line {v.Line}"));
+                    var value = v is { Filled: true, Value: ListLiteral entries }
+                        ? EntryList(entries, (ListType)type) // J12: constant data, which no count changes
+                        : Owned(v.Value ?? throw new InvalidOperationException($"a variable without a value at line {v.Line}"));
                     var slot = fn.Alloca(Ir(type), v.Name);
                     fn.Emit($"store {Ir(type)} {Convert(value, TypeOf(v.Value), type, v.Value.Line)}, ptr {slot}");
                     slots[variable] = slot;
