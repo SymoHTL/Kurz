@@ -477,6 +477,28 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void MaxValue_and_MinValue_of_a_number_type_are_constants_that_fold()
+    {
+        // T2, T6: C#'s limits of every number type, each a constant: one past an integer's or a decimal's is constant-overflow, a floating
+        // one folds to an infinity, and one is a parameter's default (F12); a type that is no number has neither
+        foreach (var type in new[] { "sbyte", "byte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal" })
+        {
+            Assert.Empty(Errors($"print({type}.MaxValue)\nprint({type}.MinValue)"));
+        }
+
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("print(int.MaxValue + 1)"));
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("print(ulong.MinValue - 1)"));
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("print(decimal.MaxValue + 1)"));
+        Assert.Empty(Errors("print(int.MaxValue +% 1)"));
+        Assert.Empty(Errors("print(double.MaxValue * 2)"));
+        Assert.Empty(Errors("long x = long(int.MaxValue) + 1\nprint(x)"));
+        Assert.Empty(Errors("void Show(int n = int.MaxValue) {\n    print(n)\n}\nShow()"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(int.Epsilon)"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(bool.MaxValue)"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(duration.MaxValue)"));
+    }
+
+    [Fact]
     public void A_fraction_literal_under_a_written_integer_type_is_type_mismatch_as_a_literal_under_a_string_is()
     {
         // L10, L17
@@ -7921,6 +7943,21 @@ public sealed class CheckerTests
         var program = "data NotFound\n\nint | NotFound Find(int id) => NotFound\n\nint Grow(mut List<int> xs) {\n    xs.Add(5)\n    return xs.Count\n}\n\nint Sum(List<int> xs, int n) => xs.Count + n\n\nmut numbers = List<int>()\nprint(Sum(numbers, Find(2) else {\n    NotFound => {\n        check CHECK\n        5\n    }\n}))";
         Assert.Equal([(ErrorIds.ChangedWhileHeld, 15)], Errors(program.Replace("CHECK", "Grow(mut numbers) == 1", StringComparison.Ordinal)));
         Assert.Empty(Errors(program.Replace("CHECK", "numbers.Count == 0", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_change_in_the_expansion_of_a_keyword_used_as_an_expression_meets_what_the_expression_around_it_holds()
+    {
+        // M7, J11: the statements of a use as an expression run while the expression around it holds what it read, so a call among them
+        // that takes `mut numbers`, a slot's value bound in front (J5) or a statement of the use's block, is `changed-while-held`, as in a
+        // statement of an `else` arm; the same uses that read `numbers` report nothing
+        const string grow = "int Grow(mut List<int> xs) {\n    xs.Add(5)\n    return xs.Count\n}\n\nint Sum(List<int> xs, int n) => xs.Count + n\n\nmut numbers = List<int>()\n";
+        var slot = "keyword twice <int n> {\n    m = n * 2\n    m\n}\n\n" + grow + "print(Sum(numbers, twice SLOT))";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 14)], Errors(slot.Replace("SLOT", "Grow(mut numbers)", StringComparison.Ordinal), "keywords"));
+        Assert.Empty(Errors(slot.Replace("SLOT", "numbers.Count", StringComparison.Ordinal), "keywords"));
+        var block = "keyword orZero <block body> {\n    body\n    0\n}\n\n" + grow + "print(Sum(numbers, orZero {\n    BODY\n}))";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 15)], Errors(block.Replace("BODY", "Grow(mut numbers)", StringComparison.Ordinal), "keywords"));
+        Assert.Empty(Errors(block.Replace("BODY", "print(numbers.Count)", StringComparison.Ordinal), "keywords"));
     }
 
     [Fact]

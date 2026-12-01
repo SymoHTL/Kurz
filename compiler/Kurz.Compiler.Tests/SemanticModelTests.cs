@@ -1011,6 +1011,8 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     break; // D13, D19: a name of a flags type or its `None`, a constant set a code generator reads whole
                 case MemberAccess when model.HasType(e) && model.TypeOf(e).Constant is StringConstant:
                     break; // T33: `f.Name` in a pass of a loop over `T.Fields`, a constant a code generator reads whole
+                case MemberAccess when model.HasType(e) && model.TypeOf(e).Constant is IntegerConstant or RealConstant or DecimalConstant:
+                    break; // T2: `int.MaxValue` and `MinValue`, constants a code generator reads whole
                 case MemberAccess m when model.IsClockRead(m):
                     break; // S15: `timestamp.Now`, a read of the clock a code generator reads whole
                 case MemberAccess m when model.IsMonotonicRead(m):
@@ -1085,6 +1087,9 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                 case ElseExpression el:
                     Expression(el.Call);
                     Arms(el.Arms);
+                    break;
+                case KeywordExpression k:
+                    Block(k.Expansion); // J11: the block the use fills, its last statement the value
                     break;
                 case ListLiteral list:
                     foreach (var item in list.Items)

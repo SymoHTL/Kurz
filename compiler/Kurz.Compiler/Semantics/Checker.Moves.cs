@@ -194,6 +194,7 @@ public sealed partial class Checker
             MatchExpression m => Union([RegionOf(m.Subject), .. m.Arms.Select(a => ArmRegion(a.Body))]),
             ElseExpression x => Union([RegionOf(x.Call), .. x.Arms.Select(a => ArmRegion(a.Body))]), // U12 (assumed): an `else` binding joins its call's region
             LoopExpression l => loopExits.TryGetValue(l, out var exits) ? exits.Regions : Unkept, // C11: a `loop` joins its breaks' values' regions, as a `match` its arms'
+            KeywordExpression k => ArmRegion(k.Expansion), // J11: its value's, as a block's tail is read
             SpawnExpression or NullLiteral => [], // U12 (assumed): a `spawn` gives a region of its own
             UnaryExpression u => RegionOf(u.Operand),
             TypeMemberAccess => Outside, // K18: a static

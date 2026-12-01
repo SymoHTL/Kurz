@@ -113,6 +113,7 @@ public sealed class ThrowSets
         [typeof(SpawnExpression)] = "the actor's construction, its code under escalate or a block, and the block's body; for the loops the spawn it is, the construction being the spawned actor's code (U56)",
         [typeof(AttemptExpression)] = "nothing where it runs but what its block builds, whose throws its child's crash holds; for the loops its block, as the code that runs it (U49, U56); `retry`: no code, the checker refuses it",
         [typeof(LoopExpression)] = "its body",
+        [typeof(KeywordExpression)] = "the statements of the block its use fills (J11)",
         [typeof(Block)] = "its statements",
         [typeof(VariableDeclaration)] = "its value",
         [typeof(AssignOrDeclare)] = "its value",
@@ -1076,6 +1077,9 @@ public sealed class ThrowSets
                     break;
                 case ParenthesizedExpression p:
                     Expression(p.Inner);
+                    break;
+                case KeywordExpression k:
+                    Statement(k.Expansion); // J11
                     break;
                 case AttemptExpression a when sets.reach:
                     // U49, U56: the block's code, its calls that wait among it, is the code of the unit that runs the `attempt`, which waits on

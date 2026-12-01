@@ -219,7 +219,8 @@ public sealed partial class Checker
     /// T19, T33: in a copy, the type in the function's text of a value whose type there names one of the function's type parameters: a
     /// parameter or a local, an item of a list or a map, a field of a <c>data</c> value, each also after <c>?.</c> or <c>?[</c>, the
     /// result of a call of a function or of such a value of a function type, a <c>with</c> on such a value, the value after <c>??</c>, a
-    /// list of such items, a <c>match</c> and an <c>else</c> (Q8 and Q22 of issue 605, comment 7051071380); null for every other value,
+    /// list of such items, a <c>match</c> and an <c>else</c> (Q8 and Q22 of issue 605, comment 7051071380), and a keyword's use by its
+    /// value (J11); null for every other value,
     /// which is read on the type the copy binds.
     /// </summary>
     private KurzType? View(Expression target) => CurrentCopy() is null ? null : Unwrap(target) switch
@@ -242,6 +243,7 @@ public sealed partial class Checker
         MatchExpression m => Agreed(ArmValues(m.Arms), null),
         LoopExpression l => Agreed(LoopValues(l), null), // C11: the values its breaks give, as a `match`'s arms
         ElseExpression { Call: CallExpression call } x when View(call) is { } whole => Agreed(ArmValues(x.Arms), whole is UnionType u && Types.NonNull(u) is null ? u.Cases[0] : whole),
+        KeywordExpression k => Agreed(ValueOf(k.Expansion), null), // J11: its value's
         _ => null,
     };
 
