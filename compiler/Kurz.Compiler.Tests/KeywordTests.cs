@@ -137,12 +137,110 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("repeat 2 {\n} 3\n", "keyword-no-match", 9)]
     [InlineData("repeat \"two\" {\n}\n", "type-mismatch", 8)]
     [InlineData("repeat = 1\n", "reserved-word", 8)]
-    [InlineData("x = repeat 2 {\n}\n", "not supported", 8)]
+    [InlineData("x = repeat 2 {\n}\n", "keyword-place", 8)]
     public void A_use_is_held_to_its_pattern_and_its_errors_point_at_the_use(string use, string id, int line)
     {
         // J3, J4: a use that matches no pattern, and a type error inside the expansion, at the use's line (record section 9, rule 4);
-        // J9: the word is no name; J11: a use as an expression is not supported by this build
+        // J9: the word is no name; J11: a use as an expression whose template ends in a loop is `keyword-place` (Q11 (a), Q16 (a))
         Assert.Equal((id, line), Error(Repeat + use));
+    }
+
+    private const string Valued = """
+        keyword twice <int n> {
+            m = n * 2
+            m
+        }
+
+        keyword greet <string who> {
+            s = "hi {who}"
+            s
+        }
+
+        keyword timed <block body> {
+            body
+            1
+        }
+
+        int Count() {
+            print("counted")
+            return 5
+        }
+
+        int Mark(int n) {
+            print("mark {n}")
+            return n
+        }
+
+        """;
+
+    [Fact]
+    public void A_use_as_an_expression_has_the_value_of_its_template_s_last_expression()
+    {
+        // J11: the value of the expansion's last statement, an expression (record section 9, Q4, Q11 (a)); an expression slot reads the
+        // whole expression after the word, as an `if`'s condition is (J3), and a use that ends in a block ends at its brace, so that an
+        // operator after it goes on from its value; a `string` the template made is the use's value past the block's end
+        var program = Valued + "x = twice 3\nprint(x)\nprint(twice 4 + 1)\nprint(greet \"ann\")\ng = greet \"bob\"\nprint(g)\n"
+            + "v = timed {\n    print(\"in\")\n} + 1\nprint(v)\nf = (int a) => twice a\nprint(f(2))\nprint(twice twice 2)\n";
+        Assert.Equal(["6", "10", "hi ann", "hi bob", "in", "2", "4", "8"], Printed(program, "keyword-value"));
+
+        // J2, J11: a keyword whose pattern is empty stands as an expression by its word alone (assumed: the build's reading), in a hole, a
+        // `for` loop's range, an expression body and a field's initial value as anywhere an expression stands
+        var places = Valued + "keyword seven {\n    7\n}\n\nprint(seven + 1)\nx = seven\nprint(\"v {x}\")\nfor i in 0..<twice 1 {\n    print(i)\n}\n\n"
+            + "int G(int a) => twice a + 1\n\nprint(G(3))\n\nclass C {\n    pub int v = twice 3\n}\n\nc = C()\nprint(c.v)\n";
+        Assert.Equal(["8", "v 7", "0", "1", "8", "6"], Printed(places, "keyword-value-places"));
+    }
+
+    [Fact]
+    public void A_use_as_an_expression_runs_where_the_expression_around_it_reaches_it()
+    {
+        // J11, J5: the expansion runs where the use is evaluated, after the operands on its left, where `&&` or `||` reaches it, and at each
+        // round of a loop (Q2 of comment 7215318330; issue 667, comment 7248104738, Q1, the owner's answer in comment 7253278614)
+        var program = Valued + "print(Mark(1) + twice Count())\nprint(false && (twice Count()) == 10)\nprint(true && (twice Count()) == 10)\n"
+            + "print(true || (twice Count()) == 10)\nfor i in [1, 2] {\n    print(twice Mark(i))\n}\n";
+        Assert.Equal(["mark 1", "counted", "11", "false", "counted", "true", "true", "mark 1", "2", "mark 2", "4"], Printed(program, "keyword-order"));
+    }
+
+    [Fact]
+    public void A_return_in_the_block_of_a_use_as_an_expression_leaves_the_function_around_the_use()
+    {
+        // J6, J11: a jump of the use's block acts where it is written, inside an expression too (record section 9, Q3)
+        var program = "keyword orZero <block body> {\n    body\n    0\n}\n\nint F(int a) {\n    r = orZero {\n        if a > 1 {\n            return a\n        }\n    }\n\n    return r\n}\n\nprint(F(5))\nprint(F(0))\n";
+        Assert.Equal(["5", "0"], Printed(program, "keyword-value-return"));
+    }
+
+    [Theory]
+    [InlineData("keyword twin <block body> {\n    body\n    body\n}\n\nx = twin {\n    print(1)\n}\n", "keyword-place", 6)]
+    [InlineData("keyword decl <int n> {\n    int y = n\n}\n\nprint(decl 3)\n", "keyword-place", 5)]
+    [InlineData("keyword say <string s> {\n    print(s)\n}\n\nx = say \"a\"\n", "syntax", 5)]
+    [InlineData("keyword twice <block body> <int n> {\n    body\n}\n\nx = twice {\n} 2\n", "syntax", 1)]
+    [InlineData("keyword twice <int n> {\n    m = n * 2\n    m\n}\n\nvoid F(int a = twice 3) {\n    print(a)\n}\n\nF()\n", "default-not-constant", 6)]
+    [InlineData("keyword shown <int n> {\n    print(total)\n    n\n}\n\ntotal = 1\nprint(shown 2)\n", "unknown-name", 2)]
+    [InlineData("keyword twin <block body> {\n    body\n    body\n}\n\nkeyword bad <int n> {\n    x = twin {\n        print(n)\n    }\n    x\n}\n\nprint(bad 1)\n", "keyword-place", 7)]
+    public void A_use_as_an_expression_stands_where_its_template_s_shape_lets_it(string program, string id, int line)
+    {
+        // J11: a template whose last statement is no expression, a block slot or a declaration, is `keyword-place` at the use (Q11 (a),
+        // Q16 (a)); one that ends in a call with no value gives a use with no value, which the place of a value refuses as it refuses such a
+        // call, and a place that takes no such expression, a parameter's default, refuses it with its own error, as it refuses a `match`
+        // (issue 667, comment 7248104738, Q2 and Q4, the owner's answer in comment 7253278614); a use of a keyword whose declaration has its error, a
+        // pattern J2 refuses or a template that names a variable of the file (J7), reports nothing more (E1)
+        Assert.Equal((id, line), Error(program));
+    }
+
+    [Fact]
+    public void A_use_whose_template_ends_in_a_call_with_no_value_is_the_body_of_a_void_function()
+    {
+        // J11: the use's value is the call's, which a `void` function's body runs for what it does (F4)
+        var program = "keyword say <string s> {\n    print(s)\n}\n\nvoid F() => say \"b\"\n\nF()\n";
+        Assert.Equal(["b"], Printed(program, "keyword-void"));
+    }
+
+    [Fact]
+    public void A_use_as_an_expression_inside_a_template_is_filled_at_each_use_of_the_template()
+    {
+        // J8, J11: a template's use of a keyword as an expression is read where the template is declared, as a use one level deep, and
+        // filled at each use of the template (record section 9, Q20 (a); issue 667, comment 7248104738, Q7)
+        var program = Valued + "keyword quad <int n> {\n    q = twice n\n    twice q\n}\n\nprint(quad 3)\nprint(quad 1 + 1)\n";
+        Assert.Equal(["12", "8"], Printed(program, "keyword-value-nested"));
     }
 
     [Theory]
