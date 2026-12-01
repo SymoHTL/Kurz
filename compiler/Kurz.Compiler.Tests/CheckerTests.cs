@@ -7921,6 +7921,21 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_change_in_the_expansion_of_a_keyword_used_as_an_expression_meets_what_the_expression_around_it_holds()
+    {
+        // M7, J11: the statements of a use as an expression run while the expression around it holds what it read, so a call among them
+        // that takes `mut numbers`, a slot's value bound in front (J5) or a statement of the use's block, is `changed-while-held`, as in a
+        // statement of an `else` arm; the same uses that read `numbers` report nothing
+        const string grow = "int Grow(mut List<int> xs) {\n    xs.Add(5)\n    return xs.Count\n}\n\nint Sum(List<int> xs, int n) => xs.Count + n\n\nmut numbers = List<int>()\n";
+        var slot = "keyword twice <int n> {\n    m = n * 2\n    m\n}\n\n" + grow + "print(Sum(numbers, twice SLOT))";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 14)], Errors(slot.Replace("SLOT", "Grow(mut numbers)", StringComparison.Ordinal), "keywords"));
+        Assert.Empty(Errors(slot.Replace("SLOT", "numbers.Count", StringComparison.Ordinal), "keywords"));
+        var block = "keyword orZero <block body> {\n    body\n    0\n}\n\n" + grow + "print(Sum(numbers, orZero {\n    BODY\n}))";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 15)], Errors(block.Replace("BODY", "Grow(mut numbers)", StringComparison.Ordinal), "keywords"));
+        Assert.Empty(Errors(block.Replace("BODY", "print(numbers.Count)", StringComparison.Ordinal), "keywords"));
+    }
+
+    [Fact]
     public void A_cluster_test_and_mock_are_not_supported()
     {
         // Y8: the cluster test of section 13, once at its line, its body unread; Y9: `mock`, whose answers of 2026-11-20 are not built,

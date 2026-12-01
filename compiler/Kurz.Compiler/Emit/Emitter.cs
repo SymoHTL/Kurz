@@ -912,6 +912,9 @@ public sealed partial class Emitter
             case MatchExpression m:
                 EmitMatch(m.Subject, m.Arms, null);
                 break;
+            case KeywordExpression k:
+                EmitStatement(k.Expansion); // J11: the block the use fills, its last statement a call run for what it does
+                break;
             default:
                 throw Unsupported(line, ExpressionName(expression));
         }

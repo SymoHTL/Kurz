@@ -127,9 +127,45 @@ public sealed partial class Emitter
                 return Temp(EmitElse(el, asValue: true) ?? throw new InvalidOperationException($"`else` with a `void` success stands as a value at line {el.Line}: the checker reports it"), type);
             case LambdaExpression l:
                 return EmitLambda(l, (FunctionType)type);
+            case KeywordExpression k:
+                return Temp(EmitKeywordValue(k, type), type);
             default:
                 throw Unsupported(e.Line, ExpressionName(e));
         }
+    }
+
+    /// <summary>
+    /// J11: a keyword's use as an expression, the block its use fills emitted where the use is evaluated, its variables held to the block's
+    /// end: the statements before the last as statements, and the last, the expression, converted to the use's type into a slot that the
+    /// code after the block reads, as an arm's value of a <c>match</c> is (C9); a jump among the statements leaves the block as it leaves
+    /// any (J6), and the slot is then read by no path.
+    /// </summary>
+    private string EmitKeywordValue(KeywordExpression k, KurzType type)
+    {
+        var statements = k.Expansion.Statements;
+        var last = (ExpressionStatement)statements[^1];
+        var slot = fn.Alloca(Ir(type), "keyword");
+        var done = fn.Label("expanded");
+        InScope(() =>
+        {
+            for (var i = 0; i < statements.Count - 1 && !fn.Terminated; i++)
+            {
+                EmitStatement(statements[i]);
+            }
+
+            if (!fn.Terminated)
+            {
+                InRegion(() => fn.Emit($"store {Ir(type)} {Convert(Owned(last.Expression), TypeOf(last.Expression), type, last.Line)}, ptr {slot}"));
+            }
+        });
+
+        if (!fn.Terminated)
+        {
+            fn.Branch(done);
+        }
+
+        fn.Block(done);
+        return fn.Value($"load {Ir(type)}, ptr {slot}");
     }
 
     /// <summary>
