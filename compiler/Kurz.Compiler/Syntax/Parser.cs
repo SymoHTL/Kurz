@@ -604,6 +604,12 @@ public sealed partial class Parser
                 return within!; // U38: the block `within d { ... }`; the word stays a name elsewhere (U40)
             }
 
+            if (token.Text == "parallel" && Peek().Kind == TokenKind.LeftBrace)
+            {
+                Advance();
+                return ParseBlock() with { Parallel = true }; // Z1: the block `parallel { ... }`; the word stays a name elsewhere (Z1, L12)
+            }
+
             if (token.Text == "const" && Peek() is { Kind: TokenKind.Name, Text: "assert" } && Peek(2).Kind == TokenKind.LeftParen
                 && !BodyFollowsTheParentheses())
             {

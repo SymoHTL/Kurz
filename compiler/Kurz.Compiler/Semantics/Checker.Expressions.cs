@@ -506,6 +506,7 @@ public sealed partial class Checker
         {
             variable.Read = true;
             model.RecordName(n, variable);
+            SiblingRead(n, variable); // Z3
             UseOfMoved(n, variable, n.Line); // U12
             if (ReferenceEquals(variable, model.Arguments))
             {

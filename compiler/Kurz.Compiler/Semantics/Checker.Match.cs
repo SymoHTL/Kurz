@@ -773,7 +773,7 @@ public sealed partial class Checker
                     break;
                 }
 
-            case Block b:
+            case Block { Parallel: false } b:
                 PushScope();
                 PushNested(b.Statements);
                 blockDepth++;
