@@ -1,0 +1,7 @@
+// expect: throws overflow at 7
+// build: test
+// rules: X12
+
+xs = [2147483647, 1]
+// the sum keeps the item type, as `+` does
+print(xs.Sum())

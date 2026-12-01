@@ -1354,7 +1354,15 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   of `double` items of eight shapes, runs that rise and that fall among them, of up to 64,000 items and
   one of 1,100,000, and over lists of `decimal` items whose equal values print apart; and the quicksorts
   of both sorts to lists McIlroy's adversary built against their pivots, which reach the heapsort and
-  the driftsort they fall back on;
+  the driftsort they fall back on; and the queries `Select`, `ForEach`, `Any`, `All`, `Sum`, `Min`, `Max`,
+  `Aggregate` and `OrderBy` (X12), each a helper of the list's type and of what its function gives, which
+  holds the list with a count of its own across the calls, so that a function that changes it through an
+  instance leaves its change standing and every call is made over the items as they were read (X12,
+  assumed), `Any` and `All` ending at the item that decides; `Sum` emitted in the function of its call, so
+  that its `overflow` names the call's line, a `float` list added in a `double`; `Min` and `Max` ordered as
+  `Sort` orders, of equal ones the first; `Aggregate` holding the value so far with a count of its own;
+  and `OrderBy` a new list that holds the block of the one called on, sorted by `SortBy`'s helper, which
+  copies that block before it moves an item (M3);
 - list literals (M11): `[1, 2, 3]` and `[]`, read as a call of one function `List<T> Of<T>(T a, T b, T c)`, so
   that the list type where one stands, a parameter's among them, reaches the items as a parameter's type
   reaches a call's literals and lambdas, and where none stands the items infer `T` as T27 infers it (section
@@ -3224,7 +3232,7 @@ flow), 11's raw forms (R7, R10 to R17, R19), `weak` (R3, R5), its cycle rule jud
 the lane operations the emitter emits, `IsSupported` of every class of C#'s under `X86` and `Arm`, the
 functions of the classes the emitter emits, `X86.Sha`'s named as the owner chose (2026-11-01, #39),
 and the tests that guard an intrinsic, as N3 reads a test that narrows) and 13 (files, sockets and the process: S1 to S11, S13 to S22 and S25; S12's grants, `env`'s
-among them, are a package's, and the checker reads a program), 14 (hashes: H1 to H7, the lint of H5 among them), 15 (strings and lists: X1 to X11), 16 (HTTP: W1 for the
+among them, are a package's, and the checker reads a program), 14 (hashes: H1 to H7, the lint of H5 among them), 15 (strings and lists: X1 to X12), 16 (HTTP: W1 for the
 types of `std/` that the list `Checker.Prelude` names, `HttpKind`, `HttpError`, `HttpHeaders`, `HttpRate`, `HttpLimits`, `HttpRequest`,
 `HttpBody`, `HttpResponse`, `HttpWriter`, `HttpServer`, `Uri`, `UriError`, `UriKind`, `Url`, `HttpDate`, `HttpQuery`, `HttpClientOptions`, `HttpResponseMessage` and `HttpClient`, which a program checked with `std/`'s checker, as every build checks it, sees as `std/` declares them, W2, the text of an
 `HttpError` by the body `std/` declares, its `Text()` `virtual`, and a `data` type of the file derived from it, as from a `data` type of the file (D6, D16), whose text is the nearest `override` of `Text()` along the type and its chain of bases, its own among them, else `HttpError`'s, its `Detail`, W4, W5 to W7, the reader of a request and its body in `std/`, W8, the writer of a response in `std/`, W9, the server's loop in `std/`, W10, its bounds of time, W12, a `Uri`'s parse, W13 to W16, the client, its pool, its reader of a response, its redirects and the call's time, W17, the escapes `Url` reads and writes, W18, the dates `HttpDate` writes and reads, and W19, the parameters of a query `HttpQuery` holds; the other names of W1 are no types of `std/`, and a

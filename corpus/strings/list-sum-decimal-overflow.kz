@@ -1,0 +1,7 @@
+// expect: throws overflow at 7
+// build: release
+// rules: X12
+
+xs = [79228162514264337593543950335m, 1m]
+// a `decimal` sum raises `overflow` in every build, as `+` on two `decimal` values does
+print(xs.Sum())

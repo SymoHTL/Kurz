@@ -1,0 +1,12 @@
+// expect: output
+// | [a, d, bb, cc]
+// | [bb, a, cc, d]
+// | [-1, 2, 3.5]
+// rules: X12
+
+xs = ["bb", "a", "cc", "d"]
+// a new list sorted by the key, items of equal keys in the order of the list
+print(xs.OrderBy(s => s.Bytes.Count))
+// the list called on stays as it was
+print(xs)
+print([3.5, -1.0, 2.0].OrderBy(x => x))
