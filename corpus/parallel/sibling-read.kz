@@ -1,0 +1,9 @@
+// expect: error sibling-read at 7
+// rules: Z3
+
+// the second statement reads `a`, which the first assigns, while both run at once
+parallel {
+    a = 2
+    b = a + 1
+}
+print(b)

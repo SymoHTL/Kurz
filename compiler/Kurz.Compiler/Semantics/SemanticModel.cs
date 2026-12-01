@@ -50,6 +50,33 @@ public enum CallKind
     /// <summary>A list's <c>Where</c> (M9).</summary>
     ListWhere,
 
+    /// <summary>A list's <c>Select</c> (X12).</summary>
+    ListSelect,
+
+    /// <summary>A list's <c>ForEach</c> (X12).</summary>
+    ListForEach,
+
+    /// <summary>A list's <c>Sum</c>, with a selector where the call has an argument (X12).</summary>
+    ListSum,
+
+    /// <summary>A list's <c>Min</c>, with a selector where the call has an argument (X12).</summary>
+    ListMin,
+
+    /// <summary>A list's <c>Max</c>, with a selector where the call has an argument (X12).</summary>
+    ListMax,
+
+    /// <summary>A list's <c>Any</c>, with a test where the call has an argument (X12).</summary>
+    ListAny,
+
+    /// <summary>A list's <c>All</c> (X12).</summary>
+    ListAll,
+
+    /// <summary>A list's <c>Aggregate</c>, from a seed where the call has two arguments (X12).</summary>
+    ListAggregate,
+
+    /// <summary>A list's <c>OrderBy</c> (X12).</summary>
+    ListOrderBy,
+
     /// <summary><c>Ptr&lt;T&gt;(x)</c> (R14); <see cref="CallInfo.Target"/> is the pointer type.</summary>
     PointerConversion,
 
@@ -416,6 +443,13 @@ public sealed record LambdaInfo(IReadOnlyList<VariableSymbol> Parameters, IReadO
 public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadOnlyList<(VariableSymbol Variable, FieldSymbol Field)> Fields, VariableSymbol? This);
 
 /// <summary>
+/// Z1, Z5: a statement of a <c>parallel</c> block as the checker read it, which runs as the block of an <c>attempt</c> runs: the
+/// variables from before the block it reads, in the order of their first read, which it takes as copies (section 6, "Copy in, take
+/// over out"), and the variables it declares at its own level, which stand after the block (Z2).
+/// </summary>
+public sealed record ParallelStatement(IReadOnlyList<VariableSymbol> Captures, IReadOnlyList<VariableSymbol> Declares);
+
+/// <summary>
 /// N5: the value a call after <c>?.</c> or <c>?[</c> is called on, the value of <paramref name="Of"/>'s case other than <c>null</c>,
 /// which the chain reads only where it did not stop: no text writes it, and only the call a chain's call is read as names it.
 /// </summary>
@@ -457,6 +491,7 @@ public sealed class SemanticModel
     private readonly Dictionary<LambdaExpression, LambdaInfo> lambdas = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<AttemptExpression, AttemptInfo> attempts = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<LambdaExpression> attemptLambdas = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Block, IReadOnlyList<ParallelStatement>> parallels = new(ReferenceEqualityComparer.Instance);
     private readonly List<KurzType> crashReasons = [];
     private readonly HashSet<Expression> heldCopies = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<Expression> copied = new(ReferenceEqualityComparer.Instance);
@@ -588,6 +623,9 @@ public sealed class SemanticModel
     /// <summary>Whether the checker read the <c>attempt</c>.</summary>
     public bool HasAttempt(AttemptExpression attempt) => attempts.ContainsKey(attempt);
 
+    /// <summary>Z1: the statements of the <c>parallel</c> block as the checker read them, in the order they are written.</summary>
+    public IReadOnlyList<ParallelStatement> ParallelOf(Block block) => parallels.TryGetValue(block, out var p) ? p : throw Missing("parallel block", block.Line);
+
     /// <summary>
     /// U30: the <c>Reason</c> of each block of <c>on crash</c> the checker read, in the order it read them, whose cases a <c>throw</c> names
     /// to the runtime for the copy into the supervisor's heap; none where the file holds no such block.
@@ -704,6 +742,9 @@ public sealed class SemanticModel
     /// <summary>Whether the file holds a <c>spawn</c> the checker read, whose actor's crash writes a log line, so that the program reads <c>KURZ_LOG</c> at its start (P4, U24).</summary>
     public bool Spawns => calls.Values.Any(i => i.Kind == CallKind.ClassNew && i.Target is ClassType { Symbol.IsActor: true });
 
+    /// <summary>Whether the file holds a <c>parallel</c> block of two or more statements, a form that splits its work, whose statements run on the worker threads, so that the program reads <c>KURZ_THREADS</c> at its start (Z1, U35).</summary>
+    public bool Splits => parallels.Values.Any(s => s.Count > 1);
+
     /// <summary>Whether the file holds a call on <c>Stdin</c> the checker read, so that the program declares the handle of its standard input (S22).</summary>
     public bool ReadsStdin => calls.Values.Any(i => i.Kind is CallKind.StdinLines or CallKind.StdinRead or CallKind.StdinReadLine or CallKind.StdinReadAll);
 
@@ -789,6 +830,8 @@ public sealed class SemanticModel
     internal void RecordAttempt(AttemptExpression attempt, AttemptInfo info) => attempts[attempt] = info;
 
     internal void RecordAttemptLambda(LambdaExpression lambda) => attemptLambdas.Add(lambda);
+
+    internal void RecordParallel(Block block, IReadOnlyList<ParallelStatement> statements) => parallels[block] = statements;
 
     internal void RecordCrashReason(KurzType reason) => crashReasons.Add(reason);
 

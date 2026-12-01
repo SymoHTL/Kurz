@@ -5292,6 +5292,77 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         Ran(BuildAndRun(sortByChange, fenced, "sortby-change-fenced"), 0, ["1", "0", "6", "3", "20", "0", "z", "2", "0", "[1, 2, 3]", "[0]", "2", "[9, 3, 1, 1]", "0"], "");
 
+        // X12: a function a query of a list calls that changes the list through the instance whose field holds it, by a replacement, by an
+        // `Add`, of ints and of strings, whose items the replaced block lets go of: the query reads the list as it was read, which it holds
+        // with a count of its own across the calls, and the change stands; and an argument that replaces the list before the call, which
+        // gives the function, while the list read before it is the one the query reads
+        const string queryChange = """
+            class Bag(mut List<int> Items) {
+                pub int Reset(int x) {
+                    Items = [0]
+                    return x
+                }
+
+                pub bool Test(int x) {
+                    Items = [0]
+                    return x > 1
+                }
+
+                pub void Push(int x) {
+                    Items.Add(x * 10)
+                }
+
+                pub (int) => int Selector() {
+                    Items = [0]
+                    return x => x + 1
+                }
+            }
+
+            class Names(mut List<string> Items) {
+                pub string Reset(string x) {
+                    Items = ["z"]
+                    return x
+                }
+
+                pub string Join(string p, string q) {
+                    Items = ["z"]
+                    return "{p}{q}"
+                }
+            }
+
+            a = Bag([3, 1, 2])
+            print(a.Items.Select(x => a.Reset(x)))
+            print(a.Items)
+            b = Bag([3, 1, 2])
+            b.Items.ForEach(x => b.Push(x))
+            print(b.Items)
+            c = Bag([3, 1, 2])
+            print(c.Items.Any(x => c.Test(x)))
+            d = Bag([3, 1, 2])
+            print(d.Items.All(x => d.Test(x)))
+            e = Bag([3, 1, 2])
+            print(e.Items.Sum(x => e.Reset(x)))
+            f = Names(["c", "a", "b"])
+            print(f.Items.Max(x => f.Reset(x)))
+            print(f.Items)
+            g = Names(["c", "a", "b"])
+            print(g.Items.Aggregate((x, y) => g.Join(x, y)))
+            h = Names(["c", "a", "b"])
+            print(h.Items.Aggregate("", (x, y) => h.Join(x, y)))
+            i = Bag([3, 1, 2])
+            print(i.Items.OrderBy(x => i.Reset(x)))
+            print(i.Items)
+            j = Names(["c", "a", "b"])
+            print(j.Items.OrderBy(x => j.Reset(x)))
+            print(j.Items)
+            k = Names(["c", "a", "b"])
+            print(k.Items.Select(x => k.Reset(x)))
+            m = Bag([3, 1, 2])
+            print(m.Items.Select(m.Selector()))
+
+            """;
+        Ran(BuildAndRun(queryChange, fenced, "query-change-fenced"), 0, ["[3, 1, 2]", "[0]", "[3, 1, 2, 30, 10, 20]", "true", "false", "6", "c", "[z]", "cab", "cab", "[1, 2, 3]", "[0]", "[a, b, c]", "[z]", "[c, a, b]", "[4, 2, 3]"], "");
+
         // Y6: the failure of a `check` shows each side after its text, and the `Text()` of the left side replaces the field the right
         // side was read through, a `mut` parameter, the place of its caller's, whose read takes no count of its own where nothing after it
         // in the statement calls (a field read holds its block to the statement's end); the path of the failure counts each side before it

@@ -1,0 +1,34 @@
+// expect: output
+// | [10, 30, 20]
+// | [#1, #3, #2]
+// | 1
+// | 3
+// | 2
+// | true
+// | true
+// | false
+// | 6
+// | 6000000000
+// | 1
+// | 3
+// | -1
+// | 6
+// | 132
+// | [3, 2, 1]
+// rules: X12
+
+xs = [1, 3, 2]
+print(xs.Select(x => x * 10))
+print(xs.Select(x => "#{x}"))
+xs.ForEach(x => print(x))
+print(xs.Any())
+print(xs.Any(x => x > 2))
+print(xs.All(x => x > 2))
+print(xs.Sum())
+print(xs.Sum(x => long(x) * 1000000000))
+print(xs.Min())
+print(xs.Max())
+print(xs.Max(x => -x))
+print(xs.Aggregate((a, b) => a * b))
+print(xs.Aggregate("", (acc, x) => "{acc}{x}"))
+print(xs.OrderBy(x => -x))

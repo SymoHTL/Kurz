@@ -6931,6 +6931,57 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_query_of_a_list_takes_a_function_of_one_item_and_gives_a_new_list_or_a_value()
+    {
+        // X12: the queries beside `Where`, by place and by C#'s parameter names, on a list no `mut` variable holds, since none changes it,
+        // a function value standing for a lambda, and a lambda that reads the list it is called on
+        Assert.Empty(Errors("xs = [3, 1]\nprint(xs.Select(x => \"{x}\"))\nxs.ForEach(x => print(x))\nprint(xs.Any())\nprint(xs.Any(test: x => x > 1))\nprint(xs.All(x => x > 1))\nprint(xs.Sum())\nprint(xs.Sum(selector: x => double(x)))\nprint(xs.Min())\nprint(xs.Max(x => -x))\nprint(xs.Aggregate((a, b) => a + b))\nprint(xs.Aggregate(seed: \"\", func: (acc, x) => \"{acc}{x}\"))\nprint(xs.Aggregate(func: (acc, x) => acc + long(x), seed: 0L))\nprint(xs.OrderBy(keySelector: x => -x))"));
+        Assert.Empty(Errors("f = (int x) => x * 2\nxs = [1]\nprint(xs.Select(f))\nprint(xs.Select(x => xs.Count + x))"));
+        Assert.Empty(Errors("mut xs = [1]\nprint(xs.Select(x => xs.Count + x))"));
+
+        // the result types: a list of what the selector gives, the item type's sum, `T?` for `Min`, `Max` and the fold with no seed, the
+        // seed's type for the fold from it, and the list's own type for `OrderBy`
+        Assert.Empty(Errors("List<string> a = [1].Select(x => \"{x}\")\nint? b = [1].Min()\nlong c = [1L].Sum()\nList<int> d = [2, 1].OrderBy(x => x)\nstring e = [1].Aggregate(\"\", (acc, x) => \"{acc}{x}\")\nint? f = [1].Aggregate((p, q) => p + q)\nbool g = [1].Any()\nprint(a)\nprint(b)\nprint(c)\nprint(d)\nprint(e)\nprint(f)\nprint(g)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 1)], Errors("int b = [1].Min()\nprint(b)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 1)], Errors("int f = [1].Aggregate((p, q) => p + q)\nprint(f)"));
+
+        // a form of the call that fits none is `argument-mismatch`, a lambda of another count of parameters among them, as `SortBy`'s
+        // key is (X8)
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(x => x, x => x))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(key: x => x))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select((a, b) => a))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.OrderBy(selector: x => x))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Any(x => true, x => true))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.All())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(0, func: (a, b) => a, 1))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(start: 0, func: (a, b) => a))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(0, seed: (a, b) => a))"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("xs = [1]\nprint(xs.Select<int>(x => x))"));
+
+        // a function of another type is `type-mismatch`: no function, another parameter type, one that gives nothing, a test that is no
+        // `bool`, and a function of the fold that gives another type than the seed's
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Select((string s) => 1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(x => print(x)))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Any(x => 1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(\"\", (acc, x) => x))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate((a, b) => \"s\"))"));
+
+        // `Sum` adds a number type alone, `Min` and `Max` order a type `Sort` orders (X8) but no nullable one, whose null would not say
+        // whether the list was empty, and `OrderBy` sorts by a key `Sort` orders, its nullable form among them
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [\"a\"]\nprint(xs.Sum())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Sum(x => \"a\"))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1]\nprint(xs.Sum())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1]\nprint(xs.Min())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Max(x => x == 1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [[1]]\nprint(xs.Min())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.OrderBy(x => [x]))"));
+        Assert.Empty(Errors("int? Pick(int x) {\n    return null\n}\n\nprint([1].OrderBy(x => Pick(x)))"));
+    }
+
+    [Fact]
     public void A_member_or_a_function_no_rule_names_is_unknown()
     {
         // V10: a member or a function no rule names, and `Parse` on a type that is no number type
@@ -9454,5 +9505,65 @@ public sealed class CheckerTests
 
         // the positive control: the same actor whose block names a value of its own
         Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "1", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_reads_no_variable_another_statement_assigns()
+    {
+        // Z2: the names the statements declare stand after the block, and in the top-level code a top-level function declares none of them
+        // (F16); Z3: a read of another statement's variable, an earlier one's or one a statement written after it declares, in a block, a
+        // lambda or a `parallel` block of the statement, is `sibling-read` at the read
+        Assert.Empty(Errors("parallel {\n    a = 1\n    b = 2\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 7)], Errors("parallel {\n    a = 1\n    b = 2\n}\n\nint F() {\n    a = 3\n    return a\n}\n\nprint(a + b + F())\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 2)], Errors("parallel {\n    b = a + 1\n    a = 2\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("n = 3\nparallel {\n    a = 1\n    if n > 1 {\n        print(a)\n    }\n}\nprint(a)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("int Apply(() => int f) => f()\n\nparallel {\n    a = 1\n    b = Apply(() => a)\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("parallel {\n    a = 1\n    parallel {\n        b = 2\n        c = a\n    }\n}\nprint(b + c)\n"));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_assigns_no_variable_declared_before_it_or_by_another_statement()
+    {
+        // Z4 (assumed): an assignment, a change through a path and passing as `mut` of a variable from before the block or of another
+        // statement are `capture-assign` at the change, in the block's own text; a variable of the statement's own changes as any does
+        Assert.Equal([(ErrorIds.CaptureAssign, 3)], Errors("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
+        Assert.Equal("a statement of a `parallel` block cannot assign `n`, which is declared before the block or by another of its statements, since the statements run at once: give the statement a variable of its own, or change `n` after the block (Z4, F11)", ErrorText("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 4)], Errors("parallel {\n    mut a = 1\n    b = 2\n    a = 3\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 5)], Errors("data P(int X)\n\nmut p = P(1)\nparallel {\n    p.X = 2\n    q = 1\n}\nprint(p.X + q)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 7)], Errors("void Bump(mut int x) {\n    x = x + 1\n}\n\nmut n = 0\nparallel {\n    Bump(mut n)\n    m = 1\n}\nprint(n + m)\n"));
+        Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        mut x = i\n        x = x + 1\n        print(x)\n    }\n    y = 3\n}\nprint(y)\n"));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_takes_values_and_a_mutable_instance_only_after_copy()
+    {
+        // Z5: a value and an immutable instance with no word, a mutable instance after `copy`, and one read bare is `capture-needs-word` at
+        // the name; an instance the statement makes is its own; a read inside a `parallel` block of a statement reports once
+        const string box = "class Box(mut int N)\nclass Point(int X)\n\nint Get(Box x) => x.N\n\n";
+        Assert.Empty(Errors(box + "b = Box(1)\np = Point(2)\nn = 3\nparallel {\n    v = Get(copy b) + p.X + n\n    w = 1\n}\nprint(v + w)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(box + "b = Box(1)\nparallel {\n    v = Get(copy b)\n    w = b.N\n}\nprint(v + w)\n"));
+        Assert.Empty(Errors(box + "parallel {\n    for i in [1] {\n        b = Box(i)\n        print(b.N)\n    }\n    w = 2\n}\nprint(w)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(box + "b = Box(1)\nparallel {\n    parallel {\n        v = b.N\n        w = 1\n    }\n    z = 2\n}\nprint(v + w + z)\n"));
+    }
+
+    [Fact]
+    public void What_this_build_does_not_read_in_a_parallel_block_is_not_supported()
+    {
+        // Z1 (#525, Q14 (a), the default while the question is open): a `return` or a `break` that leaves a statement, where one of a loop
+        // inside the statement stays the loop's; Z5: `move` of a variable from before the block, and a method of the actor around it
+        NotSupportedAt(4, "Z1", "int F(int n) {\n    parallel {\n        if n > 1 {\n            return n\n        }\n        m = 1\n    }\n\n    return m\n}\n\nprint(F(1))\n");
+        NotSupportedAt(4, "Z1", "for i in [1, 2] {\n    parallel {\n        if i > 1 {\n            break\n        }\n        m = i\n    }\n    print(m)\n}\n");
+        Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        if i > 1 {\n            break\n        }\n        print(i)\n    }\n    m = 1\n}\nprint(m)\n"));
+        NotSupportedAt(7, "Z5, U12", "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nb = Box(1)\nparallel {\n    v = Take(move b)\n    w = 1\n}\nprint(v + w)\n");
+        const string actor = "actor A {\n    pub int Get() => 1\n\n    pub int Go() {\n        parallel {\n            x = @\n            y = 1\n        }\n\n        return x + y\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
+        NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "this.Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(7, "Z5", "actor B {\n    int n = 1\n\n    pub int Go() {\n        parallel {\n            m = 2\n            x = n\n        }\n\n        return x + m\n    }\n}\n\nb = spawn B()\nprint(b.Go())\n");
+        Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "2", StringComparison.Ordinal)));
+
+        // a pointer a statement takes from before the block, which this build does not take across (Z5, U12)
+        var pointer = Assert.Single(NotSupported(PointerAttempt + "mut long word = 5\nptr = &word\nparallel {\n    x = Look(ptr)\n    y = 1\n}\nprint(x + y)\n", "raw"));
+        Assert.StartsWith("14: a statement of a `parallel` block that takes `ptr`", pointer);
+        Assert.EndsWith("(Z5, U12)", pointer);
     }
 }
