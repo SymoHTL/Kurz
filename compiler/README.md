@@ -1349,7 +1349,15 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   of `double` items of eight shapes, runs that rise and that fall among them, of up to 64,000 items and
   one of 1,100,000, and over lists of `decimal` items whose equal values print apart; and the quicksorts
   of both sorts to lists McIlroy's adversary built against their pivots, which reach the heapsort and
-  the driftsort they fall back on;
+  the driftsort they fall back on; and the queries `Select`, `ForEach`, `Any`, `All`, `Sum`, `Min`, `Max`,
+  `Aggregate` and `OrderBy` (X12), each a helper of the list's type and of what its function gives, which
+  holds the list with a count of its own across the calls, so that a function that changes it through an
+  instance leaves its change standing and every call is made over the items as they were read (X12,
+  assumed), `Any` and `All` ending at the item that decides; `Sum` emitted in the function of its call, so
+  that its `overflow` names the call's line, a `float` list added in a `double`; `Min` and `Max` ordered as
+  `Sort` orders, of equal ones the first; `Aggregate` holding the value so far with a count of its own;
+  and `OrderBy` a new list that holds the block of the one called on, sorted by `SortBy`'s helper, which
+  copies that block before it moves an item (M3);
 - list literals (M11): `[1, 2, 3]` and `[]`, read as a call of one function `List<T> Of<T>(T a, T b, T c)`, so
   that the list type where one stands, a parameter's among them, reaches the items as a parameter's type
   reaches a call's literals and lambdas, and where none stands the items infer `T` as T27 infers it (section
@@ -3004,11 +3012,29 @@ meets the default's own error. The emitter runs the statements where the use is 
 operands on its left, holds the block's variables to its end and stores the value in a slot that the code
 after the block reads, as an arm's value of a `match` is.
 
+A keyword whose pattern ends in `into NAME` (J12) adds an entry to the list `NAME` at every use. The parser
+takes the two words off the pattern, and a template that ends in no expression is `keyword-place` at the
+keyword's declaration (Q38 (a)). A use of such a keyword stands only at the top level of a file, outside
+every function, block and expansion; anywhere else, and as an expression, it is `keyword-entry` at the use
+(Q35 (a), Q36 (a)). At the top level it is made into a block as any use is, and its block's last statement
+is the entry's value (`ParseEntry`, `EndingInValue`), while the use stands in the tree as an empty block.
+The list is declared at the top level with its type and no value, `List<Route> routes` (Q40); at the end of
+the file the parser gives that declaration a list literal of the entries, each a `KeywordExpression`, in
+the order of the uses (`FillLists`), and reports `keyword-entry` at the declaration for one with `mut` or
+of a type that is no `List` of one item type, and at the `into` for a list the file declares with a value
+or not at all. The checker reads each entry as a use where an expression stands, against the list's item
+type, and holds it to a value the build computes (`CheckEntries`, `BuildKnown`): a constant, a `data` value
+of such values, a lambda that captures nothing, and a name the block binds to such a value before its last
+statement; a call, a lambda that captures a variable and arithmetic on a slot's value are
+`keyword-entry-value` at the use (Q34 (a), Q41). A change of the list is `mut-required`, as of any variable
+declared without `mut` (Q39 (a)). The emitter makes the list where it is declared, as it makes a list
+literal.
+
 The parser says `not supported` to a repeated part of a
 pattern, an optional part inside another and an expression slot inside an optional part (J2), and to a
-`break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). It reads
-no list that uses add to (J12), the command has no `expand` (J13), `std/` declares no keyword and the
-build reads no package (J14). The line of the expansion that rule 4 of the record's section 9 adds to
+`break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). The
+command has no `expand` (J13), `std/` declares no keyword and the build reads no package (J14), so the
+entries of a list are the uses of the one file the build reads (J12, Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to
 an error is not written: an error inside an expansion names the use's line alone. `KeywordTests` holds
 each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
 the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
@@ -3219,7 +3245,7 @@ flow), 11's raw forms (R7, R10 to R17, R19), `weak` (R3, R5), its cycle rule jud
 the lane operations the emitter emits, `IsSupported` of every class of C#'s under `X86` and `Arm`, the
 functions of the classes the emitter emits, `X86.Sha`'s named as the owner chose (2026-11-01, #39),
 and the tests that guard an intrinsic, as N3 reads a test that narrows) and 13 (files, sockets and the process: S1 to S11, S13 to S22 and S25; S12's grants, `env`'s
-among them, are a package's, and the checker reads a program), 14 (hashes: H1 to H7, the lint of H5 among them), 15 (strings and lists: X1 to X11), 16 (HTTP: W1 for the
+among them, are a package's, and the checker reads a program), 14 (hashes: H1 to H7, the lint of H5 among them), 15 (strings and lists: X1 to X12), 16 (HTTP: W1 for the
 types of `std/` that the list `Checker.Prelude` names, `HttpKind`, `HttpError`, `HttpHeaders`, `HttpRate`, `HttpLimits`, `HttpRequest`,
 `HttpBody`, `HttpResponse`, `HttpWriter`, `HttpServer`, `Uri`, `UriError`, `UriKind`, `Url`, `HttpDate`, `HttpQuery`, `HttpClientOptions`, `HttpResponseMessage` and `HttpClient`, which a program checked with `std/`'s checker, as every build checks it, sees as `std/` declares them, W2, the text of an
 `HttpError` by the body `std/` declares, its `Text()` `virtual`, and a `data` type of the file derived from it, as from a `data` type of the file (D6, D16), whose text is the nearest `override` of `Text()` along the type and its chain of bases, its own among them, else `HttpError`'s, its `Detail`, W4, W5 to W7, the reader of a request and its body in `std/`, W8, the writer of a response in `std/`, W9, the server's loop in `std/`, W10, its bounds of time, W12, a `Uri`'s parse, W13 to W16, the client, its pool, its reader of a response, its redirects and the call's time, W17, the escapes `Url` reads and writes, W18, the dates `HttpDate` writes and reads, and W19, the parameters of a query `HttpQuery` holds; the other names of W1 are no types of `std/`, and a

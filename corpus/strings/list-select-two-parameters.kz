@@ -1,0 +1,5 @@
+// expect: error argument-mismatch at 5
+// rules: X12
+
+xs = [1, 2]
+print(xs.Select((a, b) => a))

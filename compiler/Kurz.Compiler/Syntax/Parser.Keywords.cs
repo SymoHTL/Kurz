@@ -78,6 +78,15 @@ public sealed partial class Parser
         /// <summary>Each name an expansion took, to the name its template wrote: <c>attempt_3</c> to <c>attempt</c>.</summary>
         public Dictionary<string, string> Taken { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>J12: the lists the keywords' <c>into</c> clauses name, which a declaration with its type and no value takes.</summary>
+        public HashSet<string> Lists { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// J12: the entries each list takes, by the index of the use's first token, so that the order is the uses' and a use read again by a
+        /// speculative parse puts its entry in the same place.
+        /// </summary>
+        public Dictionary<string, SortedDictionary<int, KeywordExpression>> Entries { get; } = new(StringComparer.Ordinal);
+
         /// <summary>J7: a name that no identifier of the file holds and no expansion took before, <c>attempt_3</c>.</summary>
         public string Fresh(string name)
         {
@@ -123,6 +132,8 @@ public sealed partial class Parser
         public required IReadOnlyList<Token> PatternTokens { get; init; } // with an end of file
 
         public required List<Token> TemplateTokens { get; init; } // between the braces
+
+        public Token? Into { get; init; } // J12: the name of the list after `into`, between the pattern and the template
 
         public IReadOnlyList<KeywordElement> Pattern { get; set; } = [];
 
@@ -203,6 +214,11 @@ public sealed partial class Parser
                 continue; // the statement's parse says what is missing (TryKeyword)
             }
 
+            // J12: `into routes` after the pattern names the list the uses add to, and is no part of the pattern (record section 9, Q12 (a))
+            var into = open - 2 >= i + 2 && tokens[open - 2] is { Kind: TokenKind.Name, Text: "into" } && tokens[open - 1].Kind == TokenKind.Name
+                ? tokens[open - 1]
+                : null;
+            var patternEnd = into is null ? open : open - 2;
             found.Add(new Keyword
             {
                 Word = tokens[i + 1],
@@ -210,9 +226,14 @@ public sealed partial class Parser
                 Close = close,
                 Open = tokens[open],
                 CloseToken = tokens[close],
-                PatternTokens = [.. tokens.Skip(i + 2).Take(open - i - 2), new Token(TokenKind.EndOfFile, string.Empty, tokens[open].Line, tokens[open].Offset)],
+                PatternTokens = [.. tokens.Skip(i + 2).Take(patternEnd - i - 2), new Token(TokenKind.EndOfFile, string.Empty, tokens[open].Line, tokens[open].Offset)],
                 TemplateTokens = tokens.Skip(open + 1).Take(close - open - 1).ToList(),
+                Into = into,
             });
+            if (into is not null)
+            {
+                table.Lists.Add(into.Text);
+            }
             i = close;
         }
 
@@ -247,7 +268,99 @@ public sealed partial class Parser
             ReadTemplate(keyword);
         }
 
+        foreach (var keyword in found.Where(k => k is { Into: not null, Broken: false }))
+        {
+            // J12: the template's value is the entry, so a template with `into` ends in an expression, `keyword-place` at the declaration
+            // with J11's text where it ends in a declaration, a loop or a block slot (record section 9, Q38 (a))
+            if (EndingInValue(keyword.Template!).Statements is not [.., ExpressionStatement])
+            {
+                Declared(ErrorIds.KeywordPlace, keyword.Word.Line, $"`{keyword.Word.Text}` cannot stand as an expression: its template ends in no expression (Q11)");
+                keyword.Broken = true;
+            }
+        }
+
         return found.Select(k => k.Declaration).ToList();
+    }
+
+    /// <summary>
+    /// J12: each list a keyword's <c>into</c> names, declared at the top level of the file with its type and no value (record section 9,
+    /// Q40), takes the entries of the uses in the order they stand (Q14 (a), Q37 (a)), as a list literal of the uses' values, which the
+    /// checker holds to values the build computes (Q34 (a), Q41). The list is a <c>List</c> of the entries' type and read-only (Q33 (a),
+    /// Q39 (a)): a <c>mut</c> on it, another type, a list declared with a value and a list the file does not declare are
+    /// <c>keyword-entry</c> (assumed: the build's reading, its id that of the list J12 names).
+    /// </summary>
+    private List<Statement> FillLists(List<Statement> statements)
+    {
+        var filled = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<Statement>(statements.Count);
+        foreach (var s in statements)
+        {
+            if (s is not VariableDeclaration { Filled: true } v)
+            {
+                result.Add(s);
+                continue;
+            }
+
+            filled.Add(v.Name); // a second declaration of the name is the checker's `redeclared`
+
+            if (v.Mut)
+            {
+                Report(ErrorIds.KeywordEntry, v.Line, $"`{v.Name}` is a list keywords fill, which is read-only: it is declared with no `mut` (J12, Q39)");
+            }
+
+            if (v.Type is not NamedType { Name: "List", TypeArguments: [_] })
+            {
+                Report(ErrorIds.KeywordEntry, v.Line, $"`{v.Name}` is a list keywords fill, declared as a `List` of its entries' type, `List<T> {v.Name}` (J12, Q40)");
+                result.Add(v); // no value: the checker declares it unreadable, and its uses report nothing more (E1)
+                continue;
+            }
+
+            IReadOnlyList<Expression> entries = table.Entries.TryGetValue(v.Name, out var e) ? [.. e.Values] : [];
+            result.Add(v with { Value = new ListLiteral(v.Line, entries) });
+        }
+
+        foreach (var keyword in table.ByWord.Values.Where(k => k is { Into: not null, Broken: false } && !filled.Contains(k.Into.Text)))
+        {
+            var list = keyword.Into!.Text;
+            var declared = statements.Any(s => s is VariableDeclaration { Name: var n } && n == list || s is AssignOrDeclare { Name: var m } && m == list);
+            Report(ErrorIds.KeywordEntry, keyword.Into.Line, declared
+                ? $"`{keyword.Word.Text}` adds to `{list}`, which is declared with a value: a list keywords fill is declared with its type and no value, `List<T> {list}` (J12, Q40)"
+                : $"`{keyword.Word.Text}` adds to `{list}`, which the file does not declare: a list keywords fill is declared at the top level of the file with its type and no value, `List<T> {list}` (J12, Q40)");
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// J12: a use of a keyword with <c>into</c>, which adds its template's value to the list as an entry and stands as no statement; it
+    /// stands at the top level of the file alone, and a use in a function, a block, a loop or another keyword's template is
+    /// <c>keyword-entry</c> (record section 9, Q13 (a), Q35 (a)). A use whose declaration reported its error adds nothing (E1).
+    /// </summary>
+    private Block ParseEntry(Keyword keyword)
+    {
+        var start = index;
+        var line = Current.Line;
+        var top = file && statementDepth == 1 && expansionDepth == 0;
+        var use = ParseKeywordUse(keyword);
+        if (keyword.Broken || keyword.Unread)
+        {
+            return new Block(line, [], use.EndLine);
+        }
+
+        if (!top)
+        {
+            Report(ErrorIds.KeywordEntry, line, $"a use of `{keyword.Word.Text}` adds to a list and stands only at the top level of a file (Q13)");
+            return new Block(line, [], use.EndLine);
+        }
+
+        if (!table.Entries.TryGetValue(keyword.Into!.Text, out var entries))
+        {
+            entries = [];
+            table.Entries[keyword.Into.Text] = entries;
+        }
+
+        entries[start] = new KeywordExpression(line, EndingInValue(use));
+        return new Block(line, [], use.EndLine);
     }
 
     /// <summary>J2: the parts of a pattern, from after the keyword's word to the template's <c>{</c>.</summary>
@@ -574,7 +687,7 @@ public sealed partial class Parser
 
         if (table.ByWord.TryGetValue(token.Text, out var used))
         {
-            statement = ParseKeywordUse(used);
+            statement = used.Into is null ? ParseKeywordUse(used) : ParseEntry(used);
             return true;
         }
 
@@ -620,6 +733,18 @@ public sealed partial class Parser
         }
 
         var deep = expansionDepth >= KeywordDepthLimit;
+        if (keyword.Into is not null)
+        {
+            // J12: a use of a keyword with `into` adds an entry and has no value (record section 9, Q36 (a))
+            var use = ParseKeywordUse(keyword, asExpression: true);
+            if (!keyword.Broken && !keyword.Unread)
+            {
+                Report(ErrorIds.KeywordEntry, token.Line, $"a use of `{token.Text}` adds to a list and has no value: it stands as a statement at the top level of a file (Q13, Q36)");
+            }
+
+            return new KeywordExpression(token.Line, new Block(use.Line, [], use.EndLine));
+        }
+
         var expansion = EndingInValue(ParseKeywordUse(keyword, asExpression: true));
         if (expansion.Statements is [.., ExpressionStatement] || keyword.Unread || keyword.Broken || deep)
         {
