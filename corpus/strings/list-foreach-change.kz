@@ -1,0 +1,14 @@
+// expect: output
+// | [1, 2, 10, 20]
+// rules: X12
+
+class Bag(mut List<int> Items) {
+    pub void Push(int x) {
+        Items.Add(x * 10)
+    }
+}
+
+b = Bag([1, 2])
+// the walk reads the list as it was read, and the change stands
+b.Items.ForEach(x => b.Push(x))
+print(b.Items)

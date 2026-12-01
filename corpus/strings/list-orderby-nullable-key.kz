@@ -1,0 +1,9 @@
+// expect: output
+// | [Cy, Ann, Bo]
+// rules: X12
+
+data Person(string Name, int? Age)
+
+people = [Person("Ann", 31), Person("Bo", 40), Person("Cy", null)]
+// a nullable key sorts with `null` before every value, as a key of `SortBy` does
+print(people.OrderBy(p => p.Age).Select(p => p.Name))

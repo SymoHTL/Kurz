@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: X12
+
+List<int?> xs = [1, null]
+// a null result would not say whether the list was empty
+print(xs.Min())

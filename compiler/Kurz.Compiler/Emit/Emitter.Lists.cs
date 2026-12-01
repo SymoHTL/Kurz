@@ -1542,12 +1542,19 @@ public sealed partial class Emitter
         var list = (ListType)TypeOf(member.Target);
         var key = ((FunctionType)TypeOf(c.Arguments[0].Value)).Result;
         var keySelector = Arguments(c, info, _ => new FunctionType([list.Element], key), _ => false, _ => null, cConvention: false, owned: false).Single();
+        fn.Emit($"call void {SortByHelper(list, key, c.Line)}(ptr {CollectionPlace(member.Target)}, {keySelector})");
+        return null;
+    }
+
+    /// <summary>X8: the helper that sorts the list at the place in <c>%a0</c> by the key the function value in <c>%a1</c> gives, as <see cref="EmitListSortBy"/> says; <c>OrderBy</c> (X12) calls it on the place of the list it makes.</summary>
+    private string SortByHelper(ListType list, KurzType key, int line)
+    {
         var (place, pairSize, pairAlign) = PairLayout(key);
         var pair = $"{{ {Ir(key)}, {place} }}";
-        var sorted = new SortOf($"pair.{Lower.Mangle(key)}", pair, PairLess(key, pair, place, c.Line), pairSize, pairAlign);
+        var sorted = new SortOf($"pair.{Lower.Mangle(key)}", pair, PairLess(key, pair, place, line), pairSize, pairAlign);
         string Narrow(string position) => place == "i64" ? position : fn.Value($"trunc i64 {position} to {place}");
         string Wide(string position) => place == "i64" ? position : fn.Value($"zext {place} {position} to i64");
-        var sort = Helper($"sort.by.{Lower.Mangle(list)}.{Lower.Mangle(key)}", "void", ["ptr", "%kz.fn"], () =>
+        return Helper($"sort.by.{Lower.Mangle(list)}.{Lower.Mangle(key)}", "void", ["ptr", "%kz.fn"], () =>
         {
             var block = fn.Value("load ptr, ptr %a0");
             var count = ListCount(block);
@@ -1636,8 +1643,6 @@ public sealed partial class Emitter
             fn.Block(done);
             fn.Return(null);
         });
-        fn.Emit($"call void {sort}(ptr {CollectionPlace(member.Target)}, {keySelector})");
-        return null;
     }
 
     /// <summary>
