@@ -21,7 +21,9 @@ word `else` or `raw`, the line of the name or the word for the body of a `class`
 function outside a type body or of a constructor. The list names the constructs this reference has
 cases or rules for; the rule holds for every other block of the record, an `attempt` or `retry` block,
 an actor body and the block of `every ... run` among them, at the line where the words before the
-block end. A method signature inside a type body that ends its
+block end. It is raised too wherever other text stands where a block's `{` opens, `requires` or
+`ensures` after a function's parameters and the parameters of a test among them, at the line where
+the block should have opened, in the place of `syntax` *(assumed: a reading of the build)*. A method signature inside a type body that ends its
 line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)
 (the owner, 2026-10-10).
 
@@ -77,6 +79,37 @@ if x > 5
 }
 ```
 
+Case: [source/proof-requires.kz](../corpus/source/proof-requires.kz)
+```kurz
+// no rule of the reference reads a contract, so `requires` after the parameters stands where the body's brace stands, which C1
+// makes `braces-required` where other text stands in the place of a block's `{`
+int Half(int n) requires n >= 0 {
+    return n / 2
+}
+
+print(Half(4))
+```
+
+Case: [source/proof-ensures.kz](../corpus/source/proof-ensures.kz)
+```kurz
+// no rule of the reference reads a contract, so `ensures` after the parameters stands where the body's brace stands, which C1
+// makes `braces-required` where other text stands in the place of a block's `{`
+int Half(int n) ensures result >= 0 {
+    return n / 2
+}
+
+print(Half(4))
+```
+
+Case: [source/proof-test-parameters.kz](../corpus/source/proof-test-parameters.kz)
+```kurz
+// no rule of the reference reads the parameters of a test, so the parenthesis after its name stands where its block's brace stands,
+// which C1 makes `braces-required` where other text stands in the place of a block's `{`
+test "halves" (int n) {
+    check n / 2 <= n
+}
+```
+
 ### C2 (assumed, §8) `else`
 
 `else` and `else if` follow the closing brace on the same line, with the meaning they have in C#.
@@ -114,18 +147,58 @@ if x {
 ### C4 (decided, §5) `match`
 
 `match value { Case name => ... }` runs the arm whose case the value is. An arm names a case type,
-optionally followed by a name for the value as that type. O8 says which arms have to be there, and
+optionally followed by a name for the value as that type; an arm of a `void` case names none (F4). O8 says which arms have to be there, and
 C9 what else an arm can test. When a value fits several arms, the first arm in source order whose
 type the value is runs, as C#'s `switch` does; an arm may name a class or a `data` type derived from
 a case (D6, K6), `Admin` where the case is `User`; and an arm that can never run, because an earlier
-arm covers its type, is the compile error `unreachable-arm` (the owner, 2026-10-09, against arms
+arm's type subsumes its type (its type is that type, or derives from it or implements it), is the compile error `unreachable-arm` (the owner, 2026-10-09, against arms
 that name cases only, under which a `match` cannot tell an `Admin` from a `User`; the cost is a row
-in the table and a subtype check per arm). An `else` arm after arms that cover every case, and a
+in the table and a subtype check per arm). An arm may name a class that implements an interface that
+is a case as well, which tests the class of the instance at run time, as C#'s `is` does; such an arm
+covers no case (O8), and the `match` has `else` or the case's own arm after it (§5, the owner, 2026-11-02, #110,
+comment 6573113786, against a compile error). It covers no case where the arms take every class of
+the program that implements the interface or derives from the class, too, as arms of those classes never
+complete a C# `switch` over the interface or the class (§5, the owner, 2026-11-10, #430, comment
+6762143993). An arm may also name an interface that cases of the union implement, or a class that
+cases derive from, directly or through a class between: it covers exactly those cases, which each case's class decides while the
+program compiles, takes them by the case the value holds, with no test of the instance's class at run time, and counts for O8 (§5, the owner, 2026-11-09, #408, comments 6737367326 and 6737634153, against the
+refusal as built). What such an arm does over a case whose type an `impl` block declares to implement the interface stands
+open (§14). Such an arm is `unreachable-arm` only when every case it covers is taken by the arms above it, as C# reads a
+pattern that earlier ones subsume, and an arm of such a case after it is `unreachable-arm` too (§5, the owner, 2026-11-09, #408,
+comment 6737634153, against any overlap being an error). An `else` arm after arms that cover every case, and a
 literal arm (C9) after the arm of its type, are `unreachable-arm` too (the owner, 2026-10-10). A literal
 arm after an arm with the same literal is `unreachable-arm` as well, as C# reports a pattern an
-earlier one handles; an arm that names a type that is no case of the union and derived from none,
+earlier one handles; an arm that names a type that is no case of the union, derived from none and implementing none,
+that no case derives from or implements, and that tests no case at run time,
 `string s` in a `match` over `Yes | No`, is `type-mismatch` (T1) at the arm, as C# refuses a pattern
-of a type the value cannot have (the owner, 2026-10-11, confirming the reading proposed after the review of round 14).
+of a type the value cannot have (the owner, 2026-10-11, confirming the reading proposed after the review of round 14),
+and so is an arm of an interface that no case implements, or of a class that no case derives from, where it tests no case at
+run time (§5). An arm of a `data` type covers the cases
+whose `data` types derive from it (D6), as an arm of a base class does (§5, the owner, 2026-11-09, #408, comment 6748445211,
+"Cover, as a base class", against `type-mismatch` as built). An arm of an interface over a case that is another interface
+tests at run time whether the class of the instance implements the arm's interface too, as C#'s `is` does, and covers no case
+(O8), so the `match` has `else` or the case's own arm after it (§5, the owner, 2026-11-09, #408, comment 6748445211, "Test at run time, as C#", against
+`type-mismatch` as built; the cost is a search of the class's interface table per such arm), the search being one comparison of the
+instance's table for each class of the program that implements both *(assumed, §5: the build's search, which the answer
+does not name)*; where no class of the program implements both, it is `type-mismatch` *(assumed, §5: the reading of
+2026-10-11 over the program compiled whole)* where it covers no case either, while `Shape s` over `Dot | Named`, whose
+class `Dot` implements `Shape`, covers `Dot` and is no error (§5, the owner, 2026-11-10, issue 39, comment 6763339742,
+"As built"); how a package built without the program that uses it reads such an arm stands
+open (§14). Such an arm is `unreachable-arm` where the arms above take every case it tests,
+as an arm whose type an earlier arm's type subsumes is (§5, the owner, 2026-10-09). Either condition refuses an arm: the
+arms above take every case it covers or tests, or an earlier arm's type subsumes its type (§5, the owner, 2026-10-09, and
+2026-11-09, #408, comment 6737634153). Which classes
+derive from a class and which implement an interface is read over the program compiled whole (§2) for two judgments of the checker: the
+cases an arm of an interface, of a base class or of a base `data` type covers, which count for O8 and for
+`unreachable-arm` by the cases the arms above take, and whether a class of the program implements both interfaces of
+an arm over a case that is another interface; the emitter reads them in the same way for the search of such an arm at run
+time. Whether an arm that tests the class of the instance at run time can ever
+run is no such judgment: such an arm takes no case, so it makes no later arm `unreachable-arm` by the classes the
+program has, and a later arm that those classes leave nothing to take compiles and never runs. `Dot d` then `Shape s`
+over `Named | int`, where `Dot` is the only class that implements both, compiles, and its `Shape s` arm never runs (§5,
+the owner, 2026-11-10, #430, comment 6762143993). A later arm whose own type an earlier arm's type subsumes stays
+`unreachable-arm` (§5, the owner, 2026-10-09): `Shape s` then `Dot d` over `Named | int`, where `Dot` declares `Shape`,
+refuses the `Dot` arm.
 A value whose type is a type parameter is C10's.
 
 Case: [control/match-unreachable-literal.kz](../corpus/control/match-unreachable-literal.kz)
@@ -213,6 +286,291 @@ void Show(User | NotFound u) {
 Show(Admin("Ann", 2))
 ```
 
+Case: [control/match-derived-class-arm.kz](../corpus/control/match-derived-class-arm.kz)
+```kurz
+class User(string Name)
+
+class Admin(int Level) : User
+
+class Root(bool Top) : Admin
+
+void Show(User u) {
+    match u {
+        Admin a => print("admin {a.Level} {a.Name}")
+        User x => print("user {x.Name}")
+    }
+}
+
+Show(Root("Ann", 3, true))
+Show(Admin("Bea", 2))
+Show(User("Cy"))
+```
+
+Case: [data/body-inherit-http-error-with.kz](../corpus/data/body-inherit-http-error-with.kz)
+```kurz
+data Coded(int Code) : HttpError
+
+HttpError e = Coded(HttpKind.Status, "teapot", 418)
+c = e with { Detail = "gone" }
+print(c.Detail)
+match c {
+    Coded k => print(k.Code)
+    HttpError => print("no code")
+}
+```
+
+Case: [control/match-implementing-arm.kz](../corpus/control/match-implementing-arm.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+void Show(Shape s) {
+    match s {
+        Square q => print("square {q.Side}")
+        else => print("area {s.Area()}")
+    }
+}
+
+Show(Square(3))
+Show(Dot())
+```
+
+Case: [control/match-base-class-arm.kz](../corpus/control/match-base-class-arm.kz)
+```kurz
+class Animal(string Name)
+
+class Dog(int Legs) : Animal
+
+class Cat(int Lives) : Animal
+
+data Gone
+
+void Show(Dog | Cat | Gone v) {
+    match v {
+        Dog d => print("dog {d.Name} {d.Legs}")
+        Animal a => print("animal {a.Name}")
+        Gone => print("gone")
+    }
+}
+
+Show(Dog("rex", 4))
+Show(Cat("tom", 9))
+Show(Gone)
+```
+
+Case: [control/match-interface-arm.kz](../corpus/control/match-interface-arm.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+data Empty
+
+void Show(Dot | Square | Empty v) {
+    match v {
+        Square q => print("square {q.Side}")
+        Shape s => print("area {s.Area()}")
+        Empty => print("empty")
+    }
+}
+
+Show(Square(3))
+Show(Dot())
+Show(Empty)
+```
+
+Case: [control/match-data-base-arm.kz](../corpus/control/match-data-base-arm.kz)
+```kurz
+data Beast(string Name)
+data Hound(int Legs) : Beast
+data Lynx(int Lives) : Beast
+data Gone
+
+string Say(Hound | Lynx | Gone v) => match v {
+    Hound h => "hound {h.Name} {h.Legs}"
+    Beast b => "beast {b.Name}"
+    Gone => "gone"
+}
+
+print(Say(Hound("rex", 4)))
+print(Say(Lynx("tom", 9)))
+print(Say(Gone))
+```
+
+Case: [control/match-interface-test.kz](../corpus/control/match-interface-test.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+interface Named {
+    string Name()
+}
+
+class Dot : Shape, Named {
+    pub int Area() => 1
+    pub string Name() => "dot"
+}
+
+class Round(int R) : Shape, Named {
+    pub virtual int Area() => R
+    pub string Name() => "round"
+}
+
+class Ring(int Hole) : Round {
+    pub override int Area() => R - Hole
+}
+
+class Tag(string Text) : Named {
+    pub string Name() => Text
+}
+
+string Show(Named | int v) => match v {
+    Shape s => "shape {s.Area()}"
+    Named n => "named {n.Name()}"
+    int i => "int {i}"
+}
+
+int Area(Named n) => match n {
+    Shape s => s.Area()
+    else => 0
+}
+
+print(Show(Dot()))
+print(Show(Ring(5, 1)))
+print(Show(Tag("t")))
+print(Show(5))
+print(Area(Dot()))
+print(Area(Tag("u")))
+```
+
+Case: [control/match-interface-test-before-class.kz](../corpus/control/match-interface-test-before-class.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+interface Named {
+    string Name()
+}
+
+class Dot : Shape, Named {
+    pub int Area() => 1
+    pub string Name() => "dot"
+}
+
+class Tag : Named {
+    pub string Name() => "tag"
+}
+
+string Show(Named | int v) => match v {
+    Shape s => "shape {s.Area()}"
+    Dot d => "dot"
+    Named n => "named {n.Name()}"
+    int i => "int {i}"
+}
+
+print(Show(Dot()))
+```
+
+Case: [control/match-interface-test-after-class.kz](../corpus/control/match-interface-test-after-class.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+interface Named {
+    string Name()
+}
+
+class Dot : Shape, Named {
+    pub int Area() => 1
+    pub string Name() => "dot"
+}
+
+string Show(Named | int v) => match v {
+    Dot d => "dot"
+    Shape s => "shape {s.Area()}"
+    Named n => "named {n.Name()}"
+    int i => "int {i}"
+}
+
+print(Show(Dot()))
+print(Show(5))
+```
+
+Case: [control/match-interface-arm-covers-a-class.kz](../corpus/control/match-interface-arm-covers-a-class.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+interface Named {
+    string Name()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Tag(string Text) : Named {
+    pub string Name() => Text
+}
+
+// no class implements both `Shape` and `Named`: the arm of `Shape` covers the case `Dot`, and so is no `type-mismatch`
+string Show(Dot | Named v) => match v {
+    Shape s => "shape {s.Area()}"
+    Named n => "named {n.Name()}"
+}
+
+print(Show(Dot()))
+print(Show(Tag("t")))
+```
+
+Case: [control/match-arm-no-case.kz](../corpus/control/match-arm-no-case.kz)
+```kurz
+data Yes
+data No
+
+string Say(Yes | No v) => match v {
+    string s => s
+    else => "no"
+}
+
+print(Say(Yes))
+```
+
+Case: [control/match-data-arm-no-derived.kz](../corpus/control/match-data-arm-no-derived.kz)
+```kurz
+data Beast(string Name)
+data Stray(string Name)
+data Gone
+
+string Say(Stray | Gone v) => match v {
+    Beast b => b.Name
+    else => "gone"
+}
+
+print(Say(Gone))
+```
+
 ### C5 (assumed, §8) `while`
 
 `while condition { }` repeats its block as long as the condition holds, as in C# without the
@@ -252,11 +610,24 @@ knowing `HttpHeaders` by name and against an iteration interface). It is the ind
 first step, since a range is a value, and each step reads `NameAt(i)` and `ValueAt(i)` as they are
 then, so that a removal inside the block gives `NameAt`'s own error once an index is out of range and
 an item added inside it is not walked (§4, the owner, 2026-11-04, "Index loop, Count once")
-*(proposed: that `Count` is an `int` member and `NameAt` and `ValueAt` take an `int`, the two names
-taking the types of their results)*. Two names over any other type, a list, a range and a class that
-lacks one of the three members among them, and one name over such a class, are `type-mismatch`
-*(proposed: the error; §4 gives the form over a map and §12 over such a class, and over nothing
-else)*. Over a list, a range and a map the loop runs over the collection as it was when
+*(proposed: that `Count` is an `int` member, the two names taking the types of the results of
+`NameAt` and `ValueAt`)*. `NameAt(i)` and `ValueAt(i)` are called as any call with one `int` argument
+is, by overload resolution, so that a method with a default for a second parameter, or one overload
+among others, fits, and a class whose `NameAt` or `ValueAt` has no overload that such a call fits is
+`type-mismatch`, as C#'s `foreach` finds `GetEnumerator` (§4, the owner, 2026-11-06, #39, comment
+6681669642). A removal at or before the index shifts the items after it back by as many places as it
+removed items there, so that as many items after the current one are not walked, with no error,
+`HttpHeaders`'s `Remove` taking out every value of a name; an insertion there shifts them forward, so
+that as many items at the end are not walked, with no error *(assumed, §4: a reading of that answer,
+which names the error at the end alone, as C#'s `for (int i = 0, n = list.Count; i < n; i++)` walks a
+list)*. The error at the end is the class's own `NameAt`'s
+*(proposed, for a class other than `HttpHeaders`: the error, which neither §12 nor the owner names
+for it)*: for `HttpHeaders` it is `index-out-of-range`, for an index below 0 or at `Count` or beyond,
+as for an index outside a list (§12, the owner, 2026-11-03, #110, comment 6615254370). Two names over
+any other type, a list, a range and a class that lacks one of the three members, or whose `Count` is
+not an `int`, among them, and one name over any class, are `type-mismatch` *(proposed: the error; §4
+gives the form over a map and
+§12 over such a class, and over nothing else)*. Over a list, a range and a map the loop runs over the collection as it was when
 the loop started: the collection is a value (M1), and a change to the variable inside the block is a
 change to the variable, not to what the loop walks. For a map §4 states it, in the words of the option the owner
 chose, "The loop walks the map as it was when the loop started" (the owner, 2026-10-30, "Key and
@@ -331,7 +702,7 @@ Inside a loop, `break` leaves the loop and `continue` goes on with the next roun
 `match` arm (C4) they still mean the loop around the `match`, unlike C#, where `break` leaves a
 `switch`: an arm ends where its statement ends and needs no `break`. Inside a lambda (F7) there is
 no loop around them: `break` or `continue` there, or outside every loop, is the compile error
-`break-outside-loop`. *(proposed)*
+`break-outside-loop`. *(proposed)* A `break` with a value is C11's.
 
 Case: [control/break-in-match.kz](../corpus/control/break-in-match.kz)
 ```kurz
@@ -529,3 +900,86 @@ section 14).
 
 No case: the compiler reports such an arm as `type-mismatch` under C4, and a case of the corpus
 holds the compiler to its header.
+
+### C11 (decided, §8) `loop` and `break` with a value
+
+`loop { }` runs its block again from its end and from a `continue`, and only a `break` leaves it,
+as Rust's `loop` does. It is the one loop whose `break` takes a value: `break v` leaves it with `v`,
+which is the loop's value, so that a `loop` stands where a value does. Its type is the one type of
+its breaks' values, as the arms of a `match` used as a value have one (C9): where a type is written
+or expected, each value has to fit it (T1), and where none is, the values have one type, or the
+`loop` is the compile error `type-mismatch`. A `break v` in a `while` or a `for` (C5, C6) is the
+compile error `break-value`, as Rust's E0571 is (§8, the owner, 2026-11-29, issue 667, comment
+7258771307, Q1 of comment 7258061080). *(assumed, §8: that `loop` is a word only where a `{` follows it and a statement or
+an expression stands, and a name elsewhere; that a `break v` leaves the innermost loop and is
+`break-outside-loop` in a lambda (C7); that a `break` with no value in a `loop` whose other breaks
+give values is `break-value` too; that a `loop` used as a statement drops its value; and that a
+`loop` with no `break` never ends)* A `loop` none of whose breaks gives a value, where a value
+stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there.
+*(proposed)*
+
+Case: [control/loop-value.kz](../corpus/control/loop-value.kz)
+```kurz
+mut n = 1
+square = loop {
+    if n * n > 20 {
+        break n * n
+    }
+    n = n + 1
+}
+print(square)
+
+mut i = 0
+third = loop {
+    i = i + 1
+    if i < 3 {
+        continue
+    }
+    match i {
+        3 => break "third"
+        else => print(i)
+    }
+}
+print(third)
+
+print(loop {
+    break 4
+})
+
+mut k = 0
+loop {
+    k = k + 1
+    while true {
+        break
+    }
+    if k == 7 {
+        break
+    }
+}
+print(k)
+
+loop = 2
+print(loop)
+```
+
+Case: [control/break-value-in-while.kz](../corpus/control/break-value-in-while.kz)
+```kurz
+mut i = 0
+while i < 3 {
+    i = i + 1
+    break i
+}
+```
+
+Case: [control/loop-break-types.kz](../corpus/control/loop-break-types.kz)
+```kurz
+mut n = 0
+x = loop {
+    n = n + 1
+    if n == 2 {
+        break "two"
+    }
+    break n
+}
+print(x)
+```

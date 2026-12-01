@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Corpus;
@@ -31,9 +32,9 @@ public sealed class CorpusTests
     private const int FrontEndErrorFloor = 15;
 
     /// <summary>The checker reads more cases in full than this, and more cases that expect an error it reports than the second floor; fewer means it refuses what it read before.</summary>
-    private const int ReadInFullFloor = 260;
+    private const int ReadInFullFloor = 289;
 
-    private const int CheckerErrorFloor = 97;
+    private const int CheckerErrorFloor = 116;
 
     /// <summary>The checker of <c>std/</c>, whose types of the prelude a case sees as a build does (W1); they are the same for every target.</summary>
     internal static readonly Lazy<Checker> StdChecker = new(() => Builder.CheckRuntime(Target.Linux).StdChecker);
@@ -41,46 +42,37 @@ public sealed class CorpusTests
     private static readonly HashSet<string> FrontEndIds =
     [
         ErrorIds.Syntax, ErrorIds.Semicolon, ErrorIds.ReservedWord, ErrorIds.BracesRequired, ErrorIds.UnknownEscape, ErrorIds.BlockIndentation,
+        ErrorIds.KeywordRedefined, ErrorIds.KeywordNoMatch, ErrorIds.KeywordDepth, ErrorIds.KeywordJump, // J3, J6, J8, J9: the parser fills a use
+        ErrorIds.KeywordPlace, // J11: the parser reads where a use stands from its template's shape
     ];
 
     /// <summary>
+    /// The ids the build raises once the checker and the emitter accepted the program, when clang refuses it: <c>asm-refused</c> (R11,
+    /// R12). The checker's theory holds a case that expects one to no error, and the runner builds it and holds the build's error to it.
+    /// </summary>
+    internal static readonly HashSet<string> BuildIds = [ErrorIds.AsmRefused];
+
+    /// <summary>
     /// The rules the checker does not read: the null chapter's paths through class instances (N9), the
-    /// memory chapter's counted references and <c>weak</c> (R1 to R6, R8, R9), <c>flags</c>
-    /// (D13, D17, D19), the body of a data type (D16),
-    /// folders (F9, F10), the limit of a type parameter and a member of one (T19), <c>mut</c> methods
-    /// (M6), collections between actors (M8), the texts of class instances and sets of flags (A5, A7, A9,
-    /// A10, A13, A15), the grants of files and sockets (S12), processes, standard input and the exit code
-    /// (S17 to S23), standard error (A17), a top-level <c>return</c> with a value (F17), the reading of a type by its fields and its parts (T33) and regular expressions (G1 to G5). A
+    /// memory chapter's counted references and <c>weak</c> (R1 to R6, R8, R9),
+    /// folders (F9, F10), collections between actors (M8), the texts of class instances (A5, A7, A9,
+    /// A10, A15), the grants of files and sockets (S12) and the reading of a type by its fields and its parts (T33). A
     /// case that cites one may get <c>not supported</c>; one the checker reads in full is held to its header. The rules of the
     /// class chapter the checker reads, so a case of theirs that uses a construct it does not, a constructor in the body of a class
-    /// (K14) or an interface (K6) among them, stands in <see cref="UnsupportedByConstruct"/>.
+    /// (K14) among them, stands in <see cref="UnsupportedByConstruct"/>.
     /// </summary>
     private static bool OutsideTheChecker(string rule) =>
         rule is "N9"
         || rule is "R1" or "R2" or "R3" or "R4" or "R5" or "R6" or "R8" or "R9"
-        || rule is "D13" or "D16" or "D17" or "D19" or "F9" or "F10" or "T19" or "M6" or "M8"
-        || rule is "A5" or "A7" or "A9" or "A10" or "A13" or "A15"
+        || rule is "F9" or "F10" or "M8"
+        || rule is "A5" or "A7" or "A9" or "A10" or "A15"
         || rule is "S12"
-        || rule is "S17" or "S18" or "S19" or "S20" or "S21" or "S22" or "S23" or "A17" or "F17"
-        || rule is "T33"
-        || rule is "G1" or "G2" or "G3" or "G4" or "G5";
+        || rule is "T33";
 
     /// <summary>Cases that cite only rules the checker reads and still use a construct it does not, each with that construct; an entry whose case cites a rule outside the checker is redundant and refused.</summary>
     private static readonly Dictionary<string, string> UnsupportedByConstruct = new(StringComparer.Ordinal)
     {
-        ["classes/constructor-assigns-twice.kz"] = "a constructor in the body of a class (K14)",
-        ["classes/constructor-must-chain.kz"] = "a constructor in the body of a class (K14)",
-        ["classes/field-read-before-assignment.kz"] = "a constructor in the body of a class (K14)",
-        ["classes/field-unassigned.kz"] = "a constructor in the body of a class (K14)",
-        ["classes/further-constructor.kz"] = "a constructor in the body of a class (K14)",
-        ["classes/inherit.kz"] = "an interface (K6)",
-        ["classes/interface-method-inherited-private.kz"] = "an interface (K6)",
-        ["classes/interface-method-private.kz"] = "an interface (K6)",
-        ["classes/interface-missing-member.kz"] = "an interface (K6)",
         ["classes/static-reads-first-read.kz"] = "a `static` field whose initial value is no constant (K18)",
-        ["http/http-error-text.kz"] = "the text of an `HttpError` (W2)",
-        ["http/http-error-text-call.kz"] = "the text of an `HttpError` (W2)",
-        ["values/text-more.kz"] = "a flags type (D13)",
     };
 
     private static bool IsNotSupported(Diagnostic d) => d.Kind == DiagnosticKind.NotSupported;
@@ -137,15 +129,14 @@ public sealed class CorpusTests
     }
 
     /// <summary>
-    /// Whether the front end is the side that raises the error a case expects. Five of its ids are the front end's
+    /// Whether the front end is the side that raises the error a case expects. Ten of its ids are the front end's
     /// alone; <c>syntax</c> is raised by both sides, by the front end for text it cannot read and by the checker
     /// for the shapes E4 leaves to it, which the parser reads as sound (the readings in <c>compiler/README.md</c>:
     /// a value on its own as a statement, a <c>void</c> call where a value stands, D13's <c>match</c> on a set of
     /// flags and the rest of that list). So a case that expects <c>syntax</c> is the front end's when the front end
     /// reports an error on it, and the checker's when the front end reads it clean: the checker's theory then holds
-    /// it to its id and line, or, where the checker does not read the construct, to <c>not supported</c> and no
-    /// error, as for <c>data/flags-match.kz</c>, whose flags type it does not read and whose expectation no test
-    /// holds; no floor counts such a case.
+    /// it to its id and line, as <c>data/flags-match.kz</c> is held to its <c>match</c> on a set, or, where the checker
+    /// does not read the construct, to <c>not supported</c> and no error; no floor counts such a case.
     /// </summary>
     private static bool ExpectsFrontEndError(CaseHeader header, DiagnosticBag frontEnd) =>
         header.Expectation == Expectation.Error && FrontEndIds.Contains(header.ErrorId!) && (header.ErrorId != ErrorIds.Syntax || frontEnd.HasErrors);
@@ -203,7 +194,7 @@ public sealed class CorpusTests
             return;
         }
 
-        if (header.Expectation == Expectation.Error)
+        if (header.Expectation == Expectation.Error && !BuildIds.Contains(header.ErrorId!))
         {
             Assert.Equal([(header.ErrorId!, header.ErrorLine)], errors);
         }
@@ -249,7 +240,7 @@ public sealed class CorpusTests
             }
 
             inFull++;
-            if (header.Expectation == Expectation.Error)
+            if (header.Expectation == Expectation.Error && !BuildIds.Contains(header.ErrorId!))
             {
                 withError++;
             }
@@ -291,11 +282,85 @@ public sealed class CorpusTests
     [InlineData("// expect: output\n// | 1\n// allow: raw\n// rules: R7\n\nraw {\n    print(1)\n}\n", "raw", 6)]
     [InlineData("// expect: error raw-required at 5\n// allow: native\n// rules: R7\n\nx\n", "native", 5)]
     [InlineData("// expect: output\n// | 1\n// build: release\n// allow: raw native\n// rules: R7\n\nx\n", "raw native", 7)]
+    [InlineData("// expect: output\n// allow: keywords\n// rules: J10\n\nx\n", "keywords", 5)]
+    [InlineData("// expect: output\n// allow: raw native keywords\n// rules: J10\n\nx\n", "raw native keywords", 5)]
     public void A_grant_line_gives_the_case_the_grants_it_names(string text, string grants, int bodyLine)
     {
         var header = CaseHeader.Parse(text, out var problem);
         Assert.Null(problem);
         Assert.Equal((grants, bodyLine), (string.Join(' ', header!.Grants), header.BodyLine));
+    }
+
+    [Theory]
+    [InlineData("// expect: output\n// | 1\n// system: linux\n// rules: U19\n\nx\n", "linux", 6)]
+    [InlineData("// expect: throws stack-overflow at 7\n// build: test\n// allow: raw\n// system: windows\n// rules: O11\n\nx\n", "windows", 7)]
+    [InlineData("// expect: output\n// | 1\n// rules: U19\n\nx\n", null, 5)]
+    public void A_system_line_names_the_one_system_the_case_runs_on(string text, string? system, int bodyLine)
+    {
+        // chapter 0: a case whose expectation holds on one system names it, and is built and not run on the other
+        var header = CaseHeader.Parse(text, out var problem);
+        Assert.Null(problem);
+        Assert.Equal((system, bodyLine), (header!.RunsOn, header.BodyLine));
+    }
+
+    [Theory]
+    [InlineData("// expect: output\n// system: macos\n// rules: U19\n\nx\n")]
+    [InlineData("// expect: output\n// system: linux windows\n// rules: U19\n\nx\n")]
+    [InlineData("// expect: output\n// system:\n// rules: U19\n\nx\n")]
+    public void A_system_line_the_header_does_not_take_is_refused_as_such(string text)
+    {
+        // chapter 0: the line takes `linux` or `windows`; another is named as the system line it is, not as a missing rules line
+        Assert.Null(CaseHeader.Parse(text, out var problem));
+        Assert.Equal("the `// system:` line is not `// system: linux` or `// system: windows`", problem);
+    }
+
+    [Theory]
+    [InlineData("// expect: output\n// | 1\n// threads: 1\n// rules: U34\n\nx\n", "U34", 6)]
+    [InlineData("// expect: throws actor-gone at 7\n// | 0\n// system: linux\n// threads: 1\n// rules: U32\n\nx\n", "U32", 7)]
+    public void A_threads_line_of_one_thread_stands_before_the_rules_line(string text, string rules, int bodyLine)
+    {
+        // chapter 0: a case whose output follows one thread's order carries `// threads: 1` (U35; section 6, comment 6946657505, Q5), after
+        // its `system:` line where it has one; the build runs every actor on its one thread, so the runner does nothing more for it
+        var header = CaseHeader.Parse(text, out var problem);
+        Assert.Null(problem);
+        Assert.Equal((rules, bodyLine), (string.Join(", ", header!.Rules), header.BodyLine));
+    }
+
+    [Theory]
+    [InlineData("// expect: output\n// threads: 2\n// rules: U34\n\nx\n")]
+    [InlineData("// expect: output\n// threads: 0\n// rules: U34\n\nx\n")]
+    [InlineData("// expect: output\n// threads:\n// rules: U34\n\nx\n")]
+    [InlineData("// expect: output\n// threads: 1 2\n// rules: U34\n\nx\n")]
+    public void A_threads_line_of_another_count_is_refused_as_such(string text)
+    {
+        // chapter 0: the line is `// threads: 1` (section 6, comment 6946657505, Q5); another count is refused (assumed: chapter 0, the
+        // answer naming no other count), named as the threads line it is, not as a missing rules line
+        Assert.Null(CaseHeader.Parse(text, out var problem));
+        Assert.Equal("the `// threads:` line is not `// threads: 1`", problem);
+    }
+
+    [Theory]
+    [InlineData("// expect: output\n// | test \"a\" ... ok\n// command: test\n// rules: Y2\n\nx\n", true, 6)]
+    [InlineData("// expect: throws check-failed at 7\n// build: release\n// command: test\n// allow: raw\n// rules: Y6\n\nx\n", true, 7)]
+    [InlineData("// expect: output\n// | 1\n// build: test\n// rules: V1\n\nx\n", false, 6)]
+    public void A_command_line_makes_a_case_one_of_its_program_s_tests(string text, bool tests, int bodyLine)
+    {
+        // chapter 0: a case that runs its program's tests under `kurz test` carries `// command: test`, after its `build:` line where it
+        // has one and before its `allow:` line (assumed: a reading of the build, said back in issue 586, comment 6993110710)
+        var header = CaseHeader.Parse(text, out var problem);
+        Assert.Null(problem);
+        Assert.Equal((tests, bodyLine), (header!.Tests, header.BodyLine));
+    }
+
+    [Theory]
+    [InlineData("// expect: output\n// command: run\n// rules: Y2\n\nx\n")]
+    [InlineData("// expect: output\n// command:\n// rules: Y2\n\nx\n")]
+    [InlineData("// expect: output\n// command: test test\n// rules: Y2\n\nx\n")]
+    public void A_command_line_of_another_command_is_refused_as_such(string text)
+    {
+        // chapter 0: the line is `// command: test`; another is named as the command line it is, not as a missing rules line
+        Assert.Null(CaseHeader.Parse(text, out var problem));
+        Assert.Equal("the `// command:` line is not `// command: test`", problem);
     }
 
     [Theory]
@@ -307,6 +372,8 @@ public sealed class CorpusTests
     [InlineData("// expect: error unused-variable at 5\n// | a\n// rules: V1\n\nx\n")]
     [InlineData("// expect: throws overflow at 5\n// build: debug\n// rules: V1\n\nx\n")]
     [InlineData("// expect: output\n// allow: raw\n// build: test\n// rules: R7\n\nx\n")]
+    [InlineData("// expect: output\n// allow: raw\n// command: test\n// rules: Y2\n\nx\n")]
+    [InlineData("// expect: output\n// command: test\n// build: test\n// rules: Y2\n\nx\n")]
     public void A_header_out_of_its_shape_is_refused(string text)
     {
         Assert.Null(CaseHeader.Parse(text, out var problem));
@@ -317,11 +384,138 @@ public sealed class CorpusTests
     [InlineData("// expect: output\n// allow: network\n// rules: R7\n\nx\n")]
     [InlineData("// expect: output\n// allow: native raw\n// rules: R7\n\nx\n")]
     [InlineData("// expect: output\n// allow: raw raw\n// rules: R7\n\nx\n")]
+    [InlineData("// expect: output\n// allow: keywords raw\n// rules: R7\n\nx\n")]
     [InlineData("// expect: output\n// allow:\n// rules: R7\n\nx\n")]
     public void A_grant_line_the_header_does_not_take_is_refused_as_such(string text)
     {
-        // R7: the line takes `raw`, `native` or `raw native`, in that order; another is named as the grant line it is, not as a missing rules line
+        // R7, J10: the line takes `raw`, `native` and `keywords`, one or more, in that order; another is named as the grant line it is, not as a missing rules line
         Assert.Null(CaseHeader.Parse(text, out var problem));
-        Assert.Equal("the `// allow:` line is not `// allow: raw`, `// allow: native` or `// allow: raw native`", problem);
+        Assert.Equal("the `// allow:` line is not `// allow:` and one or more of `raw`, `native` and `keywords`, in that order", problem);
     }
+
+    /// <summary>
+    /// A case that declares a C function the runtime or the standard library declares gives it the types one of their declarations
+    /// gives it (knowledge/a-c-function-is-declared-as-the-runtime-declares-it.md): the emitter keeps one declaration for each text,
+    /// so that another type of a parameter is a second declaration of one name, which clang refuses where the program reaches both
+    /// calls and which builds unseen where it reaches the case's call alone. Each target has a set of its own, `runtime/common/`,
+    /// `std/`, the system's directory and the architecture's, and a case is held to the set of every target it builds for, the
+    /// targets of its `// system:` line alone where it has one, so that one target's shape of a name passes no case on another.
+    /// </summary>
+    [Fact]
+    public void A_case_declares_a_c_function_as_the_runtime_and_the_standard_library_declare_it()
+    {
+        var targets = new Dictionary<string, Dictionary<string, SortedSet<string>>>(StringComparer.Ordinal);
+        var shared = Directory.EnumerateFiles(Path.Combine(Root, "runtime", "common"), "*.kz", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(Path.Combine(Root, "std"), "*.kz", SearchOption.AllDirectories)).ToList();
+        foreach (var system in new[] { "linux", "windows" })
+        {
+            var own = Directory.EnumerateFiles(Path.Combine(Root, "runtime", system), "*.kz", SearchOption.TopDirectoryOnly).ToList();
+            foreach (var arch in Directory.EnumerateDirectories(Path.Combine(Root, "runtime", system)))
+            {
+                var files = shared.Concat(own).Concat(Directory.EnumerateFiles(arch, "*.kz", SearchOption.AllDirectories));
+                targets[$"{system}/{Path.GetFileName(arch)}"] = Declared(files.SelectMany(CFunctions));
+            }
+        }
+
+        Assert.Equal(["linux/arm64", "linux/x86-64", "windows/arm64", "windows/x86-64"], targets.Keys.Order(StringComparer.Ordinal));
+        var held = 0;
+        var wrong = new List<string>();
+        foreach (var relativePath in CaseFiles())
+        {
+            var (header, tree, _) = ReadCase(relativePath);
+            if (header.Expectation == Expectation.Error)
+            {
+                continue; // a case that does not compile is never emitted, and no declaration of it meets the runtime's
+            }
+
+            var (unlike, named) = Unlike(targets, header.RunsOn, tree.Statements.OfType<ExternBlock>().SelectMany(b => b.Functions), relativePath);
+            wrong.AddRange(unlike);
+            held += named;
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Assert.True(held >= 10, $"only {held} declarations of the corpus name a C function the runtime or the standard library declares");
+    }
+
+    [Fact]
+    public void A_shape_of_one_target_passes_no_case_that_builds_for_another()
+    {
+        // the positive control of the fact before: a name two targets declare with two shapes, `pick`, holds a case that builds for
+        // both to each target's shape, and a case of the one system to that system's alone
+        static IEnumerable<ExternFunction> Of(string text) =>
+            Parser.Parse(SourceText.FromBytes("c.kz", Encoding.UTF8.GetBytes(text), out _)!, new DiagnosticBag()).Statements.OfType<ExternBlock>().SelectMany(b => b.Functions);
+        var targets = new Dictionary<string, Dictionary<string, SortedSet<string>>>(StringComparer.Ordinal)
+        {
+            ["linux/x86-64"] = Declared(Of("extern \"C\" {\n    int pick(int n)\n}\n")),
+            ["windows/x86-64"] = Declared(Of("extern \"C\" {\n    long pick(long n)\n}\n")),
+        };
+        var linuxShape = Of("extern \"C\" {\n    int pick(int n)\n}\n").ToList();
+        Assert.Equal((0, 1), (Unlike(targets, "linux", linuxShape, "a.kz").Wrong.Count, Unlike(targets, "linux", linuxShape, "a.kz").Named));
+        var both = Unlike(targets, null, linuxShape, "a.kz");
+        Assert.Equal(["a.kz:2: int pick(int), where the runtime and the standard library of windows/x86-64 have long pick(long)"], both.Wrong);
+        Assert.Equal(1, both.Named);
+    }
+
+    /// <summary>The shapes of <paramref name="functions"/> by their names.</summary>
+    private static Dictionary<string, SortedSet<string>> Declared(IEnumerable<ExternFunction> functions)
+    {
+        var declared = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        foreach (var function in functions)
+        {
+            if (!declared.TryGetValue(function.Name, out var shapes))
+            {
+                shapes = new SortedSet<string>(StringComparer.Ordinal);
+                declared[function.Name] = shapes;
+            }
+
+            shapes.Add(Shape(function));
+        }
+
+        return declared;
+    }
+
+    /// <summary>
+    /// The declarations of <paramref name="functions"/>, the C functions of the case at <paramref name="place"/>, that a target the case
+    /// builds for declares with other types, each target of <paramref name="runsOn"/> where it is not null, one line for each, and the
+    /// count of the case's declarations that name a function some target it builds for declares.
+    /// </summary>
+    private static (List<string> Wrong, int Named) Unlike(Dictionary<string, Dictionary<string, SortedSet<string>>> targets, string? runsOn, IEnumerable<ExternFunction> functions, string place)
+    {
+        var wrong = new List<string>();
+        var named = 0;
+        foreach (var function in functions)
+        {
+            var seen = false;
+            foreach (var (target, declared) in targets.Where(t => runsOn is null || t.Key.StartsWith(runsOn + "/", StringComparison.Ordinal)))
+            {
+                if (declared.TryGetValue(function.Name, out var shapes))
+                {
+                    seen = true;
+                    if (!shapes.Contains(Shape(function)))
+                    {
+                        wrong.Add($"{place}:{function.Line}: {Shape(function)}, where the runtime and the standard library of {target} have {string.Join(" or ", shapes)}");
+                    }
+                }
+            }
+
+            if (seen)
+            {
+                named++;
+            }
+        }
+
+        return (wrong, named);
+    }
+
+    /// <summary>The C functions the <c>extern "C"</c> blocks of the file at <paramref name="path"/> declare.</summary>
+    private static IEnumerable<ExternFunction> CFunctions(string path)
+    {
+        var source = SourceText.FromBytes(path, File.ReadAllBytes(path), out var invalid);
+        Assert.True(source is not null, $"{path}: {invalid}");
+        return Parser.Parse(source!, new DiagnosticBag()).Statements.OfType<ExternBlock>().SelectMany(b => b.Functions);
+    }
+
+    /// <summary>A C function's declaration as the types make it: the result, the name, each parameter's type and a variadic end.</summary>
+    private static string Shape(ExternFunction function) =>
+        $"{SyntaxPrinter.Type(function.ReturnType)}{function.Name}({string.Join(", ", function.Parameters.Select(p => (p.Mut ? "mut " : "") + SyntaxPrinter.Type(p.Type).TrimEnd()))}{(function.Variadic ? (function.Parameters.Count == 0 ? "..." : ", ...") : "")})";
 }

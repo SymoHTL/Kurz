@@ -165,6 +165,106 @@ print(a == Club([o]))
 print(a == a)
 ```
 
+Case: [classes/property-equality.kz](../corpus/classes/property-equality.kz)
+```kurz
+class Point(int X) {
+    pub int Loud => Say()
+
+    int Say() {
+        print("read")
+        return X
+    }
+}
+
+// a property is no field: equality compares the fields alone (K4), and runs no property, which would print
+print(Point(1) == Point(1))
+print(Point(1) == Point(2))
+print(Point(1).Loud)
+```
+
+Case: [actors/immutable-instance.kz](../corpus/actors/immutable-instance.kz)
+```kurz
+class Order(string Customer, int Items)
+
+actor Shop {
+    mut List<Order> orders = []
+
+    pub void Place(Order o) {
+        orders.Add(o)
+    }
+
+    pub Order First() => orders[0]
+}
+
+order = Order("Ann", 3)
+s = spawn Shop()
+s.Place(order)
+f = s.First()
+print("{f.Customer} {f.Items}")
+// `Order` has no `mut` field and no `weak` one, so it compares by content (K4), and the copy of its copy equals it
+print(f == order)
+```
+
+Case: [actors/copy-map-instance-keys.kz](../corpus/actors/copy-map-instance-keys.kz)
+```kurz
+class Box(mut int N)
+class Tag(string Name, Box Owner)
+data Shelf(Tag First, Map<Tag, int> Counts)
+
+int Found(Map<Box, string> known) {
+    mut found = 0
+    for e in known {
+        if (known[e.Key] ?? "") == e.Value {
+            found = found + 1
+        }
+    }
+
+    return found
+}
+
+string ByBox(Map<Box, string> known, Box a, Box b) => "{known[a] ?? "none"} {known[b] ?? "none"}, {Found(known)} found"
+
+string ByTag(Shelf s) {
+    mut found = 0
+    for e in s.Counts {
+        if (s.Counts[e.Key] ?? 0) == e.Value {
+            found = found + 1
+        }
+    }
+
+    bob = Tag("bob", s.First.Owner)
+    return "{s.Counts[s.First] ?? 0} {s.Counts[bob] ?? 0}, {found} found"
+}
+
+actor Hub {
+    pub string Names(Map<Box, string> known, Box a, Box b) => ByBox(known, a, b)
+
+    pub string Tags(Shelf s) => ByTag(s)
+
+    pub string Moved(Map<Box, string> known) => "{Found(known)} found"
+}
+
+one = Box(1)
+two = Box(2)
+mut names = Map<Box, string>()
+names[one] = "a"
+names[two] = "b"
+box = Box(3)
+ann = Tag("ann", box)
+mut counts = Map<Tag, int>()
+counts[ann] = 3
+counts[Tag("bob", box)] = 4
+h = spawn Hub()
+print(h.Names(copy names, copy one, copy two))
+print(h.Tags(copy Shelf(ann, counts)))
+mut kept = Map<Box, string>()
+kept[Box(5)] = "e"
+kept[Box(6)] = "f"
+print(h.Moved(move kept))
+print(ByBox(copy names, copy one, copy two))
+print(ByTag(copy Shelf(ann, counts)))
+```
+
 ### K13 (decided, §4) Equality across inheritance
 
 What D15 says for `data` holds for classes: instances of different classes are never equal,
@@ -175,7 +275,27 @@ by `Id` and `Level`. The owner chose this on 2026-10-03 as the option whose cont
 clause "replacing instead of extending" the base's; against C#'s record equality, which compares
 the run-time types and every field with a replacing clause, and against equality by the fields of
 the static type, under which `a == b` and `b == a` can differ; the cost is that a base-typed
-collection cannot find an instance by a base-typed key.
+collection cannot find an instance by a base-typed key. `==` on a class that another class derives
+from, and a key of it, read the fields that count of each class derived from it too, since the value
+can be an instance of any of them, so that such a field of a type `==` does not take makes `==` on the
+base `type-mismatch`, at the comparison, whatever the folder of the derived class, as D3 reads the
+fields of a type derived from a `data` type *(assumed, §4: the build's reading of the answer that `==`
+on a `data` value that holds a map or a function value is a compile error; C# takes `==` on any class
+or record, a class's comparing references; the cost is that a class derived from the base, in any
+file of the program, can make `==` on the base `type-mismatch` where no line changed, and that the
+check reads every class of the program)*.
+
+`==` on two values of an interface, and a key of an interface's type, read the classes that
+implement it as the paragraph above reads the classes derived from a class: false where the classes
+of the two instances differ, else the class's own `==`, and its own hash for a key. So a field of a
+type `==` does not take, among the fields that count of a class that implements the interface, makes
+`==` on two values of the interface `type-mismatch`, at the comparison, and the interface as a map's
+key type `type-mismatch`, at the type that names it *(assumed, §4: proposed on #110, comment
+6567439435, and not objected to in the answer, comment 6573113786; the cost is that of K13's reading of
+the classes derived from a class, and a test of the two instances' classes at run time for each `==`)*. This speaks of a value whose
+class implements the interface. One of an actor, which may implement an interface (U1), its own
+`==` and hash being those of the actor it names (U2), or of a type an `impl` block declares stands
+open (§14).
 
 Case: [classes/equality-inherited.kz](../corpus/classes/equality-inherited.kz)
 ```kurz
@@ -200,6 +320,16 @@ class Root(int Level) : User equal by Level
 print(Admin(1, "Ann", 2) == Admin(1, "Bea", 3))
 print(Root(1, "Ann", 2) == Root(1, "Ann", 3))
 print(Root(1, "Ann", 2) == Root(2, "Bea", 2))
+```
+
+Case: [classes/equality-derived-map.kz](../corpus/classes/equality-derived-map.kz)
+```kurz
+class Shape(string Name)
+class Tally(Map<string, int> Counts) : Shape
+
+bool Same(Shape a, Shape b) => a == b
+
+print(Same(Shape("a"), Shape("a")))
 ```
 
 ### K5 (decided, §4) Equality by named fields
@@ -316,7 +446,10 @@ print(d.Sound())
 ### K7 (decided, §4) The body of a class
 
 Class bodies follow C#. A class names its base class and its interfaces after `:`, the base class
-first. An interface is declared with `interface` and lists the signatures of its methods; they are
+first. An interface is declared with `interface` and lists the signatures of its methods alone: a
+body of one is `syntax`, at the method (§4, the owner, 2026-11-02, #110, comment 6573113786, against a
+default body as Rust's trait methods and C# 8's default interface methods have)
+*(assumed, §4: the id, as for text no rule gives a meaning, E4)*. The methods are
 visible wherever the interface is, and a method that implements one is written `pub`, as C# demands
 `public` of an implicit implementation: a class that names an interface and lacks one of its methods is the compile error
 `missing-member`, at the class, with the message naming the method, and a method that is there
@@ -324,14 +457,23 @@ without `pub` is `interface-method-private`, at the method (the owner, 2026-10-0
 implied by the interface, under which a method that looks private is public, and against one id for
 both mistakes). A method implements an interface method when its name, its parameter types in their
 order and its return type are the interface's; a `pub` method inherited from the base class counts,
-as in C# (the owner, 2026-10-10, confirming the reading proposed after the review of round 13); one
+as in C# (the owner, 2026-10-10, confirming the reading proposed after the review of round 13). The
+parameters it marks `mut` are the interface's too: one whose `mut` parameters differ implements nothing,
+and the class is `missing-member` (§4, the owner, 2026-11-02, #110, comment 6573113786, against `mut`
+ignored, under which a call through the interface passes a value where the method takes a place, M7). One
 inherited without `pub` does not count, and the class is `missing-member` (the owner, 2026-10-10); it
 implements the interface with a `pub` method of its own, which hides nothing, since a base method the
-class cannot see is hidden by nothing (below).
+class cannot see is hidden by nothing (below). A property, the class's own or inherited, is no method and
+implements none, since a call of its name calls the value it gives (below), and the class is
+`missing-member` *(assumed, §4: as C# refuses a property for a method of an interface, CS0535)*. Nor
+does a `static` method, which takes no instance: the class is `missing-member`, as C# refuses it
+(CS0736) (§4, the owner, 2026-11-08, #386, comment 6722257619).
 Between the braces of a class, a field is written `Type name`, with `mut` in front when it can be
 assigned and its first value after `=`, which may be any expression (the owner, 2026-10-10, against a constant, which F12 keeps for a
-parameter's default): it may read the parameters of the primary constructor, the fields declared above
-it and functions outside the class, and is evaluated in declaration order before the body of a
+parameter's default): it may read the parameters its primary constructor lists, whose fields are set
+before the defaults of the body (§4, the owner, 2026-11-06, #39, comment 6682994925; a parameter that
+the short form takes for the base is none of them, its field being the base's, K10, *(assumed, §4)*), the fields
+declared above it and functions outside the class, and is evaluated in declaration order before the body of a
 constructor runs, as C# evaluates an initializer, which refuses an instance member there; a field
 declared below it, a method of its instance or `this` is `unknown-name` (V10), while a `static`
 method of the class is a name there, as C# refuses no `static` member in an initializer (§4, the
@@ -364,9 +506,56 @@ and one with `prot` is `prot` (§4, the owner, 2026-11-02, #110, comment 6573113
 written", against C#'s compile error CS0507 for an override that changes the visibility and against
 the override taking the base method's visibility; the cost is a method that a call through the base
 reaches and a call on the derived type is refused). A class derived from the one with such an
-override takes it as the method of that name, so a call of it on that class is `not-visible` too
-*(assumed: the nearest override stands for the method it overrides, as F13's candidates are read)*.
-There is no property syntax until something needs it.
+override takes it as the method of that name, so a call of it on that class is `not-visible` too, inside
+that class as outside it, since both are outside the class that wrote the override, and its own override
+is as visible as it writes, `pub` where it writes `pub` *(assumed: the nearest override stands for the method it overrides, as F13's candidates are read)*.
+That `override` finds the nearest method of its name and parameters that its class sees, so a
+private override between hides nothing, and the method it overrides is the base's `virtual` one
+*(assumed: a private method is private to its type, F9, so no class derived from it sees it to
+override or to hide)*.
+A read-only property is written as C#'s expression-bodied property, `pub int Count => names.Count`: a type,
+a name, `=>` and one expression. It is read as `h.Count`, as a list's `xs.Count` is (M9), without a call,
+and has no setter (§4, the owner, 2026-11-03, #110, comment 6615254370, against a method `h.Count()`,
+which departs from `h.Count` and from `xs.Count`, and against a `pub mut int Count` field kept in step,
+which any program could write). *(assumed, §4: readings of the product pass, #110, comment 6615484562,
+not put to the owner: the expression runs at every read, as C#'s does, so a read that looks like a
+field's runs code; an assignment of a property, through an instance or by its name inside its class, is
+`assign-immutable`; a call `h.Count()` calls the value the property gives, as a field's value is called
+(F11), which is `type-mismatch` on an `int`; another form, an accessor `{ get; }`, a setter or parameters,
+is `syntax` (E4); inside its class a method or another property reads it by its name alone, as a field,
+and a field's default does not, where it is `unknown-name` as a method of the instance is (V10); its body
+may change the instance, as a method's does (K9); a property without `pub` is private to its class, and
+one marked `internal` is visible to the files of its folder, as every member marked so is (F9);
+a property and a field, a method or a parameter of the primary constructor of one name are `redeclared`
+(V9); a property is no field, so it stands in no list of the fields (T33), in no text `print` gives (A5)
+and in no equality (K4, K5), and one named `Text` gives an instance no text (A5); a read is a call, so a
+test of one read narrows no other and the read ends what a test showed of a path through a `mut` field
+(N9), and its value is no place that `mut` passes (M7) or that a `mut` method changes (M5); a read
+through the class's name, or by the property's name alone in a `static` member, is `static-mismatch`, as
+a method of the instance is (K19); a read after `?.` (N5) or after `&` (R10), where the checker reads a
+field alone, and a property marked `extern`, as a method so marked (R16), are `not supported`; a read in
+a constructor written in the body is a call of a method of the instance there, before its fields are
+assigned as after, and the build says `not supported` to such a constructor (K14))* *(assumed, §4: the
+readings of the owner's choice of 2026-11-05, #39, comment 6657252447, marked assumed there: a property
+of a base class is read through an instance of a derived class and by its name alone in the derived
+class's methods, as C# reads an inherited property (K6), the nearest class up the chain that declares a
+member of the name giving it; a property of a base with none of `pub`, `prot` and `internal`, or one marked `internal` read in a
+derived class outside the base's folder, is `not-visible` in the derived class, as such a method of it is (F9); and `virtual`, `override` and `prot` on a property are `not supported`, as
+§14 leaves them open)* A member of a derived class with the name of a property of a base, a property, a
+field or a method whatever its parameters, and a property with the name of a method of a base, are
+`hides-member`, since a property has no override and a method of a property's name is no overload of it
+(§4, the owner, 2026-11-05, #110, comment 6659026217, against an overload of a base property by a method
+with parameters and against C#'s hiding, CS0108, which `new` silences and Kurz has not; the cost is that
+a derived class reuses no such name while §14 leaves a `virtual` or `override` property open). A
+property or a method of a base that the class cannot see, one with none of `pub`, `prot` and `internal`, or one marked `internal`
+where the class stands outside the base's folder, is hidden by nothing, as a method the class cannot see is (F9) *(assumed, §4: a reading of the answer, which names no visibility)*.
+A property with the name of a field of a base is `redeclared` (V9), since the base's fields are the
+class's *(assumed, §4: the id of that case)*. A `static`, `virtual`, `override` or `prot` property, one
+in an interface or in the body of a `data` type, and one of `void` or of a type that lists cases beside
+its success are open (§14): C# takes a `static`, `virtual`, `override` or `protected` property, one in
+an interface and one in a struct or a record, refuses one of `void` (CS0547) and has no type that lists
+cases; Kurz can take each form as C# does, or refuse it, as it refuses a setter. The build says
+`not supported` to each.
 
 Case: [classes/override-private.kz](../corpus/classes/override-private.kz)
 ```kurz
@@ -456,6 +645,22 @@ class Box(int Side) {
 print(Box(3).Area())
 ```
 
+Case: [actors/constructor-this-refused.kz](../corpus/actors/constructor-this-refused.kz)
+```kurz
+actor B {
+    pub int Ask(A x) => 0
+}
+
+actor A(B Other) {
+    int first = Other.Ask(this)
+    List<int> items = [1, 2, 3]
+
+    pub int Peek() => items.Count
+}
+
+print(spawn A(spawn B()).Peek())
+```
+
 Case: [classes/interface-method-inherited-private.kz](../corpus/classes/interface-method-inherited-private.kz)
 ```kurz
 interface Shape {
@@ -516,6 +721,45 @@ class C(int V) {
 }
 
 print(C(1).A())
+```
+
+Case: [classes/method-default.kz](../corpus/classes/method-default.kz)
+```kurz
+data Rate(int PerSecond = 1)
+
+class Meter(int Scale) {
+    pub static int Unit(Rate r = Rate()) => r.PerSecond
+
+    pub int Read(int n, Rate r = Rate(PerSecond: 2)) => Scale * n * r.PerSecond
+}
+
+print(Meter.Unit())
+print(Meter.Unit(Rate(5)))
+m = Meter(10)
+print(m.Read(1))
+print(m.Read(1, r: Rate(3)))
+```
+
+Case: [classes/method-default-not-constant.kz](../corpus/classes/method-default-not-constant.kz)
+```kurz
+string Pick() => "hi"
+
+class Greeter {
+    pub static void Greet(string name, string word = Pick()) {
+        print("{word} {name}")
+    }
+}
+
+Greeter.Greet("Ann")
+```
+
+Case: [classes/method-default-field.kz](../corpus/classes/method-default-field.kz)
+```kurz
+class Counter(int Start) {
+    pub int Next(int from = Start) => from + 1
+}
+
+print(Counter(1).Next(2))
 ```
 
 Case: [classes/field-weak.kz](../corpus/classes/field-weak.kz)
@@ -609,6 +853,37 @@ class Dot : Shape {
 print("dot")
 ```
 
+Case: [classes/interface-method-mut-differs.kz](../corpus/classes/interface-method-mut-differs.kz)
+```kurz
+interface Bump {
+    void Go(mut int n)
+}
+
+class Step : Bump {
+    pub void Go(int n) {
+        print(n)
+    }
+}
+
+print(1)
+```
+
+Case: [classes/interface-method-body.kz](../corpus/classes/interface-method-body.kz)
+```kurz
+interface Shape {
+    int Area()
+    string Text() => "area {Area()}"
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+    pub string Text() => "dot"
+}
+
+Shape s = Dot()
+print(s.Area())
+```
+
 Case: [classes/override-return-type.kz](../corpus/classes/override-return-type.kz)
 ```kurz
 class Animal {
@@ -633,6 +908,141 @@ class Money(int Cents) {
 print(Money.Of(3).Units())
 ```
 
+Case: [classes/property.kz](../corpus/classes/property.kz)
+```kurz
+class Bag(string Name) {
+    mut List<int> items = [1]
+
+    pub int Count => items.Count
+    pub string Label => "{Name}: {Count}"
+
+    pub void Add(int x) {
+        items.Add(x)
+    }
+
+    pub int Twice() => Count * 2
+}
+
+b = Bag("ann")
+print(b.Count)
+b.Add(5)
+print(b.Count)
+print(b.Twice())
+print(b.Label)
+```
+
+Case: [classes/property-assign.kz](../corpus/classes/property-assign.kz)
+```kurz
+class Bag {
+    mut List<int> items = []
+
+    pub int Count => items.Count
+}
+
+b = Bag()
+b.Count = 3
+print(b.Count)
+```
+
+Case: [classes/property-call.kz](../corpus/classes/property-call.kz)
+```kurz
+class Bag {
+    mut List<int> items = []
+
+    pub int Count => items.Count
+}
+
+b = Bag()
+print(b.Count())
+```
+
+Case: [classes/property-redeclared.kz](../corpus/classes/property-redeclared.kz)
+```kurz
+class Bag {
+    mut List<int> items = []
+
+    pub int Count => items.Count
+    pub int Count(int x) => items.Count + x
+}
+
+print(Bag().Count)
+```
+
+Case: [classes/property-mut.kz](../corpus/classes/property-mut.kz)
+```kurz
+void Bump(mut int n) {
+    n = n + 1
+}
+
+class Counter {
+    mut int count = 0
+
+    pub int Count => count
+
+    pub void Run() {
+        Bump(mut Count)
+    }
+}
+
+Counter().Run()
+```
+
+Case: [classes/property-change.kz](../corpus/classes/property-change.kz)
+```kurz
+class Bag {
+    mut List<int> items = []
+
+    pub List<int> Items => items
+}
+
+b = Bag()
+b.Items.Add(1)
+print(b.Items.Count)
+```
+
+Case: [classes/property-equality.kz](../corpus/classes/property-equality.kz)
+
+Case: [classes/property-inherited.kz](../corpus/classes/property-inherited.kz)
+```kurz
+class Bag(List<int> Items) {
+    pub int Count => Items.Count
+}
+
+class Named(string Name) : Bag {
+    pub int Twice() => Count * 2
+    pub string Label => "{Name} ({Count})"
+}
+
+n = Named([1, 2], "Ann")
+print(n.Count)
+Bag b = n
+print(b.Count)
+print(n.Twice())
+print(n.Label)
+```
+
+Case: [classes/property-hides.kz](../corpus/classes/property-hides.kz)
+```kurz
+class Bag(List<int> Items) {
+    pub int Count => Items.Count
+}
+
+class Big(int Size) : Bag {
+    pub int Count(int x) => x
+}
+
+print(Big([1], 3).Count(2))
+```
+
+Case: [classes/property-static-mismatch.kz](../corpus/classes/property-static-mismatch.kz)
+```kurz
+class C {
+    pub int Count => 1
+}
+
+print(C.Count)
+```
+
 ### K18 (decided, §3, §4, §6) What a `static` field may hold
 
 A `static` field exists once for the program, so it holds an immutable value only: `static
@@ -641,7 +1051,17 @@ mut`, and a static field whose type is or holds a class, are the compile error `
 instance, mutable or not, lives in one actor's heap, which no other actor reaches into, and so
 does one inside a `List<Button>`. The owner chose this on 2026-10-03, against one copy per actor.
 *(assumed: that the heap is the reason for an immutable class and for a value that holds one, and
-that a static field of a generic class exists once per type argument, as in C#)* The case
+that a static field of a generic class exists once per type argument, as in C#)* A static field
+whose type is or holds an interface's type, a function type or a type parameter is `static-state`
+too, whatever the program puts there: the field is read by its written type, and each of the three
+may hold a class instance, as rustc asks `Sync` of a `static`'s written type (§4, the owner,
+2026-11-15, issue 519, comment 6891937666, item 3, option (a), "Written type, Rust"). The type it
+reads is always written, a field being written `Type name` (K7): a `static` field with no type is
+`syntax`, and `static mut` with no type, the one field the front end reads without one, as a mutable
+variable is written (V2), is `static-state` by its `mut` *(assumed: as §4 marks it)*. A name no
+declaration gives in a static field's written type is that name's `unknown-name` (V10), the type
+read whole before it is judged, and an initial value not of that type gives way to `static-state`,
+the value read after the type *(assumed: as §4 marks it)*. The case
 `static-field` shows a static field that is allowed. R13's state at the top level of a file, in a package granted `allow
 raw`, is the one exception the record decides to the reason of this rule, a C library's global
 variables standing open (§14) (§3, the owner, 2026-10-21), and a `static mut`
@@ -711,8 +1131,9 @@ print(Limits(1).Size)
 
 A member of an instance named where there is no instance, and a `static` member named through an
 instance, are the compile error `static-mismatch`, its message saying on which side the member is:
-a field or a method of the instance, or `this`, in a `static` method or in the initial value of a
-`static` field, and one named through its class, `Counter.Next()`, a method so named with its call
+a field or a method of the instance, or `this`, in a `static` method, in the initial value of a
+`static` field or in the arguments of a constructor's `: this(...)` or `: base(...)` (K14; §4, the
+owner, 2026-11-09, #429, comment 6752598091), and one named through its class, `Counter.Next()`, a method so named with its call
 or without it, `f = Counter.Next` and `f = Next` in a `static` method; a `static` field or method named
 through an instance, `c.Of(3)`. C# refuses the same with CS0120, CS0026 and CS0176; the owner chose
 one id whose text names the side on 2026-11-02, against reusing `unknown-name` and against an id
@@ -900,6 +1321,136 @@ field's line against the class's). The call of the primary one is direct; a furt
 without it is `constructor-must-chain`. A constructor written in the body is private without `pub`,
 as every member is (F9); the primary constructor, and the empty constructor of a class without one,
 are visible wherever the class is.
+
+A constructor of a class without a primary constructor passes the arguments of its base with
+`: base(...)`, as C# writes them: `Dog(int legs) : base(legs)`. `base` is a word right after a
+constructor's `:` and a name everywhere else (L18), as `as` is a word of a `use` line alone (F10)
+(the owner, 2026-11-03, against no `base`, under which a base whose constructor takes arguments
+needs a primary constructor in each class derived from it, and against a core word, which no
+program could use as a name). `: base(...)` picks among the constructors of the base as a
+construction does, and its arguments read the parameters and no instance, as those of `: this(...)`
+do, since none exists yet, so that a member of the instance named there, a field, a method or `this`,
+is `static-mismatch` (K19), with a text that says so, as C# names the member in CS0120 (§4, the
+owner, 2026-11-09, #429, comment 6752598091); a `static` member of the class is read in the arguments
+of `: this(...)` as a `static` method reads it *(assumed, §4: the reading of the places of
+`static-mismatch`)*, and a `static` field of another class is read in either through its class's name *(assumed, §4: the
+build's reading)*;
+a class with a base and its base take no `static` member yet (`not supported` at the member, K6, K7, K18), so that the name of
+a `static` member of the base in `: base(...)`, `: base(Four)`, is then `unknown-name` (V10), the refused member declaring no
+name. The base's constructor runs before the body, as C#'s does. A constructor that writes neither
+`: this(...)` nor `: base(...)` runs the constructor of the base that a call with no arguments
+reaches, the defaults of its parameters given, picked as `: base()` would pick it (F13), two that
+such a call reaches alike being `ambiguous-call` *(assumed,
+§4: the build's reading of "a call with no arguments reaches")*, as C#'s
+implied `base()` does, and so does the empty constructor of a class without one; where the base has
+no such constructor, that constructor is `argument-mismatch`, at its line or at the class's, as C#
+reports CS7036 there (§4, the owner, 2026-11-09, #409, comment 6737367678). In a class
+without a primary constructor and without a base class, `: base(...)` is `syntax` (§4, the owner,
+2026-11-09, #409, comment 6737367678). In a further constructor of a class with a primary
+constructor and no base class it is `constructor-must-chain`, since that constructor calls the
+primary one first (§4, the owner, 2026-11-09, #429, comment 6752598091), and in one of a class with
+a primary constructor and a base class too (§4, the owner, 2026-11-10, #435, comment 6762144386).
+Such a constructor reports `constructor-must-chain` alone: the arguments of its `: base(...)` are
+not read *(assumed, §4: the build's reading, which #441's walk names, issue 39, comment 6767149029)*.
+
+Case: [classes/base-arguments.kz](../corpus/classes/base-arguments.kz)
+```kurz
+class Animal(string Name) {
+    pub Animal(int legs) : this("legs {legs}") {
+        print("Animal {legs}")
+    }
+}
+
+class Dog : Animal {
+    pub Dog(int legs) : base(legs) {
+        print("Dog {Name}")
+    }
+
+    pub Dog(string name) : base(name) { }
+}
+
+class Pet(string Name = "pet")
+
+class Cat : Pet
+
+base = Dog(4) // a name here: `base` is a word right after a constructor's `:` alone (L18)
+print(base.Name)
+print(Dog("rex").Name)
+print(Cat().Name)
+```
+
+Case: [classes/base-constructor-takes-arguments.kz](../corpus/classes/base-constructor-takes-arguments.kz)
+```kurz
+class Animal(string Name)
+
+class Dog : Animal {
+    pub Dog(string name) : base(name) { }
+    pub Dog() { }
+}
+
+print(Dog("rex").Name)
+```
+
+Case: [classes/base-without-base-class.kz](../corpus/classes/base-without-base-class.kz)
+```kurz
+class Animal {
+    pub Animal() : base() { }
+}
+
+print(Animal() == Animal())
+```
+
+Case: [classes/base-arguments-field.kz](../corpus/classes/base-arguments-field.kz)
+```kurz
+class Animal(int Legs)
+
+class Dog : Animal {
+    pub Dog() : base(Legs) { }
+}
+
+print(Dog().Legs)
+```
+
+Case: [classes/base-in-further-constructor.kz](../corpus/classes/base-in-further-constructor.kz)
+```kurz
+class Animal(string Name) {
+    pub Animal(int legs) : base(legs) {
+        print(legs)
+    }
+}
+
+print(Animal("rex").Name)
+```
+
+Case: [classes/constructor-arguments-static.kz](../corpus/classes/constructor-arguments-static.kz)
+```kurz
+class Box(int Size) {
+    pub static int Four = 4
+
+    pub static int Twice(int n) => n * 2
+
+    pub Box() : this(Four) { }
+
+    pub Box(string s) : this(Twice(3)) { }
+}
+
+print(Box().Size)
+print(Box("six").Size)
+```
+
+Case: [classes/base-constructor-ambiguous.kz](../corpus/classes/base-constructor-ambiguous.kz)
+```kurz
+class P {
+    pub P(int x = 1) { }
+    pub P(string s = "") { }
+}
+
+class Q : P {
+    pub Q() { }
+}
+
+print(Q() == Q())
+```
 
 Case: [classes/field-unassigned-none.kz](../corpus/classes/field-unassigned-none.kz)
 ```kurz
@@ -1089,10 +1640,19 @@ There are two forms. The short one is the form of a `data` type (D7):
 in the same order, and then the parameters the class lists. The explicit one writes the
 arguments of the base after its name, so that they can be computed:
 `class Guest(int Number) : User("guest {Number}")`. Its constructor takes only the parameters
-the class lists, and the arguments of the base are expressions over them. Whether a parameter
+the class lists, and the arguments of the base are expressions over them. An instance of the class
+is built in C#'s order: the fields of the parameters it lists, then the defaults of its fields of the
+body, then the arguments of the base, then the base's part in the same order, the fields of the
+parameters the base lists, the defaults of the base's fields of the body and the base's constructor,
+then its own constructor (§4, the owner, 2026-11-03, #39, comment 6600033456, and 2026-11-06, comment
+6682994925); the build says `not supported` to a field in the body of a class with a base or with
+classes derived from it (K7). Whether a parameter
 can be passed on without becoming a field of the class is K11; the case computes the argument
 from a field. What the short form follows when the base has further constructors or none, and
-what a listed parameter with a base field's name is in that form, K16 says.
+what a listed parameter with a base field's name is in that form, K16 says. Arguments after an
+interface in the `:` list, `class B : Store(1)`, are `syntax`, since an interface has no
+constructor to take them, as in an actor's `:` list, `actor A : Store(1)` (U1) (§4, the owner, 2026-11-27, #39, comment
+7220200988, "syntax, a language error (Recommended)").
 
 Case: [classes/inherit-constructor.kz](../corpus/classes/inherit-constructor.kz)
 ```kurz
@@ -1108,6 +1668,18 @@ print(a.Level)
 g = Guest(7)
 print(g.Name)
 print(g.Number)
+```
+
+Case: [classes/interface-arguments.kz](../corpus/classes/interface-arguments.kz)
+```kurz
+interface Store {
+    int Get()
+}
+
+// an interface has no constructor to take arguments, so arguments after it in the `:` list are `syntax` (K10)
+class Box : Store(1) {
+    pub int Get() => 1
+}
 ```
 
 ### K16 (decided, §4) The short form against a base with other constructors

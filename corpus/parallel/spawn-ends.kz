@@ -1,0 +1,13 @@
+// expect: throws actor-gone at 13
+// rules: Z1
+
+actor Worker {
+    pub int Get() => 7
+}
+
+// an actor a statement spawns is the statement's child and ends with it, as one the block of an `attempt` spawns
+parallel {
+    w = spawn Worker()
+    b = 2
+}
+print(w.Get() + b)

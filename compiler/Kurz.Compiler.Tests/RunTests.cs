@@ -18,7 +18,10 @@ public sealed class Toolchain : IDisposable
     {
         var search = Compiler.Build.Clang.Find();
         Clang = search.Found ?? throw new InvalidOperationException(Command.Failure(search));
-        Runtime = Builder.CheckRuntime(Builder.HostTarget ?? throw new InvalidOperationException("the runtime has no directory for this system"));
+        var target = Builder.HostTarget ?? throw new InvalidOperationException("the runtime has no directory for this system");
+        Runtime = Builder.CheckRuntime(target);
+        x64 = new(() => Builder.CheckRuntime(target, Arch.X64));
+        arm64 = new(() => Builder.CheckRuntime(target, Arch.Arm64));
         Directory = System.IO.Directory.CreateTempSubdirectory("kurz-tests-").FullName;
     }
 
@@ -26,6 +29,15 @@ public sealed class Toolchain : IDisposable
 
     /// <summary>The runtime of the target of this machine, which every program the suite builds is emitted with.</summary>
     public CheckedRuntime Runtime { get; }
+
+    private readonly Lazy<CheckedRuntime> x64;
+    private readonly Lazy<CheckedRuntime> arm64;
+
+    /// <summary>
+    /// The runtime of the target of this machine for the architecture of <paramref name="cpu"/>, which a program emitted for that CPU reads
+    /// (design record, section 2, round 20, "Dir per arch"): the IR of a build for 64-bit Arm on an x86-64 machine.
+    /// </summary>
+    public CheckedRuntime For(Cpu cpu) => cpu.X86 ? x64.Value : arm64.Value;
 
     /// <summary>The directory of this run's builds, removed with the fixture.</summary>
     public string Directory { get; }
@@ -64,10 +76,21 @@ public sealed class Toolchain : IDisposable
     /// </summary>
     public static (int Code, IReadOnlyList<string> Output, string Error) Run(string executable) => Run(executable, "0");
 
-    /// <summary>Runs a built program as <see cref="Run(string)"/> does, with <c>KURZ_TRACE</c> set to <paramref name="trace"/>, or taken away where it is null.</summary>
+    /// <summary>
+    /// Runs a built program as <see cref="Run(string)"/> does, with <c>KURZ_TRACE</c> set to <paramref name="trace"/>, or taken away where
+    /// it is null, and <c>KURZ_LOG</c> and <c>KURZ_THREADS</c> taken away, so that a case with a log call runs at the default level (P3)
+    /// and a program on the count of threads its build gives (U35) wherever the suite runs.
+    /// </summary>
     public static (int Code, IReadOnlyList<string> Output, string Error) Run(string executable, string? trace)
     {
-        var (code, output, error) = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = trace });
+        var (code, output, error) = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = trace, ["KURZ_LOG"] = null, ["KURZ_THREADS"] = null });
+        return (code, Lines(output), error);
+    }
+
+    /// <summary>Runs a built program as <see cref="Run(string, string?)"/> does, with <c>KURZ_THREADS</c> set to <paramref name="threads"/> (U35).</summary>
+    public static (int Code, IReadOnlyList<string> Output, string Error) Run(string executable, string? trace, string threads)
+    {
+        var (code, output, error) = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = trace, ["KURZ_LOG"] = null, ["KURZ_THREADS"] = threads });
         return (code, Lines(output), error);
     }
 
@@ -93,24 +116,68 @@ public sealed class Toolchain : IDisposable
 
 /// <summary>
 /// Every corpus case that expects a run (<c>output</c> or <c>throws</c>), built by the emitter and the pinned clang and run on this
-/// machine. A case the checker reads in full and the emitter lays out prints exactly the header's lines on standard output; an
-/// <c>output</c> case then exits with 0 and writes nothing on standard error; a <c>throws</c> case exits with 1, and its error stream
+/// machine, an x86-64 one, as the gates image and the Windows job are: on a 64-bit Arm machine the emitter says <c>not supported</c> to
+/// an <c>asm</c> and a <c>naked</c> function (R11, R12), whose cases this runs. A case the checker reads in full and the emitter lays out prints exactly the header's lines on standard output; an
+/// <c>output</c> case then exits with 0 and writes nothing on standard error but the log line of an actor's crash, a line in P7's layout
+/// at <c>Error</c> with the category <c>Kurz.Actor</c>, which the runner leaves out of standard error in a case whose <c>rules:</c> line
+/// names a rule of a crash, U19 to U34, and in no other, so that such a case can show an actor's restart, and every other line, the log
+/// line of a crash in another case among them, turns a case red (E3, U24; the taken points of comment 6899225864, assumed there for a case
+/// that expects an exception, and the case of a crash alone assumed there too, the fix of T3 of the reading of issue 39, comment
+/// 6926929175, which the answer of 2026-11-16 on pull request 554, comment 6926986795, gave to the change that follows it); a
+/// <c>throws</c> case exits with 1, and its error stream
 /// is the one line <c>error: &lt;id&gt; at &lt;file&gt;:&lt;n&gt;</c> of the design record's section 6, with the header's id and line and
-/// the case's path under <c>corpus/</c> as the file, or for <c>thrown</c> that line ending in a colon with the thrown text below it, and
-/// for <c>not-char-boundary</c> that line ending in a colon with the position of the cut below it (X10).
+/// the case's path under <c>corpus/</c> as the file, or for <c>thrown</c> that line ending in a colon with the thrown text below it,
+/// for <c>not-char-boundary</c> that line ending in a colon with the position of the cut below it (X10), and for a <c>deadlock</c>
+/// that names its loop, layer 3's or U18's, in a case whose <c>rules:</c> line names U63 or U64, that line ending in a colon with
+/// the loop's text below it, each line's chain ID read as one placeholder (<see cref="LoopTexts"/>, <see cref="Chains"/>). A case that expects an error the
+/// build raises once clang refuses the program (<see cref="CorpusTests.BuildIds"/>) is built, and its build ends with that error alone, at the
+/// header's line; it is no case run.
 /// A case the checker says <c>not supported</c> to is held by the checker's theory in <see cref="CorpusTests"/> and is not built here; a
 /// case the checker reads and the emitter does not lay out is in <see cref="NotEmitted"/>, with the construct the emitter names; and a
-/// case it lays out whose expectation needs what the build does not hold is in <see cref="NotRun"/>, with why, and is built and not run.
-/// Neither list holds a stale entry. A case is built with the grants of its <c>allow:</c> line, and as its <c>build:</c> line says, else
+/// case it lays out whose <c>system:</c> line names another system than this machine's is built and not run (<see cref="NotRun"/>,
+/// chapter 0). <see cref="NotEmitted"/> holds no stale entry, and a <c>system:</c> line stands only on a case that expects a run and
+/// that the emitter lays out. A case is built with the grants of its <c>allow:</c> line, and as its <c>build:</c> line says, else
 /// as the test build, the default. A floor holds the count of cases run. Every case that is run runs a second time under an allocator that makes
 /// every block it frees inaccessible (<see cref="ListTests.Fenced"/>), so that a block the counting frees while a value still holds
 /// it ends that run with the system's signal; a case that allocator cannot hold is in <see cref="NotFenced"/>, with why, and is
 /// built under it and not run.
 /// </summary>
-public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
+public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
-    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the stack overflow's, nor build the calls on files and sockets and the reads of the command line, the environment and the clock. Each number is the count measured on its system, with no margin, so that one case that stops being built turns it red, and a change that adds a case to the run raises it (#156).</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 401 : 453;
+    /// <summary>
+    /// E3, U24: the log line of an actor's crash on standard error, a line in P7's layout at <c>Error</c> with the span of P8, the actor's
+    /// type and, where the crash carries one, its chain, before the category <c>Kurz.Actor</c>.
+    /// </summary>
+    [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z Error [^{:\s]+(?:\{chain=[0-9a-f]{32}\})?: Kurz\.Actor: [^\n]*\n", RegexOptions.Multiline)]
+    private static partial Regex CrashLine();
+
+    /// <summary>
+    /// U63: the chain ID that ends a line of the text of layer 3's <c>deadlock</c>, <c> in chain </c> and 32 lowercase hexadecimal
+    /// digits, at the end of a line or, in that text quoted in a crash's words, before the two characters <c>\n</c> that end its line
+    /// there or the quote that closes it (U61, U62; issue 673, comment 7237520177).
+    /// </summary>
+    [GeneratedRegex(@" in chain [0-9a-f]{32}(?=$|\\n|"")", RegexOptions.Multiline)]
+    private static partial Regex ChainId();
+
+    /// <summary>
+    /// U63: <paramref name="error"/> with each chain ID that <see cref="ChainId"/> finds, which differs on every run, read as the one
+    /// placeholder <c> in chain &lt;chain&gt;</c>; an ID of another length or with an uppercase digit stays, so that the case turns red.
+    /// </summary>
+    internal static string Chains(string error) => ChainId().Replace(error, " in chain <chain>");
+
+    /// <summary>
+    /// E3: what a case wrote on standard error, <paramref name="written"/>, with the log line of each crash left out where its <c>rules:</c>
+    /// line, <paramref name="rules"/>, names a rule of a crash, U19 to U34, the rules of <c>attempt</c>, U46 to U50, or the crash of a
+    /// statement of a <c>parallel</c> block, Z7, and whole in every other case, where such a line is a crash the case does not show (E3,
+    /// assumed there: the fix of T3 of the reading of issue 39, comment 6926929175, which named U19 to U24, the rules of a crash at that
+    /// head, the policy and its block, U25 to U34, <c>attempt</c>, U46 to U50, and Z7 having come since).
+    /// </summary>
+    internal static string LeftOut(string written, IReadOnlyList<string> rules) =>
+        rules.Any(r => r == "Z7" || (r[0] == 'U' && int.Parse(r[1..], System.Globalization.CultureInfo.InvariantCulture) is (>= 19 and <= 34) or (>= 46 and <= 50)))
+            ? CrashLine().Replace(written, string.Empty) : written;
+
+    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on files and sockets, the reads of the command line, the environment and the clock, the calls on processes, the log calls, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 999. The number for Windows is measured by one run of the Windows job with the number set to 999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 754 : 999;
 
     /// <summary>The cases of the calls on files and sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11).</summary>
     private static readonly string[] FileCases =
@@ -123,32 +190,88 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
         "system/lines-propagate.kz", "system/lines-read.kz", "system/setter-after-close.kz", "system/lines-keeps-its-file.kz", "system/shutdown-write.kz",
         "system/read-buffer-fill.kz", "system/read-buffer-straight.kz", "system/read-buffer-zero.kz", "system/read-buffer-failed.kz",
         "system/read-buffer-close.kz", "system/fill-consume.kz", "system/fill-held.kz", "system/fill-head.kz", "system/fill-timeout.kz",
-        "system/consume-past.kz", "system/consume-negative.kz", "system/fill-closed.kz",
+        "system/consume-past.kz", "system/consume-negative.kz", "system/fill-closed.kz", "system/read-buffer-zero-held.kz",
+        "system/read-buffer-limit.kz", "system/read-buffer-second.kz", "system/read-buffer-close-stream.kz", "system/consume-closed.kz",
+        "system/consume-closed-negative.kz", "system/read-buffer-zero-closed.kz",
+        "system/seek-read.kz", "system/seek-write.kz", "system/seek-fill.kz", "system/seek-negative.kz", "system/seek-stream.kz",
+        "system/seek-closed.kz",
+        "http/request-read.kz", "http/request-refused.kz", "http/request-refused-unsupported.kz", "http/request-body.kz",
+        "http/request-body-errors.kz", "http/request-continue.kz", "http/request-limits.kz", "http/request-trailer.kz",
+        "http/response-write.kz", "http/response-head.kz", "http/response-bodiless.kz", "http/response-unwritable.kz",
+        "http/response-transfer-encoding.kz", "http/response-large.kz",
+        "http/serve-keep-alive.kz", "http/serve-close.kz", "http/serve-refused.kz", "http/serve-head.kz", "http/serve-drain.kz",
+        "http/serve-limits.kz", "http/serve-accept.kz", "http/serve-timeouts.kz", "http/serve-close-option.kz",
+        "http/response-stream.kz", "http/serve-stream.kz", "http/serve-stream-timeouts.kz", "http/stream-handler-no-cycle.kz",
+        "http/serve-stream-length.kz",
+        "http/client-get.kz", "http/client-pool.kz", "http/client-errors.kz", "http/client-response.kz", "http/client-malformed.kz",
+        "http/client-limits.kz", "http/client-redirects.kz", "http/client-timeout.kz", "http/client-timeout-body.kz",
+        "http/http-query.kz",
+        "system/command-env-dir.kz",
+        "system/park-accept-first.kz", "system/park-two-readers.kz", "system/park-read-close.kz", "system/park-read-crash.kz", "system/park-crash-deadlock.kz", "system/park-write.kz",
+        "system/park-read-write.kz", "system/park-two-accepts.kz", "system/park-busy-scheduler.kz", "system/park-file-fifo.kz", "system/park-file-crash.kz",
+        "system/park-file-fork.kz", "system/park-file-close.kz", "system/park-file-missing.kz", "system/park-file-drained.kz", "system/park-file-fork-done.kz",
+        "system/park-command-pipes.kz",
+        "tests/advance-read-bound.kz",
     ];
 
-    /// <summary>The cases of the reads of the command line, the environment and the clock that expect a run, which a build for Windows says <c>not supported</c> to (S11).</summary>
+    /// <summary>The cases of the reads of the command line, the environment and the clock that expect a run, which a build for Windows says <c>not supported</c> to (S11), the cases of the deadlines that hold their thread by the clock among them (U36 to U45, U49), and the cases of <c>advance</c>, which moves the clock (Y10); a case of a deadline that reads no clock, a <c>within</c> that bounds a call with no such hold, is none of them, and a build for Windows runs it.</summary>
     private static readonly string[] ProcessCases =
     [
         "system/arguments.kz", "system/args-parameter.kz", "system/args-in-lambda.kz", "system/args-new-list.kz", "system/clock.kz", "system/environment-missing.kz",
-        "system/monotonic-clock.kz", "types/instant-arithmetic.kz",
+        "system/monotonic-clock.kz", "system/elapsed-order.kz", "functions/top-level-return.kz", "functions/top-level-return-end.kz",
+        "actors/timeout-block.kz", "actors/timeout-callee-crash.kz", "actors/timeout-capped.kz", "actors/timeout-carried.kz", "actors/timeout-crashed.kz",
+        "actors/timeout-crashed-early.kz", "actors/timeout-default.kz", "actors/timeout-send.kz", "actors/within-clauses.kz",
+        "actors/attempt-deadline.kz", "actors/attempt-dropped.kz", "actors/attempt-dropped-queued.kz",
+        "actors/timeout-chain-nested.kz", "actors/timeout-chain-left.kz", "actors/timeout-gone-queued.kz",
+        "system/sleep.kz", "actors/sleep-parks.kz", "actors/sleep-top-level-runs.kz", "actors/sleep-within.kz", "actors/sleep-chain-crash.kz",
+        "actors/waitline-sleeper.kz", "actors/interface-within.kz", "parallel/fall-unhooks.kz",
+        "tests/advance-sleep.kz", "tests/advance-call-timeout.kz", "tests/advance-clock.kz", "tests/advance-negative.kz", "tests/advance-overflow.kz",
+        "tests/advance-within.kz",
+    ];
+
+    /// <summary>The cases of log calls that expect a run, which a build for Windows says <c>not supported</c> to (S11, P6).</summary>
+    private static readonly string[] LogCases = ["logging/off-runs-no-hole.kz"];
+
+    /// <summary>The cases of standard input that expect a run, which a build for Windows says <c>not supported</c> to (S11, S22).</summary>
+    private static readonly string[] StdinCases = ["system/stdin-empty.kz", "system/stdin-lines.kz"];
+
+    /// <summary>
+    /// The cases of running a program that expect a run, which a build for Windows says <c>not supported</c> to (S11, S17 to S21); a case
+    /// whose first such call is on a file, <c>system/command-env-dir.kz</c>, is among <see cref="FileCases"/>, since the build stops there.
+    /// </summary>
+    private static readonly string[] CommandCases =
+    [
+        "system/command-exit-code.kz", "system/command-input.kz", "system/command-input-stdin.kz", "system/command-not-found.kz", "system/command-nul.kz", "system/command-nul-replaced.kz",
+        "system/command-output.kz", "system/command-reuse.kz", "system/command-signal.kz", "system/command-status.kz", "system/command-timeout.kz",
+        "system/command-words.kz", "system/spawn-input.kz", "system/spawn-kill.kz", "system/spawn-pipes.kz", "system/status-input.kz", "system/status-piped.kz",
+        "system/park-command-fifo.kz", "system/park-command-crash.kz", "system/park-file-fork-wait.kz", "system/park-command-status.kz", "system/park-spawn-wait.kz",
     ];
 
     /// <summary>Cases the checker reads in full and the emitter does not lay out, each with what the emitter says.</summary>
     private static readonly Dictionary<string, string> NotEmitted = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["memory/asm-explicit-register.kz"] = "inline assembly (R11)",
-        ["memory/asm-in-raw.kz"] = "inline assembly (R11)",
         ["types/string-chars.kz"] = "`s.Chars` as a list (T15)",
+        ["values/text-more.kz"] = "`s.Chars` as a list (T15)",
+        ["outcomes/throw-in-text-of-instantiation.kz"] = "a generic data type in a relation of inheritance, `Sub<Loud>` (D6, T19)",
     }.Concat(OperatingSystem.IsWindows() ? FileCases.Select(c => KeyValuePair.Create(c, Emitter.NotOnWindows)) : [])
-        .Concat(OperatingSystem.IsWindows() ? ProcessCases.Select(c => KeyValuePair.Create(c, Emitter.ProcessNotOnWindows)) : []).ToDictionary(StringComparer.Ordinal);
+        .Concat(OperatingSystem.IsWindows() ? ProcessCases.Select(c => KeyValuePair.Create(c, Emitter.ProcessNotOnWindows)) : [])
+        .Concat(OperatingSystem.IsWindows() ? LogCases.Select(c => KeyValuePair.Create(c, Emitter.LogNotOnWindows)) : [])
+        .Concat(OperatingSystem.IsWindows() ? StdinCases.Select(c => KeyValuePair.Create(c, Emitter.StdinNotOnWindows)) : [])
+        .Concat(OperatingSystem.IsWindows() ? CommandCases.Select(c => KeyValuePair.Create(c, Emitter.CommandNotOnWindows)) : []).ToDictionary(StringComparer.Ordinal);
 
-    /// <summary>Cases the emitter lays out whose expectation the build does not hold, each with why.</summary>
-    private static readonly Dictionary<string, string> NotRun = OperatingSystem.IsWindows()
-        ? new(StringComparer.Ordinal)
-        {
-            ["outcomes/stack-overflow.kz"] = "the raise of `stack-overflow` is the handler's of a fault (design record, section 6), which the runtime installs on Linux alone",
-        }
-        : new(StringComparer.Ordinal);
+    /// <summary>
+    /// Whether the case whose header is <paramref name="header"/> is built and not run on this machine: its <c>system:</c> line names a
+    /// system other than this machine's (chapter 0), as the cases of a stack overflow name Linux, whose raise is the handler's of a fault
+    /// (design record, section 6), which the runtime installs on Linux alone, an actor's overflow ending the process on Windows (U19,
+    /// compiler/README.md).
+    /// </summary>
+    private static bool NotRun(CaseHeader header) => NotRun(header, Host);
+
+    /// <summary>Whether the case is built and not run on a machine whose system the <c>system:</c> line calls <paramref name="host"/>: on every system but the one it names, one the line has no name for, null, among them (chapter 0).</summary>
+    private static bool NotRun(CaseHeader header, string? host) => header.RunsOn is { } system && system != host;
+
+    /// <summary>This machine's system as a <c>system:</c> line names it, null where the line has no name for it (chapter 0).</summary>
+    private static string? Host => OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : null;
 
     /// <summary>Cases run under the plain allocator alone, each with why the fenced one cannot hold them.</summary>
     private static readonly Dictionary<string, string> NotFenced = new(StringComparer.Ordinal)
@@ -158,12 +281,90 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
             "ending with `allocation-failed`), and a page of memory each, about four gibibytes",
     };
 
+    /// <summary>
+    /// U25, U26, U29: the <c>throws</c> cases whose trace is no raise of the top-level code at the error line, each with the line of its
+    /// first frame and the name of its last: a crash escalated to the root, by its policy or by its block, whose trace is the child's stack,
+    /// from its raise to its message's method, but a <c>stack-overflow</c> that a block escalates, whose trace is the top-level code's
+    /// (section 6, the owner, 2026-11-17, #570, comment 6961064167, Q4; no case pins that trace's line, where it is taken being Q13 of
+    /// comment 6964678868 on #573),
+    /// and the root's <c>restart-limit</c>, whose trace is the top-level code's where it waits, and
+    /// not at the line of the <c>spawn</c> that its error line names (assumed readings of section 6, "Policy at <c>spawn</c>"), and a
+    /// <c>deadlock</c> that names the call an actor's start keeps out, whose trace is the top-level code's where it waits, on a line that
+    /// call does not stand on, so that the error line is held to be the call's and not the wait's (U22; section 6, the owner,
+    /// 2026-11-21, #599, comment 7060156109, Q6 1, and comment 7063693195, the trace 1).
+    /// </summary>
+    private static readonly Dictionary<string, (int First, string Last)> OwnTraces = new(StringComparer.Ordinal)
+    {
+        ["actors/crash-escalate-root.kz"] = (7, "Worker.Fail"),
+        ["actors/block-escalate-root.kz"] = (6, "Worker.Fail"),
+        ["actors/per-node-escalate.kz"] = (7, "Cache.Fail"), // U53: a `per node` actor's, whose supervisor is the root
+        ["actors/crash-restart-limit.kz"] = (18, "main"),
+        ["actors/restart-reentrant.kz"] = (44, "main"),
+        ["actors/restart-reentrant-two.kz"] = (79, "main"),
+        ["actors/restart-reentrant-places.kz"] = (58, "main"),
+        ["actors/restart-reentrant-one-place.kz"] = (47, "main"),
+        ["actors/restart-reentrant-cap.kz"] = (68, "main"),
+        ["system/park-crash-deadlock.kz"] = (96, "main"),
+        ["actors/timeout-chain-left.kz"] = (24, "Front.Ask"),
+        ["actors/waitline-escalate.kz"] = (18, "Right.Ask"),
+        ["actors/waitline-vouch.kz"] = (20, "Right.Ask"),
+    };
+
+    /// <summary>
+    /// U22: the <c>deadlock</c> cases that more than one call an actor's start keeps out closes, each with the words of its error
+    /// line after the place it names, the first in source order, before the colon that ends it, the count of the calls at that place
+    /// where more than one, and the lines between the error line and the trace as the runtime writes them: one line <c>kept out at</c>
+    /// each further place, in source order, with its count where more than one, at most 10, then <c>... and K more</c>, each call on a
+    /// line nothing else of the case stands on (section 6, the owner, 2026-11-21, #599, comment 7067131310, several 2, and comment
+    /// 7067139953, the form 1; comment 7067639209, the order 1, the same place 1 and the cap 1).
+    /// </summary>
+    private static readonly Dictionary<string, (string Calls, string[] Under)> KeptOut = new(StringComparer.Ordinal)
+    {
+        ["actors/restart-reentrant-two.kz"] = ("", ["kept out at actors/restart-reentrant-two.kz:38"]),
+        ["actors/restart-reentrant-places.kz"] = (" (2 calls)", ["kept out at actors/restart-reentrant-places.kz:25 (2 calls)", "kept out at actors/restart-reentrant-places.kz:26"]),
+        ["actors/restart-reentrant-one-place.kz"] = (" (2 calls)", []),
+        ["actors/restart-reentrant-cap.kz"] = ("",
+        [
+            "kept out at actors/restart-reentrant-cap.kz:25",
+            "kept out at actors/restart-reentrant-cap.kz:26",
+            "kept out at actors/restart-reentrant-cap.kz:27",
+            "kept out at actors/restart-reentrant-cap.kz:28",
+            "kept out at actors/restart-reentrant-cap.kz:29",
+            "kept out at actors/restart-reentrant-cap.kz:30",
+            "kept out at actors/restart-reentrant-cap.kz:31",
+            "kept out at actors/restart-reentrant-cap.kz:32",
+            "kept out at actors/restart-reentrant-cap.kz:33",
+            "kept out at actors/restart-reentrant-cap.kz:34",
+            "... and 2 more",
+        ]),
+    };
+
+    /// <summary>
+    /// U63, U25: the cases whose process ends with a <c>deadlock</c> that names its loop, layer 3's that a policy escalates to the
+    /// top-level code, each with the loop's text below its error line, each line's chain ID as the placeholder of <see cref="Chains"/>.
+    /// The walk at U18's end (U64) finds a loop in no case: the cases whose loop a crash closed raise <c>deadlock</c> at the
+    /// supervisor's call since the crash follows the line too (U61; issue 673, comment 7237520177).
+    /// </summary>
+    private static readonly Dictionary<string, string> LoopTexts = new(StringComparer.Ordinal)
+    {
+        ["actors/waitline-escalate.kz"] = "Right#2 waits at actors/waitline-escalate.kz:18 on Left#1 in chain <chain>\n" +
+            "Left#1 waits at actors/waitline-escalate.kz:10 on Right#2 in chain <chain>",
+        ["actors/waitline-vouch.kz"] = "Right#2 waits at actors/waitline-vouch.kz:20 on Left#1 in chain <chain>\n" +
+            "Left#1 waits at actors/waitline-vouch.kz:12 on Right#2 in chain <chain>",
+    };
+
+    /// <summary>U63, U64: a case whose <c>deadlock</c> names its loop below its error line, by its <c>rules:</c> line. A case of U64
+    /// that names U22 too is U64's loop that a call an actor's start keeps out closes, whose error names that call's place and no
+    /// loop (U22).</summary>
+    private static bool NamesALoop(CaseHeader header) =>
+        header.ErrorId == "deadlock" && (header.Rules.Contains("U63") || (header.Rules.Contains("U64") && !header.Rules.Contains("U22")));
+
     public static TheoryData<string> RunnableCases()
     {
         var data = new TheoryData<string>();
         foreach (var file in CorpusTests.CaseFiles())
         {
-            if (Header(file).Expectation != Expectation.Error)
+            if (Header(file) is var header && (header.Expectation != Expectation.Error || CorpusTests.BuildIds.Contains(header.ErrorId!)))
             {
                 data.Add(file);
             }
@@ -179,7 +380,9 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         var bytes = File.ReadAllBytes(Path.Combine(CorpusTests.Root, "corpus", relativePath));
         var source = SourceText.FromBytes(relativePath, bytes, out _)!;
-        var compilation = Builder.Compile(source, header.Grants, runtime ?? toolchain.Runtime, testBuild: header.Build != BuildKind.Release);
+        // Y11, chapter 0: a case that runs its tests runs with the seed 0, and one marked `// threads: 1` with its ready actors first in,
+        // first out, which a build for Windows, which reads no `KURZ_THREADS`, gets from the build alone
+        var compilation = Builder.Compile(source, header.Grants, runtime ?? toolchain.Runtime, testBuild: header.Build != BuildKind.Release, tests: header.Tests, ordered: header.OneThread);
         Assert.False(compilation.Diagnostics.HasErrors, $"{relativePath}: the compiler refuses a case that expects a run: {string.Join("; ", compilation.Diagnostics.Sorted)}");
         if (compilation.Program is { } program)
         {
@@ -207,12 +410,38 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [MemberData(nameof(RunnableCases))]
     public void A_built_case_runs_as_its_header_says(string relativePath) => RunCase(relativePath, toolchain.Runtime, string.Empty);
 
+    /// <summary>
+    /// U35, section 6: the cases of a crash and its log line, its escalation, its restart after its pause, the end of a supervisor's
+    /// children, the blocks of <c>on crash</c>, <c>attempt</c> and <c>per node</c> and the statements of a <c>parallel</c> block (Z1, Z6,
+    /// Z7), run on four worker threads, where a crash, an end,
+    /// a restart and a block's decision hold only the actors they touch and a crash that passes up reaches its supervisor as a signal (the
+    /// runtime's <c>HeldAlone</c>, <c>Signaled</c>), and held to their headers as on one thread; no case marked <c>// threads: 1</c> stands
+    /// among them, since its header asks for one thread (chapter 0), so that <c>actors/restart-reentrant.kz</c>, whose loop the
+    /// <c>deadlock</c> names, runs on one thread alone. The <c>deadlock</c> of the top-level code and of a loop on worker threads is <see cref="ThreadsTests"/>'s. A
+    /// build for Windows reads no <c>KURZ_THREADS</c> and starts no worker thread (U35), so that on Windows this run is one of one thread
+    /// again, and Linux alone runs these cases on four threads.
+    /// </summary>
+    public static TheoryData<string> CrashPathCases => new(
+        "actors/crash-log-line.kz", "actors/crash-restarts-fresh.kz", "actors/crash-restart-limit.kz",
+        "actors/crash-escalate-root.kz", "actors/crash-stop.kz", "actors/crash-in-constructor-at-restart.kz",
+        "actors/crash-waiter.kz", "actors/block-stop.kz", "actors/block-throw-root.kz",
+        "actors/block-escalate-root.kz", "actors/attempt-success.kz", "actors/attempt-crash.kz", "actors/attempt-nested.kz",
+        "actors/per-node-child.kz", "actors/per-node-restart.kz", "actors/per-node-escalate.kz",
+        "actors/block-reason.kz", "actors/block-type.kz", "actors/block-sample.kz", "actors/block-reason-atomic-order.kz",
+        "parallel/crash.kz", "parallel/crash-in-attempt.kz", "parallel/leave-lets-go.kz", "parallel/spawn-ends.kz",
+        "parallel/crash-before-case.kz");
+
+    [Theory]
+    [MemberData(nameof(CrashPathCases))]
+    public void A_case_of_a_crash_runs_as_its_header_says_on_four_worker_threads(string relativePath) =>
+        RunCase(relativePath, toolchain.Runtime, "-threads", threads: "4");
+
     [Theory]
     [MemberData(nameof(RunnableCases))]
     public void A_built_case_runs_as_its_header_says_where_no_freed_block_can_be_read(string relativePath) =>
         RunCase(relativePath, ListTests.Fenced, "-fenced", NotFenced.ContainsKey(relativePath));
 
-    private void RunCase(string relativePath, CheckedRuntime runtime, string suffix, bool buildOnly = false)
+    private void RunCase(string relativePath, CheckedRuntime runtime, string suffix, bool buildOnly = false, string? threads = null)
     {
         var header = Header(relativePath);
         var (program, notSupported) = Emit(relativePath, header, runtime);
@@ -226,15 +455,48 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
             return;
         }
 
-        var executable = toolchain.Build(program, relativePath.Replace('/', '_').Replace(".kz", "", StringComparison.Ordinal) + suffix);
-        if (buildOnly || NotRun.ContainsKey(relativePath))
+        var name = relativePath.Replace('/', '_').Replace(".kz", "", StringComparison.Ordinal) + suffix;
+        if (header.Expectation == Expectation.Error)
+        {
+            var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(program, name)); // the build's error (CorpusTests.BuildIds)
+            Assert.Equal([(header.ErrorId!, header.ErrorLine)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+            return;
+        }
+
+        var executable = toolchain.Build(program, name);
+        if (buildOnly || NotRun(header))
         {
             return;
         }
 
-        // the trace on, as a program runs where nobody set KURZ_TRACE
-        var (code, output, all) = Toolchain.Run(executable, null);
-        Assert.Equal(header.OutputLines, output);
+        // the trace on, as a program runs where nobody set KURZ_TRACE; the log line of a crash left out in a case of a crash (E3); a case's
+        // `threads: 1` line (chapter 0) asks for one thread, first in, first out (section 6, the owner, 2026-11-17, #570, comment
+        // 6961064167), which `KURZ_THREADS` set to 1 gives (U35; section 6, the owner, 2026-11-27, #519, comment 7215317481, Q5 of comment
+        // 7207859311), whatever count the run sets of its own (`CrashPathCases`), the header winning; every other case runs on the count
+        // the run sets, or with `KURZ_THREADS` taken away, the runner's own among them, on the count the build gives
+        threads = header.OneThread ? "1" : threads;
+        var (code, output, written) = threads is null ? Toolchain.Run(executable, null) : Toolchain.Run(executable, null, threads);
+        var all = LeftOut(written, header.Rules);
+        // U63, U64: in a case that names its loop, a chain's ID, which a thread draws at random (U17), stands in the header as `<chain>`,
+        // where the words under a test's `FAILED` line list the loop's waits (Y5; chapter 0)
+        Assert.Equal(header.OutputLines, NamesALoop(header) ? output.Select(l => Chains(l)).ToList() : output);
+        if (header.Tests)
+        {
+            // Y3, E3: what `kurz test` writes is its standard output, which the header's lines hold, and nothing on standard error but the
+            // log lines of crashes it leaves out; a case that throws names the id and the place of the words under the first `FAILED` line
+            Assert.Equal("", all);
+            if (header.Expectation == Expectation.Throws)
+            {
+                var failed = output.ToList().FindIndex(l => l.EndsWith(" ... FAILED (seed 0)", StringComparison.Ordinal)); // Y11, chapter 0: the seed 0
+                Assert.True(failed >= 0 && failed + 1 < output.Count, $"{relativePath}: no `FAILED` line with its words under it");
+                Assert.StartsWith($"    {header.ErrorId} ", output[failed + 1], StringComparison.Ordinal);
+                Assert.EndsWith($" at {relativePath}:{header.ErrorLine}", output[failed + 1], StringComparison.Ordinal);
+            }
+
+            Assert.Equal(header.Expectation == Expectation.Throws ? 1 : 0, code);
+            return;
+        }
+
         if (header.Expectation == Expectation.Output)
         {
             Assert.Equal((0, ""), (code, all));
@@ -243,7 +505,7 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         var (error, trace) = TraceTests.Split(all);
         var line = $"error: {header.ErrorId} at {relativePath}:{header.ErrorLine}";
-        if (header.ErrorId == ErrorIds.Thrown)
+        if (header.ErrorId is ErrorIds.Thrown or ErrorIds.CheckFailed)
         {
             Assert.StartsWith(line + ":\n", error, StringComparison.Ordinal);
             Assert.True(Toolchain.Lines(error).Count >= 2, $"{relativePath}: no text below the error line: {error}");
@@ -253,12 +515,28 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
             // the error lines alone: the trace was split off above and is held below
             Assert.Matches($"^{Regex.Escape(line)}:\nbyte [0-9]+ is inside a code point\n$", error);
         }
+        else if (KeptOut.TryGetValue(relativePath, out var kept))
+        {
+            Assert.Equal(line + kept.Calls + ":\n" + string.Concat(kept.Under.Select(u => u + "\n")), error);
+        }
+        else if (header.ErrorId == ErrorIds.InvalidInput)
+        {
+            // U40, U41: the bound of zero or less on the line below, written as a duration's text is (assumed: T78 of comment 7055305138)
+            Assert.Matches($"^{Regex.Escape(line)}:\nthe bound of `within` is -?[0-9a-z]+; a bound is positive\n$", error);
+        }
+        else if (NamesALoop(header))
+        {
+            // U63, U64: the loop's text below the error line, each line's chain ID as one placeholder
+            Assert.True(LoopTexts.TryGetValue(relativePath, out var loop), $"{relativePath}: a `deadlock` of U63 or U64 with no text of its loop listed");
+            Assert.Equal($"{line}:\n{loop}\n", Chains(error));
+        }
         else
         {
             Assert.Equal(line + "\n", error);
         }
 
-        TraceTests.AssertTrace(trace, $"{relativePath}:{header.ErrorLine}", header.Build != BuildKind.Release);
+        var (first, last) = OwnTraces.TryGetValue(relativePath, out var own) ? own : (header.ErrorLine, "main");
+        TraceTests.AssertTrace(trace, $"{relativePath}:{first}", header.Build != BuildKind.Release, last);
         Assert.Equal(1, code);
     }
 
@@ -270,7 +548,7 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
         foreach (var relativePath in CorpusTests.CaseFiles())
         {
             var header = Header(relativePath);
-            if (header.Expectation != Expectation.Error && !NotRun.ContainsKey(relativePath) && Emit(relativePath, header).Program is not null)
+            if (header.Expectation != Expectation.Error && !NotRun(header) && Emit(relativePath, header).Program is not null)
             {
                 run++;
             }
@@ -292,10 +570,42 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Assert.True(program is null && notSupported == construct, $"{relativePath}: listed as `{construct}`, and the emitter {(program is null ? notSupported is null ? "is never asked: the checker does not read the case" : $"says `{notSupported}`" : "lays it out")}");
         }
 
-        foreach (var (relativePath, why) in NotRun)
+        // a case listed with a trace of its own is a `throws` case the run runs, but on a system whose build says
+        // `not supported` to it, as the list of cases not emitted holds it (the loop of that list checks the refusal)
+        Assert.NotEmpty(OwnTraces);
+        foreach (var (relativePath, _) in OwnTraces)
         {
             var header = Header(relativePath);
-            Assert.True(header.Expectation != Expectation.Error && Emit(relativePath, header).Program is not null, $"{relativePath}: listed as not run ({why}), and the emitter does not lay it out");
+            Assert.True(header.Expectation == Expectation.Throws, $"{relativePath}: listed with a trace of its own, and it is no `throws` case");
+            if (NotEmitted.ContainsKey(relativePath))
+            {
+                continue;
+            }
+
+            Assert.True(!NotRun(header) && Emit(relativePath, header).Program is not null, $"{relativePath}: listed with a trace of its own, and the run does not run it as a `throws` case");
+        }
+
+        // a case listed with calls kept out is a `throws` case of `deadlock` the run runs
+        Assert.NotEmpty(KeptOut);
+        foreach (var (relativePath, _) in KeptOut)
+        {
+            var header = Header(relativePath);
+            Assert.True(header.Expectation == Expectation.Throws && header.ErrorId == "deadlock" && !NotRun(header) && Emit(relativePath, header).Program is not null, $"{relativePath}: listed with calls kept out, and the run does not run it as a `throws` case of `deadlock`");
+        }
+
+        // a case listed with the text of its loop is a `throws deadlock` case of U63 or U64 the run runs, where the build
+        // builds it: a build for Windows says `not supported` to a case of sockets (S11)
+        Assert.NotEmpty(LoopTexts);
+        foreach (var (relativePath, _) in LoopTexts)
+        {
+            var header = Header(relativePath);
+            Assert.True(header.Expectation == Expectation.Throws && NamesALoop(header), $"{relativePath}: listed with the text of its loop, and it is no `throws deadlock` case of U63 or U64");
+            if (NotEmitted.ContainsKey(relativePath))
+            {
+                continue;
+            }
+
+            Assert.True(!NotRun(header) && Emit(relativePath, header).Program is not null, $"{relativePath}: listed with the text of its loop, and the run does not run it as a `throws deadlock` case of U63 or U64");
         }
 
         // a case listed as run under the plain allocator alone is one the plain run runs
@@ -303,7 +613,79 @@ public sealed class RunTests(Toolchain toolchain) : IClassFixture<Toolchain>
         foreach (var (relativePath, why) in NotFenced)
         {
             var header = Header(relativePath);
-            Assert.True(header.Expectation != Expectation.Error && !NotRun.ContainsKey(relativePath) && Emit(relativePath, header).Program is not null, $"{relativePath}: listed as run under the plain allocator alone ({why}), and the plain run does not run it");
+            Assert.True(header.Expectation != Expectation.Error && !NotRun(header) && Emit(relativePath, header).Program is not null, $"{relativePath}: listed as run under the plain allocator alone ({why}), and the plain run does not run it");
+        }
+
+        // a `system:` line stands on a case that expects a run and that the emitter lays out, where it keeps a run from the other system
+        var named = 0;
+        foreach (var relativePath in CorpusTests.CaseFiles())
+        {
+            var header = Header(relativePath);
+            if (header.RunsOn is { } system)
+            {
+                named++;
+                Assert.True(header.Expectation != Expectation.Error && Emit(relativePath, header).Program is not null, $"{relativePath}: its `system:` line names {system}, and the case is no run the emitter lays out");
+            }
+        }
+
+        Assert.True(named >= 2, $"only {named} cases name a system");
+    }
+
+    [Fact]
+    public void The_runner_leaves_out_the_log_line_of_a_crash_alone_and_in_a_case_of_a_crash_alone()
+    {
+        // E3: a case that names a rule of a crash, U19 to U34, U46 to U50 or Z7, shows its output without the line of each crash; a line of another category
+        // or level stays, and so does the line of a crash in a case that names none of those rules, so that each turns its case red; the
+        // crash's span of P8 holds its chain, or the type alone where the crash carries none, and a line an actor writes stays
+        const string crash = "2026-11-16T10:00:00.000Z Error Shop{chain=4bf92f35a1b2c3d4e5f60718293a4b5c}: Kurz.Actor: Shop#1 crashed: thrown \"no stock\" at shop.kz:3\n";
+        const string limit = "2026-11-16T10:00:00.000Z Error Boss: Kurz.Actor: Boss#1 crashed: restart-limit at shop.kz:9\n";
+        const string other = "2026-11-16T10:00:00.000Z Error shop: paid order.Id=17\n";
+        const string actor = "2026-11-16T10:00:00.000Z Error Shop{chain=4bf92f35a1b2c3d4e5f60718293a4b5c}: Shop: paid order.Id=17\n";
+        const string warning = "2026-11-16T10:00:00.000Z Warning Shop{chain=4bf92f35a1b2c3d4e5f60718293a4b5c}: Kurz.Actor: Shop#1 crashed: thrown \"no stock\" at shop.kz:3\n";
+        Assert.Equal(other + actor + warning, LeftOut(crash + other + limit + actor + crash + warning, ["U24"]));
+        Assert.Equal(string.Empty, LeftOut(crash, ["V1", "U19"]));
+        Assert.Equal(string.Empty, LeftOut(crash, ["U34"]));
+        Assert.Equal(crash, LeftOut(crash, ["U18"]));
+        Assert.Equal(crash, LeftOut(crash, ["U35"]));
+        Assert.Equal(string.Empty, LeftOut(crash, ["U46"]));
+        Assert.Equal(string.Empty, LeftOut(crash, ["U50"]));
+        Assert.Equal(crash, LeftOut(crash, ["U45"]));
+        Assert.Equal(crash, LeftOut(crash, ["U51"]));
+        Assert.Equal(crash, LeftOut(crash, ["P3"]));
+        Assert.Equal(string.Empty, LeftOut(crash, ["Z7"]));
+        Assert.Equal(crash, LeftOut(crash, ["Z6"]));
+    }
+
+    [Fact]
+    public void The_runner_reads_a_chain_ID_of_32_lowercase_hexadecimal_digits_at_a_line_end_alone_as_the_placeholder()
+    {
+        // U63: the ID of a chain differs on every run, so the runner holds the text of a `deadlock` with each line's ID as one
+        // placeholder; an ID of 31 or 33 digits, with an uppercase digit, or with more on its line stays, so that its case turns red
+        const string id = "0123456789abcdef0123456789abcdef";
+        Assert.Equal("error: deadlock at a.kz:3:\nA#1 waits at a.kz:3 on B#2 in chain <chain>\nB#2 waits at a.kz:7 on A#1 in chain <chain>\n",
+            Chains($"error: deadlock at a.kz:3:\nA#1 waits at a.kz:3 on B#2 in chain {id}\nB#2 waits at a.kz:7 on A#1 in chain {id}\n"));
+        foreach (var other in new[] { id[1..], id + "0", "0123456789ABCDEF0123456789abcdef", id + " " })
+        {
+            Assert.Equal($"A#1 waits at a.kz:3 on B#2 in chain {other}\n", Chains($"A#1 waits at a.kz:3 on B#2 in chain {other}\n"));
+        }
+    }
+
+    [Fact]
+    public void A_case_whose_system_line_names_another_system_is_built_and_not_run()
+    {
+        // chapter 0: the `system:` line names the one system a case runs on, which the runner follows in place of a list of its own
+        string[] linux = ["outcomes/stack-overflow.kz", "actors/crash-overflow-restarts.kz"];
+        var here = OperatingSystem.IsWindows() ? "windows" : "linux";
+        var there = OperatingSystem.IsWindows() ? "linux" : "windows";
+        foreach (var relativePath in linux)
+        {
+            var header = Header(relativePath);
+            Assert.Equal("linux", header.RunsOn);
+            Assert.Equal(OperatingSystem.IsWindows(), NotRun(header));
+            Assert.False(NotRun(header with { RunsOn = here }));
+            Assert.True(NotRun(header with { RunsOn = there }));
+            Assert.False(NotRun(header with { RunsOn = null }));
+            Assert.True(NotRun(header, null)); // a machine of a system the line has no name for runs no case that names one
         }
     }
 }

@@ -145,8 +145,10 @@ public sealed class FloatingTests(Toolchain toolchain) : IClassFixture<Toolchain
             Assert.Equal(Shortest(n => value.ToString("E" + (n - 1), Invariant), t => double.Parse(t, Invariant) == value), Digits(run.Output[i]));
         }
 
-        // .NET 10 writes 2^-958 and 2^-25 with 16 digits that read back as other values
-        Assert.Equal([0x0410000000000000UL, 0x3E60000000000000UL], misread.Order());
+        // .NET 10.0.13 and 10.0.14 write 2^-958 and 2^-25 with 16 digits that read back as other values, and 10.0.15 with the digits
+        // the program writes: the misreads a run finds depend on the runtime it runs on, and the program's text for both is held below
+        // (knowledge/a-test-of-dotnets-own-text-breaks-on-a-runtime-patch.md)
+        Assert.Subset(new HashSet<ulong> { 0x0410000000000000UL, 0x3E60000000000000UL }, misread.ToHashSet());
         Assert.Contains("4.1045368012983762E-289", run.Output);
         Assert.Contains("2.9802322387695312E-08", run.Output);
     }
@@ -271,6 +273,63 @@ public sealed class FloatingTests(Toolchain toolchain) : IClassFixture<Toolchain
             """;
         Ran(BuildAndRun(text, "floating-operations"), 0,
             ["false", "true", "false", "false", "true", "true", "true", "true", "true", "-1.5", "4294967295", "1.8446744073709552E+19", "0.10000000149011612", "0.1", "[1.5, NaN, -0]", "-0 and 0.5"], "");
+    }
+
+    [Fact]
+    public void A_constant_typed_float_is_rounded_once_as_the_run_time_conversion_is()
+    {
+        // T23, L11: 2^53 + 2^29 + 1 and the digits just above 1 + 2^-24 each lie just above the midpoint of two floats, and their
+        // doubles lie on it, so a fold through `double` gave the lower float; the literal, the written conversion and a suffix give the
+        // nearest float, as the conversion of a `long` at run time does and as C# folds an integer constant or a literal with `f`; a
+        // fraction literal without a suffix that a `float` reaches takes that type first (L17), as one with `f`, a form C# refuses
+        // (CS0664); a written conversion reaches a
+        // literal without a suffix (T10), and folds the `long` of one with `L`; a tie goes to the even float, and `double` keeps its
+        // one rounding
+        var text = """
+            float a = 9007199791611905
+            print(a)
+            print(float(9007199791611905))
+            print(float(9007199791611905L))
+            print(9007199791611905f)
+            long n = 9007199791611905
+            float c = n
+            print(c)
+            float m = -9007199791611905
+            print(m)
+            float tie = 16777217
+            print(tie)
+            double b = 9007199791611905
+            print(b)
+            float r = 1.00000005960464477539062500001
+            print(r)
+            print(1.00000005960464477539062500001f)
+            """;
+        Ran(BuildAndRun(text, "float-rounded-once"), 0,
+            ["9.0072E+15", "9.0072E+15", "9.0072E+15", "9.0072E+15", "9.0072E+15", "-9.0072E+15", "16777216", "9007199791611904", "1.0000001", "1.0000001"], "");
+    }
+
+    [Fact]
+    public void A_constant_typed_double_is_rounded_once_as_the_run_time_conversion_is()
+    {
+        // T23: 2^53 + 3 lies halfway between the doubles 2^53 + 2 and 2^53 + 4 and goes to the even one, 2^53 + 4, as the conversion
+        // of a `long` at run time gives it and as C# folds the constant; a fold that cuts the bits past the 53rd gave 2^53 + 2; the
+        // literal, the written conversion of a literal without a suffix (T10) and of one with `L`, and the negative literal each fold;
+        // at the top of the range, one below the halfway point between the largest double and 2^1024 folds to the largest double
+        var text = """
+            double a = 9007199254740995
+            print(a)
+            print(double(9007199254740995))
+            print(double(9007199254740995L))
+            double m = -9007199254740995
+            print(m)
+            long n = 9007199254740995
+            double c = n
+            print(c)
+            double top = 179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791
+            print(top == 1.7976931348623157e308)
+            """;
+        Ran(BuildAndRun(text, "double-rounded-once"), 0,
+            ["9007199254740996", "9007199254740996", "9007199254740996", "-9007199254740996", "9007199254740996", "true"], "");
     }
 
     [Fact]

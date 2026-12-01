@@ -32,6 +32,9 @@ public sealed partial class Checker
     /// </summary>
     private static readonly Dictionary<string, (string Base, string Class)> ExplicitRegisters = ExplicitRegistersOfX86_64();
 
+    /// <summary>R11: the register an operand names in quotes, which the checker read, by the register it is a view of and its class, for the emitter.</summary>
+    internal static (string Base, string Class) ExplicitRegisterOf(string name) => ExplicitRegisters[name];
+
     /// <summary>R11: the registers Rust takes as no operand on x86-64, by the register they are a view of, with Rust's reason.</summary>
     private static readonly Dictionary<string, string> ReservedRegisters = new(StringComparer.Ordinal)
     {
@@ -164,7 +167,7 @@ public sealed partial class Checker
         PrimitiveType { Kind: Primitive.String } => Holding.Counted,
         PrimitiveType => Holding.Nothing,
         ListType or MapType or FunctionType => Holding.Counted, // a lambda holds what it captures (F11)
-        ClassType or WeakRefType => Holding.Counted, // K2: an instance is a counted reference (section 3), and a weak one counts its block (R3)
+        ClassType or InterfaceType or WeakRefType => Holding.Counted, // K2: an instance is a counted reference (section 3), and a weak one counts its block (R3)
         UnionType u => Worst(u.Cases.Select(c => Holds(c, seen))),
         DataType d => seen.Contains(d.Symbol) ? Holding.Counted : HoldsFields(d, seen),
         TypeParameterType => Holding.Unknown,
@@ -265,13 +268,6 @@ public sealed partial class Checker
 
     /// <summary>A4 with R10 and R17: whether a value of the type holds a raw pointer or a C function value, whose text no rule gives.</summary>
     private static bool HoldsRaw(KurzType type, List<DataSymbol> seen) => Holds(type, t => t is PointerType or CFunctionType, seen);
-
-    /// <summary>W2: whether a value of the type holds an <c>HttpError</c> of <c>std/</c>, whose text the compiler does not give.</summary>
-    private bool HoldsHttpError(KurzType type) => preludeSeen.Contains("HttpError") && Holds(type, IsHttpError, []);
-
-    /// <summary>W1, W2: whether the type is the <c>HttpError</c> of <c>std/</c>.</summary>
-    private bool IsHttpError(KurzType type) =>
-        preludeSeen.Contains("HttpError") && type is DataType d && ReferenceEquals(d.Symbol, dataTypes["HttpError"]);
 
     /// <summary>
     /// Whether a value of the type is or holds one of a type <paramref name="leaf"/> picks, as the text of a value shows it: an item, a
@@ -670,12 +666,14 @@ public sealed partial class Checker
 
         CheckWrittenValue(a, index, map.Value); // M4: the value first, then the key, as the write runs them
         CheckKey(index.Index, map);
+        NarrowingEnded(index.Target, declared => $"an entry is written into {Types.A(declared)}", a.Line); // N9
         if (throughInstance)
         {
             EndChangeableNarrowing(); // N9: the write, which runs after its value and its key, ends what was known of a path through a `mut` field
         }
 
         frame.Known = Unweak(frame.Known); // N9: the write lets go of the entry it replaces, whose count can be a `weak` target's last
+        Merge([RegionOf(index.Target), RegionOf(index.Index), RegionOf(a.Value)]); // U12 (assumed): the key and the value join the map's region
     }
 
     /// <summary>
@@ -698,12 +696,14 @@ public sealed partial class Checker
             Report(ErrorIds.TypeMismatch, index.Line, $"an index is an integer, not {Types.A(position.Type)} (M9, T2)");
         }
 
+        NarrowingEnded(index.Target, declared => $"an item is written into {Types.A(declared)}", a.Line); // N9
         if (throughInstance)
         {
             EndChangeableNarrowing(); // N9: the write, which runs after its value and its index, ends what was known of a path through a `mut` field
         }
 
         frame.Known = Unweak(frame.Known); // N9: the write lets go of the item it replaces, whose count can be a `weak` target's last
+        Merge([RegionOf(index.Target), RegionOf(a.Value)]); // U12 (assumed): the item joins the list's region
     }
 
     /// <summary>
@@ -751,9 +751,9 @@ public sealed partial class Checker
         }
 
         var path = string.Join(".", fields.Select(m => m.Member).Prepend(name.Name));
-        if (captured)
+        if (Taken(variable!, captured, name.Name, "change @") is { } taken)
         {
-            Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{name.Name}` and cannot change it (F11)");
+            Report(ErrorIds.CaptureAssign, a.Line, taken);
         }
         else if (!variable!.Mut)
         {
@@ -963,6 +963,11 @@ public sealed partial class Checker
             return CheckListAllocate(c, allocated, "List<T>.Allocate");
         }
 
+        if (type is AtomicType atomic)
+        {
+            return CheckFromPtr(atomic, t.Member, t.Line, c); // R19: `AtomicPtr<T>.FromPtr(p)`
+        }
+
         if (!Types.IsError(type))
         {
             Report(ErrorIds.UnknownName, t.Line, $"`{type}` has no member `{t.Member}` (V10)");
@@ -999,6 +1004,11 @@ public sealed partial class Checker
     /// <c>options</c> among them, is <c>naked-body</c>. An operand of a class Rust takes only as a clobber, or of one Rust gives a target with
     /// a feature, in a class or an explicit register, is not read: the first needs <c>out</c> with <c>_</c> alone, and no rule names the
     /// features of a build; nor is a name on an operand in an explicit register, which Rust's Reference allows and Rust's compiler refuses.
+    /// The labels its templates define are read (<see cref="CheckLabels"/>), but in a <c>naked</c> function, which may define any: the checker
+    /// reads a <c>naked</c> function with no type parameters alone (<see cref="CheckCSignature"/>), and Rust's lint exempts that one too. Nor
+    /// are they read in an <c>asm</c> one of whose templates cannot be read (<see cref="CheckTemplate"/>), so that its <c>asm-operand</c>
+    /// stands with no label's error beside it, and no template after that one is read, as Rust's <c>expand_preparsed_asm</c> returns at the
+    /// first template it cannot read (<c>rustc_builtin_macros/src/asm.rs</c>), so that the <c>asm</c> has one such <c>asm-operand</c>.
     /// </summary>
     private void CheckAsm(AsmStatement a, bool naked)
     {
@@ -1101,9 +1111,22 @@ public sealed partial class Checker
         }
 
         var implicitIndex = 0;
+        var read = true;
         foreach (var template in a.Templates)
         {
-            CheckTemplate(template, positional, named, ref implicitIndex);
+            if (!CheckTemplate(template, positional, named, ref implicitIndex))
+            {
+                read = false;
+                break; // no template after one that cannot be read, as Rust's loop over the templates returns there
+            }
+        }
+
+        if (!naked && read) // one template that cannot be read leaves the `asm` no labels, as Rust's whole `asm!` is then no expression
+        {
+            foreach (var template in a.Templates)
+            {
+                CheckLabels(template, options.ContainsKey("raw"), options.ContainsKey("att_syntax"));
+            }
         }
 
         foreach (var slot in positional.Concat(named.Values).Where(s => !s.Used))
@@ -1392,9 +1415,9 @@ public sealed partial class Checker
                         return Types.Error;
                     }
 
-                    if (captured)
+                    if (Taken(variable, captured, n.Name, "assign @") is { } taken)
                     {
-                        Report(ErrorIds.CaptureAssign, place.Line, $"a lambda reads `{n.Name}` and cannot assign it (F11)");
+                        Report(ErrorIds.CaptureAssign, place.Line, taken);
                     }
                     else if (!variable.Mut)
                     {
@@ -1495,9 +1518,18 @@ public sealed partial class Checker
     /// <summary>
     /// R11: the placeholders of a template, as Rust reads them: <c>{{</c> and <c>}}</c> write a brace, <c>{}</c> takes the operands without
     /// a name in their order, <c>{0}</c> one by its position, <c>{name}</c> one by its name, and a modifier after a colon, <c>{r:e}</c>, gives the form of a
-    /// register operand's register, from the modifiers of its class.
+    /// register operand's register, from the modifiers of its class: the text after the colon, white space at its end set aside as Rust's
+    /// parser sets it aside before the <c>}</c>, and none where that text is empty, <c>{r:}</c> and <c>{r: }</c>, as Rust's parser and
+    /// compiler read an empty modifier (<c>inline_asm</c> and <c>next</c> in <c>rustc_parse_format</c>, <c>expand_preparsed_asm</c> in
+    /// <c>rustc_builtin_macros/src/asm.rs</c>). Whether the template was read: false where its braces or its
+    /// placeholders cannot be read (<see cref="Unreadable"/>), a <c>{</c> no <c>}</c> closes, a <c>}</c> that closes no <c>{</c> or a
+    /// placeholder whose text before a <c>:</c> or its <c>}</c>, white space at its end set aside as Rust's parser sets it aside after the
+    /// operand (<c>argument</c> in <c>rustc_parse_format</c>), is neither empty, digits nor a name, <c>{a b}</c>, after which
+    /// <see cref="CheckAsm"/> reads no more of the <c>asm</c>, as Rust's
+    /// compiler reads no more of an <c>asm!</c> after "invalid asm template string" (<c>rustc_builtin_macros/src/asm.rs</c>); a name no
+    /// operand has leaves it read, as Rust reads on after <c>AsmNoMatchedArgumentName</c>.
     /// </summary>
-    private void CheckTemplate(AsmTemplate template, List<AsmSlot> positional, Dictionary<string, AsmSlot> named, ref int implicitIndex)
+    private bool CheckTemplate(AsmTemplate template, List<AsmSlot> positional, Dictionary<string, AsmSlot> named, ref int implicitIndex)
     {
         var text = template.Text;
         for (var i = 0; i < text.Length; i++)
@@ -1511,7 +1543,7 @@ public sealed partial class Checker
                 }
 
                 Unreadable(template, "a `}` in the template closes a `{`, and a brace is written `{{` or `}}` (R11)", positional, named);
-                return;
+                return false;
             }
 
             if (text[i] != '{')
@@ -1529,14 +1561,19 @@ public sealed partial class Checker
             if (end < 0)
             {
                 Unreadable(template, "a `{` in the template is closed by a `}`, and a brace is written `{{` or `}}` (R11)", positional, named);
-                return;
+                return false;
             }
 
             var inside = text[(i + 1)..end];
             i = end;
             var colon = inside.IndexOf(':', StringComparison.Ordinal);
-            var reference = colon < 0 ? inside : inside[..colon];
-            var modifier = colon < 0 ? null : inside[(colon + 1)..];
+            var reference = (colon < 0 ? inside : inside[..colon]).TrimEnd(); // white space after the operand set aside, as Rust's parser does
+            var modifier = colon < 0 ? null : inside[(colon + 1)..].TrimEnd(); // white space before the `}` set aside, as Rust's parser does
+            if (modifier is "")
+            {
+                modifier = null; // an empty modifier is none, `{r:}`, as Rust reads it
+            }
+
             AsmSlot? slot;
             if (reference.Length == 0)
             {
@@ -1554,7 +1591,7 @@ public sealed partial class Checker
             else
             {
                 Unreadable(template, $"`{{{inside}}}` names an operand by its position or its name (R11)", positional, named);
-                return;
+                return false;
             }
 
             if (slot is null)
@@ -1583,6 +1620,122 @@ public sealed partial class Checker
                 Report(ErrorIds.AsmOperand, template.Line, $"a modifier stands after a register operand, not after `{slot.Operand.Word}` (R11)");
             }
         }
+
+        return true;
+    }
+
+    /// <summary>What a text before a <c>:</c> of a template's statement defines, as Rust's lint pass <c>AsmLabels</c> reads it.</summary>
+    private enum AsmLabel
+    {
+        Named,
+        Placeholder,
+        Binary,
+    }
+
+    /// <summary>
+    /// R11 with R12 (the owner, 2026-11-13, "Refuse as Rust"): a label a template defines by name is <c>named-asm-label</c> at its line, as
+    /// LLVM may copy an <c>asm</c> and the copy define it again, and a label of only the digits 0 and 1 is <c>binary-asm-label</c> in Intel's
+    /// syntax, whose assembler reads its use as a binary number; the template read as Rust's lint pass <c>AsmLabels</c> reads it
+    /// (<c>rustc_lint/src/builtin.rs</c>): split into statements at each line break and <c>;</c>, a statement's text from <c>//</c> on set
+    /// aside, and each text before a <c>:</c> of the statement, trimmed, from its start or from the label before it, read by
+    /// <see cref="LabelKind"/>, the first that is no label ending the statement's labels. <c>options(att_syntax)</c> takes a binary label, as
+    /// Rust's lint does; the checker reads every <c>asm</c> for x86-64, as it reads its operands.
+    /// </summary>
+    private void CheckLabels(AsmTemplate template, bool raw, bool attSyntax)
+    {
+        var text = template.Text;
+        for (var start = 0; start <= text.Length;)
+        {
+            var end = text.IndexOfAny(['\n', ';'], start);
+            end = end < 0 ? text.Length : end;
+            var comment = text.IndexOf("//", start, end - start, StringComparison.Ordinal);
+            var statementEnd = comment < 0 ? end : comment;
+            var labelStart = start;
+            for (var colon = text.IndexOf(':', start, statementEnd - start); colon >= 0; colon = text.IndexOf(':', colon + 1, statementEnd - colon - 1))
+            {
+                var written = text[labelStart..colon];
+                var label = written.Trim();
+                if (LabelKind(label, raw) is not { } kind)
+                {
+                    break;
+                }
+
+                var line = template.LineAt(labelStart + written.Length - written.TrimStart().Length);
+                if (kind == AsmLabel.Binary)
+                {
+                    if (!attSyntax)
+                    {
+                        Report(ErrorIds.BinaryAsmLabel, line, $"`{label}:` is a label of only the digits 0 and 1, whose use the assembler reads as a binary number in Intel's syntax: number a local label from 2 (R11)");
+                    }
+                }
+                else
+                {
+                    Report(ErrorIds.NamedAsmLabel, line, $"`{label}:` defines a label {(kind == AsmLabel.Placeholder ? "named through a placeholder" : "by name")}, which LLVM may define again where it copies the `asm`: a local label, `2:` with `2b` or `2f`, takes its place (R11)");
+                }
+
+                labelStart = colon + 1;
+            }
+
+            start = end + 1;
+        }
+    }
+
+    /// <summary>
+    /// R11: the label a trimmed text before a <c>:</c> defines, as Rust's lint pass reads it, or null where it is none: a name, which starts
+    /// with an ASCII letter, <c>.</c> or <c>_</c> and goes on with ASCII letters, digits, <c>_</c> and <c>$</c>; a name through a placeholder,
+    /// a <c>{...}</c> outside <c>options(raw)</c> in the text, which may stand for any name, and no <c>{</c> inside it; and a binary label,
+    /// the digits 0 and 1 alone.
+    /// </summary>
+    private static AsmLabel? LabelKind(string label, bool raw)
+    {
+        if (label.Length == 0)
+        {
+            return null;
+        }
+
+        var inBraces = false;
+        AsmLabel kind;
+        if (!raw && label[0] == '{')
+        {
+            inBraces = true;
+            kind = AsmLabel.Placeholder;
+        }
+        else if (label[0] is '0' or '1')
+        {
+            kind = AsmLabel.Binary;
+        }
+        else if (char.IsAsciiLetter(label[0]) || label[0] is '.' or '_')
+        {
+            kind = AsmLabel.Named;
+        }
+        else
+        {
+            return null;
+        }
+
+        foreach (var c in label.AsSpan(1))
+        {
+            if (!raw && inBraces)
+            {
+                if (c == '{')
+                {
+                    return null;
+                }
+
+                inBraces = c != '}';
+            }
+            else if (!raw && c == '{')
+            {
+                inBraces = true;
+                kind = AsmLabel.Placeholder;
+            }
+            else if (kind == AsmLabel.Binary ? c is not ('0' or '1') : !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '$'))
+            {
+                return null;
+            }
+        }
+
+        return kind;
     }
 
     /// <summary>R11: a template whose braces or placeholders cannot be read is one <c>asm-operand</c>, and what it would name of the operands is not known, so each counts as used (E1).</summary>
@@ -1893,6 +2046,11 @@ public sealed partial class Checker
             foreach (var p in f.Parameters)
             {
                 var type = p.Type is null ? Types.Error : Resolve(p.Type);
+                if (p.Move)
+                {
+                    NotSupported(p.Line, "`move` before a parameter of a C function (U12, R17)");
+                }
+
                 if (Types.IsVoid(type))
                 {
                     Report(ErrorIds.Syntax, p.Line, "`void` is no type of a parameter (F4)");
@@ -2003,7 +2161,7 @@ public sealed partial class Checker
         // a `mut` parameter is the declaration's `native-type`, and a call that writes `mut` for it, as the declaration reads, carries no error
         // of its own (E1)
         var declared = f.CDeclaration.Parameters;
-        arguments = arguments.Select((a, i) => a.Mut && (a.Name is null ? i < declared.Count && declared[i].Mut : declared.Any(p => p.Name == a.Name && p.Mut)) ? a with { Mut = false } : a).ToList();
+        arguments = arguments.Select((a, i) => a.Mut && (a.Name is null ? i < declared.Count && declared[i].Mut : declared.Any(p => p.Name == a.Name && p.Mut)) ? a with { Word = ArgumentWord.None } : a).ToList();
         var slots = f.Parameters.Select(p => new Slot(p.Name, p.Type, false, p.HasDefault, false)).ToList();
         var result = Call([new Candidate { Function = f, Slots = slots, Result = f.ReturnType }], c with { Arguments = arguments }, expected, out var picked);
         foreach (var a in variadic)

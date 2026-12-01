@@ -87,13 +87,15 @@ flowchart TD
         a case on an open rule; a sample that differs from its corpus file;
         a code block that is neither a case sample nor marked text, or that is never closed;
         a fence indented or made of tildes outside a code block, which the lint would not read (inside one it is content);
-        a corpus header that cannot be read or names an unknown rule;
+        a corpus header that cannot be read, a command line other than `// command: test` among them, or names an unknown rule;
         an error id its table (compile or run-time) does not list, or lists for other rules;
         a table row whose id no case expects, unless it is a run-time row whose no-case note gives the reason none can,
         and such a note on a compile-error row or on a row that a case does expect;
         a row that reads as an error id outside a table headed id, rules, meaning;
         an error-table row that does not read as one; a design record, a chapter or a corpus file that cannot be
         read, missing or not UTF-8, named with what went unchecked;
+        a clause, reading, sentence or statement before this one or after this one in the record or a chapter,
+        outside a code block, a pointer by position;
         fewer rules or cases than the floors"]
         G10["compiler-tests: the compiler under compiler/ does not build, or a unit test fails;
         no test summary line at all, fewer passed tests than the floor, a skipped test, a non-zero exit with no failed test;
@@ -104,17 +106,28 @@ flowchart TD
         that names a clang release in the command's one-line form. Read: the output of dotnet test, one summary per
         test project, summed, and printed on a red run into a log that takes every character;
         the floor sits above the suite without either corpus theory, so a run that lost one cannot pass.
+        The budget of dotnet test and of kurz --version, with what each job that runs the gate spends outside it, ends before that job's limit (a case of the gate's self-test holds it, reading a workflow with no limit or more than one as a limit of 0; the shares in JOBS are measured by hand from the logs: judgment step), so the job is not cut off before the gate prints what it saw.
         Inside the suite: the walk of every corpus case the checker reads clean, red on a node a code generator reads
         that the checker's record (SemanticModel) holds no entry for, or on fewer than 160 cases or 2,900 entries
         walked; and the runtime under runtime/ with the standard library under std/, embedded in the compiler, red
         on a file the compiler carries other than the tree's, on a file out of its place, on a diagnostic of its check
         for any target, or on a function common/ or std/ calls that a target's directory gives with other parameters
-        or another result;
+        or another result; a case that expects no error whose `extern "C"` block declares a C function that runtime/ or
+        std/ declares for a target the case builds for, with types none of that target's declarations gives it, and
+        fewer than ten such declarations in the corpus (`CorpusTests.A_case_declares_a_c_function_as_the_runtime_and_the_standard_library_declare_it`);
         and the corpus runner, which builds every case that expects a run and that the compiler emits with the
-        pinned clang and runs it, and again under an allocator that makes every freed block inaccessible, but for
+        pinned clang and runs it with `KURZ_THREADS` taken away, on the threads U35 gives a program where it is not
+        set, a case marked `// threads: 1` on one, a case of `kurz test` with the seed 0 (Y11), one marked
+        `// threads: 1` built with its ready actors first in, first out, which on Windows the build alone gives, the cases of a crash and of the blocks of `on crash`, `attempt` and
+        `per node` that its list `CrashPathCases` names again on four worker threads (U35), which on Windows, where no
+        worker thread starts, is a run of one thread again, and every case again under an allocator that makes every
+        freed block inaccessible, but for
         the cases its list `NotFenced` names, each with why, which that run builds and does not run, red on
         output, an exit code or an error line other than the header's (a warning builds the case and passes, as it
-        passes the corpus theory where it is md5-insecure on a line that calls Md5), on a case
+        passes the corpus theory where it is md5-insecure on a line that calls Md5), on a case that expects an id
+        the build raises (CorpusTests.BuildIds, which names asm-refused), which the corpus theory holds to no error of the
+        checker and the runner builds, counted in no floor, whose build ends other than with that id alone at the
+        header's line, on a case
         the emitter refuses that its list does not name with the emitter's words, on a stale entry, or on fewer
         cases run than RunFloor in RunTests names for Linux and for Windows, each the count measured on its system with no margin, and on Linux on a crash whose trace is empty, holds a line that
         is not a frame, does not end at main or at the cut after a hundred frames, or, in a test build, does not start
@@ -137,7 +150,14 @@ flowchart TD
         conversion from an unsigned type to a signed one, red on a value above the signed maximum that raises no
         overflow in a test build, and on a function whose first instruction starts a block, which clang refuses
         without the entry block's branch, and on a function without uwtable, or without the inline stack probe on Linux
-        or with it on Windows; and ListTests, red on a mut field of the instance passed as mut in its method that the
+        or with it on Windows, and on a lock word's wait or wake by another architecture's number of futex, another
+        operation or another value, on st_mode read at a byte other than the one its architecture's struct stat holds it
+        at, or handed on by a function between the emitted call and that read as another value than its own parameter,
+        and on a function of sys that neither file gives whose error names not both files and the function, and on one
+        that both give that is taken rather than refused or whose error names not each declaration by its file and line; and
+        HttpResponseTests, red on a build for Windows that says not supported at a line other than the statement that
+        made or first needed a queued lambda, class's defaults or constructor; and ListTests, red on a mut field of the
+        instance passed as mut in its method that the
         callee's write does not reach, on a list's or a string's block read or written after it was
         freed, under an allocator that makes every freed block inaccessible (a borrow that outlived its source, the
         name an arm binds among the programs), on lists or strings made and dropped that outgrow a system giving
@@ -184,7 +204,7 @@ flowchart TD
         fetched file is kept under its hash in the system's temporary directory and read again while the hash holds,
         and fetched again where it cannot be read. Not seen: a move of Rust's pin away from the tool's version
         (HAZARD issue 143)"]
-        G4["ci-config: a pinned fact of a workflow changed. All four workflows: an action not pinned by commit SHA (flow-style
+        G4["ci-config: a pinned fact of a workflow changed. All five workflows: an action not pinned by commit SHA (flow-style
         steps included), another runner label, any spelling of pip or pipx without hashes, no timeout,
         continue-on-error, a step with an if, an expression inside a run line, a secret read anywhere but the
         env of the job's last step (in any case, behind any literal), a workflow- or job-level env, a job-level
@@ -243,10 +263,23 @@ flowchart TD
         (self-tests).
         The gates job reads that list with issues: read, the one grant of its token beyond the tree and the
         pull request (ci-config pins the grant); a refused read fails the gate closed.
+        compiler-arm.yml: another label than the versioned Arm one, a push trigger for any branch but main,
+        a pull_request without its pinned types, an if, a token wider than contents read, a second job,
+        a checkout that keeps the credential, no SDK step or one with a version typed in the workflow, an LLVM
+        install that is not the pinned script for Linux on Arm
+        (the archive checked by its SHA-256 before it is unpacked into /usr/local), an LLVM_VERSION of another
+        major than Clang.PinnedMajor, an LLVM_SHA256 that is no SHA-256, no cache of the archive before the
+        install or one keyed by another release, and a deciding step that is not the compiler gate's Arm call.
         The gate's verdict is the one of the moment the job ran: resolving a thread starts no run"]
     end
     subgraph C["CI: workflow compiler-windows, on the same events as the job gates"]
         C1["job compiler-windows: the gate compiler-tests (G10) on the versioned Windows runner label.
+        Not a required check of the ruleset: a red run holds no merge. HAZARD issue 30"]
+    end
+    subgraph A["CI: workflow compiler-arm, on pull requests and pushes to main"]
+        A1["job compiler-arm: the compiler gate's Arm call on the versioned Arm runner label: the tests of the
+        actors' stacks, the runtime's check for every target and architecture, the naked function and the switch
+        of every pair, and the actors' corpus cases, held to their own floor; a skipped test is red as in G10.
         Not a required check of the ruleset: a red run holds no merge. HAZARD issue 30"]
     end
     subgraph R["CI: workflow review, pull_request_target and dispatch"]
@@ -281,7 +314,9 @@ flowchart TD
         Nothing asserts the policy: HAZARD issue 10"]
         R5["review rules, .review/review-rules.yaml of the default branch: one section per surface, the
         section compiler for compiler/, runtime/ and std/, which reads a borrow of the emitter that names no count and
-        no refusal of the checker, and a change inside an expression that the checker's walk of M7 does not count,
+        no refusal of the checker, a change inside an expression that the checker's walk of M7 does not count, a system
+        call's number or a byte of a struct the kernel fills, of one architecture, written in runtime/linux/linux.kz, and
+        a queued function emitted at another line than the statement that queued it,
         the section design record, which reads a change to the record whose description neither names the research
         finding it meets nor says it meets none (node B4 of the design playbook; the citations are G3's).
         Red: a finding above low that is left unresolved, or resolved without its edit (G8, pr-findings).
@@ -304,8 +339,8 @@ flowchart TD
         reviewed too; a run there whose every file replays makes no pass, puts no label on and completes,
         in CI with review at success: no round (the owner, 2026-11-01). The end is inside the job: a job its if skips reports success.
         A --plan without --passes reads the state the CI account stored, as the run in CI does, with --passes the state of its own login,
-        as a run off the pipeline does, and says NOT CHECKED, exit 1, never cap, where that state's key is not the checkout's
-        and the checkout's reviewer is not the default branch's (issue 300).
+        as a run off the pipeline does, and says NOT CHECKED, exit 1, never cap, where it reads a state of the CI account
+        and the checkout's reviewer is not the default branch's, whatever key that state carries (issue 300).
         Red: self-tests (the count, the label before the first pass, the label taken off at a limit before any paid pass and its
         refusal, the end and its status, the run that only replays, whose state a plan reads and its NOT CHECKED).
         A label taken off or put on by hand, a second issue with the collection label, two runs that start
@@ -339,8 +374,9 @@ flowchart TD
         approval of 2026-10-21, which holds for the cap of one since 2026-10-22, is given for the head the round at the cap reviewed, when that round completed,
         for review and for gates when pr-findings is its one FAIL, conditions the caller reads (judgment
         step). The tool refuses a branch behind its base (M2), so when main moves after the round at the cap
-        the branch is brought up to date as a new head, which only the owner's approval of that head merges
-        over red; a new head the replay cache answers whole is green and needs none (R7)"]
+        the branch is brought up to date as a new head, which the owner's approval of that head merges
+        over red, or the standing approval for such a head under the conditions the over-red rule of
+        CLAUDE.md names; a new head the replay cache answers whole is green and needs none (R7)"]
         M4["title or description edited after the review: the status stays green on text
         the review never read. HAZARD issue 13"]
     end
@@ -361,6 +397,7 @@ flowchart TD
     W --> P --> G --> M
     P --> R --> M
     P --> C
+    P --> A
     L -.-> P
 ```
 
@@ -377,15 +414,17 @@ flowchart TD
   whose replay runs every suite in it; `kit.message_text` changes: P1 and G6, which read commit and tag messages
   through it.
 - `tools/lint_knowledge.py` changes a check: G3. `tools/lint_ci.py` changes a fact: G4 and R6.
-- `tools/compiler_gate.py` changes (the command, the floor, a verdict, the config check): G10 and C1.
-  `compiler/global.json` changes the SDK: G10, whose command reads it from inside `compiler/`, and C1, whose SDK
-  step installs it. A lock file, `compiler/Directory.Packages.props`, `compiler/Directory.Build.props` or
-  `compiler/NuGet.config` changes what the gate restores or builds: G10 and C1.
+- `tools/compiler_gate.py` changes (the command, the floor, a verdict, the config check): G10 and C1; its Arm
+  call, filter or floor: A1.
+  `compiler/global.json` changes the SDK: G10, whose command reads it from inside `compiler/`, and C1 and A1,
+  whose SDK steps install it. A lock file, `compiler/Directory.Packages.props`, `compiler/Directory.Build.props` or
+  `compiler/NuGet.config` changes what the gate restores or builds: G10, C1 and A1.
 - `tools/unicode_tables.py` changes (the version, a hash, the form of the tables, a floor), or
   `compiler/Kurz.Compiler/Emit/CaseTables.cs` does, or how `tools/gates.py` runs the tool: G11.
 - `.github/workflows/compiler-windows.yml` (its events, runner or steps) changes: the subgraph C and G4.
+  `.github/workflows/compiler-arm.yml` changes: the subgraph A and G4.
 - `tools/lint_reference.py` changes a check: G9 and X2. The emitter emits more of the corpus, or the runner's
-  lists change: G10 and X2.
+  lists change, `CorpusTests.BuildIds` among them: G10 and X2.
 - `tools/pr_gates.py` changes a pull-request gate: G6, G7, G8; its `resolve` command plans, and with `--go` resolves, the reviewer's threads that G8 reads as answered by an edit.
 - `.github/workflows/review.yml`, `tools/review/review.py` or `.review/review-rules.yaml`
   changes: the subgraph R.

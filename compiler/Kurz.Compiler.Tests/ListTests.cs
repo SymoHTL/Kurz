@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Kurz.Compiler.Build;
+using Kurz.Compiler.Emit;
 using Kurz.Compiler.Text;
 using Xunit;
 
@@ -909,10 +910,10 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         mut plans = Map<string, Plan>()
         plans["ann"] = Plan.Pro
         print(plans)
-        mut every = List<Map<string, int>>()
-        every.Add(Plus(base))
-        every.Add(Map<string, int>())
-        print(every.Where(x => (x["z"] ?? 0) > 0))
+        mut several = List<Map<string, int>>()
+        several.Add(Plus(base))
+        several.Add(Map<string, int>())
+        print(several.Where(x => (x["z"] ?? 0) > 0))
         print(Plus(base)["z"] ?? 0)
         """;
 
@@ -2486,6 +2487,1016 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         "[u, t] g [g]", // the list the first hole took a count of, which the lambda replaced (K2)
     ];
 
+    // the methods of a `data` type (D16): a `mut` method that changes a field by its name, one that replaces a string field, which lets
+    // go of the string it held, while a string another method gave is held in a variable, one that calls another on its value, a value
+    // copied before the changes, which keeps its fields (M3), a method that reads a field from a lambda, one that makes a new value with
+    // `with`, overloads, a private method called from a public one, a `mut` method through a path of data fields (M4, M5), the text
+    // the body declares in `print`, in an interpolation, in the text of a value that holds one and of a list (A5), a `mut` method on a
+    // `mut` field of an instance (K2), a method on a value read from that field that replaces the field while it runs, and a `mut`
+    // method on a value inside an instance's block that replaces the instance holding it while it runs, whose place that instance's read
+    // keeps (K2), and one on a `mut` field of an instance that assigns that field while it runs, whose writes land in the new value
+    // (D16), and one whose argument replaces the instance that holds the field it was called on, so that nothing but the call's count
+    // keeps that instance while the method writes into it (D16)
+    private const string DataBodies = """
+        data Counter(int Count, string Name) {
+            pub mut void Increment() {
+                Count = Count + 1
+            }
+
+            pub mut void Rename(string name) {
+                Name = "{name}!"
+            }
+
+            pub mut void Add(int n) {
+                for i in 0..<n {
+                    Increment()
+                }
+            }
+
+            pub string Show() => "{Name}={Count}"
+
+            pub string Show(string prefix) => "{prefix}{Show()}"
+
+            pub string Label() => Name
+
+            pub int Twice() {
+                f = () => Count * 2
+                return f()
+            }
+
+            pub Counter Bumped() => this with { Count = this.Count + 1 }
+
+            pub mut int Next() {
+                Count = Count + 1
+                return Count
+            }
+
+            int Hidden() => Count
+
+            pub int Peek() => Hidden()
+
+            pub string Swapped(Box b) {
+                b.D = Counter(0, "x")
+                return "{Name}={Count}"
+            }
+
+            pub string Text() => "<{Show()}>"
+
+            pub mut void Moved(Holder h) {
+                h.In = Box(Counter(9, "m"))
+                Count = Count + 1
+            }
+
+            pub mut void Reset(Box b) {
+                keep = Name
+                b.D = Counter(5, "r{1}")
+                Count = Count + 1
+                Name = "{Name}+{keep}"
+            }
+        }
+
+        data Outer(Counter C, List<string> Tags)
+
+        mut c = Counter(0, "a")
+        before = c
+        c.Add(3)
+        c.Rename("b")
+        print(c.Show())
+        print(before.Show())
+        print(c.Show("p:"))
+        label = c.Label()
+        c.Rename("c")
+        print(label)
+        print(c.Twice())
+        print(c.Bumped())
+        print(c.Next())
+        print(c.Peek())
+        mut o = Outer(Counter(5, "o"), ["t"])
+        o.C.Increment()
+        o.C.Rename("p")
+        print(o)
+        print("{c} and {o.C}")
+        xs = [Counter(1, "l"), c]
+        print(xs)
+        print(xs[0].Show())
+
+        class Box(mut Counter D)
+
+        bx = Box(Counter(1, "a"))
+        bx.D.Increment()
+        bx.D.Rename("z")
+        print(bx.D.Swapped(bx))
+        print(bx.D.Name)
+
+        class Holder(mut Box In)
+
+        int Swap(Holder h) {
+            h.In = Box(Counter(7, "s{1}"))
+            return 1
+        }
+
+        hd = Holder(Box(Counter(1, "h")))
+        hg = hd
+        hd.In.D.Moved(hg)
+        print(hd.In.D)
+        bx.D.Reset(bx)
+        print(bx.D)
+        hd.In.D.Add(Swap(hd))
+        print(hd.In.D)
+        """;
+
+    private static readonly string[] DataBodiesPrint =
+    [
+        "b!=3",
+        "a=0", // the value copied before the changes (M3)
+        "p:b!=3",
+        "b!", // the string the method gave, which the variable holds after the field let go of it
+        "6",
+        "<c!=4>",
+        "4",
+        "4",
+        "Outer { C = <p!=6>, Tags = [t] }",
+        "<c!=4> and <p!=6>",
+        "[<l=1>, <c!=4>]",
+        "l=1",
+        "z!=2", // the value read from the instance's field, which the read holds while the method replaces the field (K2)
+        "x",
+        "<m=9>", // the instance the method put in place of the one that held its receiver, whose block the read kept for the write (K2)
+        "<r1+x=6>", // the value the method assigned to the field it was called on, which its writes reach through the place its call took (D16)
+        "<s1=7>", // the instance the argument put in place of the one whose field the call took, which the method's writes did not reach (D16)
+    ];
+
+    // R11: the outputs of an `asm` into the fields of a value of a derived `data` type, a block whose path of fields is found by copying
+    // it: two outputs into two fields of one variable, whose second copy lets go of the first, and while a copy made before holds the
+    // block; and an output into a field next to an input whose call takes the variable as `mut` and gives it another block (R11, the
+    // owner's answer: the store goes into the variable as the call left it). Each place is found as its output is stored, after the call
+    private const string AsmPlaces = """
+        data Base(long X)
+        data Point(long Y) : Base
+
+        long Bump(mut Point point) {
+            point = Point(10, 20)
+            return 5
+        }
+
+        mut Point p = Point(0, 0)
+        Point q = p
+        mut long n = 0
+        raw {
+            asm("mov {x}, 1", "mov {y}, 2", x = out(reg) p.X, y = out(reg) p.Y)
+        }
+        print(p)
+        print(q)
+        raw {
+            asm("mov {x}, 7", "mov {n}, {k}", x = out(reg) p.X, n = out(reg) n, k = in(reg) Bump(mut p))
+        }
+        print(n)
+        print(p.X)
+        """;
+
+    private static readonly string[] AsmPlacesPrint =
+    [
+        "Point { X = 1, Y = 2 }",
+        "Point { X = 0, Y = 0 }", // the copy made before keeps its own (M3)
+        "5",
+        "7",
+    ];
+
+    // the fields of a `data` body (D16): strings and lists each initializer makes, from the primary fields and the fields above it, a
+    // `mut` one a method replaces, which lets go of the string it held while a copy made before keeps its own, a `with` that computes
+    // them again, in a plain value and in a block (a type that holds a value of its own type), whose copy lets go of the values its slots
+    // of the body held, and a field of the body that shares the list a primary field holds, computed again by a `with` that replaces it;
+    // and bodies under inheritance (D16, section 4, H1 to H4): strings of a base's body and of a derived type's, a `mut` override called
+    // through a `mut` variable of the base, which writes into the block a copy made before shares no more, a `virtual` method that reads
+    // both bodies, and a `with` through the base whose copy keeps the type the block holds and lets go of the strings of both bodies
+    private const string DataBodyFields = """
+        data Tag(string Name, int N) {
+            pub string Label = "{Name}#{N}"
+            pub List<string> Parts = [Name, Label]
+            pub mut string Note = Label
+
+            pub mut void Mark(string s) {
+                Note = "{Note}+{s}"
+            }
+        }
+
+        data Node(string V, Node? Next) {
+            pub string Label = "n{V}"
+            pub List<string> Seen = [Label, V]
+        }
+
+        data Bag(List<string> Items) {
+            pub List<string> Same = Items
+            pub int Count = Same.Count
+        }
+
+        mut t = Tag("a", 1)
+        kept = t
+        t.Mark("x")
+        t.Mark("y")
+        print(t)
+        print(kept)
+        u = t with { N = 2 }
+        print(u)
+        print(t.Note)
+        n = Node("a", Node("b", null))
+        print(n)
+        m = n with { V = "c" }
+        print(m)
+        print(n.Label)
+        items = ["p", "q"]
+        b = Bag(items)
+        c = b with { Items = ["r"] }
+        print(b)
+        print(c)
+        print(b == Bag(["p", "q"]))
+
+        data Pen(string Ink) {
+            pub string Tip = "{Ink}-tip"
+            pub mut string Log = Tip
+
+            pub virtual string Say() => Tip
+
+            pub virtual mut void Mark(string s) {
+                Log = "{Log}+{s}"
+            }
+        }
+
+        data Brush(string Hair) : Pen {
+            pub string Head = "{Hair}/{Ink}"
+
+            pub override string Say() => "{Head} {Tip}"
+
+            pub override mut void Mark(string s) {
+                Log = "{Log}*{s}"
+            }
+        }
+
+        mut Pen pen = Brush("red", "fox")
+        before = pen
+        pen.Mark("a")
+        print(pen)
+        print(before)
+        print(pen.Say())
+        bluer = pen with { Ink = "blue" }
+        print(bluer)
+        print(pen)
+        Pen plain = Pen("ink")
+        print(plain.Say())
+        """;
+
+    private static readonly string[] DataBodyFieldsPrint =
+    [
+        "Tag { Name = a, N = 1, Label = a#1, Parts = [a, a#1], Note = a#1+x+y }",
+        "Tag { Name = a, N = 1, Label = a#1, Parts = [a, a#1], Note = a#1 }", // the copy made before the changes keeps its note (M3)
+        "Tag { Name = a, N = 2, Label = a#2, Parts = [a, a#2], Note = a#2 }", // `with` computes the body again, the note among it (B4)
+        "a#1+x+y",
+        "Node { V = a, Next = Node { V = b, Next = null, Label = nb, Seen = [nb, b] }, Label = na, Seen = [na, a] }",
+        "Node { V = c, Next = Node { V = b, Next = null, Label = nb, Seen = [nb, b] }, Label = nc, Seen = [nc, c] }",
+        "na",
+        "Bag { Items = [p, q], Same = [p, q], Count = 2 }",
+        "Bag { Items = [r], Same = [r], Count = 1 }",
+        "true",
+        "Brush { Ink = red, Tip = red-tip, Log = red-tip*a, Hair = fox, Head = fox/red }", // the override the block's type gives (H1, H2)
+        "Brush { Ink = red, Tip = red-tip, Log = red-tip, Hair = fox, Head = fox/red }", // the copy made before keeps its log (M3)
+        "fox/red red-tip",
+        "Brush { Ink = blue, Tip = blue-tip, Log = blue-tip, Hair = fox, Head = fox/blue }", // a value of the type the block holds, both bodies again (H3)
+        "Brush { Ink = red, Tip = red-tip, Log = red-tip*a, Hair = fox, Head = fox/red }",
+        "ink-tip",
+    ];
+
+    // fields of a function type (R9, F11): a lambda stored by the primary constructor, called through the field and replaced, which lets
+    // go of the environment it held; a field without `mut`; one of a class body, called by its name inside a method; a lambda that
+    // replaces the field it is called through while it runs, which the call holds to the end of its statement; a nullable one, a
+    // list of them, and an instance freed with the environment its field holds
+    private const string FunctionFields = """
+        class Button(string Name, mut () => string OnClick)
+
+        class Timer(() => int Tick)
+
+        class Panel {
+            pub mut (int) => int Step = (int x) => x + 1
+
+            pub int Twice(int x) => Step(Step(x))
+        }
+
+        class Relay(mut (Relay) => string Call)
+
+        class Slot(mut (() => string)? Run)
+
+        class Bus(mut List<() => string> Handlers)
+
+        () => string Words(int n) {
+            mut xs = List<string>()
+            for i in 0..<n {
+                xs.Add("w{i}")
+            }
+
+            return () => "{xs}"
+        }
+
+        (Relay) => string Swapping(int n) {
+            mut xs = List<int>()
+            for i in 0..<n {
+                xs.Add(i)
+            }
+
+            return (Relay self) => {
+                self.Call = (Relay q) => "second"
+                return "first {xs}"
+            }
+        }
+
+        b = Button("ok", Words(2))
+        print(b.OnClick())
+        b.OnClick = Words(3)
+        print(b.OnClick())
+        t = Timer(() => 7)
+        print(t.Tick())
+        p = Panel()
+        print(p.Twice(1))
+        p.Step = (int x) => x * 10
+        print(p.Twice(2))
+        r = Relay(Swapping(3))
+        print(r.Call(r))
+        print(r.Call(r))
+        s = Slot(null)
+        print(s.Run == null)
+        s.Run = Words(1)
+        f = s.Run
+        print(f())
+        bus = Bus(List<() => string>())
+        bus.Handlers.Add(Words(1))
+        bus.Handlers.Add(() => "h")
+        for h in bus.Handlers {
+            print(h())
+        }
+        mut Button? last = Button("tmp", Words(4))
+        print(last?.Name ?? "none")
+        last = null
+        print("freed")
+        """;
+
+    private static readonly string[] FunctionFieldsPrint =
+    [
+        "[w0, w1]",
+        "[w0, w1, w2]", // the list of the first lambda let go of with its environment
+        "7",
+        "3",
+        "200",
+        "first [0, 1, 2]", // the environment the call holds, which the field no longer does
+        "second",
+        "true",
+        "[w0]",
+        "[w0]",
+        "h",
+        "tmp",
+        "freed",
+    ];
+
+    // U12, F11 (issue 587): calls of a function value whose type writes `move` at a parameter, which its lambda owns and lets go of at
+    // its end (`OwningMoved`), so that the call hands the argument over as a direct call does: a new value, a moved variable, the item
+    // of a loop that takes its list, a moved value whose place is not emptied (an inline `data` value), one copy, the first of two
+    // copies, a lambda that moves its parameter on into a function's parameter written `move`, and a call left by the case an argument
+    // after them propagates, after a new value, a moved variable and a copy of a call of two copies; a function value whose parameters
+    // borrow, the control; `Run` gives each row's value, the rows of `ActorTests` and of the fenced program the same
+    internal const string ValueMoves = """
+        data Missing
+
+        class Box(mut int N)
+        class Holder(mut Box B)
+        data Tag(Box B)
+
+        Box | Missing Lose() {
+            return Missing
+        }
+
+        int Add(move Box a, Box b) => a.N + b.N
+
+        int Through((move Box, Box) => int f) {
+            return f(move Box(5), Box(6))
+        }
+
+        int Variable((move Box, Box) => int f) {
+            b = Box(5)
+            return f(move b, Box(6))
+        }
+
+        int Item((move Box, Box) => int f) {
+            mut total = 0
+            boxes = [Box(5), Box(7)]
+            for k in boxes {
+                total = total + f(move k, Box(6))
+            }
+
+            return total
+        }
+
+        int Inline((move Tag, Box) => int g) {
+            t = Tag(Box(5))
+            return g(move t, Box(6))
+        }
+
+        int Copied((move Box, Box) => int f, Holder held) {
+            return f(copy held.B, Box(6))
+        }
+
+        int Copies((move Box, Box) => int f, Holder held, Box other) {
+            return f(copy held.B, copy other)
+        }
+
+        int | Missing Left((move Box, Box) => int f) {
+            return f(move Box(5), Lose())
+        }
+
+        int | Missing LeftVariable((move Box, Box) => int f) {
+            b = Box(5)
+            return f(move b, Lose())
+        }
+
+        int | Missing LeftCopy((move Box, Box) => int f, Holder held) {
+            return f(copy held.B, copy Lose())
+        }
+
+        int Borrowed((Box, Box) => int g) {
+            b = Box(5)
+            return g(b, Box(6)) + g(Box(1), b)
+        }
+
+        int Score(int | Missing r) {
+            match r {
+                int k => return k
+                Missing => return 100
+            }
+        }
+
+        int Run(int row, Holder held, Box other) {
+            adder = (move Box a, Box b) => a.N + b.N
+            if row == 0 {
+                return Through(adder)
+            }
+
+            if row == 1 {
+                return Variable(adder)
+            }
+
+            if row == 2 {
+                return Item(adder)
+            }
+
+            if row == 3 {
+                return Inline((move Tag a, Box b) => a.B.N + b.N)
+            }
+
+            if row == 4 {
+                return Copied(adder, held)
+            }
+
+            if row == 5 {
+                return Copies(adder, held, other)
+            }
+
+            if row == 6 {
+                return Through((move Box a, Box b) => Add(move a, b))
+            }
+
+            if row == 7 {
+                return Score(Left(adder))
+            }
+
+            if row == 8 {
+                return Score(LeftVariable(adder))
+            }
+
+            if row == 9 {
+                return Score(LeftCopy(adder, held))
+            }
+
+            return Borrowed((Box a, Box b) => a.N + b.N)
+        }
+
+        """;
+
+    // O5, C4: the arms of a postfix `else` over the case a call gave, which no place holds: an arm that reads the case and gives another
+    // value, one that returns it, one that binds no name, an interface's arm and a base class's arm over a class case, a method's call
+    // and a function value's, a case a `move` hands on, of a fat reference, which the move counts once more, and of a thin one, whose
+    // place it empties, the arm of `else`, an `else` that stands as a statement, a plain data case with a list, and one whose union field
+    // holds such a case; a `match` statement and a `match` as a value over the same unions, the controls; `Run` gives each row's sum
+    // over a call of each case, the rows of the counting test and of the fenced program the same
+    internal const string ArmCases = """
+        data Missing
+
+        data Inner(List<int> Xs)
+
+        data Outer(Inner | Missing U)
+
+        interface Sized {
+            int Size()
+        }
+
+        class Note(string Text, List<int> Marks) : Sized {
+            pub int Size() => Text.Bytes.Count + Marks.Count
+        }
+
+        class Letter(int Stamp) : Note
+
+        class Card(string Text, List<int> Marks)
+
+        class Shelf(int Base) {
+            pub int | Note | Missing Find(int id) {
+                if id == 1 {
+                    return Note("shelf {id}", [id, Base])
+                }
+
+                if id == 2 {
+                    return Missing
+                }
+
+                return id + Base
+            }
+        }
+
+        int | Note | Missing Find(int id) {
+            if id == 1 {
+                return Note("note {id}", [id, id])
+            }
+
+            if id == 2 {
+                return Missing
+            }
+
+            return id
+        }
+
+        int | Letter | Missing Mail(int id) {
+            if id == 1 {
+                return Letter("letter {id}", [id], 9)
+            }
+
+            if id == 2 {
+                return Missing
+            }
+
+            return id
+        }
+
+        int | Card | Missing Deal(int id) {
+            if id == 1 {
+                return Card("card {id}", [id, id])
+            }
+
+            if id == 2 {
+                return Missing
+            }
+
+            return id
+        }
+
+        int | Inner | Missing Plain(int id) {
+            if id == 1 {
+                return Inner([id, id])
+            }
+
+            if id == 2 {
+                return Missing
+            }
+
+            return id
+        }
+
+        int | Outer | Missing Nested(int id) {
+            if id == 1 {
+                return Outer(Inner([id]))
+            }
+
+            if id == 2 {
+                return Missing
+            }
+
+            return id
+        }
+
+        void | Note | Missing Act(int id) {
+            if id == 1 {
+                return Note("act {id}", [id])
+            }
+
+            if id == 2 {
+                return Missing
+            }
+        }
+
+        int Take(move Note k) => k.Marks.Count
+
+        int Keep(move Card k) => k.Marks.Count + k.Text.Bytes.Count
+
+        int Of(Inner | Missing u) {
+            match u {
+                Inner n => return n.Xs.Count
+                Missing => return 0
+            }
+        }
+
+        int Read(int id) {
+            v = Find(id) else {
+                Note n => n.Text.Bytes.Count
+                Missing => 0
+            }
+
+            return v
+        }
+
+        Note Back(int id) {
+            v = Find(id) else {
+                Note n => return n
+                Missing => 0
+            }
+
+            return Note("made {v}", [v])
+        }
+
+        int Ignored(int id) {
+            v = Find(id) else {
+                Note => 5
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int Faced(int id) {
+            v = Find(id) else {
+                Sized s => s.Size()
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int Based(int id) {
+            v = Mail(id) else {
+                Note n => n.Marks.Count
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int Method(Shelf s, int id) {
+            v = s.Find(id) else {
+                Note n => n.Marks.Count
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int Valued((int) => int | Note | Missing f, int id) {
+            v = f(id) else {
+                Note n => n.Marks.Count
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int Moved(int id) {
+            v = Find(id) else {
+                Note n => Take(move n)
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int MovedThin(int id) {
+            v = Deal(id) else {
+                Card c => Keep(move c)
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int Rest(int id) {
+            v = Find(id) else {
+                else => 7
+            }
+
+            return v
+        }
+
+        int Effect(int id) {
+            mut t = 0
+            Act(id) else {
+                Note n => {
+                    t = n.Marks.Count
+                }
+
+                Missing => {
+                    t = 1
+                }
+            }
+
+            return t
+        }
+
+        int PlainCase(int id) {
+            v = Plain(id) else {
+                Inner n => n.Xs.Count
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int NestedCase(int id) {
+            v = Nested(id) else {
+                Outer o => Of(o.U)
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int Matched(int id) {
+            mut v = 0
+            match Find(id) {
+                int k => v = k
+                Note n => v = n.Text.Bytes.Count
+                Missing => v = 0
+            }
+
+            return v
+        }
+
+        int MatchValue(int id) {
+            v = match Nested(id) {
+                int k => k
+                Outer o => Of(o.U)
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int Pick(int row, Shelf shelf, int id) {
+            if row == 0 {
+                return Read(id)
+            }
+
+            if row == 1 {
+                return Back(id).Marks.Count
+            }
+
+            if row == 2 {
+                return Ignored(id)
+            }
+
+            if row == 3 {
+                return Faced(id)
+            }
+
+            if row == 4 {
+                return Based(id)
+            }
+
+            if row == 5 {
+                return Method(shelf, id)
+            }
+
+            if row == 6 {
+                return Valued((int i) => Find(i), id)
+            }
+
+            if row == 7 {
+                return Moved(id)
+            }
+
+            if row == 8 {
+                return MovedThin(id)
+            }
+
+            if row == 9 {
+                return Rest(id)
+            }
+
+            if row == 10 {
+                return Effect(id)
+            }
+
+            if row == 11 {
+                return PlainCase(id)
+            }
+
+            if row == 12 {
+                return NestedCase(id)
+            }
+
+            if row == 13 {
+                return Matched(id)
+            }
+
+            return MatchValue(id)
+        }
+
+        int Run(int row, Shelf shelf) {
+            mut total = 0
+            for id in 1..<4 {
+                total = total + Pick(row, shelf, id)
+            }
+
+            return total
+        }
+
+        """;
+
+    // D9 with section 3: a `data` value whose union field holds a counted case, a plain data case with a list and a string, an instance
+    // and a list, let go of at its variable's end, on its variable's reassignment, with the list that holds it as an item and as the
+    // copy a call makes of it, and the same field in a class, the control; `Run` gives each row's value, the rows of the counting test
+    // and of the fenced program the same
+    internal const string UnionFields = """
+        data Missing
+
+        data Inner(List<int> Xs, string Name)
+
+        class Pen(string Name)
+
+        data Outer(Inner | Pen | List<int> | Missing U)
+
+        class Holder(Inner | Pen | List<int> | Missing U)
+
+        int Held(Inner | Pen | List<int> | Missing u) {
+            match u {
+                Inner n => return n.Xs.Count + n.Name.Bytes.Count
+                Pen p => return p.Name.Bytes.Count
+                List<int> l => return l.Count
+                Missing => return 0
+            }
+        }
+
+        Outer Make(int kind, int i) {
+            if kind == 0 {
+                return Outer(Inner([i, i], "inner {i}"))
+            }
+
+            if kind == 1 {
+                return Outer(Pen("pen {i}"))
+            }
+
+            return Outer([i, i + 1])
+        }
+
+        Holder Hold(int kind, int i) {
+            if kind == 0 {
+                return Holder(Inner([i, i], "inner {i}"))
+            }
+
+            if kind == 1 {
+                return Holder(Pen("pen {i}"))
+            }
+
+            return Holder([i, i + 1])
+        }
+
+        int Size(Outer o) => Held(o.U)
+
+        int Scope(int kind) {
+            o = Make(kind, 1)
+            return Size(o)
+        }
+
+        int Reassigned(int kind) {
+            mut o = Make(kind, 1)
+            n = Size(o)
+            o = Make(kind, 2)
+            return n + Size(o)
+        }
+
+        int Item(int kind) {
+            xs = [Make(kind, 1), Make(kind, 2)]
+            return Size(xs[0]) + Size(xs[1])
+        }
+
+        int Copied(int kind) {
+            o = Make(kind, 1)
+            return Size(copy o)
+        }
+
+        int Classed(int kind) {
+            h = Hold(kind, 1)
+            return Held(h.U)
+        }
+
+        int Run(int row, int kind) {
+            if row == 0 {
+                return Scope(kind)
+            }
+
+            if row == 1 {
+                return Reassigned(kind)
+            }
+
+            if row == 2 {
+                return Item(kind)
+            }
+
+            if row == 3 {
+                return Copied(kind)
+            }
+
+            return Classed(kind)
+        }
+
+        """;
+
+    // O5, O7: an arm of a postfix `else` that reads the case it holds and throws it with a bare `throw`, a list case and a plain data
+    // case with a list: the throw reads the case before any end of the arm lets go of it; a throw ends the program, so a program of
+    // it throws once
+    private const string ArmRethrows = """
+        data Missing
+
+        data Inner(List<int> Xs)
+
+        int | List<int> | Missing Listed(int id) {
+            if id == 1 {
+                return [id, 7, 9]
+            }
+
+            if id == 2 {
+                return Missing
+            }
+
+            return id
+        }
+
+        int | Inner | Missing Plain(int id) {
+            if id == 1 {
+                return Inner([id, 7, 9])
+            }
+
+            if id == 2 {
+                return Missing
+            }
+
+            return id
+        }
+
+        int ListRethrown(int id) {
+            v = Listed(id) else {
+                List<int> n => {
+                    print("seen {n.Count}")
+                    throw
+                }
+                Missing => 0
+            }
+
+            return v
+        }
+
+        int PlainRethrown(int id) {
+            v = Plain(id) else {
+                Inner n => {
+                    print("seen {n.Xs.Count}")
+                    throw
+                }
+                Missing => 0
+            }
+
+            return v
+        }
+
+        """;
+
+    // what each program of `ArmRethrows` prints before its throw: the success, the case no arm throws, and the arm's read of its case
+    private static readonly string[] RethrownPrint = ["3", "0", "seen 3"];
+
+    // the environments of fields of a function type, made, replaced and let go of with their instances each round
+    private const string FunctionFieldRounds = """
+        class Button(string Name, mut () => int OnClick)
+
+        () => int Counting(int n) {
+            mut xs = List<int>()
+            for i in 0..<n {
+                xs.Add(i)
+            }
+
+            return () => xs.Count
+        }
+
+        mut round = 0
+        mut total = 0
+        while round < 3000 {
+            round = round + 1
+            b = Button("b", Counting(1000))
+            b.OnClick = Counting(1000)
+            total = total + b.OnClick()
+        }
+
+        print(round)
+        print(total)
+        """;
+
     // `weak` references (R3): a field, a variable, a parameter, a result, a list's item and a data value's field; a target freed while
     // weak references to it are held, whose block stays until the last of them lets go; a temporary target, null once its statement
     // ends; a read held in a variable, which keeps its target; a test that narrows a field; the text of a list of weak references; the
@@ -2764,6 +3775,323 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         "9",
         "-1",
         "5 6 quiet 5", // an override without `pub`, called through the base, inside its class and by the base's `Text`
+    ];
+
+    // interfaces (K6, K7), each value of one the instance's address and its class's table for the interface: calls through that
+    // table, a class whose base names the interface, a base that names two, a `void` method with parameters, a `mut` one among them,
+    // an own `pub` method where the base has a private one, an interface value printed by its `Text` (A10), held by a `data` value's
+    // field, in a list, nullable, compared and used as a map's key, whose class decides its equality (K13), and a case of a union
+    private const string Interfaces = """
+        interface Shape {
+            int Area()
+            string Text()
+        }
+
+        interface Named {
+            string Name()
+            void Rename(string to, int times)
+        }
+
+        interface Bumper {
+            void Bump(mut int m)
+        }
+
+        class Base(mut string Label) : Shape, Bumper {
+            pub virtual int Area() => 1
+            pub string Text() => "{Label} {Area()}"
+            pub virtual void Bump(mut int m) {
+                m = m + 1
+            }
+        }
+
+        class Square(int Side) : Base, Named {
+            pub override int Area() => Side * Side
+            pub override void Bump(mut int m) {
+                m = m + Side
+            }
+            pub string Name() => "square {Side}"
+            pub void Rename(string to, int times) {
+                for i in 0..<times {
+                    Label = "{Label}{to}"
+                }
+            }
+        }
+
+        class Dot(int X) : Shape {
+            pub int Area() => 0
+            pub string Text() => "dot {X}"
+        }
+
+        class Step(int By) : Bumper {
+            pub void Bump(mut int m) {
+                m = m + By
+            }
+        }
+
+        class Hidden {
+            int Area() => 100
+
+            pub int Use() => Area()
+        }
+
+        class Shown : Hidden, Shape {
+            pub int Area() => 5
+            pub string Text() => "shown"
+        }
+
+        class Tag(string V) : Named equal by V {
+            pub string Name() => V
+            pub void Rename(string to, int times) {
+                print("tag {to} {times}")
+            }
+        }
+
+        interface Greeter {
+            string Greet(int times)
+        }
+
+        class Hello(string N) : Greeter {
+            pub string Greet(int times) => "{N} {times}"
+        }
+
+        class Keep(mut Greeter Item) {
+            pub int Reset() {
+                Item = Hello("other")
+                return 1
+            }
+        }
+
+        data Holder(Shape S, int K)
+
+        int Total(List<Shape> all) {
+            mut t = 0
+            for s in all {
+                t = t + s.Area()
+            }
+            return t
+        }
+
+        string Show(Named? x) {
+            if x == null {
+                return "none"
+            }
+            return x.Name()
+        }
+
+        int | Shape Pick(int k) {
+            if k > 1 {
+                return Square("p", k)
+            }
+
+            if k > 0 {
+                return Dot(k)
+            }
+
+            return k
+        }
+
+        Base b = Square("sq", 3)
+        Shape fromBase = b
+        List<Shape> shapes = [Base("b"), Square("s", 2), Dot(7), fromBase]
+        print(Total(shapes))
+        for s in shapes {
+            print(s)
+        }
+        print("{shapes[2]} and {shapes[1].Area()}")
+        sq = Square("x", 4)
+        Named n = sq
+        n.Rename("!", 2)
+        print(sq.Label)
+        print(Show(n))
+        print(Show(null))
+        print(Show(Tag("t")))
+        Tag("u").Rename("v", 3)
+        h = Holder(Dot(1), 5)
+        print(h)
+        Named a = Tag("k")
+        Named c = Tag("k")
+        Named d = sq
+        print("{a == c} {a == d} {d == n} {a == Tag("z")}")
+        mut names = Map<Named, int>()
+        names[a] = 1
+        names[c] = 2
+        names[d] = 3
+        names[Tag("other")] = 4
+        print("{names.Count} {names[Tag("k")] ?? 0} {names[n] ?? 0} {names[Square("x", 4)] ?? 0}")
+        mut Shape? maybe = null
+        print(maybe == null)
+        maybe = Dot(3)
+        print(maybe)
+        for i in 0..<3 {
+            print(match Pick(i) {
+                int v => "int {v}"
+                Shape s => "{s} {s.Area()}"
+            })
+        }
+        y = Pick(3) else {
+            Shape s => s.Area()
+        }
+        print(y)
+        mut count = 1
+        List<Bumper> bumpers = [Step(2), Base("q"), b, sq]
+        for bump in bumpers {
+            bump.Bump(mut count)
+        }
+        print(count)
+        Shape shown = Shown()
+        print("{shown.Area()} {Shown().Use()}")
+        mut j = 7
+        keep = Keep(Hello("first {j}"))
+        print(keep.Item.Greet(keep.Reset()))
+        """;
+
+    private static readonly string[] InterfacesPrint =
+    [
+        "14", // each item's `Area` through its interface's table, the derived class's override among them
+        "b 1", // the base's `Text` calls the override of the instance's class
+        "s 4",
+        "dot 7",
+        "sq 9", // a value of the base type made one of the interface, through the table of the instance's class
+        "dot 7 and 4",
+        "x!!", // a `void` method called through the interface writes the instance's field
+        "square 4",
+        "none",
+        "t",
+        "tag v 3",
+        "Holder { S = dot 1, K = 5 }",
+        "true false true false", // K13: `Tag` compares by `V`, `Square` by identity, through the interface
+        "3 2 3 0",
+        "true",
+        "dot 3",
+        "int 0", // an interface as a case of a union
+        "dot 1 0",
+        "p 4 4",
+        "9",
+        "11", // a `mut` parameter through the second interface a base names, a leaf's method and a derived class's override among them
+        "5 100", // K7: the class's own `pub` method implements the interface where its base has a private one of that signature
+        "first 7 1", // the receiver of a call through an interface, read from a field the argument assigns: its own count keeps it
+    ];
+
+    // arms of a class over a value of an interface, of a base class, of a `T?`, of a union and of a call's other cases (C4, O5, K6;
+    // the owner, 2026-11-02, #110): the instance's class is the arm's or derives from it, one comparison with the class's table for
+    // the interface where the arm's class has no base and no derived class, one with the class's table where nothing derives from
+    // it, and else a walk through the tables' links, two steps from a leaf up to its base's base among them; the arm's name holds
+    // the instance past the end of a temporary subject and past an assignment over the field the subject was read from
+    private const string ClassArms = """
+        interface Shape {
+            int Area()
+        }
+
+        class Dot : Shape {
+            pub int Area() => 1
+        }
+
+        class Base(int N) : Shape {
+            pub virtual int Area() => N
+        }
+
+        class Mid(int M) : Base(M) {
+            pub override int Area() => M * 10
+        }
+
+        class Leaf(int L) : Mid(L)
+
+        class Other(int O) : Base(O)
+
+        class Box(mut Shape? Held)
+
+        string Kind(Shape s) => match s {
+            Dot d => "dot {d.Area()}"
+            Leaf l => "leaf {l.L} {l.Area()}"
+            Mid m => "mid {m.M} {m.Area()}"
+            Base b => "base {b.N}"
+            else => "other"
+        }
+
+        string Root(Shape s) => match s {
+            Base b => "base {b.N} {b.Area()}"
+            else => "not"
+        }
+
+        string Of(Base b) => match b {
+            Leaf l => "leaf {l.L}"
+            Mid m => "mid {m.M}"
+            else => "base {b.N}"
+        }
+
+        string Opt(Base? b) => match b {
+            null => "none"
+            Mid m => "mid {m.M}"
+            else => "some"
+        }
+
+        string Either(int | Shape v) => match v {
+            int n => "int {n}"
+            Mid m => "mid {m.M}"
+            else => "shape"
+        }
+
+        int | Shape Pick(int n) {
+            if n == 0 {
+                return 5
+            }
+
+            if n == 1 {
+                return Mid(6)
+            }
+
+            return Dot()
+        }
+
+        int Got(int n) {
+            x = Pick(n) else {
+                Mid m => m.M
+                Dot => 1
+                else => -1
+            }
+            return x
+        }
+
+        Shape Make(int k) => Leaf(k)
+
+        List<Shape> all = [Dot(), Base(2), Mid(3), Leaf(4), Other(5)]
+        for s in all {
+            print(Kind(s))
+        }
+        print("{Root(Leaf(6))} {Root(Dot())}")
+        print("{Of(Base(2))} {Of(Mid(3))} {Of(Leaf(4))} {Of(Other(5))}")
+        print("{Opt(null)} {Opt(Leaf(8))} {Opt(Other(9))}")
+        print("{Either(1)} {Either(Leaf(2))} {Either(Dot())}")
+        print("{Got(0)} {Got(1)} {Got(2)}")
+        print(match Make(7) {
+            Mid m => "made {m.M}"
+            else => "none"
+        })
+        box = Box(Mid(4))
+        match box.Held {
+            null => print("empty")
+            Mid m => {
+                box.Held = null
+                print("kept {m.M} {m.Area()} {box.Held == null}")
+            }
+            else => print("other")
+        }
+        """;
+
+    private static readonly string[] ClassArmsPrint =
+    [
+        "dot 1", // a class with no base and no derived class, by its table for the interface
+        "base 2", // a walk from the instance's class to the arm's
+        "mid 3 30",
+        "leaf 4 40", // a class nothing derives from, by its own table read from its table for the interface
+        "base 5",
+        "base 6 60 not", // two steps up, and the override of the instance's class through the arm's name
+        "base 2 mid 3 leaf 4 base 5", // over a base class
+        "none mid 8 some", // over a `T?`
+        "int 1 mid 2 shape", // over a union
+        "5 6 1", // over a call's other cases
+        "made 7", // a temporary subject
+        "kept 4 40 true", // the arm's name holds the instance the field let go of
     ];
 
     // instances made and let go of through every way out of a block, as the lists' rounds take them: a variable, a field assigned
@@ -3109,6 +4437,72 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         print(total)
         """;
 
+    // instances made and let go of as an interface, through every way out of a block: a variable, a field assigned over, a `return`,
+    // a `continue`, a result nothing holds, a lambda's environment, a list's item and a map's key, each holding a chain of links
+    private const string InterfaceRounds = """
+        interface Sized {
+            int Size()
+        }
+
+        class Link(int V, Link? Next)
+
+        class Bag(mut Link? Chain, List<int> Xs) : Sized {
+            pub virtual int Size() => Xs.Count
+        }
+
+        class Pack(int Extra) : Bag {
+            pub override int Size() => Xs.Count + Extra
+        }
+
+        class Box(mut Sized? Inner)
+
+        Sized Make(int n) {
+            mut xs = List<int>()
+            mut Link? chain = null
+            for i in 0..<n {
+                xs.Add(i)
+                chain = Link(i, chain)
+            }
+
+            if n % 2 == 0 {
+                return Bag(chain, xs)
+            }
+
+            Bag b = Pack(chain, xs, 0)
+            return b
+        }
+
+        mut round = 0
+        mut total = 0
+        while round < 3000 {
+            round = round + 1
+            a = Make(100)
+            box = Box(a)
+            box.Inner = Make(101)
+            box.Inner = null
+            for j in 0..<3 {
+                c = Make(100)
+                if j == 1 {
+                    continue
+                }
+
+                total = total + c.Size()
+            }
+
+            Make(100)
+            f = () => a.Size()
+            mut all = List<Sized>()
+            all.Add(Make(100))
+            mut keys = Map<Sized, int>()
+            keys[a] = 1
+            keys[Make(10)] = 2
+            total = total + f() + all[0].Size() + keys.Count - 202
+        }
+
+        print(round)
+        print(total)
+        """;
+
     // every way out of a block a map is held in, round after round: the end of a block, a `return`, a `break`, a `continue`, a
     // result nothing holds, the body of a `void` function, a `with`, a copy written to, a lambda's environment, a list of maps, a map
     // of maps whose entry is written over, a map of strings whose value and key a write over a key lets go of, and entries kept, made
@@ -3213,6 +4607,17 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         return Toolchain.Run(toolchain.Build(compilation.Program, name));
     }
 
+    // A program built as `BuildAndRun` builds it and run with `KURZ_THREADS` set to 1, on one thread (U35), for a program whose
+    // expectation follows that thread's order of the actors, first in, first out, as a corpus case marked `// threads: 1` does, and with
+    // `KURZ_TRACE` set to 0, where `BuildAndRun` leaves the trace on, so that the error line stands alone on standard error, as
+    // `ActorTests` runs its programs.
+    private (int Code, IReadOnlyList<string> Output, string Error) BuildAndRunOne(string text, CheckedRuntime runtime, string name)
+    {
+        var compilation = Compile(text, runtime);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        return Toolchain.Run(toolchain.Build(compilation.Program, name), "0", "1");
+    }
+
     private static void Ran((int Code, IReadOnlyList<string> Output, string Error) run, int code, string[] lines, string error)
     {
         Assert.Equal(lines, run.Output);
@@ -3231,7 +4636,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     internal static CheckedRuntime Edited(params (string Path, string Old, string New)[] edits) => EditedFor(Builder.HostTarget!.Value, edits);
 
     /// <summary>As <see cref="Edited"/>, the runtime and the standard library of <paramref name="target"/>.</summary>
-    private static CheckedRuntime EditedFor(Target target, (string Path, string Old, string New)[] edits)
+    internal static CheckedRuntime EditedFor(Target target, (string Path, string Old, string New)[] edits)
     {
         var files = Runtime.Files.Select(f =>
         {
@@ -3254,7 +4659,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     private static string TargetFile => $"runtime/{Runtime.Directory(Builder.HostTarget!.Value)}/{Runtime.Directory(Builder.HostTarget!.Value)}.kz";
 
     /// <summary>The runtime of this machine's target whose system gives 16 pieces of memory and refuses every request after them.</summary>
-    private static CheckedRuntime Budget() => Edited((TargetFile, "pub byte* Memory(long bytes) {", """
+    internal static CheckedRuntime Budget() => Edited((TargetFile, "pub byte* Memory(long bytes) {", """
         thread static mut long pieces = 0
 
         pub byte* Memory(long bytes) {
@@ -3275,12 +4680,13 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         """));
 
     /// <summary>
-    /// The runtime of this machine's target whose system gives the pieces of a mebibyte the allocator carves its blocks of up to 262144
-    /// bytes from, and refuses every other request: a block of its own, which a larger request takes, is refused.
+    /// The runtime of this machine's target whose system gives the mappings of 2 mebibytes the allocator takes its aligned pieces of a
+    /// mebibyte from, which it carves the pages of its blocks of up to 262144 bytes from, and refuses every other request: a block of its
+    /// own, which a larger request takes, is refused.
     /// </summary>
     private static CheckedRuntime PiecesOnly() => Edited((TargetFile, "pub byte* Memory(long bytes) {", """
         pub byte* Memory(long bytes) {
-            if bytes != 1048576 {
+            if bytes != 2097152 {
                 return null
             }
 
@@ -3360,6 +4766,39 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     private static readonly (string Path, string Old, string New) KeptNone = ("std/std.kz", "keptBytes + bytes <= 33554432", "keptBytes + bytes <= 0");
 
     /// <summary>
+    /// The edit of the runtime that has <c>eprint("end actors")</c> end every actor of the program, its heap freed whole as at the end of the
+    /// program (U13; design record, section 3), and write nothing, so that the top-level code reads after it what it holds of the actors.
+    /// </summary>
+    internal static readonly (string Path, string Old, string New) EndingActors = ("runtime/common/runtime.kz", "pub void Print(int fd, string text, string file, int line) {\n", """
+        bool Ending(string text) {
+            ending = "end actors"
+            if text.Bytes.Count != ending.Bytes.Count {
+                return false
+            }
+
+            raw {
+                mut long i = 0
+                while i < 10 {
+                    if text.Pointer[i] != ending.Pointer[i] {
+                        return false
+                    }
+
+                    i = i + 1
+                }
+            }
+
+            return true
+        }
+
+        pub void Print(int fd, string text, string file, int line) {
+            if fd == 2 && Ending(text) {
+                EndActors()
+                return
+            }
+
+        """);
+
+    /// <summary>
     /// The runtime of this machine's target whose `Memory` and `Resize` count the bytes the system gives, by a `Memory` and by the
     /// growth of a `Resize`, none of them counted back by `Release`, and whose `Memory` refuses a request that takes them past
     /// <paramref name="limit"/>; a `Resize` is counted and not refused, since `Reallocate` takes a kept block after a refused one.
@@ -3405,13 +4844,77 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             byte* Resized(byte* p, long bytes, long grown) {
             """));
 
+    /// <summary>
+    /// The fenced allocator gives the memory of a freed block's pages back to the system (<see cref="Fence"/>, Linux): a program that
+    /// grows 2,000 lists of 512 items, one at a time, peaks under the fence at less than 32 MiB, the line <c>VmHWM</c> of its
+    /// <c>/proc/self/status</c>, where a fence that makes a freed block's pages inaccessible and keeps them, its edit without the
+    /// <c>madvise</c>, holds every page it ever gave and peaks at more than twice as much, the positive control.
+    /// </summary>
+    [Fact]
+    public void The_fence_gives_the_memory_of_a_freed_block_back_to_the_system()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return; // the fence decommits a freed block's pages on Windows, where no `/proc/self/status` reads the peak
+        }
+
+        const string text = """
+            long | IoError Peak() {
+                bytes = File.ReadAll("/proc/self/status")
+                text = string.FromUtf8(bytes) else {
+                    InvalidUtf8 => ""
+                }
+
+                for line in text.Split('\n') {
+                    if line.StartsWith("VmHWM:") {
+                        return long.Parse(line.Replace("VmHWM:", "").Replace("kB", "").Trim()) else {
+                            ParseError => -1
+                        }
+                    }
+                }
+
+                return -1
+            }
+
+            mut total = 0
+            for round in 0..<2000 {
+                mut xs = List<int>()
+                for i in 0..<512 {
+                    xs.Add(i)
+                }
+
+                total = total + xs.Count
+            }
+
+            print(total)
+            match Peak() {
+                long kb => print(kb)
+                IoError e => print(e)
+            }
+
+            """;
+        var given = BuildAndRun(text, Fenced, "fence-given-back");
+        Assert.Equal((0, ""), (given.Code, given.Error));
+        Assert.Equal("1024000", given.Output[0]);
+        var kept = Fence.Select(e => e.New.Contains("madvise(Ptr<void>", StringComparison.Ordinal) ? (e.Path, e.Old, e.New[..e.New.IndexOf('\n', StringComparison.Ordinal)]) : e).ToArray();
+        Assert.Single(Fence, e => e.New.Contains("madvise(Ptr<void>", StringComparison.Ordinal));
+        var held = BuildAndRun(text, Edited(kept), "fence-kept");
+        Assert.Equal((0, ""), (held.Code, held.Error));
+        var (givenPeak, heldPeak) = (long.Parse(given.Output[1], CultureInfo.InvariantCulture), long.Parse(held.Output[1], CultureInfo.InvariantCulture));
+        Assert.True(givenPeak is > 0 and < 32 * 1024, $"the fenced run peaked at {givenPeak} kB");
+        Assert.True(heldPeak > 2 * givenPeak, $"the run that keeps the pages peaked at {heldPeak} kB, the fenced one at {givenPeak} kB");
+    }
+
     /// <summary>The line the fenced allocator's `Free` writes to the error stream before it ends the process (<see cref="Fence"/>).</summary>
     private const string FreeSizeLine = "fence: Free was given a size other than its block was allocated with\n";
 
     /// <summary>
     /// The edits that make the allocator take every block from pages of its own, which end at a page the system makes inaccessible,
     /// as Electric Fence places a block by default, and make them unreachable when the block is freed, so that a write past a
-    /// block's end and a read or a write of a freed block end the process with the system's signal; nothing is used again. A block
+    /// block's end and a read or a write of a freed block end the process with the system's signal; nothing is used again, and the
+    /// memory of a freed block's pages goes back to the system while its addresses stay inaccessible, so that a run holds the memory
+    /// of the blocks it has not freed alone: a program that makes and frees millions of blocks, as the searches of a `Regex` do,
+    /// runs in the memory a program of its live blocks takes. A block
     /// ends where its size rounded up to 16 ends, so that its address stays a multiple of 16, as the allocation entry gives it: a
     /// write past the size asked for that stays within that rounding is not seen by the page after it. The block's header holds the
     /// size the allocation asked for, and `Free` holds the size it is given against it: another size writes
@@ -3432,12 +4935,12 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         [
             ("std/std.kz", "if size > 262144 {", "if size >= 0 {"),
             ("std/std.kz", "keptBytes + bytes <= 33554432", "keptBytes + bytes <= 0"),
-            // the size the allocation asked for, in the header's second word, which only a kept block uses
-            ("std/std.kz", "            if p != null {\n                p = p + 16\n", "            if p != null {\n                *Ptr<long>(p + 8) = size\n                p = p + 16\n"),
-            ("std/std.kz", "                moved = p\n", "                *Ptr<long>(block + 8) = grown\n                moved = p\n"),
+            // the size the allocation asked for, in the header's fifth word, which no field takes
+            ("std/std.kz", "            if p != null {\n                Enlist(heap, p)\n", "            if p != null {\n                *Ptr<long>(p + 32) = size\n                Enlist(heap, p)\n"),
+            ("std/std.kz", "                moved = p\n", "                *Ptr<long>(block + 32) = grown\n                moved = p\n"),
             ("std/std.kz", "            long bytes = *Ptr<long>(block)\n",
                 "            long bytes = *Ptr<long>(block)\n" +
-                "            if *Ptr<long>(block + 8) != size {\n" +
+                "            if *Ptr<long>(block + 32) != size {\n" +
                 $"                string line = \"{FreeSizeLine.Replace("\n", "\\n", StringComparison.Ordinal)}\"\n" +
                 $"                sys.Write(2, line.Pointer, {Encoding.UTF8.GetByteCount(FreeSizeLine)})\n" +
                 "                block[bytes] = 1\n" + // the first byte of the page after the block's end
@@ -3487,8 +4990,13 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
                     "    return p\n" +
                     "}\n\n" +
                     "byte* Mapped(long bytes) {"),
-                // PROT_NONE from the first of the block's pages: the pages stay mapped
-                (file, "munmap(Ptr<void>(p), bytes)", "mprotect(Ptr<void>(p + bytes - (bytes + 4095) / 4096 * 4096), (bytes + 4095) / 4096 * 4096, 0)"),
+                // the block's pages, from the first, made inaccessible (`mprotect` with `PROT_NONE`) and then given back to the system
+                // (`madvise` with `MADV_DONTNEED`, 4): the pages stay mapped, as MEM_DECOMMIT keeps them reserved on Windows, in a
+                // mapping with the flags of its neighbours, which the system joins with them, so that the count of mappings stays low
+                (file, "    int mprotect(void* address, long length, int protection)", "    int mprotect(void* address, long length, int protection)\n    int madvise(void* address, long length, int advice)"),
+                (file, "munmap(Ptr<void>(p), bytes)",
+                    "mprotect(Ptr<void>(p + bytes - (bytes + 4095) / 4096 * 4096), (bytes + 4095) / 4096 * 4096, 0)\n" +
+                    "        madvise(Ptr<void>(p + bytes - (bytes + 4095) / 4096 * 4096), (bytes + 4095) / 4096 * 4096, 4)"),
                 (file, "pub byte* Resize(byte* p, long bytes, long grown) {", "pub byte* Resize(byte* p, long bytes, long grown) {\n    return null\n}\n\nbyte* Resized(byte* p, long bytes, long grown) {"),
             ];
     }
@@ -3515,6 +5023,9 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(BuildAndRun(Weak, toolchain.Runtime, "weak-values"), 0, WeakPrint, "");
         Ran(BuildAndRun(Equality, toolchain.Runtime, "class-equality"), 0, EqualityPrint, "");
         Ran(BuildAndRun(Inheritance, toolchain.Runtime, "class-inheritance"), 0, InheritancePrint, "");
+        Ran(BuildAndRun(FunctionFields, toolchain.Runtime, "function-fields"), 0, FunctionFieldsPrint, "");
+        Ran(BuildAndRun(Interfaces, toolchain.Runtime, "class-interfaces"), 0, InterfacesPrint, "");
+        Ran(BuildAndRun(ClassArms, toolchain.Runtime, "class-arms"), 0, ClassArmsPrint, "");
     }
 
     [Fact]
@@ -3639,7 +5150,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         """;
 
     private const string HandleTarget = """
-        class Log(mut File Out) {
+        class Journal(mut File Out) {
             pub int Swap(File next) {
                 Out = next
                 return 2
@@ -3655,13 +5166,13 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         void | IoError Run() {
             File.WriteAll("held-read.txt", "abc".Bytes)
-            log = Log(File.Open("held-read.txt"))
+            log = Journal(File.Open("held-read.txt"))
             mut buffer = Bytes()
             print(log.Out.Read(mut buffer, log.Swap(File.Open("held-read.txt"))))
             print(log.Out.Read(mut buffer, 5))
             print(log.ReadOwn(mut buffer, File.Open("held-read.txt")))
             print(log.Out.Read(mut buffer, 5))
-            out = Log(File.Create("held-write.txt"))
+            out = Journal(File.Create("held-write.txt"))
             out.Out.Write(out.Again(File.Create("held-other.txt")))
             print(File.ReadAll("held-write.txt").Count)
             print(File.ReadAll("held-other.txt").Count)
@@ -3692,6 +5203,9 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(BuildAndRun(ListWrites, fenced, "list-writes-fenced"), 0, ListWritesPrint, "");
         Ran(BuildAndRun(Fields, fenced, "field-collections-fenced"), 0, FieldsPrint, "");
         Ran(BuildAndRun(Classes, fenced, "classes-fenced"), 0, ClassesPrint, "");
+        Ran(BuildAndRun(DataBodies, fenced, "data-bodies-fenced"), 0, DataBodiesPrint, "");
+        Ran(BuildAndRun(DataBodyFields, fenced, "data-body-fields-fenced"), 0, DataBodyFieldsPrint, "");
+        Ran(BuildAndRun(AsmPlaces, fenced, "asm-places-fenced", "raw"), 0, AsmPlacesPrint, "");
         // a key of `SortBy` that changes the list it sorts through the instance whose field holds it, by a replacement, by an `Add` and
         // from inside a method, and of strings, whose items the replaced block lets go of: the list read is held across the keys and the
         // change stands (X8, section 12, the owner, 2026-11-01, "Change stands, as C#"); a key that frees the instance whose field holds
@@ -3724,7 +5238,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 }
             }
 
-            class Log(mut List<int> Items, mut List<int> Seen) {
+            class Journal(mut List<int> Items, mut List<int> Seen) {
                 pub int Read(int x) {
                     Seen.Add(Items.Count)
                     if x == 3 {
@@ -3770,16 +5284,496 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             r = Bag([3, 1, 2])
             r.Items.SortBy(x => r.Items.Count - x)
             print(r.Items[1])
-            l = Log([3, 1, 2], [9])
+            l = Journal([3, 1, 2], [9])
             l.Items.SortBy(x => l.Read(x))
             print(l.Seen)
             print(l.Items[0])
 
             """;
         Ran(BuildAndRun(sortByChange, fenced, "sortby-change-fenced"), 0, ["1", "0", "6", "3", "20", "0", "z", "2", "0", "[1, 2, 3]", "[0]", "2", "[9, 3, 1, 1]", "0"], "");
+
+        // Y6: the failure of a `check` shows each side after its text, and the `Text()` of the left side replaces the field the right
+        // side was read through, a `mut` parameter, the place of its caller's, whose read takes no count of its own where nothing after it
+        // in the statement calls (a field read holds its block to the statement's end); the path of the failure counts each side before it
+        // makes a text, so that the right side's text reads the instance the field held, and lets go of both after
+        const string checkOperands = """
+            class Box(mut Probe Right) {
+                pub void Run(Probe left) {
+                    Check(left, mut Right)
+                }
+
+                void Check(Probe left, mut Probe right) {
+                    check left == right
+                }
+
+                pub void Swap() {
+                    Right = Probe(null, 9)
+                }
+            }
+
+            class Probe(mut weak Box? Home, int N) {
+                pub string Text() {
+                    if Home != null {
+                        Home.Swap()
+                    }
+
+                    return "probe {N}"
+                }
+            }
+
+            first = Probe(null, 1)
+            box = Box(Probe(null, 2))
+            first.Home = box
+            box.Run(first)
+
+            """;
+        Ran(BuildAndRun(checkOperands, fenced, "check-operands-fenced"), 1, [], "error: check-failed at program.kz:7:\nleft == right (probe 1 == probe 2)\n");
+        // U17, M7: a call that waits parks its message, and a call of its chain runs the actor's own methods while it waits (section 6,
+        // "Deadlocks", layer 1), so that one assigns a field the parked message read: a field passed to a `mut` parameter and read before
+        // the wait, or before a direct call of the method that assigns it, which the count of such a read holds to its statement's end; a
+        // field as an argument before the wait, a `for` over a field whose body waits and a key of `SortBy` that waits, which hold what
+        // they read as they hold it across any call; `this` inside the key's lambda is no callback of U57, since a lambda can cross into
+        // another actor's message (U12; the owner, 2026-11-20, #519, comment 7051071630, T49 (c) and T61 (a)), and `vouch`
+        // takes `Valid`'s call out of U56's loop, a promise nothing checks (U58)
+        const string actorWaits = """
+            actor Store(Checker Check) {
+                mut List<int> items = [1, 2, 3]
+
+                pub int Waits() => Waited(mut items)
+
+                pub int Direct() => Cleared(mut items)
+
+                int Waited(mut List<int> xs) => Sum(xs, Check.Valid(this))
+
+                int Cleared(mut List<int> xs) => Sum(xs, Clear())
+
+                pub int Passed() => Sum(items, Check.Valid(this))
+
+                pub int Looped() {
+                    mut total = 0
+                    for x in items {
+                        total = total + x + Check.Valid(this)
+                    }
+
+                    return total
+                }
+
+                pub List<int> Sorted() {
+                    items.SortBy(x => Check.Valid(this) - x)
+                    return items
+                }
+
+                int Sum(List<int> xs, int k) => xs[0] + xs[1] + xs[2] + k
+
+                pub void Reset() {
+                    items = [7, 8, 9, 10]
+                }
+
+                int Clear() {
+                    items = [7, 8, 9, 10]
+                    return 0
+                }
+            }
+
+            actor Checker {
+                pub int Valid(Store store) {
+                    vouch store.Reset()
+                    return 0
+                }
+            }
+
+            c = spawn Checker()
+            print(spawn Store(c).Waits())
+            print(spawn Store(c).Direct())
+            print(spawn Store(c).Passed())
+            print(spawn Store(c).Looped())
+            print(spawn Store(c).Sorted())
+
+            """;
+        Ran(BuildAndRun(actorWaits, fenced, "actor-waits-fenced"), 0, ["6", "6", "6", "6", "[7, 8, 9, 10]"], "");
+        // U12 (the owner, 2026-11-15, #519, comment 6896192351, Q2, Q3): a field's list copied as it crosses, beside a later argument's call
+        // that waits and lets in a call of its chain that replaces the field, a read the statement holds to its end, so that the
+        // replacement frees nothing the statement reads, before the copy or after it (the order is what
+        // `corpus/actors/copy-left-to-right.kz` shows); the copy keeps the instance two items hold as one, and the weak link of another item points at it; and a field's instance given as a
+        // result, copied before the method's count of it is let go of, which the field keeps for the next call, and a result's weak link to
+        // an instance the result does not hold, null on arrival as the copy holds no copy of its target (Q3); and two arguments of one
+        // message that reach one instance, between which a call that waits lets in a call of the chain whose result crosses in a session of
+        // its own, arrive as one copy, the call's memo unharmed by the crossing in between (section 6)
+        const string actorCrossing = """
+            class Item(string Name, mut int V, mut weak Item? Twin)
+            class Label(string Text)
+            class Pin(weak Label? L)
+
+            actor Sink(Label Kept) {
+                pub string Take(List<Item> got, int k) {
+                    first = got[0]
+                    first.V = first.V + 1
+                    t = got[1].Twin
+                    if t != null {
+                        return "{got[2].V} {t.Name} {t == got[0]} {k}"
+                    }
+
+                    return "none"
+                }
+
+                pub Label Give() => Kept
+
+                pub Pin Mark() => Pin(Kept)
+
+                pub string Both(Item x, string k, Item y) {
+                    x.V = x.V + 100
+                    return "{y.V} {k}"
+                }
+            }
+
+            actor Store(Checker Check, Sink Target) {
+                mut List<Item> items = []
+
+                pub string Pass() {
+                    a = Item("a {Check.Name()}", 1, null)
+                    items = [a, Item("b", 2, a), a]
+                    return Target.Take(copy items, Check.Valid(this))
+                }
+
+                pub void Reset() {
+                    items = []
+                }
+
+                pub string Twice() {
+                    one = Item("one", 1, null)
+                    return Target.Both(copy one, Check.Fresh(this), copy one)
+                }
+
+                pub Label Made() => Label("made")
+            }
+
+            actor Checker {
+                pub string Name() => "x"
+
+                pub int Valid(Store store) {
+                    store.Reset()
+                    return 0
+                }
+
+                pub string Fresh(Store store) {
+                    m = store.Made()
+                    return m.Text
+                }
+            }
+
+            word = "label"
+            sink = spawn Sink(Label("kept {word}"))
+            print(spawn Store(spawn Checker(), sink).Pass())
+            print(sink.Give().Text)
+            print(sink.Give().Text)
+            print(sink.Mark().L == null)
+            print(spawn Store(spawn Checker(), sink).Twice())
+
+            """;
+        Ran(BuildAndRun(actorCrossing, fenced, "actor-crossing-fenced"), 0, ["2 a x true 0", "kept label", "kept label", "true", "101 made"], "");
+        // U12, U21: a message whose list crossed into its callee's heap before the call of the argument after it, which waits, while the callee
+        // crashes, which frees that heap, and restarts (U22): built in a heap of its own and copied into the callee's heap of the moment
+        // it is queued (Emitter.EmitMessage), so that the new instance reads the list the call gave it
+        const string actorCrashWait = """
+            actor Slow {
+                pub int Get() => 7
+            }
+
+            actor Box {
+                pub void Boom() {
+                    throw "boom"
+                }
+
+                pub int Sum(List<int> xs, int k) {
+                    mut total = k
+                    for x in xs {
+                        total = total + x
+                    }
+
+                    return total
+                }
+            }
+
+            b = spawn Box()
+            s = spawn Slow()
+            send b.Boom()
+            print(b.Sum([10, 20, 30], s.Get()))
+
+            """;
+        var crashWait = BuildAndRun(actorCrashWait, fenced, "actor-crash-wait-fenced");
+        var (crashed, others) = ActorTests.Logged(crashWait.Error);
+        Assert.Equal(["Box#1 crashed: thrown \"boom\" at program.kz:7"], crashed);
+        Ran((crashWait.Code, crashWait.Output, others), 0, ["67"], "");
+        // U12, U21: the same where the argument that waits comes before the list that crosses, to a callee that crashed once before the
+        // call, so that the crash during the wait empties its first heap instead of freeing a later one: the heap taken before the wait
+        // took the message and the list's copy (the review of pull request 554, T4), so the message is built in a heap of its own
+        // wherever any argument can wait (Emitter.EmitMessage)
+        const string actorCrashWaitFirst = """
+            actor Slow {
+                pub int Get() => 7
+            }
+
+            actor Box {
+                pub void Boom() {
+                    throw "boom"
+                }
+
+                pub int Ping() => 1
+
+                pub int Sum(int k, List<int> xs) {
+                    mut total = k
+                    for x in xs {
+                        total = total + x
+                    }
+
+                    return total
+                }
+            }
+
+            b = spawn Box()
+            s = spawn Slow()
+            send b.Boom()
+            print(b.Ping())
+            send b.Boom()
+            print(b.Sum(s.Get(), [10, 20, 30]))
+
+            """;
+        var crashWaitFirst = BuildAndRun(actorCrashWaitFirst, fenced, "actor-crash-wait-first-fenced");
+        var (crashedFirst, othersFirst) = ActorTests.Logged(crashWaitFirst.Error);
+        Assert.Equal(["Box#1 crashed: thrown \"boom\" at program.kz:7", "Box#1 crashed: thrown \"boom\" at program.kz:7"], crashedFirst);
+        Ran((crashWaitFirst.Code, crashWaitFirst.Output, othersFirst), 0, ["1", "67"], "");
+        // U6, U12, U20, U21: a message whose callee ends during the wait of an argument, as the child of a supervisor that crashed, which
+        // frees its heap whole, its first page with it, and its slot of the table (section 6, the owner, 2026-11-16, #519, comment
+        // 6919351399): built in a heap of its own (Emitter.EmitMessage) and copied at its queueing into the heap the top-level code
+        // allocates in, since the reference finds no actor (the runtime's `ActorHeap`), so that no block of the freed heap is written, and
+        // the call raises `actor-gone` at its line; on one thread, whose order runs `Boom` in the wait of the argument, where worker threads
+        // can run `Sum` before the crash of `Parent` ends its child
+        const string actorEndWait = """
+            actor Slow {
+                pub int Get() => 7
+            }
+
+            actor Box {
+                pub int Sum(List<int> xs, int k, List<int> ys) => xs[0] + k + ys[2]
+            }
+
+            actor Parent {
+                mut Box? kid = null
+
+                pub void Make() {
+                    kid = spawn Box()
+                }
+
+                pub Box? Kid() => kid
+
+                pub void Boom() {
+                    throw "parent"
+                }
+            }
+
+            p = spawn Parent()
+            p.Make()
+            kid = p.Kid()
+            s = spawn Slow()
+            items = [10, 20, 30]
+            if kid != null {
+                print(kid.Sum(items, s.Get(), items))
+                send p.Boom()
+                print(kid.Sum(items, s.Get(), items))
+            }
+
+            """;
+        var endWait = BuildAndRunOne(actorEndWait, fenced, "actor-end-wait-fenced");
+        var (endCrashed, endOthers) = ActorTests.Logged(endWait.Error);
+        Assert.Equal(["Parent#1 crashed: thrown \"parent\" at program.kz:19"], endCrashed);
+        Ran((endWait.Code, endWait.Output, endOthers), 1, ["47"], "error: actor-gone at program.kz:31\n");
+        // U12 (the owner, 2026-11-15, #519, comment 6895076937): a variable moved on one branch only, whose place the scope's end lets go of
+        // through the test for the empty address, and on the other branch let go of as it is; a loop that takes its list, which lets go of
+        // the items it did not move and of no moved one, as the list's last holder lets go of it (comment 6897778812, Q1 (b)); a variable
+        // moved and assigned again in a loop, whose assignment lets go of no emptied place; and a parameter written `move`, which the
+        // function lets go of where it leaves, after a `return` too, unless it moved it on
+        const string actorMove = """
+            class Cart(mut int Items, List<int> Marks)
+
+            actor Shop {
+                mut int total = 0
+
+                pub void Add(Cart c) {
+                    total = total + c.Items + c.Marks.Count
+                }
+
+                pub int Total() => total
+            }
+
+            void Branch(Shop s, bool give) {
+                cart = Cart(1, [1])
+                if give {
+                    send s.Add(move cart)
+                }
+            }
+
+            void Loop(Shop s) {
+                carts = [Cart(10, [1]), Cart(20, [2, 2]), Cart(30, [3])]
+                for c in carts {
+                    if c.Items != 20 {
+                        send s.Add(move c)
+                    }
+                }
+            }
+
+            void Again(Shop s) {
+                mut cart = Cart(100, [0])
+                for i in 0..<2 {
+                    send s.Add(move cart)
+                    cart = Cart(200, [i])
+                }
+            }
+
+            int Keep(move Cart c, bool early) {
+                if early {
+                    return c.Items
+                }
+
+                return c.Marks.Count
+            }
+
+            void Pass(Shop s, move Cart c) {
+                send s.Add(move c)
+            }
+
+            shop = spawn Shop()
+            Branch(shop, true)
+            Branch(shop, false)
+            Loop(shop)
+            Again(shop)
+            print(Keep(move Cart(5, [1, 2]), true))
+            print(Keep(move Cart(5, [1, 2]), false))
+            Pass(shop, move Cart(1000, []))
+            print(shop.Total())
+
+            """;
+        Ran(BuildAndRun(actorMove, fenced, "actor-move-fenced"), 0, ["5", "2", "1346"], "");
+        // section 3, U12 (the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share big unbuilt"): the results of an actor's
+        // methods, a string, a list of strings, a map, a data value and an instance, each a copy in the caller's heap, read after every
+        // actor's heap was freed whole (EndingActors), so that no block of a freed heap is reachable from the top-level code
+        const string actorHeaps = """
+            class Box(string Label, List<int> Xs)
+            data Pair(string A, List<string> B)
+
+            actor Maker {
+                pub string Text(int n) => "text {n}"
+
+                pub List<string> Words(int n) {
+                    mut made = List<string>()
+                    for i in 0..<n {
+                        made.Add("w{i}")
+                    }
+
+                    return made
+                }
+
+                pub Map<string, int> Table(int n) {
+                    mut m = Map<string, int>()
+                    m["k{n}"] = n
+                    return m
+                }
+
+                pub Pair Both(int n) => Pair("a{n}", ["b{n}"])
+
+                pub Box Made(int n) => Box("box {n}", [n])
+            }
+
+            maker = spawn Maker()
+            t = maker.Text(1)
+            ws = maker.Words(3)
+            table = maker.Table(2)
+            p = maker.Both(4)
+            b = maker.Made(5)
+            eprint("end actors")
+            print(t)
+            print(ws)
+            print(table["k2"] ?? 0)
+            print(p.A)
+            print(p.B)
+            print(b.Label)
+            print(b.Xs)
+
+            """;
+        Ran(BuildAndRun(actorHeaps, Edited([.. Fence, EndingActors]), "actor-heaps-fenced"), 0, ["text 1", "[w0, w1, w2]", "2", "a4", "[b4]", "box 5", "[5]"], "");
         Ran(BuildAndRun(Weak, fenced, "weak-fenced"), 0, WeakPrint, "");
         Ran(BuildAndRun(Equality, fenced, "class-equality-fenced"), 0, EqualityPrint, "");
         Ran(BuildAndRun(Inheritance, fenced, "class-inheritance-fenced"), 0, InheritancePrint, "");
+        // K7, K2, section 3 (#286's round, M7): a property and a method whose body replaces the list a field holds, called in a statement that
+        // read an item of that list before the call, an argument the call does not take as `mut`: the item read is held across the call,
+        // and the list read after it is the new one
+        const string propertyChange = """
+            int Size(List<int> xs, int n) => xs.Count + n
+
+            class Bag(mut List<List<int>> Items) {
+                pub int Reset => Swap()
+
+                pub int Swap() {
+                    Items = [[7]]
+                    return 0
+                }
+            }
+
+            b = Bag([[1, 2, 3]])
+            print(Size(b.Items[0], b.Reset))
+            print(b.Items[0])
+            c = Bag([[1, 2]])
+            print(Size(c.Items[0], c.Swap()))
+            print(c.Items[0])
+
+            """;
+        Ran(BuildAndRun(propertyChange, fenced, "property-change-fenced"), 0, ["3", "[7]", "2", "[7]"], "");
+        Ran(BuildAndRun(FunctionFields, fenced, "function-fields-fenced"), 0, FunctionFieldsPrint, "");
+        // U12, F11 (issue 587): the issue's program, a function value whose type writes `move` given a new value three times, then each
+        // row of `ValueMoves` once: no argument a call hands over is let go of by the call's statement after the lambda let go of it
+        const string valueMoveMain = """
+            issue = (move Box a, Box b) => a.N + b.N
+            mut n = 0
+            for i in 0..<3 {
+                n = n + Through(issue)
+            }
+
+            print(n)
+            h = Holder(Box(5))
+            o = Box(7)
+            for row in 0..<11 {
+                print(Run(row, h, o))
+            }
+
+            """;
+        Ran(BuildAndRun(ValueMoves + valueMoveMain, fenced, "value-move-fenced"), 0, ["33", "11", "11", "24", "11", "11", "12", "11", "100", "100", "100", "17"], "");
+        // O5, C4: each row of `ArmCases` twice, an arm's case let go of at the arm's end: none before a read of it in the arm, a return
+        // of it or a `move` that hands it on; D9: each row of `UnionFields` and each case of the field twice
+        const string armCasesMain = """
+            held = Shelf(4)
+            for row in 0..<15 {
+                print("{Run(row, held)} {Run(row, held)}")
+            }
+
+            """;
+        Ran(BuildAndRun(ArmCases + armCasesMain, fenced, "arm-cases-fenced"), 0, ["9 9", "4 4", "8 8", "11 11", "4 4", "9 9", "5 5", "5 5", "11 11", "17 17", "2 2", "5 5", "4 4", "9 9", "4 4"], "");
+        const string unionFieldsMain = """
+            for row in 0..<5 {
+                print("{Run(row, 0)} {Run(row, 0)} {Run(row, 1)} {Run(row, 1)} {Run(row, 2)} {Run(row, 2)}")
+            }
+
+            """;
+        Ran(BuildAndRun(UnionFields + unionFieldsMain, fenced, "union-fields-fenced"), 0, ["9 9 5 5 2 2", "18 18 10 10 4 4", "18 18 10 10 4 4", "9 9 5 5 2 2", "9 9 5 5 2 2"], "");
+        // O5, O7: the case an arm holds, read and thrown with a bare `throw` (`ArmRethrows`)
+        var listThrown = BuildAndRun(ArmRethrows + "print(ListRethrown(3))\nprint(ListRethrown(2))\nprint(ListRethrown(1))\n", fenced, "arm-rethrows-list-fenced");
+        Assert.Equal(1, listThrown.Code);
+        Assert.Equal(RethrownPrint, listThrown.Output);
+        Assert.StartsWith("error: thrown at program.kz:33:\n[1, 7, 9]\n", listThrown.Error, StringComparison.Ordinal);
+        var plainThrown = BuildAndRun(ArmRethrows + "print(PlainRethrown(3))\nprint(PlainRethrown(2))\nprint(PlainRethrown(1))\n", fenced, "arm-rethrows-plain-fenced");
+        Assert.Equal(1, plainThrown.Code);
+        Assert.Equal(RethrownPrint, plainThrown.Output);
+        Assert.StartsWith("error: thrown at program.kz:45:\nInner { Xs = [1, 7, 9] }\n", plainThrown.Error, StringComparison.Ordinal);
+        Ran(BuildAndRun(Interfaces, fenced, "class-interfaces-fenced"), 0, InterfacesPrint, "");
+        Ran(BuildAndRun(ClassArms, fenced, "class-arms-fenced"), 0, ClassArmsPrint, "");
         // the first release a program lays out is of a class that holds another, whose release it lays out inside its own: the flag of
         // a release under way stands once in the program
         Ran(BuildAndRun("class A(B Inner)\nclass B(int N)\n\nvoid Show(A a) {\n    print(a.Inner.N)\n}\n\nShow(A(B(2)))\n", fenced, "class-holds-class-fenced"), 0, ["2"], "");
@@ -3793,6 +5787,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(BuildAndRun(HeldInstanceRounds.Replace("while round < 3000", "while round < 20", StringComparison.Ordinal), fenced, "held-instance-rounds-fenced"), 0, ["20", "4000"], "");
         Ran(BuildAndRun(WeakHeldRounds.Replace("while round < 3000", "while round < 20", StringComparison.Ordinal), fenced, "weak-held-rounds-fenced"), 0, ["20", "4000"], "");
         Ran(BuildAndRun(BlockCopyRounds.Replace("while round < 3000", "while round < 20", StringComparison.Ordinal), fenced, "block-copy-rounds-fenced"), 0, ["20", "120220"], "");
+        Ran(BuildAndRun(FunctionFieldRounds.Replace("while round < 3000", "while round < 20", StringComparison.Ordinal), fenced, "function-field-rounds-fenced"), 0, ["20", "20000"], "");
+        Ran(BuildAndRun(InterfaceRounds.Replace("while round < 3000", "while round < 20", StringComparison.Ordinal), fenced, "interface-rounds-fenced"), 0, ["20", "4000"], "");
         // lists of more than 262144 bytes made and dropped, blocks the thread keeps and gives out again outside the fence: a `Where`
         // over 100000 items in five rounds
         const string where = "mut xs = List<long>()\nfor i in 0..<100000 {\n    xs.Add(long(i))\n}\nmut long total = 0\nfor r in 0..<5 {\n    total = total + long(xs.Where(x => x % 3 == 0).Count)\n}\nprint(total)\n";
@@ -3806,6 +5802,35 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Ran(BuildAndRun(HandleTarget, fenced, "handle-target-fenced"), 0, ["2", "3", "0", "3", "2", "0"], "");
         }
 
+        // `cmd = cmd.Arg(s).Arg(Take(mut s))`, a chain appended in place (S17), whose second argument gives `s` another block while
+        // the first argument still holds the one it read: the read is counted for the statement (`Emitter.EmitCommandInPlace`), so the
+        // child gets the string the first member read; a build for Windows refuses a command (S11)
+        if (Builder.HostTarget == Target.Linux)
+        {
+            const string commandChain = """
+                string Take(mut string t) {
+                    t = "{t}!"
+                    return "b"
+                }
+
+                void | IoError | ExitError | InvalidUtf8 Show() {
+                    mut s = "a{1}"
+                    mut cmd = Command.New("printf").Arg("[%s][%s]")
+                    cmd = cmd.Arg(s).Arg(Take(mut s))
+                    print(string.FromUtf8(cmd.Output().Stdout))
+                    print(s)
+                }
+
+                Show() else {
+                    IoError e => print(e)
+                    ExitError e => print(e)
+                    InvalidUtf8 e => print(e)
+                }
+
+                """;
+            Ran(BuildAndRun(commandChain, fenced, "command-chain-fenced"), 0, ["[a1][b]", "a1!"], "");
+        }
+
         // `with` on a block read from a field of a class instance, while a replaced value gives the field another block: through the
         // instance's path by a method, by the field's name alone in a method (K7), and through the path by a lambda that assigns it
         // (F11); the read takes a count held to the statement's end (K2), so the copy reads the block the field held when the `with`
@@ -3813,6 +5838,68 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(BuildAndRun(WithFieldPath, fenced, "with-field-path-fenced"), 0, ["[7]", "[9]"], "");
         Ran(BuildAndRun(WithFieldName, fenced, "with-field-name-fenced"), 0, ["[7]", "[9]"], "");
         Ran(BuildAndRun(WithFieldLambda, fenced, "with-field-lambda-fenced"), 0, ["[7]", "[9]"], "");
+        // N5: a call after `?.` on a field of an instance whose argument sets the field to `null` and makes a string of the same size:
+        // the value the call is made on holds a count of its own to the end of the statement (InstanceField, K2), as before a dot
+        const string ChainReceiver = """
+            class Box(mut string? Name, mut string? Other)
+
+            string Drop(Box b) {
+                b.Name = null
+                b.Other = "zzzzzzzzzzzzzzzz{3 + 3}"
+                return "abcdefghijklmnop"
+            }
+
+            Box x = Box("abcdefghijklmnop{1 + 1}", null)
+            bool? r = x.Name?.StartsWith(Drop(x))
+            print("{r}")
+            print("{x.Name == null}")
+            """;
+        Ran(BuildAndRun(ChainReceiver, fenced, "chain-receiver-fenced"), 0, ["true", "true"], "");
+        // issue 630: a `mut` call after `?.` on a path through a nullable variable borrows the field's list for the chain's test of
+        // `null` alone and takes the place where the call takes it, after its argument, which gives the field another list and frees
+        // the one the test read: the call writes the field's new list, and nothing reads the freed one
+        const string ChainPath = """
+            class Box {
+                pub mut List<int> Items = [1, 2, 3]
+            }
+
+            int Swap(Box b) {
+                b.Items = [7]
+                return 5
+            }
+
+            box = Box()
+            Box? c = box
+            c?.Items.Add(Swap(box))
+            print(box.Items)
+            """;
+        Ran(BuildAndRun(ChainPath, fenced, "chain-path-fenced"), 0, ["[7, 5]"], "");
+        // issue 646: two paths of one variable passed as `mut` give the callee two places in the variable's block; the place of the
+        // second, taken after the first, copies no block the variable holds alone and copies a shared one once, so the place of the
+        // first is in the block the variable holds when the callee writes through it, whether another variable held the block or not;
+        // `Pair` is a block because a type derives from it (D7), where a data type with no base and none derived from it is laid out in
+        // the variable's own place and no block is copied
+        const string MutPath = """
+            data Pair(List<int> A, List<int> B)
+            data Tagged(int Tag) : Pair
+
+            void Two(mut List<int> a, mut List<int> b) {
+                a.Add(5)
+                b.Add(6)
+            }
+
+            mut p = Pair([1], [2])
+            held = p
+            Two(mut p.A, mut p.B)
+            print(p.A)
+            print(p.B)
+            print(held.A)
+            mut q = Pair([3], [4])
+            Two(mut q.A, mut q.B)
+            print(q.A)
+            print(q.B)
+            """;
+        Ran(BuildAndRun(MutPath, fenced, "mut-path-fenced"), 0, ["[1, 5]", "[2, 6]", "[1]", "[3, 5]", "[4, 6]"], "");
 
         // the positive control: a write into a freed block under the same allocator ends the process, and so does one into a freed
         // block of more than 262144 bytes, which the thread keeps outside the fence
@@ -3881,6 +5968,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Contains("n = n + (at.Seen?.Xs.Count ?? 0)", WeakHeldRounds, StringComparison.Ordinal); // the variant reads through the weak field
         Ran(BuildAndRun(WeakHeldRounds, Budget(), "weak-held-rounds"), 0, ["3000", "600000"], "");
         Ran(BuildAndRun(BlockCopyRounds, Budget(), "block-copy-rounds"), 0, ["3000", "18033000"], "");
+        Ran(BuildAndRun(FunctionFieldRounds, Budget(), "function-field-rounds"), 0, ["3000", "3000000"], "");
+        Ran(BuildAndRun(InterfaceRounds, Budget(), "interface-rounds"), 0, ["3000", "600000"], "");
 
         // the positive control: the same lists, all of them held, outgrow the same memory
         const string held = "mut all = List<List<int>>()\nmut round = 0\nwhile round < 3000 {\n    round = round + 1\n    mut xs = List<int>()\n    mut i = 0\n    while i < 1000 {\n        xs.Add(i)\n        i = i + 1\n    }\n    all.Add(xs)\n}\nprint(all.Count)\n";
@@ -3919,6 +6008,79 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var instances = BuildAndRun(HeldInstanceRounds.Replace("        b.Xs.Add(i)\n", "        b.Xs.Add(i)\n        boxes.Add(b)\n", StringComparison.Ordinal).Replace("Tree? Chain(int n) {", "Tree? Chain(mut List<Box> boxes, int n) {", StringComparison.Ordinal).Replace("Count(Chain(200))", "Count(Chain(mut all, 200))", StringComparison.Ordinal).Replace("mut round = 0\n", "mut all = List<Box>()\nmut round = 0\n", StringComparison.Ordinal), Budget(), "held-instance-rounds-held");
         Assert.Equal(1, instances.Code);
         Assert.StartsWith("error: allocation-failed (", instances.Error, StringComparison.Ordinal);
+
+        // and the rounds' buttons, all held, each with the list of 1000 items its field's environment holds: about 25 megabytes
+        var buttons = BuildAndRun(FunctionFieldRounds.Replace("mut round = 0\n", "mut all = List<Button>()\nmut round = 0\n", StringComparison.Ordinal).Replace("    total = total + b.OnClick()\n", "    total = total + b.OnClick()\n    all.Add(b)\n", StringComparison.Ordinal), Budget(), "function-field-rounds-held");
+        Assert.Equal(1, buttons.Code);
+        Assert.StartsWith("error: allocation-failed (", buttons.Error, StringComparison.Ordinal);
+
+        // and the instances, each with a chain of 1000 links, all held as the interface
+        var sized = BuildAndRun(InterfaceRounds.Replace("    a = Make(100)\n", "    a = Make(100)\n    held.Add(Make(1000))\n", StringComparison.Ordinal).Replace("mut round = 0\n", "mut held = List<Sized>()\nmut round = 0\n", StringComparison.Ordinal).Replace("print(round)", "print(held.Count)", StringComparison.Ordinal), Budget(), "interface-rounds-held");
+        Assert.Equal(1, sized.Code);
+        Assert.StartsWith("error: allocation-failed (", sized.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_case_an_arm_of_a_postfix_else_takes_is_let_go_of_once_at_the_arm_s_end_and_not_where_a_move_emptied_its_place()
+    {
+        // O5, C4: each row of `ArmCases` takes the case of its call in an arm, which holds it as a variable of its block and lets go of
+        // it at its end, as a `match` arm's name lets go of its count (`HeldByArm`), where a `move` that emptied the name's place leaves
+        // nothing to let go of; the blocks live across a second call of each row, after one that warmed it up, and the sum of every
+        // row's value twice
+        const string main = """
+            names = ["Read", "Returned", "Ignored", "Faced", "Based", "Method", "Valued", "Moved", "MovedThin", "Rest", "Effect", "PlainCase", "NestedCase", "Matched", "MatchValue"]
+            held = Shelf(4)
+            mut sum = 0
+            for row in 0..<15 {
+                sum = sum + Run(row, held)
+                before = HttpServer.Live()
+                sum = sum + Run(row, held)
+                n = HttpServer.Live() - before
+                print("{names[row]} {n}")
+            }
+
+            print(sum)
+
+            """;
+        Ran(
+            BuildAndRun(ArmCases + main, ActorTests.Blocks.Value, "arm-cases-freed"),
+            0,
+            ["Read 0", "Returned 0", "Ignored 0", "Faced 0", "Based 0", "Method 0", "Valued 0", "Moved 0", "MovedThin 0", "Rest 0", "Effect 0", "PlainCase 0", "NestedCase 0", "Matched 0", "MatchValue 0", "214"],
+            "");
+    }
+
+    [Fact]
+    public void A_data_value_lets_go_of_the_case_its_union_field_holds_once_wherever_it_is_let_go_of()
+    {
+        // D9, section 3: each row of `UnionFields` lets go of a `data` value whose union field holds a plain data case with a list and a
+        // string, an instance or a list, which its release lets go of by the case it holds (`EachHeld`); the blocks live across a second
+        // call of each row and case, after one that warmed it up, and the sum of every value twice
+        const string main = """
+            names = ["Scope", "Reassigned", "Item", "Copied", "Classed"]
+            kinds = ["Inner", "Pen", "List"]
+            mut sum = 0
+            for row in 0..<5 {
+                for kind in 0..<3 {
+                    sum = sum + Run(row, kind)
+                    before = HttpServer.Live()
+                    sum = sum + Run(row, kind)
+                    n = HttpServer.Live() - before
+                    print("{names[row]} {kinds[kind]} {n}")
+                }
+            }
+
+            print(sum)
+
+            """;
+        Ran(
+            BuildAndRun(UnionFields + main, ActorTests.Blocks.Value, "union-fields-freed"),
+            0,
+            [
+                "Scope Inner 0", "Scope Pen 0", "Scope List 0", "Reassigned Inner 0", "Reassigned Pen 0", "Reassigned List 0",
+                "Item Inner 0", "Item Pen 0", "Item List 0", "Copied Inner 0", "Copied Pen 0", "Copied List 0",
+                "Classed Inner 0", "Classed Pen 0", "Classed List 0", "224",
+            ],
+            "");
     }
 
     [Fact]
@@ -3984,6 +6146,261 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(BuildAndRun(outer, toolchain.Runtime, "class-first-released-holds-a-class"), 0, ["1"], "");
     }
 
+    [Fact]
+    public void A_constructor_of_a_class_body_fills_its_instance_after_the_base_and_before_its_body()
+    {
+        // K14 with C#'s constructors: the base's constructor runs before the body, the one that takes no arguments for a class without a
+        // primary constructor and the one the explicit form picks; `: this(...)` runs what it calls first, the primary constructor
+        // or another of the body; a field's first assignment stores into a field that holds nothing, and a later one lets go of the
+        // list or the string it held, after it read the string, which the fence holds; the defaults of the body run before the body, a
+        // lambda of the body reads a field once every field is assigned, a `return` leaves the body, and a private constructor is
+        // called from a `static` method of its class; `: base(...)` passes the base a string it builds, one its `: this(...)` builds
+        // and a parameter it borrows, and C#'s implied `base()` gives the base the default of its parameter
+        const string constructors = "class A {\n    pub A() {\n        print(\"A body\")\n    }\n}\n\nclass B : A {\n    pub B() {\n        print(\"B body\")\n    }\n}\n\nclass C : A\n\nclass D(int N) : A() {\n    pub D() : this(7) {\n        print(\"D further {N}\")\n    }\n}\n\nclass Animal(string Name) {\n    pub Animal(int legs) : this(\"legs {legs}\") {\n        print(\"Animal {legs}\")\n    }\n}\n\nclass Dog : Animal {\n    pub Dog(int legs) : base(legs) {\n        print(\"Dog {Name}\")\n    }\n\n    pub Dog(string name) : base(name) { }\n\n    pub Dog(string name, int n) : base(\"{name}{n}\") { }\n}\n\nclass Pet(string Name = \"pet\")\n\nclass Cat : Pet\n\nclass Named {\n    string name\n    mut string tag\n    mut List<int> items\n    int count = 3\n\n    pub Named(string n) {\n        name = \"{n}!\"\n        tag = \"t{n}\"\n        tag = \"{tag}+\"\n        items = [1, 2]\n        items = [count]\n        items.Add(4)\n        show = () => \"{name}?\"\n        print(show())\n    }\n\n    pub Named() : this(\"anon\") {\n        items.Add(5)\n        tag = \"{tag}-\"\n    }\n\n    pub string Text() => \"{name} {items} {tag}\"\n}\n\nclass Counter(int Start) {\n    pub Counter() : this(0) { }\n\n    Counter(string s) : this(9) {\n        if s == \"\" {\n            return\n        }\n\n        print(s)\n    }\n\n    pub static Counter Of(string s) => Counter(s)\n\n    pub int Value() => Start\n}\n\nB()\nC()\nd = D()\nprint(d.N)\nprint(D(2).N)\nprint(Named(\"x\"))\nprint(Named())\nprint(Counter().Value())\nprint(Counter(5).Value())\nprint(Counter.Of(\"abc\").Value())\nprint(Counter.Of(\"\").Value())\nbase = Dog(4)\nprint(base.Name)\nwho = \"rex\"\nprint(Dog(who).Name)\nprint(who)\nprint(Dog(\"kim\", 2).Name)\nprint(Cat().Name)\n";
+        Ran(BuildAndRun(constructors, Fenced, "class-constructors-fenced"), 0, ["A body", "B body", "A body", "A body", "D further 7", "7", "A body", "2", "x!?", "x! [3, 4] tx+", "anon!?", "anon! [3, 4, 5] tanon+-", "0", "5", "abc", "9", "9", "Animal 4", "Dog legs 4", "legs 4", "rex", "rex", "kim2", "pet"], "");
+    }
+
+    /// <summary>
+    /// std/ whose <c>HttpServer</c> holds a probe, true where it holds, of each place that sets the heap the allocation entry serves and
+    /// that heap's table of size classes (<c>serving</c>, <c>servingHeads</c>): the entry serves the heap <c>HeapUse</c> names, the thread's
+    /// own after null and from its first use on, and gives the free block of a class the table of that heap holds, the table a heap
+    /// makes, resets or is made without where it serves and no other. A heap freed or reset gives its pages to the thread's pools, where
+    /// the fence does not see a read of them (knowledge/a-freed-heap-page-stays-readable-under-the-fence.md), so each probe that frees or
+    /// resets the heap that served writes the address 16 into the words of its record and its table the entry would read, before it
+    /// allocates again: a read of them ends the run with the system's signal.
+    /// </summary>
+    private static readonly Lazy<CheckedRuntime> Serving = new(() => Edited(("std/std.kz", "pub class HttpServer {\n", """
+        pub class HttpServer {
+            pub static bool UsedHeap() {
+                mut bool served = false
+                raw {
+                    byte* mine = Allocate(16)
+                    Free(mine, 16)
+                    byte* heap = HeapNew(0)
+                    byte* before = HeapUse(heap)
+                    served = Owner(Allocate(16), 16) == heap
+                    HeapUse(before)
+                    HeapFree(heap)
+                }
+
+                return served
+            }
+
+            pub static bool UsedHeapsTable() {
+                mut bool taken = false
+                raw {
+                    byte* heap = HeapNew(0)
+                    byte* before = HeapUse(heap)
+                    byte* p = Allocate(16)
+                    Free(p, 16)
+                    HeapUse(before)
+                    HeapUse(heap)
+                    taken = Allocate(16) == p
+                    HeapUse(before)
+                    HeapFree(heap)
+                }
+
+                return taken
+            }
+
+            pub static bool FreedWhileAnotherServes() {
+                mut bool held = false
+                raw {
+                    byte* mine = Allocate(16)
+                    Free(mine, 16)
+                    byte* heap = HeapNew(0)
+                    byte* before = HeapUse(heap)
+                    byte* p = Allocate(16)
+                    Free(p, 16)
+                    byte* q = Allocate(16)
+                    HeapUse(before)
+                    Free(q, 16)
+                    held = Allocate(16) == mine
+                    HeapUse(heap)
+                    held = held && Allocate(16) == q
+                    HeapUse(before)
+                    HeapFree(heap)
+                }
+
+                return held
+            }
+
+            pub static bool UsedNull() {
+                mut bool served = false
+                raw {
+                    byte* mine = HeapCurrent()
+                    byte* heap = HeapNew(0)
+                    byte* before = HeapUse(heap)
+                    byte* p = Allocate(16)
+                    Free(p, 16)
+                    long* table = *Ptr<long*>(heap + 32)
+                    HeapUse(null)
+                    HeapFree(heap)
+                    mut long i = 0
+                    while i < 16 {
+                        table[i] = 16
+                        i = i + 1
+                    }
+
+                    *Ptr<long>(heap) = 16
+                    *Ptr<long>(heap + 8) = 16
+                    *Ptr<long>(heap + 16) = 16
+                    *Ptr<long>(heap + 32) = 16
+                    served = Owner(Allocate(16), 16) == mine
+                    HeapUse(before)
+                }
+
+                return served
+            }
+
+            pub static bool FirstOwn() {
+                mut bool served = false
+                raw {
+                    byte* ownBefore = own
+                    byte* currentBefore = current
+                    byte* servingBefore = serving
+                    long* headsBefore = servingHeads
+                    own = null
+                    current = null
+                    serving = null
+                    servingHeads = null
+                    byte* p = Allocate(16)
+                    byte* q = Allocate(16)
+                    byte* made = own
+                    served = made != null && Owner(p, 16) == made && Owner(q, 16) == made
+                    own = ownBefore
+                    current = currentBefore
+                    serving = servingBefore
+                    servingHeads = headsBefore
+                    HeapFree(made)
+                }
+
+                return served
+            }
+
+            pub static bool MadeTable() {
+                mut bool held = false
+                raw {
+                    byte* heap = HeapNew(0)
+                    byte* before = HeapUse(heap)
+                    byte* p = Allocate(16)
+                    Free(p, 16)
+                    held = Allocate(16) == p
+                    byte* other = HeapNew(0)
+                    HeapUse(other)
+                    byte* q = Allocate(16)
+                    HeapUse(before)
+                    Free(q, 16)
+                    held = held && Owner(Allocate(16), 16) == HeapCurrent()
+                    HeapFree(heap)
+                    HeapFree(other)
+                }
+
+                return held
+            }
+
+            pub static bool ResetTable() {
+                mut bool held = false
+                raw {
+                    byte* heap = HeapNew(0)
+                    byte* before = HeapUse(heap)
+                    byte* p = Allocate(16)
+                    Free(p, 16)
+                    long* table = *Ptr<long*>(heap + 32)
+                    HeapReset(heap)
+                    mut long i = 0
+                    while i < 16 {
+                        table[i] = 16
+                        i = i + 1
+                    }
+
+                    held = Owner(Allocate(16), 16) == heap
+                    HeapUse(before)
+                    byte* mine = Allocate(16)
+                    Free(mine, 16)
+                    HeapReset(heap)
+                    held = held && Allocate(16) == mine
+                    HeapFree(heap)
+                }
+
+                return held
+            }
+
+            pub static bool NewTable() {
+                mut bool held = false
+                raw {
+                    byte* heap = HeapNew(0)
+                    byte* before = HeapUse(heap)
+                    byte* p = Allocate(16)
+                    Free(p, 16)
+                    long* table = *Ptr<long*>(heap + 32)
+                    HeapFree(heap)
+                    byte* again = HeapNew(0)
+                    mut long i = 0
+                    while i < 16 {
+                        table[i] = 16
+                        i = i + 1
+                    }
+
+                    held = again == heap && Owner(Allocate(16), 16) == again
+                    HeapUse(before)
+                    HeapFree(again)
+                    byte* mine = Allocate(16)
+                    Free(mine, 16)
+                    byte* other = HeapNew(0)
+                    held = held && Allocate(16) == mine
+                    HeapFree(other)
+                }
+
+                return held
+            }
+
+        """)));
+
+    [Theory]
+    [InlineData("UsedHeap")] // `HeapUse` with a heap: the entry serves it, not the thread's own heap, whose table holds a free block of the class
+    [InlineData("UsedHeapsTable")] // `HeapUse` with a heap: the entry gives the block that heap's table holds, read where it comes to serve again
+    [InlineData("FreedWhileAnotherServes")] // a block of a heap freed while the thread's own heap serves goes to the table of its heap, not to the one the entry serves
+    [InlineData("UsedNull")] // `HeapUse` with null: the entry serves the thread's own heap again and reads nothing of the heap that served, freed
+    [InlineData("FirstOwn")] // the thread's own heap made at its first use, as on a thread that never allocated: the entry serves it from then on
+    [InlineData("MadeTable")] // the table a heap makes where it serves is the entry's; one made while another serves is not
+    [InlineData("ResetTable")] // a heap reset where it serves leaves the entry no table, so nothing it held is given; one reset while another serves leaves that one's
+    [InlineData("NewTable")] // a heap made where the heap that served stood, freed while it served, leaves the entry no table; one made while another serves leaves that one's
+    public void The_heap_the_allocation_entry_serves_and_its_table_are_set_where_either_changes(string probe)
+    {
+        // the allocation entry finds the heap that serves and its table by one load of the thread, as mimalloc's `_mi_heap_default`
+        // (std/std.kz, `serving`): each probe is true where it is set where the heap that serves or its table changes
+        Ran(BuildAndRun($"print(HttpServer.{probe}())\n", Serving.Value, "heap-serving-" + probe), 0, ["true"], "");
+    }
+
+    [Fact]
+    public void The_allocation_entry_stays_a_call_where_its_size_is_a_constant()
+    {
+        // `Emitter.OutOfLine` marks `std.Allocate` `noinline`, as Rust's `__rust_alloc` is a call into the global allocator: a program
+        // that makes an instance of a class of one size in a loop calls the entry there once its IR is optimised as a release build
+        // optimises it, where LLVM put the entry into such a caller without the mark (LLVM writes a name without its quotes where it
+        // needs none)
+        const string text = """
+            class Point(int X, int Y)
+
+            mut total = 0
+            for i in 0..<1000 {
+                p = Point(i, i + 1)
+                total = total + p.X + p.Y
+            }
+
+            print(total)
+
+            """;
+        var program = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: false).Program!;
+        var main = OptimisedMain(program, "allocate-out-of-line");
+        // the instance's 24 bytes, a constant at the call; the slow path of an entry put into its caller would call `HeapCurrent`
+        Assert.Contains(main, l => l.Contains(" call ", StringComparison.Ordinal) && l.Contains("std.Allocate.", StringComparison.Ordinal) && l.Contains("(i64 24)", StringComparison.Ordinal));
+        Assert.DoesNotContain(main, l => l.Contains("std.HeapCurrent.", StringComparison.Ordinal));
+        var define = program.Ir.Split('\n').Single(l => l.StartsWith("define internal ptr @\"std.Allocate.", StringComparison.Ordinal));
+        Assert.Contains(") noinline ", define, StringComparison.Ordinal);
+    }
+
     // lists of 70000 items made and dropped for 200 rounds, which grow through blocks of 262160 and 524304 bytes, and the same lists
     // all held
     private const string LargeRounds = "long Fill(int n) {\n    mut xs = List<int>()\n    mut i = 0\n    while i < n {\n        xs.Add(i)\n        i = i + 1\n    }\n    return long(xs.Count)\n}\n\nmut round = 0\nmut long total = 0\nwhile round < 200 {\n    round = round + 1\n    total = total + Fill(70000)\n}\nprint(total)\n";
@@ -4019,8 +6436,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_freed_block_of_more_than_262144_bytes_is_given_out_again()
     {
-        // the lists of 70000 items within the system's 16 pieces of memory: the first round asks the system for a block of 262176
-        // bytes with its header, which grows to 524320, and each round after it takes that block back from the thread; blocks given
+        // the lists of 70000 items within the system's 16 pieces of memory: the first round asks the system for a block of 262208
+        // bytes with its header, which grows to 524352, and each round after it takes that block back from the thread; blocks given
         // back at their `Free` would ask the system for one in each of the 200 rounds
         Ran(BuildAndRun(LargeRounds, Budget(), "list-large-reused"), 0, ["14000000"], "");
         var run = BuildAndRun(LargeHeld, Budget(), "list-large-reused-held"); // the positive control: the same lists, all of them held
@@ -4031,7 +6448,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_thread_keeps_the_freed_blocks_of_more_than_262144_bytes_that_fit_within_33554432_bytes()
     {
-        // five blocks of 8388544 bytes, 8388560 with their headers, freed in turn: the first four take 33554240 bytes and stay the
+        // five blocks of 8388544 bytes, 8388592 with their headers, freed in turn: the first four take 33554368 bytes and stay the
         // thread's, so a write into the fourth after its `Free` ends nothing; the fifth would take the kept bytes past 33554432 and goes
         // back to the system, where a write into it ends the process with the system's signal
         const string start = "pub void Start(int count, byte* values) {\n    sys.Start(count, values)\n";
@@ -4043,16 +6460,16 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_kept_block_is_given_out_only_to_a_request_of_at_least_half_its_bytes()
     {
-        // the owner, 2026-10-30, "Only if at least half used": a block of 33554416 bytes, 33554432 with its header, freed and kept,
-        // which fills the 33554432 the thread keeps. A request of 16777184 bytes, 16777200 with its header, less than half of the kept
+        // the owner, 2026-10-30, "Only if at least half used": a block of 33554384 bytes, 33554432 with its header, freed and kept,
+        // which fills the 33554432 the thread keeps. A request of 16777152 bytes, 16777200 with its header, less than half of the kept
         // block's, takes memory of its own from the system, which its `Free` gives back, as the kept block leaves no room for it, so a
         // write into it after its `Free` ends the process with the system's signal
         const string start = "pub void Start(int count, byte* values) {\n    sys.Start(count, values)\n";
-        static string Request(long size) => $"    byte* a = Allocate(33554416)\n    raw {{\n        std.Free(a, 33554416)\n    }}\n    byte* q = Allocate({size})\n    raw {{\n        std.Free(q, {size})\n        q[0] = 1\n    }}\n";
-        Crashed(BuildAndRun("print(1)\n", Edited(("runtime/common/runtime.kz", start, start + Request(16777184))), "list-kept-below-half"));
-        // the positive control: a request of 16777200 bytes, 16777216 with its header, half of them, takes the kept block, which its
+        static string Request(long size) => $"    byte* a = Allocate(33554384)\n    raw {{\n        std.Free(a, 33554384)\n    }}\n    byte* q = Allocate({size})\n    raw {{\n        std.Free(q, {size})\n        q[0] = 1\n    }}\n";
+        Crashed(BuildAndRun("print(1)\n", Edited(("runtime/common/runtime.kz", start, start + Request(16777152))), "list-kept-below-half"));
+        // the positive control: a request of 16777168 bytes, 16777216 with its header, half of them, takes the kept block, which its
         // `Free` keeps again, so a write into it after its `Free` ends nothing
-        Ran(BuildAndRun("print(1)\n", Edited(("runtime/common/runtime.kz", start, start + Request(16777200))), "list-kept-half"), 0, ["1"], "");
+        Ran(BuildAndRun("print(1)\n", Edited(("runtime/common/runtime.kz", start, start + Request(16777168))), "list-kept-half"), 0, ["1"], "");
     }
 
     [Fact]
@@ -4060,7 +6477,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // two lists of `long`s within 64 mebibytes, the first of 2^21 items in a block of 16 mebibytes; the second grows from 16
         // mebibytes to 32. Grown in place, as Linux's `mremap` grows it, the two take 48 mebibytes; copied into a new block, as on
-        // Windows, the old and the new block of the second are held together beside the first, 64 mebibytes and 96 bytes with their
+        // Windows, the old and the new block of the second are held together beside the first, 64 mebibytes and 192 bytes with their
         // headers before the pieces the small blocks are carved from and the blocks the thread keeps
         const string fill = "mut a = List<long>()\nfor i in 0..<2097152 {\n    a.Add(long(i))\n}\nmut b = List<long>()\nfor i in 0..<2097153 {\n    b.Add(long(i))\n}\nmut long total = 0\nfor i in 0..<b.Count {\n    total = total + b[i]\n}\nprint(a.Count)\nprint(b.Count)\nprint(total)\n";
         var run = BuildAndRun(fill, Bytes(), "list-grown-in-place");
@@ -4084,16 +6501,17 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_block_of_more_than_262144_bytes_that_outgrows_its_room_takes_a_kept_block_before_the_targets_Resize()
     {
         // the owner, 2026-11-01, "Kept block first": a list of 2^21 `long`s made and dropped for 20 rounds, its block growing from
-        // 262176 bytes with its header to 16777248, the bytes the system gives counted with none given back. On Linux the first round
-        // takes 17825824 bytes, the mebibyte the small blocks are carved from among them; in the second the block of 8388640 takes
-        // the kept one of 16777248, which it uses at least half of, and the growths below it, too small for it, take 4194336 by
-        // `Resize`; the third takes 1048608 and the fourth 262176 so, and each round after them none, its growths all served by kept
-        // blocks, 23330944 bytes in all. Grown by `Resize` before the kept blocks, each round takes 16777248 bytes again, past the
-        // 24 mebibytes in its second, and the first `Memory` of the third is refused. On Windows, whose `Resize` gives none, each growth
-        // of the first round takes a block of its own, 34341088 bytes with the first mebibyte by the sizes above, and each round after it
-        // the kept blocks of its sizes, within 40 mebibytes
+        // 262208 bytes with its header to 16777280, the bytes the system gives counted with none given back. On Linux the first round
+        // takes 20971584 bytes, two mappings of 2 mebibytes whose aligned mebibytes the pages of the small blocks are carved from among
+        // them, as the page of 524288 bytes of the list's last small block does not fit beside the smaller pages in one; in the second
+        // the block of 8388672 takes the kept one of 16777280, which it uses at least half of, and the growths below it, too small for
+        // it, take 4194368 by `Resize`; the third takes 1048640 and the fourth 262208 so, and each round after them none, its growths
+        // all served by kept blocks, 26476800 bytes in all. Grown by `Resize` before the kept blocks, each round takes 16777280 bytes
+        // again, past the 28 mebibytes in its second, and the first `Memory` of the third is refused. On Windows, whose `Resize` gives
+        // none, each growth of the first round takes a block of its own, 37487040 bytes with the two mappings by the sizes above, and
+        // each round after it the kept blocks of its sizes, within 40 mebibytes
         const string fill = "long Fill(int n) {\n    mut xs = List<long>()\n    mut i = 0\n    while i < n {\n        xs.Add(long(i))\n        i = i + 1\n    }\n    return long(xs.Count)\n}\n\nmut round = 0\nmut long total = 0\nwhile round < 20 {\n    round = round + 1\n    total = total + Fill(2097152)\n}\nprint(total)\n";
-        long limit = Builder.HostTarget == Target.Windows ? 41943040 : 25165824;
+        long limit = Builder.HostTarget == Target.Windows ? 41943040 : 29360128;
         Ran(BuildAndRun(fill, Taking(limit), "list-grown-kept"), 0, ["41943040"], "");
 
         // the positive control: the same lists, all of them held, take memory of their own in the second round, past the limit, and a
@@ -5077,8 +7495,9 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
         }
 
-        // the positive control: the same 1521 keys under a bound no probe passes stay on the fast hash, one order in two runs, every entry
-        var held = RunTwice(Filled("int", grown.Select(k => k.ToString(CultureInfo.InvariantCulture))), Edited(NoBound), "map-switch-none");
+        // the positive control: the same 1521 keys under a bound no insert passes, with no lookup that rehashes, stay on the fast hash, one
+        // order in two runs, every entry
+        var held = RunTwice(Filled("int", grown.Select(k => k.ToString(CultureInfo.InvariantCulture))), Edited(NoBound, NoLookupRehash), "map-switch-none");
         Assert.Equal(held.First, held.Second);
         Assert.Equal("1521 1521 -1", string.Join(" ", held.First.Take(3)));
 
@@ -5127,6 +7546,259 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal("600 600 -1", string.Join(" ", fenced.First.Take(3)));
         Assert.NotEqual(fenced.First, fenced.Second);
     }
+
+    [Fact]
+    public void A_map_whose_read_passes_more_than_512_slots_rehashes_in_place_onto_SipHash_1_3_and_keeps_every_entry()
+    {
+        // section 4 (the owner, 2026-11-02, "lookups count too"; the bound assumed there): 520 keys whose fast hash starts their probe
+        // at the first group fill 65 groups of a block of 1024 slots, and the 520th insert passes 64, 512 slots, so the map stays on
+        // the fast hash and two runs print one order. A read of a 521st such key, which the map does not hold, passes all 65 groups,
+        // 520 slots, and rehashes the block in place onto SipHash-1-3 under the keys the system gives each process, so that two runs
+        // print two orders after it; the map gives every entry after the read, and 1000 keys more grow it, the slots entries can take
+        // counted again from its capacity
+        var keys = SameGroupKeys(521);
+        Assert.Equal(521, keys.Count); // the floor: the keys the cases take
+        var held = keys.Take(520).ToList();
+        var absent = keys[520].ToString(CultureInfo.InvariantCulture);
+        var (first, second) = RunTwice(ReadPast(held, absent, []), toolchain.Runtime, "map-read-past");
+        Assert.Equal(first[0], second[0]);
+        Assert.Equal("-1", first[1]);
+        Assert.NotEqual(first[2], second[2]);
+        Assert.Equal(held.Select((k, i) => $"{k}: {i}").Order(), first[2].Trim('[', ']').Split(", ").Order());
+        Assert.Equal(["520", "520", "1000", "1520", "0"], first.Skip(3));
+
+        // removed entries first: their slots, of 128 in groups with no slot of 255, do not end the read's probe, which passes the 65
+        // groups as before; after the rehash the map gives every entry left, and 1000 keys more grow it
+        var removed = Enumerable.Range(100, 10).ToList();
+        var (gone, goneAgain) = RunTwice(ReadPast(held, absent, removed), toolchain.Runtime, "map-read-past-removed");
+        Assert.Equal(gone[0], goneAgain[0]); // the removals rehashed nothing: the read did
+        Assert.Equal("-1", gone[1]);
+        Assert.NotEqual(gone[2], goneAgain[2]);
+        Assert.Equal(held.Select((k, i) => (k, i)).Where(e => !removed.Contains(e.i)).Select(e => $"{e.k}: {e.i}").Order(), gone[2].Trim('[', ']').Split(", ").Order());
+        Assert.Equal(["510", "510", "1000", "1510", "1045"], gone.Skip(3));
+
+        // the slots entries can take after the rehash, counted again from the capacity: 896 of the block's 1024 slots less its 510
+        // entries, 386, the removed entries' 10 among them. Under an allocator that refuses a block of more than 16384 bytes, which
+        // the block of 2048 slots a growth takes is, 386 keys more fill the block of 1024 and the 387th grows it
+        var room = Edited(("std/std.kz", "pub byte* Allocate(long size) {\n    mut byte* p = null\n", "pub byte* Allocate(long size) {\n    if size > 16384 {\n        return null\n    }\n\n    mut byte* p = null\n"));
+        Ran(BuildAndRun(Refilled(held, absent, removed, 386), room, "map-read-past-room"), 0, ["-1", "896", "1045"], "");
+        var over = BuildAndRun(Refilled(held, absent, removed, 387), room, "map-read-past-room-over");
+        Assert.StartsWith("error: allocation-failed (", over.Error, StringComparison.Ordinal);
+
+        // the positive control: the same program with no lookup that rehashes stays on the fast hash, one order in two runs
+        var still = RunTwice(ReadPast(held, absent, []), Edited(NoLookupRehash), "map-read-past-none");
+        Assert.Equal(still.First, still.Second);
+        Assert.Equal(["520", "520", "1000", "1520", "0"], still.First.Skip(3));
+
+        // the rehash moves the entries within the block with nothing allocated, as hashbrown's `rehash_in_place` moves them: under an
+        // allocator that refuses every block of 8192 bytes or more after the first, which the block of 1024 slots is, the read rehashes
+        // the block and the map gives every entry. The positive control: under the same allocator, 400 keys more grow the block, and the
+        // block of 2048 slots the growth asks for is refused
+        var oneBlock = Edited(("std/std.kz", "pub byte* Allocate(long size) {\n    mut byte* p = null\n", "thread static mut long largeAsked = 0\n\npub byte* Allocate(long size) {\n    if size >= 8192 {\n        mut long seen = 0\n        raw {\n            largeAsked = largeAsked + 1\n            seen = largeAsked\n        }\n\n        if seen > 1 {\n            return null\n        }\n    }\n\n    mut byte* p = null\n"));
+        Ran(BuildAndRun(InPlace(held, absent, 0), oneBlock, "map-read-past-in-place"), 0, ["-1", "520", "520"], "");
+        var grownPast = BuildAndRun(InPlace(held, absent, 400), oneBlock, "map-read-past-in-place-grown");
+        Assert.StartsWith("error: allocation-failed (", grownPast.Error, StringComparison.Ordinal);
+
+        // `ContainsKey` looks its key up as a read does (section 4, the owner, 2026-11-02, "lookups count too"): its lookup of the 521st
+        // key passes the 65 groups and rehashes the block, so that two runs print one order before it and two after it, and the map
+        // gives every entry. The positive control: with no lookup that rehashes, two runs print one order after it as well
+        var contains = $"List<int> keys = [{string.Join(", ", held.Select(k => k.ToString(CultureInfo.InvariantCulture)))}]\nmut m = Map<int, int>()\n" +
+            "for i in 0..<keys.Count {\n    m[keys[i]] = i\n}\nprint(m)\n" + $"print(m.ContainsKey({absent}))\n" + "print(m)\n";
+        var (asked, askedAgain) = RunTwice(contains, toolchain.Runtime, "map-contains-past");
+        Assert.Equal(asked[0], askedAgain[0]);
+        Assert.Equal("false", asked[1]);
+        Assert.NotEqual(asked[2], askedAgain[2]);
+        Assert.Equal(held.Select((k, i) => $"{k}: {i}").Order(), asked[2].Trim('[', ']').Split(", ").Order());
+        var unasked = RunTwice(contains, Edited(NoLookupRehash), "map-contains-past-none");
+        Assert.Equal(unasked.First, unasked.Second);
+        Assert.Equal("false", unasked.First[1]);
+
+        // keys of 8 bytes hash as the word of their bytes: strings, whose blocks the rehash moves within the block without a count
+        // more or less, under the allocator that makes every freed block inaccessible
+        var strings = SameGroupKeys(521, k => $"k{k:D7}");
+        Assert.Equal(521, strings.Count); // the floor: the keys the case takes
+        var text = $"List<string> keys = [{string.Join(", ", strings.Take(520).Select(k => $"\"{k}\""))}]\nmut m = Map<string, int>()\n" +
+            "for i in 0..<keys.Count {\n    m[keys[i]] = i\n}\n" + $"print(m)\nprint(m[\"{strings[520]}\"] ?? -1)\nprint(m)\n" +
+            "mut found = 0\nfor i in 0..<keys.Count {\n    v = m[keys[i]] ?? -1\n    if v == i {\n        found = found + 1\n    }\n}\nprint(found)\n";
+        var fenced = RunTwice(text, Fenced, "map-read-past-strings-fenced");
+        Assert.Equal(fenced.First[0], fenced.Second[0]);
+        Assert.Equal("-1", fenced.First[1]);
+        Assert.NotEqual(fenced.First[2], fenced.Second[2]);
+        Assert.Equal("520", fenced.First[3]);
+
+        // a key of one word keeps no hash in its slot, so that the rehash takes each entry's hash from its key: an entry of an `int` and
+        // a `data` value of two `int`s takes 12 bytes, which change places byte by byte; after the read every key is found with its
+        // value, the walk sums them, and two runs walk the map in two orders
+        var wide = $"data D(int A, int B)\n\nList<int> keys = [{string.Join(", ", held.Select(k => k.ToString(CultureInfo.InvariantCulture)))}]\n" +
+            "mut m = Map<int, D>()\nfor i in 0..<keys.Count {\n    m[keys[i]] = D(i, i * 2)\n}\n" + $"gone = m[{absent}] ?? D(-1, -1)\nprint(gone.A)\n" +
+            "mut found = 0\nfor i in 0..<keys.Count {\n    d = m[keys[i]] ?? D(-1, -1)\n    if d.A == i && d.B == i * 2 {\n        found = found + 1\n    }\n}\nprint(found)\n" +
+            "mut sum = 0\nmut long order = 0\nfor k, v in m {\n    sum = sum + v.B - v.A\n    order = (order * 31 + k) % 1000000007\n}\nprint(sum)\nprint(order)\n";
+        var (one, two) = RunTwice(wide, toolchain.Runtime, "map-read-past-wide");
+        Assert.Equal(["-1", "520", "134940"], one.Take(3));
+        Assert.NotEqual(one[3], two[3]);
+    }
+
+    [Fact]
+    public void A_read_inside_a_loop_over_the_map_rehashes_no_block_the_loop_holds()
+    {
+        // section 4 (the owner, 2026-11-03): a loop over a map walks its block's slots by their index, so a read past the bound inside
+        // it leaves the block on the fast hash, and the loop gives every entry once: 520 entries, their values' sum. The loop's end, a
+        // `return` inside a loop and a `break` each let go of the loop's hold, so that the read after them, outside every loop,
+        // rehashes the block: two runs print one order before it and two after it. A write inside the loop to a map value that shares
+        // the block copies it (M3), and no loop holds the copy, which a read past the bound rehashes. A loop over a map with no block
+        // yet counts nothing. The program runs under the allocator that makes every freed block inaccessible.
+        var keys = SameGroupKeys(521);
+        Assert.Equal(521, keys.Count); // the floor: the keys the case takes
+        var absent = keys[520].ToString(CultureInfo.InvariantCulture);
+        var text = $"List<int> keys = [{string.Join(", ", keys.Take(520).Select(k => k.ToString(CultureInfo.InvariantCulture)))}]\nmut m = Map<int, int>()\n" +
+            "for i in 0..<keys.Count {\n    m[keys[i]] = i\n}\nmut seen = 0\nmut sum = 0\nfor k, v in m {\n" +
+            $"    x = m[{absent}] ?? -1\n    seen = seen + 1\n    sum = sum + v + x + 1\n}}\nprint(seen)\nprint(sum)\nprint(m)\n" +
+            "print(First(m))\nmut broke = 0\nfor k, v in m {\n    broke = broke + 1\n    break\n}\nprint(broke)\n" +
+            $"mut twin = m\nfor k, v in m {{\n    twin[-7] = -7\n}}\nprint(twin[{absent}] ?? -1)\nprint(twin)\nprint(twin.Count)\n" +
+            $"print(m[{absent}] ?? -1)\nprint(m)\nmut none = Map<int, int>()\nfor k, v in none {{\n    print(k)\n}}\nprint(none.Count)\n\nint First(Map<int, int> fm) {{\n    for k, v in fm {{\n        return v\n    }}\n\n    return -1\n}}\n";
+        var (first, second) = RunTwice(text, Fenced, "map-read-in-loop-fenced");
+        Assert.Equal(["520", "134940"], first.Take(2));
+        Assert.Equal(first.Take(4), second.Take(4));
+        Assert.Equal(11, first.Count);
+        Assert.Equal("1", first[4]);
+        Assert.Equal(["-1", "521", "-1"], new[] { first[5], first[7], first[8] });
+        Assert.NotEqual(first[6], second[6]);
+        Assert.Equal(keys.Take(520).Select((k, i) => $"{k}: {i}").Append("-7: -7").Order(), first[6].Trim('[', ']').Split(", ").Order());
+        Assert.NotEqual(first[9], second[9]);
+        Assert.Equal(keys.Take(520).Select((k, i) => $"{k}: {i}").Order(), first[9].Trim('[', ']').Split(", ").Order());
+        Assert.Equal("0", first[10]); // the loop over the map with no block
+    }
+
+    [Fact]
+    public void A_read_inside_the_text_of_a_map_rehashes_no_block_the_text_walks()
+    {
+        // section 4 (the answer of 2026-11-03 read for the text of a map, assumed there): the text of a map walks its block's slots by
+        // their index, as a loop over it does, and a class's `Text()` runs inside the walk for each value, so a read past the bound that
+        // the `Text()` makes, through a weak reference to the holder of the map, leaves the block on the fast hash, and the text gives
+        // every entry one time: 520 entries. The text lets go of its hold at its end, so that the read after it, outside every walk,
+        // rehashes the block: two runs print one text before it and two after it. The program runs under the allocator that makes every
+        // freed block inaccessible.
+        var keys = SameGroupKeys(521);
+        Assert.Equal(521, keys.Count); // the floor: the keys the case takes
+        var held = keys.Take(520).ToList();
+        var absent = keys[520].ToString(CultureInfo.InvariantCulture);
+        var text = "class Holder(mut Map<int, Node> M)\n\nclass Node(int I, int Far, weak Holder? Back) {\n    pub string Text() {\n" +
+            "        back = Back\n        if back == null {\n            return \"{I}\"\n        }\n\n        x = back.M[Far]\n        if x == null {\n" +
+            "            return \"{I}\"\n        }\n\n        return \"{I}!\"\n    }\n}\n\n" +
+            $"List<int> keys = [{string.Join(", ", held.Select(k => k.ToString(CultureInfo.InvariantCulture)))}]\n" +
+            "h = Holder(Map<int, Node>())\nfor i in 0..<keys.Count {\n" + $"    h.M[keys[i]] = Node(i, {absent}, h)\n" + "}\n\nprint(h.M)\n" +
+            $"gone = h.M[{absent}]\n" + "print(gone == null)\nprint(h.M)\n";
+        var (first, second) = RunTwice(text, Fenced, "map-read-in-text-fenced");
+        Assert.Equal(3, first.Count);
+        Assert.Equal(first[0], second[0]);
+        Assert.Equal(held.Select((k, i) => $"{k}: {i}").Order(), first[0].Trim('[', ']').Split(", ").Order());
+        Assert.Equal("true", first[1]);
+        Assert.NotEqual(first[2], second[2]);
+        Assert.Equal(held.Select((k, i) => $"{k}: {i}").Order(), first[2].Trim('[', ']').Split(", ").Order());
+    }
+
+    [Fact]
+    public void A_loop_over_a_map_that_a_case_propagates_out_of_lets_go_of_the_block()
+    {
+        // section 4 (the owner, 2026-11-03): a loop over a map lets go of its hold where a case propagates out of its body, as at its
+        // end, a `break` and a `return`: the loop of `Scan` propagates `NotFound` out of its first turn, so that the read past the bound
+        // after it, outside every loop, rehashes the block, and two runs print one order before it and two after it; the map gives every
+        // entry and takes one more. The program runs under the allocator that makes every freed block inaccessible.
+        var keys = SameGroupKeys(521);
+        Assert.Equal(521, keys.Count); // the floor: the keys the case takes
+        var held = keys.Take(520).ToList();
+        var absent = keys[520].ToString(CultureInfo.InvariantCulture);
+        var text = "data NotFound\n\nint | NotFound Find(int id) {\n    if id < 0 {\n        return NotFound\n    }\n\n    return id\n}\n\n" +
+            "int | NotFound Scan(Map<int, int> sm) {\n    mut total = 0\n    for k, v in sm {\n        x = Find(-1)\n        total = total + x\n    }\n\n    return total\n}\n\n" +
+            $"List<int> keys = [{string.Join(", ", held.Select(k => k.ToString(CultureInfo.InvariantCulture)))}]\nmut m = Map<int, int>()\n" +
+            "for i in 0..<keys.Count {\n    m[keys[i]] = i\n}\nprint(m)\nmatch Scan(m) {\n    int t => print(t)\n    NotFound => print(\"not found\")\n}\n" +
+            $"print(m[{absent}] ?? -1)\nprint(m)\nm[{absent}] = 5\nprint(m.Count)\n";
+        var (first, second) = RunTwice(text, Fenced, "map-loop-propagated-fenced");
+        Assert.Equal(5, first.Count);
+        Assert.Equal(first[0], second[0]);
+        Assert.Equal(["not found", "-1"], first.Skip(1).Take(2));
+        Assert.NotEqual(first[3], second[3]);
+        Assert.Equal(held.Select((k, i) => $"{k}: {i}").Order(), first[3].Trim('[', ']').Split(", ").Order());
+        Assert.Equal("521", first[4]);
+
+        // the positive control: with the loop's count never lowered, the same read rehashes nothing, one order in two runs
+        (string Path, string Old, string New) kept = ("std/std.kz", "            *Ptr<int>(block + 44) = *Ptr<int>(block + 44) + change", "            *Ptr<int>(block + 44) = 1");
+        var (still, stillAgain) = RunTwice(text, Edited([.. Fence, kept]), "map-loop-propagated-kept");
+        Assert.Equal(5, still.Count);
+        Assert.Equal(still[3], stillAgain[3]);
+    }
+
+    [Fact]
+    public void A_write_inside_the_text_of_a_map_copies_the_block_the_text_walks()
+    {
+        // section 4 with K2: the text of a map walks a value that holds the block with a count of its own besides the map a write
+        // reaches, a read of a field taking one (K2), so a write that a class's `Text()` makes inside the text, through a weak reference
+        // to the holder of the map, finds the block shared and copies it first (M3), 2000 keys that grow the copy, and the text walks
+        // the block it holds: its 520 entries, then the map's 2520. The text of the field, of a local copy and of a parameter, under the
+        // allocator that makes every freed block inaccessible
+        const string Classes = "class Holder(mut Map<int, Node> M, mut int Done)\n\nclass Node(int I, weak Holder? Back) {\n    pub string Text() {\n" +
+            "        back = Back\n        if back == null {\n            return \"{I}\"\n        }\n\n        Holder held = back\n" +
+            "        if held.Done == 0 {\n            held.Done = 1\n            for j in 0..<2000 {\n                held.M[3000000 + j] = Node(-1, null)\n            }\n        }\n\n" +
+            "        return \"{I}\"\n    }\n}\n\n";
+        const string Fill = "h = Holder(Map<int, Node>(), 0)\nfor i in 0..<520 {\n    h.M[i * 7 + 1] = Node(i, h)\n}\n\nprint(h.M.Count)\n";
+        var forms = new (string Name, string Functions, string Use)[]
+        {
+            ("field", "", "print(h.M)\n"),
+            ("local-copy", "", "m2 = h.M\nprint(m2)\n"),
+            ("parameter", "void Show(Map<int, Node> m) {\n    print(m)\n}\n\n", "Show(h.M)\n"),
+        };
+        foreach (var (name, functions, use) in forms)
+        {
+            var run = BuildAndRun(Classes + functions + Fill + use + "print(h.M.Count)\n", Fenced, $"map-write-in-text-{name}-fenced");
+            Assert.True(run.Code == 0, $"{name}: exit {run.Code}, {run.Error}");
+            Assert.Equal(3, run.Output.Count);
+            Assert.Equal(["520", "2520"], new[] { run.Output[0], run.Output[2] });
+            Assert.Equal(Enumerable.Range(0, 520).Select(i => $"{i * 7 + 1}: {i}").Order(), run.Output[1].Trim('[', ']').Split(", ").Order());
+        }
+
+        // the positive control: a write that never finds a block shared grows the block in place under the walk, which the fence ends
+        (string Path, string Old, string New) never = ("std/std.kz", "pub bool MapShared(byte* block) {\n    return ListShared(block)\n}", "pub bool MapShared(byte* block) {\n    return false\n}");
+        var bad = BuildAndRun(Classes + Fill + "print(h.M)\nprint(h.M.Count)\n", Edited([.. Fence, never]), "map-write-in-text-never-shared");
+        Assert.NotEqual(0, bad.Code);
+        Assert.Equal(["520"], bad.Output);
+    }
+
+    /// <summary>The lookup's rehash turned off, which leaves every map that no insert moved on the fast hash.</summary>
+    private static readonly (string Path, string Old, string New) NoLookupRehash = ("std/std.kz", "        if *Ptr<int>(block + 36) == 0 && ", "        if false && ");
+
+    /// <summary>
+    /// A program that puts each of <paramref name="keys"/> into a map with its index as its value, removes the keys at the indexes
+    /// <paramref name="removed"/>, prints the map, reads the key <paramref name="absent"/>, which it does not hold, prints what the read
+    /// gave and the map, then how many of the keys the map gives back with their index and its count, then puts 1000 keys more in and
+    /// prints how many of those it gives back, its count and the sum of the values the removals gave.
+    /// </summary>
+    private static string ReadPast(IEnumerable<long> keys, string absent, IEnumerable<int> removed) =>
+        $"List<int> keys = [{string.Join(", ", keys.Select(k => k.ToString(CultureInfo.InvariantCulture)))}]\nList<int> removed = [{string.Join(", ", removed)}]\n" +
+        "mut m = Map<int, int>()\nfor i in 0..<keys.Count {\n    m[keys[i]] = i\n}\nmut taken = 0\nfor i in 0..<removed.Count {\n    t = m.Remove(keys[removed[i]]) ?? -1\n    taken = taken + t\n}\n" +
+        $"print(m)\nprint(m[{absent}] ?? -1)\nprint(m)\n" +
+        "mut found = 0\nfor i in 0..<keys.Count {\n    v = m[keys[i]] ?? -1\n    if v == i {\n        found = found + 1\n    }\n}\nprint(found)\nprint(m.Count)\n" +
+        "for i in 1000000..<1001000 {\n    m[i] = i\n}\nmut more = 0\nfor i in 1000000..<1001000 {\n    w = m[i] ?? -1\n    if w == i {\n        more = more + 1\n    }\n}\nprint(more)\nprint(m.Count)\nprint(taken)\n";
+
+    /// <summary>
+    /// A program that puts each of <paramref name="keys"/> into a map with its index as its value, removes the keys at the indexes
+    /// <paramref name="removed"/>, prints what a read of the key <paramref name="absent"/>, which it does not hold, gave, puts
+    /// <paramref name="more"/> keys more in and prints its count and the sum of the values the removals gave.
+    /// </summary>
+    private static string Refilled(IEnumerable<long> keys, string absent, IEnumerable<int> removed, int more) =>
+        $"List<int> keys = [{string.Join(", ", keys.Select(k => k.ToString(CultureInfo.InvariantCulture)))}]\nList<int> removed = [{string.Join(", ", removed)}]\n" +
+        "mut m = Map<int, int>()\nfor i in 0..<keys.Count {\n    m[keys[i]] = i\n}\nmut taken = 0\nfor i in 0..<removed.Count {\n    t = m.Remove(keys[removed[i]]) ?? -1\n    taken = taken + t\n}\n" +
+        $"print(m[{absent}] ?? -1)\nfor i in 0..<{more} {{\n    m[2000000 + i] = i\n}}\nprint(m.Count)\nprint(taken)\n";
+
+    /// <summary>
+    /// A program that puts each of <paramref name="keys"/> into a map with its index as its value, prints what a read of the key
+    /// <paramref name="absent"/>, which it does not hold, gave, then how many of the keys the map gives back with their index, puts
+    /// <paramref name="more"/> keys more in and prints its count.
+    /// </summary>
+    private static string InPlace(IEnumerable<long> keys, string absent, int more) =>
+        $"List<int> keys = [{string.Join(", ", keys.Select(k => k.ToString(CultureInfo.InvariantCulture)))}]\nmut m = Map<int, int>()\n" +
+        "for i in 0..<keys.Count {\n    m[keys[i]] = i\n}\n" + $"print(m[{absent}] ?? -1)\n" +
+        "mut found = 0\nfor i in 0..<keys.Count {\n    v = m[keys[i]] ?? -1\n    if v == i {\n        found = found + 1\n    }\n}\nprint(found)\n" +
+        $"for i in 0..<{more} {{\n    m[2000000 + i] = i\n}}\nprint(m.Count)\n";
 
     [Fact]
     public void The_map_programs_print_the_same_with_every_map_moved_onto_SipHash_1_3_at_its_first_insert()
@@ -5469,6 +8141,65 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.True(Calls(optimised, "SameBytes") >= 2, string.Join('\n', optimised.Where(l => l.Contains("rt.common.Same", StringComparison.Ordinal))));
     }
 
+    [Fact]
+    public void A_piece_of_a_string_whose_count_is_a_constant_is_made_in_its_caller()
+    {
+        // X2, X4: the emitter passes the helper that makes a part of a string the part's count, not its end, so that LLVM puts the
+        // helper into a caller that passes the count as a constant (`Piece`; the owner, 2026-11-20, issue 157, comment 7051500158,
+        // S1). The top-level code of a program takes parts of 8 and of 4 bytes of a string it built, in a loop: its IR calls the
+        // helper in both places, two calls, so that LLVM's bonus for the sole call of a function puts nothing in
+        // (knowledge/a-helper-of-several-callers-stays-a-call.md), and once optimised as a release build is optimised that code calls
+        // the helper nowhere (LLVM writes a name without its quotes where it needs none)
+        const string text = """
+            mut string text = ""
+            for i in 0..<64 {
+                text = "{text}{i % 10}"
+            }
+
+            mut long total = 0
+            for i in 0..<40 {
+                total = total + text.Substring(i, 8).Bytes[0] + text.Substring(i + 2, 4).Bytes[3]
+            }
+
+            print(total)
+
+            """;
+        var program = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: false).Program!;
+        Assert.Equal(2, program.Ir.Split('\n').Count(l => l.Contains(" call ", StringComparison.Ordinal) && l.Contains("@\"piece.string\"(", StringComparison.Ordinal)));
+        var main = OptimisedMain(program, "piece-count-inlined");
+        Assert.DoesNotContain(main, l => l.Contains("piece.string", StringComparison.Ordinal));
+        // the parts are made in it: the blocks of 8 and of 4 bytes behind their 16 bytes of counts, each size a constant at its call
+        foreach (var size in new[] { 24, 20 })
+        {
+            Assert.Contains(main, l => l.Contains(" call ", StringComparison.Ordinal) && l.Contains("std.Allocate.", StringComparison.Ordinal) && l.Contains($"(i64 {size})", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// The lines of the top-level code, <c>kz.main</c>, in the IR of <paramref name="program"/> as clang optimises it at <c>-O2</c>, the level of a
+    /// release build (<c>Clang.Arguments</c>), written under the toolchain's directory as <paramref name="name"/>.
+    /// </summary>
+    private string[] OptimisedMain(EmittedProgram program, string name)
+    {
+        var directory = Path.Combine(toolchain.Directory, name);
+        Directory.CreateDirectory(directory);
+        var input = Path.Combine(directory, "program.ll");
+        var output = Path.Combine(directory, "optimised.ll");
+        File.WriteAllText(input, program.Ir);
+        List<string> arguments = ["-O2", "-S", "-emit-llvm", input, "-o", output];
+        if (program.CpuFlag is { } cpu)
+        {
+            arguments.Add(cpu);
+        }
+
+        var (code, _, error) = Processes.Capture(toolchain.Clang.Path, arguments, null, TimeSpan.FromMinutes(2));
+        Assert.True(code == 0, error);
+        var optimised = File.ReadAllLines(output);
+        var start = Array.FindIndex(optimised, l => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains(" @kz.main(", StringComparison.Ordinal));
+        Assert.True(start >= 0, "the optimised IR holds the program's top-level code");
+        return optimised[start..Array.IndexOf(optimised, "}", start)];
+    }
+
     /// <summary>The sign of the order of the UTF-8 bytes of two strings (T32), as the program's <c>Sign</c> writes it.</summary>
     private static string Sign(string x, string y)
     {
@@ -5523,7 +8254,10 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
     [Theory]
     [InlineData("s = \"ab\"\nprint(s.Chars[0])\n", 2, "`s.Chars` as a list (T15)", null)]
-    [InlineData("data Box(List<int> Items)\n\nvoid Fill(mut List<int> xs) {\n    xs.Add(1)\n}\n\nmut b = Box(List<int>())\nFill(mut b.Items)\n", 8, "a `mut` parameter given anything but a variable (M7)", null)]
+    [InlineData("data Config(List<int> Items)\n\nvoid Grow(mut List<int> xs) {\n    xs.Add(4)\n}\n\nclass H(mut Config Cfg) {\n    pub void Run() {\n        Grow(mut Cfg.Items)\n    }\n}\n\nh = H(Config([1]))\nh.Run()\n", 9, "a path through a class instance passed as `mut` (M7)", null)]
+    [InlineData("data Inner(List<int> A)\n\nvoid Pair(mut Inner i, mut List<int> a) {\n    a.Add(i.A.Count)\n}\n\nclass Box(mut Inner In) {\n    pub void Grow() {\n        Pair(mut In, mut In.A)\n    }\n}\n\nBox(Inner([])).Grow()\n", 9, "a path through a class instance passed as `mut` (M7)", null)] // M7: a field named alone meets no longer path into it
+    [InlineData("class Box(List<int> Items)\ndata Link(weak Box? To)\n\nvoid Set(mut Box? x) {\n    x = Box([9])\n}\n\nb = Box([1])\nmut l = Link(b)\nSet(mut l.To)\n", 10, "a path to a `weak` field passed as `mut` (M7, R3)", null)]
+    [InlineData("class Owner(string Name)\n\nvoid Set(mut Owner? x) {\n    x = Owner(\"b\")\n}\n\nclass Pet(mut weak Owner? Keeper) {\n    pub void Swap() {\n        Set(mut Keeper)\n    }\n}\n\no = Owner(\"a\")\np = Pet(o)\np.Swap()\n", 9, "a `weak` field named alone passed as `mut` (M7, R3)", null)]
     public void What_the_emitter_does_not_lay_out_of_a_list_is_not_supported_at_its_line(string text, int line, string message, string? grant)
     {
         var compilation = Compile(text, toolchain.Runtime, grant is null ? [] : [grant]);

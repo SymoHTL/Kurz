@@ -1,0 +1,12 @@
+// expect: error type-mismatch at 10
+// rules: C11
+
+mut n = 0
+x = loop {
+    n = n + 1
+    if n == 2 {
+        break "two"
+    }
+    break n
+}
+print(x)

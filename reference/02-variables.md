@@ -124,7 +124,24 @@ print(x)
 `int x = 5` is a declaration, and so is every other form that declares (V2, V4): `mut x = 5`
 and `mut int x = 5`. When a variable named `x` is already visible, each of them is the compile
 error `redeclared`; none of them assigns, and none hides the outer variable. *(the two `mut`
-forms are a proposed reading of V8, whose argument covers only `x = 5`)*
+forms are a proposed reading of V8, whose argument covers only `x = 5`)* A declaration whose name
+is a type parameter of the function around it, one that holds a constant among them (T35), is
+`redeclared` too, in each of the forms T33 lists, a parameter, a loop's variable, a binding of a
+`match` arm and a lambda's parameter among them, so that `T.Kind`, `T.Fields` and `T.Make` read the
+type a copy binds and the name of such a constant its value (T33). C# refuses a parameter, a local
+variable and a `foreach` variable named like a method's type parameter (CS0412), and lets a lambda's
+parameter, a variable inside a lambda and a local function's parameter so named hide it, all three of
+which it refused up to its language version 7.3; Kurz refuses a lambda's parameter and a variable
+inside a lambda so named, as C# did up to 7.3 (§4, the owner, 2026-11-03,
+"redeclared, as C#'s CS0412", and 2026-11-04 for a constant, "the same reading for both"). A
+parameter of the function is part of its signature and is refused from its text in every case, where no
+call reaches the function too (T33; §4, the owner, 2026-11-07, "Refused always"). Each other such
+declaration is refused where the body is checked (T33): once from its text, or in each copy a call makes
+where T33 or T35 checks the function in its copies alone, so not at all where no call reaches such a
+function. *(assumed, §4, with the build: each is reported once, at the declaration, however many copies
+give it (T33))* `M = 3` with the name `M` of such a type parameter is a declaration, since no variable of
+that name is visible to assign (V8), and so it is `redeclared`. Whether a declaration in a method of
+a generic type, named like a type parameter of that type, is refused is open (§14).
 
 Case: [variables/redeclared.kz](../corpus/variables/redeclared.kz)
 ```kurz
@@ -139,7 +156,19 @@ A variable is visible from its declaration to the end of the block that holds th
 A name that is not visible is the compile error `unknown-name`. This differs from C#, where a
 local is in scope in its whole block, the text before its declaration included, so that a `y`
 declared inside an inner block and a `y` declared after it in the outer block collide; here they
-are two variables, because the first is no longer visible when the second is declared.
+are two variables, because the first is no longer visible when the second is declared. A name every
+file sees that is called on and is no value, `Stdin` (S22) and the thirteen of §12, `File` among them,
+written as a value is `unknown-name` with a text of its own, not this one, that says so and names the
+rules of its functions, "`File` is no value: its functions are called on it (S2, S6 to S9, S15, V10)".
+Every name of a group gets the same parenthesis, which §12 gives for each of the thirteen:
+"(S2, S6 to S9, S15, V10)" for `File`, `Directory`, `TcpListener` and `TcpStream`, "(S13, S14, V10)"
+for `Environment`, "(P1, V10)" for `Log`, "(F18, V10)" for `Hint`, "(H1 to H4, V10)" for `Sha256`,
+`Md5`, `Crc32` and `Hmac`, "(H2, H7, V10)" for `Hex` and "(H4, V10)" for `FixedTime` *(decided, §12:
+the owner, 2026-11-11, "As built, 13 names")*. `Stdin`'s text names its four calls too, the same list
+as its text for a function it does not have, and ends with "(S22, V10)": "`Stdin` is no value: its
+functions are called on it, `Stdin.Lines()` as the collection of a `for` loop, `Stdin.ReadLine()`,
+`Stdin.Read(mut into, max)` and `Stdin.ReadAll()` (S22, V10)" *(decided, §12: the owner, 2026-11-11,
+"Calls, as built")*.
 
 Case: [variables/block-scope.kz](../corpus/variables/block-scope.kz)
 ```kurz

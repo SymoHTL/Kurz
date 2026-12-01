@@ -71,7 +71,7 @@ public sealed partial class Checker
         // list counts as it is made, as `Add` counts its item (M11, M7)
         List<(IReadOnlyList<Held> Held, Expression Part)> ordered = e switch
         {
-            CallExpression c => [(Callee(c), c.Callee), .. c.Arguments.Where(a => !a.Mut).Select(a => (HeldBy(a.Value), a.Value))],
+            CallExpression c => [(Callee(c), c.Callee), .. c.Arguments.Where(a => !a.Mut).Select(a => (HeldBy(a.Value), a.Value)), .. c.Clause().Select(b => (HeldBy(b), b))],
             IndexExpression or RangeExpression or WithExpression or BinaryExpression { Operator: not TokenKind.QuestionQuestion } =>
                 Parts(e).Select(p => (HeldBy(p), p)).ToList(),
             StringLiteral => Parts(e).Select(p => (IsString(p) ? HeldBy(p) : [], p)).ToList(),
@@ -97,9 +97,10 @@ public sealed partial class Checker
 
             if (changes.TryGetValue(call, out var receiver))
             {
-                foreach (var (_, part) in ordered.Skip(1))
+                // D16: a `mut` method of a data type changes its receiver while it holds its arguments, as an argument after `mut` does
+                foreach (var (held, part) in ordered.Skip(1))
                 {
-                    Conflict(Kept(part), call, receiver);
+                    Conflict(dataReceivers.Contains(call) ? held : Kept(part), call, receiver);
                 }
             }
         }
@@ -113,8 +114,36 @@ public sealed partial class Checker
                     Conflict(ordered[i].Held, node, change);
                 }
             }
+
+            // a read of a `mut` parameter, the place of its caller's it names, held while a later part calls: any call can wait, and
+            // while its actor's message is parked the calls of its chain run its methods (U17), which change a field such a parameter
+            // names as a direct call of the actor's own method does, so the read takes a count of its own, as a copied read does
+            // (knowledge/a-borrow-outlives-its-source.md)
+            if (Calls(ordered[j].Part))
+            {
+                foreach (var read in ordered.Take(j).SelectMany(o => o.Held).Where(h => h.Variable is { Kind: VariableKind.Parameter, Mut: true }).Select(h => h.Read))
+                {
+                    if (read is not null)
+                    {
+                        model.RecordHeldCopy(read);
+                    }
+                }
+            }
         }
     }
+
+    /// <summary>
+    /// Whether the expression runs a call as it runs: a call, a <c>spawn</c>, an <c>attempt</c>, which waits for its child as a call waits
+    /// (U49), a property's read, a <c>match</c> with a statement in an arm, a <c>loop</c>, whose body is statements (C11), a keyword's use with a statement before its value (J11), or a
+    /// part
+    /// that does (U17, M7).
+    /// </summary>
+    private bool Calls(Expression e) =>
+        e is CallExpression or SpawnExpression or AttemptExpression or LoopExpression
+        || model.PropertyCallOf(e) is not null
+        || (e is MatchExpression m && m.Arms.Any(a => a.Body is Block))
+        || e is KeywordExpression { Expansion.Statements.Count: > 1 }
+        || Parts(e).Any(Calls);
 
     private void Conflict(IReadOnlyList<Held> held, object node, Change change)
     {
@@ -141,24 +170,27 @@ public sealed partial class Checker
 
     /// <summary>
     /// The expressions directly inside one that the checker read as its parts, as they run with it; a lambda's body runs when the
-    /// lambda is called, what stands after <c>mut</c> is passed, not read, a statement of an arm is read on its own, and the call
-    /// <c>T.Make</c> became stands for <c>T.Make</c> (T33).
+    /// lambda is called, what stands after <c>mut</c> is passed, not read, a statement of an arm or of a keyword's expansion is read on its
+    /// own, and the call <c>T.Make</c> became stands for <c>T.Make</c> (T33).
     /// </summary>
     private IEnumerable<Expression> Parts(Expression e) => e switch
     {
         ParenthesizedExpression p => [p.Inner],
         MemberAccess m => [m.Target],
         CallExpression c when model.IsMade(c, out var construction) => construction is null ? [] : [construction],
-        CallExpression c => [c.Callee, .. c.Arguments.Where(a => !a.Mut).Select(a => a.Value)],
+        CallExpression c => [c.Callee, .. c.Arguments.Where(a => !a.Mut).Select(a => a.Value), .. c.Clause()],
         IndexExpression i => [i.Target, i.Index],
         UnaryExpression u => [u.Operand],
         BinaryExpression b => [b.Left, b.Right],
+        ConditionalExpression c => [c.Condition, c.Then, c.Else], // T40
         RangeExpression r => [r.Start, r.End],
         WithExpression w => [w.Target, .. w.Assignments.Select(a => a.Value)],
         ListLiteral l => l.Items,
         StringLiteral s => s.Segments.OfType<HoleSegment>().Select(h => h.Expression),
         MatchExpression m => [m.Subject, .. ArmValues(m.Arms)],
         ElseExpression x => [x.Call, .. ArmValues(x.Arms)],
+        SpawnExpression s => [s.Call],
+        KeywordExpression k => ValueOf(k.Expansion), // J11: its value, the last statement of the block it fills
         _ => [],
     };
 
@@ -174,7 +206,7 @@ public sealed partial class Checker
 
     /// <summary>
     /// The changes made while the expression runs: the arguments after <c>mut</c> and the <c>mut</c> methods of its calls, and the
-    /// assignments and the calls in the statements of its arms.
+    /// assignments and the calls in the statements of its arms and of a keyword's expansion (J11).
     /// </summary>
     private IEnumerable<(object Node, Change Change)> Muts(Expression e)
     {
@@ -185,6 +217,8 @@ public sealed partial class Checker
         {
             MatchExpression m => Muts(m.Subject).Concat(m.Arms.SelectMany(a => Muts(a.Body))),
             ElseExpression x => Muts(x.Call).Concat(x.Arms.SelectMany(a => Muts(a.Body))),
+            LoopExpression l => Muts(l.Body), // C11: the statements of its body
+            KeywordExpression k => Muts(k.Expansion),
             _ => own.Concat(Parts(e).SelectMany(Muts)),
         };
     }
@@ -202,7 +236,11 @@ public sealed partial class Checker
         MatchStatement m => Muts(m.Subject).Concat(m.Arms.SelectMany(a => Muts(a.Body))),
         ReturnStatement { Value: { } v } => Muts(v),
         ThrowStatement { Value: { } v } => Muts(v),
+        BreakStatement { Value: { } v } => Muts(v),
         RawBlock r => Muts(r.Body),
+        WithinStatement w => Muts(w.Bound).Concat(Muts(w.Body)),
+        AssertionStatement a => Muts(a.Condition),
+        AdvanceStatement a => Muts(a.Duration),
         _ => [],
     };
 
@@ -214,7 +252,35 @@ public sealed partial class Checker
 
     /// <summary>What a call holds while its arguments run: the receiver of a method, or the value of a variable or a field it calls (F11).</summary>
     private IReadOnlyList<Held> Callee(CallExpression c) =>
-        c.Callee is MemberAccess { Conditional: false } m && FieldOf(m) is null ? HeldBy(m.Target) : HeldBy(c.Callee);
+        model.IsChainCall(c, out _) ? ChainHeld((MemberAccess)c.Callee)
+        : c.Callee is MemberAccess { Conditional: false } m && (FieldOf(m) is null || (model.HasCall(c) && model.CallOf(c).Kind == CallKind.DataMethod)) ? HeldBy(m.Target) : HeldBy(c.Callee);
+
+    /// <summary>
+    /// N5: what a call after <c>?.</c> or <c>?[</c> holds while its arguments run: the value it is called on, of an entry of a map the
+    /// map and the key, and after a member, an item or a call of the chain the value the chain started from.
+    /// </summary>
+    private IReadOnlyList<Held> ChainHeld(MemberAccess m)
+    {
+        var target = Unwrap(m.Target);
+        if (!m.Conditional)
+        {
+            while (target is MemberAccess { Conditional: false } or CallExpression { Callee: MemberAccess { Conditional: false } })
+            {
+                target = Unwrap(target is MemberAccess member ? member.Target : ((MemberAccess)((CallExpression)target).Callee).Target);
+            }
+
+            target = Unwrap(target switch
+            {
+                MemberAccess member => member.Target,
+                IndexExpression index => index.Target,
+                CallExpression call => ((MemberAccess)call.Callee).Target,
+                _ => target,
+            });
+            return HeldBy(target);
+        }
+
+        return target is IndexExpression i && model.HasType(i.Target) && model.TypeOf(i.Target).Type is MapType ? [.. HeldBy(i.Target), .. HeldBy(i.Index)] : HeldBy(target);
+    }
 
     /// <summary>The field of a data value a member names, or null for any other member.</summary>
     private FieldSymbol? FieldOf(MemberAccess m) =>
@@ -240,10 +306,16 @@ public sealed partial class Checker
                 return HeldBy(i.Target).Select(h => h with { Type = model.TypeOf(i).Type, Text = $"an item of `{h.Path}`", Read = i, Item = true }).ToList();
             case BinaryExpression { Operator: TokenKind.QuestionQuestion } b:
                 return [.. HeldBy(b.Left), .. HeldBy(b.Right)];
+            case ConditionalExpression c:
+                return [.. HeldBy(c.Then), .. HeldBy(c.Else)]; // T40: the value of either side
             case MatchExpression m:
                 return ArmValues(m.Arms).SelectMany(HeldBy).ToList();
             case ElseExpression x:
                 return ArmValues(x.Arms).SelectMany(HeldBy).ToList();
+            case LoopExpression l:
+                return LoopValues(l).SelectMany(HeldBy).ToList(); // C11: the values its breaks give, as a `match` holds its arms'
+            case KeywordExpression k:
+                return ValueOf(k.Expansion).SelectMany(HeldBy).ToList(); // J11: its value, as an arm's
             case LambdaExpression l:
                 return Captured(l);
             default:
@@ -258,18 +330,23 @@ public sealed partial class Checker
     /// <summary>
     /// The variables that the lambdas in an expression read and that its value can keep (the owner, 2026-10-25, "Refuse, as Rust's
     /// borrow" and "Refuse if it can keep it"): a lambda's own, and those of the parts of a value of a type that can hold a function
-    /// value, a call's result, a <c>with</c>, a field and an arm's value among them. A value of another type keeps none, as Rust's
+    /// value, a call's result, a <c>with</c>, a field, an arm's value and the value of a <c>loop</c>'s <c>break</c> among them. A value of another type keeps none, as Rust's
     /// borrow of a closure ends with a call whose result does not hold it.
     /// </summary>
     private IReadOnlyList<Held> Kept(Expression e) =>
         e is LambdaExpression l ? Captured(l)
-        : model.HasType(e) && HoldsFunction(model.TypeOf(e).Type, []) ? Parts(e).SelectMany(Kept).ToList()
+        : model.HasType(e) && HoldsFunction(model.TypeOf(e).Type, []) ? Parts(e).Concat(LoopValues(e)).SelectMany(Kept).ToList()
         : [];
+
+    /// <summary>C11: the values the breaks of a <c>loop</c> give, which the checker read as statements of its body; none for any other expression.</summary>
+    private List<Expression> LoopValues(Expression e) => e is LoopExpression l && loopExits.TryGetValue(l, out var exits) ? exits.Given : [];
 
     /// <summary>
     /// Whether a value of the type can hold a function value: a function type, a type parameter, which may stand for one, a list or
-    /// a union that holds one, and a <c>data</c> type when one of its type arguments holds one, or a field of it or of a type derived
-    /// from it does (M7). A type the checker could not tell holds none (E1).
+    /// a union that holds one, a <c>data</c> type when one of its type arguments holds one, or a field of it or of a type derived
+    /// from it does, and a class when a field of it or of a class derived from it does, a class of the file, of a folder it uses or of
+    /// <c>std/</c> (M7, K6). A type the checker could
+    /// not tell holds none (E1).
     /// </summary>
     private bool HoldsFunction(KurzType type, HashSet<DataSymbol> path) => type switch
     {
@@ -278,8 +355,34 @@ public sealed partial class Checker
         MapType m => HoldsFunction(m.Value, path),
         UnionType u => u.Cases.Any(c => HoldsFunction(c, path)),
         DataType d => DataHoldsFunction(d, path),
+        ClassType c => ClassHoldsFunction(c.Symbol, path),
         _ => false, // a number, a string, a pointer, a C function
     };
+
+    /// <summary>The classes on the way to this one, as <c>path</c> holds the data types: a class met again has its fields read at the first meeting.</summary>
+    private readonly HashSet<ClassSymbol> classesOnTheWay = [];
+
+    /// <summary>The classes of the folders the file uses and of <c>std/</c>, whose checkers ended before the file's began: read once.</summary>
+    private List<ClassSymbol>? classesOfTheFolders;
+
+    // M7, R9: an instance holds what its fields hold, a field of a function type among them (section 4 assumes a class can hold
+    // one where a field of it can), and a value of its type what an instance of a class derived from it holds too, as K6 lets one
+    // stand where its base does; a class that reaches itself through its fields ends the walk
+    private bool ClassHoldsFunction(ClassSymbol c, HashSet<DataSymbol> path)
+    {
+        if (!classesOnTheWay.Add(c))
+        {
+            return false;
+        }
+
+        // a class of std/ or of a folder is in no table of the file's classes (W1): the classes derived from it are read from the file's
+        // table and from the models of the folders it uses and of std/, every class that has it as its base (the owner, 2026-11-05)
+        classesOfTheFolders ??= [.. used.Values.SelectMany(u => u.model.Classes), .. std?.model.Classes ?? []];
+        var holds = classDeclared.Concat(classesOfTheFolders).Where(x => x.HasBaseOrIs(c)).Append(c).Distinct()
+            .Any(x => x.Fields.Any(f => HoldsFunction(f.Type, path)));
+        classesOnTheWay.Remove(c);
+        return holds;
+    }
 
     // the data types on the way to this one: a type holds what its type arguments hold, whether a field stores them or not, as
     // Rust's `PhantomData<T>` keeps the borrow of its argument (the owner, 2026-10-28, "Counts, as Rust"), so `Q<() => int>`
@@ -308,7 +411,8 @@ public sealed partial class Checker
     /// <summary>
     /// M7, the owner's "Rust's Copy line" (2026-10-24), "Rust's Copy set", "Copied" and "Copied too" (2026-10-25): whether the
     /// expression holds a copy of a value of the type: a number, a <c>bool</c>, a <c>char</c>, a pointer, a time, the type of a C
-    /// function, a function value, a value of an enum, as C# copies the value of an enum (Rust copies one only under <c>#[derive(Clone, Copy)]</c>),
+    /// function, a function value, a value of an enum or a set of a <c>flags</c> type, as C# copies the value of an enum, a <c>[Flags]</c> one
+    /// too (Rust copies one only under <c>#[derive(Clone, Copy)]</c>),
     /// and a <c>data</c> value or a union made only of such types that holds no value of its own type, as Rust's <c>Copy</c> types; a <c>data</c>
     /// type only where every type derived from it is too (the record's assumption,
     /// section 4). A type the checker could not tell is copied, so that its error stays the one reported (E1).
@@ -318,7 +422,7 @@ public sealed partial class Checker
     private bool Copied(KurzType type, HashSet<DataSymbol> path) => type switch
     {
         PrimitiveType p => p.Kind != Primitive.String,
-        PointerType or CFunctionType or FunctionType or VoidType or ErrorType or EnumType => true,
+        PointerType or AtomicType or CFunctionType or FunctionType or VoidType or ErrorType or EnumType or FlagsType => true, // R19: a view is the pointer it holds
         UnionType u => u.Cases.All(c => Copied(c, path)),
         DataType d => CopiedData(d, path),
         _ => false, // a list, a string, a type parameter

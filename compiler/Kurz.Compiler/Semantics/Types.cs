@@ -131,6 +131,30 @@ public sealed record ClassType(ClassSymbol Symbol) : KurzType
 }
 
 /// <summary>
+/// U1, U4: a reference to an actor, which <c>spawn</c> gives (U2): a call of a <c>pub</c> method through it is a message (U4, U6), and
+/// nothing outside the actor reaches its fields (U8). Its <see cref="Symbol"/> is the actor's state, a class's body, whose instance
+/// is <c>this</c> inside its methods and a <see cref="ClassType"/> there.
+/// </summary>
+public sealed record ActorType(ClassSymbol Symbol) : KurzType
+{
+    public override string Text => Symbol.Name;
+
+    public bool Equals(ActorType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
+
+    public override int GetHashCode() => Symbol.Name.GetHashCode(StringComparison.Ordinal);
+}
+
+/// <summary>K6: an <c>interface</c>: a reference to a counted instance of any class that implements it, one type per declaration.</summary>
+public sealed record InterfaceType(InterfaceSymbol Symbol) : KurzType
+{
+    public override string Text => Symbol.Name;
+
+    public bool Equals(InterfaceType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
+
+    public override int GetHashCode() => Symbol.Name.GetHashCode(StringComparison.Ordinal);
+}
+
+/// <summary>
 /// R3, R5: <c>weak T?</c>, a reference to an instance of the class <c>T</c> that does not keep it alive, null once the instance is
 /// freed. It is the type of a place, a variable, a parameter, a result, a field or a list's item, which takes a <c>T</c>, a
 /// <c>T?</c> or <c>null</c>; a read of the place gives a strong <c>T?</c> (<see cref="Types.Read"/>).
@@ -146,6 +170,16 @@ public sealed record EnumType(EnumSymbol Symbol) : KurzType
     public override string Text => Symbol.Name;
 
     public bool Equals(EnumType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
+
+    public override int GetHashCode() => Symbol.Name.GetHashCode(StringComparison.Ordinal);
+}
+
+/// <summary>A <c>flags</c> type (D13), one type per declaration, whose value is a set of its names, held as the bits of an <c>int</c>.</summary>
+public sealed record FlagsType(FlagsSymbol Symbol) : KurzType
+{
+    public override string Text => Symbol.Name;
+
+    public bool Equals(FlagsType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
 
     public override int GetHashCode() => Symbol.Name.GetHashCode(StringComparison.Ordinal);
 }
@@ -187,6 +221,27 @@ public sealed record HasherType(Hasher Kind) : KurzType
 }
 
 /// <summary>
+/// A command (S17): a program to run with its arguments, its working directory, the changes of its environment and its streams, each
+/// member giving a new command (section 12, the owner, 2026-11-01, "Chain, each step a new value"), laid out as a list of strings (the
+/// emitter's choice): the program, then three strings for each member in the order of the calls. It has no text and no <c>==</c> (S17,
+/// assumed), as a file has none.
+/// </summary>
+public sealed record CommandType : KurzType
+{
+    public override string Text => "Command";
+}
+
+/// <summary>
+/// A child beside the program (S19), which a command's <c>Spawn()</c> gives: held by every copy of the value, as a file is (S5), its
+/// pipes <c>File</c> values of their own, and let go of with neither a wait nor a kill (S19). It has no text and no <c>==</c>, as a
+/// file has none.
+/// </summary>
+public sealed record ChildProcessType : KurzType
+{
+    public override string Text => "ChildProcess";
+}
+
+/// <summary>
 /// A union (D9). The cases are flat and distinct, in the order written; the first is the success
 /// case of a result (O1). Two unions are one type when they have the same first case and the same
 /// other cases, in whatever order (D9, the owner, 2026-10-21): <c>List&lt;A | B | C&gt;</c> and
@@ -207,12 +262,19 @@ public sealed record UnionType(IReadOnlyList<KurzType> Cases) : KurzType
     public override int GetHashCode() => HashCode.Combine(Cases[0], Cases.Count);
 }
 
-/// <summary>The type of a function value (F11): <c>(int) => bool</c>.</summary>
-public sealed record FunctionType(IReadOnlyList<KurzType> Parameters, KurzType Result) : KurzType
+/// <summary>
+/// The type of a function value (F11): <c>(int) => bool</c>, with <c>move</c> on a parameter the function may send where
+/// <paramref name="Moves"/> says so, <c>(move Cart) => void</c> (U12; section 6, a parameter written <c>move</c>); null where no
+/// parameter has it.
+/// </summary>
+public sealed record FunctionType(IReadOnlyList<KurzType> Parameters, KurzType Result, IReadOnlyList<bool>? Moves = null) : KurzType
 {
-    public override string Text => $"({string.Join(", ", Parameters.Select(p => p.Text))}) => {(Result is UnionType ? "(" + Result.Text + ")" : Result.Text)}";
+    public override string Text => $"({string.Join(", ", Parameters.Select((p, i) => (MovesAt(i) ? "move " : "") + p.Text))}) => {(Result is UnionType ? "(" + Result.Text + ")" : Result.Text)}";
 
-    public bool Equals(FunctionType? other) => other is not null && Types.AllSame(Parameters, other.Parameters) && Types.Same(Result, other.Result);
+    /// <summary>U12: whether the parameter at <paramref name="index"/> is written <c>move</c>.</summary>
+    public bool MovesAt(int index) => Moves is { } moves && index < moves.Count && moves[index];
+
+    public bool Equals(FunctionType? other) => other is not null && Types.AllSame(Parameters, other.Parameters) && Types.Same(Result, other.Result) && Types.SameMoves(this, other);
 
     public override int GetHashCode() => HashCode.Combine(Parameters.Count, Result);
 }
@@ -255,6 +317,39 @@ public sealed record VectorType(KurzType Lane, int Bits) : KurzType
     public bool Equals(VectorType? other) => other is not null && Bits == other.Bits && Types.Same(Lane, other.Lane);
 
     public override int GetHashCode() => HashCode.Combine(nameof(VectorType), Lane, Bits);
+}
+
+/// <summary>The atomic types of R19, each Rust's type of <c>core::sync::atomic</c> for the word it views.</summary>
+public enum Atomic
+{
+    Bool,
+    Int,
+    Long,
+    Ptr,
+}
+
+/// <summary>
+/// <c>AtomicBool</c>, <c>AtomicInt</c>, <c>AtomicLong</c> or <c>AtomicPtr&lt;T&gt;</c> (R19): a view of a word through a pointer, as
+/// Rust's <c>AtomicI64::from_ptr</c> gives one (design record, section 6, the owner, 2026-11-17, #519, comment 6946657505, answer 1,
+/// "Rust's set"), laid out as the pointer it holds; <paramref name="Pointee"/> is the <c>T</c> of <c>AtomicPtr&lt;T&gt;</c>, whose word
+/// is a <c>T*</c>, and null for the others.
+/// </summary>
+public sealed record AtomicType(Atomic Kind, KurzType? Pointee = null) : KurzType
+{
+    public override string Text => Kind == Atomic.Ptr ? $"AtomicPtr<{Pointee!.Text}>" : "Atomic" + Kind;
+
+    /// <summary>The type of the word the view reads and writes: a <c>bool</c>, an <c>int</c>, a <c>long</c> or a <c>T*</c>.</summary>
+    public KurzType Word => Kind switch
+    {
+        Atomic.Bool => Types.Bool,
+        Atomic.Int => Types.Int,
+        Atomic.Long => Types.Long,
+        _ => new PointerType(Pointee!),
+    };
+
+    public bool Equals(AtomicType? other) => other is not null && Kind == other.Kind && (Kind != Atomic.Ptr || Types.Same(Pointee!, other.Pointee!));
+
+    public override int GetHashCode() => HashCode.Combine(nameof(AtomicType), Kind);
 }
 
 /// <summary>A type parameter inside the generic function or type that declares it (T19).</summary>
@@ -327,6 +422,8 @@ public static class Types
     public static readonly HandleType File = new(Handle.File);
     public static readonly HandleType TcpListener = new(Handle.TcpListener);
     public static readonly HandleType TcpStream = new(Handle.TcpStream);
+    public static readonly CommandType Command = new();
+    public static readonly ChildProcessType ChildProcess = new();
 
     /// <summary>The built-in types by the names L19 reserves.</summary>
     public static readonly IReadOnlyDictionary<string, PrimitiveType> ByName = new Dictionary<string, PrimitiveType>(StringComparer.Ordinal)
@@ -484,16 +581,22 @@ public static class Types
             (MapType x, MapType y) => Same(x.Key, y.Key) && Same(x.Value, y.Value),
             (DataType x, DataType y) => ReferenceEquals(x.Symbol, y.Symbol) && AllSame(x.TypeArguments, y.TypeArguments),
             (EnumType x, EnumType y) => ReferenceEquals(x.Symbol, y.Symbol),
+            (FlagsType x, FlagsType y) => ReferenceEquals(x.Symbol, y.Symbol),
             (ClassType x, ClassType y) => ReferenceEquals(x.Symbol, y.Symbol),
+            (ActorType x, ActorType y) => ReferenceEquals(x.Symbol, y.Symbol), // U1
+            (InterfaceType x, InterfaceType y) => ReferenceEquals(x.Symbol, y.Symbol),
             (WeakRefType x, WeakRefType y) => ReferenceEquals(x.Target.Symbol, y.Target.Symbol),
             (HandleType x, HandleType y) => x.Kind == y.Kind,
             (HasherType x, HasherType y) => x.Kind == y.Kind,
+            (CommandType, CommandType) => true,
+            (ChildProcessType, ChildProcessType) => true,
             (UnionType x, UnionType y) => x.Cases.Count == y.Cases.Count && Same(x.Cases[0], y.Cases[0]) && x.Cases.Skip(1).All(c => y.Cases.Skip(1).Any(d => Same(c, d))),
-            (FunctionType x, FunctionType y) => AllSame(x.Parameters, y.Parameters) && Same(x.Result, y.Result),
+            (FunctionType x, FunctionType y) => AllSame(x.Parameters, y.Parameters) && Same(x.Result, y.Result) && SameMoves(x, y),
             (PointerType x, PointerType y) => Same(x.Pointee, y.Pointee),
             (CFunctionType x, CFunctionType y) => AllSame(x.Parameters, y.Parameters) && Same(x.Result, y.Result),
             (TypeParameterType x, TypeParameterType y) => ReferenceEquals(x.Symbol, y.Symbol),
             (VectorType x, VectorType y) => x.Bits == y.Bits && Same(x.Lane, y.Lane),
+            (AtomicType x, AtomicType y) => x.Kind == y.Kind && (x.Kind != Atomic.Ptr || Same(x.Pointee!, y.Pointee!)), // R19
             _ => false,
         };
     }
@@ -503,6 +606,14 @@ public static class Types
 
     /// <summary>R18: the width of a lane of the type in bits.</summary>
     public static int LaneBits(KurzType lane) => lane is PrimitiveType { Kind: Primitive.Float } ? 32 : lane is PrimitiveType { Kind: Primitive.Double } ? 64 : Width(lane);
+
+    /// <summary>U12: whether two function types write <c>move</c> on the same parameters.</summary>
+    public static bool SameMoves(FunctionType a, FunctionType b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        return Enumerable.Range(0, Math.Max(a.Parameters.Count, b.Parameters.Count)).All(i => a.MovesAt(i) == b.MovesAt(i));
+    }
 
     public static bool AllSame(IReadOnlyList<KurzType> a, IReadOnlyList<KurzType> b)
     {
@@ -561,6 +672,14 @@ public static class Types
             return true;
         }
 
+        if (from is FunctionType ff && to is FunctionType tf)
+        {
+            // U12: the word goes one way, a parameter without `move` fitting one with it, whose caller's paths end at the call, and a
+            // parameter written `move` fitting none without it, whose callers keep theirs (section 6, the owner, 2026-11-05, issue 156,
+            // comment 6657251688, Q4)
+            return AllSame(ff.Parameters, tf.Parameters) && Same(ff.Result, tf.Result) && Enumerable.Range(0, ff.Parameters.Count).All(i => !ff.MovesAt(i) || tf.MovesAt(i));
+        }
+
         if (to is WeakRefType weak)
         {
             // R3: a `T`, a `T?` or `null` where a `weak T?` stands, and with K6 a weak reference to a class derived from `T`
@@ -601,6 +720,28 @@ public static class Types
         if (from is ClassType fc && to is ClassType tc)
         {
             return fc.Symbol.HasBaseOrIs(tc.Symbol); // K6: an instance of a derived class where its base is required
+        }
+
+        if (from is ClassType ic && to is InterfaceType face)
+        {
+            return ic.Symbol.Implements(face.Symbol); // K6: an instance of a class that implements the interface where it is required
+        }
+
+        if (from is ActorType ia && to is InterfaceType actorFace)
+        {
+            return ia.Symbol.Implements(actorFace.Symbol); // U1: an actor's reference where an interface it implements is required, whose calls are messages (I1 (a) of #519, comment 7211586386, chosen 2026-11-27, comment 7215317481)
+        }
+
+        if (from is TypeParameterType limited && to is InterfaceType limit)
+        {
+            // T19: a value of a type parameter where an interface among its limits is required, as C# converts it; not one that a type
+            // meets by its text alone (A10), whose value a type without the interface can be; and one that its class limit implements
+            return (limited.Symbol.Limits.Contains(limit.Symbol) && !limit.Symbol.TextOnly) || (limited.Symbol.ClassLimit?.Implements(limit.Symbol) ?? false);
+        }
+
+        if (from is TypeParameterType based && to is ClassType required && based.Symbol.ClassLimit is { } classLimit)
+        {
+            return classLimit.HasBaseOrIs(required.Symbol); // T19, K6: a value of a type parameter where its class limit or a base of it is required
         }
 
         if (from is ListType fl && to is ListType tl)
@@ -795,13 +936,19 @@ public static class Types
                 {
                     var parameters = f.Parameters.Select(p => Substitute(p, map)).ToList();
                     var result = Substitute(f.Result, map);
-                    return parameters.Any(p => p is ErrorType) || result is ErrorType ? Error : new FunctionType(parameters, result);
+                    return parameters.Any(p => p is ErrorType) || result is ErrorType ? Error : new FunctionType(parameters, result, f.Moves);
                 }
 
             case PointerType p:
                 {
                     var pointee = Substitute(p.Pointee, map);
                     return pointee is ErrorType ? Error : new PointerType(pointee);
+                }
+
+            case AtomicType { Kind: Atomic.Ptr } a:
+                {
+                    var pointee = Substitute(a.Pointee!, map);
+                    return pointee is ErrorType ? Error : new AtomicType(Atomic.Ptr, pointee); // R19
                 }
 
             case CFunctionType f:
@@ -828,6 +975,7 @@ public static class Types
             UnionType u => u.Cases.Any(c => Mentions(c, parameter)),
             FunctionType f => f.Parameters.Any(p => Mentions(p, parameter)) || Mentions(f.Result, parameter),
             PointerType p => Mentions(p.Pointee, parameter),
+            AtomicType { Pointee: { } pointee } => Mentions(pointee, parameter), // R19
             CFunctionType f => f.Parameters.Any(p => Mentions(p, parameter)) || Mentions(f.Result, parameter),
             _ => false,
         };

@@ -31,10 +31,17 @@ public sealed partial class Emitter
     private List<List<(string Value, KurzType Type)>> regions = [];
     private List<List<(string Slot, KurzType Type)>> scopes = [];
 
-    /// <summary>Whether a value of the type holds the block of a list, of a map, of a string, of an instance, of a data value or of a file's handle or the environment of a lambda: a list, a map, a string, a file or a socket, a hasher, a function value, an instance, a data value laid out as a block, a plain data value with a field that does, a union with a case that does.</summary>
+    // the names among a region's temporaries that stand for what the region's end, or a jump out of it, lets go of in their place, by
+    // the function they stand in, of two kinds: a made-up name, which no IR value has, for a value a slot of a call took before the
+    // call's last argument (Taken), and the copy's own slot, an IR name, for a copy a call of more than one copy made before its
+    // last, loaded when it is let go of (CopiedLate)
+    private readonly Dictionary<(IrFunction Function, string Name), Func<string>> standIns = new();
+    private int takenNames;
+
+    /// <summary>Whether a value of the type holds the block of a list, of a map, of a string, of an instance, of a data value or of a file's handle or the environment of a lambda: a list, a map, a string, a file or a socket, a hasher, a command (S17), the block of a list of strings, a function value, an instance, a data value laid out as a block, a plain data value with a field that does, a union with a case that does.</summary>
     private bool Counted(KurzType type) => type switch
     {
-        ListType or MapType or FunctionType or HandleType or HasherType or ClassType or WeakRefType or PrimitiveType { Kind: Primitive.String } => true,
+        ListType or MapType or FunctionType or HandleType or HasherType or CommandType or ChildProcessType or ClassType or InterfaceType or WeakRefType or PrimitiveType { Kind: Primitive.String } => true,
         DataType d when layout.IsBlock(d) => true,
         DataType d => Layout.Fields(d).Any(Counted),
         UnionType u => u.Cases.Any(c => c is not VoidType && Counted(c)),
@@ -323,6 +330,30 @@ public sealed partial class Emitter
         return false;
     }
 
+    /// <summary>
+    /// The value a slot of a call takes, a field of a construction or a parameter written <c>move</c>, listed among the temporaries of
+    /// the region under a name of its own (<see cref="standIns"/>) until the call has its last argument, when <paramref name="taken"/>
+    /// is taken off again (<see cref="Arguments"/>): a jump out of the call that a later argument takes, a case it propagates among
+    /// them, lets go of it there with the region's other temporaries, the last made first (R1), as Rust drops the operands of an expression
+    /// that one of its operands leaves (the Rust Reference, "Destructors", the drop scopes of operands; issue 569). The name is its own,
+    /// since the value may be a literal or a constant, which another read gives by the same name and which <see cref="Take"/> would
+    /// then take for that read. A value of no counted type holds nothing to let go of, nor does null, a list's or a map's without items,
+    /// as <see cref="Temp"/> lists neither; a function with no region, a helper's, takes no slot from a program's argument, as it
+    /// makes no counted temporary (<see cref="Temp"/> refuses one there).
+    /// </summary>
+    private string Taken(string value, KurzType type, List<string> taken)
+    {
+        if (Counted(type) && value != "null")
+        {
+            var name = $"taken#{++takenNames}";
+            standIns[(fn, name)] = () => value;
+            regions[^1].Add((name, type));
+            taken.Add(name);
+        }
+
+        return value;
+    }
+
     /// <summary>Emits <paramref name="body"/> as a region of its own, whose end lets go of its temporaries where the code goes on.</summary>
     private void InRegion(Action body)
     {
@@ -337,6 +368,9 @@ public sealed partial class Emitter
         }
         finally
         {
+            regionSessions.Remove(regions[^1]);
+            regionHeaps.Remove(regions[^1]);
+            regionBlocks.Remove(regions[^1]);
             regions.RemoveAt(regions.Count - 1);
         }
     }
@@ -384,10 +418,19 @@ public sealed partial class Emitter
 
     private void LetGo(List<(string Value, KurzType Type)> temporaries)
     {
+        EndSessions(temporaries);
         for (var i = temporaries.Count - 1; i >= 0; i--)
         {
-            Release(temporaries[i].Value, temporaries[i].Type);
+            if (temporaries[i].Type is MapType && walkedMaps.Contains((fn, temporaries[i].Value)))
+            {
+                fn.Emit($"call void {StdFunction("MapWalk")}(ptr {temporaries[i].Value}, i32 -1)"); // the loop over the map ends: at its end, a `break`, a `return` or a case propagated out of its body
+            }
+
+            Release(standIns.TryGetValue((fn, temporaries[i].Value), out var stood) ? stood() : temporaries[i].Value, temporaries[i].Type);
         }
+
+        EndHeaps(temporaries);
+        EndWithin(temporaries);
     }
 
     private void LetGoOf(List<(string Slot, KurzType Type)> variables)
@@ -395,7 +438,15 @@ public sealed partial class Emitter
         for (var i = variables.Count - 1; i >= 0; i--)
         {
             var (slot, type) = variables[i];
-            Release(fn.Value($"load {Ir(type)}, ptr {slot}"), type);
+            var value = fn.Value($"load {Ir(type)}, ptr {slot}");
+            if (MovedSlot(slot))
+            {
+                ReleaseHeld(value, type); // U12: a `move` may have emptied the place
+            }
+            else
+            {
+                Release(value, type);
+            }
         }
     }
 
@@ -404,7 +455,7 @@ public sealed partial class Emitter
     /// <summary>One more holder of every block the value holds.</summary>
     private void Retain(string value, KurzType type)
     {
-        if (type is ListType or HasherType) // H3: a hasher's state is the block of a list of bytes
+        if (type is ListType or HasherType or CommandType) // H3: a hasher's state is the block of a list of bytes; S17: a command's, of a list of strings
         {
             fn.Emit($"call void {StdFunction("ListRetain")}(ptr {value})");
             return;
@@ -422,7 +473,7 @@ public sealed partial class Emitter
             return;
         }
 
-        if (type is HandleType)
+        if (type is HandleType or ChildProcessType) // S19: a child's block holds its count where a handle's does
         {
             fn.Emit($"call void {RetainHandle()}(ptr {value})");
             return;
@@ -437,6 +488,12 @@ public sealed partial class Emitter
         if (type is DataType block && layout.IsBlock(block))
         {
             fn.Emit($"call void {RetainBlock(block.Symbol)}(ptr {value})");
+            return;
+        }
+
+        if (type is InterfaceType)
+        {
+            fn.Emit($"call void {RetainInstance()}(ptr {fn.Value($"extractvalue %kz.obj {value}, 0")})"); // K6: the instance's strong count
             return;
         }
 
@@ -469,6 +526,12 @@ public sealed partial class Emitter
             return;
         }
 
+        if (type is CommandType)
+        {
+            Release(value, new ListType(Types.String)); // S17: a command is the block of a list of strings
+            return;
+        }
+
         if (type is FunctionType)
         {
             fn.Emit($"call void {ReleaseEnvironment()}(%kz.fn {value})");
@@ -481,9 +544,15 @@ public sealed partial class Emitter
             return;
         }
 
-        if (type is ClassType c && Layout.Fat(c.Symbol))
+        if (type is ChildProcessType)
         {
-            ReleaseThroughTable(value); // K6: the release of the instance's class
+            fn.Emit($"call void {ReleaseChild()}(ptr {value})");
+            return;
+        }
+
+        if ((type is ClassType c && Layout.Fat(c.Symbol)) || type is InterfaceType)
+        {
+            ReleaseThroughTable(value); // K6: the release of the instance's class, which its table for the class or the interface holds
             return;
         }
 
@@ -539,18 +608,46 @@ public sealed partial class Emitter
                 if (Holds(list.Element, Walk.Listed))
                 {
                     // R1: the items' parts that end at once in their order, then, back to front, the parts that put a value on a work
-                    // list, then the split containers, freed
+                    // list, then the split containers, freed; U12: a loop that takes such a list empties the place of each item it
+                    // moved, which each walk passes by
+                    var taken = TakenItems(list.Element) && Ir(list.Element) == "ptr";
                     Hold(() =>
                     {
                         foreach (var walk in Walks.Where(w => Holds(list.Element, w)))
                         {
-                            EachItem("%a0", list.Element, item => ReleasePart(item, list.Element, walk), backward: walk == Walk.Listed);
+                            EachItem("%a0", list.Element, item =>
+                            {
+                                if (!taken)
+                                {
+                                    ReleasePart(item, list.Element, walk);
+                                    return;
+                                }
+
+                                var here = fn.Label("here");
+                                var gone = fn.Label("moved");
+                                fn.CondBranch(fn.Value($"icmp eq ptr {item}, null"), gone, here);
+                                fn.Block(here);
+                                ReleasePart(item, list.Element, walk);
+                                fn.Branch(gone);
+                                fn.Block(gone);
+                            }, backward: walk == Walk.Listed);
                         }
                     });
                 }
                 else if (Counted(list.Element))
                 {
-                    EachItem("%a0", list.Element, item => Release(item, list.Element));
+                    var taken = TakenItems(list.Element); // U12: a loop that takes such a list empties the place of each item it moved
+                    EachItem("%a0", list.Element, item =>
+                    {
+                        if (taken)
+                        {
+                            ReleaseHeld(item, list.Element);
+                        }
+                        else
+                        {
+                            Release(item, list.Element);
+                        }
+                    });
                 }
 
                 fn.Emit($"call void {StdFunction("ListFree")}(ptr %a0, i64 {ItemSize(list.Element)})");
@@ -734,7 +831,17 @@ public sealed partial class Emitter
     }
 
     /// <summary>M9: the item of the list at the index <paramref name="index"/> names, read in place; a position outside its items raises <c>index-out-of-range</c> at the line.</summary>
-    private string ListItem(string list, IndexExpression index, ListType type)
+    private string ListItem(string list, IndexExpression index, ListType type) => ListItem(list, ItemPosition(list, index), type);
+
+    /// <summary>M9: the item of the list at <paramref name="position"/>, one <see cref="ItemPosition"/> gave, read in place.</summary>
+    private string ListItem(string list, string position, ListType type)
+    {
+        var items = fn.Value($"call ptr {StdFunction("ListItems")}(ptr {list})");
+        return fn.Value($"load {Ir(type.Element)}, ptr {fn.Value($"getelementptr {Ir(type.Element)}, ptr {items}, i64 {position}")}");
+    }
+
+    /// <summary>T14: the position the index <paramref name="index"/> names in the list, inside its items; a position outside them raises <c>index-out-of-range</c> at the line.</summary>
+    private string ItemPosition(string list, IndexExpression index)
     {
         var indexType = TypeOf(index.Index);
         var position = Resize(EmitExpression(index.Index), indexType, Types.IsSigned(indexType) ? Types.Long : Types.ULong);
@@ -745,9 +852,16 @@ public sealed partial class Emitter
         fn.Block(outside);
         Raise(ErrorIds.IndexOutOfRange, index.Line);
         fn.Block(inside);
-        var items = fn.Value($"call ptr {StdFunction("ListItems")}(ptr {list})");
-        return fn.Value($"load {Ir(type.Element)}, ptr {fn.Value($"getelementptr {Ir(type.Element)}, ptr {items}, i64 {position}")}");
+        return position;
     }
+
+    /// <summary>
+    /// N5, M3: the helper that gives the place of the item at the position in <c>%a1</c> of the list at the place in <c>%a0</c>, in a block
+    /// no other value holds (<see cref="OwnItems"/>), for a <c>mut</c> call after <c>?.</c> that changes the item; the position is inside
+    /// the items, which the read before the call tested.
+    /// </summary>
+    private string ItemPlace(ListType type) =>
+        Helper($"item.{Lower.Mangle(type)}", "ptr", ["ptr", "i64"], () => fn.Return($"ptr {fn.Value($"getelementptr {Ir(type.Element)}, ptr {OwnItems(type)}, i64 %a1")}"));
 
     /// <summary>
     /// M9, M4, T14: <c>xs[i] = value</c> on a <c>mut</c> variable or parameter, or on a path of fields from one, as C# and Rust write an item (section 4, the owner,
@@ -3099,13 +3213,19 @@ public sealed partial class Emitter
         fn.Value($"insertvalue %kz.str {fn.Value($"insertvalue %kz.str undef, ptr {bytes}, 0")}, i64 {marked}, 1");
 
     /// <summary>
-    /// X4: the part of a string from the position <paramref name="start"/> to <paramref name="end"/>, a string with a count of its own:
-    /// the string itself, held once more, where the part is all of it; the empty string where it is nothing; its bytes in place where the
-    /// string holds no block, a literal, whose bytes are never freed; else a new block with a copy, the standard library's
+    /// X4: the part of a string from the position <paramref name="start"/>, <paramref name="length"/> bytes of it, a string with a count of
+    /// its own: the string itself, held once more, where the part is all of it; the empty string where it is nothing; its bytes in place
+    /// where the string holds no block, a literal, whose bytes are never freed; else a new block with a copy, the standard library's
     /// <c>StringOf</c>, as Rust's <c>trim</c> gives a slice and Kurz has no view into a block (section 4). A block the system refuses
-    /// ends the process (M9).
+    /// ends the process (M9). The helper takes the part's count, not its end, so that LLVM puts it into a caller that passes the count as
+    /// a constant, as <c>s.Substring(i, 8)</c> does: given the end, it cost 310 in LLVM's inliner, against the threshold of 225 that
+    /// LLVM takes at <c>-O2</c>, and stayed a call at every <c>Substring</c>, and given the count it costs 160 where the count is a
+    /// constant (clang 23.1.4, <c>-Rpass-missed=inline</c>). The owner took it on 2026-11-20 (issue 157, comment 7051500158, S1, "the
+    /// piece takes its count"), against holding it to "no row slower beyond noise", with the row it made slower named:
+    /// <c>compare-less</c> of issue 157's strings program, +7.1%, whose loop shares a function with an inlined piece, while
+    /// <c>substring</c> took 16.0% less and <c>hex-decode-64-digits</c> 19.4% less.
     /// </summary>
-    private string Piece(string text, string start, string end)
+    private string Piece(string text, string start, string length)
     {
         var name = Helper("piece.string", "%kz.str", ["%kz.str", "i64", "i64"], () =>
         {
@@ -3117,11 +3237,11 @@ public sealed partial class Emitter
             Retain("%a0", Types.String);
             fn.Return("%kz.str %a0");
             fn.Block(part);
-            var length = fn.Value("sub i64 %a2, %a1");
+            var size = "%a2";
             var from = fn.Value($"getelementptr i8, ptr {bytes}, i64 %a1");
             var empty = fn.Label("empty");
             var some = fn.Label("some");
-            fn.CondBranch(fn.Value($"icmp eq i64 {length}, 0"), empty, some);
+            fn.CondBranch(fn.Value($"icmp eq i64 {size}, 0"), empty, some);
             fn.Block(empty);
             fn.Return($"%kz.str {StringValue(string.Empty)}");
             fn.Block(some);
@@ -3129,15 +3249,15 @@ public sealed partial class Emitter
             var literal = fn.Label("literal");
             fn.CondBranch(block, copy, literal);
             fn.Block(literal);
-            fn.Return($"%kz.str {MakeString(from, length)}");
+            fn.Return($"%kz.str {MakeString(from, size)}");
             fn.Block(copy);
             var asked = fn.Alloca("i64", "asked");
             fn.Emit($"store i64 0, ptr {asked}");
-            var made = fn.Value($"call ptr {StdFunction("StringOf")}(ptr {from}, i64 {length}, ptr {asked})");
+            var made = fn.Value($"call ptr {StdFunction("StringOf")}(ptr {from}, i64 {size}, ptr {asked})");
             Refused(fn.Value($"icmp eq ptr {made}, null"), asked);
-            fn.Return($"%kz.str {MakeString(made, fn.Value($"or i64 {length}, -9223372036854775808"))}");
+            fn.Return($"%kz.str {MakeString(made, fn.Value($"or i64 {size}, -9223372036854775808"))}");
         });
-        return fn.Value($"call %kz.str {name}(%kz.str {text}, i64 {start}, i64 {end})");
+        return fn.Value($"call %kz.str {name}(%kz.str {text}, i64 {start}, i64 {length})");
     }
 
     /// <summary>
@@ -3227,7 +3347,7 @@ public sealed partial class Emitter
             end = member.Member is "TrimStart" or "TrimStartAscii" ? n : fn.Value($"call i64 {StdFunction("TrimEnd")}(ptr {bytes}, i64 {start}, i64 {n}, i1 {ascii})");
         }
 
-        return Piece(text, start, end);
+        return Piece(text, start, fn.Value($"sub i64 {end}, {start}"));
     }
 
     /// <summary>
@@ -3362,7 +3482,7 @@ public sealed partial class Emitter
         fn.Emit($"call void {RuntimeFunction("NotCharBoundary")}(i64 {cut}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
         fn.Unreachable();
         fn.Block(stands);
-        return Piece(text, start, fn.Value($"add i64 {start}, {length}"));
+        return Piece(text, start, length);
     }
 
     /// <summary>
@@ -3629,6 +3749,17 @@ public sealed partial class Emitter
         var wide = fn.Value($"sext i32 {i} to i64");
         var item = fn.Value($"load {Ir(type.Element)}, ptr {fn.Value($"getelementptr {Ir(type.Element)}, ptr {items}, i64 {wide}")}");
         loops.Push((exit, next, regions.Count, scopes.Count));
+        if (Model.TakesItsList(f) && EmptyValue(type.Element) is not null)
+        {
+            // U12: the item's place empties at its `move`; an item whose place has no empty value is counted once more (MovedValue)
+            if (type.Element is WeakRefType)
+            {
+                throw Unsupported(f.Line, "a loop over a list of `weak` references that takes its list (U12, R3)");
+            }
+
+            takenItems[variable] = (items, counter, type.Element); // U12: the loop takes its list (comment 6897778812, Q1 (b))
+        }
+
         if (type.Element is WeakRefType weak)
         {
             // R3: each round's variable is the item's read, a strong `T?` the round holds, let go of where the round ends or leaves

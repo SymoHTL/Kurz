@@ -9,8 +9,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// C4, C9, O8: a <c>match</c> over a union or a single type: each arm names a case type, a
-    /// literal or <c>else</c>; an arm an earlier one covers is <c>unreachable-arm</c>, a type that is
-    /// no case is <c>type-mismatch</c>, and a <c>match</c> that lists neither every case nor <c>else</c>
+    /// literal or <c>else</c>, or an interface that cases implement or a class they derive from, which covers those cases; an arm an earlier one covers is
+    /// <c>unreachable-arm</c>, a type that is no case is <c>type-mismatch</c>, and a <c>match</c> that lists neither every case nor <c>else</c>
     /// is <c>match-not-exhaustive</c>. As an expression its arms share one type. An arm after
     /// <c>else</c> never reaches the checker: C9 puts <c>else</c> last, and the parser reports one
     /// as <c>syntax</c> (the test <c>An_arm_after_else_is_syntax_at_its_line</c> of the parser's suite).
@@ -26,6 +26,13 @@ public sealed partial class Checker
             Report(ErrorIds.Syntax, subject.Line, "a call with a `void` success used as a value (O10)");
             known = false; // the arms name cases of nothing: as for a subject the checker could not type (E1)
         }
+        else if (subjectType is FlagsType flags)
+        {
+            // D13: a set is not one case, so a `match` cannot list it case by case, the error for text no rule gives a meaning at the line
+            // of the `match` (E4; section 4, the owner, 2026-10-09 and 2026-10-10)
+            Report(ErrorIds.Syntax, line, $"a set of `{flags}` holds any of its names, not one case, so a `match` cannot list it: test a name with `Has` (D13)");
+            known = false; // the arms are read as for a subject the checker could not type (E1)
+        }
 
         var cases = subjectType is UnionType u ? u.Cases.ToList() : known ? [subjectType] : [];
         var covered = new List<KurzType>();
@@ -37,6 +44,8 @@ public sealed partial class Checker
         var allEnd = true;
         var start = frame.Known; // N3: each arm starts with what held after the subject, and after the match holds what every arm that completes keeps
         var reaching = new List<ImmutableHashSet<NullPath>>();
+        var startMoves = frame.Moves; // U12: each arm is a branch (comment 6897444564)
+        var movesReaching = new List<MoveState>();
         var subjectPath = Types.NonNull(subjectType) is not null ? PathOf(subject) : null; // N3: a nullable variable or path of fields the arms test
         var nullNamed = false;
         var kind = KindMatch(subject, typed); // T33: a `match` on `T.Kind` in a copy reads the one arm that takes the copy's kind
@@ -47,6 +56,8 @@ public sealed partial class Checker
         {
             PushScope();
             frame.Known = start;
+            frame.Moves = startMoves;
+            var reached = reaching.Count;
             KurzType? patternType = null;
             var (coveredBefore, literalsBefore) = (covered.Count, literals.Count);
             switch (arm.Pattern)
@@ -67,19 +78,31 @@ public sealed partial class Checker
                         model.RecordPattern(tp, type);
                         if (known && !Types.IsError(type))
                         {
-                            if (DerivedClassArm(type, cases))
+                            var (namesCase, below) = ArmOver(type, cases);
+                            if (!namesCase && below.Count == 0)
                             {
-                                NotSupported(arm.Line, $"an arm of `{type}`, a class derived from a case of `{subjectType}`, which tests the instance's class at run time (C4, K6)");
+                                // over an interface case, an arm's class can also implement it (I6); an arm of an interface, of a class or of a
+                                // `data` type takes the cases that implement it or derive from it, and an arm of an interface tests an interface case
+                                Report(ErrorIds.TypeMismatch, arm.Line, type is InterfaceType && cases.Any(c => c is InterfaceType)
+                                    ? $"`{type}` is no case of `{subjectType}`, no case implements it, and no class implements both it and an interface that is a case (C4, K6, T1)"
+                                    : type is InterfaceType
+                                    ? $"`{type}` is no case of `{subjectType}`, and no case implements it (C4, K6, T1)"
+                                    : type is ClassType && cases.Any(c => c is InterfaceType)
+                                    ? $"`{type}` is no case of `{subjectType}`, derives from none and implements none, and no case derives from it (C4, K6, T1)"
+                                    : type is ClassType
+                                    ? $"`{type}` is no case of `{subjectType}` and derived from none, and no case derives from it (C4, K6, T1)"
+                                    : type is DataType
+                                    ? $"`{type}` is no case of `{subjectType}` and derived from none, and no case derives from it (C4, D6, T1)"
+                                    : $"`{type}` is no case of `{subjectType}` and derived from none (C4, T1)");
                                 armWrong = true;
                             }
-                            else if (!cases.Any(c => IsCaseOf(type, c)))
+                            else if (covered.Any(c => IsCaseOf(type, c)) || (!namesCase && below.All(c => covered.Any(t => IsCaseOf(c, t)))))
                             {
-                                Report(ErrorIds.TypeMismatch, arm.Line, $"`{type}` is no case of `{subjectType}` and derived from none (C4, T1)");
-                                armWrong = true;
-                            }
-                            else if (covered.Any(c => IsCaseOf(type, c)))
-                            {
-                                Report(ErrorIds.UnreachableArm, arm.Line, $"an earlier arm covers `{type}` (C4)");
+                                // an arm that every case it covers reached above, as C# reads a pattern earlier ones subsume (the owner, 2026-11-09),
+                                // or whose type an earlier arm's type subsumes, also where it tests a case at run time (the owner, 2026-10-09)
+                                Report(ErrorIds.UnreachableArm, arm.Line, namesCase || !below.All(c => covered.Any(t => IsCaseOf(c, t))) ? $"an earlier arm covers `{type}` (C4)"
+                                    : below.Any(c => c is InterfaceType) ? $"the arms above cover every case of `{subjectType}` that `{type}` covers or tests (C4, K6)"
+                                    : $"the arms above cover every case of `{subjectType}` that {(type is InterfaceType ? "implements" : "derives from")} `{type}` (C4, K6)");
                             }
                             else if (type is EnumType e && EveryValueNamed(e, literals))
                             {
@@ -94,7 +117,8 @@ public sealed partial class Checker
 
                         if (tp.Binding is not null)
                         {
-                            DeclareChecked(tp.Binding, type, false, VariableKind.Binding, arm.Line, tp);
+                            DeclareArmName(tp, type, arm.Line);
+                            BindRegion(model.DeclarationOf(tp), subject, tp); // U12: a binding joins its subject's region (comment 6897444564)
                         }
 
                         break;
@@ -234,10 +258,15 @@ public sealed partial class Checker
             }
 
             PopScope();
+            if (reaching.Count > reached)
+            {
+                movesReaching.Add(frame.Moves);
+            }
         }
 
         fieldsLoopDepth = loops;
         frame.Known = Join(reaching, start);
+        frame.Moves = MoveState.Join(movesReaching, startMoves);
 
         if (kind is { } k)
         {
@@ -279,12 +308,46 @@ public sealed partial class Checker
             ? (copy, bound, constant)
             : null;
 
-    /// <summary>C4: whether an arm's type names a case: the case itself, or a data type derived from it (D6); no widening (T8) makes a case.</summary>
-    /// <summary>K6 with C4: whether an arm names a class derived from a class among the cases, which the checker does not read.</summary>
-    private static bool DerivedClassArm(KurzType type, IEnumerable<KurzType> cases) =>
-        type is ClassType arm && cases.Any(c => c is ClassType b && !ReferenceEquals(arm.Symbol, b.Symbol) && arm.Symbol.HasBaseOrIs(b.Symbol));
+    /// <summary>
+    /// C4: whether an arm's type names a case: the case itself, a data type derived from it (D6), or a class derived from the case's
+    /// class or that implements the case's interface, whose arm tests the instance's class at run time, as C#'s <c>is</c> (K6; the
+    /// owner, 2026-11-02, #110); no widening (T8) makes a case. Such an arm covers no case (O8), where the arms take every class of the
+    /// program derived from the class or implementing the interface too, as in C# (§5, the owner, 2026-11-10), and one after an arm of
+    /// its case's type, or of an interface its class implements or a class it derives from, is <c>unreachable-arm</c>. Read the other
+    /// way round, a case is covered by an arm of its type, of an interface its class implements or of a class it derives from
+    /// (<see cref="Covers"/>).
+    /// </summary>
+    private static bool IsCaseOf(KurzType type, KurzType c) => Types.Same(type, c) || (type is DataType && c is DataType && Types.Assignable(type, c))
+        || BelowArm(type, c) || (type is ClassType arm && c is ClassType b && arm.Symbol.HasBaseOrIs(b.Symbol));
 
-    private static bool IsCaseOf(KurzType type, KurzType c) => Types.Same(type, c) || (type is DataType && c is DataType && Types.Assignable(type, c));
+    /// <summary>
+    /// K6 with C4: whether <paramref name="type"/> is a class that implements the interface <paramref name="arm"/>, naming it or through a
+    /// base, or that derives from the class <paramref name="arm"/>, which it is not, or a <c>data</c> type derived from the <c>data</c> type
+    /// <paramref name="arm"/> (D6). An arm of the interface or of the base takes every value of such a case, which the program compiled whole
+    /// decides, and counts for completeness (O8) (the owner, 2026-11-09, #408, comments 6737367326, "Accept, as C#", 6737634153, "Same as
+    /// interface", and 6748445211, "Cover, as a base class"); an arm of such a class over the interface or the base tests the instance.
+    /// </summary>
+    private static bool BelowArm(KurzType type, KurzType arm) => (type is ClassType k
+        && ((arm is InterfaceType i && k.Symbol.Implements(i.Symbol)) || (arm is ClassType b && !ReferenceEquals(k.Symbol, b.Symbol) && k.Symbol.HasBaseOrIs(b.Symbol))))
+        || (type is ActorType a && arm is InterfaceType face && a.Symbol.Implements(face.Symbol)) // U1: an actor's arm tests the reference a value of its interface holds (#519, comment 7211586386, I4 (a), chosen 2026-11-27, comment 7215317481)
+        || (type is DataType && arm is DataType && !Types.Same(type, arm) && Types.Assignable(type, arm));
+
+    /// <summary>
+    /// C4 with K6: whether an arm of the interface <paramref name="type"/> tests the instance of a case that is another interface, whose
+    /// class can implement both, at run time, as C#'s <c>is</c> (section 5, the owner, 2026-11-09, #408, comment 6748445211, "Test at run
+    /// time, as C#"): a class of the program implements both. Such an arm covers no case (O8), as an arm of a class over an interface case.
+    /// </summary>
+    private bool TestsFace(KurzType type, KurzType c) => type is InterfaceType arm && c is InterfaceType face && !Types.Same(type, c)
+        && classDeclared.Any(k => k.Implements(arm.Symbol) && k.Implements(face.Symbol));
+
+    /// <summary>
+    /// C4, O5: what an arm of <paramref name="type"/> does over <paramref name="cases"/>: whether it names a case or narrows one
+    /// (<see cref="IsCaseOf"/>), and the cases it covers below it (<see cref="BelowArm"/>) or tests as another interface
+    /// (<see cref="TestsFace"/>), the same for an arm of a postfix <c>else</c> (section 5, the owner, 2026-11-09, #408, comment
+    /// 6748445211, "Cover, as match does").
+    /// </summary>
+    private (bool Names, List<KurzType> Below) ArmOver(KurzType type, IReadOnlyList<KurzType> cases) =>
+        (cases.Any(c => IsCaseOf(type, c)), cases.Where(c => BelowArm(c, type) || TestsFace(type, c)).ToList());
 
     /// <summary>C9: what an arm may name beside a type and <c>else</c>: a literal, with its sign where it is a number (L17), and <c>null</c>, the case of a nullable value (N1, C9; section 4, the owner, 2026-10-30, "Allow, as C#").</summary>
     private static bool IsLiteralPattern(Expression e) => Unwrap(e) switch
@@ -308,8 +371,11 @@ public sealed partial class Checker
         cases.Count > 0 && cases.All(c => covered.Any(t => IsCaseOf(c, t)) || (c is PrimitiveType { Kind: Primitive.Bool } && literals.Count(l => l.Value is BoolConstant) == 2) || (c is EnumType e && EveryValueNamed(e, literals))
             || (c is NullType && literals.Any(l => l.Value is NullConstant)));
 
-    /// <summary>C9: the type the arms of a <c>match</c> expression share, or the one written or expected around it; an arm of another type is reported at that arm (E1).</summary>
-    private KurzType ArmsType(List<(KurzType Type, int Line)> armTypes, KurzType? expected)
+    /// <summary>
+    /// C9: the type the arms of a <c>match</c> expression share, or the one written or expected around it; an arm of another type is
+    /// reported at that arm (E1). C11 holds the values of a <c>loop</c>'s <c>break</c>s to the same rule (<paramref name="breaks"/>).
+    /// </summary>
+    private KurzType ArmsType(List<(KurzType Type, int Line)> armTypes, KurzType? expected, bool breaks = false)
     {
         if (armTypes.Count == 0 || armTypes.Any(a => Types.IsError(a.Type)))
         {
@@ -322,7 +388,9 @@ public sealed partial class Checker
             {
                 if (!Types.Assignable(type, expected))
                 {
-                    ReportMismatch(type, expected, armLine, $"the arm is {Types.A(type)} where {Types.A(expected)} is required", "C9");
+                    ReportMismatch(type, expected, armLine, breaks
+                        ? $"the `break` gives {Types.A(type)} where {Types.A(expected)} is required"
+                        : $"the arm is {Types.A(type)} where {Types.A(expected)} is required", breaks ? "C11" : "C9");
                 }
             }
 
@@ -334,12 +402,91 @@ public sealed partial class Checker
         {
             if (!Types.Same(type, first))
             {
-                Report(ErrorIds.TypeMismatch, armLine, $"the arm is {Types.A(type)} where the arms above are `{first}`: the arms of a `match` used as a value have one type (C9)");
+                Report(ErrorIds.TypeMismatch, armLine, breaks
+                    ? $"the `break` gives {Types.A(type)} where the breaks before it give `{first}`: the breaks of a `loop` give one type (C11)"
+                    : $"the arm is {Types.A(type)} where the arms above are `{first}`: the arms of a `match` used as a value have one type (C9)");
                 return Types.Error;
             }
         }
 
         return first;
+    }
+
+    /// <summary>
+    /// C11: <c>loop { ... }</c>, read as a <c>while true</c> is (<see cref="CheckLoop(Expression?, Block, Action?, bool, KurzType?, out LoopExits)"/>),
+    /// its type the one type of its <c>break</c>s' values, as the arms of a <c>match</c> used as a value have one (C9); a <c>break</c> with
+    /// no value beside them is <c>break-value</c>, and a loop that gives no value where one stands is the error a call with a <c>void</c>
+    /// success is there (O10). Returns its type, <c>void</c> where it gives none as a <paramref name="statement"/>, and whether it can end.
+    /// </summary>
+    private (Typed Type, bool Ends) CheckLoopExpression(LoopExpression l, KurzType? expected, bool statement)
+    {
+        var ends = CheckLoop(null, l.Body, round: null, endless: true, expected: statement ? null : expected, out var exits);
+        loopExits[l] = exits;
+        if (exits.Reported)
+        {
+            return (Typed.Error, ends);
+        }
+
+        if (exits.Values.Count == 0)
+        {
+            if (!statement)
+            {
+                Report(ErrorIds.Syntax, l.Line, "a `loop` none of whose breaks gives a value, used as a value (C11, O10)");
+                return (Typed.Error, ends);
+            }
+
+            return (new Typed(Types.Void), ends);
+        }
+
+        foreach (var bare in exits.Bare)
+        {
+            Report(ErrorIds.BreakValue, bare, "a `break` with no value in a `loop` whose other breaks give one: each `break` of it gives a value (C11)");
+        }
+
+        var type = ArmsType(exits.Values, statement ? null : expected, breaks: true);
+        return (exits.Bare.Count > 0 ? Typed.Error : new Typed(type), ends);
+    }
+
+    /// <summary>
+    /// C11: the value of <c>break v</c>, checked against what is written or expected around the <c>loop</c> it leaves, <paramref name="loop"/>;
+    /// a <c>break v</c> that leaves a <c>while</c> or a <c>for</c> is <c>break-value</c>, as Rust's E0571 is, and a value of no type, a call
+    /// with a <c>void</c> success, is O10's error. A <c>break</c> with no value in a <c>loop</c> is kept for the loop to read.
+    /// </summary>
+    private void CheckBreakValue(BreakStatement b, LoopExits loop)
+    {
+        if (b.Value is null)
+        {
+            if (loop.Valued)
+            {
+                loop.Bare.Add(b.Line);
+            }
+
+            return;
+        }
+
+        if (!loop.Valued)
+        {
+            Report(ErrorIds.BreakValue, b.Line, "`break` with a value leaves a `loop` alone: a `while` or a `for` gives no value (C11)");
+            CheckExpression(b.Value, null); // its names are read all the same (E1)
+            return;
+        }
+
+        var t = CheckExpression(b.Value, loop.Expected, keepCases: Types.KeepsCases(loop.Expected));
+        if (Types.IsVoid(t.Type))
+        {
+            Report(ErrorIds.Syntax, b.Line, "a call with a `void` success used as a value (O10)");
+            loop.Reported = true;
+        }
+        else if (t.IsError)
+        {
+            loop.Reported = true;
+        }
+        else
+        {
+            loop.Values.Add((t.Type, b.Line));
+            loop.Given.Add(b.Value);
+            loop.Regions = loop.Regions.Union(RegionOf(b.Value)); // U12: read where the `break` stands, with the tags its variables hold there
+        }
     }
 
     /// <summary>
@@ -349,6 +496,11 @@ public sealed partial class Checker
     /// </summary>
     private Typed CheckElse(ElseExpression e, bool isStatement, KurzType? expected)
     {
+        if (Unwrap(e.Call) is AttemptExpression attempt)
+        {
+            return CheckAttemptElse(e, attempt, isStatement, expected);
+        }
+
         if (e.Call is not CallExpression call)
         {
             // O5 gives the postfix `else` to a call, and the parser reads it after a call only, so that after anything else it is the parser's
@@ -370,7 +522,7 @@ public sealed partial class Checker
         var cases = result.Type is UnionType u && Types.NonNull(u) is null ? u.Cases.ToList() : [result.Type]; // N8: a `T?` is no outcome list
         var success = cases[0];
         var rest = cases.Skip(1).ToList();
-        CheckElseArms(e.Arms, success, rest, e.Line, e.Line, "a call with no case beside its success (O5, C4)"); // `e.Line` is the `else` keyword's
+        CheckElseArms(e.Arms, success, rest, e.Line, e.Line, "a call with no case beside its success (O5, C4)", "the call can return beside its success (O5, T1)", e.Call); // `e.Line` is the `else` keyword's
 
         if (!isStatement && Types.IsVoid(success))
         {
@@ -382,12 +534,52 @@ public sealed partial class Checker
     }
 
     /// <summary>
+    /// U46, O5: <c>attempt { ... } else { Crashed c =&gt; ... }</c>, the arms over the cases of the <c>attempt</c>'s whole value beside its
+    /// block's value, as after a call (assumed: T18 of comment 6980152255), in which <c>Crashed</c> written with no type arguments names the
+    /// <c>Crashed</c> case, as the record's sample of section 6 writes it (assumed: a reading of the build, proposed with this record and not
+    /// put to the owner). The arms are the code of the function around the <c>attempt</c>, whose <c>Reason</c> the reading before found
+    /// (<see cref="AttemptResult"/>): what they report is dropped at the first reading, and at each reading after it an error among it stands
+    /// with the errors of the blocks of <c>on crash</c>, as theirs (<see cref="CheckCrashBlock"/>).
+    /// </summary>
+    private Typed CheckAttemptElse(ElseExpression e, AttemptExpression attempt, bool isStatement, KurzType? expected)
+    {
+        var result = AttemptResult(attempt, expected);
+        RecordThrough(e.Call, result); // the whole value: the arms take its cases after the success (O5)
+        if (result.IsError)
+        {
+            CheckArmsLoosely(e.Arms, afterAttempt: true);
+            return Typed.Error;
+        }
+
+        var union = (UnionType)result.Type;
+        var success = union.Cases[0];
+        Push();
+        CheckElseArms(e.Arms, success, union.Cases.Skip(1).ToList(), e.Line, e.Line, "an `attempt` (U46, O5)", "the `attempt` can give beside its block's value (U46, O5)", e.Call, (DataType)union.Cases[^1]);
+        var popped = Pop(commit: reasons is not null && !quietBlocks);
+        if (reasons is not null && !quietBlocks && popped.Any(d => d.IsError))
+        {
+            blockErrors.UnionWith(popped.Where(d => d.IsError));
+            erringAttempts.Add(attempt);
+        }
+
+        if (!isStatement && Types.IsVoid(success))
+        {
+            Report(ErrorIds.Syntax, e.Line, "an `attempt` whose block gives no value, used as a value (U46, O10)");
+            return Typed.Error;
+        }
+
+        return new Typed(success);
+    }
+
+    /// <summary>
     /// O5: the arms of an <c>else</c> over the cases of <paramref name="rest"/>, beside the success, of a call or of a loop's collection
     /// (S16); a case no arm handles leaves the function at <paramref name="line"/> (O2, O3, O9). An <c>else</c> with no arms where there
     /// is no case, after what <paramref name="after"/> names, is <c>unreachable-arm</c> at <paramref name="elseLine"/>, as an
-    /// <c>else =&gt;</c> arm there is (section 5, the owner, 2026-11-02).
+    /// <c>else =&gt;</c> arm there is (section 5, the owner, 2026-11-02). An arm of a type that is none of the cases is
+    /// <c>type-mismatch</c>, "is no case" followed by <paramref name="wrong"/>, which names the call (O5) or the loop (S16). After an
+    /// <c>attempt</c>, an arm's <c>Crashed</c> with no type arguments names its case <paramref name="crashed"/> (U46).
     /// </summary>
-    private void CheckElseArms(IReadOnlyList<MatchArm> arms, KurzType success, List<KurzType> rest, int line, int elseLine, string after)
+    private void CheckElseArms(IReadOnlyList<MatchArm> arms, KurzType success, List<KurzType> rest, int line, int elseLine, string after, string wrong, Expression? subject = null, DataType? crashed = null)
     {
         if (arms.Count == 0 && rest.Count == 0)
         {
@@ -398,12 +590,17 @@ public sealed partial class Checker
         var handled = new List<KurzType>();
         var hasElse = false;
         var armWrong = false;
+        var elseTakesVoid = false; // O7: the arm `else` takes a `void` case no arm before it handled, whose bare `throw` has no value (issue 650)
         var start = frame.Known; // N3: the success goes on with what held after the call, an arm with that too, and after both holds what each keeps
         var reaching = new List<ImmutableHashSet<NullPath>> { start };
+        var startMoves = frame.Moves; // U12: each arm is a branch
+        var movesReaching = new List<MoveState> { startMoves };
         foreach (var arm in arms)
         {
             PushScope();
             frame.Known = start;
+            frame.Moves = startMoves;
+            var reached = reaching.Count;
             switch (arm.Pattern)
             {
                 case ElsePattern:
@@ -413,10 +610,11 @@ public sealed partial class Checker
                     }
 
                     hasElse = true;
+                    elseTakesVoid = rest.Any(c => Types.IsVoid(c) && !handled.Any(h => IsCaseOf(c, h)));
                     break;
                 case TypePattern tp:
                     {
-                        var type = Resolve(tp.Type);
+                        var type = crashed is not null && tp.Type is NamedType { Name: "Crashed", TypeArguments.Count: 0 } ? crashed : Resolve(tp.Type);
                         model.RecordPattern(tp, type);
                         if (Types.IsError(type))
                         {
@@ -424,19 +622,18 @@ public sealed partial class Checker
                         }
                         else
                         {
-                            if (DerivedClassArm(type, rest))
+                            var (namesCase, below) = ArmOver(type, rest); // read as an arm of `match` (section 5, the owner, 2026-11-09, #408, comment 6748445211)
+                            if (!namesCase && below.Count == 0)
                             {
-                                NotSupported(arm.Line, $"an arm of `{type}`, a class derived from a case the call can return, which tests the instance's class at run time (O5, K6)");
+                                Report(ErrorIds.TypeMismatch, arm.Line, $"`{type}` is no case {wrong}");
                                 armWrong = true;
                             }
-                            else if (!rest.Any(c => IsCaseOf(type, c)))
+                            else if (handled.Any(h => IsCaseOf(type, h)) || (!namesCase && below.All(c => handled.Any(h => IsCaseOf(c, h)))))
                             {
-                                Report(ErrorIds.TypeMismatch, arm.Line, $"`{type}` is no case the call can return beside its success (O5, T1)");
-                                armWrong = true;
-                            }
-                            else if (handled.Any(h => IsCaseOf(type, h)))
-                            {
-                                Report(ErrorIds.UnreachableArm, arm.Line, $"an earlier arm handles `{type}` (O5, C4)");
+                                // as an arm of `match`: also an arm whose type an earlier arm's type subsumes (the owner, 2026-10-09)
+                                Report(ErrorIds.UnreachableArm, arm.Line, namesCase || !below.All(c => handled.Any(h => IsCaseOf(c, h))) ? $"an earlier arm handles `{type}` (O5, C4)"
+                                    : below.Any(c => c is InterfaceType) ? $"the arms above handle every case of the call that `{type}` covers or tests (O5, C4, K6)"
+                                    : $"the arms above handle every case of the call that {(type is InterfaceType ? "implements" : "derives from")} `{type}` (O5, C4, K6)");
                             }
                             else
                             {
@@ -446,7 +643,11 @@ public sealed partial class Checker
 
                         if (tp.Binding is not null)
                         {
-                            DeclareChecked(tp.Binding, type, false, VariableKind.Binding, arm.Line, tp);
+                            DeclareArmName(tp, type, arm.Line);
+                            if (subject is not null)
+                            {
+                                BindRegion(model.DeclarationOf(tp), subject, tp); // U12 (assumed): a binding joins the region of the call it takes a case of, as comment 6897444564 has a `match` binding join its subject's
+                            }
                         }
 
                         break;
@@ -462,15 +663,20 @@ public sealed partial class Checker
                     throw new InvalidOperationException(arm.Pattern.GetType().Name);
             }
 
-            if (CheckElseArmBody(arm.Body, success) == Flow.Completes)
+            if (CheckElseArm(arm, success, arm.Pattern is ElsePattern && elseTakesVoid) == Flow.Completes)
             {
                 reaching.Add(frame.Known); // an arm that returns or throws reaches nothing after the call (N3)
             }
 
             PopScope();
+            if (reaching.Count > reached)
+            {
+                movesReaching.Add(frame.Moves);
+            }
         }
 
         frame.Known = Join(reaching, start);
+        frame.Moves = MoveState.Join(movesReaching, startMoves);
         if (!hasElse && !armWrong)
         {
             // E1: an arm that names no case was reported at the arm; which case it meant is unknown, so no case is reported as unlisted
@@ -479,8 +685,22 @@ public sealed partial class Checker
         }
     }
 
-    /// <summary>The arms of an <c>else</c> after a call that did not type: what does not depend on the call's cases is still checked, with the success unknown (E1).</summary>
-    private void CheckArmsLoosely(IReadOnlyList<MatchArm> arms)
+    /// <summary>C4 and O5: the name an arm binds, of its case's type. A name of the <c>void</c> case is F4's <c>syntax</c> at the arm, as C# refuses a
+    /// variable of type <c>void</c> (CS1547), and the arm is written <c>void =&gt;</c> (the owner, 2026-11-25, issue 632, comment 7158347230); the name is
+    /// declared as an error, so that a read of it carries no second one (E1).</summary>
+    private void DeclareArmName(TypePattern tp, KurzType type, int line)
+    {
+        if (Types.IsVoid(type))
+        {
+            Report(ErrorIds.Syntax, line, "`void` is no type of a name an arm binds: write `void =>` (F4)");
+            type = Types.Error;
+        }
+
+        DeclareChecked(tp.Binding!, type, false, VariableKind.Binding, line, tp);
+    }
+
+    /// <summary>The arms of an <c>else</c> after a call that did not type: what does not depend on the call's cases is still checked, with the success unknown (E1); after an <c>attempt</c>, <paramref name="afterAttempt"/>, an arm's <c>Crashed</c> with no type arguments names the case unknown too (U46).</summary>
+    private void CheckArmsLoosely(IReadOnlyList<MatchArm> arms, bool afterAttempt = false)
     {
         foreach (var arm in arms)
         {
@@ -489,10 +709,10 @@ public sealed partial class Checker
             {
                 case TypePattern tp:
                     {
-                        var type = Resolve(tp.Type);
+                        var type = afterAttempt && tp.Type is NamedType { Name: "Crashed", TypeArguments.Count: 0 } ? Types.Error : Resolve(tp.Type);
                         if (tp.Binding is not null)
                         {
-                            DeclareChecked(tp.Binding, type, false, VariableKind.Binding, arm.Line, tp);
+                            DeclareArmName(tp, type, arm.Line);
                         }
 
                         break;
@@ -506,9 +726,22 @@ public sealed partial class Checker
                     break;
             }
 
-            CheckElseArmBody(arm.Body, Types.Error);
+            CheckElseArm(arm, Types.Error);
             PopScope();
         }
+    }
+
+    /// <summary>O5: what the arm does (<see cref="CheckElseArmBody"/>), with the name its pattern binds as the one its bare <c>throw</c> reads (O7, U12);
+    /// <paramref name="takesVoid"/> is an arm <c>else</c> that takes a <c>void</c> case, whose bare <c>throw</c> has no value either (O7, issue 650).</summary>
+    private Flow CheckElseArm(MatchArm arm, KurzType success, bool takesVoid = false)
+    {
+        var (outer, outerVoid, outerElse) = (elseArmName, elseArmVoid, elseArmTakesVoid);
+        elseArmName = arm.Pattern is TypePattern { Binding: not null } named ? model.DeclarationOf(named) : null;
+        elseArmVoid = arm.Pattern is TypePattern { Type: Syntax.VoidType }; // the arm of a `void` case, whose bare `throw` has no value (O7)
+        elseArmTakesVoid = takesVoid;
+        var flow = CheckElseArmBody(arm.Body, success);
+        (elseArmName, elseArmVoid, elseArmTakesVoid) = (outer, outerVoid, outerElse);
+        return flow;
     }
 
     /// <summary>
@@ -540,7 +773,7 @@ public sealed partial class Checker
                     break;
                 }
 
-            case Block b:
+            case Block { Parallel: false } b:
                 PushScope();
                 PushNested(b.Statements);
                 blockDepth++;

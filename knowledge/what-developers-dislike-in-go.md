@@ -16,8 +16,10 @@ counts are the thumbs-up reactions on golang/go issues, read through the GitHub 
 reports which languages people use and lists no complaints about Go, so no finding cites it. Two sources are
 peer-reviewed studies of real Go code and are marked so. Sources marked "third party" are neither a
 survey, nor a study, nor the Go project's own record. The language reference
-covers only the sequential core, and the compiler builds no actor. So the verdicts on concurrency
-(findings 9, 13, 15 and 18) rest on section 6 of the design record alone.
+covers the sequential core and the actors of one machine (chapter 19, from section 6 of the design
+record), and the compiler builds those actors on one thread alone (2026-11-14). So the verdicts on
+concurrency (findings 9, 13, 15 and 18) rest on section 6 of the design record, of which chapter 19
+holds the actors of one machine.
 
 Summary: 25 findings: 14 avoided, 3 repeated in part; 8 answered and recorded.
 
@@ -74,7 +76,7 @@ Before a design change, name the finding it meets (knowledge/diagram-design-chan
 ## 9. Data races with no compile-time safety
 
 - Evidence: A Study of Real-World Data Races in Golang, a peer-reviewed study (PLDI 2022) (https://arxiv.org/abs/2204.00764): "We have deployed this detector in Uber's 46 million lines of Go codebase hosting 2100 distinct microservices, found over 2000 data races, and fixed over 1000 data races, spanning 790 distinct code patches submitted by 210 unique developers over a six-month period." The Go FAQ (https://go.dev/doc/faq#atomic_maps): "This was not an easy decision, however, since it means uncontrolled map access can crash the program." The sync package source (https://github.com/golang/go/blob/master/src/sync/mutex.go): "A Mutex must not be copied after first use."
-- Kurz: AVOIDED. Section 6 says: "An actor handles one message at a time, so there are no locks and no data races inside it." It also says: "Two actors can never reach the same mutable object." Kurz has no mutex to copy.
+- Kurz: AVOIDED. Section 6 says: "An actor handles one message at a time, so there are no locks and no data races inside it." It also says: "The region check below holds that two actors never reach the same mutable object, but for two exceptions of a server's stream that it does not see (section 12)". Both exceptions rest on `std/`'s code, which the compiler does not check. The first hands the read half back, so that two actors never hold it at once. In the second, the pair's flag, the time of the body's last read and the server's end of the body are atomic, while the write half, which two actors reach, is kept to one writer at a time by the flag's handshake alone: the server waits while the reading actor's `100 Continue` is under way, and writes no head where it failed. The flag's moves and the write half's one writer are readings of section 6 marked assumed beside the owner's five states, and where the reading actor ends during its write, its end sets the flag to failed ("Actor's end sets failed", section 6, 2026-11-13, #519, comment 6851105334). Parallel work runs bodies on several threads, and none changes what another reads: a body takes a mutable class instance only with `copy` or `move` ("Actor crossing rule", section 6, 2026-11-13, #525, comment 6850177383), two statements of a `parallel` block that run at once share no variable that one of them assigns, a read of it being a compile error ("Compile error", section 6, 2026-11-13, #525, comment 6850539472), `sibling-read`, its name assumed in section 6, and a block of a split's heap that any thread frees goes back through a list that is safe across threads ("Any thread frees, as Rust", section 6, 2026-11-13, #525, comment 6853074945). Kurz has no mutex to copy.
 
 ## 10. Garbage-collector tuning and memory limits
 
@@ -92,7 +94,7 @@ Before a design change, name the finding it meets (knowledge/diagram-design-chan
 
 - Evidence: Fixing For Loops in Go 1.22 (https://go.dev/blog/loopvar-preview): "This kind of mistake has caused production problems at many companies, including a publicly documented issue at Lets Encrypt." spec: less error-prone loop variable scoping (https://github.com/golang/go/issues/60078): 453 thumbs-up.
 - Since: Go 1.22 (https://go.dev/doc/go1.22): "The long-standing "for" loop gotcha with accidental sharing of loop variables between iterations is now resolved."
-- Kurz: AVOIDED, for every variable and not only loop variables. F15 (decided): "A lambda takes the value each variable it reads (F11) has when the lambda is made, as an assignment does (M3)." F11 makes an assignment to a captured variable the error `capture-assign`.
+- Kurz: AVOIDED, for every variable and not only loop variables. F15 (decided): "A lambda takes the value each variable it reads (F11) has when the lambda is made, as an assignment does (M3)." F11 makes an assignment to a captured variable the error `capture-assign`. A body of a parallel view or block is such a lambda, and a mutable class instance it captures or takes as its item crosses into it only with `copy` or `move` ("Actor crossing rule", section 6, 2026-11-13), so that bodies share no mutable instance either.
 
 ## 13. Blocking bugs and channel deadlocks
 
@@ -108,12 +110,12 @@ Before a design change, name the finding it meets (knowledge/diagram-design-chan
 
 - Evidence: Go 1.26 Release Notes (https://go.dev/doc/go1.26): "A *leaked* goroutine is a goroutine blocked on some concurrency primitive (channels, sync.Mutex, sync.Cond, etc) that cannot possibly become unblocked." It shows a real-world leak: an early `return` in a collector loop leaves every sender blocked on an unbuffered channel. The paper of finding 13 shows the same shape in Kubernetes.
 - Since: the `goroutineleak` profile, an experiment in Go 1.26 and generally available in Go 1.27 (https://go.dev/doc/go1.27). Its limit, in the Go 1.26 notes: "While it is impossible to detect permanently blocked goroutines in all cases, this approach detects a large class of such leaks."
-- Kurz: answered: "With its supervisor", section 6 of the record. Before the answers: OPEN.
+- Kurz: answered: "With its supervisor", section 6 of the record; a parallel view or block gives no task value that could leak ("View + parallel block", section 6, 2026-11-13); a view's read waits for every body that started, and a block waits for every statement that started at its own end, where it stands ("Stop unstarted; deadline per call", section 6, 2026-11-13). Before the answers: OPEN.
 
 ## 16. Network timeouts default to none
 
 - Evidence: net/http source (https://github.com/golang/go/blob/master/src/net/http/client.go): "A Timeout of zero means no timeout." gosec, third party (https://github.com/securego/gosec): "G112 — Detect `ReadHeaderTimeout` not configured as a potential risk" and "G114 — Use of `net/http` serve function that has no support for setting timeouts".
-- Kurz: answered: "5 s default, settable" for a read, a write and `Connect`, "Second form, as Rust" for another bound of `Connect`, and "Accept waits, as Rust", section 12 of the record; how the bound holds for an actor's socket, which runs without blocking under `epoll`, stands open (section 14). REPEATED in part for the lookup of a name in `Connect`, which waits without a bound of its own, as Rust's `connect` leaves it, the bound of `Connect` starting after it ("one bound of 5 s after the lookup", 2026-11-02, section 12). Before the answers: REPEATED.
+- Kurz: answered: "5 s default, settable" for a read, a write and `Connect`, "Second form, as Rust" for another bound of `Connect`, and "Accept waits, as Rust", section 12 of the record; a timer in the poller's wait measures every such bound on a socket under `epoll` ("Poller timer" and "Same bounds, poller timer", section 12, 2026-11-13). REPEATED in part for the lookup of a name in `Connect`, which waits without a bound of its own, as Rust's `connect` leaves it, the bound of `Connect` starting after it ("one bound of 5 s after the lookup", 2026-11-02, section 12). Before the answers: REPEATED.
 
 ## 17. Errors lose where they came from
 

@@ -11,6 +11,8 @@ the clang it found with that clang's release (design record, section 2, round 20
 one line of 2026-10-23).
 
   compiler_gate.py               build, test and ask the command; exit 0 when every check passed
+  compiler_gate.py --arm         the same for the tests ARM_FILTER names alone, held to ARM_FLOOR: the run of the
+                                 workflow compiler-arm on the forge's Arm runner
   compiler_gate.py --self-test
 
 Each call alone: any other, `--help` among them, is refused with the usage and exit 2 before
@@ -45,8 +47,25 @@ CWD = "compiler"  # the working directory of the command: the dotnet host reads 
 SOLUTION = "Kurz.sln"  # relative to CWD
 CONFIG = "compiler/NuGet.config"
 FLOOR = 1000  # below the tests the suites hold, above what is left without either corpus theory (over 300 cases each): a run that lost a project or a corpus theory cannot pass
-TIMEOUT = 900  # seconds for restore, build and tests together
+TIMEOUT = 1800  # seconds for restore, build and tests together: the Windows job's step took up to 1178 s and met 1200 three times on 2026-11-24 (runs 45473510913; 45465952795, 45471979520 and 45472163974), after up to 864 s and 900 met twice on 2026-11-17 (runs 43985873704 and 43999911148)
+# the workflows whose job runs this gate, each with the seconds that job spends outside it: compiler-windows and compiler-arm run it
+# alone, after the checkout, the cache of LLVM's archive and the SDK (about 100 s on 2026-11-17); gates runs it among every other
+# gate, in its container, and the slowest run seen spent 681 s outside it, 641 s of them in the replay of the red proofs (run
+# 43999911205, 2026-11-17, whose job took 23 min 44 s of the 25 it had then)
+JOBS = {"compiler-windows.yml": 120, "compiler-arm.yml": 120, "gates.yml": 900}
 COMMAND = ["dotnet", "test", SOLUTION, "--nologo", "-c", "Release", "-p:RestoreLockedMode=true", "--disable-build-servers"]
+# the tests of the actors' stacks and of `naked` on 64-bit Arm, which the workflow compiler-arm runs natively (design record,
+# section 2; the owner, 2026-11-15, #519, comment 6892835500, Q8, "GitHub Arm runner job"): the actors, the check of the runtime
+# for every target and architecture, the naked function and the switch of every pair, and the actors' corpus cases; the floor is
+# the count of those tests, taken on x86-64 on 2026-11-19, which no test of them skips on Arm: the compiler-arm run 44440771989
+# of pull request 592, on its commit 8222f973, printed "compiler tests: 347 passed, 0 failed, 0 skipped, 347 total, 0 errors", and the twelve cases
+# of layer 2 that expect a run (U56 to U58) add 24 rows of RunTests, counted in the suite's log on x86-64 on 2026-11-20, and the nine
+# cases of layer 3 (U60 to U65) add 18 rows of RunTests and the test of its log line one of ActorTests, and its case of a call
+# that got in and runs 2 rows and its test one, counted so on 2026-11-21, which no run on Arm has read
+ARM_FILTER = ("FullyQualifiedName~ActorTests|FullyQualifiedName~RuntimeTests|FullyQualifiedName~EmitterTests.On_an_arm"
+              "|FullyQualifiedName~EmitterTests.The_switch|(FullyQualifiedName~RunTests&DisplayName~actors/)")
+ARM_FLOOR = 537  # 169 of ActorTests, 32 of RuntimeTests, 2 of EmitterTests and 334 rows of the actors' cases of RunTests, each case run twice
+ARM_COMMAND = COMMAND + ["--filter", ARM_FILTER]
 # the command the test run built, run without a build of its own; the dotnet host reads global.json from CWD as for the tests
 VERSION_COMMAND = ["dotnet", "run", "--project", "Kurz", "-c", "Release", "--no-build", "--", "--version"]
 VERSION_TIMEOUT = 120  # seconds: the command starts and asks one clang for its version
@@ -80,12 +99,12 @@ def config_errors(root):
     return errors
 
 
-def run_tests(cwd=None, timeout=TIMEOUT, run=subprocess.run):
+def run_tests(cwd=None, timeout=TIMEOUT, run=subprocess.run, command=COMMAND):
     """(exit code, combined output) of the test command, run inside compiler/ unless cwd says
     otherwise. A command that cannot start or ran out of time is a refusal (kit.Unanswered is a
     kit.Refused): nothing was proven."""
     try:
-        p = run(COMMAND, cwd=cwd or os.path.join(kit.ROOT, CWD), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        p = run(command, cwd=cwd or os.path.join(kit.ROOT, CWD), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         raise kit.Unanswered(f"dotnet test: no answer within {timeout} s") from None
     except OSError as e:
@@ -114,6 +133,13 @@ def judge_version(code, output, error):
     if not CLANG_RELEASE.search(output):
         return ["kurz --version exited 0 and named no clang release: nothing was proven"]
     return []
+
+
+def job_limit(text):
+    """The seconds of the one `timeout-minutes` a workflow holds, or 0 where it holds none or more than one: a second job's
+    limit or a step's could stand in for the limit of the job that runs this gate, so the budget case reads neither."""
+    found = re.findall(r"^\s+timeout-minutes:\s*(\d+)\s*$", text, re.M)
+    return int(found[0]) * 60 if len(found) == 1 else 0
 
 
 def judge(code, output, floor=FLOOR):
@@ -147,7 +173,7 @@ def readable_log():
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
-def main(root=kit.ROOT, run=subprocess.run):
+def main(root=kit.ROOT, run=subprocess.run, arm=False):
     readable_log()
     errors = config_errors(root)
     if errors:
@@ -156,12 +182,12 @@ def main(root=kit.ROOT, run=subprocess.run):
         print(f"compiler tests: 0 passed, {len(errors)} errors")
         return 1
     try:
-        code, output = run_tests(run=run)
+        code, output = run_tests(run=run, command=ARM_COMMAND if arm else COMMAND)
     except kit.Refused as e:  # a run out of time (kit.Unanswered) as much as a command that cannot start
         print(f"ERROR: {e}")
         print("compiler tests: 0 passed, 1 errors")
         return 1
-    errors, (failed, passed, skipped, total) = judge(code, output)
+    errors, (failed, passed, skipped, total) = judge(code, output, ARM_FLOOR if arm else FLOOR)
     if errors:
         print(output[-6000:])
     try:
@@ -205,6 +231,16 @@ def self_test():
     case("a skipped test is red", 0, GREEN.replace("Skipped:     0", "Skipped:     1"), "skipped")
     case("fewer passed tests than the floor is red", 0, GREEN.replace("Passed:  1263", "Passed:   999"), "floor is")
     cases.append(("the floor is at least 1000 tests", FLOOR >= 1000, FLOOR))
+    limits = {}
+    for name in JOBS:
+        path = os.path.join(kit.ROOT, ".github", "workflows", name)  # a workflow that is gone has no limit: red, not a crash
+        limits[name] = job_limit(open(path, encoding="utf-8").read()) if os.path.exists(path) else 0
+    cases.append(("the budget of the tests and of the version, with what a job spends outside the gate, ends before the limit of every job that runs it",
+                  len(limits) == 3 and all(TIMEOUT + VERSION_TIMEOUT + JOBS[name] <= limit for name, limit in limits.items()), (TIMEOUT, VERSION_TIMEOUT, JOBS, limits)))
+    one = "jobs:\n  gates:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 40\n"
+    two = one + "  other:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 90\n"
+    cases.append(("a workflow's one limit is read in seconds", job_limit(one) == 2400, job_limit(one)))
+    cases.append(("a workflow with a second limit, of another job or of a step, has no limit the budget case reads", job_limit(two) == 0, job_limit(two)))
     case("no summary line is red: nothing was proven", 0, "Build succeeded.\n", "nothing was proven")
     case("a build failure names its first error", 1, BUILD_ERROR, "CS0019")
     case("a non-zero exit with no failed test is red", 3, GREEN, "exited 3")
@@ -303,17 +339,43 @@ def self_test():
         cases.append(("the gate's own run prints a red run's output into a cp1252 log, and names its failing tests after it",
                       code == 1 and "↓ (pos 0)" in said and "ERROR: 5 tests failed" in said
                       and said.index("↓ (pos 0)") < said.index("ERROR: 5 tests failed"), said[-300:]))
-    good = [[], ["--self-test"]]
-    odd = [["--help"], ["-h"], ["--slef-test"], ["compiler"], ["--self-test", "--self-test"], ["--self-test", "-v"]]
-    cases.append(("call: no argument and --self-test are its calls, each alone; --help, -h, a mistyped option, a positional "
+    good = [[], ["--arm"], ["--self-test"]]
+    odd = [["--help"], ["-h"], ["--slef-test"], ["compiler"], ["--self-test", "--self-test"], ["--self-test", "-v"], ["--arm", "--self-test"], ["--Arm"]]
+    cases.append(("call: no argument, --arm and --self-test are its calls, each alone; --help, -h, a mistyped option, a positional "
                   "argument and a second argument are not, so none of them builds the compiler",
                   [calls.understood(a, CALLS) for a in good] == list(CALLS) and not any(calls.understood(a, CALLS) for a in odd),
                   ([calls.understood(a, CALLS) for a in good], [a for a in odd if calls.understood(a, CALLS)])))
+    cases.append(("the Arm run is the gate's command with the actors' filter alone",
+                  ARM_COMMAND == COMMAND + ["--filter", ARM_FILTER] and "ActorTests" in ARM_FILTER and "RunTests&DisplayName~actors/" in ARM_FILTER,
+                  ARM_COMMAND))
+    cases.append(("the Arm floor is at least 537 tests", ARM_FLOOR >= 537, ARM_FLOOR))
+    with kit.scratch("compiler-gate-arm-") as root:
+        os.makedirs(os.path.join(root, "compiler"))
+        with open(os.path.join(root, CONFIG), "w", encoding="utf-8") as f:
+            f.write(CONFIG_TEXT)
+        asked = []
+
+        def arm_run(command, **kwargs):
+            asked.append(command)
+            if command is ARM_COMMAND:
+                below = f"{ARM_FLOOR - 1:5d}"
+                return subprocess.CompletedProcess(command, 0, GREEN.replace(" 1263", below), "")
+            return subprocess.CompletedProcess(command, 0, VERSION_OUTPUT, "")
+
+        saved = sys.stdout
+        sys.stdout = io.StringIO()
+        try:
+            code = main(root=root, run=arm_run, arm=True)
+            said = sys.stdout.getvalue()
+        finally:
+            sys.stdout = saved
+        cases.append(("the Arm run asks the Arm command and holds it to the Arm floor, not the gate's",
+                      code == 1 and asked[:1] == [ARM_COMMAND] and f"floor is {ARM_FLOOR}" in said, (code, said[-300:])))
     return kit.report(cases)
 
 
 # the calls this tool takes, each alone; any other is refused before anything runs (tools/calls.py)
-CALLS = {"the gate": (), "self-test": ("--self-test",)}
+CALLS = {"the gate": (), "the stacks on Arm": ("--arm",), "self-test": ("--self-test",)}
 
 
 if __name__ == "__main__":
@@ -321,4 +383,4 @@ if __name__ == "__main__":
         sys.exit(calls.REFUSED)
     if "--self-test" in sys.argv:
         sys.exit(self_test())
-    sys.exit(main())
+    sys.exit(main(arm="--arm" in sys.argv))

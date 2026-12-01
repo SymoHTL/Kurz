@@ -92,6 +92,12 @@ public sealed class ParserTests
     [InlineData("print(1..n << 1)", "(call print (.. (int 1) (<< n (int 1))))")]
     [InlineData("print(a < 1..n)", "(call print (< a (.. (int 1) n)))")]
     [InlineData("print(1..n == r)", "(call print (== (.. (int 1) n) r))")]
+    [InlineData("print(a ?? b ? c : d)", "(call print (?: (?? a b) c d))")] // T40: less tightly than `??`, as in C#
+    [InlineData("print(a ? b : c ? d : e)", "(call print (?: a b (?: c d e)))")] // grouping to the right
+    [InlineData("print(a ? b ? c : d : e)", "(call print (?: a (?: b c d) e))")]
+    [InlineData("print(a || b ? c + 1 : d)", "(call print (?: (|| a b) (+ c (int 1)) d))")]
+    [InlineData("print(a ?\n    b :\n    c)", "(call print (?: a b c))")] // L4: the line goes on after the `?` and the `:`
+    [InlineData("print(a ? b?.c : d?[0])", "(call print (?: a (?. b c) (index d (int 0))))")] // N5: `?.` and `?[` stay N5's
     public void Operators_bind_as_t18_t22_t12_and_n4_say(string program, string tree)
     {
         // T18, T22 and T12: "the precedence they have in C#", `+%` and `-%` with `+` and `-`, `*%` with `*`; N4: `??` as in C#;
@@ -590,12 +596,39 @@ public sealed class ParserTests
     }
 
     [Fact]
+    public void A_property_in_a_type_body_is_a_method_without_parameters_read_without_a_call()
+    {
+        // K7 (section 4: the owner, 2026-11-03): `Type Name => expression` in a type body is a read-only property
+        var (tree, diagnostics) = Parse("class Bag {\n    pub int Count => 3\n}");
+        Assert.Empty(diagnostics.Items);
+        var property = Assert.IsType<FunctionDeclaration>(Assert.Single(Assert.IsType<TypeDeclaration>(Assert.Single(tree.Statements)).Members!));
+        Assert.Equal((true, "Count", Modifiers.Pub, 0, true), (property.Property, property.Name, property.Modifiers, property.Parameters.Count, property.ExpressionBody is not null));
+
+        // the positive control: a method of no parameters is no property
+        var (methods, _) = Parse("class Bag {\n    pub int Count() => 3\n}");
+        Assert.False(Assert.IsType<FunctionDeclaration>(Assert.IsType<TypeDeclaration>(methods.Statements[0]).Members![0]).Property);
+    }
+
+    [Theory]
+    [InlineData("class Bag {\n    pub int Count { get; }\n}", 2)]
+    [InlineData("class Bag {\n    pub int Count {\n        get => 3\n    }\n}", 2)]
+    [InlineData("class Bag {\n    pub int Count { set; }\n}", 2)]
+    [InlineData("class Bag {\n    pub int Count[int i] => i\n}", 2)]
+    [InlineData("int Count => 3", 1)]
+    public void A_property_is_written_with_its_arrow_in_a_type_body_alone(string program, int line)
+    {
+        // K7: `Type Name => expression` is the one form of a property (the product pass's question 3, at its default), and it stands in a
+        // type body alone: C#'s accessors, and the form outside a type, are `syntax` (E4)
+        Assert.Equal((ErrorIds.Syntax, line), Errors(program).First());
+    }
+
+    [Fact]
     public void The_core_words_are_the_lists_of_l18_and_l19()
     {
-        // L18 and L19, word for word: the lists are closed, so the sets are pinned whole
+        // L18 and L19, word for word: the lists are closed, so the sets are pinned whole; `actor`, `spawn` and `send` by U1
         string[] words = ["if", "else", "match", "for", "in", "while", "break", "continue", "return", "throw", "mut", "data",
             "class", "interface", "enum", "flags", "with", "equal", "by", "pub", "prot", "internal", "static", "this", "virtual",
-            "override", "weak", "raw", "use", "void", "true", "false", "null", "asm", "naked", "extern", "Ptr", "SizeOf"];
+            "override", "weak", "raw", "use", "void", "true", "false", "null", "asm", "naked", "extern", "Ptr", "SizeOf", "actor", "spawn", "send"];
         string[] types = ["sbyte", "byte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal",
             "bool", "string", "char", "duration", "timestamp", "longduration", "longtimestamp", "instant"];
         Assert.Equal(words.Order(), CoreWords.Syntax.Order());
@@ -706,6 +739,41 @@ public sealed class ParserTests
         // ("Accept, as C# 12 and Rust"), a line break inside the brackets passed (L4), and a `[` that starts a line continuing no
         // statement (L4), so the last program is two statements and no index
         Assert.Equal(expected, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("use a/util", "(use a/util)")]
+    [InlineData("use a/b/util", "(use a/b/util)")]
+    [InlineData("use a / util", "(use a/util)")]
+    [InlineData("use json", "(use json)")]
+    public void A_use_path_holds_its_names_with_a_slash_between_them(string program, string tree)
+    {
+        // F10: a folder's path from the folder of `project.kz`, its names with `/` between them (section 8, the owner, 2026-11-01,
+        // "Root path, last name"), and a space beside a `/` read as between any two tokens (F10, assumed), as Rust reads `a :: b`
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("use ../util")]
+    [InlineData("use ./util")]
+    [InlineData("use a/../util")]
+    [InlineData("use a/./util")]
+    [InlineData("use net.http")]
+    [InlineData("use a/")]
+    [InlineData("use /a")]
+    public void A_dot_or_two_where_a_name_of_a_use_path_stands_is_syntax(string program)
+    {
+        // F10: a `.` or `..` where a name of the path stands is `syntax`, as Rust's grammar of a `use` path holds names alone; so is a `.`
+        // between two names, the path's one spelling being `/`, and a `/` with no name on its line after it or before it
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors(program));
+    }
+
+    [Fact]
+    public void A_dot_between_two_names_of_a_use_path_names_the_slash()
+    {
+        // F10: the text says what the path takes, so that a line written as C#'s `using a.b` is fixed from it
+        var d = Assert.Single(Parse("use net.http").Diagnostics.Items);
+        Assert.Equal((ErrorIds.Syntax, 1, "a `use` path has `/` between its names, found `.`"), (d.Id, d.Line, d.Message));
     }
 
     [Theory]
@@ -860,6 +928,7 @@ public sealed class ParserTests
     [InlineData("(int) => int? h = null", "(declare (int) => int? h null)")]
     [InlineData("T First<T>(List<T> items) => items[0]", "(function T First<T>(List<T> items) => (index items (int 0)))")]
     [InlineData("int AreaOf<T: Shape>(T item) => item.Area()", "(function int AreaOf<T: Shape>(T item) => (call (. item Area)))")]
+    [InlineData("void Show<T: Shape + Named, U>(T item, U other) {\n}", "(function void Show<T: Shape + Named, U>(T item, U other) {})")]
     [InlineData("void Fill(mut List<int> xs) {\n    xs.Add(1)\n}", "(function void Fill(mut List<int> xs) {(call (. xs Add) (int 1))})")]
     [InlineData("void Greet(string name, string word = \"hello\") {\n}", "(function void Greet(string name, string word = (string \"hello\")) {})")]
     public void A_function_declares_its_types_first(string program, string tree)
@@ -873,15 +942,26 @@ public sealed class ParserTests
     [InlineData("void Say<const Mode M>(string text) {\n}", "(function void Say<const Mode M>(string text) {})")]
     [InlineData("void Twice<T, const Mode M = Mode.Plain>(T value) {\n}", "(function void Twice<T, const Mode M = (. Mode Plain)>(T value) {})")]
     [InlineData("void Late<const Mode M = Mode.Plain, T>() {\n}", "(function void Late<const Mode M = (. Mode Plain), T>() {})")]
+    [InlineData("void Sum<const int N = (1 + 2)>() {\n}", "(function void Sum<const int N = (paren (+ (int 1) (int 2)))>() {})")]
     [InlineData("void Bare<const>() {\n}", "(function void Bare<const>() {})")]
     [InlineData("const = 1", "(assign-or-declare const (int 1))")]
     [InlineData("Say<Mode.Loud>(\"a\")", "(call Say<Mode.Loud> (string \"a\"))")]
     public void A_type_parameter_that_holds_a_constant_is_written_with_const(string program, string tree)
     {
-        // T35: `const`, its type and its name, with a default after `=`; `const` is that word before a type parameter's type alone and a
-        // name elsewhere, as `thread` is a word before `static` alone (L18), so a type parameter named `const` and a variable stand; the
-        // call writes the constant among its type arguments; the order of a default is the checker's
+        // T35: `const`, its type and its name, with a default after `=`; `const` is that word before a type parameter's type, as it is
+        // before `assert(` (T37) and among the words of an `asm`, and a name elsewhere, as `thread` is a word before `static` alone (L18),
+        // so a type parameter named `const` and a variable stand; the
+        // call writes the constant among its type arguments; the order of a default is the checker's, and a default with an operator
+        // takes brackets, as Rust takes `{ 1 + 2 }` there (the owner, 2026-11-03)
         Assert.Equal(tree, Tree(program));
+    }
+
+    [Fact]
+    public void A_default_of_a_constant_type_parameter_with_an_operator_outside_brackets_is_syntax()
+    {
+        // T35: a default is one operand, read before `,` or `>`, so `1 + 2` there ends the list at `+`, as rustc refuses `= 1 + 2`
+        // ("expressions must be enclosed in braces") (the owner, 2026-11-03); the bracketed default is a row of the theory above
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("void Sum<const int N = 1 + 2>() {\n}"));
     }
 
     [Theory]
@@ -894,12 +974,16 @@ public sealed class ParserTests
     [InlineData("print(a < 64, c > d)", "(call print (< a (int 64)), (> c d))")]
     [InlineData("f(a < 64.5, c > (d))", "(call f (< a (real 64.5)), (> c (paren d)))")]
     [InlineData("f(a < \"s\", c > (d))", "(call f (< a (string \"s\")), (> c (paren d)))")]
+    [InlineData("f(a < 64L, c > (d))", "(call f (call a<(int 64L), c> d))")]
+    [InlineData("f(a < 0x10, c > (d))", "(call f (call a<(int 10r16), c> d))")]
+    [InlineData("f(a < 5ms, c > (d))", "(call f (< a (unit 5ms)), (> c (paren d)))")]
+    [InlineData("f(a < null, c > (d))", "(call f (< a null), (> c (paren d)))")]
     public void A_literal_stands_among_a_calls_type_arguments_where_its_parenthesis_follows(string program, string tree)
     {
-        // T35: an integer, with its `-`, `true`, `false` or a `char` among a call's type arguments where `(` follows the `>`, as Rust
-        // reads `f::<64>()` (the owner, 2026-11-02), so `f(a < 64, c > (d))` is the call `a<64, c>(d)` and the comparisons take
-        // parentheses; a list not followed by `(` stays two comparisons, and a real or a string literal is no constant a type parameter
-        // holds, so it keeps the comparisons
+        // T35: an integer of every form, with its suffix, its base and its `-`, `true`, `false` or a `char` among a call's type arguments
+        // where `(` follows the `>`, as Rust reads `f::<64>()` (the owner, 2026-11-02), so `f(a < 64, c > (d))` is the call
+        // `a<64, c>(d)` and the comparisons take parentheses; a list not followed by `(` stays two comparisons, and a real, a string, a
+        // literal with a unit or `null` is no constant a type parameter holds, so it keeps the comparisons (the owner, 2026-11-03)
         Assert.Equal(tree, Tree(program));
     }
 
@@ -916,6 +1000,206 @@ public sealed class ParserTests
     {
         // T35: `const Mode` with no name is no type parameter
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("void Say<const Mode>() {\n}").Distinct());
+    }
+
+    [Theory]
+    [InlineData("const assert(T.Kind == TypeKind.Data, \"{T} is no data type\")", "(const-assert (== (. T Kind) (. TypeKind Data)) (string T \" is no data type\"))")]
+    [InlineData("const assert(\n    true,\n    \"a\"\n)", "(const-assert true (string \"a\"))")]
+    [InlineData("assert = 1", "(assign-or-declare assert (int 1))")]
+    [InlineData("assert(true)", "(call assert true)")]
+    [InlineData("const assert = 1", "(declare const assert (int 1))")]
+    public void A_const_assert_is_a_statement_of_its_own(string program, string tree)
+    {
+        // T37: `const assert(condition, text)` at the start of a statement, with newlines inside its parentheses; `assert` is a name
+        // elsewhere, and `const assert` with no `(` after it is a declaration whose type is named `const` (L18)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("const assert(int x) => const(x)", "(function const assert(int x) => (call const x))")]
+    [InlineData("const assert(int x) {\n    return const(x)\n}", "(function const assert(int x) {(return (call const x))})")]
+    public void A_function_named_assert_whose_type_is_named_const_is_declared(string program, string tree)
+    {
+        // L18 with T37: `const assert(` whose `)` is followed by `=>` or `{`, a function's body, declares a function named `assert`
+        // whose type is named `const`, as before `const assert` was a statement (§4, the owner, 2026-11-06)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Fact]
+    public void An_arrow_inside_the_parentheses_decides_nothing()
+    {
+        // L18 with T37: the `=>` of a lambda in the condition, or of a parameter's function type, stands inside the parentheses
+        Assert.StartsWith("(const-assert ", Tree("const assert(Check((int x) => x > 0), \"a\")"));
+        Assert.StartsWith("(function const assert(", Tree("const assert(int x, (int) => int f) => f(x)"));
+    }
+
+    [Fact]
+    public void A_brace_on_the_next_line_decides_nothing()
+    {
+        // L18 with T37: a function's body opens on the line of its signature (C1), so a `{` on the next line leaves the line a
+        // `const assert`, whose parentheses hold no condition and text
+        Assert.Equal((ErrorIds.Syntax, 1), Errors("const assert(int x)\n{\n    return const(x)\n}").First());
+    }
+
+    [Fact]
+    public void An_arrow_on_the_next_line_decides_nothing()
+    {
+        // L4 with T37: nothing else continues a statement, so the end of the line after the `)` ends it, and an `=>` on the next line
+        // leaves the line a `const assert`, whose parentheses hold no condition and text, as a `{` there does (assumed: the reading
+        // of #346's walk, issue 39, comment 6749282432, item 3)
+        Assert.Equal((ErrorIds.Syntax, 1), Errors("const assert(int x)\n    => const(x)").First());
+    }
+
+    [Theory]
+    [InlineData("const assert(true, 5)")]
+    [InlineData("const assert(true, n)")]
+    [InlineData("const assert(true)")]
+    [InlineData("const assert(true \"a\")")]
+    [InlineData("const assert(true, \"a\", \"b\")")]
+    public void A_const_assert_takes_a_condition_and_a_string_literal(string program)
+    {
+        // T37: the text is a string literal, as Rust's `assert!` takes its message as one
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors(program).Distinct());
+    }
+
+    [Theory]
+    [InlineData("test \"adds two\" {\n    check 1 + 1 == 2\n}", "(test \"adds two\" {(check (== (+ (int 1) (int 1)) (int 2)) \"1 + 1 == 2\")})")]
+    [InlineData("test \"empty\" {\n}", "(test \"empty\" {})")]
+    [InlineData("test \"a \\\"b\\\"\" {\n}", "(test \"a \\\"b\\\"\" {})")]
+    [InlineData("test \"one\" {\n}\ntest \"two\" {\n    print(1)\n}", "(test \"one\" {}) (test \"two\" {(call print (int 1))})")]
+    [InlineData("check x", "(check x \"x\")")]
+    [InlineData("check(x)", "(check (paren x) \"(x)\")")]
+    [InlineData("check !done", "(check (! done) \"!done\")")]
+    [InlineData("mock Clock with FakeClock", "(mock Clock with FakeClock)")]
+    [InlineData("mock Store<int> with MemoryStore<int>", "(mock Store<int> with MemoryStore<int>)")]
+    [InlineData("advance 5s", "(advance (unit 5s))")]
+    [InlineData("advance(d)", "(advance (paren d))")]
+    public void A_test_block_check_mock_and_advance_take_their_forms(string program, string tree)
+    {
+        // Y1: `test "name" { ... }`, the name kept as written (F19); Y6: `check condition`, its text kept; Y9: `mock X with Y`, two types,
+        // and Y10: `advance d`, an expression, the forms of section 11's samples, `mock UserStore with FakeStore` and `advance 60days` (the
+        // owner's answers of 2026-11-20, issue 586, comment 7051499099, Q1, Q7 and Q8 of comment 6992687784; assumed: D2 and D3 there)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("test = 1", "(assign-or-declare test (int 1))")]
+    [InlineData("test(1)", "(call test (int 1))")]
+    [InlineData("test.Run()", "(call (. test Run))")]
+    [InlineData("test cluster = 1", "(declare test cluster (int 1))")]
+    [InlineData("check = true", "(assign-or-declare check true)")]
+    [InlineData("check.Count = 2", "(assign (. check Count) (int 2))")]
+    [InlineData("check[0] = 2", "(assign (index check (int 0)) (int 2))")]
+    [InlineData("advance = 1", "(assign-or-declare advance (int 1))")]
+    [InlineData("advance[0] = 1", "(assign (index advance (int 0)) (int 1))")]
+    [InlineData("mock = 1", "(assign-or-declare mock (int 1))")]
+    [InlineData("mock x = 1", "(declare mock x (int 1))")]
+    [InlineData("int check = 1", "(declare int check (int 1))")]
+    [InlineData("print(test, check, mock, advance)", "(call print test, check, mock, advance)")]
+    public void Test_check_mock_and_advance_are_names_where_their_form_does_not_stand(string program, string tree)
+    {
+        // L18, Y1: the four words are contextual, as `within` is: a name before `=`, `.`, `[` and `(` (for `test`), in an argument and
+        // as a type or a variable's name (assumed: D2 of issue 586, comment 6992687784)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("void F() {\n    test \"a\" {\n    }\n}\nint x = 1", 2)]
+    [InlineData("f = () => {\n    test \"a\" {\n    }\n}\nint x = 1", 2)]
+    [InlineData("if true {\n    test \"a\" {\n    }\n}\nint x = 1", 2)]
+    [InlineData("test \"outer\" {\n    test \"inner\" {\n    }\n}\nint x = 1", 2)]
+    [InlineData("class A {\n    test \"a\" {\n    }\n}\nint x = 1", 2)]
+    [InlineData("test \"a {n}\" {\n}\nint x = 1", 1)]
+    public void A_test_below_the_top_level_or_with_a_hole_in_its_name_is_syntax_at_its_line(string program, int line)
+    {
+        // Y1 with E4: a test stands at the top level of a file alone and its name is a plain string; the block is read all the same, so
+        // the parser reads the declaration after it (assumed: D3 of issue 586, comment 6992687784, and F19 of comment 6993110710)
+        var (tree, diagnostics) = Parse(program);
+        Assert.Equal([(ErrorIds.Syntax, line)], diagnostics.Items.Select(d => (d.Id, d.Line)));
+        Assert.IsType<VariableDeclaration>(tree.Statements[^1]);
+    }
+
+    [Theory]
+    [InlineData("test \"\" {\n}\nint x = 1")]
+    [InlineData("test r\"\" {\n}\nint x = 1")]
+    [InlineData("test r#\"\"# {\n}\nint x = 1")]
+    public void An_empty_name_of_a_test_is_syntax_at_its_line(string program)
+    {
+        // Y1 with E4: a test's name has at least one character, plain or raw, so that no result line reads `test "" ... ok`; the block is
+        // read all the same (the owner's answers of 2026-11-20, issue 586, comment 7051499099, Q12 (a) of comment 6998786049)
+        var (tree, diagnostics) = Parse(program);
+        Assert.Equal([(ErrorIds.Syntax, 1)], diagnostics.Items.Select(d => (d.Id, d.Line)));
+        Assert.Contains("at least one character", diagnostics.Items.Single().Message);
+        Assert.IsType<VariableDeclaration>(tree.Statements[^1]);
+    }
+
+    [Theory]
+    [InlineData("test \"\"\"\n    adds\n    \"\"\" {\n}\nint x = 1")]
+    [InlineData("test r\"\"\"\n    adds\n    \"\"\" {\n}\nint x = 1")]
+    [InlineData("test \"\"\"\n    \"\"\" {\n}\nint x = 1")]
+    public void A_name_of_a_test_in_a_block_of_lines_is_syntax_at_the_line_of_its_test(string program)
+    {
+        // Y1 with E4: a test's name is a literal of one line, so that it fits its result line; a `"""` block, raw or not (L13, L20), an
+        // empty one among them, is one `syntax` at the line of the `test`, and the block is read all the same (the owner's answers of
+        // 2026-11-20, issue 586, comment 7051499099, Q12 (a) of comment 6998786049)
+        var (tree, diagnostics) = Parse(program);
+        Assert.Equal([(ErrorIds.Syntax, 1)], diagnostics.Items.Select(d => (d.Id, d.Line)));
+        Assert.Contains("of one line", diagnostics.Items.Single().Message);
+        Assert.IsType<VariableDeclaration>(tree.Statements[^1]);
+    }
+
+    [Theory]
+    [InlineData("test \"a\" {\n}", "\"a\"")]
+    [InlineData("test \" \" {\n}", "\" \"")]
+    [InlineData("test \"\\u0041\" {\n}", "\"\\u0041\"")]
+    [InlineData("test r\"a\\b{c}\" {\n}", "r\"a\\b{c}\"")]
+    [InlineData("test r#\"say \"hi\"\"# {\n}", "r#\"say \"hi\"\"#")]
+    public void A_name_of_a_test_is_a_literal_of_one_line_plain_or_raw_with_one_character_or_more(string program, string written)
+    {
+        // Y1: the positive control of the two refusals before this test: a literal of one line, plain or raw (L20), one character and a
+        // space among them, is a name, kept as written (the owner's answers of 2026-11-20, issue 586, comment 7051499099, Q12 (a))
+        var (tree, diagnostics) = Parse(program);
+        Assert.Empty(diagnostics.Items);
+        Assert.Equal(written, Assert.IsType<TestDeclaration>(tree.Statements.Single()).Written);
+    }
+
+    [Fact]
+    public void A_mock_whose_type_no_with_follows_is_no_mock()
+    {
+        // Y9: `mock` is the statement where a type, `with` and a type follow it; `mock Clock FakeClock` declares `Clock` of a type named
+        // `mock`, and the name after it is `syntax`, and so is `mock Clock as FakeClock`, whose `as` is no `with` (L18; assumed: D2 of
+        // issue 586, comment 6992687784)
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("mock Clock FakeClock").Distinct());
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("mock Clock as FakeClock").Distinct());
+        Assert.StartsWith("(mock ", Tree("mock Clock with FakeClock"));
+    }
+
+    [Theory]
+    [InlineData("check a.Count == 2", "a.Count == 2")]
+    [InlineData("check a.Count==2", "a.Count==2")]
+    [InlineData("check   a.Count  ==  2   // the count", "a.Count == 2")]
+    [InlineData("check F(1,\n    2) == 3", "F(1, 2) == 3")]
+    [InlineData("check F(1, // one\n    2) == 3", "F(1, 2) == 3")]
+    [InlineData("check List<List<int>>().Count == 0", "List<List<int>>().Count == 0")]
+    [InlineData("check name == \"a {b}\"", "name == \"a {b}\"")]
+    public void The_text_of_a_check_is_its_condition_as_written_on_one_line(string program, string text)
+    {
+        // Y6: the text of the failure is the condition as the source writes it, each run of spaces, line breaks and comments between two
+        // tokens one space (the owner's answers of 2026-11-20, issue 586, comment 7051499099, Q1 of comment 6992687784, and F10 of
+        // comment 6993110710 as comment 6994632453 said it back)
+        Assert.Equal(text, Assert.IsType<AssertionStatement>(Parse(program).Program.Statements.Single()).Text);
+    }
+
+    [Fact]
+    public void A_cluster_test_is_passed_over_whole()
+    {
+        // Y8 with section 13: `test cluster N seed S { ... }` is read to the end of its block, nothing in it parsed, so that the checker
+        // says `not supported` once at its line (assumed: D7 of issue 586, comment 6992687784)
+        var program = "test cluster 3 seed 42 {\n    a = spawn Store()\n    split 2 | 3\n    if a.Count() > 0 {\n        heal\n    }\n\n    check a.Count() == 1\n}\nint x = 1";
+        var (tree, diagnostics) = Parse(program);
+        Assert.Empty(diagnostics.Items);
+        Assert.Equal("(test-cluster {}) (declare int x (int 1))", SyntaxPrinter.Print(tree));
+        Assert.Equal(9, Assert.IsType<TestDeclaration>(tree.Statements[0]).Body.EndLine);
     }
 
     [Theory]
@@ -952,9 +1236,16 @@ public sealed class ParserTests
         Assert.Equal(
             "(class Counter {(field mut int count (int 0)) (field pub static int Step (int 2)) (function pub void Add() {(assign-or-declare count (+ count Step))}) (function pub int Value() => count)})",
             Tree(program));
+        // K7, K18: a field is written `Type name`, a `static` one among them, so that the type K18 reads at a `static` field is always
+        // written: with neither a type nor `mut`, the one word that admits a field without a type (K7 with V2), it is `syntax`
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("class C {\n    pub static One = () => 1\n}"));
         Assert.Equal(
             "(class Counter(int Start) {(constructor pub Counter() this((int 0)) {}) (function pub int Value() => Start)})",
             Tree("class Counter(int Start) {\n    pub Counter() : this(0) { }\n\n    pub int Value() => Start\n}"));
+        // K14, L18: `base` after a constructor's `:` passes the arguments of the base, and is a name everywhere else (the owner, 2026-11-03)
+        Assert.Equal(
+            "(class Dog : Animal {(constructor pub Dog(string n) base(n, (int 4)) {(assign-or-declare base n)})})",
+            Tree("class Dog : Animal {\n    pub Dog(string n) : base(n, 4) {\n        base = n\n    }\n}"));
         Assert.Equal(
             "(class Point {(field int x) (constructor pub Point(int value) {(assign-or-declare x value)})})",
             Tree("class Point {\n    int x\n\n    pub Point(int value) {\n        x = value\n    }\n}"));
@@ -964,6 +1255,68 @@ public sealed class ParserTests
         Assert.Equal(
             "(data Counter(int Count) {(function pub mut void Increment() {(assign-or-declare Count (+ Count (int 1)))})})",
             Tree("data Counter(int Count) {\n    pub mut void Increment() {\n        Count = Count + 1\n    }\n}"));
+    }
+
+    [Theory]
+    [InlineData("Send(copy node)", "(call Send copy node)")]
+    [InlineData("Send(move node)", "(call Send move node)")]
+    [InlineData("Send(copy(node))", "(call Send copy (paren node))")]
+    [InlineData("Send(copy Box(1), move xs)", "(call Send copy (call Box (int 1)), move xs)")]
+    [InlineData("Send(to: copy node)", "(call Send to: copy node)")]
+    [InlineData("Send(copy)", "(call Send copy)")]
+    [InlineData("Send(copy, move)", "(call Send copy, move)")]
+    [InlineData("Send((copy)(x))", "(call Send (call (paren copy) x))")]
+    [InlineData("Send(copy[0])", "(call Send (index copy (int 0)))")]
+    [InlineData("Send(copy.N)", "(call Send (. copy N))")]
+    [InlineData("Send(move - 1)", "(call Send (- move (int 1)))")]
+    [InlineData("Send(copy ([1]))", "(call Send copy (paren (list (int 1))))")]
+    [InlineData("copy = move", "(assign-or-declare copy move)")]
+    public void Copy_and_move_before_an_argument_are_its_words_and_names_elsewhere(string program, string tree)
+    {
+        // U12: `copy` and `move`, contextual words of section 6, read before an argument as `mut` is (L12): the word where an expression
+        // follows, `copy(x)` among them, and a name with nothing after it, before `[`, `-`, `*`, `&` or `with`, which go on from a name, and
+        // in parentheses, so that a variable named `copy` is called as `(copy)(x)` (comment 6895076937, "Taken as they follow from the
+        // record"); before `.` or another token that begins no expression it is the name too (section 6's assumed reading, which Q10 of
+        // 2026-11-13 did not give)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("void Take(move Cart c) {\n}", "(function void Take(move Cart c) {})")]
+    [InlineData("void Take(move List<Cart> cs, int n) {\n}", "(function void Take(move List<Cart> cs, int n) {})")]
+    [InlineData("void Take(move int n) {\n}", "(function void Take(move int n) {})")]
+    [InlineData("void Take(move (int) => int f) {\n}", "(function void Take(move (int) => int f) {})")]
+    [InlineData("void Run((move Cart, int) => void f) {\n}", "(function void Run((move Cart, int) => void f) {})")]
+    [InlineData("((move Cart) => void)? g = null", "(declare ((move Cart) => void)? g null)")]
+    [InlineData("void Take(int move) {\n}", "(function void Take(int move) {})")]
+    [InlineData("Run((move) => move)", "(call Run (lambda (move) move))")]
+    [InlineData("Run((move Cart c) => print(c))", "(call Run (lambda (move Cart c) (call print c)))")]
+    public void Move_before_a_parameter_and_in_a_function_type_is_its_word(string program, string tree)
+    {
+        // U12, section 6: `move` before a parameter's type, as `mut` stands there, and before a parameter of a function type (2026-11-05,
+        // Q4), the word where a type follows it, a name, a word of a type or `(`, and a name elsewhere, a parameter named `move` among them
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Fact]
+    public void Move_in_a_type_stands_before_a_parameter_of_a_function_type_alone()
+    {
+        // U12: a C function's parameter takes no `move` (R17), and `move` before a type that is no function type's parameter is no type
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("extern \"C\" (move int) => void f = Tick\n"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("(move int) x = 1\n"));
+    }
+
+    [Theory]
+    [InlineData("void Take(mut move Cart c) {\n}")]
+    [InlineData("void Take(mut move c) {\n}")]
+    [InlineData("void Take(move mut Cart c) {\n}")]
+    [InlineData("void Take(move mut c) {\n}")]
+    [InlineData("Run((mut move c) => print(c))")]
+    public void A_parameter_written_both_mut_and_move_is_syntax(string program)
+    {
+        // U12: a parameter takes one of `mut` and `move`, so that both, in either order, are `syntax` at the parameter, `move` before a name
+        // being the word (assumed, section 6, as a C function's parameter written `move` is `syntax`)
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors(program));
     }
 
     [Theory]
@@ -984,7 +1337,7 @@ public sealed class ParserTests
     [InlineData("Show(90min)", "(call Show (unit 90min))")]
     [InlineData("print(c == 'a')", "(call print (== c (char 97)))")]
     [InlineData("raw {\n    print(1)\n}", "(raw {(call print (int 1))})")]
-    [InlineData("use net.http", "(use net.http)")]
+    [InlineData("use net/http", "(use net/http)")]
     [InlineData("print(int(2.5))", "(call print (call int (real 2.5)))")]
     [InlineData("print(Plan.Pro.Number)", "(call print (. (. Plan Pro) Number))")]
     [InlineData("print(Access.None.Has(Access.Read))", "(call print (call (. (. Access None) Has) (. Access Read)))")]
@@ -1316,6 +1669,14 @@ public sealed class ParserTests
     }
 
     [Fact]
+    public void A_conditional_in_a_hole_stands_in_parentheses()
+    {
+        // T40 (assumed: Q-A of issue 626, comment 7256204901, at its default): a `:` in a hole starts its format, as in C#
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(\"{n > 0 ? 1 : 2}\")"));
+        Assert.Empty(Errors("print(\"{(n > 0 ? 1 : 2)}\")"));
+    }
+
+    [Fact]
     public void A_core_word_after_a_dot_is_a_member_name_without_a_second_error()
     {
         // the reading on L12 (README; a question for a design round): a core word after the dot is a member name, with `(` after it or
@@ -1416,12 +1777,269 @@ public sealed class ParserTests
     }
 
     [Fact]
-    public void A_type_parameter_limit_is_one_type_by_name()
+    public void A_type_parameter_s_limits_are_types_joined_by_plus()
     {
-        // T19: a limit names an interface, so a union, a function type or a parenthesized type there is `syntax` (E4)
-        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("data Box<T: A | B>(T Item)"));
-        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("data Box<T: (A | B)>(T Item)"));
-        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("data Box<T: (int) => int>(T Item)"));
-        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("data Box<T: (A?)>(T Item)"));
+        // T19 (Q4 and Q6 of issue 605, comment 7051071380): `+` joins limits, and a `&` there, or a `+` with no type after it, is `syntax`
+        // (E4); a limit is read as a type, so that a union or a parenthesized type there is no error of the parser's: the checker's
+        // `limit-not-interface` (CheckerTests)
+        Assert.Equal("(data Box<T: A + B + C>(T Item))", Tree("data Box<T: A + B + C>(T Item)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("data Box<T: A & B>(T Item)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("data Box<T: A &>(T Item)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("data Box<T: A +>(T Item)"));
+        Assert.Empty(Errors("data Box<T: A + (B | C)>(T Item)"));
+        Assert.Empty(Errors("data Box<T: A | B>(T Item)"));
+        Assert.Empty(Errors("data Box<T: (A | B)>(T Item)"));
+    }
+
+    [Theory]
+    [InlineData("actor Counter {\n}", "(actor Counter {})")]
+    [InlineData("pub actor Account(int Start) {\n    pub int Get() => Start\n}", "(actor pub Account(int Start) {(function pub int Get() => Start)})")]
+    [InlineData("actor Parser stack 8mb per Id inbox drop {\n}", "(actor Parser [stack 1 (unit 8mb)] [per 1 Id] [inbox 1] {})")]
+    [InlineData("actor Parser per Id stack 1.5kb {\n}", "(actor Parser [per 1 Id] [stack 1 (unit 1.5kb)] {})")]
+    [InlineData("actor Worker on crash restart {\n}", "(actor Worker [on crash 1 restart] {})")]
+    [InlineData("actor Worker on crash stop stack 8mb {\n}", "(actor Worker [on crash 1 stop] [stack 1 (unit 8mb)] {})")]
+    [InlineData("actor Worker stack 8mb on crash restart max 3 in 1min after 5ms {\n}", "(actor Worker [stack 1 (unit 8mb)] [on crash 1 restart after (unit 5ms) max (int 3) in (unit 1min)] {})")]
+    [InlineData("actor Worker per Id on crash escalate {\n}", "(actor Worker [per 1 Id] [on crash 1 escalate] {})")]
+    [InlineData("actor Cache per node on crash stop {\n}", "(actor Cache [per 1 node] [on crash 1 stop] {})")]
+    [InlineData("actor Session per int userId yield checks {\n}", "(actor Session [per 1 int userId] [yield 1] {})")]
+    [InlineData("actor Worker on crash (c) {\n    restart\n} {\n    pub int Get() => 1\n}", "(actor Worker [on crash 1 block (lambda (c) {(decide restart)})] {(function pub int Get() => (int 1))})")]
+    [InlineData("actor Worker yield checks {\n}", "(actor Worker [yield 1] {})")]
+    [InlineData("c = spawn Counter(1)", "(assign-or-declare c (spawn (call Counter (int 1))))")]
+    [InlineData("c = spawn Pair<int>(1)", "(assign-or-declare c (spawn (call Pair<int> (int 1))))")]
+    [InlineData("print(spawn Counter().Get())", "(call print (call (. (spawn (call Counter)) Get)))")]
+    [InlineData("c = spawn Worker() on crash restart", "(assign-or-declare c (spawn (call Worker) [on crash 1 restart]))")]
+    [InlineData("c = spawn Worker() on crash restart after 1ms max 2 in 1min", "(assign-or-declare c (spawn (call Worker) [on crash 1 restart after (unit 1ms) max (int 2) in (unit 1min)]))")]
+    [InlineData("c = spawn Worker() on crash restart max -1 in 2 after 0.5", "(assign-or-declare c (spawn (call Worker) [on crash 1 restart after (real 0.5) max (- (int 1)) in (int 2)]))")]
+    [InlineData("f(spawn Worker() on crash stop, 2)", "(call f (spawn (call Worker) [on crash 1 stop]), (int 2))")]
+    [InlineData("f([spawn Worker() on crash escalate])", "(call f (list (spawn (call Worker) [on crash 1 escalate])))")]
+    [InlineData("f(spawn Worker() on crash (c) {\n    print(c)\n    stop\n}, 2)", "(call f (spawn (call Worker) [on crash 1 block (lambda (c) {(call print c) (decide stop)})]), (int 2))")]
+    [InlineData("w = spawn Worker() on crash (crash) {\n    if crash.Place.Line > 2 {\n        escalate\n    }\n\n    restart\n}", "(assign-or-declare w (spawn (call Worker) [on crash 1 block (lambda (crash) {(if (> (. (. crash Place) Line) (int 2)) {(decide escalate)}) (decide restart)})]))")]
+    [InlineData("send c.Add(1)", "(send (call (. c Add) (int 1)))")]
+    [InlineData("send Add(1)", "(send (call Add (int 1)))")]
+    [InlineData("actor.Count = 1", "(assign (. actor Count) (int 1))")]
+    public void The_forms_of_actors_parse(string program, string tree)
+    {
+        // U28: the block of a policy, its one parameter and its body, at `spawn` and after an actor's name, its decisions statements (U29)
+        // U1: `actor` before a name declares an actor, the clauses after its name kept by their first word and its line, an `on crash` with
+        // the words of a policy among them (U27), `per` with its words (U51), `yield`'s passed over; U2: `spawn` before a name, its type arguments where it writes them (U14, T19), makes one and
+        // binds as C#'s `new`; U25, U26: the words of a policy after it, the knobs in either order, each value a number literal with its sign,
+        // which the checker reads, and an `on crash` block after it kept by its line to the end of the expression; U6: `send` before a call
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("send c")] // U14: no call after `send`
+    [InlineData("send c.Count")]
+    [InlineData("print(send c.Add(1))")] // U6: `send` is a statement of its own
+    [InlineData("x = send c.Get()")] // U16: the form before the result, so `syntax` and not `send-result`
+    [InlineData("c = spawn Counter")] // U2: the arguments of the constructor; U16: `spawn Box` of a class, the form before the name
+    [InlineData("actor Counter = 1")] // U1: a clause or the body after the name
+    [InlineData("actor Counter(int Start) Start stack 8mb {\n}")] // U1: a clause starts with its word
+    [InlineData("actor Store per Id : IStore {\n}")] // U1: the clauses follow the head a class has, its `:` list among it (K7)
+    [InlineData("actor Parser stack {\n}")] // U1: `stack` takes a literal of bytes (the owner, 2026-11-15, #519, comment 6892812780, Q3)
+    [InlineData("actor Parser stack 8 {\n}")]
+    [InlineData("actor Parser stack 8s {\n}")]
+    [InlineData("actor Parser stack size {\n}")]
+    [InlineData("actor Parser stack 8mb Id {\n}")] // U1: and nothing after it, as the words of the clauses it does not build follow theirs
+    [InlineData("actor Parser stack 8mb stack 4mb {\n}")] // U1: one `stack`, as C# refuses a modifier written twice (assumed)
+    [InlineData("c = spawn Worker() on crash")] // U25: a word of the policy after `on crash`
+    [InlineData("c = spawn Worker() on crash retry")]
+    [InlineData("c = spawn Worker() on crash stop after 1ms")] // U26: the knobs follow `restart` alone
+    [InlineData("c = spawn Worker() on crash escalate max 2 in 1min")]
+    [InlineData("c = spawn Worker() on crash restart after")] // U26: each knob takes its number literal
+    [InlineData("c = spawn Worker() on crash restart after pause")]
+    [InlineData("c = spawn Worker() on crash restart max 2")] // U26: `max N` takes its `in` and its duration
+    [InlineData("c = spawn Worker() on crash restart max 2 in")]
+    [InlineData("c = spawn Worker() on crash restart after 1ms after 2ms")] // U26: each knob once (assumed, as `stack`)
+    [InlineData("c = spawn Worker() on crash restart max 2 in 1min max 3 in 1min")]
+    [InlineData("f(spawn Worker() on crash restart(3), 2)")] // U25: the policy ends the expression
+    [InlineData("x = spawn Worker() on crash stop.Get()")]
+    [InlineData("actor Worker on crash {\n}")] // U27: the same words after an actor's name
+    [InlineData("actor Worker on crash stop after 1ms {\n}")]
+    [InlineData("actor Worker on crash restart max 2 {\n}")]
+    [InlineData("actor Worker on crash restart on crash stop {\n}")] // U27: one policy for the type (assumed, as `stack`)
+    public void A_form_of_actors_without_its_parts_is_syntax(string program)
+    {
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("restart = 1\nprint(restart, stop)", "(assign-or-declare restart (int 1)) (call print restart, stop)")]
+    [InlineData("w = spawn Worker() on crash (c) {\n    stop = 1\n    print(stop)\n    escalate\n}", "(assign-or-declare w (spawn (call Worker) [on crash 1 block (lambda (c) {(assign-or-declare stop (int 1)) (call print stop) (decide escalate)})]))")]
+    [InlineData("w = spawn Worker() on crash (c) {\n    f(() => restart)\n    g(() => {\n        stop\n    })\n    restart\n}", "(assign-or-declare w (spawn (call Worker) [on crash 1 block (lambda (c) {(call f (lambda () restart)) (call g (lambda () {stop})) (decide restart)})]))")]
+    [InlineData("w = spawn Worker() on crash (c) {\n    v = spawn Worker() on crash (d) {\n        stop\n    }\n    escalate\n}", "(assign-or-declare w (spawn (call Worker) [on crash 1 block (lambda (c) {(assign-or-declare v (spawn (call Worker) [on crash 2 block (lambda (d) {(decide stop)})])) (decide escalate)})]))")]
+    [InlineData("w = spawn Worker() on crash (c) { stop }", "(assign-or-declare w (spawn (call Worker) [on crash 1 block (lambda (c) {(decide stop)})]))")]
+    [InlineData("w = spawn Worker() on crash (c) {\n    if ok { stop } else { restart }\n}", "(assign-or-declare w (spawn (call Worker) [on crash 1 block (lambda (c) {(if ok {(decide stop)} else {(decide restart)})})]))")]
+    public void A_decision_is_a_statement_of_the_block_alone(string program, string tree)
+    {
+        // U29: `restart`, `stop` and `escalate` are statements in the block of `on crash` and names elsewhere, a lambda inside the block
+        // among it, and before `=` in the block, as `send` is a name there (U6); a block inside a block holds its own decisions; a `}`
+        // that closes a block written on one line (L5), the block itself or one the decision stands in inside it, ends the decision's
+        // statement (assumed: L5 read for a decision)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("w = spawn Worker() on crash (c) {\n    stop; print(1)\n}", "(assign-or-declare w (spawn (call Worker) [on crash 1 block (lambda (c) {(decide stop) (call print (int 1))})]))")]
+    public void A_semicolon_after_a_decision_is_semicolon_and_the_statement_after_it_parses(string program, string tree)
+    {
+        // U29 with L5: a `;` after a decision ends its statement as L5 ends one, so that it is `semicolon` at its line, not `syntax`,
+        // and the statement after it on that line parses on its own (assumed: L5's end of a statement, read for a decision)
+        var (parsed, diagnostics) = Parse(program);
+        Assert.Equal([(ErrorIds.Semicolon, 2)], diagnostics.Items.Select(d => (d.Id, d.Line)));
+        Assert.Equal(tree, SyntaxPrinter.Print(parsed));
+    }
+
+    [Theory]
+    [InlineData("c = spawn Worker() on crash ()", 1)] // U28: one name in the parentheses
+    [InlineData("c = spawn Worker() on crash (c, d) {\n    stop\n}", 1)]
+    [InlineData("c = spawn Worker() on crash (Crashed c) {\n    stop\n}", 1)] // U29: and no type (assumed: S3)
+    [InlineData("c = spawn Worker() on crash (c)", 1)] // U28: the block after the parameter
+    [InlineData("c = spawn Worker() on crash {\n    stop\n}", 1)] // U28: the parameter in parentheses before the block
+    [InlineData("c = spawn Worker() on crash (c) stop", 1)]
+    [InlineData("c = spawn Worker() on crash (c) {\n    stop\n}.Get()", 3)] // U25: the block ends the expression
+    [InlineData("if spawn Worker() on crash (c) {\n    x = attempt {\n        f()\n    }\n\n    stop\n} {\n}", 7)] // in a header too, where `attempt` in the block is the form (U28), the block ending the expression (U28, U25)
+    [InlineData("c = spawn Worker() on crash (c) {\n    restart after 1ms\n}", 2)] // U29: `restart` takes no knobs (assumed: S3)
+    [InlineData("c = spawn Worker() on crash (c) {\n    stop now\n}", 2)] // U29: a decision is a statement, which ends there, and text after it is syntax (E4)
+    [InlineData("c = spawn Worker() on crash (c) {\n    return\n}", 2)] // U29: the block decides, with no `return` (assumed: S3)
+    public void A_block_of_a_policy_without_its_parts_is_syntax(string program, int line)
+    {
+        Assert.Equal([(ErrorIds.Syntax, line)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("x = attempt {\n    f()\n}", "(assign-or-declare x (attempt {(call f)}))")]
+    [InlineData("x = retry {\n    f()\n}", "(assign-or-declare x (retry {(call f)}))")]
+    [InlineData("x = retry 3 {\n    f()\n}", "(assign-or-declare x (retry {(call f)}))")]
+    [InlineData("retry n as attempt {\n    f()\n} else {\n    g()\n}", "(retry {(call f)})")]
+    [InlineData("attempt = 1", "(assign-or-declare attempt (int 1))")]
+    [InlineData("if attempt {\n    f()\n}", "(if attempt {(call f)})")]
+    [InlineData("if g(() => attempt {\n    f()\n}) {\n}", "(if (call g (lambda () (attempt {(call f)}))) {})")]
+    [InlineData("if (attempt {\n    f()\n}) {\n}", "(if (paren (attempt {(call f)})) {})")]
+    [InlineData("if g(attempt {\n    f()\n}) {\n}", "(if (call g (attempt {(call f)})) {})")]
+    [InlineData("for x in [attempt {\n    f()\n}] {\n}", "(for x in (list (attempt {(call f)})) {})")]
+    [InlineData("if xs[attempt {\n    f()\n}] {\n}", "(if (index xs (attempt {(call f)})) {})")]
+    [InlineData("if match k {\n    else => attempt {\n        f()\n    }\n} {\n}", "(if (match-expression k [(else => (attempt {(call f)}))]) {})")]
+    public void An_attempt_is_its_block_and_a_name_before_the_block_of_a_header(string program, string tree)
+    {
+        // section 6: `attempt { ... }` parses, and section 9: a use of `std/`'s `retry`, with no count or with one, `as` and `else`
+        // (Q19 (a) of comment 7229762585), for the checker to refuse; before the block of an `if`, a `while`, a `for`
+        // or a `match` the word `attempt` is a name, so that a variable of that name stands in a condition, as a struct literal is no condition in
+        // Rust; inside the header's brackets, arms and blocks, a lambda's body and the block of `on crash` among them, the word is the
+        // form again, as Rust reads a struct literal there (U28; section 6, the owner, 2026-11-17, #570, comment 6961064167, Q3, "Block's
+        // words"; its parentheses too, assumed: section 6, the answer naming none; the name in the header itself assumed: section 6,
+        // comment 6847932993, Q10)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("retry(3)")]
+    [InlineData("while retry {\n    f()\n}")]
+    [InlineData("every = 1")]
+    [InlineData("x = every")]
+    [InlineData("int every = 1")]
+    [InlineData("void F(int retry) {\n}")]
+    [InlineData("f = every => 1")]
+    [InlineData("f = (every) => 1")]
+    public void The_word_of_a_keyword_of_std_is_no_name(string program)
+    {
+        // J9, J14: `retry` and `every` are no names in any file, where a variable, a parameter or a name of an expression stands (record
+        // section 9, the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)), and the word stands as the name, so the line reports
+        // nothing more (E1)
+        Assert.Equal([(ErrorIds.ReservedWord, 1)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("within d {\n    f()\n}", "(within d {(call f)})")]
+    [InlineData("within 2s {\n}", "(within (unit 2s) {})")]
+    [InlineData("within (d) {\n}", "(within (paren d) {})")]
+    [InlineData("within a.B {\n    within 1s {\n    }\n}", "(within (. a B) {(within (unit 1s) {})})")]
+    [InlineData("within = 3", "(assign-or-declare within (int 3))")]
+    [InlineData("within(3)", "(call within (int 3))")]
+    [InlineData("within.F()", "(call (. within F))")]
+    [InlineData("x = within + 1", "(assign-or-declare x (+ within (int 1)))")]
+    [InlineData("if within {\n}", "(if within {})")]
+    public void A_within_is_its_block_and_a_name_where_no_block_follows_its_bound(string program, string tree)
+    {
+        // U38, U40: `within d { ... }` is a statement, its bound read as the condition of an `if` is; where no block follows the bound
+        // the word is a name, a variable, a call or a member's target, as `attempt` is a name outside its form (section 6, comment
+        // 6847932993, Q10)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("s.Get(1) within 2s", "(call (. s Get) (int 1) (within (unit 2s)))")]
+    [InlineData("x = s.Get() within d * 2", "(assign-or-declare x (* (call (. s Get) (within d)) (int 2)))")]
+    [InlineData("x = s.Get() within (d * 2)", "(assign-or-declare x (call (. s Get) (within (paren (* d (int 2))))))")]
+    [InlineData("x = s.Get() within -d", "(assign-or-declare x (call (. s Get) (within (- d))))")]
+    [InlineData("x = s.Get() within b.Bound()", "(assign-or-declare x (call (. s Get) (within (call (. b Bound)))))")]
+    [InlineData("x = s.Get() within 2s else {\n    Gone => 0\n}", "(assign-or-declare x (else (call (. s Get) (within (unit 2s))) [((type Gone) => (int 0))]))")]
+    [InlineData("x = s.Get() within Bound() else {\n    Gone => 0\n}", "(assign-or-declare x (call (. s Get) (within (else (call Bound) [((type Gone) => (int 0))]))))")]
+    [InlineData("send s.Add(1) within 2s", "(send (call (. s Add) (int 1) (within (unit 2s))))")]
+    [InlineData("x = within(1) within 2s", "(assign-or-declare x (call within (int 1) (within (unit 2s))))")]
+    public void A_within_after_a_call_is_its_clause_and_takes_a_unary_expression(string program, string tree)
+    {
+        // U39, U41: `x.M() within d` bounds the one call, its operand a unary expression, as T35's constant operand is, so that `* 2`
+        // applies to the call's result and a computed bound stands in parentheses, and the clause stands before a postfix `else` (O5)
+        // (U41; assumed: T12 of comment 6967625156), the `else` after a call in the operand that call's, as a unary expression takes its
+        // own postfix forms (T35) (U41; assumed: a reading of the build); whether the call is one a clause applies to is the checker's
+        // (U41; assumed: T11 of comment 6967625156)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("s.Get() within 1s within 2s", 1)]
+    [InlineData("x = s.Get() else {\n    Gone => 0\n} within 2s", 3)]
+    [InlineData("x = s.Get() within", 1)]
+    [InlineData("s = spawn Store() within 2s", 1)]
+    public void A_clause_where_a_call_takes_none_is_syntax(string program, int line)
+    {
+        // U41: one clause on a call (assumed: a reading of the build), standing before its postfix `else` (assumed: T12 of comment
+        // 6967625156); a `spawn`, whose call is no call of an actor's method through a reference (U4), takes none, as `tokio::spawn`
+        // and Elixir's `cast` take no timeout (not checked at source) (assumed: T11 of comment 6967625156)
+        Assert.Equal([(ErrorIds.Syntax, line)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("actor Store {\n    pub int Get() within 2s => 1\n}", "(actor Store {(function pub int Get() (within (unit 2s)) => (int 1))})")]
+    [InlineData("actor Store {\n    pub void Put(int x) within 150ms {\n    }\n}", "(actor Store {(function pub void Put(int x) (within (unit 150ms)) {})})")]
+    [InlineData("actor Store {\n    pub int Get() within -1s => 1\n}", "(actor Store {(function pub int Get() (within (- (unit 1s))) => (int 1))})")]
+    [InlineData("actor Store {\n    pub int Get() within 2 => 1\n}", "(actor Store {(function pub int Get() (within (int 2)) => (int 1))})")]
+    [InlineData("int F() within 2s => 1", "(function int F() (within (unit 2s)) => (int 1))")]
+    [InlineData("int within() => 1", "(function int within() => (int 1))")]
+    public void A_within_after_the_parameters_of_a_declaration_is_its_clause(string program, string tree)
+    {
+        // U39, U41: `pub T M(...) within d` bounds every call of the method, its operand a literal alone (U41; assumed: T13 of comment
+        // 6967625156), a number literal of any type, with its sign where it has one, as a knob of a policy takes one (U26), the checker
+        // reading its type (U40) (U41; assumed: a reading of the build, apart from T11 and T13); whether the declaration is one a clause
+        // applies to is the checker's (U41; assumed: T11 of comment 6967625156)
+        Assert.Equal(tree, Tree(program));
+    }
+
+    [Theory]
+    [InlineData("actor Store {\n    pub int Get() within d => 1\n}", 2)]
+    [InlineData("actor Store {\n    pub int Get() within 2s * 2 => 1\n}", 2)]
+    [InlineData("actor Store {\n    pub int Get() within (2s) => 1\n}", 2)]
+    [InlineData("actor Store {\n    pub int Get() within Bound() => 1\n}", 2)]
+    public void The_clause_of_a_declaration_takes_a_number_literal_alone(string program, int line)
+    {
+        // U41: anything but a literal after the declaration's `within` is `syntax`, as after a knob of a policy (U26) (assumed: T13 of
+        // comment 6967625156, the literal alone); the literal a number literal, with its sign where it has one (U41; assumed: a reading
+        // of the build)
+        Assert.Equal([(ErrorIds.Syntax, line)], Errors(program));
+    }
+
+    [Fact]
+    public void The_block_of_a_within_on_the_next_line_is_braces_required()
+    {
+        // U40, C1: the block opens on the line where the bound ends, as an `if`'s does, and still parses
+        Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("within d\n{\n    f()\n}"));
+    }
+
+    [Fact]
+    public void An_actor_without_its_body_is_braces_required()
+    {
+        // U1: an actor has a body, as an interface has one
+        Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("actor Counter(int Start)"));
     }
 }

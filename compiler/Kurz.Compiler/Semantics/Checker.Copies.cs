@@ -66,6 +66,9 @@ public sealed partial class Checker
 
     private readonly Dictionary<(FunctionSymbol Original, string Arguments), Copy> copiesByArguments = [];
 
+    /// <summary>T33: the outermost copies one of whose chains reached the bound, under which no copy is made after it.</summary>
+    private readonly HashSet<Copy> boundReached = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>Each call of a generic function of the file the checker typed, with the function whose body holds it, null in the top-level code, and the pass of a loop over <c>T.Fields</c> it stands in.</summary>
     private readonly List<(FunctionSymbol? Caller, CallExpression Call, FieldPass? Pass)> genericCalls = [];
 
@@ -76,6 +79,9 @@ public sealed partial class Checker
 
     /// <summary>The loops over <c>T.Fields</c> of a function's text around the statement the checker reads, outside a copy.</summary>
     private int fieldsLoopDepth;
+
+    /// <summary>T34: the type <c>f.Type</c> stands for on a function's text, for the variable of each loop over <c>T.Fields</c> there.</summary>
+    private readonly Dictionary<VariableSymbol, KurzType> textFieldTypes = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>T34: the calls of a function's text it refused, at which the chain of copies stops, so that the bound of T33 does not report the cycle a second time.</summary>
     private readonly HashSet<CallExpression> refusedCalls = new(ReferenceEqualityComparer.Instance);
@@ -126,15 +132,37 @@ public sealed partial class Checker
     }
 
     /// <summary><c>T.Kind</c> in a copy: the value of <c>TypeKind</c> for the type the copy binds to <c>T</c>, a constant.</summary>
-    private Typed? KindOfCopy(string name, string member)
+    private Typed? KindOfCopy(string name, string member, int line)
     {
         if (member != "Kind" || TypeParameter(name) is not null || BoundType(name) is not { } bound)
         {
             return null;
         }
 
+        if (KindOfInterface(name, member, bound, line))
+        {
+            return Typed.Error;
+        }
+
         var kinds = enums["TypeKind"];
         return new Typed(new EnumType(kinds), new EnumConstant(kinds.IndexOf(KindOf(bound))));
+    }
+
+    /// <summary>
+    /// T33 with T19: an interface type, which a value whose type is the interface gives a type parameter (Q11 of issue 605), is of no
+    /// kind T33 names, so <c>T.Kind</c>, a loop over <c>T.Fields</c> and <c>T.Make</c> in a copy that binds one are <c>not supported</c>,
+    /// with a text that names the interface *(assumed: a reading of the build, proposed with this record and not put to the owner)*;
+    /// a copy for a type parameter without a limit takes it as well.
+    /// </summary>
+    private bool KindOfInterface(string name, string member, KurzType bound, int line)
+    {
+        if (bound is not InterfaceType face)
+        {
+            return false;
+        }
+
+        NotSupported(line, $"`{name}.{member}` where `{name}` is the interface type `{face.Symbol.Name}`, whose kind T33 does not name (T33)");
+        return true;
     }
 
     /// <summary>The name of the value of <c>TypeKind</c> for a type (T33; section 4, assumed with "Kinds + parts"). No copy binds <c>void</c>, which has none: it is
@@ -147,8 +175,8 @@ public sealed partial class Checker
         UnionType u when u.Cases.Any(c => c is NullType) => "Nullable",
         UnionType => "Union",
         DataType => "Data",
-        EnumType => "Enum",
-        ClassType or HandleType or HasherType => "Class",
+        EnumType or FlagsType => "Enum", // a flags type as C#'s `[Flags]` enum (T33, section 4, the owner, 2026-11-11, issue 452, "All as built")
+        ClassType or HandleType or HasherType or CommandType or ChildProcessType => "Class", // a file, a socket, a hasher, a command and a child (T33)
         FunctionType or CFunctionType => "Function",
         PointerType => "Pointer",
         _ => throw new InvalidOperationException($"`{type.Text}` has no kind of type"),
@@ -156,7 +184,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// The generic functions whose own text reads their type: a member of <see cref="IsTypeMember"/> on the name of one of their type
-    /// parameters, or a type parameter that holds a constant (T35), which each copy binds to its value.
+    /// parameters, a type parameter that holds a constant (T35), which each copy binds to its value, or a <c>const assert</c>, which
+    /// each copy checks (T37).
     /// </summary>
     private void FindReaders()
     {
@@ -169,7 +198,7 @@ public sealed partial class Checker
 
             var names = f.TypeParameters.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
             var reads = f.TypeParameters.Any(p => p.Constant is { } c && !Types.IsError(c)); // T35: its body reads the constant a copy binds
-            SyntaxCopy.Walk(d, e => reads |= e is MemberAccess { Target: NameExpression n, Member: var m } && names.Contains(n.Name) && IsTypeMember(m));
+            SyntaxCopy.Walk(d, e => reads |= e is MemberAccess { Target: NameExpression n, Member: var m } && names.Contains(n.Name) && IsTypeMember(m), s => reads |= s is ConstAssertStatement);
             if (reads)
             {
                 readers.Add(f);
@@ -224,6 +253,36 @@ public sealed partial class Checker
     /// <summary>A loop over <c>T.Fields</c> of a type parameter, as the text of a generic function writes it.</summary>
     private bool WalksFieldsOfTypeParameter(ForInStatement f) =>
         Unwrap(f.Collection) is MemberAccess { Target: NameExpression n, Member: "Fields", Conditional: false } && TypeParameter(n.Name) is not null;
+
+    /// <summary>
+    /// T34: <c>f.Type</c> of a loop over <c>T.Fields</c> on a function's text, a type of its own that is no type parameter of the function, so
+    /// that a type argument that holds it beside one holds that one and grows by it, and the field's type alone takes no part (the owner,
+    /// 2026-11-04, comment 6643376941 on issue 156: "The walk types `f.Type` on the text").
+    /// </summary>
+    private void KeepFieldTypeOfText(ForInStatement f)
+    {
+        if (frame.Scope is { } scope && scope.Variables.TryGetValue(f.Variable, out var variable))
+        {
+            textFieldTypes[variable] = new TypeParameterType(new TypeParameterSymbol($"{f.Variable}.Type", f.VariableLine));
+        }
+    }
+
+    /// <summary>
+    /// T34: <c>f.Get(value)</c> of a loop over <c>T.Fields</c> on a function's text, a value of the type of its own that <c>f.Type</c> has
+    /// there (<see cref="KeepFieldTypeOfText"/>), so that a type argument inferred from it holds the field's type as a written one does, a
+    /// written type argument as an inferred one; null for any other call.
+    /// </summary>
+    private Typed? FieldGetOfText(CallExpression c)
+    {
+        if (c is not { Callee: MemberAccess { Target: NameExpression target, Member: "Get", Conditional: false }, TypeArguments.Count: 0, Arguments: [{ Name: null, Mut: false } argument] }
+            || Lookup(target.Name, capture: false).Variable is not { } variable || !textFieldTypes.TryGetValue(variable, out var onText))
+        {
+            return null;
+        }
+
+        CheckExpression(argument.Value, null);
+        return new Typed(onText);
+    }
 
     /// <summary>
     /// T34: the subject <c>T.Kind</c> of a type parameter, as the text of a generic function writes it: a call in one of its arms is read in
@@ -408,7 +467,10 @@ public sealed partial class Checker
     /// <summary>
     /// Every call of a function that reads its type from code that is checked, the top-level code, a function that reads none and a copy,
     /// calls a copy for its type arguments: made at the first such call and checked once, the calls of a copy's body before the calls
-    /// that follow the call that made the copy, so that the first call in the order of the source that needs a copy makes it.
+    /// that follow the call that made the copy, so that the first call that needs a copy in the order the checker reads the file makes
+    /// it: the bodies of its functions, in the order of their declarations, the overloads of one name at the first of them, then the methods of its
+    /// classes, class by class and method by method in the order of their declarations, the overloads of one name at the first of them,
+    /// then the top-level code, which is not always the first call in the text (section 4, the owner, 2026-11-06, as built).
     /// </summary>
     private void MakeCopies() => MakeCopies(0, genericCalls.Count);
 
@@ -442,7 +504,8 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// The copy of a function for a list of type arguments, made and checked at its first call; null where the chain is too deep to read.
+    /// The copy of a function for a list of type arguments, made and checked at its first call; null where the chain is too deep to read,
+    /// or where a chain of the same outermost copy was: a copy that makes two larger ones would otherwise make about 2^64 of them.
     /// A type argument that is the field's type of the pass the call stands in has the path to that field, and one its caller bound has the caller's path.
     /// </summary>
     private Copy? CopyOf(FunctionSymbol original, IReadOnlyDictionary<TypeParameterSymbol, KurzType> map, CallExpression origin, Copy? outer, FieldPass? pass)
@@ -453,9 +516,15 @@ public sealed partial class Checker
             return made;
         }
 
+        if (outer is not null && boundReached.Contains(outer.Outermost))
+        {
+            return null; // T33: a chain of the same outer call reached the bound, and its other chains make no copy after it
+        }
+
         if ((outer?.Depth ?? 0) >= CopyDepth)
         {
             var first = outer!.Outermost;
+            boundReached.Add(first);
             ReportOnce(Diagnostic.NotSupported(first.Origin.Line, $"a chain of more than {CopyDepth} copies of generic functions that read their type, from `{first.Symbol.Name}` (T33)"));
             return null;
         }
@@ -528,7 +597,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// T33: <c>for f in T.Fields</c> in a copy, unrolled: its body is checked once for each field of the primary constructor of the
-    /// <c>data</c> type the copy binds to <c>T</c> (D14), in the order of their declaration, each pass a copy of the body's syntax in which
+    /// <c>data</c> type the copy binds to <c>T</c> (D14), then for each <c>pub</c> field of its body (D16), in the order of their
+    /// declaration, each pass a copy of the body's syntax in which
     /// <c>f.Get(value)</c> reads <c>(value).Field</c> (section 4, assumed with "for f in T.Fields"); <c>f.Name</c> is a constant
     /// <c>string</c> there and <c>f.Type</c> the field's type. Where the copy binds a type of another kind, the loop is
     /// <c>kind-not-read</c> (section 4, assumed with "Fixed compile error"). A <c>break</c> and a <c>continue</c> of the loop are
@@ -549,6 +619,12 @@ public sealed partial class Checker
             return true;
         }
 
+        if (KindOfInterface(n.Name, "Fields", bound, f.Collection.Line))
+        {
+            CountNamesRead(f.Body);
+            return true;
+        }
+
         if (bound is not DataType walked)
         {
             var outermost = copy.Outermost;
@@ -562,7 +638,7 @@ public sealed partial class Checker
 
         var passes = new List<Block>();
         var redeclared = Redeclares(f.Variable, f.VariableLine); // V9: the loop's name, once, whatever the count of fields
-        foreach (var field in walked.Symbol.Fields)
+        foreach (var field in walked.Symbol.Fields.Where(f => f.IsPub)) // the primary constructor's, then the `pub` fields of the body (section 4, the owner, 2026-11-01, "Readable ones")
         {
             var pass = new FieldPass(f.Variable, n.Name, walked, field, SubstituteData(walked, field.Type));
             var body = SyntaxCopy.Copy(f.Body, (e, copyOf) => FieldGet(e, copyOf, pass), KeepOrigin);
@@ -596,7 +672,7 @@ public sealed partial class Checker
         if (f.Arms is not null)
         {
             // S16: the fields fail with no case, as a list's items, so the `else` after the loop is read as after a list's
-            CheckElseArms(f.Arms, Types.Void, [], f.Line, f.ElseLine, $"a loop over `{n.Name}.Fields`, whose collection fails with no case (S16, C4)");
+            CheckElseArms(f.Arms, Types.Void, [], f.Line, f.ElseLine, $"a loop over `{n.Name}.Fields`, whose collection fails with no case (S16, C4)", $"a loop over `{n.Name}.Fields` fails with (S16, T1)");
         }
 
         model.RecordPasses(f, passes);
@@ -631,6 +707,11 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
+        if (KindOfInterface(n.Name, "Make", bound, c.Line))
+        {
+            return Typed.Error;
+        }
+
         if (bound is not DataType made)
         {
             var outermost = copy.Outermost;
@@ -649,12 +730,12 @@ public sealed partial class Checker
         }
 
         var arguments = new List<Argument>();
-        foreach (var field in made.Symbol.Fields)
+        foreach (var field in made.Symbol.ConstructorFields) // the primary constructor's alone: the body computes its own (section 4, the owner, 2026-11-01, "Readable ones")
         {
             var pass = new FieldPass(parameter.Name, n.Name, made, field, SubstituteData(made, field.Type));
             var argument = SyntaxCopy.Copy(body, (e, copyOf) => FieldGet(e, copyOf, pass), KeepOrigin);
             madeArguments[argument] = (pass, parameter);
-            arguments.Add(new Argument(argument.Line, null, false, argument));
+            arguments.Add(new Argument(argument.Line, null, ArgumentWord.None, argument));
         }
 
         var construction = new CallExpression(c.Line, new NameExpression(n.Line, made.Symbol.Name), [], arguments);
@@ -740,6 +821,12 @@ public sealed partial class Checker
         if (n.Name[(dot + 1)..] == "Type" && n.TypeArguments.Count == 0 && PassOf(n.Name[..dot]) is { } pass)
         {
             return pass.Type;
+        }
+
+        if (n.Name[(dot + 1)..] == "Type" && n.TypeArguments.Count == 0 && Lookup(n.Name[..dot], capture: false).Variable is { } v
+            && textFieldTypes.TryGetValue(v, out var onText))
+        {
+            return onText; // T34: the field's type on the function's text, which the walk reads (KeepFieldTypeOfText)
         }
 
         var last = n.Name.LastIndexOf('.');

@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Reflection;
+using System.Security.Cryptography;
 using Kurz.Compiler.Emit;
 using Kurz.Compiler.Text;
 
@@ -26,13 +28,17 @@ namespace Kurz.Compiler.Build;
 /// and runs it, and <c>kurz exec [--release] [--lines] [--cpu name] "program text"</c> builds its argument, whose lines are named <c>exec</c>, and runs
 /// it, each in a place of its own (<see cref="Place"/>), which it removes after the run, with the places a run cut short left removed at its
 /// start; the program takes the words after <c>--</c> and the command's streams (<see cref="Processes.Run"/>), and the command ends with the
-/// program's exit code. A command line it cannot read gets the usage on standard error and the exit code 1.
+/// program's exit code. <c>kurz test [--release] [--lines] [--cpu name] [--seed N] file.kz</c> builds the file's tests in place of its
+/// top-level code and runs them as <c>run</c> runs a program, with no words for it, under the seed <c>N</c> or a new one (Y11), and ends
+/// with the exit code of the run (chapter 20, Y2 to Y5, Y11). A
+/// command line it cannot read gets the usage on standard error and the exit code 1.
 /// </summary>
 public static class Command
 {
     /// <summary>What the command prints for a command line it cannot read.</summary>
     public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] <file.kz> [-o <output>]\n"
         + "       kurz run [--release] [--lines] [--cpu <name>] <file.kz> [-- <argument>...]\n       kurz exec [--release] [--lines] [--cpu <name>] \"<program text>\" [-- <argument>...]\n"
+        + "       kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>\n"
         + "       run and exec pass the words after -- to the program\n";
 
     private const string OnThePath = " on the path";
@@ -54,13 +60,18 @@ public static class Command
         Run(arguments, output, error, find, host, Place.Root);
 
     /// <summary>As above, with the directory of the places <paramref name="places"/> gives, null where there is none.</summary>
-    internal static int Run(IReadOnlyList<string> arguments, TextWriter output, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places)
+    internal static int Run(IReadOnlyList<string> arguments, TextWriter output, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places) =>
+        Run(arguments, output, error, find, host, places, NewSeed);
+
+    /// <summary>As above, with the new seed of <c>test</c> that <paramref name="draw"/> draws, null where the system's generator refused it.</summary>
+    internal static int Run(IReadOnlyList<string> arguments, TextWriter output, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, Func<ulong?> draw)
     {
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
         ArgumentNullException.ThrowIfNull(find);
         ArgumentNullException.ThrowIfNull(places);
+        ArgumentNullException.ThrowIfNull(draw);
         switch (arguments)
         {
             case ["build", ..]:
@@ -69,6 +80,8 @@ public static class Command
                 return RunFile(arguments.Skip(1).ToList(), error, find, host, places);
             case ["exec", ..]:
                 return Exec(arguments.Skip(1).ToList(), error, find, host, places);
+            case ["test", ..]:
+                return TestFile(arguments.Skip(1).ToList(), error, find, host, places, draw);
         }
 
         bool verbose;
@@ -178,13 +191,7 @@ public static class Command
         var work = Directory.CreateTempSubdirectory("kurz-build-");
         try
         {
-            Builder.Build(program, clang, work.FullName, outputPath);
-            return 0;
-        }
-        catch (ToolchainException e)
-        {
-            error.Write(ClangFailed(e));
-            return 1;
+            return Built(program, clang, work.FullName, outputPath, source.Name, error) ? 0 : 1;
         }
         finally
         {
@@ -221,6 +228,87 @@ public static class Command
         }
 
         return sourcePath is null ? Usage1(error) : BuildAndRun(() => Read(sourcePath, error), program, release, lines, cpu, error, find, host, places);
+    }
+
+    /// <summary>
+    /// <c>test</c>'s options, each once, before its file, as Y2 has them, with no word for the program: a test reads no <c>args</c>, so
+    /// <c>--</c>, an argument and an option after the file are the usage's (Y2, F17, Y11). The build runs the program's tests and the command
+    /// ends with its exit code, 0 where every test passed, else 1 (Y3, Q4). <c>--seed</c> takes a <c>ulong</c> in digits alone, any
+    /// other value ending the command before its build with <c>error: seed (&lt;the value&gt;)</c> and the exit code 1 (section 2, the owner,
+    /// 2026-11-27, issue 657, comment 7215317771, Q1 and Q2 of comment 7205593463), its value the word after it, whatever it is (section 2,
+    /// assumed there), and where it is
+    /// not given the run takes a new seed from the system's randomness, which the line of a failed test names (Y11; section 2, the owner,
+    /// 2026-11-26, comment 7189038775, Q2 a and Q3 a; the rest assumed there), a refusal of that draw ending the command before its build
+    /// with <c>error: seed (the system gave no random number)</c> and the exit code 1 (section 2, the owner, 2026-11-28, issue 39, comment
+    /// 7236862019, Q4 of comment 7228411861).
+    /// </summary>
+    private static int TestFile(List<string> arguments, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, Func<ulong?> draw)
+    {
+        var release = false;
+        var lines = false;
+        string? cpu = null;
+        ulong? seed = null;
+        string? sourcePath = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            switch (arguments[i])
+            {
+                case "--release" when !release && sourcePath is null:
+                    release = true;
+                    break;
+                case "--lines" when !lines && sourcePath is null:
+                    lines = true;
+                    break;
+                case "--cpu" when cpu is null && sourcePath is null && i + 1 < arguments.Count:
+                    cpu = arguments[++i];
+                    break;
+                case "--seed" when seed is null && sourcePath is null && i + 1 < arguments.Count:
+                    var written = arguments[++i];
+                    if (!ulong.TryParse(written, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+                    {
+                        error.Write($"error: seed ({written})\n");
+                        return 1;
+                    }
+
+                    seed = value;
+                    break;
+                case var p when sourcePath is null && !p.StartsWith('-'):
+                    sourcePath = p;
+                    break;
+                default:
+                    return Usage1(error);
+            }
+        }
+
+        if (sourcePath is null)
+        {
+            return Usage1(error);
+        }
+
+        if ((seed ?? draw()) is not { } drawn)
+        {
+            error.Write("error: seed (the system gave no random number)\n");
+            return 1;
+        }
+
+        return BuildAndRun(() => Read(sourcePath, error), [], release, lines, cpu, error, find, host, places, tests: true, drawn);
+    }
+
+    /// <summary>
+    /// A new seed for a run of <c>kurz test</c> that names none, 8 bytes of the system's randomness, drawn before the build (Y11, assumed
+    /// in section 2), null where .NET's generator refuses them, which <c>test</c> ends with its own line (Y11; section 2, the owner,
+    /// 2026-11-28, issue 39, comment 7236862019, Q4 of comment 7228411861).
+    /// </summary>
+    private static ulong? NewSeed()
+    {
+        try
+        {
+            return BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8));
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
     }
 
     /// <summary><c>exec</c>'s options, each once, before its text, which is the last argument before <c>--</c> and no option.</summary>
@@ -263,9 +351,10 @@ public static class Command
     /// <summary>
     /// Builds the program <paramref name="read"/> reads, a file or <c>exec</c>'s text, into a place of its own and runs it with
     /// <paramref name="program"/> as its arguments; the program's exit code, or 1 where it was refused or the command failed. The
-    /// places a run cut short left are removed at the start, before the build.
+    /// places a run cut short left are removed at the start, before the build. Where <paramref name="tests"/> holds, the build runs the
+    /// program's tests (<c>kurz test</c>) under the seed <paramref name="seed"/> (Y11).
     /// </summary>
-    private static int BuildAndRun(Func<SourceText?> read, IReadOnlyList<string> program, bool release, bool lines, string? cpu, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places)
+    private static int BuildAndRun(Func<SourceText?> read, IReadOnlyList<string> program, bool release, bool lines, string? cpu, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, bool tests = false, ulong seed = 0)
     {
         if (host is not { } target)
         {
@@ -282,7 +371,7 @@ public static class Command
         }
 
         Place.RemoveLeft(root);
-        if (read() is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), error) is not { } emitted)
+        if (read() is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), error, tests, seed) is not { } emitted)
         {
             return 1;
         }
@@ -308,17 +397,35 @@ public static class Command
         using (place)
         {
             var executable = Path.Combine(place.Directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
-            try
+            return Built(emitted, clang, place.Directory, executable, source.Name, error) ? RunProgram(executable, program, root, error) : 1;
+        }
+    }
+
+    /// <summary>
+    /// Has clang build the program (<see cref="Builder.Build"/>); false with the failure written where it does not: each <c>asm</c> the
+    /// assembler refuses as the command writes a compile error, <c>asm-refused</c> at its line of the source named
+    /// <paramref name="sourceName"/> (R11, R12), and any other failure as clang's.
+    /// </summary>
+    internal static bool Built(EmittedProgram program, Clang clang, string workingDirectory, string outputPath, string sourceName, TextWriter error)
+    {
+        try
+        {
+            Builder.Build(program, clang, workingDirectory, outputPath);
+            return true;
+        }
+        catch (AsmRefusedException e)
+        {
+            foreach (var d in e.Refused)
             {
-                Builder.Build(emitted, clang, place.Directory, executable);
-            }
-            catch (ToolchainException e)
-            {
-                error.Write(ClangFailed(e));
-                return 1;
+                error.Write(d.At(sourceName) + "\n");
             }
 
-            return RunProgram(executable, program, root, error);
+            return false;
+        }
+        catch (ToolchainException e)
+        {
+            error.Write(ClangFailed(e));
+            return false;
         }
     }
 
@@ -359,13 +466,22 @@ public static class Command
         return source;
     }
 
-    /// <summary>The program the compiler emits for the source and the CPU <paramref name="cpu"/> gives, or null where it refused it, with its lines written, named by the source's name, or where the CPU failed.</summary>
-    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, Func<Cpu?> cpu, TextWriter error)
+    /// <summary>
+    /// The program the compiler emits for the source and the CPU <paramref name="cpu"/> gives, or null where it refused it, with its lines
+    /// written, named by the source's name, or where the CPU failed; in the build of <c>kurz test</c> (<paramref name="tests"/>), null for a
+    /// program with no test too, with the command's failure written, so that a run that checked nothing does not look like a pass (Y4, Q6).
+    /// </summary>
+    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, Func<Cpu?> cpu, TextWriter error, bool tests = false, ulong seed = 0)
     {
-        var compilation = Builder.Compile(source, [], Builder.CheckRuntime(target), testBuild: !release, lines, cpu);
+        var compilation = Builder.Compile(source, [], Builder.CheckRuntime(target), testBuild: !release, lines, cpu, tests, seed);
         foreach (var d in compilation.Diagnostics.Sorted)
         {
             error.Write(d.At(source.Name) + "\n");
+        }
+
+        if (compilation.NoTest)
+        {
+            error.Write($"error: no test in {source.Name}\n  help: write a test as `test \"name\" {{ ... }}` at the top level of the file\n");
         }
 
         return compilation.Program;

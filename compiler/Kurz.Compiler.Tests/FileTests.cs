@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Emit;
@@ -28,7 +29,8 @@ namespace Kurz.Compiler.Tests;
 /// first form of <c>Connect</c> waits the default bound, a connection to a name ends within one bound over its addresses, and <c>EAGAIN</c>
 /// is <c>TimedOut</c> on a stream's read and write and a listener's <c>Accept</c> alone (S9);
 /// a line is whole across the reads of the buffer, a <c>\r</c> in front of a <c>\n</c> in the next read is not part of it, a close gives
-/// up the bytes the buffer holds, and a loop over the lines holds its file (S16); and a build for Windows says
+/// up the bytes the buffer holds, and a loop over the lines holds its file (S16); the child of a <c>fork</c> reads a descriptor that took
+/// the number of the pool's <c>eventfd</c> as its data comes (S10); and a build for Windows says
 /// <c>not supported</c> at a call on a file or a socket, and at a loop over a file's lines (S11). Each program runs under
 /// the runtime of this machine and under the fenced allocator of <see cref="ListTests.Fenced"/>, where no other runtime is named; on
 /// Windows each is held to the build's refusal instead.
@@ -78,6 +80,186 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         Assert.Null(compilation.Program);
         Assert.Equal(Emitter.NotOnWindows, Assert.Single(compilation.Diagnostics.Items).Message);
+    }
+
+    [Fact]
+    public void A_forked_childs_read_of_a_descriptor_that_took_the_number_of_the_pools_eventfd_ends_as_its_byte_comes()
+    {
+        // S10: the child of a `fork` drops the pool, and the connection it accepts takes the number of the pool's `eventfd`; its read of
+        // that connection, which starts before the parent's byte, since the parent writes it 0.2 seconds after the child's `w`, ends as
+        // the byte comes, and not at the read's bound of 5 seconds, where the scheduler gave the event of that number to the pool's
+        // drain. The case `park-file-fork` shows what the run prints, and the clock holds the run alone, built first, which the bound
+        // would make 5.2 seconds at least, against a window of 4. A build for Windows makes no call on a file (S11), and the case stands
+        // among those it leaves out
+        if (Builder.HostTarget == Target.Windows)
+        {
+            return;
+        }
+
+        var text = File.ReadAllText(Path.Combine(CorpusTests.Root, "corpus", "system", "park-file-fork.kz"));
+        var compilation = Compile(text, toolchain.Runtime, ["raw", "native"]);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, "park-file-fork-time");
+        var clock = Stopwatch.StartNew();
+        var run = Toolchain.Run(executable);
+        clock.Stop();
+        Assert.Equal(["file 1 f", "parent got w", "child read r", "parent done"], run.Output);
+        Assert.Equal((0, ""), (run.Code, run.Error));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(4), $"the run took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public void A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall()
+    {
+        // S10: the case `park-file-drained` falls over the opening of a FIFO whose end the scheduler took while `Boom` slept, and no fact
+        // the program reads tells that fall from one over a job still running, whose descriptor the drain closes as the fall closes the
+        // taken one's. On a runtime whose fall over a job whose end it did not take ends the program with 71, on one thread as the
+        // case's header asks, the case prints as its header says only where its fall met a job whose end was taken; the same program
+        // whose writer opens the FIFO a second in, after the fall, ends with 71, so that the edit stands in the branch of a job still
+        // running. The run rests on the case's margin of time, which no rule fixes: the opening ends and the scheduler takes its end
+        // within the 0.3 seconds between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in, and a loaded
+        // machine that misses it ends the first run with 71. A build for Windows makes no call on a file (S11), and the case stands
+        // among those it leaves out
+        if (Builder.HostTarget == Target.Windows)
+        {
+            return;
+        }
+
+        var text = File.ReadAllText(Path.Combine(CorpusTests.Root, "corpus", "system", "park-file-drained.kz"));
+        var running = ListTests.Edited(("runtime/common/runtime.kz", "                if *Ptr<long>(waited) == 0 {\n                    *Ptr<byte*>(job + 24) = null\n",
+            "                if *Ptr<long>(waited) == 0 {\n                    sys.Exit(71)\n                    *Ptr<byte*>(job + 24) = null\n"));
+        var taken = Compile(text, running);
+        Assert.True(taken.Program is not null, string.Join("; ", taken.Diagnostics.Sorted));
+        var run = Toolchain.Run(toolchain.Build(taken.Program, "park-file-drained-taken"), "0", "1");
+        Assert.Equal(["k", "CalleeCrashed", "done", "0"], run.Output);
+        Assert.Equal(0, run.Code);
+
+        var late = Compile(text.Replace("Environment.Sleep(100ms)", "Environment.Sleep(1000ms)", StringComparison.Ordinal), running);
+        Assert.True(late.Program is not null, string.Join("; ", late.Diagnostics.Sorted));
+        Assert.Equal(71, Toolchain.Run(toolchain.Build(late.Program, "park-file-drained-running"), "0", "1").Code);
+    }
+
+    /// <summary>The runtime whose opening of the descriptor of a child's process, in `RunCommand` and in `WaitSpawned`, fails with
+    /// the error number <paramref name="number"/> and makes no call.</summary>
+    private static CheckedRuntime DescriptorRefused(int number) => ListTests.Edited(
+        ("runtime/linux/linux.kz", "            process = int(syscall(434, long(pid), long(0)))\n", $"            *__errno_location() = {number}\n            process = -1\n"),
+        ("runtime/linux/linux.kz", "            process = int(syscall(434, long(state[0]), long(0)))\n", $"            *__errno_location() = {number}\n            process = -1\n"));
+
+    [Fact]
+    public void A_wait_with_no_bound_whose_descriptor_the_system_refuses_is_a_job_on_the_pool_and_another_failure_ends_it()
+    {
+        // S10, section 12 (the owner, 2026-11-28, issue 39, comment 7240793758, "Job on the pool"): on a runtime whose descriptor of a
+        // child's process fails with `ENOSYS` (38), as a kernel before Linux 5.3 refuses it, the cases `park-command-status` and
+        // `park-spawn-wait` print as their headers say, on one thread, the wait for the child a job on the pool of threads for blocking
+        // calls while that thread runs `Ticker` and the top-level code writes the FIFO; a wait in `waitpid` on that thread would wait
+        // without end and meet the limit of a run. On one whose descriptor fails with `EMFILE` (24), a wait with no bound ends with
+        // that failure, `Status()`'s and `Wait()`'s, as one with a bound does (S20). A build for Windows makes no call on a file (S11),
+        // and the cases stand among those it leaves out
+        if (Builder.HostTarget == Target.Windows)
+        {
+            return;
+        }
+
+        var refused = DescriptorRefused(38);
+        foreach (var name in new[] { "park-command-status", "park-spawn-wait" })
+        {
+            var text = File.ReadAllText(Path.Combine(CorpusTests.Root, "corpus", "system", name + ".kz"));
+            var compilation = Compile(text, refused);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var run = Toolchain.Run(toolchain.Build(compilation.Program, name + "-refused"), "0", "1");
+            Assert.Equal(["tick", "ended"], run.Output);
+            Assert.Equal((0, ""), (run.Code, run.Error));
+        }
+
+        const string failing = """
+            void | IoError | ExitError Ran() {
+                Command.New("true").Status()
+            }
+
+            void | IoError | ExitError Waited() {
+                child = Command.New("true").Spawn()
+                child.Wait()
+            }
+
+            Ran() else {
+                IoError e => print("ran {e.Kind} {e.Code}")
+                ExitError e => print("ran {e}")
+            }
+
+            Waited() else {
+                IoError e => print("waited {e.Kind} {e.Code}")
+                ExitError e => print("waited {e}")
+            }
+
+            print("done")
+            """;
+        var failed = Compile(failing, DescriptorRefused(24));
+        Assert.True(failed.Program is not null, string.Join("; ", failed.Diagnostics.Sorted));
+        var ended = Toolchain.Run(toolchain.Build(failed.Program, "descriptor-failed"));
+        Assert.Equal(["ran Other 24", "waited Other 24", "done"], ended.Output);
+        Assert.Equal((0, ""), (ended.Code, ended.Error));
+    }
+
+    [Fact]
+    public void An_actors_read_of_standard_input_runs_on_the_pool_while_the_one_thread_runs_another_actor()
+    {
+        // S10, S22, the product pass's Q6 (issue 661, comment 7182792402): a read of standard input inside a message runs on the pool of
+        // threads for blocking calls while its actor parks, so that `Ticker` answers at once while the pipe's writer waits a second
+        // before its byte, and `print` writes on the thread that runs every actor. A runtime that made the read on that thread would
+        // answer the call of `Tick` only after the byte came, past the bound of 500 milliseconds the program reads on its clock. No
+        // case can give a program an input that comes late, so a test of the suite runs it behind the shell's pipe. A build for
+        // Windows says `not supported` at the first call the runtime of Windows does not give, the program's read of the clock (S11)
+        const string text = """
+            string Text(Bytes bytes) {
+                text = string.FromUtf8(bytes) else {
+                    InvalidUtf8 => "?"
+                }
+
+                return text
+            }
+
+            actor Ticker {
+                pub string Tick() => "tick"
+            }
+
+            actor Reader {
+                mut string got = ""
+
+                pub void Read() {
+                    mut buffer = Bytes()
+                    match Stdin.Read(mut buffer, 1) {
+                        int n => got = "read {Text(buffer)}"
+                        IoError e => got = "read {e.Kind}"
+                    }
+                }
+
+                pub string Got() => got
+            }
+
+            start = instant.Now
+            r = spawn Reader()
+            t = spawn Ticker()
+            send r.Read()
+            print("{t.Tick()} {instant.Now - start < 500ms}")
+            print(r.Got())
+            """;
+        if (Builder.HostTarget == Target.Windows)
+        {
+            var refused = Compile(text, toolchain.Runtime);
+            Assert.Null(refused.Program);
+            Assert.Equal(Emitter.ProcessNotOnWindows, Assert.Single(refused.Diagnostics.Items).Message);
+            return;
+        }
+
+        foreach (var (runtime, suffix) in new[] { (toolchain.Runtime, ""), (ListTests.Fenced, "-fenced") })
+        {
+            var compilation = Compile(text, runtime);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var executable = toolchain.Build(compilation.Program, "park-stdin" + suffix);
+            var (code, output, error) = Processes.Capture("/bin/sh", ["-c", "(sleep 1; printf x) | \"$0\"", executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
+            Assert.Equal(["tick true", "read x"], Toolchain.Lines(output));
+            Assert.Equal((0, ""), (code, error));
+        }
     }
 
     private const string Rounds = """
@@ -270,7 +452,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // first before; and one list in two fields of one instance ends once. The same runs on the fenced allocator, which ends the
         // process on a read of a freed block: a release that freed that list the first time its walk back to front met it would read
         // it again at the other field
-        (string, string, string) close = ("runtime/linux/linux.kz", "pub long CloseFile(int fd) {\n    mut long result = 0\n    raw {\n", "pub long CloseFile(int fd) {\n    mut long result = 0\n    raw {\n        mut byte mark = byte(fd + 48)\n        Write(1, &mark, 1)\n        mark = byte(10)\n        Write(1, &mark, 1)\n");
+        (string, string, string) close = ("runtime/linux/linux.kz", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    mut long result = 0\n    raw {\n", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    mut long result = 0\n    raw {\n        mut byte mark = byte(fd + 48)\n        Write(1, &mark, 1)\n        mark = byte(10)\n        Write(1, &mark, 1)\n");
         var closes = ListTests.Edited(close);
         Ran(Ends, "ends-in-order", ["3", "4", "5", "6", "3", "4", "5", "6", "3", "4", "5", "3", "4", "5", "3", "5", "4", "6", "4", "3", "3", "4", "5", "3", "5", "7", "4", "6", "8", "3", "5", "4", "6", "3", "5", "4", "6", "3", "4"], runtimes: [closes, ListTests.Edited([.. ListTests.Fence, close])]);
 
@@ -643,6 +825,183 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         RanWithCloseInFlight(LockAtRead, "lock-at-read", ["1", "1", "5", "-1", "0", "0"], ["raw"], WithTheLockAtEveryRead);
     }
 
+    private const string LockAtSeek = Armed + """
+        static mut int seen = 0
+
+        // the lock word of the handle the system's seek moves, as that call starts, which the IR of the fact writes into `seen`; -1 where
+        // no seek of the system was made since `Unseen`
+        int Seen() {
+            mut shown = 0
+            raw {
+                shown = seen
+            }
+
+            return shown
+        }
+
+        void Unseen() {
+            raw {
+                seen = -1
+            }
+        }
+
+        void | IoError Seeks() {
+            File.WriteAll("lock-at-seek.txt", "abcdef".Bytes)
+            f = File.Open("lock-at-seek.txt")
+            File.Delete("lock-at-seek.txt")
+            mut bytes = Bytes()
+            print(f.Read(mut bytes, 1))
+            Unseen()
+            f.Seek(2)
+            print(Seen())
+            print(f.Read(mut bytes, 10))
+            f.Close()
+        }
+
+        Seeks() else {
+            IoError e => print(e)
+        }
+
+        """;
+
+    /// <summary>
+    /// The IR of <paramref name="ir"/>, a program of <see cref="LockAtSeek"/>, in which every call of the runtime's <c>Seek</c> writes into
+    /// <c>seen</c>, as it starts, the lock word of the handle the last call in flight entered, as <see cref="WithTheLockAtEveryRead"/> writes it.
+    /// </summary>
+    private static string WithTheLockAtTheSeek(string ir)
+    {
+        var seen = SeenOf(ir);
+        const string Enter = "call i1 @\"test.enter.close\"(ptr ";
+        Assert.Contains(Enter, ir, StringComparison.Ordinal);
+        var seeks = new System.Text.RegularExpressions.Regex("call i64 (@\"[^\"]*\\.Seek\\.[^\"]*\")\\(i32 ");
+        Assert.Matches(seeks, ir);
+        ir = seeks.Replace(ir.Replace(Enter, "call i1 @\"test.enter.note\"(ptr ", StringComparison.Ordinal), "call i64 @\"test.seek\"(ptr $1, i32 ");
+        return ir + $$"""
+
+            @"test.handle" = internal global ptr null
+
+            define internal i1 @"test.enter.note"(ptr %handle) {
+              store ptr %handle, ptr @"test.handle"
+              %entered = call i1 @"test.enter.close"(ptr %handle)
+              ret i1 %entered
+            }
+
+            define internal i64 @"test.seek"(ptr %seek, i32 %fd, i64 %offset) {
+              %handle = load ptr, ptr @"test.handle"
+              %none = icmp eq ptr %handle, null
+              br i1 %none, label %go, label %note
+            note:
+              %field = getelementptr i8, ptr %handle, i64 48
+              %lock = load atomic i32, ptr %field monotonic, align 4
+              store i32 %lock, ptr {{seen}}
+              br label %go
+            go:
+              %r = call i64 %seek(i32 %fd, i64 %offset)
+              ret i64 %r
+            }
+
+            """;
+    }
+
+    [Fact]
+    public void A_seek_holds_the_lock_of_the_buffer_while_its_call_of_the_system_runs()
+    {
+        // S27: a read of 1 byte fills the buffer with the file's 6; the seek to 2 holds the buffer's lock while the system moves the
+        // position, so that no fill through another holder puts the bytes of the old position after it, and the read after it takes the
+        // 4 bytes from 2 on, the buffer dropped
+        RanWithCloseInFlight(LockAtSeek, "lock-at-seek", ["1", "1", "4"], ["raw"], WithTheLockAtTheSeek);
+    }
+
+    private const string ReadsCounted = Armed + """
+        static mut int seen = 0
+
+        // the reads of the system so far, which the IR of the fact counts in `seen`
+        int Reads() {
+            mut counted = 0
+            raw {
+                counted = seen
+            }
+
+            return counted
+        }
+
+        void | IoError Count() {
+            mut small = Bytes()
+            for i in 0..<3000 {
+                small.Add(byte(i % 251))
+            }
+
+            listener = TcpListener.Bind("127.0.0.1:0")
+            client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+            server = listener.Accept()
+            client.Write(small)
+            mut got = Bytes()
+            before = Reads()
+            for i in 0..<3000 {
+                server.Read(mut got, 1)
+            }
+
+            made = Reads() - before
+            print("{got == small} {made >= 1 && made < 100}")
+            mut sent = Bytes()
+            for i in 0..<20000 {
+                sent.Add(byte(i % 251))
+            }
+
+            File.WriteAll("reads-counted.txt", sent)
+            f = File.Open("reads-counted.txt")
+            File.Delete("reads-counted.txt")
+            mut read = Bytes()
+            start = Reads()
+            for i in 0..<3000 {
+                f.Read(mut read, 1)
+            }
+
+            print(Reads() - start)
+            held = f.Read(mut read, 0)
+            print("{held} {Reads() - start}")
+            rest = f.Read(mut read, 10000)
+            print("{rest} {Reads() - start}")
+            empty = f.Read(mut read, 0)
+            print("{empty} {Reads() - start}")
+            f.Close()
+        }
+
+        Count() else {
+            IoError e => print(e)
+        }
+
+        """;
+
+    /// <summary>The IR of <paramref name="ir"/>, a program of <see cref="ReadsCounted"/>, in which every read of the system adds 1 to <c>seen</c> as it starts.</summary>
+    private static string WithTheReadsCounted(string ir)
+    {
+        var seen = SeenOf(ir);
+        var reads = new System.Text.RegularExpressions.Regex("call i64 (@\"[^\"]*\\.ReadFile\\.[^\"]*\")\\(i32 ");
+        Assert.Matches(reads, ir);
+        return reads.Replace(ir, "call i64 @\"test.counted\"(ptr $1, i32 ") + $$"""
+
+            define internal i64 @"test.counted"(ptr %read, i32 %fd, ptr %bytes, i64 %count) {
+              %n = load i32, ptr {{seen}}
+              %more = add i32 %n, 1
+              store i32 %more, ptr {{seen}}
+              %r = call i64 %read(i32 %fd, ptr %bytes, i64 %count)
+              ret i64 %r
+            }
+
+            """;
+    }
+
+    [Fact]
+    public void A_read_of_the_system_fills_the_buffer_for_the_reads_after_it_and_a_max_of_0_reads_only_where_the_buffer_holds_none()
+    {
+        // S3: 3000 reads of one byte from a stream take its bytes in order with fewer than 100 reads of the system, where one for each
+        // byte would make 3000, and from a file of 20000 bytes with one, the fill of 8192; a `max` of 0 then takes none of the 5192 bytes
+        // the buffer holds with no read of the system, a read of 8 KiB or more takes them with none, and a `max` of 0 with the buffer
+        // empty goes straight, one read of the system that reads nothing
+        RanWithCloseInFlight(ReadsCounted, "reads-counted", ["true true", "1", "0 1", "5192 1", "0 2"], ["raw"], WithTheReadsCounted);
+    }
+
     private const string LockAtFill = Armed + """
         static mut int seen = 0
 
@@ -766,8 +1125,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 IoError e => print(e)
             }
 
-            // the listener's, the program's first descriptor
-            print(Open(3))
+            // the listener's, the program's descriptor after its poller's, 3, which the first socket makes
+            print(Open(4))
             Take(listener) else {
                 IoError e => print(e.Code)
             }
@@ -799,6 +1158,13 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 IoError e => -e.Code
             })
 
+            looked = TcpStream.Connect("127.0.0.1:{pair.Port}")
+            looked.SetReadTimeout(100ms)
+            ArmClose(2)
+            print(looked.Fill(mut bytes) else {
+                IoError e => -e.Code
+            })
+
             timed = TcpListener.Bind("127.0.0.1:0")
             a = TcpStream.Connect("127.0.0.1:{timed.Port}")
             ArmClose(2)
@@ -826,14 +1192,15 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_close_of_a_socket_shuts_it_down_so_a_call_in_flight_on_it_ends_with_the_closed_handle_s_error()
     {
-        // S5, S9: the shutdown ends the `Accept` in flight with the closed handle's error, and once it is out the descriptor is released,
-        // which `F_GETFD` shows; the port binds again, which the shutdown frees; a read in flight takes the bytes the socket holds, and one
-        // that finds none, as a write, ends with that error; a setter in flight sets its time; each next call is `EBADF`
-        RanWithCloseInFlight(InFlightSockets, "in-flight-sockets", ["other (os error 9): 127.0.0.1:0", "false", "9", "true", "3", "-9", "9", "-9", "9", "9"], ["raw", "native"]);
+        // S5, S9, S24: the shutdown ends the `Accept` in flight with the closed handle's error, and once it is out the descriptor is
+        // released, which `F_GETFD` shows; the port binds again, which the shutdown frees; a read in flight takes the bytes the socket
+        // holds, and one that finds none, as a write and as a `Fill` that finds none, ends with that error; a setter in flight sets its
+        // time; each next call is `EBADF`
+        RanWithCloseInFlight(InFlightSockets, "in-flight-sockets", ["other (os error 9): 127.0.0.1:0", "false", "9", "true", "3", "-9", "9", "-9", "-9", "9", "9"], ["raw", "native"]);
 
         // the positive control: built as it is, the second accept takes the second connection, the listener holds its descriptor and its
-        // port, the second read takes the fourth byte, and the idle read runs out of its time
-        Ran(InFlightSockets, "in-flight-sockets-open", ["accepted", "true", "accepted", "98", "3", "1", "-11"], grants: ["raw", "native"]);
+        // port, the second read takes the fourth byte, and the idle read and the idle `Fill` run out of their time
+        Ran(InFlightSockets, "in-flight-sockets-open", ["accepted", "true", "accepted", "98", "3", "1", "-11", "-11"], grants: ["raw", "native"]);
     }
 
     private const string QueuedConnections = Armed + """
@@ -1174,8 +1541,9 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_whole_file_whose_room_the_system_refuses_raises_allocation_failed_with_the_bytes_of_that_one_request()
     {
-        // M9: the system of this runtime refuses every mapping of more than a mebibyte; a file of 1572864 bytes, which the shell writes
-        // before the run, asks the allocator for its size and the 16 bytes of the list's counts at once, 1572880 bytes, which it refuses
+        // M9: the system of this runtime refuses every mapping of more than 2 mebibytes, the mapping a piece of the allocator takes; a
+        // file of 3145728 bytes, which the shell writes before the run, asks the allocator for its size and the 16 bytes of the list's
+        // counts at once, 3145744 bytes, which it refuses
         const string whole = """
             void | IoError Whole() {
                 bytes = File.ReadAll("refused.bin")
@@ -1187,13 +1555,13 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             """;
-        var small = ListTests.Edited(("runtime/linux/linux.kz", "pub byte* Memory(long bytes) {\n", "pub byte* Memory(long bytes) {\n    if bytes > 1048576 {\n        return null\n    }\n\n"));
-        Ran(whole, "file-refused", [], setup: "head -c 1572864 /dev/zero > refused.bin", code: 1, error: "error: allocation-failed (1572880 bytes)\n", runtimes: [small]);
+        var small = ListTests.Edited(("runtime/linux/linux.kz", "pub byte* Memory(long bytes) {\n", "pub byte* Memory(long bytes) {\n    if bytes > 2097152 {\n        return null\n    }\n\n"));
+        Ran(whole, "file-refused", [], setup: "head -c 3145728 /dev/zero > refused.bin", code: 1, error: "error: allocation-failed (3145744 bytes)\n", runtimes: [small]);
 
-        // a file of more bytes than a list holds, with the largest `int` lowered to 1200000 in the library's text: the room the read asks
-        // for is the 1200000 bytes the list holds and the 16 bytes of its counts, 1200016 bytes, which the same system refuses
-        var smallLimited = ListTests.Edited(("std/std.kz", "2147483647", "1200000"), ("runtime/linux/linux.kz", "pub byte* Memory(long bytes) {\n", "pub byte* Memory(long bytes) {\n    if bytes > 1048576 {\n        return null\n    }\n\n"));
-        Ran(whole, "file-refused-past", [], setup: "head -c 2097152 /dev/zero > refused.bin", code: 1, error: "error: allocation-failed (1200016 bytes)\n", runtimes: [smallLimited]);
+        // a file of more bytes than a list holds, with the largest `int` lowered to 2200000 in the library's text: the room the read asks
+        // for is the 2200000 bytes the list holds and the 16 bytes of its counts, 2200016 bytes, which the same system refuses
+        var smallLimited = ListTests.Edited(("std/std.kz", "2147483647", "2200000"), ("runtime/linux/linux.kz", "pub byte* Memory(long bytes) {\n", "pub byte* Memory(long bytes) {\n    if bytes > 2097152 {\n        return null\n    }\n\n"));
+        Ran(whole, "file-refused-past", [], setup: "head -c 3145728 /dev/zero > refused.bin", code: 1, error: "error: allocation-failed (2200016 bytes)\n", runtimes: [smallLimited]);
 
         // the positive control: a file of 1048000 bytes, whose room the system gives
         Ran(whole, "file-granted", ["1048000"], setup: "head -c 1048000 /dev/zero > refused.bin", runtimes: [small]);
@@ -1446,14 +1814,15 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_socket_is_opened_close_on_exec()
     {
-        // the flags of the listener, the connected stream and the accepted one, the first three descriptors the program opens
+        // the flags of the listener, the connected stream and the accepted one, the three descriptors the program opens after its
+        // poller's, 3, which the first socket makes
         const string flags = """
             void | IoError Flags() {
                 listener = TcpListener.Bind("127.0.0.1:0")
                 client = TcpStream.Connect("127.0.0.1:{listener.Port}")
                 server = listener.Accept()
-                mut n = 3
-                while n <= 5 {
+                mut n = 4
+                while n <= 6 {
                     info = File.ReadAll("/proc/self/fdinfo/{n}")
                     print(string.FromUtf8(info) else {
                         InvalidUtf8 => "not UTF-8"
@@ -1476,7 +1845,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
 
         // the positive control: the runtime's socket and accept without `SOCK_CLOEXEC`
-        var without = ListTests.Edited(("runtime/linux/linux.kz", "int fd = socket(family, 524289 + blocking, 0)", "int fd = socket(family, 1 + blocking, 0)"), ("runtime/linux/linux.kz", "accept4(fd, null, null, 524288)", "accept4(fd, null, null, 0)"));
+        var without = ListTests.Edited(("runtime/linux/linux.kz", "int fd = socket(family, 526337, 0)", "int fd = socket(family, 2049, 0)"), ("runtime/linux/linux.kz", "accept4(fd, null, null, 526336)", "accept4(fd, null, null, 2048)"));
         if (CloseOnExec(without, "socket-cloexec-without") is { } withoutFlag)
         {
             Assert.Equal([false, false, false], withoutFlag);
@@ -1712,8 +2081,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
     /// <summary>
     /// A program that reads the time of the reads (<c>SO_RCVTIMEO</c>, 20) and of the writes (<c>SO_SNDTIMEO</c>, 21) of a descriptor back
-    /// by <c>getsockopt</c>, as its seconds and microseconds: the descriptors 3, 4 and 5 are the listener, the stream <c>Connect</c> made
-    /// and the one <c>Accept</c> gave, the first three the program opens.
+    /// by <c>getsockopt</c>, as its seconds and microseconds: the descriptors 4, 5 and 6 are the listener, the stream <c>Connect</c> made
+    /// and the one <c>Accept</c> gave, the three the program opens after its poller's, 3, which the first socket makes.
     /// </summary>
     private const string Bounds = """
         extern "C" {
@@ -1743,27 +2112,27 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             listener = TcpListener.Bind("127.0.0.1:0")
             client = TcpStream.Connect("127.0.0.1:{listener.Port}")
             server = listener.Accept()
-            mut fd = 3
-            while fd <= 5 {
+            mut fd = 4
+            while fd <= 6 {
                 print("{Bound(fd, 20)} {Bound(fd, 21)}")
                 fd = fd + 1
             }
 
             listener.SetAcceptTimeout(2500000001ns)
-            print("{Bound(3, 20)} {Bound(3, 21)}")
+            print("{Bound(4, 20)} {Bound(4, 21)}")
             second = TcpStream.Connect("127.0.0.1:{listener.Port}")
             accepted = listener.Accept()
-            print("{Bound(7, 20)} {Bound(7, 21)}")
+            print("{Bound(8, 20)} {Bound(8, 21)}")
             listener.SetAcceptTimeout(null)
-            print(Bound(3, 20))
+            print(Bound(4, 20))
             second.Close()
             accepted.Close()
             client.SetReadTimeout(1500000001ns)
             client.SetWriteTimeout(1ns)
-            print(Bound(4, 20))
-            print(Bound(4, 21) != "0 0")
+            print(Bound(5, 20))
+            print(Bound(5, 21) != "0 0")
             client.SetReadTimeout(null)
-            print(Bound(4, 20))
+            print(Bound(5, 20))
             client.Close()
             server.Close()
         }
@@ -2038,6 +2407,54 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         // the positive control: without the close the descriptor stays open, and the loop takes the line the buffer held
         Ran(ClosedInBlock.Replace("        f.Close()\n", "", StringComparison.Ordinal), "lines-closed-block-open", ["one", "true", "two", "true"], grants: ["raw", "native"]);
+    }
+
+    // S16, O5: three loops over the lines of the working directory, whose read fails, each opened by a path made while the program runs,
+    // of which the `IoError` of the failed pull holds a count (`Fail`) that the arm taking it lets go of at its end, as the arm of a
+    // call's `else` does
+    private const string FailedPulls = """
+        int Lines() {
+            mut t = 0
+            path = "x".Replace("x", ".")
+            f = File.Open(path) else {
+                IoError => return 100
+            }
+
+            for line in f.Lines() {
+                t = t + line.Bytes.Count
+            } else {
+                IoError e => {
+                    t = e.Path.Bytes.Count
+                }
+
+                InvalidUtf8 => {
+                    t = 2
+                }
+            }
+
+            return t
+        }
+
+        int Run() => Lines() + Lines() + Lines()
+
+        """;
+
+    [Fact]
+    public void The_case_an_arm_of_the_else_after_a_loop_over_the_lines_takes_is_let_go_of_once_at_the_arm_s_end()
+    {
+        // the rounds on this machine's allocator and on the fenced one, where no read of the case follows its release; on Windows, the
+        // refusal of a call on a file
+        Ran(FailedPulls + "print(Run())\nprint(Run())\n", "lines-failed", ["3", "3"]);
+        if (Builder.HostTarget == Target.Windows)
+        {
+            // the count reads `HttpServer.Live`, which the standard library has under the counting allocator alone, while the refusal
+            // of `Ran` compiles the program with this machine's
+            return;
+        }
+
+        // the blocks live across a second round, after one that warmed it up, under the allocator that counts them (`ActorTests.Blocks`)
+        const string counted = "sum = Run()\nbefore = HttpServer.Live()\nagain = Run()\nprint(\"{sum + again} {HttpServer.Live() - before}\")\n";
+        Ran(FailedPulls + counted, "lines-failed-freed", ["6 0"], runtimes: [ActorTests.Blocks.Value]);
     }
 
     private const string Held = """

@@ -103,9 +103,15 @@ public sealed partial class Emitter
         return fn.Value($"load {Ir(to)}, ptr {result}");
     }
 
-    /// <summary>C4: whether an arm of <paramref name="armType"/> takes every value of the case: the case is the type or derived from it (D6).</summary>
+    /// <summary>
+    /// C4: whether an arm of <paramref name="armType"/> takes every value of the case: the case is the type or derived from it (D6), or a
+    /// class that implements the arm's interface or derives from the arm's class, which the tag decides with no test of the instance's
+    /// class (the owner, 2026-11-09, #408). The symbols are compared without type arguments, here and in <see cref="FaceArm"/>, since a
+    /// generic interface and a generic class are refused, <c>not supported</c> (T19), before a <c>match</c> is read.
+    /// </summary>
     private static bool TakesCase(KurzType c, KurzType armType) =>
-        Types.Same(c, armType) || (c is DataType && armType is DataType && Types.Assignable(c, armType));
+        Types.Same(c, armType) || (c is DataType && armType is DataType && Types.Assignable(c, armType))
+        || (c is ClassType k && ((armType is InterfaceType face && k.Symbol.Implements(face.Symbol)) || (armType is ClassType b && k.Symbol.HasBaseOrIs(b.Symbol))));
 
     // ---- `match` (C4, C9) ------------------------------------------------------------------------
 
@@ -137,12 +143,7 @@ public sealed partial class Emitter
                 if (arm.Pattern is TypePattern { Binding: not null } tp)
                 {
                     // the name holds the value as a variable does, so that the arm can change the subject's variable (M3)
-                    var bindingType = Sub(Model.PatternTypeOf(tp));
-                    if (Counted(bindingType))
-                    {
-                        Retain(fn.Value($"load {Ir(bindingType)}, ptr {bound}"), bindingType);
-                        Declare(bound!, bindingType);
-                    }
+                    HeldByArm(bound!, Sub(Model.PatternTypeOf(tp)), counted: true);
                 }
 
                 if (slot is null)
@@ -168,6 +169,31 @@ public sealed partial class Emitter
         return slot is null ? null : fn.Value($"load {Ir(result!)}, ptr {slot}");
     }
 
+    /// <summary>
+    /// C4, O5: the value an arm took, in <paramref name="slot"/>, held as a variable of the arm's block, which the block's end and every
+    /// jump out of it let go of, through the test for the empty value where a <c>move</c> of the name emptied the place
+    /// (<see cref="LetGoOf"/>), as Rust drops the variables a <c>match</c> arm's pattern binds when the arm's scope ends and drops none a
+    /// move left uninitialized (the Rust Reference, "Destructors", <c>destructors.scope.bindings.match-arm</c> and
+    /// <c>destructors.intro</c>). A <c>match</c> binds a count of its own, <paramref name="counted"/>, since its subject's place keeps
+    /// the one it holds (M3); the arm of a postfix <c>else</c> takes over the count of the call's result, which no place holds, as a
+    /// binding by value moves out of the temporary a <c>match</c> evaluates its value into (the Rust Reference, "Match expressions",
+    /// <c>expr.match.scrutinee-value</c>).
+    /// </summary>
+    private void HeldByArm(string slot, KurzType type, bool counted)
+    {
+        if (!Counted(type))
+        {
+            return;
+        }
+
+        if (counted)
+        {
+            Retain(fn.Value($"load {Ir(type)}, ptr {slot}"), type);
+        }
+
+        Declare(slot, type);
+    }
+
     /// <summary>C9: an arm of a <c>match</c> used as a value: its value converted to the match's type, which the match's value holds, or its <c>throw</c>.</summary>
     private void ArmValue(Statement body, KurzType result, string slot)
     {
@@ -185,8 +211,9 @@ public sealed partial class Emitter
     /// <summary>
     /// Branches to <paramref name="body"/> when the arm's pattern takes the value and to <paramref name="next"/> when it does not.
     /// <c>else</c> takes every value; a literal (C9) a value equal to it, of its case in a union; a type every value of a case
-    /// that is the type or derived from it, and of a case it derives from the values whose block holds it or a type derived from
-    /// it (C4, D6). A type's arm binds the value, as the arm's type, to its name; the slot it is in is returned, null for the others.
+    /// that is the type or derived from it, or whose class implements it or derives from it, and of a case it derives from the values whose block holds it
+    /// or a type derived from it, and of an interface case, as another interface, the values whose class implements it too (C4, D6, K6). A type's arm
+    /// binds the value, as the arm's type, to its name; the slot it is in is returned, null for the others.
     /// </summary>
     private string? Test(Pattern pattern, string value, KurzType type, string? tag, IReadOnlyList<KurzType> cases, string body, string next)
     {
@@ -216,6 +243,10 @@ public sealed partial class Emitter
                     return null;
                 }
 
+            case TypePattern tp when type is UnionType voidUnion && Sub(Model.PatternTypeOf(tp)) is VoidType:
+                // the `void` case has no payload: its arm takes the value whose tag is the case's, with no slot (issue 625, the owner, comment 7141775138)
+                fn.CondBranch(IsCase(tag!, voidUnion, voidUnion.Cases.First(c => c is VoidType)), body, next);
+                return null;
             case TypePattern tp:
                 {
                     var armType = Sub(Model.PatternTypeOf(tp));
@@ -235,6 +266,24 @@ public sealed partial class Emitter
                         }
 
                         var take = fn.Label("derived");
+                        if (armType is ActorType actorArm)
+                        {
+                            ActorArm(value, ((InterfaceType)type).Symbol, actorArm.Symbol, slot, take, next); // the value holds the actor's reference (U1, C4)
+                            fn.Branch(body);
+                            return slot;
+                        }
+
+                        if (armType is ClassType or InterfaceType)
+                        {
+                            var (holds, held) = armType is ClassType armClass ? ClassArm(value, type, armClass.Symbol) // the instance's class is the arm's or derives from it (K6)
+                                : FaceArm(value, ((InterfaceType)type).Symbol, ((InterfaceType)armType).Symbol); // the instance's class implements the arm's interface too (C4)
+                            fn.CondBranch(holds, take, next);
+                            fn.Block(take);
+                            fn.Emit($"store {Ir(armType)} {held}, ptr {slot}");
+                            fn.Branch(body);
+                            return slot;
+                        }
+
                         fn.CondBranch(HoldsDerived(value, ((DataType)armType).Symbol), take, next); // the arm's type derives from the value's (D6)
                         fn.Block(take);
                         fn.Emit($"store ptr {value}, ptr {slot}");
@@ -245,7 +294,7 @@ public sealed partial class Emitter
                     foreach (var c in cases)
                     {
                         var takes = TakesCase(c, armType);
-                        if (!takes && !(armType is DataType && c is DataType && Types.Assignable(armType, c)))
+                        if (!takes && !(armType is DataType or ClassType && c is DataType or ClassType or InterfaceType && Types.Assignable(armType, c)) && !(armType is InterfaceType && c is InterfaceType) && !(armType is ActorType && c is InterfaceType && Types.Assignable(armType, c))) // U1: an actor's arm tests a case of an interface the actor implements, as a class's does
                         {
                             continue;
                         }
@@ -258,6 +307,19 @@ public sealed partial class Emitter
                         if (takes)
                         {
                             fn.Emit($"store {Ir(armType)} {Convert(payload, c, armType, tp.Line)}, ptr {slot}");
+                        }
+                        else if (armType is ActorType actorArm)
+                        {
+                            ActorArm(payload, ((InterfaceType)c).Symbol, actorArm.Symbol, slot, fn.Label("derived"), other); // the case's value holds the actor's reference (U1, C4)
+                        }
+                        else if (armType is ClassType or InterfaceType)
+                        {
+                            var take = fn.Label("derived");
+                            var (holds, held) = armType is ClassType armClass ? ClassArm(payload, c, armClass.Symbol) // the instance's class is the arm's or derives from it (K6)
+                                : FaceArm(payload, ((InterfaceType)c).Symbol, ((InterfaceType)armType).Symbol); // the instance's class implements the arm's interface too (C4)
+                            fn.CondBranch(holds, take, other);
+                            fn.Block(take);
+                            fn.Emit($"store {Ir(armType)} {held}, ptr {slot}");
                         }
                         else
                         {
@@ -313,9 +375,20 @@ public sealed partial class Emitter
     /// </summary>
     private string? EmitElse(ElseExpression e, bool asValue)
     {
-        var call = (CallExpression)Unwrap(e.Call);
-        var union = Sub(Model.CallOf(call).Result) as UnionType ?? throw new InvalidOperationException($"`else` after a call whose result is no union at line {e.Line}: the checker reports it (O5)");
-        var value = EmitCall(call) ?? throw new InvalidOperationException($"the call before `else` at line {e.Line} has no value");
+        UnionType union;
+        string value;
+        if (Unwrap(e.Call) is AttemptExpression attempt)
+        {
+            union = (UnionType)Sub(Model.AttemptOf(attempt).Type); // U46: the whole value of the `attempt`, its block's value and `Crashed`
+            value = EmitAttemptValue(attempt);
+        }
+        else
+        {
+            var call = (CallExpression)Unwrap(e.Call);
+            union = Sub(Model.CallOf(call).Result) as UnionType ?? throw new InvalidOperationException($"`else` after a call whose result is no union at line {e.Line}: the checker reports it (O5)");
+            value = EmitCall(call) ?? throw new InvalidOperationException($"the call before `else` at line {e.Line} has no value");
+        }
+
         var success = union.Cases[0];
         var tag = Tag(value, union);
         var slot = asValue && success is not VoidType ? fn.Alloca(Ir(success), "recovered") : null;
@@ -342,7 +415,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// O5: the arms of an <c>else</c> over the union's value, whose case is not its success, of a call or of a loop's collection (S16): each
-    /// arm takes the cases its pattern takes and recovers into <paramref name="slot"/>, returns or throws, and goes on at
+    /// arm takes the cases its pattern takes, holds the case it took as a variable of its block, which its end lets go of
+    /// (<see cref="HeldByArm"/>), and recovers into <paramref name="slot"/>, returns or throws, and goes on at
     /// <paramref name="done"/>; a case no arm takes leaves the function (O2, O3).
     /// </summary>
     private void ElseArms(IReadOnlyList<MatchArm> arms, string value, UnionType union, string? slot, string done, int line)
@@ -359,23 +433,49 @@ public sealed partial class Emitter
             var caseSlot = Test(arm.Pattern, value, union, tag, rest, body, next);
             fn.Block(body);
             var outer = elseCase;
+            (string Slot, KurzType Type)? held = null;
             if (arm.Pattern is TypePattern tp)
             {
                 var armType = Sub(Model.PatternTypeOf(tp));
                 taken.Add(armType);
-                elseCase = (fn.Value($"load {Ir(armType)}, ptr {caseSlot}"), armType);
+                if (armType is VoidType)
+                {
+                    // the `void` case has no payload, so `Test` made no slot: the arm holds nothing and loads nothing, as a `match` arm of it
+                    // (issue 625, the owner, comment 7141775138), and a bare `throw` in it reaches the text of a `void`, which is not supported
+                    elseCase = (string.Empty, armType);
+                }
+                else
+                {
+                    elseCase = (fn.Value($"load {Ir(armType)}, ptr {caseSlot}"), armType);
+                    held = (caseSlot!, armType);
+                }
             }
             else if (arm.Pattern is ElsePattern)
             {
                 hasElse = true;
-                elseCase = (value, union);
+                elseCase = success is VoidType ? Reached(value, union, tag, rest)
+                    : rest.FirstOrDefault(c => c is VoidType) is { } none ? Beside(value, union, tag, none, taken, rest.Where(c => !taken.Any(t => TakesCase(c, t))).ToList())
+                    : (value, union);
+                if (Counted(union))
+                {
+                    held = (fn.Alloca(Ir(union), "case"), union);
+                    fn.Emit($"store {Ir(union)} {value}, ptr {held.Value.Slot}");
+                }
             }
             else
             {
                 throw new InvalidOperationException($"an arm of `else` that names no case type at line {arm.Line}: the checker reports it (O5)");
             }
 
-            InScope(() => InRegion(() => ElseArm(arm.Body, success, slot)));
+            InScope(() =>
+            {
+                if (held is { } h)
+                {
+                    HeldByArm(h.Slot, h.Type, counted: false); // the case the result gave, which the arm holds, a name bound or not
+                }
+
+                InRegion(() => ElseArm(arm.Body, success, slot));
+            });
             elseCase = outer;
             if (!fn.Terminated)
             {
@@ -395,6 +495,41 @@ public sealed partial class Emitter
             Leave(value, union, left, line);
         }
     }
+
+    /// <summary>
+    /// O7 with A7: the case value that reached the arm <c>else</c> over a union whose success is <c>void</c>, which has no text, as a value
+    /// of the cases beside the success, which a bare <c>throw</c> there throws: of one case, its value; of more, a union of them, by the
+    /// tag. A union whose success has a value has a text, the text of its case, and is thrown as it is.
+    /// </summary>
+    private (string Value, KurzType Type) Reached(string value, UnionType union, string tag, List<KurzType> rest)
+    {
+        if (rest.Count == 1)
+        {
+            return (Payload(value, union, rest[0]), rest[0]);
+        }
+
+        var cases = new UnionType(rest);
+        var slot = fn.Alloca(Ir(cases), "case");
+        var done = fn.Label("reached");
+        ByCase(tag, union, rest, c =>
+        {
+            fn.Emit($"store {Ir(cases)} {MakeUnion(cases, c, Payload(value, union, c))}, ptr {slot}");
+            fn.Branch(done);
+        });
+        fn.Block(done);
+        return (fn.Value($"load {Ir(cases)}, ptr {slot}"), cases);
+    }
+
+    /// <summary>
+    /// O7 with A7: the case value that reached the arm <c>else</c> over a union whose success has a value and which holds a <c>void</c> case
+    /// beside it, which has no text, so that the union has none either. Where an arm before it <paramref name="taken"/> took the <c>void</c>
+    /// case, the <paramref name="reached"/> cases, those no arm before it took, are the cases that reach the arm, and its value is theirs, as
+    /// <see cref="Reached"/> gives it, which the throw sets read too. Where none took it, the <c>void</c> case reaches the arm, whose bare
+    /// <c>throw</c> the checker refuses (O7, issue 650), so nothing reads its case: the <c>void</c> case, which holds nothing, and no code,
+    /// since <see cref="Reached"/> branches to nothing on a tag outside its cases.
+    /// </summary>
+    private (string Value, KurzType Type) Beside(string value, UnionType union, string tag, KurzType none, List<KurzType> taken, List<KurzType> reached) =>
+        !taken.Any(t => t is VoidType) || reached.Count == 0 ? (string.Empty, none) : Reached(value, union, tag, reached);
 
     /// <summary>O5: what an arm of <c>else</c> does; in a block, its last statement: the value it recovers with, or what it does.</summary>
     private void ElseArm(Statement body, KurzType success, string? slot)
@@ -416,7 +551,7 @@ public sealed partial class Emitter
                     break;
                 }
 
-            case Block b when b.Statements.Count > 0:
+            case Block { Parallel: false } b when b.Statements.Count > 0:
                 for (var i = 0; i < b.Statements.Count - 1 && !fn.Terminated; i++)
                 {
                     EmitStatement(b.Statements[i]);
