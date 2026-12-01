@@ -1,0 +1,15 @@
+// expect: error mut-required at 15
+// allow: keywords
+// rules: J12
+
+data Route(string Path, (int) => int Handler)
+
+keyword route <string path> to <(int) => int handler> into routes {
+    Route(path, handler)
+}
+
+List<Route> routes
+
+route "/one" to x => x
+
+routes.Add(Route("/two", x => x + 1))
