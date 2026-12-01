@@ -69,6 +69,14 @@ public sealed partial class Checker
             }
 
             var hole = ((HoleSegment)segment).Expression;
+            if (((HoleSegment)segment).Format is { } format)
+            {
+                // X13: a format is written when the program runs, and this text is made while it compiles
+                NotSupported(hole.Line, $"a format in a hole of the text of a `const assert`, `{format}`, which the build writes when the program runs (X13, T37)");
+                whole = false;
+                continue;
+            }
+
             if (hole is NameExpression n && Lookup(n.Name, capture: false).Variable is null && BoundType(n.Name) is { } type)
             {
                 text.Append(type.Text);

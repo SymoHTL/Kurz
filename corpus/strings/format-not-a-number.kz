@@ -1,0 +1,5 @@
+// expect: error format-mismatch at 5
+// rules: X13
+
+name = "Ann"
+print("{name:F2}")

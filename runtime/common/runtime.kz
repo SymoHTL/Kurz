@@ -1417,6 +1417,948 @@ ulong Shortest(ulong r, ulong p, ulong m, bool mZeros, bool rZeros, bool even, u
     return vr
 }
 
+// ---- the format of a number in a hole (X13) -------------------------------------------------------
+
+// X13: a `long` with a format, the letter of D, E, F, G, N, P or X as written, in either case, and its
+// precision, -1 where the format writes none, as .NET writes it with the invariant culture; `X` comes
+// through `FormatHex`, which the emitted code calls with the value's bits at its own width.
+pub string FormatLong(long value, long letter, long precision) {
+    if value >= 0 {
+        return FormatInteger(false, ulong(value), letter, precision)
+    }
+
+    // the magnitude of the smallest `long` is no `long`: that of value + 1, plus one
+    return FormatInteger(true, ulong(-(value + 1)) + 1, letter, precision)
+}
+
+// X13: a `ulong` with a format, as `FormatLong`.
+pub string FormatULong(ulong value, long letter, long precision) {
+    return FormatInteger(false, value, letter, precision)
+}
+
+// X13: an integer's magnitude with a format: `D` its digits after zeros up to the precision and `G`
+// without a precision its digits alone, as .NET's `D` and `G` of an integer; every other letter the
+// digits as .NET's number buffer holds them, none for a zero, the point after the last, and a tie at the
+// cut away from zero.
+string FormatInteger(bool negative, ulong magnitude, long letter, long precision) {
+    long upper = letter & 223
+    long count = DigitCount(magnitude)
+    mut string text = ""
+    if upper == 68 || (upper == 71 && precision < 1) {
+        mut long width = count
+        if upper == 68 && precision > count {
+            width = precision
+        }
+
+        mut long sign = 0
+        if negative {
+            sign = 1
+        }
+
+        raw {
+            byte* p = string.Allocate(sign + width)
+            mut long i = 0
+            while i < width - count {
+                p[sign + i] = 48
+                i = i + 1
+            }
+
+            WriteDigits(p + sign + width - count, magnitude, int(count))
+            if negative {
+                p[0] = 45
+            }
+
+            text = string.FromRaw(p, sign + width)
+        }
+
+        return text
+    }
+
+    mut long n = count
+    if magnitude == 0 {
+        n = 0
+    }
+
+    raw {
+        byte* d = Allocate(24)
+        if n > 0 {
+            WriteDigits(d, magnitude, int(n))
+        }
+
+        text = FormatDigits(negative, d, n, n, letter, precision, 0)
+        std.Free(d, 24)
+    }
+
+    return text
+}
+
+// X13: `X`, the bits of an integer at its own width, which the emitted code passes, so that a negative
+// one shows its two's complement at that width, as .NET shows it: hexadecimal digits, upper-case for `X`
+// and lower-case for `x`, after zeros up to the precision.
+pub string FormatHex(ulong bits, long letter, long precision) {
+    mut long count = 1
+    mut ulong rest = bits >> 4
+    while rest > 0 {
+        count = count + 1
+        rest = rest >> 4
+    }
+
+    mut long width = count
+    if precision > count {
+        width = precision
+    }
+
+    // the byte of the digit ten, less ten: `A` or `a`
+    mut long letters = 55
+    if letter == 120 {
+        letters = 87
+    }
+
+    mut string text = ""
+    raw {
+        byte* p = string.Allocate(width)
+        mut long i = 0
+        while i < width - count {
+            p[i] = 48
+            i = i + 1
+        }
+
+        mut ulong v = bits
+        mut long at = width - 1
+        while at >= width - count {
+            long digit = long(v & 15)
+            if digit < 10 {
+                p[at] = byte(digit + 48)
+            } else {
+                p[at] = byte(digit + letters)
+            }
+
+            v = v >> 4
+            at = at - 1
+        }
+
+        text = string.FromRaw(p, width)
+    }
+
+    return text
+}
+
+// X13: a `decimal` with a format: the digits its 96 bits hold, none for a zero, the point where its scale
+// puts it, and a tie at the cut away from zero, as .NET's number buffer of a `decimal` holds and rounds
+// them.
+pub string FormatDecimal(ulong low, ulong high, long letter, long precision) {
+    int scale = DecimalScale(high)
+    bool negative = high >> 63 == 1
+    mut ulong q0 = low
+    mut ulong q1 = high & 4294967295
+    mut ulong q2 = 0
+    ulong r1 = DivideSmall(mut q0, mut q1, mut q2, 1000000000)
+    ulong r2 = DivideSmall(mut q0, mut q1, mut q2, 1000000000)
+    ulong bottom = r2 * 1000000000 + r1
+    ulong top = q0
+    mut long n = 0
+    if top > 0 {
+        n = 18 + DigitCount(top)
+    } else if bottom > 0 {
+        n = DigitCount(bottom)
+    }
+
+    mut string text = ""
+    raw {
+        byte* d = Allocate(32)
+        if top > 0 {
+            WriteDigits(d, top, int(n - 18))
+            WriteDigits(d + n - 18, bottom, 18)
+        } else if n > 0 {
+            WriteDigits(d, bottom, int(n))
+        }
+
+        text = FormatDigits(negative, d, n, n - long(scale), letter, precision, 1)
+        std.Free(d, 32)
+    }
+
+    return text
+}
+
+// X13: a `double` with a format, given its 64 bits: `NaN`, `Infinity` and `-Infinity` whatever the
+// format, as .NET writes them; `G` without a precision the fewest digits that read back as the number;
+// every other format the exact value's digits, rounded at the cut with a tie to the even digit.
+pub string FormatDouble(ulong bits, long letter, long precision) {
+    bool negative = bits >> 63 == 1
+    int exponent = int((bits >> 52) & 2047)
+    ulong mantissa = bits & 4503599627370495
+    if exponent == 2047 {
+        return NoDigits(mantissa != 0, negative)
+    }
+
+    return FormatFloating(negative, mantissa, exponent, true, letter, precision)
+}
+
+// X13: a `float` with a format, given its 32 bits, as `FormatDouble`.
+pub string FormatFloat(uint bits, long letter, long precision) {
+    bool negative = bits >> 31 == 1
+    int exponent = int((bits >> 23) & 255)
+    ulong mantissa = ulong(bits & 8388607)
+    if exponent == 255 {
+        return NoDigits(mantissa != 0, negative)
+    }
+
+    return FormatFloating(negative, mantissa, exponent, false, letter, precision)
+}
+
+// X13: a finite `double` (`wide`) or `float` with a format, from the fields of its bits. `G` without a
+// precision takes Ryu's digits and shows the exponent form where the point stands past them and past
+// the 17 places of a `double` or the 9 of a `float`, as .NET's `G` of a floating-point number; `E` takes
+// the precision and one more digits, `G` the precision, `F` and `N` the digits down to the precision's
+// place after the point, and `P` two places further, as .NET's Dragon4 cuts them.
+string FormatFloating(bool negative, ulong mantissa, int exponent, bool wide, long letter, long precision) {
+    long upper = letter & 223
+    bool zero = exponent == 0 && mantissa == 0
+    mut string text = ""
+    raw {
+        byte* d = Allocate(816)
+        mut long n = 0
+        mut long scale = 0
+        mut long most = precision
+        if upper == 71 && precision < 1 {
+            if !zero {
+                mut ulong digits = 0
+                mut int power = 0
+                if wide {
+                    DoubleDigits(mantissa, exponent, mut digits, mut power)
+                } else {
+                    FloatDigits(mantissa, exponent, mut digits, mut power)
+                }
+
+                n = DigitCount(digits)
+                WriteDigits(d, digits, int(n))
+                scale = n + long(power)
+            }
+
+            most = 9
+            if wide {
+                most = 17
+            }
+        } else if !zero {
+            mut ulong m = mantissa
+            mut int e = -149
+            if wide {
+                e = -1074
+            }
+
+            if exponent != 0 {
+                if wide {
+                    m = mantissa | 4503599627370496
+                    e = exponent - 1075
+                } else {
+                    m = mantissa | 8388608
+                    e = exponent - 150
+                }
+            }
+
+            // the place of the last digit, as a power of ten, and the most digits
+            mut long limit = -100000
+            mut long cut = 800
+            if upper == 69 {
+                cut = 7
+                if precision >= 0 {
+                    cut = precision + 1
+                }
+            } else if upper == 71 {
+                cut = precision
+            } else {
+                limit = -2
+                if precision >= 0 {
+                    limit = -precision
+                }
+
+                if upper == 80 {
+                    limit = limit - 2
+                }
+            }
+
+            n = ExactDigits(m, e, limit, cut, d, mut scale)
+        }
+
+        text = FormatDigits(negative, d, n, scale, letter, most, 2)
+        std.Free(d, 816)
+    }
+
+    return text
+}
+
+// X13: the digits of m × 2^e, the first one not zero, cut after `most` digits or at the place of
+// 10^limit, whichever comes first, and rounded there to the nearest, a tie to the even digit, as Rust's
+// `format_exact` (Dragon) gives them and .NET's Dragon4 too, from exact big integers of 32-bit limbs, as
+// Rust's `Big32x40`; `scale` the power of ten of the point, the value being 0.d1d2... × 10^scale, and the
+// count of the digits returned, of which none past the last that is not zero.
+long ExactDigits(ulong m, int e, long limit, long most, byte* d, mut long scale) {
+    // 10^(k-1) <= v < 10^(k+1) from the bits, as Rust's `estimate_scaling_factor`, then fixed below
+    mut long bits = 0
+    mut ulong rest = m - 1
+    while rest > 0 {
+        bits = bits + 1
+        rest = rest >> 1
+    }
+
+    mut long k = ((bits + long(e)) * 1292913986) >> 32
+    mut long count = 0
+    raw {
+        byte* big = Allocate(1720)
+        byte* value = big
+        byte* unit = big + 344
+        byte* two = big + 688
+        byte* four = big + 1032
+        byte* eight = big + 1376
+        BigSet(value, m)
+        BigSet(unit, 1)
+        if e < 0 {
+            BigShift(unit, long(-e))
+        } else {
+            BigShift(value, long(e))
+        }
+
+        if k >= 0 {
+            BigTimesTen(unit, k)
+        } else {
+            BigTimesTen(value, -k)
+        }
+
+        // now value / unit is v / 10^k: one digit before the point from here, k one more where it is 1 or more
+        if BigCompare(value, unit) >= 0 {
+            k = k + 1
+        } else {
+            BigTimes(value, 10)
+        }
+
+        mut long length = most
+        if k - limit < length {
+            length = k - limit
+        }
+
+        if length > 0 {
+            BigCopy(two, unit)
+            BigShift(two, 1)
+            BigCopy(four, unit)
+            BigShift(four, 2)
+            BigCopy(eight, unit)
+            BigShift(eight, 3)
+            while count < length && !BigZero(value) {
+                mut long digit = 0
+                if BigCompare(value, eight) >= 0 {
+                    BigSub(value, eight)
+                    digit = digit + 8
+                }
+
+                if BigCompare(value, four) >= 0 {
+                    BigSub(value, four)
+                    digit = digit + 4
+                }
+
+                if BigCompare(value, two) >= 0 {
+                    BigSub(value, two)
+                    digit = digit + 2
+                }
+
+                if BigCompare(value, unit) >= 0 {
+                    BigSub(value, unit)
+                    digit = digit + 1
+                }
+
+                d[count] = byte(digit + 48)
+                count = count + 1
+                BigTimes(value, 10)
+            }
+        }
+
+        // what the cut leaves against half a unit of the last digit kept: more rounds up, and a tie rounds
+        // to the even digit, no digit counting as even
+        if !BigZero(value) {
+            BigTimes(unit, 5)
+            long order = BigCompare(value, unit)
+            if order > 0 || (order == 0 && count > 0 && (d[count - 1] & 1) == 1) {
+                mut long i = count
+                while i > 0 && d[i - 1] == 57 {
+                    i = i - 1
+                }
+
+                if i > 0 {
+                    d[i - 1] = byte(d[i - 1] + 1)
+                    count = i
+                } else {
+                    // every digit a 9, or none: a 1 in the place before them, which a cut at 10^limit keeps
+                    // only where that place is no lower than the cut's, Rust's case of `k == limit`
+                    k = k + 1
+                    if count > 0 || k > limit {
+                        d[0] = 49
+                        count = 1
+                    }
+                }
+            }
+        }
+
+        std.Free(big, 1720)
+    }
+
+    scale = k
+    return count
+}
+
+// X13: a big integer of `ExactDigits`, at `a`: its count of limbs in its first word, and 42 limbs of 32
+// bits in the words after it, each held in 64, the lowest first, with no limb of zero at the top; set to
+// a 64-bit value.
+void BigSet(byte* a, ulong v) {
+    raw {
+        *Ptr<ulong>(a + 8) = v & 4294967295
+        *Ptr<ulong>(a + 16) = v >> 32
+        mut ulong size = 0
+        if v >> 32 != 0 {
+            size = 2
+        } else if v != 0 {
+            size = 1
+        }
+
+        *Ptr<ulong>(a) = size
+    }
+}
+
+// X13: whether a big integer is zero.
+bool BigZero(byte* a) {
+    mut bool zero = false
+    raw {
+        zero = *Ptr<ulong>(a) == 0
+    }
+
+    return zero
+}
+
+// X13: a big integer copied over another.
+void BigCopy(byte* to, byte* from) {
+    raw {
+        long size = long(*Ptr<ulong>(from))
+        mut long i = 0
+        while i <= size {
+            *Ptr<ulong>(to + i * 8) = *Ptr<ulong>(from + i * 8)
+            i = i + 1
+        }
+    }
+}
+
+// X13: a big integer times a number below 2^32, whose product with a limb and a carry fits 64 bits.
+void BigTimes(byte* a, ulong x) {
+    raw {
+        long size = long(*Ptr<ulong>(a))
+        mut ulong carry = 0
+        mut long i = 0
+        while i < size {
+            byte* at = a + 8 + i * 8
+            ulong v = *Ptr<ulong>(at) * x + carry
+            *Ptr<ulong>(at) = v & 4294967295
+            carry = v >> 32
+            i = i + 1
+        }
+
+        if carry != 0 {
+            *Ptr<ulong>(a + 8 + size * 8) = carry
+            *Ptr<ulong>(a) = ulong(size + 1)
+        }
+    }
+}
+
+// X13: a big integer times ten to the n, nine places at a time.
+void BigTimesTen(byte* a, long n) {
+    mut long left = n
+    while left >= 9 {
+        BigTimes(a, 1000000000)
+        left = left - 9
+    }
+
+    if left > 0 {
+        BigTimes(a, Pow10(int(left)))
+    }
+}
+
+// X13: a big integer times two to the n: its limbs moved up by n / 32 places and their bits by n % 32.
+void BigShift(byte* a, long n) {
+    raw {
+        long size = long(*Ptr<ulong>(a))
+        if size > 0 {
+            long words = n / 32
+            int shift = int(n % 32)
+            mut long top = size + words
+            if shift == 0 {
+                mut long i = size - 1
+                while i >= 0 {
+                    *Ptr<ulong>(a + 8 + (i + words) * 8) = *Ptr<ulong>(a + 8 + i * 8)
+                    i = i - 1
+                }
+            } else {
+                ulong over = *Ptr<ulong>(a + 8 + (size - 1) * 8) >> (32 - shift)
+                *Ptr<ulong>(a + 8 + (size + words) * 8) = over
+                mut long i = size - 1
+                while i > 0 {
+                    ulong high = (*Ptr<ulong>(a + 8 + i * 8) << shift) & 4294967295
+                    ulong low = *Ptr<ulong>(a + 8 + (i - 1) * 8) >> (32 - shift)
+                    *Ptr<ulong>(a + 8 + (i + words) * 8) = high | low
+                    i = i - 1
+                }
+
+                *Ptr<ulong>(a + 8 + words * 8) = (*Ptr<ulong>(a + 8) << shift) & 4294967295
+                if over != 0 {
+                    top = top + 1
+                }
+            }
+
+            mut long j = 0
+            while j < words {
+                *Ptr<ulong>(a + 8 + j * 8) = 0
+                j = j + 1
+            }
+
+            *Ptr<ulong>(a) = ulong(top)
+        }
+    }
+}
+
+// X13: -1, 0 or 1 as one big integer is less than, equal to or more than another.
+long BigCompare(byte* a, byte* b) {
+    mut long order = 0
+    raw {
+        long sa = long(*Ptr<ulong>(a))
+        long sb = long(*Ptr<ulong>(b))
+        if sa != sb {
+            order = -1
+            if sa > sb {
+                order = 1
+            }
+        } else {
+            mut long i = sa - 1
+            while i >= 0 && order == 0 {
+                ulong x = *Ptr<ulong>(a + 8 + i * 8)
+                ulong y = *Ptr<ulong>(b + 8 + i * 8)
+                if x > y {
+                    order = 1
+                } else if x < y {
+                    order = -1
+                }
+
+                i = i - 1
+            }
+        }
+    }
+
+    return order
+}
+
+// X13: a big integer less one no greater than it, the limbs of zero at the top dropped.
+void BigSub(byte* a, byte* b) {
+    raw {
+        long sa = long(*Ptr<ulong>(a))
+        long sb = long(*Ptr<ulong>(b))
+        mut ulong borrow = 0
+        mut long i = 0
+        while i < sa {
+            byte* at = a + 8 + i * 8
+            ulong x = *Ptr<ulong>(at)
+            mut ulong y = borrow
+            if i < sb {
+                y = y + *Ptr<ulong>(b + 8 + i * 8)
+            }
+
+            if x >= y {
+                *Ptr<ulong>(at) = x - y
+                borrow = 0
+            } else {
+                *Ptr<ulong>(at) = x + 4294967296 - y
+                borrow = 1
+            }
+
+            i = i + 1
+        }
+
+        mut long size = sa
+        while size > 0 && *Ptr<ulong>(a + size * 8) == 0 {
+            size = size - 1
+        }
+
+        *Ptr<ulong>(a) = ulong(size)
+    }
+}
+
+// X13: the digits of a number as .NET's number buffer holds them, `n` bytes of `0` to `9` at `d` with
+// room for one more, none for a zero, the value 0.d1d2... × 10^s, written with the format, as .NET's
+// `NumberToString` writes it with the invariant culture: `F` and `N` with 2 places where no precision
+// is written, `N` with `,` between groups of three, `P` the value times 100 with 2 places and ` %`, `E`
+// with 6 places and an exponent of three digits or more, and `G` the shortest of the fixed and the
+// exponent forms. `kind` says where the digits come from: 0 an integer and 1 a `decimal`, rounded here
+// with a tie away from zero, and 2 a floating-point number, whose digits come rounded at the cut.
+string FormatDigits(bool negative, byte* d, long n, long s, long letter, long precision, long kind) {
+    long upper = letter & 223
+    mut bool minus = negative
+    mut long count = n
+    mut long scale = s
+    mut long most = precision
+    mut string text = ""
+    raw {
+        if upper == 70 || upper == 78 {
+            if most < 0 {
+                most = 2
+            }
+
+            RoundDigits(d, mut count, mut scale, mut minus, scale + most, kind)
+            text = FixedText(minus, d, count, scale, most, upper == 78, false)
+        } else if upper == 80 {
+            if most < 0 {
+                most = 2
+            }
+
+            scale = scale + 2
+            RoundDigits(d, mut count, mut scale, mut minus, scale + most, kind)
+            text = FixedText(minus, d, count, scale, most, true, true)
+        } else if upper == 69 {
+            if most < 0 {
+                most = 6
+            }
+
+            most = most + 1
+            RoundDigits(d, mut count, mut scale, mut minus, most, kind)
+            text = ScientificText(minus, d, count, scale, most, letter)
+        } else {
+            // `G`: a `decimal` without a precision shows every digit it holds, the zeros after the last one not zero
+            // among them, and never the exponent form, as .NET's `G` of a `decimal`
+            bool whole = kind == 1 && most == -1
+            if !whole {
+                if most < 1 {
+                    most = count
+                }
+
+                RoundDigits(d, mut count, mut scale, mut minus, most, kind)
+            }
+
+            text = GeneralText(minus, d, count, scale, most, letter - 2, whole)
+        }
+    }
+
+    return text
+}
+
+// X13: the digits cut after the `cut`-th, as .NET's `RoundNumber`: for an integer and a `decimal` one
+// added where the first digit cut is 5 or more, the 9s before it carried, and the zeros at the end
+// dropped; a floating-point number's digits come rounded at the cut. A number with no digit left is a
+// zero at the power 0, as .NET makes it.
+void RoundDigits(byte* d, mut long count, mut long scale, mut bool minus, long cut, long kind) {
+    mut long i = 0
+    while i < cut && i < count {
+        i = i + 1
+    }
+
+    raw {
+        if i == cut && i < count && kind != 2 && d[i] >= 53 {
+            while i > 0 && d[i - 1] == 57 {
+                i = i - 1
+            }
+
+            if i > 0 {
+                d[i - 1] = byte(d[i - 1] + 1)
+            } else {
+                scale = scale + 1
+                d[0] = 49
+                i = 1
+            }
+        } else {
+            while i > 0 && d[i - 1] == 48 {
+                i = i - 1
+            }
+        }
+    }
+
+    if i == 0 {
+        scale = 0
+    }
+
+    count = i
+}
+
+// X13: `F`, `N` and `P`: the digits before the point, `0` where there are none, with `,` between groups of
+// three where `grouped`, then the point and `places` digits, the missing ones zeros, and ` %` where
+// `percent`, a `-` before it all where `minus`, as .NET's `FormatFixed`, `FormatNumber` and
+// `FormatPercent` write them with the invariant culture.
+string FixedText(bool minus, byte* d, long count, long scale, long places, bool grouped, bool percent) {
+    mut long whole = scale
+    if whole < 1 {
+        whole = 1
+    }
+
+    mut long commas = 0
+    if grouped && scale > 1 {
+        commas = (scale - 1) / 3
+    }
+
+    mut long total = whole + commas
+    if minus {
+        total = total + 1
+    }
+
+    if places > 0 {
+        total = total + 1 + places
+    }
+
+    if percent {
+        total = total + 2
+    }
+
+    mut string text = ""
+    raw {
+        byte* p = string.Allocate(total)
+        mut long at = 0
+        if minus {
+            p[0] = 45
+            at = 1
+        }
+
+        mut long next = 0
+        if scale > 0 {
+            mut long left = scale
+            while left > 0 {
+                mut byte c = 48
+                if next < count {
+                    c = d[next]
+                    next = next + 1
+                }
+
+                p[at] = c
+                at = at + 1
+                left = left - 1
+                if grouped && left > 0 && left % 3 == 0 {
+                    p[at] = 44
+                    at = at + 1
+                }
+            }
+        } else {
+            p[at] = 48
+            at = at + 1
+        }
+
+        if places > 0 {
+            p[at] = 46
+            at = at + 1
+            mut long zeros = 0
+            if scale < 0 {
+                zeros = -scale
+            }
+
+            mut long i = 0
+            while i < places {
+                mut byte c = 48
+                if i >= zeros && next < count {
+                    c = d[next]
+                    next = next + 1
+                }
+
+                p[at] = c
+                at = at + 1
+                i = i + 1
+            }
+        }
+
+        if percent {
+            p[at] = 32
+            p[at + 1] = 37
+        }
+
+        text = string.FromRaw(p, total)
+    }
+
+    return text
+}
+
+// X13: `E`: the first digit, then the point and the `places` - 1 digits after it where `places` is more
+// than one, the missing ones zeros, then the letter as written, `E` or `e`, the exponent's sign and three
+// digits or more, as .NET's `FormatScientific`.
+string ScientificText(bool minus, byte* d, long count, long scale, long places, long mark) {
+    mut long exponent = 0
+    if count > 0 {
+        exponent = scale - 1
+    }
+
+    mut long total = places + ExponentWidth(exponent, 3)
+    if places > 1 {
+        total = total + 1
+    }
+
+    if minus {
+        total = total + 1
+    }
+
+    mut string text = ""
+    raw {
+        byte* p = string.Allocate(total)
+        mut long at = 0
+        if minus {
+            p[0] = 45
+            at = 1
+        }
+
+        mut long i = 0
+        while i < places {
+            mut byte c = 48
+            if i < count {
+                c = d[i]
+            }
+
+            p[at] = c
+            at = at + 1
+            if i == 0 && places > 1 {
+                p[at] = 46
+                at = at + 1
+            }
+
+            i = i + 1
+        }
+
+        WriteExponent(p + at, exponent, mark, 3)
+        text = string.FromRaw(p, total)
+    }
+
+    return text
+}
+
+// X13: the count of bytes of an exponent of `E` and `G`: the letter, its sign and its digits, `least` of
+// them or more.
+long ExponentWidth(long exponent, long least) {
+    mut long magnitude = exponent
+    if exponent < 0 {
+        magnitude = -exponent
+    }
+
+    mut long width = DigitCount(ulong(magnitude))
+    if width < least {
+        width = least
+    }
+
+    return width + 2
+}
+
+// X13: the exponent written at `p`, as .NET's `FormatExponent` writes it: the letter as written, `E` or
+// `e`, its sign, and the digits of its magnitude after zeros up to `least` digits.
+void WriteExponent(byte* p, long exponent, long mark, long least) {
+    mut long magnitude = exponent
+    mut byte sign = 43
+    if exponent < 0 {
+        magnitude = -exponent
+        sign = 45
+    }
+
+    long digits = DigitCount(ulong(magnitude))
+    long width = ExponentWidth(exponent, least) - 2
+    raw {
+        p[0] = byte(mark)
+        p[1] = sign
+        mut long i = 0
+        while i < width - digits {
+            p[2 + i] = 48
+            i = i + 1
+        }
+
+        WriteDigits(p + 2 + width - digits, ulong(magnitude), int(digits))
+    }
+}
+
+// X13: `G`: the digits in the fixed form, or, where the point stands past `most` places or more than three
+// zeros would stand between the point and the first digit, in the exponent form with the letter `mark`
+// and two exponent digits or more, as .NET's `FormatGeneral`; `whole` keeps the fixed form for a
+// `decimal`'s `G` without a precision.
+string GeneralText(bool minus, byte* d, long count, long scale, long most, long mark, bool whole) {
+    mut long point = scale
+    mut bool exponent = false
+    if !whole && (point > most || point < -3) {
+        point = 1
+        exponent = true
+    }
+
+    // the digits before the point, the missing ones zeros, and `0` where there are none
+    mut long used = 0
+    mut long before = 1
+    if point > 0 {
+        before = point
+        used = point
+        if used > count {
+            used = count
+        }
+    }
+
+    mut long zeros = 0
+    if point < 0 {
+        zeros = -point
+    }
+
+    mut long total = before
+    if used < count || point < 0 {
+        total = total + 1 + zeros + count - used
+    }
+
+    if minus {
+        total = total + 1
+    }
+
+    if exponent {
+        total = total + ExponentWidth(scale - 1, 2)
+    }
+
+    mut string text = ""
+    raw {
+        byte* p = string.Allocate(total)
+        mut long at = 0
+        if minus {
+            p[0] = 45
+            at = 1
+        }
+
+        if point > 0 {
+            mut long i = 0
+            while i < point {
+                mut byte c = 48
+                if i < count {
+                    c = d[i]
+                }
+
+                p[at] = c
+                at = at + 1
+                i = i + 1
+            }
+        } else {
+            p[at] = 48
+            at = at + 1
+        }
+
+        if used < count || point < 0 {
+            p[at] = 46
+            at = at + 1
+            mut long i = 0
+            while i < zeros {
+                p[at] = 48
+                at = at + 1
+                i = i + 1
+            }
+
+            mut long j = used
+            while j < count {
+                p[at] = d[j]
+                at = at + 1
+                j = j + 1
+            }
+        }
+
+        if exponent {
+            WriteExponent(p + at, scale - 1, mark, 2)
+        }
+
+        text = string.FromRaw(p, total)
+    }
+
+    return text
+}
+
 // The top 125 bits of 5^i, i from 0 to 325: the low 64 returned, the high 64 into `high`. Computed from the
 // power of its row and 5^offset, then corrected by the two bits of `Pow5Offsets`.
 ulong Pow5(int i, mut ulong high) {
