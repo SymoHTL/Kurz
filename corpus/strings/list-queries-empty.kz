@@ -1,0 +1,26 @@
+// expect: output
+// | []
+// | false
+// | false
+// | true
+// | 0
+// | null
+// | null
+// | null
+// | 7
+// | []
+// rules: X12
+
+xs = List<int>()
+print(xs.Select(x => x * 10))
+print(xs.Any())
+print(xs.Any(x => x > 2))
+// every item of an empty list passes, as it has none
+print(xs.All(x => x > 2))
+print(xs.Sum())
+// the least and the greatest of no items, and a fold with no seed of no items, are null
+print(xs.Min())
+print(xs.Max(x => -x))
+print(xs.Aggregate((a, b) => a * b))
+print(xs.Aggregate(7, (acc, x) => acc + x))
+print(xs.OrderBy(x => -x))
