@@ -3035,11 +3035,29 @@ meets the default's own error. The emitter runs the statements where the use is 
 operands on its left, holds the block's variables to its end and stores the value in a slot that the code
 after the block reads, as an arm's value of a `match` is.
 
+A keyword whose pattern ends in `into NAME` (J12) adds an entry to the list `NAME` at every use. The parser
+takes the two words off the pattern, and a template that ends in no expression is `keyword-place` at the
+keyword's declaration (Q38 (a)). A use of such a keyword stands only at the top level of a file, outside
+every function, block and expansion; anywhere else, and as an expression, it is `keyword-entry` at the use
+(Q35 (a), Q36 (a)). At the top level it is made into a block as any use is, and its block's last statement
+is the entry's value (`ParseEntry`, `EndingInValue`), while the use stands in the tree as an empty block.
+The list is declared at the top level with its type and no value, `List<Route> routes` (Q40); at the end of
+the file the parser gives that declaration a list literal of the entries, each a `KeywordExpression`, in
+the order of the uses (`FillLists`), and reports `keyword-entry` at the declaration for one with `mut` or
+of a type that is no `List` of one item type, and at the `into` for a list the file declares with a value
+or not at all. The checker reads each entry as a use where an expression stands, against the list's item
+type, and holds it to a value the build computes (`CheckEntries`, `BuildKnown`): a constant, a `data` value
+of such values, a lambda that captures nothing, and a name the block binds to such a value before its last
+statement; a call, a lambda that captures a variable and arithmetic on a slot's value are
+`keyword-entry-value` at the use (Q34 (a), Q41). A change of the list is `mut-required`, as of any variable
+declared without `mut` (Q39 (a)). The emitter makes the list where it is declared, as it makes a list
+literal.
+
 The parser says `not supported` to a repeated part of a
 pattern, an optional part inside another and an expression slot inside an optional part (J2), and to a
-`break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). It reads
-no list that uses add to (J12), the command has no `expand` (J13), `std/` declares no keyword and the
-build reads no package (J14). The line of the expansion that rule 4 of the record's section 9 adds to
+`break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). The
+command has no `expand` (J13), `std/` declares no keyword and the build reads no package (J14), so the
+entries of a list are the uses of the one file the build reads (J12, Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to
 an error is not written: an error inside an expansion names the use's line alone. `KeywordTests` holds
 each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
 the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
