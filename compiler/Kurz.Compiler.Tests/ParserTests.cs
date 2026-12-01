@@ -1671,9 +1671,13 @@ public sealed class ParserTests
     [Fact]
     public void A_conditional_in_a_hole_stands_in_parentheses()
     {
-        // T40 (assumed: Q-A of issue 626, comment 7256204901, at its default): a `:` in a hole starts its format, as in C#
+        // T40 (assumed: Q-A of issue 626, comment 7256204901, at its default): a `:` in a hole starts its format, as in C#; the `?` the
+        // error names is a conditional's, where the parse of the expression before the `:` meets one, so that N5's `?[` and a nullable
+        // type argument before a format are no conditional's
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(\"{n > 0 ? 1 : 2}\")"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(\"{xs?[0] > 0 ? 1 : 2}\")"));
         Assert.Empty(Errors("print(\"{(n > 0 ? 1 : 2)}\")"));
+        Assert.Empty(Errors("print(\"{xs?[0]:D3}{List<int?>().Count:D3}\")"));
     }
 
     /// <summary>The expression's text and the format of each hole of the string the first statement's call takes.</summary>
@@ -1688,9 +1692,11 @@ public sealed class ParserTests
     public void A_hole_s_format_runs_from_its_first_colon_outside_brackets_to_its_end()
     {
         // X13 (issue 626, Q4): the expression ends at the first `:` that stands outside its parentheses, brackets and braces, as C#'s
-        // interpolation reads it, and the rest of the hole is its format, which the checker reads; a `:` inside them is the expression's
+        // interpolation reads it, and the rest of the hole is its format, which the checker reads; a `:` inside them is the expression's,
+        // and so is a `:` in a char literal, a part of the literal's token
         Assert.Equal([("n", "F2"), ("n", null)], Holes("print(\"{n:F2} {n}\")"));
         Assert.Equal([("xs[i]", "D3"), ("F(a: 1)", "X"), ("(c ? 1 : 2)", "D2")], Holes("print(\"{xs[i]:D3}{F(a: 1):X}{(c ? 1 : 2):D2}\")"));
+        Assert.Equal([("c == ':'", null), ("xs?[0]", "D3"), ("List<int?>().Count", "D3")], Holes("print(\"{c == ':'}{xs?[0]:D3}{List<int?>().Count:D3}\")"));
         Assert.Equal([(" n ", "D2"), ("n", "F2:G"), ("n", "")], Holes("print(\"{ n :D2}{n:F2:G}{n:}\")"));
         Assert.Empty(Errors("print(\"{n:F2:G}\")")); // the checker refuses the format
     }

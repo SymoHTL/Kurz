@@ -99,22 +99,61 @@ public sealed class FormatTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
     /// <summary>
     /// A <c>G</c> with no precision writes the fewest digits that read back as the value (A4): .NET's text where it reads back, and
-    /// where the runtime the test runs on writes digits that do not, digits that do.
+    /// where the runtime the test runs on writes digits that do not, digits that do, of which no fewer do.
     /// </summary>
     private static bool Shortest(string format) => format is "G" or "G0" or "g" or "g0";
 
-    private static bool SameDouble(double value, string format, string shown)
+    private static bool SameDouble(double value, string format, string shown) => SameDoubleText(value, format, shown, value.ToString(format, Invariant));
+
+    /// <summary>As <see cref="SameDouble"/>, with the text .NET wrote given, as a runtime patch wrote it.</summary>
+    private static bool SameDoubleText(double value, string format, string shown, string dotnet) =>
+        dotnet == shown
+        || (Shortest(format) && double.IsFinite(value) && double.Parse(dotnet, Invariant) != value && double.Parse(shown, Invariant) == value
+            && Fewest(shown, p => double.Parse(value.ToString("G" + p, Invariant), Invariant) == value));
+
+    private static bool SameFloat(float value, string format, string shown) => SameFloatText(value, format, shown, value.ToString(format, Invariant));
+
+    /// <summary>As <see cref="SameFloat"/>, with the text .NET wrote given.</summary>
+    private static bool SameFloatText(float value, string format, string shown, string dotnet) =>
+        dotnet == shown
+        || (Shortest(format) && float.IsFinite(value) && float.Parse(dotnet, Invariant) != value && float.Parse(shown, Invariant) == value
+            && Fewest(shown, p => float.Parse(value.ToString("G" + p, Invariant), Invariant) == value));
+
+    /// <summary>
+    /// Whether no <c>G</c> precision smaller than the count of digits <paramref name="shown"/> writes, from its first digit that is not
+    /// zero to its last one that is not, reads back as the value: the fewest digits that do.
+    /// </summary>
+    private static bool Fewest(string shown, Func<int, bool> readsBack)
     {
-        var dotnet = value.ToString(format, Invariant);
-        return dotnet == shown
-            || (Shortest(format) && double.IsFinite(value) && double.Parse(dotnet, Invariant) != value && double.Parse(shown, Invariant) == value);
+        var digits = shown.ToUpperInvariant().Split('E')[0].Where(char.IsAsciiDigit).SkipWhile(d => d == '0').Reverse().SkipWhile(d => d == '0').Count();
+        return !Enumerable.Range(1, Math.Max(digits - 1, 0)).Any(readsBack);
     }
 
-    private static bool SameFloat(float value, string format, string shown)
+    [Fact]
+    public void Where_dotnet_s_text_of_g_does_not_read_back_the_test_takes_the_fewest_digits_that_do_and_no_more()
     {
-        var dotnet = value.ToString(format, Invariant);
-        return dotnet == shown
-            || (Shortest(format) && float.IsFinite(value) && float.Parse(dotnet, Invariant) != value && float.Parse(shown, Invariant) == value);
+        // A4, X13: .NET 10.0.13 and 10.0.14 wrote 2^-958 and 2^-25 with `G` in 16 digits that read back as other values, where 10.0.15
+        // writes the 17 that read back (knowledge/a-test-of-dotnets-own-text-breaks-on-a-runtime-patch.md): beside such a text the test
+        // takes those 17 digits, and not the 18 of `G18`, which read back too; a `float` the same, with its text of one digit fewer than
+        // its fewest standing for .NET's
+        (double Value, string Old, string New)[] doubles =
+        [
+            (double.ScaleB(1, -958), "4.104536801298376E-289", "4.1045368012983762E-289"),
+            (double.ScaleB(1, -25), "2.980232238769531E-08", "2.9802322387695312E-08"),
+        ];
+        foreach (var (value, old, @new) in doubles)
+        {
+            Assert.NotEqual(value, double.Parse(old, Invariant));
+            Assert.True(SameDoubleText(value, "G", @new, old));
+            Assert.False(SameDoubleText(value, "G", value.ToString("G18", Invariant), old));
+        }
+
+        var single = float.ScaleB(1, -25);
+        var shortest = single.ToString("G", Invariant);
+        var fewer = single.ToString("G" + (shortest.Split('E')[0].Count(char.IsAsciiDigit) - 1), Invariant);
+        Assert.NotEqual(single, float.Parse(fewer, Invariant));
+        Assert.True(SameFloatText(single, "G", shortest, fewer));
+        Assert.False(SameFloatText(single, "G", single.ToString("G9", Invariant), fewer));
     }
 
     /// <summary>

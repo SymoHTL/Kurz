@@ -609,7 +609,12 @@ public sealed partial class Emitter
                 {
                     // R1: the items' parts that end at once in their order, then, back to front, the parts that put a value on a work
                     // list, then the split containers, freed; U12: a loop that takes such a list empties the place of each item it
-                    // moved, which each walk passes by
+                    // moved, which each walk passes by: it tests the item for `null`, which the loop leaves in the place of each item
+                    // it moved, before it releases the item's part. Without the test the case `actors/move-loop-takes-list.kz` and
+                    // the programs of `ActorTests.Every_block_a_move_hands_on_is_let_go_of_once`,
+                    // `ActorTests.A_function_value_whose_type_writes_move_takes_the_argument_there_and_every_block_is_let_go_of_once`
+                    // and `KeywordTests.A_loop_that_takes_a_list_keywords_fill_empties_a_copy_of_it` end with exit code 139, and the
+                    // fenced program of `ListTests.No_block_is_read_or_written_after_it_is_freed` prints none of its lines
                     var taken = TakenItems(list.Element) && Ir(list.Element) == "ptr";
                     Hold(() =>
                     {

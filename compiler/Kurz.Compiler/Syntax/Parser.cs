@@ -2991,19 +2991,13 @@ public sealed partial class Parser
             }
 
             var hole = (HolePart)part;
-            // X13: a `:` outside parentheses, brackets and braces starts the hole's format, as in C#; the format is no Kurz text, so the
-            // hole is lexed once into a bag nobody reads to find that `:`, and the expression before it is lexed again below
+            // X13: a `:` token outside parentheses, brackets and braces starts the hole's format, as in C#, so that a `:` in a string or a
+            // char literal, a part of the literal's token, starts none; the format is no Kurz text, so the hole is lexed once into a bag
+            // nobody reads to find that `:`, and the expression before it is lexed again for its parse
             var end = hole.Offset + hole.Source.Length;
             string? format = null;
-            if (FormatColon(new Lexer(source, new DiagnosticBag(), hole.Offset, end).Lex()) is ({ } colon, var question))
+            if (FormatColon(new Lexer(source, new DiagnosticBag(), hole.Offset, end).Lex()) is { } colon)
             {
-                if (question is not null)
-                {
-                    // T40: a `:` outside parentheses in a hole starts its format in C#, so a conditional stands there in parentheses, `{(c ? a : b)}`
-                    // *(assumed: Q-A of issue 626, comment 7256204901, at its default)*
-                    throw new ParseError(question.Line, "a conditional in an interpolation stands in parentheses, `{(c ? a : b)}`, as in C#, where a `:` in a hole starts its format (T40)");
-                }
-
                 format = hole.Source[(colon.Offset - hole.Offset + 1)..];
                 end = colon.Offset;
             }
@@ -3030,7 +3024,15 @@ public sealed partial class Parser
             };
             badLines.UnionWith(inner.badLines);
             inner.suppressNewlines = 1;
-            var expression = inner.ParseExpression();
+            var expression = format is null ? inner.ParseExpression() : inner.ParseCoalesce();
+            if (format is not null && inner.At(TokenKind.Question))
+            {
+                // T40: the expression before the format's `:` is read up to where `ParseConditional` meets a conditional's `?`, past N5's
+                // `?.` and `?[` and a nullable type's `?`, which it reads as theirs; that `:` starts the format in C#, so a conditional
+                // stands there in parentheses, `{(c ? a : b)}` *(assumed: Q-A of issue 626, comment 7256204901, at its default)*
+                throw new ParseError(inner.Current.Line, "a conditional in an interpolation stands in parentheses, `{(c ? a : b)}`, as in C#, where a `:` in a hole starts its format (T40)");
+            }
+
             if (!inner.At(TokenKind.EndOfFile))
             {
                 throw new ParseError(inner.Current.Line, $"an interpolation holds one expression; found {inner.Current}"); // E1: the line of that token
@@ -3043,13 +3045,12 @@ public sealed partial class Parser
     }
 
     /// <summary>
-    /// X13: the first `:` of a hole's tokens outside parentheses, brackets and braces, which starts the hole's format, with the first `?`
-    /// before it at that depth, the conditional of T40 that stands in parentheses; null for a hole with no such `:`.
+    /// X13: the first `:` of a hole's tokens outside parentheses, brackets and braces, which starts the hole's format; null for a hole
+    /// with no such `:`.
     /// </summary>
-    private static (Token Colon, Token? Question)? FormatColon(IReadOnlyList<Token> tokens)
+    private static Token? FormatColon(IReadOnlyList<Token> tokens)
     {
         var depth = 0;
-        Token? question = null;
         foreach (var token in tokens)
         {
             switch (token.Kind)
@@ -3060,11 +3061,8 @@ public sealed partial class Parser
                 case TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace:
                     depth--;
                     break;
-                case TokenKind.Question when depth == 0:
-                    question ??= token;
-                    break;
                 case TokenKind.Colon when depth == 0:
-                    return (token, question);
+                    return token;
             }
         }
 

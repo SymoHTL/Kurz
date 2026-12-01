@@ -3711,6 +3711,10 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("m = 2.5m\nprint(\"{m:x2}\")"));
         Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("double? d = null\nprint(\"{d:X}\")"));
         Assert.Equal([(ErrorIds.FormatMismatch, 3)], Errors("s = \"a\"\nprint(\n    \"{s:F2}\")")); // at the hole's line
+        // in a `"""` block across lines, at the hole's line and not the block's first: a hole closes on its line (E4), which holds its
+        // format, the line of `unknown-format`, and its value's node, the line of `format-mismatch` (E1's smallest part that is wrong)
+        Assert.Equal([(ErrorIds.UnknownFormat, 3)], Errors("n = 5\nprint(\"\"\"\n    {n:Q}\n    \"\"\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 3)], Errors("s = \"a\"\nprint(\"\"\"\n    {s:F2}\n    \"\"\")"));
         Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("s = \"a\"\nLog.Information(\"s {s:F2}\")")); // in a log call's template
     }
 
