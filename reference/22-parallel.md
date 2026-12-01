@@ -497,8 +497,8 @@ says `not supported` to a view that stands anywhere else, a variable's value, an
 among them, so that no view is read twice *(assumed: how this build reads the rule, as Z1 reads the
 block's)*. It runs the bodies one after another on the caller's thread, each member's over the items
 in their order, so that what a program prints is one of the orders a run at once can give and the
-view gives no speed (issue 525, comment 7250308116, Q15 (a), the default while the question is
-open).
+view gives no speed (issue 525, comment 7250308116, Q15 (a), which the owner chose in comment
+7253279135, "Caller's thread, as Q13 (Recommended)"; section 6, "Threads").
 
 Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
 

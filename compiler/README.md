@@ -2289,8 +2289,8 @@ its selector's results; `ToList` gives the last such list, or the view's list wi
 where no member made one, a `for` loop reads that list as a list's loop does, and `ForEach`, `Sum`, `Any`,
 `All` and `Aggregate` call their body on each item in the input's order, `Any` and `All` ending at the
 first item that settles them. Each list a member made is released once the member after it has read it.
-No thread, split or heap is made for the view (issue 525, comment 7250308116, Q15 (a), the default while
-the question is open).
+No thread, split or heap is made for the view (issue 525, comment 7250308116, Q15 (a), which the owner
+chose in comment 7253279135; the record's section 6, "Threads").
 
 ### The tests and `check`
 
