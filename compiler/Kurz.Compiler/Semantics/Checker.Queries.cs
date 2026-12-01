@@ -196,14 +196,14 @@ public sealed partial class Checker
             var folded = Types.Nullable(element);
             var func = new FunctionType([element, element], element);
             var candidate = new Candidate { Slots = [new Slot("func", func, false, false, false)], Result = folded };
-            var typed = Call([candidate], c, null, out var picked);
-            if (!typed.IsError && Types.NonNull(element) is not null)
+            var called = Call([candidate], c, null, out var picked);
+            if (!called.IsError && Types.NonNull(element) is not null)
             {
                 Report(ErrorIds.TypeMismatch, c.Line, $"`Aggregate` with no seed folds the items of {Types.A(list)}: the result is null for an empty list, so an item that may be null is none it folds, as for `Min` and `Max`, and `Aggregate(seed, func)` folds one (X12, N1)");
                 return Typed.Error;
             }
 
-            return Record(c, CallKind.ListAggregate, typed, picked);
+            return Record(c, CallKind.ListAggregate, called, picked);
         }
 
         // by place, `seed` and then `func`, or by name in either order, as C#'s named arguments (F12)

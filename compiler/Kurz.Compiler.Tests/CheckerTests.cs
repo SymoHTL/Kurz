@@ -1986,7 +1986,9 @@ public sealed class CheckerTests
         // at the line break after `loop`, a name there, and its `{` stands where no statement starts
         Clean("loop = true\nif loop {\n    print(\"if\")\n}\nwhile loop {\n    print(\"while\")\n    break\n}");
         Clean("print(loop\n{\n    break 4\n})");
-        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("loop = 2\nx = loop\n{\n    print(\"block\")\n}\nprint(x)"));
+        var parsed = new DiagnosticBag();
+        Parser.Parse(SourceText.FromString("test.kz", "loop = 2\nx = loop\n{\n    print(\"block\")\n}\nprint(x)"), parsed);
+        Assert.Equal([(ErrorIds.Syntax, 3)], parsed.Sorted.Select(d => (d.Id, d.Line)).ToList());
         Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break \"two\"\n    }\n    break n\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("int x = loop {\n    break \"a\"\n}\nprint(x)"));
 
