@@ -1,0 +1,4 @@
+// expect: error reserved-word at 4
+// rules: J9
+
+retry(3)

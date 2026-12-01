@@ -49,10 +49,10 @@ map's keys, and compares the case and then the value as a field of a union compa
 value, as Rust") *(assumed, §4: a union key's case read as a key under "Equals inside data/keys")*. A
 union with no `null` case beside a value of one of its cases takes no `==` and no `!=`, on either side:
 `type-mismatch`, as Rust refuses an enum beside the payload of one of its variants, `Ok(5) == 5` on a
-`Result<i32, String>` as `Some(5) == 5` (§4, the owner, 2026-10-30, "Refuse, as Rust"); a side
-whose type is nullable is lifted first (N10), so `int? a == 5`, the shape of `Some(5) == 5`, compares as
-C# lifts it, and `(int | string)? a == 1` is `type-mismatch`, the union the lift leaves standing beside a
-value of one of its cases. A field that is a
+`Result<i32, String>` (§4, the owner, 2026-10-30, "Refuse, as Rust"); a side whose type is nullable is
+lifted first (N10), so `(int | string)? a == 1` is `type-mismatch`, the union the lift leaves standing
+beside a value of one of its cases, while `int? b == 5`, the shape of Rust's `Some(5) == 5`, which Rust
+refuses, compares as C# lifts it, Kurz following C# there and not Rust. A field that is a
 list compares by its items (M9), and its `double` or `float` items, and the values of its `double?` or
 `float?` items, at any depth, compare as C#'s `Equals` compares them, NaN equal to NaN and 0.0 equal to
 -0.0, `null` equal to `null`, so that such a value equals itself, where `==` on two lists outside a
@@ -105,9 +105,9 @@ print(b == b)
 
 Case: [data/equality-holds-file.kz](../corpus/data/equality-holds-file.kz)
 ```kurz
-data Log(File Out)
+data Journal(File Out)
 
-void Same(Log a, Log b) {
+void Same(Journal a, Journal b) {
     print(a == b)
 }
 
@@ -158,7 +158,7 @@ print(n == n)
 
 Case: [data/union-equality-case-value.kz](../corpus/data/union-equality-case-value.kz)
 ```kurz
-// a union with no `null` case beside a value of one of its cases takes no `==`, as Rust refuses `Ok(5) == 5` on a
+// a union beside a value of one of its cases takes no `==`, as Rust refuses `Ok(5) == 5` on a
 // `Result<i32, String>` (D3)
 int | string a = 1
 print(a == 1)
@@ -288,7 +288,10 @@ print(a.Value)
 
 ### D6 (decided, §4) A `data` type may inherit from another
 
-A value of the derived type can be used wherever the base type is required.
+A value of the derived type can be used wherever the base type is required. An arm of a `data`
+type covers the cases of a union whose types derive from it (C4; §5, the owner, 2026-11-09, #408,
+comment 6748445211, "Cover, as a base class"), and one that no case derives from is `type-mismatch`,
+as an arm of a type the value cannot have is (C4; §5, the owner, 2026-10-11).
 
 Case: [control/match-unreachable-arm.kz](../corpus/control/match-unreachable-arm.kz)
 ```kurz
@@ -387,6 +390,59 @@ data Leaf(int Size) : Node
 print(1)
 ```
 
+Case: [control/match-data-arm-no-derived.kz](../corpus/control/match-data-arm-no-derived.kz)
+```kurz
+data Beast(string Name)
+data Stray(string Name)
+data Gone
+
+string Say(Stray | Gone v) => match v {
+    Beast b => b.Name
+    else => "gone"
+}
+
+print(Say(Gone))
+```
+
+Case: [data/body-inherit-http-error-with.kz](../corpus/data/body-inherit-http-error-with.kz)
+```kurz
+data Coded(int Code) : HttpError
+
+HttpError e = Coded(HttpKind.Status, "teapot", 418)
+c = e with { Detail = "gone" }
+print(c.Detail)
+match c {
+    Coded k => print(k.Code)
+    HttpError => print("no code")
+}
+```
+
+The case below prints a value of a generic type derived from `Plain` through a parameter of type
+`Plain` (A3, A5, O7).
+
+Case: [outcomes/throw-in-text-of-instantiation.kz](../corpus/outcomes/throw-in-text-of-instantiation.kz)
+```kurz
+data Plain(int N)
+
+data Sub<U>(U X) : Plain
+
+data TextFailed
+
+class Loud(int N) {
+    pub string Text() {
+        throw TextFailed
+    }
+}
+
+void Show(Plain p) {
+    print(p)
+}
+
+print("before")
+Show(Sub<Loud>(1, Loud(2)))
+print("after")
+```
+
 ### D7 (decided, §4) How `data` inheritance is written
 
 `data Admin(int Level) : User` declares a `data` type that inherits from `User`. Its constructor
@@ -407,6 +463,54 @@ data Empty
 
 e = Empty
 print(e == Empty)
+```
+
+### D21 (decided, §4) A derived `data` type without fields of its own
+
+`data Dot : Shape` writes no fields of its own and has the fields of its base (D7): its
+constructor takes them in their order, and a value of it is made as a value of any type with
+fields (D2). Its bare name is its one value (D8) only where no base above it has a field either;
+where one has, the bare name stands for no value (D2).
+The cost is that this reading depends on every base above the type: where `Tag` of `data Mark : Tag`,
+which has no field, takes one, each bare `Mark` becomes `syntax` (D2) and each `Mark(...)` takes that field, in
+any file, with no edit to `Mark`. What softens it is that each use of `Mark` whose reading changes
+is a compile error at its line: its one use was the bare name, since `Mark()` of a type without
+fields is `syntax` (D8), and the bare name becomes `syntax` (D2). A derived type that writes fields
+of its own meets the same when its base takes a field, wherever an argument of its call no longer
+fits, since the fields of the base come first in its constructor (D7): such a call lacks an argument
+for a field without a default, `argument-mismatch` (D11), or else passes one of a type the field it
+moved to does not take, `type-mismatch` (T1). The cost that stays is the silent case, a positional argument that moves into
+the base's new field before a default, in a call of any type derived from it, `Mark(...)` among them
+where `Tag` already has a field: where the moved arguments fit and a default fills the last
+field, the call compiles with another reading. With `data Admin(int Level = 1) : User`, `Admin(5)`
+gives `Level` 5, and once `User` takes a first field `int Id` it gives `Id` 5 and `Level` 1 (the
+owner, 2026-11-04, comment 6643376941 on issue 156).
+
+Case: [data/inherit-no-own-fields.kz](../corpus/data/inherit-no-own-fields.kz)
+```kurz
+data Shape(int A, int B)
+data Dot : Shape
+data Spot : Dot
+data Tag
+data Mark : Tag
+
+int Sum(Shape s) => s.A + s.B
+
+d = Dot(1, 2)
+print(d.A)
+print(d)
+print(Sum(d))
+print(Spot(4, 5))
+m = Mark
+print(m == Mark)
+```
+
+Case: [data/inherit-no-own-fields-bare.kz](../corpus/data/inherit-no-own-fields-bare.kz)
+```kurz
+data Shape(int A, int B)
+data Dot : Shape
+
+print(Dot)
 ```
 
 ### D9 (decided, §4, §5) Unions
@@ -716,14 +820,14 @@ arguments, and a parameter without a default that gets none are the compile erro
 
 Case: [functions/named-argument-order.kz](../corpus/functions/named-argument-order.kz)
 ```kurz
-int Log(string s, int v) {
+int Show(string s, int v) {
     print(s)
     return v
 }
 
 int Add(int a, int b) => a + b
 
-print(Add(b: Log("b", 2), a: Log("a", 1)))
+print(Add(b: Show("b", 2), a: Show("a", 1)))
 ```
 
 Case: [data/default-and-named.kz](../corpus/data/default-and-named.kz)
@@ -753,6 +857,21 @@ Case: [data/argument-twice.kz](../corpus/data/argument-twice.kz)
 data Item(int ProductId, int Count = 1)
 
 print(Item(7, ProductId: 8).Count)
+```
+
+Case: [classes/method-default-override-missing.kz](../corpus/classes/method-default-override-missing.kz)
+```kurz
+class A {
+    pub virtual int F(int x = 1) => x
+}
+
+class B : A {
+    pub override int F(int x) => x * 10
+}
+
+A a = B()
+print(a.F())
+print(B().F())
 ```
 
 ### D12 (decided, §4) `enum`
@@ -882,7 +1001,18 @@ enum, so the check is the type checker's (the owner, 2026-10-09, against an id o
 `match-on-flags`, the rejected option). The error is at the line of the `match`, as the case
 expects, the line E4 gives every error only the type checker can see (the owner, 2026-10-10,
 confirming the reading proposed after the review of round 13). How sets are combined is D17; the
-case tests a set of one name.
+case tests a set of one name. Two sets of one `flags` type are equal under `==` when they hold the
+same names, which is the same number (D19), and `!=` when they do not; a set is the key of a map,
+hashed by its number, and a field that holds a set counts in the `==` of a `data` value (D3). Sets
+have no order: `<`, `<=`, `>` and `>=` on two sets are `type-mismatch` (T18), and so is a sort by a
+set (X8) (§4, the owner, 2026-11-11, issue 452, "Equal by names, key, no order"). `==` and `!=` on
+sets of two `flags` types, or on a set and a value of another type, are `type-mismatch` (T18) as
+well (§4, the owner, 2026-11-11, issue 452, "All as built, decided"). A nullable form of the set's
+type and `null` are no other type there: `==` and `!=` with them are lifted as with every nullable
+value (N10), so that `s == null` and `s == Access.Read` compile for an `Access? s` (§4, the owner,
+2026-11-11, issue 452, "Not another type, as built"). In a generic function's copy for a set, `<` on
+two values of its type parameter is this `type-mismatch` too, as T33 says of the arm
+`TypeKind.Enum`, the kind of a `flags` type.
 
 Case: [data/flags.kz](../corpus/data/flags.kz)
 ```kurz
@@ -902,6 +1032,36 @@ match p {
     Access.Read => print("read")
     else => print("other")
 }
+```
+
+Case: [data/flags-equal.kz](../corpus/data/flags-equal.kz)
+```kurz
+flags Access { Read, Write, Run }
+
+a = Access.Read | Access.Write
+b = Access.Write | Access.Read
+print(a == b)
+print(a != b)
+print(a == Access.Read)
+mut names = Map<Access, string>()
+names[a] = "read and write"
+print(names[b] ?? "none")
+print(names[Access.Run] ?? "none")
+```
+
+Case: [data/flags-order.kz](../corpus/data/flags-order.kz)
+```kurz
+flags Access { Read, Write, Run }
+
+print(Access.Read < Access.Write)
+```
+
+Case: [data/flags-equal-two-types.kz](../corpus/data/flags-equal-two-types.kz)
+```kurz
+flags Access { Read, Write }
+flags Mode { Fast, Slow }
+
+print(Access.Read == Mode.Fast)
 ```
 
 ### D14 (decided, §8) The fields of a primary constructor can be read from outside
@@ -933,10 +1093,49 @@ print(Same(Admin(1, "Ann", 3), Admin(1, "Ann", 3)))
 print(Same(Admin(1, "Ann", 3), User(1, "Ann")))
 ```
 
+Case: [data/body-inherit-http-error-equal.kz](../corpus/data/body-inherit-http-error-equal.kz)
+```kurz
+data Coded(int Code) : HttpError
+
+HttpError e = Coded(HttpKind.Status, "teapot", 418)
+print(e == HttpError(HttpKind.Status, "teapot"))
+```
+
 ### D16 (assumed, §4) The body of a `data` type
 
 A `data` type takes its methods between braces after its constructor, in the form of a class body
-(K7).
+(K7), but for a property, which §14 leaves open. A `data` type that derives from another, or that
+another derives from, takes `virtual` and `override` in its body as a class does (K7) (§4, the owner,
+2026-11-11, "A class's rules"); an `override` is `mut` exactly when the method it overrides is, else `override-mut` (§4, the owner, 2026-11-12, comment 6819137865, H1); a type derived from one with a body holds each type's fields of the primary constructor and of the body together, the base's first, in `==`, the hash and the text (H2); a `with` on a value of a base that holds a value of a derived type gives a value of the derived type, every field of its body computed again (H3), and of the body of every type of its chain, in the order of a construction, the derived type's first, the result's static type the receiver's *(assumed, §4: that order and that type)* *(assumed, §4: the rest as a class's, H4 of that product pass, which the owner left at its default: an override takes `pub` as written (the owner, 2026-11-02); a method of a derived type with the name and the parameter types of a base's `pub` method and no `override` is `hides-member`, an `override` of a method neither `virtual` nor `override` `override-without-virtual`, as is an `override` in a type without a base from which another derives, which overrides nothing, and one with another return type `override-return-type`; a field of a derived type's body named like a field of a base, a private one among them, or a `pub` method of a base's body, a method of it named like a field of a base that it sees, one of a primary constructor or a `pub` one of a body, and a field of its primary constructor named like a field of a base's body, a private one among them, or a `pub` method of a base's body, are `redeclared` (V9), a clash of two fields since the text of a value writes every field of its chain by its name, a private one among them (B6), so that the fields of a chain take one name each, and a clash of a field and a method, that clash assumed in its own right and not read from a class's rules (§14 leaves open whether a member of a derived class named like a member of its base is `redeclared` or hides it where K7 does not settle it: K7 refuses a property named like a field of a base, reads a method named like a method of a base's body by the rules of an override and hides by nothing a method of a base the class cannot see), since a value of the derived type holds every field of its chain, as a class holds its base's fields, so that a field of a base that the derived type sees is a member the derived type's value holds, which takes a name in the chain, and a field and a method of one type clash as within a single body (B10), while a private method of a base's body is no member that the derived type holds, and a private field of a base's body is no name for a method of the derived type (§4, the owner, 2026-11-13, pull request 521, comment 6847934004); and a method of it named like a method of a base's body is read by the rules of an override, `hides-member` and its kin (K7); the initializers of a derived type's body run before its base's, in a class's order (the owner, 2026-11-03, #39, comment 6600033456), so that an initializer of a derived type reads the fields of every primary constructor, which the construction gives first, and the fields of its own body above it, and a field of a base's body is no name there (V10); a private member of a base's body is visible to the base alone (F9), and a member of a derived type's body, and a field of its primary constructor, may take the name of a private method of a base's body, which it does not see, assumed in its own right, since §14 leaves open whether a member of a derived class named like a member of its base is `redeclared`, K7 holding only that a method of a base the class cannot see is hidden by nothing; and the text of a value is that of the type it holds when the program runs, its own `Text()` or the nearest one a base's body declares, else A3's; the cost is a branch on the number of the type a value holds at each call of a `virtual` method that a type derived from the receiver's overrides, and at each `==`, each hash, each `with` and each text of a value of a type another derives from, and that a private field added to a base's body, or renamed there, which the base alone sees (F9), can break a type derived from it in another package that declares a field of that name, which `kurz release` does not count as breaking, since it compares the `pub` surface with the last release and a private field is no part of it (an assumed reading of §13), so that a release it passes as not breaking can stop such a type from compiling)*; a method of a derived type's body may take the name of a private field of a base's body, which only the base sees (F9), as C# lets a method of a derived class take the name of a base's private field with no warning, while a field of the derived type's body or of its primary constructor named so stays `redeclared` (§4, the owner, 2026-11-13, pull request 521, comment 6847934004, "Allow, as C#", against the clash, `redeclared`, at the cost that a private field added to a base's body, or renamed there, can break a type derived from it in another package that declares a method of that name, which `kurz release` does not count as breaking; the cost is a method that takes a name a field of the body cannot) *(assumed, §4: that inside the base's body the name reads the base's field, and that a call of the name on a value of the derived type outside that body calls the method)*; a field declared in the body is a field as one of the primary constructor is, in `==`, the hash and the
+text (§4, the owner, 2026-11-11, "Every field counts"), and in `with` what B4 and comment 6821275386
+make it, computed again and never named; and a `static` method of the body is read as one of a class body is (K7, K18, K19) (§4, the
+owner, 2026-11-11, option (a) of the question of comment 6788371936). A `data` type that derives from none and from which none derives takes `virtual` and `override` as a class without a base and from which none derives does: a `virtual` method there is a method of the type that nothing overrides, and an `override` there overrides nothing, `override-without-virtual` (K7) *(assumed, §4: a reading of "A class's rules" for a type outside any relation of inheritance)*. A field of the body is written
+`Type Name = value`, `pub` before it where code outside the type reads it (F9) and `mut` where it is
+assigned, and has an initializer: one without `=` is `field-unassigned` (§4, the owner, 2026-11-12,
+comment 6819137865, B1). The initializer reads the fields of the primary constructor and those of the
+body above it (B2), and runs once, when the value is made, by a construction or `T.Make` (B3); a field
+below it, a method of the type and `this` are `unknown-name` there, as in the default of a class's
+field (K7) *(assumed, §4)*. `with` computes the fields of the body again from the copy's fields (B4),
+and a `with` that names one is `assign-immutable` (§4, the owner, 2026-11-12, comment 6821275386). The text of one type writes them after the fields of its primary constructor, in the order of their declaration (B5) *(assumed, §4: within one type, a reading of B5 beside H2)*, one
+without `pub` among them (B6), which code outside the type reads nowhere else: a read of it there is `not-visible` (F9), and an assignment of it there is `not-visible` too, with `mut` or without; where it has no `mut`, this is the error and not `assign-immutable`, since its access is read before the assignment, as C# reports a
+private field's access before its `readonly` *(assumed, §4: the assignment and that order)*. The text of a derived type writes each type's fields together, the base's first (H2, the owner, 2026-11-12, issue 455, comment 6819137865). A field of the body without `mut` is given by its initializer alone, so an assignment of it, or of a field of the value it holds,
+inside its type, or outside it where it is `pub`, is `assign-immutable`, in a `mut` method too; one with `mut` is assigned by a `mut` method (B7), and through a `mut` variable as D4 lets a field of the primary
+constructor be, inside its type, or outside it where it is `pub` too *(assumed, §4)*. A field of the body that holds an instance of a class takes what a field of the primary
+constructor may (B9), and one named like a field above it, a method or a parameter is `redeclared` (V9)
+(B10). A method without `mut` changes nothing of
+the value it was called on: an assignment of a field in it, or of a field on a path of fields from it,
+is `assign-immutable`, and a call of a `mut` method on its value or on such a path, a call of a `mut`
+method of its type by its name alone and a field passed as `mut` are `mut-required`. A `mut` method is
+called on a `mut` variable, on a path of `data` fields from one and on a `mut` field of an instance
+(M5), and §14 leaves its call on an item of a list or a value of a map open. Its value is what its call
+takes as `mut` (M7), so a read of that value that the call's arguments still hold is
+`changed-while-held`. Its call takes its receiver, the place of its value, before its arguments (F12),
+and a `mut` method on a `mut` field of an instance writes into the place its call took: where an
+argument replaces the instance that held the field, into that field of the old instance, and where
+an argument assigns the field itself, into the new value, as C# writes through `ref this` (§4, the owner, 2026-11-12, issue 39, comment 6819138235, item 13). The cost is a write into an instance the path no longer holds, which a later read through the path does not see, with no error. *(assumed, §4: that the call holds a count of the instance whose field it took, from before its arguments to the end of the statement, so that an argument that replaces the instance does not free the place the call writes into, at the cost of a count taken and given back for each such call; that a `mut` method whose own body assigns the field its call took reads and writes after that the new value, as an argument that assigns the field does, while what it wrote before that goes with the value the assignment replaced, at the cost of those writes, lost with no error; and that an argument that reaches the receiver's place through an instance of a class, `b` in `b.D.Reset(b)`, holds that instance and not the value of its field, so that it is no read `changed-while-held` names, at the cost of a method that reads its argument's field and sees it change while it writes through its receiver, the aliasing that error refuses where a read holds the value itself)* A method takes no name of a field of its type, and inside a method a parameter or
+a variable takes no name of a member of its type (`redeclared`, V9), and a `Text()` without `pub`
+gives no text to `print`, an interpolation or `string.Join` (X6), inside its type too (`not-visible`, A9)
+*(assumed, §4: those readings)*.
 
 Case: [values/mut-method.kz](../corpus/values/mut-method.kz)
 ```kurz
@@ -952,6 +1151,449 @@ c.Increment()
 c.Increment()
 print(c.Count)
 print(before.Count)
+```
+
+Case: [data/body-fields.kz](../corpus/data/body-fields.kz)
+```kurz
+data Order(int Price, int Count) {
+    pub int Total = Price * Count
+    string Note = "{Total} in all"
+}
+
+o = Order(3, 2)
+print(o)
+print(o.Total)
+p = o with { Price = 5 }
+print(p)
+print(o == Order(3, 2))
+print(o == p)
+```
+
+Case: [data/body-field-mut.kz](../corpus/data/body-field-mut.kz)
+```kurz
+data Counter(int Start) {
+    pub mut int Count = Start
+
+    pub mut void Increment() {
+        Count = Count + 1
+    }
+}
+
+mut c = Counter(5)
+c.Increment()
+c.Increment()
+print(c)
+print(c with { Start = 1 })
+```
+
+Case: [data/body-field-with.kz](../corpus/data/body-field-with.kz)
+```kurz
+data Order(int Price, int Count) {
+    pub int Total = Price * Count
+}
+
+o = Order(3, 2)
+p = o with { Total = 5 }
+print(p)
+```
+
+Case: [data/body-field-unassigned.kz](../corpus/data/body-field-unassigned.kz)
+```kurz
+data Order(int Price, int Count) {
+    pub int Total
+}
+
+print(Order(3, 2))
+```
+
+Case: [data/body-field-not-mut.kz](../corpus/data/body-field-not-mut.kz)
+```kurz
+data Counter(int Start) {
+    pub int Count = Start
+
+    pub mut void Increment() {
+        Count = Count + 1
+    }
+}
+
+mut c = Counter(5)
+c.Increment()
+print(c)
+```
+
+Case: [data/body-field-private.kz](../corpus/data/body-field-private.kz)
+```kurz
+data Order(int Price, int Count) {
+    int Total = Price * Count
+}
+
+o = Order(3, 2)
+print(o.Total)
+```
+
+Case: [data/body-field-private-assigned.kz](../corpus/data/body-field-private-assigned.kz)
+```kurz
+data Order(int Price, int Count) {
+    mut int Total = Price * Count
+}
+
+mut o = Order(3, 2)
+o.Total = 1
+```
+
+Case: [data/body-field-private-immutable-assigned.kz](../corpus/data/body-field-private-immutable-assigned.kz)
+```kurz
+data Order(int Price, int Count) {
+    int Total = Price * Count
+}
+
+mut o = Order(3, 2)
+o.Total = 1
+```
+
+Case: [data/body-field-later.kz](../corpus/data/body-field-later.kz)
+```kurz
+data Order(int Price, int Count) {
+    pub int Total = Price * Count + Fee
+    pub int Fee = 1
+}
+
+print(Order(3, 2))
+```
+
+Case: [types/type-fields-body.kz](../corpus/types/type-fields-body.kz)
+```kurz
+data Order(int Price, int Count) {
+    pub int Total = Price * Count
+    string Note = "{Total} in all"
+}
+
+void ShowFields<T>(T value) {
+    for f in T.Fields {
+        print("{f.Name} = {f.Get(value)}")
+    }
+}
+
+T Remake<T>(T value) => T.Make(f => f.Get(value))
+
+ShowFields(Order(3, 2))
+print(Remake(Order(5, 2)))
+```
+
+Case: [data/text-declared.kz](../corpus/data/text-declared.kz)
+```kurz
+data User(int Id, string Name) {
+    pub string Text() => "{Name} ({Id})"
+}
+
+u = User(1, "Ann")
+print(u)
+print("got {u}")
+```
+
+Case: [values/mut-method-place.kz](../corpus/values/mut-method-place.kz)
+```kurz
+data D(int N, string S) {
+    pub mut void Add(int k) {
+        N = N + k
+        S = "{S}+"
+    }
+}
+
+class Inner(mut D V)
+class H(mut Inner In)
+
+int Replace(H h) {
+    h.In = Inner(D(5, "new{2}"))
+    return 1
+}
+
+top = H(Inner(D(1, "old{1}")))
+old = top.In
+top.In.V.Add(Replace(top))
+print(top.In.V.N)
+print(top.In.V.S)
+print(old.V.N)
+print(old.V.S)
+```
+
+Case: [values/mut-method-field-assigned.kz](../corpus/values/mut-method-field-assigned.kz)
+```kurz
+data D(int N, string S) {
+    pub mut void Add(int k) {
+        N = N + k
+        S = "{S}+"
+    }
+}
+
+class Inner(mut D V)
+
+int SetV(Inner i) {
+    i.V = D(7, "set{1}")
+    return 1
+}
+
+box = Inner(D(1, "old{1}"))
+box.V.Add(SetV(box))
+print(box.V.N)
+print(box.V.S)
+```
+
+Case: [data/body-inherit.kz](../corpus/data/body-inherit.kz)
+```kurz
+data Shape(int W, int H) {
+    pub int Area = W * H
+
+    pub virtual string Kind() => "shape"
+
+    pub string Size() => "{W} by {H}"
+}
+
+data Box(int D) : Shape {
+    pub int Volume = W * H * D
+
+    pub override string Kind() => "box"
+}
+
+string Describe(Shape s) => "{s.Kind()} {s.Area}"
+
+b = Box(2, 3, 4)
+print(b)
+print(b.Area)
+print(b.Volume)
+print(Describe(b))
+print(Describe(Shape(1, 5)))
+Shape wide = b
+t = wide with { W = 5 }
+print(t)
+print(t == Box(5, 3, 4))
+print(Box(6, 3, 1).Size())
+```
+
+Case: [data/body-inherit-order.kz](../corpus/data/body-inherit-order.kz)
+```kurz
+int Note(string s, int v) {
+    print("{s} {v}")
+    return v
+}
+
+data A(int X) {
+    pub int P = Note("base", X)
+}
+
+data B(int Y) : A {
+    pub int Q = Note("own", Y)
+}
+
+print(B(1, 2))
+```
+
+Case: [data/body-inherit-mut.kz](../corpus/data/body-inherit-mut.kz)
+```kurz
+data Counter(int N) {
+    pub virtual mut void Bump() {
+        N = N + 1
+    }
+
+    pub int Doubled() => N * 2
+}
+
+data Twice(int K) : Counter {
+    pub override mut void Bump() {
+        N = N + 2
+    }
+}
+
+mut Counter c = Twice(1, 7)
+c.Bump()
+print(c)
+print(c.Doubled())
+mut d = Counter(0)
+d.Bump()
+print(d)
+print(Twice(5, 1).Doubled())
+```
+
+Case: [data/body-override-mut.kz](../corpus/data/body-override-mut.kz)
+```kurz
+data Counter(int N) {
+    pub virtual mut void Bump() {
+        N = N + 1
+    }
+}
+
+data Fixed(int K) : Counter {
+    pub override void Bump() {
+        print(K)
+    }
+}
+
+print(Fixed(1, 2))
+```
+
+Case: [values/mut-method-body-assigned.kz](../corpus/values/mut-method-body-assigned.kz)
+```kurz
+data D(int N, string S) {
+    pub mut void Reset(Inner b) {
+        keep = S
+        N = N + 100
+        b.V = D(5, "r1")
+        N = N + 1
+        S = "{S}+{keep}"
+    }
+}
+
+class Inner(mut D V)
+
+box = Inner(D(1, "x"))
+box.V.Reset(box)
+print(box.V.N)
+print(box.V.S)
+```
+
+Case: [data/body-inherit-defaults.kz](../corpus/data/body-inherit-defaults.kz)
+```kurz
+data A(int X = 3) {
+    pub int P = X + 100
+}
+
+data B(int Y = 7) : A {
+    pub int Q = Y * 2
+}
+
+print(B())
+print(B(1))
+print(B(1, 2))
+print(B(Y: 5))
+```
+
+Case: [data/body-override-nothing.kz](../corpus/data/body-override-nothing.kz)
+```kurz
+data Shape(int W) {
+    pub override string Kind() => "shape"
+}
+
+data Box(int D) : Shape
+
+print(Box(1, 2).Kind())
+```
+
+Case: [data/body-inherit-private-name.kz](../corpus/data/body-inherit-private-name.kz)
+```kurz
+data A(int X) {
+    int Own() => X + 10
+
+    pub int Shown() => Own()
+}
+
+data B(int Y) : A {
+    pub int Own = Y
+
+    pub int Twice() => Own * 2
+}
+
+data C(int Z) : A {
+    pub int Own() => Z * 100
+}
+
+b = B(1, 2)
+print(b)
+print(b.Own)
+print(b.Twice())
+print(b.Shown())
+c = C(1, 3)
+print(c.Own())
+print(c.Shown())
+A held = c
+print(held.Shown())
+```
+
+Case: [data/body-virtual-alone.kz](../corpus/data/body-virtual-alone.kz)
+```kurz
+data A(int X) {
+    pub virtual int Get() => X + 1
+
+    pub int Twice() => Get() * 2
+}
+
+a = A(3)
+print(a.Get())
+print(a.Twice())
+```
+
+Case: [data/body-inherit-http-error-equal.kz](../corpus/data/body-inherit-http-error-equal.kz)
+
+Case: [data/body-inherit-http-error-with.kz](../corpus/data/body-inherit-http-error-with.kz)
+
+Case: [data/body-inherit-private-field-method.kz](../corpus/data/body-inherit-private-field-method.kz)
+```kurz
+data A(int X) {
+    int Hidden = X + 1
+
+    pub int Shown() => Hidden
+}
+
+data B(int Y) : A {
+    pub int Hidden() => Y
+
+    pub int Twice() => Hidden() * 2
+}
+
+b = B(1, 5)
+print(b)
+print(b.Hidden())
+print(b.Shown())
+print(b.Twice())
+```
+
+Case: [data/body-inherit-private-field-field.kz](../corpus/data/body-inherit-private-field-field.kz)
+```kurz
+data A(int X) {
+    int Hidden = X + 1
+}
+
+data B(int Y) : A {
+    pub int Hidden = Y
+}
+
+print(B(1, 2))
+```
+
+Case: [data/body-inherit-private-method-method.kz](../corpus/data/body-inherit-private-method-method.kz)
+```kurz
+data A(int X) {
+    int Hidden() => X + 1
+
+    pub int Shown() => Hidden()
+}
+
+data B(int Y) : A {
+    pub int Hidden() => Y
+}
+
+b = B(1, 5)
+print(b.Hidden())
+print(b.Shown())
+```
+
+Case: [http/http-error-derived.kz](../corpus/http/http-error-derived.kz)
+```kurz
+data Coded(int Code) : HttpError {
+    pub override string Text() => "{Code} {Detail}"
+}
+
+data Plain(int Code) : HttpError
+
+data Tagged(string Tag) : Coded
+
+HttpError e = Coded(HttpKind.Status, "teapot", 418)
+print(e)
+print(e.Text())
+print(e.Detail)
+print(Plain(HttpKind.Protocol, "short", 1))
+HttpError t = Tagged(HttpKind.Status, "clash", 409, "twice")
+print(t)
+print(t.Text())
 ```
 
 ### D17 (decided, §4) How sets of flags are combined
@@ -988,7 +1630,10 @@ A declaration writes the number of a value after `=`: `enum Plan { Free = 1, Pro
 directions are members of the type. `Plan.Pro.Number` is the number of a value, an `int`, and
 `Plan.From(2)` is the value of a number, which it takes as an `int`, since a number is an `int`
 (D20). Its result is `Plan | Invalid`: a number that no value has is an outcome (O1), not an
-exception. `Plan(2)`, the form §4 sets aside, is `syntax` *(assumed: as §4 marks it)*. `Invalid` is a `data` type without fields that every file sees,
+exception. `Plan(2)`, the form §4 sets aside, is `syntax` *(assumed: as §4 marks it)*. `Plan.From`
+read as a value, `f = Plan.From`, is `syntax`, as every function of a type read so is, a name that
+cannot stand as a value (F11) (§6, the owner, 2026-11-17, #572, comment 6961064484, Q3, "syntax for
+all (Recommended)"). `Invalid` is a `data` type without fields that every file sees,
 declared before the file's own types, so that a file's own `data Invalid` is `redeclared` (V9);
 an arm names it as it names any case type (C4) (§4, the owner, 2026-10-29). Two values of an enum
 compare with `<`, `<=`, `>` and `>=` by their numbers, as C# compares them: with `Free = 2` and
@@ -1062,9 +1707,12 @@ tells which is meant: `Plan.From(2)`, a call, is D18's conversion and `Plan.From
 `p.Number` on a value is its number and `Plan.Number` on the type the value (§4, the owner,
 2026-10-30). A comparison with `<`, `<=`, `>` or `>=` of values of an
 enum whose declaration writes no number is `enum-number`, and so is a number that is not a constant
-expression, while a number of another type gets the error a value of that type gets where an `int`
+expression, while a constant of another type gets the error a value of that type gets where an `int`
 is required (T1): `type-mismatch` for `1.5` or `"two"`, `narrowing-conversion` for `5L` and
-`sign-mix` for `2u` *(assumed: as §4 marks them)*.
+`sign-mix` for `2u` *(assumed: as §4 marks them)*. The text of a number that is not a constant says
+so, then the rule: "the number of `Pro` is no constant: a name's number is a constant expression of
+type `int`, a literal or literals that T6 folds (D20)" (§4, the owner, 2026-11-11, issue 452, "'is no
+constant', both").
 
 Case: [data/enum-number-twice.kz](../corpus/data/enum-number-twice.kz)
 ```kurz
@@ -1193,9 +1841,318 @@ declaration can write the number of each name, which is the value of its bit, as
 and so on, in their order. `set.Number` is the sum of the numbers the set holds.
 `Access.From(5)` is the set with that number, and `Invalid` when the number has a bit that no
 name has. A number written for a name that is not one bit (`0`, `3`), a bit written for two
-names, a declaration with more names than the `int` has bits (31 names, the sign bit excluded),
-and a name `None`, which D17 gives every flags type, are the compile error `flags-number`.
+names and a name `None`, which D17 gives every flags type, are the compile error `flags-number`.
 *(proposed)*
+
+A declaration that writes a number for some names and not for all, and a number that is not a
+constant expression, are `flags-number` too, as D20 says of an `enum`; so is a declaration of
+more than 31 names, one for each bit of an `int` below its sign, whose names are counted before
+their numbers are read, so that it is one `flags-number`, at its 32nd name, whether it writes
+numbers or not, however many names follow (§4, the owner, 2026-11-11, issue 452, "Same for 33+, as
+built"). `From` and `Has` take arguments named `number` and `flag` (D11). A flags type
+without names is a type, whose one set is `None` (§4, the owner, 2026-11-11, issue 452, "All as
+built"). A declaration of 32 names that also writes a wrong number gets that one `flags-number`
+alone, at its 32nd name (§4, the owner, 2026-11-11, issue 452, "All as built, decided"), a number of
+another type or outside the range of an `int` among the wrong numbers, with no `type-mismatch`,
+`narrowing-conversion`, `sign-mix` or `constant-overflow` (§4, the owner, 2026-11-11, issue 452,
+"Count alone, as built", and for `type-mismatch` and `sign-mix` "All four, as built", comment
+6800642597). A negative number is `flags-number`, `-4` and `-2147483648` among them, the
+minus before a literal being part of the literal (L17) (§4, the owner, 2026-11-11, issue 452, "All as
+built, decided").
+
+The rest of a declaration is read as D20 reads an `enum`'s. In a declaration of at most 31 names, a
+number that is no constant is
+`flags-number` before its type is read, `Write = Two()` with `long Two()` among them, as D20 reads an
+`enum`'s (§4, the owner, 2026-11-11, issue 452, "Constant first"), and its text says so, then the
+rule: "the number of `Write` is no constant: a name's number is a constant expression of type
+`int`, a literal or literals that T6 folds (D19)" (§4, the owner, 2026-11-11, issue 452, "'is no
+constant', both"). In a declaration of at most 31 names, a constant's type and range are read
+before its bit: a constant of another type gets the error a value of that type gets where an `int`
+is required (T1), whether or not its value is one bit, `type-mismatch` for `1.5` or `"two"`,
+`narrowing-conversion` for `5L` and `3L` and `sign-mix` for `2u` and `3u`, and a number outside the
+range of an `int` is `constant-overflow` (L10, T6), `2147483648`, the bit of the sign, among them,
+while a negative number inside it is `flags-number`. A call on the type by any name other than
+`From`, `Access.Has(x)` and `Access.Number(...)` among them, is `unknown-name` (V10) whatever names
+the type declares, since a flags type's one function is `From` (§4, the owner, 2026-11-11, issue 452, "All as
+built, decided" and "As built: unknown-name").
+
+A name may be `From`, `Number` or `Has`, and the place of the name tells which is meant:
+`Access.From(5)`, a call, is the conversion and `Access.From` the set, `s.Has(x)` the test and
+`Access.Has` the set, `s.Number` on a set its number and `Access.Number` on the type the set.
+*(proposed)*
+
+Case: [data/flags-number-type.kz](../corpus/data/flags-number-type.kz)
+```kurz
+flags Access { Read = 1, Write = "two" }
+
+print(Access.Write)
+```
+
+Case: [data/flags-number-long.kz](../corpus/data/flags-number-long.kz)
+```kurz
+flags Access { Read = 1, Write = 2L }
+
+print(Access.Write)
+```
+
+Case: [data/flags-number-unsigned.kz](../corpus/data/flags-number-unsigned.kz)
+```kurz
+flags Access { Read = 1, Write = 2u }
+
+print(Access.Write)
+```
+
+Case: [data/flags-number-past-int.kz](../corpus/data/flags-number-past-int.kz)
+```kurz
+flags Access { Read = 1, Write = 2147483648 }
+
+print(Access.Write.Number)
+```
+
+Case: [data/flags-number-negative.kz](../corpus/data/flags-number-negative.kz)
+```kurz
+flags Sign { Low = 1, High = -2147483648 }
+
+print(Sign.Low)
+```
+
+Case: [data/flags-number-order.kz](../corpus/data/flags-number-order.kz)
+```kurz
+flags Access { Read = 1, Write = 3L }
+
+print(Access.Write)
+```
+
+Case: [data/flags-number-minus.kz](../corpus/data/flags-number-minus.kz)
+```kurz
+flags Sign { Low = 1, High = -4 }
+
+print(Sign.Low)
+```
+
+Case: [data/flags-number-not-constant.kz](../corpus/data/flags-number-not-constant.kz)
+```kurz
+long Two() => 2L
+
+flags Access { Read = 1, Write = Two() }
+
+print(Access.Read)
+```
+
+Case: [data/flags-type-call.kz](../corpus/data/flags-type-call.kz)
+```kurz
+flags Access { Read, Write }
+
+print(Access.Has(Access.Read))
+```
+
+Case: [data/flags-type-call-declared.kz](../corpus/data/flags-type-call-declared.kz)
+```kurz
+flags Access { Read, Has }
+
+print(Access.Has(Access.Read))
+```
+
+Case: [data/flags-number-count-first.kz](../corpus/data/flags-number-count-first.kz)
+```kurz
+flags Many {
+    F1 = 3, // not one bit, a number error the count comes before
+    F2 = 2,
+    F3 = 4,
+    F4 = 8,
+    F5 = 16,
+    F6 = 32,
+    F7 = 64,
+    F8 = 128,
+    F9 = 256,
+    F10 = 512,
+    F11 = 1024,
+    F12 = 2048,
+    F13 = 4096,
+    F14 = 8192,
+    F15 = 16384,
+    F16 = 32768,
+    F17 = 65536,
+    F18 = 131072,
+    F19 = 262144,
+    F20 = 524288,
+    F21 = 1048576,
+    F22 = 2097152,
+    F23 = 4194304,
+    F24 = 8388608,
+    F25 = 16777216,
+    F26 = 33554432,
+    F27 = 67108864,
+    F28 = 134217728,
+    F29 = 268435456,
+    F30 = 536870912,
+    F31 = 1073741824,
+    F32 = 1 // the bit 1, held by no name of one bit: F1's 3 is not one bit
+}
+
+print(Many.F2)
+```
+
+Case: [data/flags-number-count-type.kz](../corpus/data/flags-number-count-type.kz)
+```kurz
+flags Many {
+    F1 = 3L,
+    F2 = 2,
+    F3 = 4,
+    F4 = 8,
+    F5 = 16,
+    F6 = 32,
+    F7 = 64,
+    F8 = 128,
+    F9 = 256,
+    F10 = 512,
+    F11 = 1024,
+    F12 = 2048,
+    F13 = 4096,
+    F14 = 8192,
+    F15 = 16384,
+    F16 = 32768,
+    F17 = 65536,
+    F18 = 131072,
+    F19 = 262144,
+    F20 = 524288,
+    F21 = 1048576,
+    F22 = 2097152,
+    F23 = 4194304,
+    F24 = 8388608,
+    F25 = 16777216,
+    F26 = 33554432,
+    F27 = 67108864,
+    F28 = 134217728,
+    F29 = 268435456,
+    F30 = 536870912,
+    F31 = 1073741824,
+    F32 = 1
+}
+
+print(Many.F2)
+```
+
+Case: [data/flags-number-count-unsigned.kz](../corpus/data/flags-number-count-unsigned.kz)
+```kurz
+flags Many {
+    F1 = 3u, // sign-mix in a declaration of at most 31 names, its type read before its bit
+    F2 = 2,
+    F3 = 4,
+    F4 = 8,
+    F5 = 16,
+    F6 = 32,
+    F7 = 64,
+    F8 = 128,
+    F9 = 256,
+    F10 = 512,
+    F11 = 1024,
+    F12 = 2048,
+    F13 = 4096,
+    F14 = 8192,
+    F15 = 16384,
+    F16 = 32768,
+    F17 = 65536,
+    F18 = 131072,
+    F19 = 262144,
+    F20 = 524288,
+    F21 = 1048576,
+    F22 = 2097152,
+    F23 = 4194304,
+    F24 = 8388608,
+    F25 = 16777216,
+    F26 = 33554432,
+    F27 = 67108864,
+    F28 = 134217728,
+    F29 = 268435456,
+    F30 = 536870912,
+    F31 = 1073741824,
+    F32 = 1
+}
+
+print(Many.F2)
+```
+
+Case: [data/flags-number-count-real.kz](../corpus/data/flags-number-count-real.kz)
+```kurz
+flags Many {
+    F1 = 1.5, // type-mismatch in a declaration of at most 31 names, its type read before its bit
+    F2 = 2,
+    F3 = 4,
+    F4 = 8,
+    F5 = 16,
+    F6 = 32,
+    F7 = 64,
+    F8 = 128,
+    F9 = 256,
+    F10 = 512,
+    F11 = 1024,
+    F12 = 2048,
+    F13 = 4096,
+    F14 = 8192,
+    F15 = 16384,
+    F16 = 32768,
+    F17 = 65536,
+    F18 = 131072,
+    F19 = 262144,
+    F20 = 524288,
+    F21 = 1048576,
+    F22 = 2097152,
+    F23 = 4194304,
+    F24 = 8388608,
+    F25 = 16777216,
+    F26 = 33554432,
+    F27 = 67108864,
+    F28 = 134217728,
+    F29 = 268435456,
+    F30 = 536870912,
+    F31 = 1073741824,
+    F32 = 1
+}
+
+print(Many.F2)
+```
+
+Case: [data/flags-number-count-many.kz](../corpus/data/flags-number-count-many.kz)
+```kurz
+flags Many {
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    F13,
+    F14,
+    F15,
+    F16,
+    F17,
+    F18,
+    F19,
+    F20,
+    F21,
+    F22,
+    F23,
+    F24,
+    F25,
+    F26,
+    F27,
+    F28,
+    F29,
+    F30,
+    F31,
+    F32,
+    F33
+}
+
+print(Many.F2)
+```
 
 Case: [data/flags-not-one-bit.kz](../corpus/data/flags-not-one-bit.kz)
 ```kurz

@@ -10,8 +10,10 @@ namespace Kurz.Compiler.Emit;
 /// leave an empty map that holds its block); the block's functions are the standard library's (<c>std/std.kz</c>), a control byte of
 /// it says whether a slot holds an entry, 255 where it holds none and a probe ends at its group, never filled or emptied in a group
 /// that holds a 255 still, and 128 where its entry was removed in a group with no 255, which a probe passes, and a slot holds an
-/// entry as <c>{ i64, K, V }</c>, the hash of its key, the key and the value. A
-/// key's hash is SipHash-1-3 under the keys of the map's block: of a string's UTF-8 bytes, of a time of 128 bits its 16 bytes, of a
+/// entry as <c>{ i64, K, V }</c>, the hash of its key, the key and the value, or as <c>{ K, V }</c> for a key of one word
+/// (<see cref="KeepsHash"/>). A
+/// key's hash is the fast hash, or SipHash-1-3 under the keys of the map's block once an insert's probe passed the bound and the map
+/// switched (section 4, the owner, 2026-11-01, "Switch, as .NET"; <see cref="SwitchBody"/>): of a string's UTF-8 bytes, of a time of 128 bits its 16 bytes, of a
 /// <c>double</c> or a <c>float</c> the bits of its <c>double</c>, every NaN as one NaN and -0.0 as 0.0, of any other key of one value
 /// widened to 64 bits (<see cref="Word"/>), and of the hashes of a <c>data</c> value's fields, of a list's items or of a union's tag and value, as words.
 /// </summary>
@@ -20,17 +22,55 @@ public sealed partial class Emitter
     // the IR types of the entries defined in the module
     private readonly HashSet<string> entries = new(StringComparer.Ordinal);
 
-    /// <summary>The IR type of an entry in a slot of the map's block.</summary>
+    /// <summary>The map values a loop over a map holds, by the function they are values of: the end of their region ends the loop's hold of the block (<c>MapWalk</c>).</summary>
+    private readonly HashSet<(IrFunction Function, string Value)> walkedMaps = [];
+
+    /// <summary>
+    /// The IR type of an entry in a slot of the map's block: the hash of its key, the key and the value where the map keeps the hash
+    /// (<see cref="KeepsHash"/>), else the key and the value.
+    /// </summary>
     private string EntryType(MapType type)
     {
         var name = $"%\"entry.{Lower.Mangle(type)}\"";
         if (entries.Add(name))
         {
-            module.Global($"{name} = type {{ i64, {Ir(type.Key)}, {Ir(type.Value)} }}");
+            module.Global(KeepsHash(type.Key) ? $"{name} = type {{ i64, {Ir(type.Key)}, {Ir(type.Value)} }}" : $"{name} = type {{ {Ir(type.Key)}, {Ir(type.Value)} }}");
         }
 
         return name;
     }
+
+    /// <summary>
+    /// Whether a map of the key type keeps each entry's hash in its slot, the one definition every layout of an entry, every lookup
+    /// and every move of an entry follows. A key of a kind whose hash can read more than one word keeps it, as .NET's
+    /// <c>Dictionary</c> keeps each entry's hash code, so that a growth does not hash the key again: a string's bytes, a time of 128
+    /// bits, a <c>data</c> value's fields, a list's items, a union's tag and value, the fields of an instance that does not compare by
+    /// identity, by its content (K4) or by the fields it names (K5), a value of an interface (K6); a <c>data</c> value of one <c>int</c> keeps it too. A key of one
+    /// word, an integer, a <c>bool</c>, a <c>char</c>, an enum's value, a time of 64 bits, a <c>double</c>, a <c>float</c> or an instance
+    /// that compares by identity, whose hash is the fast hash of the one word, its address for the instance, or SipHash-1-3 under the
+    /// block's keys after the map switched (<see cref="KeyHash"/>), keeps none, as hashbrown's buckets keep none, and a growth hashes it
+    /// again. Measured on issue 157 (item 14): without the hash a <c>Map&lt;int, int&gt;</c> of 1,000,000 entries took its million
+    /// <c>Remove</c>s in half the time and its walk in three quarters, while maps of 200,000 keys of a <c>data</c> value of two strings and
+    /// of a list of 4 <c>int</c>s grew 36% and 31% slower (the owner, 2026-11-02, answer (a) on pull request 210, comment 6573116036: the
+    /// bytes <c>allocation-failed</c> names for a map's block follow the layout, under "Allow, faster wins"; they are the one place a
+    /// program sees it, <c>compiler/README.md</c>).
+    /// </summary>
+    internal static bool KeepsHash(KurzType key) => key switch
+    {
+        PrimitiveType { Kind: Primitive.String } => true,
+        ClassType c => !c.Symbol.ComparesByIdentity, // K4: an instance that compares by identity is hashed by its address
+        InterfaceType => true, // K6 with K13: hashed through its class's table, by the content of an instance whose class compares by it
+        DataType or ListType or UnionType => true,
+        _ => Lower.IrType(key) == "i128",
+    };
+
+    /// <summary>The address of the key of the entry in <paramref name="slot"/>.</summary>
+    private string KeyAt(MapType type, string slot) =>
+        fn.Value($"getelementptr {EntryType(type)}, ptr {slot}, i32 0, i32 {(KeepsHash(type.Key) ? 1 : 0)}");
+
+    /// <summary>The address of the value of the entry in <paramref name="slot"/>.</summary>
+    private string ValueAt(MapType type, string slot) =>
+        fn.Value($"getelementptr {EntryType(type)}, ptr {slot}, i32 0, i32 {(KeepsHash(type.Key) ? 2 : 1)}");
 
     /// <summary>The bytes a slot of the map's block takes, as LLVM lays out its entry.</summary>
     private string EntrySize(MapType type)
@@ -40,7 +80,7 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// The hash of a key under the keys of the map's block: of a string's bytes, of a time of 128 bits' 16 bytes, of any other value of
+    /// The hash of a key under the hash of the map's block, the fast hash or SipHash-1-3 under its keys: of a string's bytes, of a time of 128 bits' 16 bytes, of any other value of
     /// one word's 8 bytes, and of a <c>data</c> value, a list or a union made of words by <see cref="HashBody"/>, so that two keys equal
     /// by <see cref="Equal"/> have one hash (D3).
     /// </summary>
@@ -55,7 +95,30 @@ public sealed partial class Emitter
                     return fn.Value($"call i64 {StdFunction("MapHash")}(ptr {block}, ptr {bytes}, i64 {count})");
                 }
 
-            case DataType or ListType or UnionType:
+            case ClassType c when c.Symbol.ComparesByIdentity:
+                {
+                    // K4: an instance that compares by identity hashes its address, which its count keeps while it is a key
+                    var slot = fn.Alloca("i64", "key");
+                    fn.Emit($"store i64 {fn.Value($"ptrtoint ptr {Address(key, c.Symbol)} to i64")}, ptr {slot}");
+                    return fn.Value($"call i64 {StdFunction("MapHash")}(ptr {block}, ptr {slot}, i64 8)");
+                }
+
+            case ActorType:
+                {
+                    // U12: a reference hashes its actor's number, its second word, which reads no record, so that a reference whose actor
+                    // ended hashes too (section 6, Q10 of comment 6880404917)
+                    var slot = fn.Alloca("i64", "key");
+                    fn.Emit($"store i64 {fn.Value($"extractvalue %kz.actor {key}, 1")}, ptr {slot}");
+                    return fn.Value($"call i64 {StdFunction("MapHash")}(ptr {block}, ptr {slot}, i64 8)");
+                }
+
+            case ClassType c when Layout.Fat(c.Symbol):
+                return HashThroughTable(block, key, c.Symbol); // K13: by the hash of the instance's class
+            case InterfaceType face:
+                hashedThroughInterface.Add(face.Symbol);
+                return HashPair(block, key); // K13 with K6: by the hash of the instance's class, which its table for the interface holds
+
+            case DataType or ListType or UnionType or ClassType:
                 {
                     var name = Helper($"hash.{Lower.Mangle(type)}", "i64", ["ptr", Ir(type)], () => HashBody(type));
                     return fn.Value($"call i64 {name}(ptr {block}, {Ir(type)} {key})");
@@ -90,19 +153,29 @@ public sealed partial class Emitter
         }
     }
 
-    /// <summary>A key of one word as an <c>i64</c>: a signed integer widened by its sign, an unsigned one, a <c>bool</c>, a <c>char</c> and an enum's value by zeros.</summary>
+    /// <summary>A key of one word as an <c>i64</c>: a signed integer widened by its sign, an unsigned one, a <c>bool</c>, a <c>char</c>, an enum's value and a set of flags by zeros.</summary>
     private string Word(string value, KurzType type) => type switch
     {
         _ when Ir(type) == "i64" => value,
-        PrimitiveType { Kind: Primitive.Bool or Primitive.Char } or EnumType => fn.Value($"zext {Ir(type)} {value} to i64"),
+        PrimitiveType { Kind: Primitive.Bool or Primitive.Char } or EnumType or FlagsType => fn.Value($"zext {Ir(type)} {value} to i64"),
         _ => Resize(value, type, Types.IsSigned(type) ? Types.Long : Types.ULong),
     };
 
     /// <summary>
-    /// The helper of the hash of a <c>data</c> value, a list or a union, the map's block in <c>%a0</c> and the value in <c>%a1</c>: the
-    /// SipHash-1-3 of words, one for each field's hash, each item's hash, or the union's tag and its value's hash, and first the number of
-    /// the type a block holds, as <see cref="EqualBody"/> compares them (D3, D15).
+    /// The helper of the hash of a <c>data</c> value, a list, a union or an instance that compares by its fields, the map's block in
+    /// <c>%a0</c> and the value in <c>%a1</c>: the SipHash-1-3 of words, one for each field's hash, each item's hash, or the union's tag
+    /// and its value's hash, and first the number of the type a block holds, as <see cref="EqualBody"/> compares them (D3, D15, K5).
     /// </summary>
+    /// <summary>K13 with M9: the hash of an instance of the class by its address, <c>%a1</c>, under the keys of a map's block, <c>%a0</c>, as <see cref="KeyHash"/> gives it, which the class's table holds.</summary>
+    private string ClassHash(ClassSymbol symbol) => symbol.ComparesByIdentity
+        ? Helper("hash.identity", "i64", ["ptr", "ptr"], () =>
+        {
+            var slot = fn.Alloca("i64", "key");
+            fn.Emit($"store i64 {fn.Value("ptrtoint ptr %a1 to i64")}, ptr {slot}");
+            fn.Return($"i64 {fn.Value($"call i64 {StdFunction("MapHash")}(ptr %a0, ptr {slot}, i64 8)")}");
+        })
+        : Helper($"hash.class.{symbol.Name}", "i64", ["ptr", "ptr"], () => HashBody(new ClassType(symbol)));
+
     private void HashBody(KurzType type)
     {
         var state = fn.Alloca("[5 x i64]", "hash");
@@ -133,7 +206,7 @@ public sealed partial class Emitter
 
             case DataType d when layout.IsBlock(d):
                 {
-                    Add(fn.Value($"zext i32 {fn.Value("load i32, ptr %a1")} to i64"));
+                    Add(fn.Value($"zext i32 {BlockNumber("%a1", d.Symbol)} to i64"));
                     ByNumber("%a1", d.Symbol, held =>
                     {
                         var block = layout.Block(held);
@@ -158,6 +231,16 @@ public sealed partial class Emitter
 
                     break;
                 }
+
+            case ClassType c:
+                foreach (var field in c.Symbol.FieldsThatCount)
+                {
+                    // K5: the hash of the fields that count, so that two instances equal by them have one hash
+                    var pointer = InstanceFieldPointer(c.Symbol, "%a1", c.Symbol.Fields.IndexOf(field));
+                    Add(KeyHash("%a0", fn.Value($"load {Ir(field.Type)}, ptr {pointer}"), field.Type));
+                }
+
+                break;
         }
 
         fn.Return($"i64 {End()}");
@@ -168,10 +251,40 @@ public sealed partial class Emitter
     /// the slot's address, or null where the map has no entry of the key. It reads a group's 8 control bytes as one word and marks
     /// the bytes equal to the hash's control byte as hashbrown's generic group does (a byte after a match can be marked too, which
     /// the comparison of the hash and the key settles); a group with a slot of 255, which holds no entry, ends the probe, and one of
-    /// 128, whose entry was removed, does not.
+    /// 128, whose entry was removed, does not. A probe that passes more than 512 slots, 65 groups without a slot of 255, in a block on
+    /// the fast hash that no loop over a map and no text of a map holds, rehashes the block in place onto SipHash-1-3 and finds the key again under its
+    /// new hash (section 4: a read's lookup, <c>map[key]</c>'s and <c>ContainsKey</c>'s, the owner, 2026-11-02, "lookups count too";
+    /// the bound, and the lookups of <c>m[k] = v</c> and <c>Remove</c>, assumed there; the loop's hold the owner's answer of 2026-11-03,
+    /// and the text's assumed there): past the bound the lookup gives what
+    /// <see cref="FarEntry"/> gives.
     /// </summary>
-    private string FindEntry(MapType type) => Helper($"find.{Lower.Mangle(type)}", "ptr", ["ptr", Ir(type.Key), "i64"], () =>
+    private string FindEntry(MapType type) => Helper($"find.{Lower.Mangle(type)}", "ptr", ["ptr", Ir(type.Key), "i64"], () => ProbeBody(type, far: false));
+
+    /// <summary>
+    /// The helper a lookup past the bound hands its probe to, with the map's block, <c>%a0</c>, the key, <c>%a1</c>, and its hash,
+    /// <c>%a2</c>, alone: where <c>MapLongLookup</c> says the block rehashes, it rehashes it and finds the key again under its new hash;
+    /// where it does not, it probes again from the hash's first group with no bound, passing again the groups the lookup passed. It is
+    /// out of line and cold, and the lookup returns what it gives, so that the lookup does not call itself, keeps neither the test nor a
+    /// second hash in its body, and hands the call none of its loop's values: the lookup stays small enough for its callers to take it
+    /// in.
+    /// </summary>
+    private string FarEntry(MapType type) =>
+        Helper($"far.{Lower.Mangle(type)}", "ptr", ["ptr", Ir(type.Key), "i64"], () => ProbeBody(type, far: true), "noinline", "cold");
+
+    /// <summary>The body of <see cref="FindEntry"/> or, where <paramref name="far"/> is set, of <see cref="FarEntry"/>.</summary>
+    private void ProbeBody(MapType type, bool far)
     {
+        if (far)
+        {
+            var rehash = fn.Label("rehash");
+            var kept = fn.Label("kept");
+            fn.CondBranch(fn.Value($"call i1 {StdFunction("MapLongLookup")}(ptr %a0)"), rehash, kept);
+            fn.Block(rehash);
+            fn.Emit($"call void {Rehash(type)}(ptr %a0)");
+            fn.Return($"ptr {fn.Value($"call ptr {FindEntry(type)}(ptr %a0, {Ir(type.Key)} %a1, i64 {KeyHash("%a0", "%a1", type.Key)})")}");
+            fn.Block(kept);
+        }
+
         const string ones = "72340172838076673"; // 0x0101010101010101
         const string highs = "-9187201950435737472"; // 0x8080808080808080
         module.Declare("declare i64 @llvm.cttz.i64(i64, i1)");
@@ -207,9 +320,17 @@ public sealed partial class Emitter
         var i = fn.Value($"add i64 {position}, {fn.Value($"lshr i64 {fn.Value($"call i64 @llvm.cttz.i64(i64 {left}, i1 true)")}, 3")}");
         fn.Emit($"store i64 {fn.Value($"and i64 {left}, {fn.Value($"sub i64 {left}, 1")}")}, ptr {marks}");
         var slot = fn.Value($"getelementptr {entry}, ptr {slots}, i64 {i}");
-        fn.CondBranch(fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {slot}")}, %a2"), same, check);
+        if (KeepsHash(type.Key))
+        {
+            fn.CondBranch(fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {slot}")}, %a2"), same, check);
+        }
+        else
+        {
+            fn.Branch(same); // the key compared where its byte matches, as hashbrown compares it
+        }
+
         fn.Block(same);
-        var key = fn.Value($"load {Ir(type.Key)}, ptr {fn.Value($"getelementptr {entry}, ptr {slot}, i32 0, i32 1")}");
+        var key = fn.Value($"load {Ir(type.Key)}, ptr {KeyAt(type, slot)}");
         var equal = Equal(key, "%a1", type.Key, 0);
         var hit = fn.Label("hit");
         fn.CondBranch(equal, hit, check);
@@ -221,19 +342,49 @@ public sealed partial class Emitter
         fn.Block(next);
         var stepped = fn.Value($"add i64 {fn.Value($"load i64, ptr {step}")}, 8");
         fn.Emit($"store i64 {stepped}, ptr {step}");
-        fn.Emit($"store i64 {fn.Value($"and i64 {fn.Value($"add i64 {position}, {stepped}")}, {mask}")}, ptr {at}"); // the last group followed by the first
+        var onward = fn.Value($"and i64 {fn.Value($"add i64 {position}, {stepped}")}, {mask}"); // the last group followed by the first
+        if (!far)
+        {
+            var bound = fn.Label("bound");
+            var on = fn.Label("onward");
+            fn.CondBranch(fn.Value($"icmp eq i64 {stepped}, 520"), bound, on); // 65 groups without a slot of 255: past 512 slots (section 4)
+            fn.Block(bound);
+            fn.Return($"ptr {fn.Value($"call ptr {FarEntry(type)}(ptr %a0, {Ir(type.Key)} %a1, i64 %a2)")}");
+            fn.Block(on);
+        }
+
+        fn.Emit($"store i64 {onward}, ptr {at}");
         fn.Branch(group);
         fn.Block(none);
         fn.Return("ptr null");
-    });
+    }
 
-    /// <summary><paramref name="each"/> for the key and the value of every entry of the map's block, in the order of its slots (M10).</summary>
-    private void EachEntry(string block, MapType type, Action<string, string> each)
+    /// <summary>
+    /// The helper that places every entry of the map's block <c>%a0</c> again under its key's hash, in place (<see cref="RehashBody"/>):
+    /// a lookup's past the bound, onto SipHash-1-3, and a copy's of a map whose keys reach a class instance, under the hash the copy took
+    /// from its source with its keys, once the run filled every key it copied (<see cref="FillMap"/>).
+    /// </summary>
+    private string Rehash(MapType type) => Helper($"rehash.{Lower.Mangle(type)}", "void", ["ptr"], () => RehashBody(type));
+
+    /// <summary>
+    /// The body of <see cref="Rehash"/>, which rehashes the map's block, <c>%a0</c>, in place under the hash it is on: onto SipHash-1-3,
+    /// which <c>MapLongLookup</c> marked it as on, or, for a copy, under its source's (<see cref="FillMap"/>),
+    /// as hashbrown's <c>rehash_in_place</c> does, so that every value that holds the block finds its entries: every entry marked as not
+    /// yet placed (<c>MapRehashMark</c>), then, for each slot that holds such an entry, its key's hash under the block's keys, as
+    /// hashbrown's <c>rehash_in_place</c> calls its hasher for the slot, written into the entry where the map keeps the hash
+    /// (<see cref="KeepsHash"/>), and the entry put in the first slot of its probe whose control byte is 255 or 128, or left in its
+    /// own slot where that one is in the same group of 8 (<c>MapRehashPlace</c>), until the slot holds no entry marked so: the one it
+    /// changed places with is the next. A key of one word, whose slot keeps no hash, is so placed by the hash of its key, and every
+    /// key is hashed once.
+    /// </summary>
+    private void RehashBody(MapType type)
     {
         var entry = EntryType(type);
-        var room = fn.Value($"sext i32 {fn.Value($"call i32 {StdFunction("MapRoom")}(ptr {block})")} to i64");
-        var control = fn.Value($"call ptr {StdFunction("MapControl")}(ptr {block})");
-        var slots = fn.Value($"call ptr {StdFunction("MapSlots")}(ptr {block})");
+        var size = EntrySize(type);
+        fn.Emit($"call void {StdFunction("MapRehashMark")}(ptr %a0)");
+        var room = fn.Value($"sext i32 {fn.Value($"call i32 {StdFunction("MapRoom")}(ptr %a0)")} to i64");
+        var control = fn.Value($"call ptr {StdFunction("MapControl")}(ptr %a0)");
+        var slots = fn.Value($"call ptr {StdFunction("MapSlots")}(ptr %a0)");
         var counter = fn.Alloca("i64", "slot");
         fn.Emit($"store i64 0, ptr {counter}");
         var check = fn.Label("slots");
@@ -241,22 +392,85 @@ public sealed partial class Emitter
         var held = fn.Label("entry");
         var next = fn.Label("slot.next");
         var done = fn.Label("slots.done");
+        fn.Branch(check);
         fn.Block(check);
         var i = fn.Value($"load i64, ptr {counter}");
         fn.CondBranch(fn.Value($"icmp slt i64 {i}, {room}"), body, done);
         fn.Block(body);
         var mark = fn.Value($"load i8, ptr {fn.Value($"getelementptr i8, ptr {control}, i64 {i}")}");
-        fn.CondBranch(fn.Value($"icmp sge i8 {mark}, 0"), held, next); // 255 and 128 hold none
+        fn.CondBranch(fn.Value($"icmp eq i8 {mark}, -128"), held, next); // 128: an entry not yet placed under its new hash (MapRehashPlace)
         fn.Block(held);
         var slot = fn.Value($"getelementptr {entry}, ptr {slots}, i64 {i}");
-        var key = fn.Value($"load {Ir(type.Key)}, ptr {fn.Value($"getelementptr {entry}, ptr {slot}, i32 0, i32 1")}");
-        var value = fn.Value($"load {Ir(type.Value)}, ptr {fn.Value($"getelementptr {entry}, ptr {slot}, i32 0, i32 2")}");
-        each(key, value);
-        fn.Branch(next);
+        var hash = KeyHash("%a0", fn.Value($"load {Ir(type.Key)}, ptr {KeyAt(type, slot)}"), type.Key);
+        if (KeepsHash(type.Key))
+        {
+            fn.Emit($"store i64 {hash}, ptr {slot}");
+        }
+
+        fn.Emit($"call void {StdFunction("MapRehashPlace")}(ptr %a0, i64 {size}, i64 {i}, i64 {hash})");
+        fn.Branch(body); // the slot holds the entry placed, none, or the one it changed places with, marked 128
         fn.Block(next);
         fn.Emit($"store i64 {fn.Value($"add i64 {i}, 1")}, ptr {counter}");
         fn.Branch(check);
         fn.Block(done);
+        fn.Return(null);
+    }
+
+    /// <summary><paramref name="each"/> for the key and the value of every entry of the map's block, in the order of its slots (M10).</summary>
+    private void EachEntry(string block, MapType type, Action<string, string> each)
+    {
+        var entry = EntryType(type);
+        var next = fn.Label("slot.next");
+        var done = fn.Label("slots.done");
+        EachSlot(block, entry, next, done, slot =>
+        {
+            var key = fn.Value($"load {Ir(type.Key)}, ptr {KeyAt(type, slot)}");
+            var value = fn.Value($"load {Ir(type.Value)}, ptr {ValueAt(type, slot)}");
+            each(key, value);
+        });
+        fn.Block(done);
+    }
+
+    /// <summary>
+    /// The walk of the slots with an entry of a map's block, of entries of the IR type <paramref name="entry"/>, in the order of
+    /// its slots (M10), as hashbrown's <c>RawIterRange</c> walks them: a group's 8 control bytes read as one word, its slots
+    /// with an entry, whose bytes have the high bit clear, marked as hashbrown's <c>match_full</c> marks them, and taken lowest
+    /// first by counting trailing zeros, each mark cleared before <paramref name="body"/> runs with the slot's address.
+    /// <paramref name="onward"/>, where the body goes on to the next slot, is started here after the body; the walk ends at
+    /// <paramref name="done"/>, which the caller starts.
+    /// </summary>
+    private void EachSlot(string block, string entry, string onward, string done, Action<string> body)
+    {
+        const string highs = "-9187201950435737472"; // 0x8080808080808080
+        module.Declare("declare i64 @llvm.cttz.i64(i64, i1)");
+        var room = fn.Value($"sext i32 {fn.Value($"call i32 {StdFunction("MapRoom")}(ptr {block})")} to i64");
+        var control = fn.Value($"call ptr {StdFunction("MapControl")}(ptr {block})");
+        var slots = fn.Value($"call ptr {StdFunction("MapSlots")}(ptr {block})");
+        var group = fn.Alloca("i64", "group");
+        var marks = fn.Alloca("i64", "full");
+        fn.Emit($"store i64 -8, ptr {group}");
+        fn.Emit($"store i64 0, ptr {marks}");
+        var check = fn.Label("full");
+        var load = fn.Label("group.next");
+        var read = fn.Label("group");
+        var take = fn.Label("slot");
+        fn.Block(check);
+        var left = fn.Value($"load i64, ptr {marks}");
+        fn.CondBranch(fn.Value($"icmp eq i64 {left}, 0"), load, take);
+        fn.Block(load);
+        var at = fn.Value($"add i64 {fn.Value($"load i64, ptr {group}")}, 8");
+        fn.Emit($"store i64 {at}, ptr {group}");
+        fn.CondBranch(fn.Value($"icmp slt i64 {at}, {room}"), read, done);
+        fn.Block(read);
+        var word = fn.Value($"load i64, ptr {fn.Value($"getelementptr i8, ptr {control}, i64 {at}")}");
+        fn.Emit($"store i64 {fn.Value($"and i64 {fn.Value($"xor i64 {word}, -1")}, {highs}")}, ptr {marks}"); // 255 and 128 hold none
+        fn.Branch(check);
+        fn.Block(take);
+        var i = fn.Value($"add i64 {fn.Value($"load i64, ptr {group}")}, {fn.Value($"lshr i64 {fn.Value($"call i64 @llvm.cttz.i64(i64 {left}, i1 true)")}, 3")}");
+        fn.Emit($"store i64 {fn.Value($"and i64 {left}, {fn.Value($"sub i64 {left}, 1")}")}, ptr {marks}");
+        body(fn.Value($"getelementptr {entry}, ptr {slots}, i64 {i}"));
+        fn.Block(onward);
+        fn.Branch(check);
     }
 
     /// <summary>
@@ -272,7 +486,6 @@ public sealed partial class Emitter
         var result = Types.Nullable(type.Value);
         var get = Helper($"get.{Lower.Mangle(type)}", Ir(result), ["ptr", Ir(type.Key)], () =>
         {
-            var entry = EntryType(type);
             var look = fn.Label("look");
             var absent = fn.Label("absent");
             var present = fn.Label("present");
@@ -281,7 +494,7 @@ public sealed partial class Emitter
             var slot = fn.Value($"call ptr {FindEntry(type)}(ptr %a0, {Ir(type.Key)} %a1, i64 {KeyHash("%a0", "%a1", type.Key)})");
             fn.CondBranch(fn.Value($"icmp eq ptr {slot}, null"), absent, present);
             fn.Block(present);
-            var value = fn.Value($"load {Ir(type.Value)}, ptr {fn.Value($"getelementptr {entry}, ptr {slot}, i32 0, i32 2")}");
+            var value = fn.Value($"load {Ir(type.Value)}, ptr {ValueAt(type, slot)}");
             fn.Return($"{Ir(result)} {AsResult(result, type.Value, Retained(value, type.Value), index.Line)}");
             fn.Block(absent);
             fn.Return($"{Ir(result)} {MakeUnion(result, Types.Null, "zeroinitializer")}");
@@ -321,7 +534,6 @@ public sealed partial class Emitter
     /// <summary>The helper of <c>map[key] = value</c>: the place of the map in <c>%a0</c>, the key in <c>%a1</c> and the value in <c>%a2</c>, both of which the map takes over.</summary>
     private void SetBody(MapType type)
     {
-        var entry = EntryType(type);
         var size = EntrySize(type);
         var asked = fn.Alloca("i64", "asked");
         fn.Emit($"store i64 0, ptr {asked}");
@@ -375,12 +587,13 @@ public sealed partial class Emitter
         fn.Block(ready);
         var current = fn.Value("load ptr, ptr %a0");
         var hash = KeyHash(current, "%a1", type.Key);
+        var fast = fn.Value($"call i1 {StdFunction("MapFastHash")}(ptr {current})");
         var slot = fn.Value($"call ptr {FindEntry(type)}(ptr {current}, {Ir(type.Key)} %a1, i64 {hash})");
         var found = fn.Label("found");
         var absent = fn.Label("absent");
         fn.CondBranch(fn.Value($"icmp eq ptr {slot}, null"), absent, found);
         fn.Block(found);
-        Store("%a2", type.Value, fn.Value($"getelementptr {entry}, ptr {slot}, i32 0, i32 2"));
+        Store("%a2", type.Value, ValueAt(type, slot));
         if (Counted(type.Key))
         {
             Release("%a1", type.Key); // the entry keeps its own key
@@ -388,6 +601,17 @@ public sealed partial class Emitter
 
         fn.Return(null);
         fn.Block(absent);
+        var hashed = fn.Alloca("i64", "hash");
+        fn.Emit($"store i64 {hash}, ptr {hashed}");
+        var rehashed = fn.Label("rehashed");
+        var hashKept = fn.Label("hash.kept");
+        var moved = fn.Value($"and i1 {fast}, {fn.Value($"xor i1 {fn.Value($"call i1 {StdFunction("MapFastHash")}(ptr {current})")}, true")}");
+        fn.CondBranch(moved, rehashed, hashKept); // the lookup rehashed the block onto SipHash-1-3 (section 4): the key's hash under it
+        fn.Block(rehashed);
+        fn.Emit($"store i64 {KeyHash(current, "%a1", type.Key)}, ptr {hashed}");
+        fn.Branch(hashKept);
+        fn.Block(hashKept);
+        hash = fn.Value($"load i64, ptr {hashed}");
         var grow = fn.Label("grow");
         var add = fn.Label("add");
         var at = fn.Alloca("ptr", "slot");
@@ -395,7 +619,9 @@ public sealed partial class Emitter
         fn.Emit($"store ptr {taken}, ptr {at}");
         fn.CondBranch(fn.Value($"icmp eq ptr {taken}, null"), grow, add);
         fn.Block(grow);
-        var grown = fn.Value($"call ptr {StdFunction("MapGrow")}(ptr {current}, i64 {size}, ptr {asked})");
+        var grown = KeepsHash(type.Key)
+            ? fn.Value($"call ptr {StdFunction("MapGrow")}(ptr {current}, i64 {size}, ptr {asked})")
+            : fn.Value($"call ptr {Helper($"grow.{Lower.Mangle(type)}", "ptr", ["ptr", "ptr"], () => GrowBody(type))}(ptr {current}, ptr {asked})");
         var keepGrown = fn.Label("grown");
         fn.CondBranch(fn.Value($"icmp eq ptr {grown}, null"), failed, keepGrown);
         fn.Block(keepGrown);
@@ -405,14 +631,92 @@ public sealed partial class Emitter
         fn.Block(add);
         var target = fn.Value("load ptr, ptr %a0");
         var empty = fn.Value($"load ptr, ptr {at}");
-        fn.Emit($"store i64 {hash}, ptr {empty}");
-        fn.Emit($"store {Ir(type.Key)} %a1, ptr {fn.Value($"getelementptr {entry}, ptr {empty}, i32 0, i32 1")}");
-        fn.Emit($"store {Ir(type.Value)} %a2, ptr {fn.Value($"getelementptr {entry}, ptr {empty}, i32 0, i32 2")}");
+        Put(type, empty, hash, "%a1", "%a2");
         fn.Emit($"call void {StdFunction("MapAdded")}(ptr {target})");
+        var tripped = fn.Label("tripped");
+        var done = fn.Label("done");
+        fn.CondBranch(fn.Value($"call i1 {StdFunction("MapTripped")}(ptr {target})"), tripped, done); // the probe passed the bound (section 4)
+        fn.Block(tripped);
+        var switched = Helper($"switch.{Lower.Mangle(type)}", "void", ["ptr"], () => SwitchBody(type));
+        fn.Emit($"call void {switched}(ptr %a0)");
+        fn.Branch(done);
+        fn.Block(done);
         fn.Return(null);
         fn.Block(failed);
         fn.Emit($"call void {RuntimeFunction("AllocationFailed")}(i64 {fn.Value($"load i64, ptr {asked}")})");
         fn.Unreachable();
+    }
+
+    /// <summary>
+    /// The helper that moves the map in the place <c>%a0</c>, whose insert's probe passed the bound on the fast hash, onto SipHash-1-3
+    /// under its block's keys, one time (section 4, the owner, 2026-11-01, "Switch, as .NET"): a block of its slots under SipHash-1-3
+    /// (<c>MapSwitched</c>), every entry moved into it under its key's new hash, as .NET's <c>Resize</c> with new hash codes puts every
+    /// entry again, and the old block freed without letting go of what the entries hold, which the new block holds now.
+    /// </summary>
+    private void SwitchBody(MapType type)
+    {
+        var size = EntrySize(type);
+        var asked = fn.Alloca("i64", "asked");
+        fn.Emit($"store i64 0, ptr {asked}");
+        var block = fn.Value("load ptr, ptr %a0");
+        var made = fn.Value($"call ptr {StdFunction("MapSwitched")}(ptr {block}, i64 {size}, ptr {asked})");
+        var move = fn.Label("move");
+        var failed = fn.Label("failed");
+        fn.CondBranch(fn.Value($"icmp eq ptr {made}, null"), failed, move);
+        fn.Block(move);
+        MoveEntries(type, block, made);
+        fn.Emit($"store ptr {made}, ptr %a0");
+        fn.Return(null);
+        fn.Block(failed);
+        fn.Emit($"call void {RuntimeFunction("AllocationFailed")}(i64 {fn.Value($"load i64, ptr {asked}")})");
+        fn.Unreachable();
+    }
+
+    /// <summary>
+    /// The helper of a growth of a map that keeps no hash (<see cref="KeepsHash"/>), the block in <c>%a0</c> and the place of the bytes
+    /// asked for in <c>%a1</c>: the block <c>MapGrown</c> makes, every entry moved into it under its key's hash taken again, as
+    /// hashbrown's <c>reserve_rehash</c> hashes every key again, and the old block freed; null where the system refuses.
+    /// </summary>
+    private void GrowBody(MapType type)
+    {
+        var made = fn.Value($"call ptr {StdFunction("MapGrown")}(ptr %a0, i64 {EntrySize(type)}, ptr %a1)");
+        var move = fn.Label("move");
+        var failed = fn.Label("failed");
+        fn.CondBranch(fn.Value($"icmp eq ptr {made}, null"), failed, move);
+        fn.Block(move);
+        MoveEntries(type, "%a0", made);
+        fn.Return($"ptr {made}");
+        fn.Block(failed);
+        fn.Return("ptr null");
+    }
+
+    /// <summary>
+    /// Every entry of the block <paramref name="from"/> moved into the block <paramref name="made"/>, which has room for them all, under
+    /// its key's hash in that block, and <paramref name="from"/> freed without letting go of what the entries hold, which
+    /// <paramref name="made"/> holds now: the move of a switch and of a growth that hashes its keys again.
+    /// </summary>
+    private void MoveEntries(MapType type, string from, string made)
+    {
+        var size = EntrySize(type);
+        EachEntry(from, type, (key, value) =>
+        {
+            var hash = KeyHash(made, key, type.Key);
+            var slot = fn.Value($"call ptr {StdFunction("MapEmpty")}(ptr {made}, i64 {hash}, i64 {size})"); // never null: the block has the slots the entries need
+            Put(type, slot, hash, key, value);
+        });
+        fn.Emit($"call void {StdFunction("MapFree")}(ptr {from}, i64 {size})");
+    }
+
+    /// <summary>The entry of <paramref name="key"/> and <paramref name="value"/> written into <paramref name="slot"/>, with its hash where the map keeps it.</summary>
+    private void Put(MapType type, string slot, string hash, string key, string value)
+    {
+        if (KeepsHash(type.Key))
+        {
+            fn.Emit($"store i64 {hash}, ptr {slot}");
+        }
+
+        fn.Emit($"store {Ir(type.Key)} {key}, ptr {KeyAt(type, slot)}");
+        fn.Emit($"store {Ir(type.Value)} {value}, ptr {ValueAt(type, slot)}");
     }
 
     /// <summary>
@@ -467,9 +771,10 @@ public sealed partial class Emitter
     /// with the count the map held of it, or <c>null</c>
     /// where the map has no entry of the key, as Rust's <c>HashMap::remove</c> gives <c>Option&lt;V&gt;</c> (section 4, the owner,
     /// 2026-10-30, "C# names, Rust's Remove"). Only a map with the key's entry is written: a block other values hold is copied first
-    /// (M3), the entry lets go of its own key, and its slot's control byte becomes 255 or 128 (<c>MapErase</c>, as hashbrown's
-    /// <c>erase</c>). The key is made before the place and takes no count where it is read from a variable, a field or an item: what it
-    /// was read from keeps it while the helper runs, since <c>CollectionPlace</c> copies a block on the path only where other values
+    /// (M3), the entry taken from the copy's slot at the offset the lookup found it at in the block, since the copy holds the block's
+    /// bytes (<c>MapCopy</c>), the entry lets go of its own key, and its slot's control byte becomes 255 or 128 (<c>MapErase</c>, as
+    /// hashbrown's <c>erase</c>). The key is made before the place and takes no count where it is read from a variable, a field or an
+    /// item: what it was read from keeps it while the helper runs, since <c>CollectionPlace</c> copies a block on the path only where other values
     /// hold it (M3), and those keep the block the key was read from; <c>ListTests</c> holds <c>n.Counts.Remove(n.Name)</c>, the copy of a
     /// shared map block with a key read from a field, whose literal holds no block of its own, and <c>built.Counts.Remove(built.Name)</c>,
     /// the same with a key made while the program runs, which holds one.
@@ -482,7 +787,6 @@ public sealed partial class Emitter
         var result = Types.Nullable(type.Value);
         var remove = Helper($"remove.{Lower.Mangle(type)}", Ir(result), ["ptr", Ir(type.Key)], () =>
         {
-            var entry = EntryType(type);
             var asked = fn.Alloca("i64", "asked");
             fn.Emit($"store i64 0, ptr {asked}");
             var block = fn.Value("load ptr, ptr %a0");
@@ -497,11 +801,20 @@ public sealed partial class Emitter
             fn.Block(found);
             OwnBlock(type, asked);
             var current = fn.Value("load ptr, ptr %a0");
-            var own = fn.Value($"call ptr {FindEntry(type)}(ptr {current}, {Ir(type.Key)} %a1, i64 {hash})"); // the same slot of a copy
-            var value = fn.Value($"load {Ir(type.Value)}, ptr {fn.Value($"getelementptr {entry}, ptr {own}, i32 0, i32 2")}");
+            var copied = fn.Label("in.copy");
+            var take = fn.Label("take");
+            var at = fn.Alloca("ptr", "own");
+            fn.Emit($"store ptr {slot}, ptr {at}");
+            fn.CondBranch(fn.Value($"icmp eq ptr {current}, {block}"), take, copied); // the block found in, where no other value held it
+            fn.Block(copied);
+            var offset = fn.Value($"sub i64 {fn.Value($"ptrtoint ptr {slot} to i64")}, {fn.Value($"ptrtoint ptr {block} to i64")}");
+            fn.Emit($"store ptr {fn.Value($"getelementptr i8, ptr {current}, i64 {offset}")}, ptr {at}"); // the same slot of the copy, at its offset in the block
+            fn.Block(take);
+            var own = fn.Value($"load ptr, ptr {at}");
+            var value = fn.Value($"load {Ir(type.Value)}, ptr {ValueAt(type, own)}");
             if (Counted(type.Key))
             {
-                Release(fn.Value($"load {Ir(type.Key)}, ptr {fn.Value($"getelementptr {entry}, ptr {own}, i32 0, i32 1")}"), type.Key);
+                Release(fn.Value($"load {Ir(type.Key)}, ptr {KeyAt(type, own)}"), type.Key);
             }
 
             fn.Emit($"call void {StdFunction("MapErase")}(ptr {current}, ptr {own}, i64 {EntrySize(type)})");
@@ -511,6 +824,48 @@ public sealed partial class Emitter
         });
         return fn.Value($"call {Ir(result)} {remove}(ptr {CollectionPlace(receiver)}, {Ir(type.Key)} {key})");
     }
+
+    /// <summary>N5: the helper that gives the place of the value of the key's entry in the map's block in <c>%a0</c>, read in place, or null where the map has no entry of the key.</summary>
+    private string EntryPeek(MapType type) => Helper($"peek.{Lower.Mangle(type)}", "ptr", ["ptr", Ir(type.Key)], () =>
+    {
+        var look = fn.Label("look");
+        var absent = fn.Label("absent");
+        var present = fn.Label("present");
+        fn.CondBranch(fn.Value("icmp eq ptr %a0, null"), absent, look);
+        fn.Block(look);
+        var slot = fn.Value($"call ptr {FindEntry(type)}(ptr %a0, {Ir(type.Key)} %a1, i64 {KeyHash("%a0", "%a1", type.Key)})");
+        fn.CondBranch(fn.Value($"icmp eq ptr {slot}, null"), absent, present);
+        fn.Block(present);
+        fn.Return($"ptr {ValueAt(type, slot)}");
+        fn.Block(absent);
+        fn.Return("ptr null");
+    });
+
+    /// <summary>
+    /// N5, M3: the helper that gives the place of the value of the key's entry, the key in <c>%a1</c>, of the map at the place in
+    /// <c>%a0</c>, for a <c>mut</c> call after <c>?.</c> that changes the value, as Rust's <c>get_mut</c> gives it: a block other values hold
+    /// is copied first (<see cref="OwnBlock"/>), and the value is the copy's at the offset the lookup found it at in the block, as
+    /// <see cref="EmitMapRemove"/> takes it; the entry is there, which the read before the call tested.
+    /// </summary>
+    private string EntryPlace(MapType type) => Helper($"entry.{Lower.Mangle(type)}", "ptr", ["ptr", Ir(type.Key)], () =>
+    {
+        var asked = fn.Alloca("i64", "asked");
+        fn.Emit($"store i64 0, ptr {asked}");
+        var block = fn.Value("load ptr, ptr %a0");
+        var slot = fn.Value($"call ptr {FindEntry(type)}(ptr {block}, {Ir(type.Key)} %a1, i64 {KeyHash(block, "%a1", type.Key)})");
+        OwnBlock(type, asked);
+        var current = fn.Value("load ptr, ptr %a0");
+        var copied = fn.Label("in.copy");
+        var take = fn.Label("take");
+        var at = fn.Alloca("ptr", "own");
+        fn.Emit($"store ptr {slot}, ptr {at}");
+        fn.CondBranch(fn.Value($"icmp eq ptr {current}, {block}"), take, copied); // the block found in, where no other value held it
+        fn.Block(copied);
+        var offset = fn.Value($"sub i64 {fn.Value($"ptrtoint ptr {slot} to i64")}, {fn.Value($"ptrtoint ptr {block} to i64")}");
+        fn.Emit($"store ptr {fn.Value($"getelementptr i8, ptr {current}, i64 {offset}")}, ptr {at}"); // the same slot of the copy, at its offset in the block
+        fn.Block(take);
+        fn.Return($"ptr {ValueAt(type, fn.Value($"load ptr, ptr {at}"))}");
+    });
 
     /// <summary>
     /// M9: <c>map.ContainsKey(key)</c>, whether the map has an entry of the key, as C#'s <c>Dictionary.ContainsKey</c>. The map is read
@@ -619,47 +974,33 @@ public sealed partial class Emitter
 
         var entry = EntryType(type);
         var walk = fn.Label("walk");
-        var check = fn.Label("check");
-        var mark = fn.Label("slot");
         var body = fn.Label("for");
         var onward = fn.Label("onward");
         var exit = fn.Label("endfor");
         fn.CondBranch(fn.Value($"icmp eq ptr {map}, null"), exit, walk);
         fn.Block(walk);
-        var room = fn.Value($"sext i32 {fn.Value($"call i32 {StdFunction("MapRoom")}(ptr {map})")} to i64");
-        var control = fn.Value($"call ptr {StdFunction("MapControl")}(ptr {map})");
-        var entries = fn.Value($"call ptr {StdFunction("MapSlots")}(ptr {map})");
-        var counter = fn.Alloca("i64", "slot");
-        fn.Emit($"store i64 0, ptr {counter}");
-        fn.Block(check);
-        var i = fn.Value($"load i64, ptr {counter}");
-        fn.CondBranch(fn.Value($"icmp slt i64 {i}, {room}"), mark, exit);
-        fn.Block(mark);
-        var held = fn.Value($"icmp sge i8 {fn.Value($"load i8, ptr {fn.Value($"getelementptr i8, ptr {control}, i64 {i}")}")}, 0"); // 255 and 128 hold none
-        var full = fn.Label("entry");
-        fn.CondBranch(held, full, onward);
-        fn.Block(full);
-        var slot = fn.Value($"getelementptr {entry}, ptr {entries}, i64 {i}");
-        var k = fn.Value($"load {Ir(type.Key)}, ptr {fn.Value($"getelementptr {entry}, ptr {slot}, i32 0, i32 1")}");
-        var v = fn.Value($"load {Ir(type.Value)}, ptr {fn.Value($"getelementptr {entry}, ptr {slot}, i32 0, i32 2")}");
-        if (whole is null)
+        fn.Emit($"call void {StdFunction("MapWalk")}(ptr {map}, i32 1)"); // a lookup inside the loop rehashes no block it holds (section 4)
+        walkedMaps.Add((fn, map));
+        EachSlot(map, entry, onward, exit, slot =>
         {
-            fn.Emit($"store {Ir(type.Key)} {k}, ptr {key}");
-            fn.Emit($"store {Ir(type.Value)} {v}, ptr {value}");
-        }
-        else
-        {
-            var pair = fn.Value($"insertvalue {Ir(whole)} {fn.Value($"insertvalue {Ir(whole)} poison, {Ir(type.Key)} {k}, 0")}, {Ir(type.Value)} {v}, 1");
-            fn.Emit($"store {Ir(whole)} {pair}, ptr {slots[Model.DeclarationOf(f)]}");
-        }
-        fn.Branch(body);
-        fn.Block(body);
-        loops.Push((exit, onward, regions.Count, scopes.Count));
-        EmitBlock(f.Body);
-        loops.Pop();
-        fn.Block(onward);
-        fn.Emit($"store i64 {fn.Value($"add i64 {fn.Value($"load i64, ptr {counter}")}, 1")}, ptr {counter}");
-        fn.Branch(check);
+            var k = fn.Value($"load {Ir(type.Key)}, ptr {KeyAt(type, slot)}");
+            var v = fn.Value($"load {Ir(type.Value)}, ptr {ValueAt(type, slot)}");
+            if (whole is null)
+            {
+                fn.Emit($"store {Ir(type.Key)} {k}, ptr {key}");
+                fn.Emit($"store {Ir(type.Value)} {v}, ptr {value}");
+            }
+            else
+            {
+                var pair = fn.Value($"insertvalue {Ir(whole)} {fn.Value($"insertvalue {Ir(whole)} poison, {Ir(type.Key)} {k}, 0")}, {Ir(type.Value)} {v}, 1");
+                fn.Emit($"store {Ir(whole)} {pair}, ptr {slots[Model.DeclarationOf(f)]}");
+            }
+            fn.Branch(body);
+            fn.Block(body);
+            loops.Push((exit, onward, regions.Count, scopes.Count));
+            EmitBlock(f.Body);
+            loops.Pop();
+        });
         fn.Block(exit);
     }
 
@@ -695,7 +1036,10 @@ public sealed partial class Emitter
 
     /// <summary>
     /// A6: the text of a map, each entry as <c>key: value</c> between <c>[</c> and <c>]</c> with <c>, </c> between them, in the order
-    /// of its slots (M10), joined by the runtime's <c>ListText</c> from a buffer of the entries' texts; <c>[]</c> without entries.
+    /// of its slots (M10), joined by the runtime's <c>ListText</c> from a buffer of the entries' texts; <c>[]</c> without entries. The
+    /// walk counts itself on the block as a loop over a map does (<c>MapWalk</c>), since a class's <c>Text()</c> it calls for a key or a
+    /// value can look a key up in a map that holds the block, and a rehash under the walk would skip an entry or give one twice
+    /// (section 4, assumed there).
     /// </summary>
     private string MapText(string value, MapType type, int line)
     {
@@ -713,6 +1057,7 @@ public sealed partial class Emitter
             var buffer = fn.Value($"call ptr {RuntimeFunction("Allocate")}(i64 {bytes})");
             var at = fn.Alloca("i64", "at");
             fn.Emit($"store i64 0, ptr {at}");
+            fn.Emit($"call void {StdFunction("MapWalk")}(ptr %a0, i32 1)"); // a lookup a `Text()` makes rehashes no block the text walks (section 4)
             EachEntry("%a0", type, (k, v) =>
             {
                 var text = Joined([PieceOf(k, type.Key, line), LiteralPiece(": "), PieceOf(v, type.Value, line)]);
@@ -720,6 +1065,7 @@ public sealed partial class Emitter
                 fn.Emit($"store %kz.str {text}, ptr {fn.Value($"getelementptr %kz.str, ptr {buffer}, i64 {i}")}");
                 fn.Emit($"store i64 {fn.Value($"add i64 {i}, 1")}, ptr {at}");
             });
+            fn.Emit($"call void {StdFunction("MapWalk")}(ptr %a0, i32 -1)");
             var joined = fn.Value($"call %kz.str {RuntimeFunction("ListText")}(ptr {buffer}, i64 {wide})");
 
             // the entries' texts, which the joined text holds no count of

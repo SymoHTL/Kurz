@@ -1,0 +1,23 @@
+// expect: output
+// | 1
+// | Other 9
+// rules: S3, S5
+
+void | IoError Show() {
+    // a read of one byte fills the file's buffer with the 20 bytes the file holds; its close drops the 19 no read took, and a read
+    // after it is S5's error and takes none of them
+    File.WriteAll("read-buffer-close.txt", "abcdefghijklmnopqrst".Bytes)
+    f = File.Open("read-buffer-close.txt")
+    File.Delete("read-buffer-close.txt")
+    mut read = Bytes()
+    print(f.Read(mut read, 1))
+    f.Close()
+    match f.Read(mut read, 1) {
+        int n => print(n)
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+}
+
+Show() else {
+    IoError e => print(e)
+}

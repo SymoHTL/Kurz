@@ -279,7 +279,7 @@ parameter is the success case (§5, the owner, 2026-10-31, "Unwrap: T = int"). A
 written union holds a type parameter, `void F<T>(T | NotFound x)`, keeps the cases where it names one
 beyond the success, as a variable of that type, and `T` is inferred from the success (§5, the owner,
 2026-10-31, "Keep, infer T = int"). A parameter whose union names some of the call's cases beyond the
-success and not all is `type-mismatch` where the call's name has one function, as for a variable; a parameter of the success case or of a type it converts to
+success and not all is `type-mismatch` where the name of the function that takes the argument has one function, as for a variable; a parameter of the success case or of a type it converts to
 unwraps the call, a union that names no case of the call beyond the success, `int | string` for an
 `int | NotFound` call, among them, at a parameter as at a variable; a lambda's and a function value's parameter and a named argument follow the same
 rule; and a call inside an expression, `Show(Find(1) + 1)`, unwraps; a list literal takes its written item
@@ -289,12 +289,42 @@ case at one that unwraps it, so that the two functions of "The union one" both f
 functions that fit with a widening, neither exactly, are `ambiguous-call` (F13), both of them keeping
 the cases or one keeping them and one unwrapping the call, `Show(long n)` beside
 `Show(long | NotFound x)`; and a call that fits none of two or more functions of its name is
-`argument-mismatch` (F13), and one that does not fit the one function of its name `type-mismatch`
-(T1), each alone, with no `unlisted-case` for a case of a call among its arguments beside it (E1) *(assumed, §5: the
+`argument-mismatch` (F13), and one with an argument of a type the one function of its name does not
+take `type-mismatch` (T1), each alone, with no `unlisted-case` for a case of a call among its arguments beside it (E1) *(assumed, §5: the
 defaults of the change's product pass and the readings its reviews left)*. A parameter whose type is a union by a type argument written at the call,
 `Same<int | NotFound>(Find(1))`, or by the type of the list a method is called on, `xs.Add(Find(1))`
 on a `List<int | NotFound>`, is a written union and keeps the cases, so that a call unwraps at a type
-parameter where the arguments infer it *(assumed, §5: a reading of the change)*.
+parameter where the arguments infer it (§5, the owner, 2026-11-01, "Keep the cases"). A parameter whose
+union holds a type parameter takes from a call that keeps the cases its success alone, so that
+`Report(Find(2))` with `void Report<T>(T | NotFound found)` and a `Find` of `int | NotFound | Rejected`
+gives `T` = `int`, and `Rejected`, which the union does not name, makes the call `type-mismatch` (T1),
+as for a variable of `int | NotFound` (§5, the owner, 2026-11-01, "T = success only"); an argument that
+is no call binds the type parameter to its own type less the cases the union names, a variable of
+`int | NotFound | Rejected` giving `T` = `int | Rejected` (§5, the owner, 2026-11-01, "T = int |
+Rejected, as built"). Where another case of the union holds the type parameter, an argument of that
+case's shape is read through it, before the readings of an argument that is no call above and of a
+literal below, so that `void Wide<T>(T | List<T> x)` with a `List<int>` gives `T` =
+`int` (§5, the owner, 2026-11-01, "Same shape first"). A union with a type parameter that names no case
+of the call beyond the success unwraps the call, and a literal of a type the union does not name binds
+the type parameter to its own type, as at a bare type parameter (T27), so that `F(Find(1))` and `F(5)` with `void F<T>(T | string x)`
+both give `T` = `int` (§5, the owner, 2026-11-01, "Bind T = int in both", asked of `F(Find(1))` and
+`F(5)` alone). A list literal of calls is
+read as such a call is: of `Show(List<int> xs)` and `Show(List<int | NotFound> xs)`, `Show([Find(1)])`
+runs the one whose item type keeps the cases (§5, the owner, 2026-11-01, "The union one"). The shapes are
+the four that the inference reads inside a type, and no other: a list, a map, a `data` type of the same
+name and a function type of the same count of parameters; an argument union with cases of both shapes
+gives each case of a shape to the case of that shape and the rest to the bare type parameter, and where
+the two give the type parameter different types, `string | List<int>` for `T | List<T>`, the call is
+`cannot-infer` (T27); a literal of a case the union
+names, `F("a")`, is `cannot-infer`, as a variable of `string` is; a variable of `int | bool` passed to
+`F` gives `T` = `int | bool`; two type parameters in one union, `void G<T, U>(T | U | NotFound x)`, are
+`cannot-infer` (T27); a list literal fits a parameter exactly by the whole union of each item call whose
+cases the item type keeps, and by the literal's own item type for every other item, a call the item type
+unwraps among them, so that `[Find(1), 2]` runs `Show(List<int> xs)`; among the functions a list literal
+of calls fits, exactness decides first and keeping the cases only among those that fit exactly, as for a
+call passed directly; and two functions whose item types keep the cases with a widening are
+`ambiguous-call` (F13) *(assumed, §5: the defaults of the questions on O4 of 2026-11-01 and of their
+product pass, and the readings the review of the change left)*.
 
 Case: [outcomes/match-call.kz](../corpus/outcomes/match-call.kz)
 ```kurz
@@ -469,6 +499,7 @@ void Report(int | NotFound found) {
 }
 
 // the parameter names `NotFound` and not `Invalid`, so it does not hold the call's cases
+// `Report` is the one function of its name, so the call is `type-mismatch`, not `argument-mismatch` (F13)
 Report(Find(1))
 ```
 
@@ -672,6 +703,218 @@ void Report(List<int | NotFound> items) {
 Report([Find(1), Find(2)])
 ```
 
+Case: [outcomes/generic-union-takes-the-success.kz](../corpus/outcomes/generic-union-takes-the-success.kz)
+```kurz
+data NotFound
+data Rejected
+
+int | NotFound | Rejected Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    if id == 2 {
+        return Rejected
+    }
+    return NotFound
+}
+
+void Report<T>(T | NotFound found) {
+    match found {
+        NotFound => print("none")
+        else => print("found")
+    }
+}
+
+// `T` is the success alone, `int`, and `Rejected`, which the union does not name, does not fit `int | NotFound`
+Report(Find(2))
+```
+
+Case: [outcomes/generic-union-variable-binds-the-rest.kz](../corpus/outcomes/generic-union-variable-binds-the-rest.kz)
+```kurz
+data NotFound
+data Rejected
+
+int | NotFound | Rejected Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    if id == 2 {
+        return Rejected
+    }
+    return NotFound
+}
+
+List<T> Wrap<T>(T | NotFound found) => List<T>()
+
+int | NotFound | Rejected got = Find(2)
+// a variable is no call: `T` is its type less the case the union names, `int | Rejected`
+List<int | Rejected> kept = Wrap(got)
+print(kept)
+```
+
+Case: [outcomes/generic-union-same-shape-first.kz](../corpus/outcomes/generic-union-same-shape-first.kz)
+```kurz
+List<T> Wide<T>(T | List<T> x) => List<T>()
+
+List<int> xs = [1, 2]
+// the list is read through the case of its shape, `List<T>`: `T` is `int`, and the result a `List<int>`
+List<int> ys = Wide(xs)
+print(ys)
+```
+
+Case: [outcomes/generic-union-same-shape-conflict.kz](../corpus/outcomes/generic-union-same-shape-conflict.kz)
+```kurz
+void Wide<T>(T | List<T> x) {
+    print(1)
+}
+
+string | List<int> v = "a"
+// the list's case gives `T` = `int` through `List<T>`, and the rest gives `T` = `string`: two types for one type parameter
+Wide(v)
+```
+
+Case: [outcomes/generic-union-unwraps-a-call.kz](../corpus/outcomes/generic-union-unwraps-a-call.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+List<T> F<T>(T | string x) => List<T>()
+
+int | NotFound Run() {
+    // `T | string` names no case of the call beyond its success: the call unwraps, and `T` is `int`
+    List<int> got = F(Find(1))
+    print(got)
+    return 1
+}
+
+match Run() {
+    int n => print(n)
+    NotFound => print("none")
+}
+```
+
+Case: [outcomes/generic-union-literal.kz](../corpus/outcomes/generic-union-literal.kz)
+```kurz
+List<T> F<T>(T | string x) => List<T>()
+
+// the literal binds `T` to its own type, as at a bare `T`: `int`
+List<int> got = F(5)
+print(got)
+```
+
+Case: [outcomes/keep-items-the-union-one.kz](../corpus/outcomes/keep-items-the-union-one.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+void Show(List<int> xs) {
+    print("the items")
+}
+
+void Show(List<int | NotFound> xs) {
+    print("the union")
+}
+
+int | NotFound Run() {
+    // a list literal of calls is read as such a call: the function whose item type keeps the cases fits it exactly, and wins
+    Show([Find(1)])
+    return 1
+}
+
+match Run() {
+    int n => print(n)
+    NotFound => print("none")
+}
+```
+
+Case: [outcomes/keep-written-type-argument.kz](../corpus/outcomes/keep-written-type-argument.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+T Same<T>(T x) => x
+
+// a type argument written as a union keeps the cases of the call
+match Same<int | NotFound>(Find(2)) {
+    int n => print(n)
+    NotFound => print("none")
+}
+```
+
+Case: [outcomes/keep-list-item-type.kz](../corpus/outcomes/keep-list-item-type.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+// the item type of the list a method is called on is a written union, and keeps the cases of the call
+mut List<int | NotFound> ys = []
+ys.Add(Find(1))
+ys.Add(Find(2))
+print(ys)
+```
+
+Case: [outcomes/generic-union-two-parameters.kz](../corpus/outcomes/generic-union-two-parameters.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+void G<T, U>(T | U | NotFound x) {
+    print("g")
+}
+
+// two type parameters in one union: neither is inferred, so the call is `cannot-infer` unless it writes them
+G(Find(1))
+```
+
+Case: [outcomes/generic-union-variable-own-type.kz](../corpus/outcomes/generic-union-variable-own-type.kz)
+```kurz
+List<T> F<T>(T | string x) => List<T>()
+
+int | bool got = 1
+// a variable binds `T` to its own type, which names no case of the union: `int | bool`
+List<int | bool> kept = F(got)
+print(kept)
+```
+
+Case: [outcomes/generic-union-literal-of-a-named-case.kz](../corpus/outcomes/generic-union-literal-of-a-named-case.kz)
+```kurz
+List<T> F<T>(T | string x) => List<T>()
+
+// a literal of the case the union names leaves `T` nothing, as a variable of `string` does
+got = F("a")
+print(got)
+```
+
 ### O5 (decided, §5) Postfix `else`
 
 `call else { Case => ... }` handles the listed cases at the call. A case that is not listed
@@ -681,6 +924,14 @@ case is `void` (O10) there is no value to recover with, and an arm is a statemen
 statements between braces, after which the program goes on after the call; `print("none")` in
 O10's case is such an arm. A block of statements is allowed in every arm; its last statement is
 what the arm does. *(proposed: the record shows one statement per arm)*
+An arm is read as an arm of `match` (C4): one that names an interface the call's cases implement,
+or a class or a `data` type they derive from, covers those cases, as C#'s `catch (IOException e)`
+catches the exceptions derived from its type (§5, the owner, 2026-11-09, #408, comment 6748445211,
+"Cover, as match does", against `type-mismatch` as built); one that names a type the call cannot
+return beside its success is `type-mismatch` (T1), as such an arm of `match` is. An arm `void =>`
+over a call whose success is another case takes the call's `void` case, which has no payload and
+gives the arm nothing to hold, as the `void` arm of `match` does (O10) *(assumed: §5's `void` case
+read with C4)*.
 
 Case: [outcomes/else-recover.kz](../corpus/outcomes/else-recover.kz)
 ```kurz
@@ -779,6 +1030,137 @@ value = Find(2) else {
 print(value)
 ```
 
+An `else` with no arms handles no case: after a call with cases each of them propagates, as a case no
+arm lists does, so that in top-level code each is `unlisted-case` (O9); after a call with no case beside
+its success nothing can reach it, which is `unreachable-arm` at the line of
+the `else`, the error an `else` arm gets there (§5, the owner, 2026-11-02).
+
+Case: [outcomes/else-empty-propagates.kz](../corpus/outcomes/else-empty-propagates.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+// an `else` with no arms after a call with cases handles none of them: each propagates
+int | NotFound Pass(int id) {
+    value = Find(id) else {
+    }
+    return value
+}
+
+match Pass(1) {
+    int n => print(n)
+    NotFound => print("not found")
+}
+match Pass(2) {
+    int n => print(n)
+    NotFound => print("not found")
+}
+```
+
+Case: [outcomes/else-empty-no-case.kz](../corpus/outcomes/else-empty-no-case.kz)
+```kurz
+int Plain() => 1
+
+// an `else` with no arms after a call with no case beside its success: nothing can reach it
+y = Plain() else {
+}
+print(y)
+```
+
+Case: [outcomes/else-interface-arm.kz](../corpus/outcomes/else-interface-arm.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+data NotFound
+
+int | Dot | Square | NotFound Find(int id) {
+    if id == 1 {
+        return Dot()
+    }
+    if id == 2 {
+        return Square(3)
+    }
+    if id == 3 {
+        return NotFound
+    }
+    return id
+}
+
+int Size(int id) {
+    value = Find(id) else {
+        Shape s => s.Area()
+        NotFound => 0
+    }
+    return value
+}
+
+print(Size(1))
+print(Size(2))
+print(Size(3))
+print(Size(7))
+```
+
+Case: [outcomes/else-arm-no-case.kz](../corpus/outcomes/else-arm-no-case.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+value = Find(2) else {
+    string s => 0
+    NotFound => 0
+}
+print(value)
+```
+
+Case: [outcomes/else-void-arm.kz](../corpus/outcomes/else-void-arm.kz)
+```kurz
+data Circle(int R)
+data NotFound
+
+Circle | void | NotFound Find(int id) {
+    if id == 1 {
+        return Circle(1)
+    }
+    return NotFound
+}
+
+int R(int id) {
+    Circle c = Find(id) else {
+        void => return 0
+        NotFound => {
+            print("not found")
+            Circle(5)
+        }
+    }
+    return c.R
+}
+
+print(R(1))
+print(R(2))
+```
+
 ### O6 (decided, §5, §6) Exceptions
 
 An exception is for a situation the function cannot recover from. There is no `catch`. An
@@ -797,20 +1179,272 @@ Case: [outcomes/else-throw.kz](../corpus/outcomes/else-throw.kz)
 form. It is a statement and can stand wherever one can. As an arm of `else` it can also stand
 alone (O5): a bare `throw` there throws the case value that reached the arm, so the arm
 `NotFound => throw` throws the `NotFound`. A bare `throw` anywhere else is the compile error
-`throw-needs-value`: there is no value it could mean. *(proposed)* When a supervisor reads what
+`throw-needs-value`: there is no value it could mean. So is one in the arm of a `void` case, which
+holds no value to throw, "a bare `throw` throws the case its arm took, and a `void` case holds none
+(O7)" *(assumed: §5, issue 641, comment 7165561768)*. So is one in an arm `else` that takes a
+`void` case no arm before it handled, "a bare `throw` throws the case its arm took, and `else`
+here takes the `void` case, which holds none (O7)", while an arm `void =>` before it leaves `else`
+the other cases *(assumed: §5, issue 650, comment 7176868566)*. *(proposed)* A bare `throw` in a lambda is one of these, a lambda
+inside an arm of `else` too, since the lambda's body is not the arm *(assumed: as §5 marks it)*. When a supervisor reads what
 was thrown as the `Reason` of a crashed child, its type is the union of everything the
 child's code can throw, found over the whole program (the owner, 2026-10-03, against a fixed type
-that carries the text and the place, and against limiting `throw` to `data` values and text). The
+that carries the text and the place, and against limiting `throw` to `data` values and text). Where
+that code makes the text of a value whose type has a generic `data` type derived from it (A3, D6,
+T19), the union holds what the text of each instantiation of the derived type that the program
+builds can throw, and an instantiation the program does not build adds nothing, as Rust's
+monomorphization takes every instance a program builds (§5, the owner, 2026-11-16, #556, comment
+6926485802, against what the text of every type that meets the type parameter's limit throws, and
+against `no-text` at the derivation for a type parameter no limit gives a `Text()`). An
+instantiation the program builds is one with every type argument named that code reached from the
+top-level code or from a `pub` function constructs, a generic one and each `pub` method of an actor
+among them, but in a function that reads its type and that no call copies, which runs nowhere (§5),
+with the code the text of such an instantiation runs *(proposed: §5 does not say what
+the program builds)*. The
 run-time errors of chapter 12 are values of one `data` type of the runtime, a member of every
 such union in every build; the place and the chain id are fields of the `Crashed` case beside
 `Reason`, which is this reference's reading of the record's *(assumed)* sentence that the runtime adds
 them to what was thrown: they travel with the crash, not inside the thrown value; a
 thrown class instance is moved out of the dying child's heap into the supervisor's
 with everything it reaches, which is the cost, paid once per such crash (the owner, 2026-10-04,
-against a compile error for a thrown class instance). The supervisors
-themselves are outside this reference. The bare `throw` of an `else` arm is the `throw` that
+against a compile error for a thrown class instance). The block that reads the crash, its
+`Reason` among it, is U28 to U34 of chapter 19, with the names of the runtime's type, its kinds and
+the order of the union's cases (U30) *(assumed: as §5 marks it)*. The bare `throw` of an `else` arm is the `throw` that
 raised (E3): it throws the case value that reached the arm, and nothing is raised a second time,
 because nothing catches.
+
+A bare `throw` is a use of the arm's name, the case it throws being that name's value: after a `move`
+that may have ended the name on a path that reaches the `throw`, it is `used-after-move` at the
+`throw`, naming the line of the `move`, as U12 has it for every use and as rustc refuses a use of a
+value after its move (E0382) (§5, the owner, 2026-11-20, issue 596, comment 7051500690). It holds for
+every type of the name, on every path on which the name may have moved, with U12's message, and an
+arm's name is declared without `mut` (V7), so that no assignment makes it live again *(assumed, §5:
+the readings of the product pass on issue 596, comment 7055001448)*. A thrown instance of a class
+that neither declares nor inherits a `Text()` (A9) is allowed, and the error line of `thrown` prints
+its class's name where a thrown value's text stands (chapter 12), for a `throw` of the instance and
+for a bare `throw` of such a case alike (§5, the owner, 2026-11-20, issue 598, comment 7051500939).
+The name is the bare name of the instance's own class, a derived instance thrown as its base giving
+its own, and a `print` of a `Reason` whose union holds such a class stays `no-text`, as A7 has it
+(§5, the owner, 2026-11-21, issue 598, comment 7060156252, Q2 and Q3 of comment 7055011193). A thrown
+value that holds such an instance, a `data` value or a list, is allowed and has the text A3 and A4
+derive from what it holds, the instance's part of it being its class's name (§5, the owner,
+2026-11-21, comment 7060156252, Q8 of comment 7055578588). An instance thrown as a base that has no
+`Text()`, whose own class or a base between the two declares one (A9), shows what that `Text()` gives,
+found when the program runs from the instance's class, as C#'s virtual `ToString()` is, while a
+`print` of a value of that base stays `no-text` (A4) (§5, the owner, 2026-11-21, comment 7060156252,
+Q9 of comment 7055578588). An instance that a thrown `data` value or list holds as such a base takes
+its text by the same rule (§5, the owner, 2026-11-21, comment 7063693020, F1), and a `Text()` declared
+without `pub` is called there as one with it (§5, the owner, 2026-11-21, comment 7063693020, F2). A
+value thrown as an interface that declares no `Text()` (A10) takes the text of a thrown class instance,
+what the `Text()` of the instance's own class gives, found when the program runs, else that class's
+name, while a `print` of it stays `no-text` (A10) (§5, the owner, 2026-11-21, issue 621, comment
+7067091007). One that a thrown `data` value or list holds takes its text by the same rule, and a
+`Text()` declared without `pub` is called there *(assumed, §5: F1 and F2 read for such a value)*.
+
+Case: [outcomes/else-throw-after-move.kz](../corpus/outcomes/else-throw-after-move.kz)
+```kurz
+data Missing
+
+int | List<int> | Missing Plain(int id) {
+    if id == 1 {
+        return [id, 7, 9]
+    }
+
+    if id == 2 {
+        return Missing
+    }
+
+    return id
+}
+
+int Use(move List<int> l) => l.Count
+
+int Rethrown(int id) {
+    v = Plain(id) else {
+        List<int> n => {
+            c = Use(move n)
+            print("used {c}")
+            throw
+        }
+        Missing => 0
+    }
+
+    return v
+}
+
+print(Rethrown(3))
+print(Rethrown(1))
+```
+
+Case: [outcomes/else-throw-after-move-other-path.kz](../corpus/outcomes/else-throw-after-move-other-path.kz)
+```kurz
+data Missing
+
+int | List<int> | Missing Plain(int id) {
+    if id == 1 {
+        return [id, 7, 9]
+    }
+
+    if id == 2 {
+        return Missing
+    }
+
+    return id
+}
+
+int Use(move List<int> l) => l.Count
+
+int Rethrown(int id, bool give) {
+    v = Plain(id) else {
+        List<int> n => {
+            if give {
+                return Use(move n)
+            } else {
+                throw
+            }
+        }
+        Missing => 0
+    }
+
+    return v
+}
+
+print(Rethrown(3, true))
+print(Rethrown(1, true))
+print(Rethrown(1, false))
+```
+
+Case: [outcomes/else-throw-after-read.kz](../corpus/outcomes/else-throw-after-read.kz)
+```kurz
+data Missing
+
+int | List<int> | Missing Plain(int id) {
+    if id == 1 {
+        return [id, 7, 9]
+    }
+
+    if id == 2 {
+        return Missing
+    }
+
+    return id
+}
+
+int Rethrown(int id) {
+    v = Plain(id) else {
+        List<int> n => {
+            print("seen {n.Count}")
+            throw
+        }
+        Missing => 0
+    }
+
+    return v
+}
+
+print(Rethrown(3))
+print(Rethrown(1))
+```
+
+Case: [outcomes/throw-instance-without-text.kz](../corpus/outcomes/throw-instance-without-text.kz)
+```kurz
+data Missing
+
+class Note(string Body, List<int> Marks)
+
+int | Note | Missing Find(int id) {
+    if id == 1 {
+        return Note("note {id}", [id, id])
+    }
+
+    if id == 2 {
+        return Missing
+    }
+
+    return id
+}
+
+int Rethrown(int id) {
+    v = Find(id) else {
+        Note n => {
+            print("seen {n.Body}")
+            throw n
+        }
+        Missing => 0
+    }
+
+    return v
+}
+
+print(Rethrown(3))
+print(Rethrown(2))
+print(Rethrown(1))
+```
+
+Case: [outcomes/else-throw-instance-without-text.kz](../corpus/outcomes/else-throw-instance-without-text.kz)
+```kurz
+data Missing
+
+class Note(string Body, List<int> Marks)
+
+int | Note | Missing Find(int id) {
+    if id == 1 {
+        return Note("note {id}", [id, id])
+    }
+
+    if id == 2 {
+        return Missing
+    }
+
+    return id
+}
+
+int Rethrown(int id) {
+    v = Find(id) else {
+        Note n => {
+            print("seen {n.Body}")
+            throw
+        }
+        Missing => 0
+    }
+
+    return v
+}
+
+print(Rethrown(3))
+print(Rethrown(2))
+print(Rethrown(1))
+```
+
+Case: [outcomes/throw-derived-instance-without-text.kz](../corpus/outcomes/throw-derived-instance-without-text.kz)
+```kurz
+class Animal(string Name)
+
+class Dog(int Legs) : Animal
+
+void Fail(Animal a) {
+    throw a
+}
+
+print("before")
+Fail(Dog("rex", 4))
+```
+
+Case: [outcomes/throw-interface-without-text.kz](../corpus/outcomes/throw-interface-without-text.kz)
+```kurz
+interface Sized {
+    int Size()
+}
+
+class Dot : Sized {
+    pub int Size() => 1
+}
+
+void Fail(Sized s) {
+    throw s
+}
+
+Fail(Dot())
+```
 
 Case: [outcomes/bare-throw.kz](../corpus/outcomes/bare-throw.kz)
 ```kurz
@@ -819,6 +1453,92 @@ void Fail() {
 }
 
 Fail()
+```
+
+Case: [outcomes/else-throw-void-case.kz](../corpus/outcomes/else-throw-void-case.kz)
+```kurz
+data Circle(int R)
+
+Circle | void Find(bool b) {
+    return Circle(1)
+}
+
+// the arm of a `void` case holds no value a bare `throw` could throw
+Circle | void Take(bool b) {
+    Circle c = Find(b) else {
+        void => throw
+    }
+    return c
+}
+
+print("unreached")
+```
+
+Case: [outcomes/else-throw-catchall-void.kz](../corpus/outcomes/else-throw-catchall-void.kz)
+```kurz
+data Circle(int R)
+data NotFound
+
+Circle | void | NotFound Find(bool b) {
+    return Circle(1)
+}
+
+// the arm `else` takes the `void` case and `NotFound`, and the `void` case holds no value a bare `throw` could throw
+Circle Get(bool b) {
+    return Find(b) else {
+        else => throw
+    }
+}
+
+print("unreached")
+```
+
+Where an arm before it handles every other case, the arm `else` takes the `void` case alone, and its
+bare `throw` is the same error:
+
+Case: [outcomes/else-throw-void-alone.kz](../corpus/outcomes/else-throw-void-alone.kz)
+```kurz
+data Circle(int R)
+data NotFound
+
+Circle | void | NotFound Find(bool b) {
+    return Circle(1)
+}
+
+// an arm of `NotFound` stands before the arm `else`, which takes the `void` case alone, and the `void` case holds no value a bare `throw` could throw
+Circle Get(bool b) {
+    return Find(b) else {
+        NotFound => Circle(0)
+        else => throw
+    }
+}
+
+print("unreached")
+```
+
+Case: [outcomes/else-throw-after-void-arm.kz](../corpus/outcomes/else-throw-after-void-arm.kz)
+```kurz
+data Circle(int R)
+data NotFound
+
+Circle | void | NotFound Find(int id) {
+    if id == 1 {
+        return Circle(1)
+    }
+    return NotFound
+}
+
+// the arm `void =>` takes the `void` case, so the arm `else` takes `NotFound` alone, which its bare `throw` throws
+Circle Get(int id) {
+    return Find(id) else {
+        void => return Circle(0)
+        else => throw
+    }
+}
+
+print(Get(1).R)
+print("before")
+print(Get(2).R)
 ```
 
 Case: [outcomes/throw-text.kz](../corpus/outcomes/throw-text.kz)
@@ -842,11 +1562,92 @@ print("before")
 throw ConfigMissing("app.json")
 ```
 
+Case: [outcomes/throw-in-text-of-instantiation.kz](../corpus/outcomes/throw-in-text-of-instantiation.kz)
+```kurz
+data Plain(int N)
+
+data Sub<U>(U X) : Plain
+
+data TextFailed
+
+class Loud(int N) {
+    pub string Text() {
+        throw TextFailed
+    }
+}
+
+void Show(Plain p) {
+    print(p)
+}
+
+print("before")
+Show(Sub<Loud>(1, Loud(2)))
+print("after")
+```
+
+Case: [outcomes/else-throw-void.kz](../corpus/outcomes/else-throw-void.kz)
+```kurz
+data NotFound
+
+void | NotFound Find(int id) {
+    if id == 1 {
+        return NotFound
+    }
+}
+
+void Run(int id) {
+    Find(id) else {
+        else => throw
+    }
+}
+
+Run(2)
+print("ok")
+Run(1)
+```
+
+Case: [outcomes/else-throw-void-attempt.kz](../corpus/outcomes/else-throw-void-attempt.kz)
+```kurz
+data Big(int N)
+
+void Work(int n) {
+    if n > 1 {
+        throw Big(n)
+    }
+
+    print("worked {n}")
+}
+
+// a bare `throw` in the arm `else` over a block whose value is `void` throws the case `Crashed` that reached the arm
+void Run(int n) {
+    attempt { Work(n) } else {
+        else => throw
+    }
+}
+
+// the throw is a crash of the outer child, whose `Reason` holds that case
+void Read(int n) {
+    attempt { Run(n) } else {
+        Crashed c => {
+            match c.Reason {
+                Crashed<Big | RuntimeError> d => print("inner {d.Reason} at {d.Place.Line}, outer at {c.Place.Line}")
+                else => print("other {c.Reason}")
+            }
+        }
+    }
+}
+
+Read(1)
+Read(2)
+```
+
 ### O8 (decided, §5) `match` covers every case
 
 A `match` on a union lists every case of the union, or ends in an `else` arm (C9). A missing case
 is the compile error `match-not-exhaustive`, reported at the `match`. Without this, a new case in
-a signature would pass silently through every `match` that was written before.
+a signature would pass silently through every `match` that was written before. An arm of an interface
+or of a base class covers every case whose class implements it or derives from it (C4), so a new such
+case goes to that arm, as a case goes to `else`.
 
 Case: [outcomes/match-not-exhaustive.kz](../corpus/outcomes/match-not-exhaustive.kz)
 ```kurz
@@ -862,6 +1663,25 @@ int | NotFound Find(int id) {
 match Find(2) {
     int n => print(n)
 }
+```
+
+Case: [outcomes/match-implementing-arm-no-else.kz](../corpus/outcomes/match-implementing-arm-no-else.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+void Show(Shape s) {
+    match s {
+        Square q => print("square {q.Side}")
+    }
+}
+
+Show(Square(3))
 ```
 
 ### O9 (decided, §5) Top-level code has no caller
@@ -884,10 +1704,39 @@ value = Find(2)
 print(value)
 ```
 
+An `else` with no arms handles none of a call's cases (O5), so in top-level code it is this error too,
+at the line of the `else`.
+
+Case: [outcomes/else-empty-top-level.kz](../corpus/outcomes/else-empty-top-level.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+// an `else` with no arms handles no case, and top-level code has no caller to pass `NotFound` to
+value = Find(1) else {
+}
+print(value)
+```
+
 ### O10 (decided, §5) A success case without a value
 
 `void` can be the success case: `void | NotFound Remove(int id)`. The call is then a statement,
-and its other cases propagate or are handled as those of any call (O2, O5).
+and its other cases propagate or are handled as those of any call (O2, O5). It is a statement where
+nothing reads its cases: a `match` reads them, and a variable, a parameter or a field of its union
+holds them (§5, the owner, 2026-11-24, issue 625, comment 7141775138, Q1 and Q2); every other use of
+the call as a value is `syntax`, "a call with a `void` success used as a value (O10)" *(assumed: the
+text, a reading of the build)*.
+
+A `void` case is a case with no payload: a value of a union with a `void` case holds it, and a
+`match` reads it with a `void` arm, `void =>`, which binds no name (F4), over such a value or over a call whose success is `void`, as
+a `match` over any call reads the call's cases (O4, O8), and as Rust's `Ok(())` matches the `()` of
+a `Result<(), E>` (§5). A function gives its `void` case with a bare `return` (F3).
 
 Case: [outcomes/void-success.kz](../corpus/outcomes/void-success.kz)
 ```kurz
@@ -908,6 +1757,59 @@ Remove(2) else {
 }
 ```
 
+Case: [outcomes/void-arm-call.kz](../corpus/outcomes/void-arm-call.kz)
+```kurz
+data Circle(int R)
+
+void | Circle Make(bool b) {
+    if b {
+        return Circle(1)
+    }
+}
+
+string D(bool b) {
+    return match Make(b) {
+        Circle c => "circle {c.R}"
+        void => "none"
+    }
+}
+
+print(D(true))
+print(D(false))
+```
+
+Case: [outcomes/void-arm-value.kz](../corpus/outcomes/void-arm-value.kz)
+```kurz
+data Circle(int R)
+data NotFound
+
+string Describe(Circle | void s) {
+    return match s {
+        Circle c => "circle {c.R}"
+        void => "none"
+    }
+}
+
+void | NotFound Remove(int id) {
+    if id < 0 {
+        return NotFound
+    }
+}
+
+void Show(void | NotFound v) {
+    match v {
+        void => print("removed")
+        NotFound => print("not found")
+    }
+}
+
+print(Describe(Circle(2)))
+void | NotFound kept = Remove(1)
+Show(kept)
+void | NotFound lost = Remove(-1)
+Show(lost)
+```
+
 ### O11 (decided, §2, §6) A child's stack and the process's heap
 
 An actor that exhausts its stack on Linux or on Windows dies as it does for any exception (O6), with a
@@ -915,11 +1817,37 @@ An actor that exhausts its stack on Linux or on Windows dies as it does for any 
 runtime's `data` type (O7); its parent lives under `on crash restart` and `on crash stop`, and crashes
 too under `on crash escalate`, as for any crash (O6), while at the top level, the root actor, the
 process exits with the exit code 1 (O6); on WebAssembly an exhausted stack ends the program, as the
-engine's trap does (§2, the owner, 2026-10-21), a trap that the stack's place before the static data
+engine's trap does (§2, the owner, 2026-10-21), the engine's own call stack on both of its targets, which no
+check covers (§2, a cost the question of 2026-11-13 did not name), and on the target with §6's state machine
+the one stack in linear memory too, a trap that the stack's place before the static data
 makes certain (§2, an assumption there), with no error line of the program's, since no code of it runs
 after a trap (§2, from the WebAssembly specification it checks), and with the exit code each engine
-gives of its own, which that specification does not define; on the ESP32 models a watchpoint the runtime sets at each switch catches an overflow at
-the first write past the stack's end, and on AVR nothing checks the stack, so that an overflow there
+gives of its own, which that specification does not define, while on the WebAssembly target that
+takes the host's switch an actor's stack in linear memory, 64 KiB by default, is checked at each
+function that moves its pointer, so that its overflow is that actor's `stack-overflow`, as on Linux and
+on Windows (§2, the owner, 2026-11-13, #519, comment 6851105334, "64 KiB + check, actor crash
+(Recommended)"), the root actor's stack there, 1 MiB (§2, the owner, 2026-11-13, #533, comment 6862222648,
+"1 MiB, as Rust (Recommended)", against 64 KiB for the root actor too, as the answer of comment 6851105334
+gives each waiting actor, at the cost of top-level code held to 64 KiB of linear stack with no clause to raise
+it; the cost is 1 MiB of linear memory in every program on that target, once), checked too, so that its
+overflow ends the process with the exit code 1 (O6) *(assumed, §2: the root actor's check)*, and the error line of
+such a crash names the line of the call that did not fit and its trace is walked along the chain of frames
+the compiler keeps in the linear stack, as for any crash on that target (§2, the owner, 2026-11-13, #519, comment 6855469829, "Line +
+trace, as any crash (Recommended)", against the line of the function whose check failed, with no trace); on the ESP32 models, where no
+actor has a stack of its own, every actor running on the stack of the scheduler thread that runs it (§6, the
+owner, 2026-11-13, #519, comment 6850539879, "State machine there (Recommended)"), a watchpoint that FreeRTOS
+sets at each switch of its tasks on the last 32 bytes of the stack of the task it switches to, each scheduler
+thread a task of FreeRTOS *(assumed, §6: one thread for each core, and the place of the watchpoint under that
+answer, which FreeRTOS's end-of-stack watchpoint, turned on in the build, sets at each switch, at the cost of
+the call that sets it at each switch, which writes the chip's debug registers, two on the Xtensa models,
+the watched address into one and its mask into the other, and four on the RISC-V models (one of which
+holds the address and its mask), the debugger's last watchpoint and up to 60 bytes of each task's stack)*,
+catches an overflow at a write into those 32 bytes, inside the stack and before its end, a write there
+counting as an overflow even from a frame that still fits, so that a task's usable stack is its size less
+those 32 bytes, and up to 28 bytes more where the stack's start is not a multiple of 32, up to 60 bytes in
+all, while an overflow whose frame jumps over the watched 32 bytes goes uncaught *(assumed, §6: with the place
+of the watchpoint, from `vPortSetStackWatchpoint` of ESP-IDF v6.1's Xtensa and RISC-V ports, which it checks)*,
+and on AVR nothing checks the stack, so that an overflow there
 writes over memory unnoticed (§6, the owner, 2026-10-21), and a caught overflow on the ESP32 models
 ends the program as ESP-IDF's panic handler ends it *(assumed, as §6 marks it)*. On Linux and on Windows the exception is
 `stack-overflow`, at the line of the call that did not fit (the owner, 2026-10-10, confirming the

@@ -9,20 +9,62 @@ public sealed partial class Emitter
 {
     // ---- data values (D1 to D11, D15) -------------------------------------------------------------
 
-    /// <summary>D2, D7, D11: a data value of the fields in the order of their slots, the base's first, each the argument bound to it or its default.</summary>
+    /// <summary>
+    /// D2, D7, D11: a data value of the fields in the order of their slots, the base's first, each the argument bound to it or its
+    /// default; then the fields of its body, each computed by its initializer (D16, <see cref="BodyFields"/>). A base's fields of the body
+    /// stand between its fields and the type's own (§4, H2 (b)), so the slots of the arguments are the fields of no body, in their order.
+    /// </summary>
     private string EmitConstruction(CallExpression c, CallInfo info)
     {
         var type = (DataType)Sub(info.Result);
         var fields = Layout.Fields(type);
-        var arguments = Arguments(c, info, j => fields[j], _ => false, j => FieldDefault(type.Symbol, j), cConvention: false, owned: true);
-        return Make(type, arguments.Select((a, j) => a[(Ir(fields[j]).Length + 1)..]).ToList());
+        var slots = Enumerable.Range(0, fields.Count).Where(i => type.Symbol.Fields[i].Body is null).ToList();
+        var arguments = Arguments(c, info, j => fields[slots[j]], _ => false, j => FieldDefault(type.Symbol, j), cConvention: false, owned: true);
+        var values = fields.Select(Zero).ToList(); // D16: the slots of the body, which no initializer reads before it set them
+        for (var j = 0; j < arguments.Count; j++)
+        {
+            values[slots[j]] = arguments[j][(Ir(fields[slots[j]]).Length + 1)..];
+        }
+
+        return BodyFields(type, Make(type, values), release: false);
+    }
+
+    /// <summary>
+    /// D16: the fields of the body of a value whose other fields are set, each computed in the order of the declarations by the function
+    /// of its initializer, which borrows the value and reads the fields above it alone, so that an initializer reads the value of every
+    /// field it names (§4, the owner, 2026-11-12), the type's own body first and then each base's up its chain, in a class's order (§4,
+    /// issue 455, comment 6808456513, H4); a plain value is given back with them in place, a block holds them. With
+    /// <paramref name="release"/> a block's slot lets go of the value it held, a copy's (<see cref="EmitWith"/>); else it held none.
+    /// </summary>
+    private string BodyFields(DataType type, string value, bool release)
+    {
+        var fields = Layout.Fields(type);
+        foreach (var (i, owner) in type.Symbol.Chain.SelectMany(owner => Enumerable.Range(0, fields.Count).Where(i => type.Symbol.Fields[i].Body is not null && ReferenceEquals(type.Symbol.Declaring(type.Symbol.Fields[i]), owner)).Select(i => (i, owner))))
+        {
+            var initializer = owner.Initializers[type.Symbol.Fields[i].Name];
+            var computed = fn.Value($"call {Ir(fields[i])} {Instance(initializer, NoMap)}({Ir(type)} {value})");
+            if (!layout.IsBlock(type))
+            {
+                value = fn.Value($"insertvalue {Ir(type)} {value}, {Ir(fields[i])} {computed}, {Number(i)}");
+            }
+            else if (release)
+            {
+                Store(computed, fields[i], FieldPointer(layout.Block(type.Symbol), value, i));
+            }
+            else
+            {
+                fn.Emit($"store {Ir(fields[i])} {computed}, ptr {FieldPointer(layout.Block(type.Symbol), value, i)}");
+            }
+        }
+
+        return value;
     }
 
     /// <summary>The default written for the field in the slot, in the declaration of the type that declares the field, and the file of that declaration (D7, D11).</summary>
     private (Expression Value, Unit File) FieldDefault(DataSymbol symbol, int slot)
     {
         var own = symbol.Declaration.PrimaryConstructor ?? [];
-        var inherited = symbol.Fields.Count - own.Count;
+        var inherited = symbol.ConstructorFields.Count - own.Count; // D16: the fields of the body follow, and no slot gives them
         if (slot < inherited)
         {
             return FieldDefault(symbol.Base ?? throw new InvalidOperationException($"`{symbol.Name}` has inherited fields and no base"), slot);
@@ -31,7 +73,7 @@ public sealed partial class Emitter
         return (own[slot - inherited].Default ?? throw new InvalidOperationException($"the field {slot} of `{symbol.Name}` has no argument and no default"), dataOwners[symbol]);
     }
 
-    /// <summary>A data value of these field values: a plain value built in registers, or a block from the allocator that starts with the number of its type.</summary>
+    /// <summary>A data value of these field values: a plain value built in registers, or a block from the allocator that starts with its one count, then the number of its type.</summary>
     private string Make(DataType type, List<string> values)
     {
         var fields = Layout.Fields(type);
@@ -39,7 +81,8 @@ public sealed partial class Emitter
         {
             var block = layout.Block(type.Symbol);
             var p = Allocate(block);
-            fn.Emit($"store i32 {Number(layout.Number(type))}, ptr {p}");
+            fn.Emit($"store i64 1, ptr {p}");
+            fn.Emit($"store i32 {Number(layout.Number(type))}, ptr {fn.Value($"getelementptr {block}, ptr {p}, i32 0, i32 1")}");
             for (var i = 0; i < fields.Count; i++)
             {
                 fn.Emit($"store {Ir(fields[i])} {values[i]}, ptr {FieldPointer(block, p, i)}");
@@ -63,7 +106,7 @@ public sealed partial class Emitter
         return value;
     }
 
-    /// <summary>Memory for a value of the IR type, from the runtime's allocator, which nothing frees (the reference counting of section 3 is not emitted).</summary>
+    /// <summary>Memory for a value of the IR type, from the runtime's allocator, which the value's last count gives back to <c>Free</c> (section 3).</summary>
     private string Allocate(string irType)
     {
         var end = fn.Value($"getelementptr {irType}, ptr null, i32 1");
@@ -71,9 +114,13 @@ public sealed partial class Emitter
         return fn.Value($"call ptr {RuntimeFunction("Allocate")}(i64 {size})");
     }
 
-    /// <summary>The address of field <paramref name="index"/> in a block: the number of the value's type comes first.</summary>
+    /// <summary>The address of field <paramref name="index"/> in a block: the count and the number of the value's type come first.</summary>
     private string FieldPointer(string block, string pointer, int index) =>
-        fn.Value($"getelementptr {block}, ptr {pointer}, i32 0, i32 {Number(index + 1)}");
+        fn.Value($"getelementptr {block}, ptr {pointer}, i32 0, i32 {Number(index + 2)}");
+
+    /// <summary>The number of the type a block of the type or of a type derived from it holds, which follows its count.</summary>
+    private string BlockNumber(string pointer, DataSymbol symbol) =>
+        fn.Value($"load i32, ptr {fn.Value($"getelementptr {layout.Block(symbol)}, ptr {pointer}, i32 0, i32 1")}");
 
     /// <summary>D1: a field of a data value, read from the plain value or from the block.</summary>
     private string Field(string value, DataType type, int index)
@@ -86,8 +133,9 @@ public sealed partial class Emitter
 
     /// <summary>
     /// D5: a copy of the value with the fields replaced, the values read in the order written after the value; a block is copied
-    /// whole, as the type of the value it holds, so that a derived value stays one. The copy holds its replaced fields' values and,
-    /// a plain value, the lists of the fields it keeps once more.
+    /// whole, as the type of the value it holds, so that a derived value stays one. The copy holds its replaced fields' values and
+    /// the counted values of the fields it keeps once more: a block's copy lets go of the value of a replaced field it took a count of.
+    /// The fields of the body are computed again from the copy's (D16, the owner, 2026-11-12, B4), as a construction computes them.
     /// </summary>
     private string EmitWith(WithExpression w)
     {
@@ -104,17 +152,30 @@ public sealed partial class Emitter
             var copy = CopyBlock(value, type.Symbol);
             foreach (var (index, v) in replaced)
             {
-                fn.Emit($"store {Ir(fields[index])} {v}, ptr {FieldPointer(layout.Block(type.Symbol), copy, index)}");
+                Store(v, fields[index], FieldPointer(layout.Block(type.Symbol), copy, index));
             }
 
+            if (!layout.Derived(type.Symbol).Any(d => !ReferenceEquals(d, type.Symbol) && d.Fields.Any(f => f.Body is not null)))
+            {
+                return BodyFields(type, copy, release: true);
+            }
+
+            // D16: the copy is of the type the block holds (§4, the owner, 2026-11-12, issue 455, comment 6819137865, H3 (a)), whose fields of
+            // the body its own initializers compute again
+            var again = Helper($"with.body.{Lower.Mangle(type)}", "void", ["ptr"], () => ByNumber("%a0", type.Symbol, held =>
+            {
+                BodyFields(new DataType(held, []), "%a0", release: true);
+                fn.Return(null);
+            }));
+            fn.Emit($"call void {again}(ptr {copy})");
             return copy;
         }
 
         for (var i = 0; i < fields.Count; i++)
         {
-            if (Counted(fields[i]) && !replaced.Exists(r => r.Index == i))
+            if (Counted(fields[i]) && !replaced.Exists(r => r.Index == i) && type.Symbol.Fields[i].Body is null)
             {
-                Retain(fn.Value($"extractvalue {Ir(type)} {value}, {Number(i)}"), fields[i]);
+                Retain(fn.Value($"extractvalue {Ir(type)} {value}, {Number(i)}"), fields[i]); // D16: a field of the body is computed again below
             }
         }
 
@@ -123,10 +184,13 @@ public sealed partial class Emitter
             value = fn.Value($"insertvalue {Ir(type)} {value}, {Ir(fields[index])} {v}, {Number(index)}");
         }
 
-        return value;
+        return BodyFields(type, value, release: false);
     }
 
-    /// <summary>A new block with the bytes of a block of the type or of a type derived from it, as long as the block of the type it holds.</summary>
+    /// <summary>
+    /// A new block with the bytes of a block of the type or of a type derived from it, as long as the block of the type it holds, whose
+    /// one count the caller holds and which holds a count of each counted value in its fields.
+    /// </summary>
     private string CopyBlock(string pointer, DataSymbol symbol)
     {
         var name = Helper($"copy.{symbol.Name}", "ptr", ["ptr"], () =>
@@ -139,6 +203,16 @@ public sealed partial class Emitter
                 var end = fn.Value($"getelementptr {block}, ptr null, i32 1");
                 var size = fn.Value($"ptrtoint ptr {end} to i64");
                 fn.Emit($"call void @llvm.memcpy.p0.p0.i64(ptr {copy}, ptr %a0, i64 {size}, i1 false)");
+                fn.Emit($"store i64 1, ptr {copy}");
+                var types = Layout.Fields(new DataType(derived, []));
+                for (var i = 0; i < types.Count; i++)
+                {
+                    if (Counted(types[i]))
+                    {
+                        Retain(fn.Value($"load {Ir(types[i])}, ptr {FieldPointer(block, copy, i)}"), types[i]);
+                    }
+                }
+
                 fn.Return($"ptr {copy}");
             });
         });
@@ -146,12 +220,118 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// In a helper over a block of the type: a branch on the number the block starts with to the code for each type the block may
-    /// hold, the type and those derived from it; another number is no block of the type.
+    /// M7 (the owner, 2026-11-25, issue 646, "Copy if shared"): the block of the type or of a type derived from it that the place holds,
+    /// made the place's own: a block with one count, which the place alone holds, as it is, and any other a copy stored into the place,
+    /// the place letting go of the block it held, as an assignment into a path copies it (M4).
+    /// </summary>
+    private string OwnDataBlock(DataSymbol symbol) => Helper($"own.{symbol.Name}", "ptr", ["ptr"], () =>
+    {
+        var held = fn.Value("load ptr, ptr %a0");
+        var count = fn.Value($"load i64, ptr {held}");
+        var alone = fn.Label("alone");
+        var shared = fn.Label("shared");
+        fn.CondBranch(fn.Value($"icmp eq i64 {count}, 1"), alone, shared);
+        fn.Block(alone);
+        fn.Return($"ptr {held}");
+        fn.Block(shared);
+        var copy = CopyBlock(held, symbol);
+        fn.Emit($"store ptr {copy}, ptr %a0");
+        Release(held, new DataType(symbol, []));
+        fn.Return($"ptr {copy}");
+    });
+
+    /// <summary>The type at the top of the relation of inheritance the type is in, or the type itself: the family whose blocks one helper counts and ends.</summary>
+    private static DataSymbol Family(DataSymbol symbol) => symbol.Base is { } b ? Family(b) : symbol;
+
+    /// <summary>
+    /// One more holder of a block of the type or of a type derived from it: its count raised, except in the one value of a type
+    /// without fields, a constant whose count carries the highest bit, held for ever (D8), as a literal's count of bytes carries its
+    /// mark (section 4), which a family tests for only where one of its types has no fields.
+    /// </summary>
+    private string RetainBlock(DataSymbol symbol)
+    {
+        var family = Family(symbol);
+        return Helper($"retain.block.{Lower.Mangle(new DataType(family, []))}", "void", ["ptr"], () =>
+        {
+            var count = fn.Value("load i64, ptr %a0");
+            HeldForEver(family, count);
+            fn.Emit($"store i64 {fn.Value($"add i64 {count}, 1")}, ptr %a0");
+            fn.Return(null);
+        });
+    }
+
+    /// <summary>
+    /// One holder less of a block of the type or of a type derived from it, the constant of a type without fields left as it is
+    /// (<see cref="RetainBlock"/>). The last puts the block on its family's work list, as the last count of an instance does
+    /// (<see cref="ReleaseInstance"/>), so that a chain of any length is freed with no deeper stack than the nesting of the types in it
+    /// (section 4, a reading of the owner's answer on classes, 2026-11-01, "Iterative, never crashes").
+    /// </summary>
+    private string ReleaseBlock(DataSymbol symbol)
+    {
+        var family = Family(symbol);
+        var name = Lower.Mangle(new DataType(family, []));
+        return Helper($"release.block.{name}", "void", ["ptr"], () =>
+        {
+            var list = WorkList($"block.{name}", () => DropBlock(family));
+            var count = fn.Value("load i64, ptr %a0");
+            HeldForEver(family, count);
+            var left = fn.Value($"sub i64 {count}, 1");
+            fn.Emit($"store i64 {left}, ptr %a0");
+            var last = fn.Label("last");
+            var held = fn.Label("held");
+            fn.CondBranch(fn.Value($"icmp eq i64 {left}, 0"), last, held);
+            fn.Block(last);
+            Enlist(list);
+            fn.Block(held);
+            fn.Return(null);
+        });
+    }
+
+    /// <summary>In a helper over a block of the family: the return where the count read carries the mark of the constant held for ever, if a type of the family has no fields.</summary>
+    private void HeldForEver(DataSymbol family, string count)
+    {
+        if (!layout.Derived(family).Any(d => Layout.Fields(new DataType(d, [])).Count == 0))
+        {
+            return;
+        }
+
+        var constant = fn.Label("constant");
+        var counted = fn.Label("counted");
+        fn.CondBranch(fn.Value($"icmp slt i64 {count}, 0"), constant, counted);
+        fn.Block(constant);
+        fn.Return(null);
+        fn.Block(counted);
+    }
+
+    /// <summary>
+    /// The end of a block of the family whose last count was let go of: by the number of the type it holds, the counted values in its
+    /// fields let go of in their order, as Rust drops a value's fields, then the block given back to <c>Free</c> with that type's size.
+    /// </summary>
+    private string DropBlock(DataSymbol family) => Helper($"drop.block.{Lower.Mangle(new DataType(family, []))}", "void", ["ptr"], () =>
+        ByNumber("%a0", family, held =>
+        {
+            var block = layout.Block(held);
+            var types = Layout.Fields(new DataType(held, []));
+            for (var i = 0; i < types.Count; i++)
+            {
+                if (Counted(types[i]))
+                {
+                    Release(fn.Value($"load {Ir(types[i])}, ptr {FieldPointer(block, "%a0", i)}"), types[i]);
+                }
+            }
+
+            var end = fn.Value($"getelementptr {block}, ptr null, i32 1");
+            fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {fn.Value($"ptrtoint ptr {end} to i64")})");
+            fn.Return(null);
+        }));
+
+    /// <summary>
+    /// In a helper over a block of the type: a branch on the number the block holds after its count to the code for each type the
+    /// block may hold, the type and those derived from it; another number is no block of the type.
     /// </summary>
     private void ByNumber(string pointer, DataSymbol symbol, Action<DataSymbol> each)
     {
-        var number = fn.Value($"load i32, ptr {pointer}");
+        var number = BlockNumber(pointer, symbol);
         var derived = layout.Derived(symbol);
         var labels = derived.Select(d => fn.Label("kind")).ToList();
         var other = fn.Label("other");
@@ -169,7 +349,7 @@ public sealed partial class Emitter
     /// <summary>Whether the block holds a value of the type or of a type derived from it (C4, D6).</summary>
     private string HoldsDerived(string pointer, DataSymbol symbol)
     {
-        var number = fn.Value($"load i32, ptr {pointer}");
+        var number = BlockNumber(pointer, symbol);
         var result = "false";
         foreach (var d in layout.Derived(symbol))
         {
@@ -184,7 +364,7 @@ public sealed partial class Emitter
     /// M4: an assignment into a path of a <c>mut</c> variable, short for nested <c>with</c>: the value is read first, then the path in
     /// the variable as the value left it (the owner, 2026-10-24, "Value first"); each data value on the path changes in place, a plain
     /// value in its variable or its field, and a block after it was copied into the place that held it, since another variable may
-    /// hold the same block. The field lets go of its old value, unless the field is in a block copied here, whose old block keeps it.
+    /// hold the same block. The field lets go of its old value, of which a block copied here took a count.
     /// </summary>
     private void EmitPathAssignment(Assignment a)
     {
@@ -197,37 +377,44 @@ public sealed partial class Emitter
         }
 
         var value = Convert(Owned(a.Value), TypeOf(a.Value), TypeOf(a.Target), a.Value.Line);
-        var (place, type, copied) = WritablePath((NameExpression)target, members);
-        if (copied)
-        {
-            fn.Emit($"store {Ir(type)} {value}, ptr {place}");
-        }
-        else
-        {
-            Store(value, type, place);
-        }
+        var (place, type) = WritablePath((NameExpression)target, members);
+        Store(value, type, place);
     }
 
     /// <summary>
     /// M4: the place at the end of a path of fields from the <c>mut</c> variable <paramref name="root"/>, read as the code before it left
     /// the variable, and the type there: each data value on the path is changed in place, a plain value in its variable or its field,
-    /// and a block after it was copied into the place that held it, since another variable may hold the same block; whether one was.
+    /// and a block after it was copied into the place that held it, since another variable may hold the same block, the place letting
+    /// go of the block it held. A nullable step, which the checker read known not null or after <c>?.</c> (N3, N5, issue 630), is the room
+    /// of its case (<see cref="NarrowedPlace(string, KurzType, KurzType, int)"/>). <paramref name="shared"/>, for a path passed as
+    /// <c>mut</c> (M7, issue 646), copies a block only where another value holds it (<see cref="OwnDataBlock"/>), so that a place taken
+    /// before on the same variable stays where it is.
     /// </summary>
-    private (string Place, KurzType Type, bool Copied) WritablePath(NameExpression root, List<MemberAccess> members)
+    private (string Place, KurzType Type) WritablePath(NameExpression root, List<MemberAccess> members, bool shared = false)
     {
         var variable = Model.VariableOf(root);
         var place = Place(variable, root.Line);
         var type = Sub(variable.Type);
-        var copied = false;
         foreach (var m in members)
         {
+            if (Types.NonNull(type) is { } inner)
+            {
+                (place, type) = NarrowedPlace(place, type, inner, m.Line);
+            }
+
             var data = (DataType)type;
             var index = Layout.FieldIndex(data, m.Member);
-            if (layout.IsBlock(data))
+            if (layout.IsBlock(data) && shared)
             {
-                copied = true;
-                var copy = CopyBlock(fn.Value($"load ptr, ptr {place}"), data.Symbol);
+                var own = fn.Value($"call ptr {OwnDataBlock(data.Symbol)}(ptr {place})");
+                place = FieldPointer(layout.Block(data.Symbol), own, index);
+            }
+            else if (layout.IsBlock(data))
+            {
+                var old = fn.Value($"load ptr, ptr {place}");
+                var copy = CopyBlock(old, data.Symbol);
                 fn.Emit($"store ptr {copy}, ptr {place}");
+                Release(old, data);
                 place = FieldPointer(layout.Block(data.Symbol), copy, index);
             }
             else
@@ -238,19 +425,24 @@ public sealed partial class Emitter
             type = Layout.Fields(data)[index];
         }
 
-        return (place, type, copied);
+        return (place, type);
     }
 
     /// <summary>
     /// M5, M9: the place of the list or the map at the end of <paramref name="receiver"/>, a <c>mut</c> variable or a path of fields from
     /// one (M4), the room of its case where the checker read the variable or the last field known not null (N3), for a write that copies
-    /// a block other values hold before it writes (M3). A list or a map in a block this copied is held by the block it was copied from
-    /// too, which counts it once for both and never lets go of it (section 3), so it takes a count of its own here: the write then copies
-    /// it, and the value the old block holds stays as it was.
+    /// a block other values hold before it writes (M3). A list or a map in a block this copied is held by the copy and by every holder of
+    /// the block it was copied from, each with a count of its own: the write copies it while another one holds it, and the value the old
+    /// block holds stays as it was.
     /// </summary>
     private string CollectionPlace(Expression receiver)
     {
-        if (InstanceFieldPlace(receiver) is { } field)
+        if (Unwrap(receiver) is ChainValue chain)
+        {
+            return chainPlaces[chain](); // N5: the place the chain names, taken where the call takes it
+        }
+
+        if (InstanceFieldPlace(receiver, narrowed: true) is { } field)
         {
             return field; // K2: a field of an instance, which holds its list or map as a variable does
         }
@@ -268,22 +460,17 @@ public sealed partial class Emitter
             return NarrowedPlace((NameExpression)target);
         }
 
-        var (path, stored, copied) = WritablePath((NameExpression)target, members);
-        var (place, type) = NarrowedPlace(path, stored, TypeOf(receiver), receiver.Line);
-        if (copied)
-        {
-            Retain(fn.Value($"load {Ir(type)}, ptr {place}"), type);
-        }
-
-        return place;
+        var (path, stored) = WritablePath((NameExpression)target, members);
+        return NarrowedPlace(path, stored, TypeOf(receiver), receiver.Line).Place;
     }
 
     // ---- equality (D3, D15) and text (A3, A4) ----------------------------------------------------
 
     /// <summary>
     /// Whether two values of one type are equal: integers, <c>char</c> and <c>bool</c> by their bits, strings by their bytes (T18),
-    /// data by their type and their fields (D3, D15), and the values of a field of a union by their case and that case's values
-    /// (D3, the owner, 2026-10-23); a <c>float</c> or a <c>double</c> here is a field's or a case's, which compares as C#'s
+    /// data by their type and their fields (D3, D15), instances of a class by identity or by the fields that count (K4, K5), two
+    /// references to actors by the actor they name (U2), and the
+    /// values of a field of a union by their case and that case's values (D3, the owner, 2026-10-23); a <c>float</c> or a <c>double</c> here is a field's or a case's, which compares as C#'s
     /// <c>Equals</c> does, NaN equal to NaN and 0 to -0 (D3, the owner, 2026-10-09 and 2026-10-24); a <c>decimal</c> by its value,
     /// 1.5 equal to 1.50, as C#'s <c>Equals</c> compares it. <paramref name="ieee"/> is set for the two sides of a list's <c>==</c>,
     /// whose <c>double</c> and <c>float</c> items, the values of its <c>double?</c> and <c>float?</c> items, and those of the lists among
@@ -303,8 +490,12 @@ public sealed partial class Emitter
                 return fn.Value($"call i1 {RuntimeFunction("Same")}(%kz.str {left}, %kz.str {right})");
             case PrimitiveType p when Types.IsInteger(p) || Types.IsTime(p) || p.Kind is Primitive.Char or Primitive.Bool:
                 return fn.Value($"icmp eq {Ir(type)} {left}, {right}");
-            case EnumType:
-                return fn.Value($"icmp eq {Ir(type)} {left}, {right}"); // D12: the same value
+            case EnumType or FlagsType:
+                return fn.Value($"icmp eq {Ir(type)} {left}, {right}"); // D12: the same value; D13: a set, the same names
+            case ActorType:
+                // U2: one actor, whose number no other actor of the process has, read alone, so that a reference whose actor ended compares
+                // too (section 6, assumed there)
+                return fn.Value($"icmp eq i64 {fn.Value($"extractvalue %kz.actor {left}, 1")}, {fn.Value($"extractvalue %kz.actor {right}, 1")}");
             case PrimitiveType p when Types.IsFloating(p):
                 {
                     var same = fn.Value($"fcmp oeq {Ir(type)} {left}, {right}");
@@ -345,6 +536,19 @@ public sealed partial class Emitter
                     var name = Helper($"equal.{Lower.Mangle(type)}", "i1", [Ir(type), Ir(type)], () => EqualBody((DataType)type, line));
                     return fn.Value($"call i1 {name}({Ir(type)} {left}, {Ir(type)} {right})");
                 }
+
+            case ClassType c when c.Symbol.ComparesByIdentity:
+                // K4: a class with a `mut` or a `weak` field, and no clause, by identity, as is every class derived from it (K13)
+                return fn.Value($"icmp eq ptr {Address(left, c.Symbol)}, {Address(right, c.Symbol)}");
+
+            case ClassType c when Layout.Fat(c.Symbol):
+                return EqualThroughTable(left, right, c.Symbol); // K13: by the instances' classes, then by the equality of that class
+            case InterfaceType face:
+                comparedThroughInterface.Add(face.Symbol);
+                return EqualPairs(left, right); // K13 with K6: by the instances' classes, which their tables for the interface tell, then by that class's equality
+
+            case ClassType c:
+                return fn.Value($"call i1 {ClassEqual(c.Symbol)}(ptr {left}, ptr {right})");
 
             case ListType list:
                 {
@@ -412,7 +616,7 @@ public sealed partial class Emitter
         {
             case DataType d when layout.IsBlock(d):
                 {
-                    var same = fn.Value($"icmp eq i32 {fn.Value("load i32, ptr %a0")}, {fn.Value("load i32, ptr %a1")}");
+                    var same = fn.Value($"icmp eq i32 {BlockNumber("%a0", d.Symbol)}, {BlockNumber("%a1", d.Symbol)}");
                     var fields = fn.Label("fields");
                     var differ = fn.Label("differ");
                     fn.CondBranch(same, fields, differ);
@@ -469,17 +673,29 @@ public sealed partial class Emitter
                 case DataType d when layout.IsBlock(d):
                     ByNumber("%a0", d.Symbol, held =>
                     {
+                        if (held.TextMethod is { } own)
+                        {
+                            fn.Return($"%kz.str {fn.Value($"call %kz.str {Instance(own.Real!, NoMap)}(ptr %a0)")}"); // A5, D16: the `Text()` of the type the block holds, its own or a base's
+                            return;
+                        }
+
                         var heldType = new DataType(held, []);
                         var block = layout.Block(held);
                         var fields = Layout.Fields(heldType).Select((f, i) => fn.Value($"load {Ir(f)}, ptr {FieldPointer(block, "%a0", i)}")).ToList();
                         fn.Return($"%kz.str {RecordText(heldType, fields, line)}");
                     });
                     break;
+                case DataType { Symbol.TextMethod: { } text } d:
+                    fn.Return($"%kz.str {fn.Value($"call %kz.str {Instance(text.Real!, NoMap)}({Ir(d)} %a0)")}"); // A5, D16: the `Text()` its body declares
+                    break;
                 case DataType d when IsIoError(d):
                     IoErrorText(d); // S1: its words and its path, in place of A3's text of a data value
                     break;
                 case DataType d when IsEnvError(d):
                     EnvErrorText(d); // S14: its words and its name, in the form of an `IoError`'s
+                    break;
+                case DataType d when IsExitError(d):
+                    fn.Return($"%kz.str {fn.Value($"call %kz.str {RuntimeFunction("ExitErrorText")}({Ir(d)} %a0)")}"); // S18: what ended the child and the program
                     break;
                 case DataType d when IsParseError(d):
                     ParseErrorText(d); // X7: its words alone, as it holds none of the input
@@ -563,6 +779,74 @@ public sealed partial class Emitter
         return fn.Value($"load {Ir(union)}, ptr {slot}");
     }
 
+    /// <summary>
+    /// A13: the text of a set, its names in the order of the declaration with <c>" | "</c> between them, written in one block as an
+    /// interpolation writes its pieces (<see cref="InOneBlock"/>), each name and each <c>" | "</c> a piece where the set holds it and the empty
+    /// string where not; the set that holds nothing shows <c>None</c>, a literal.
+    /// </summary>
+    private string FlagsText(string value, FlagsType type)
+    {
+        var name = Helper($"text.{Lower.Mangle(type)}", "%kz.str", ["i32"], () =>
+        {
+            var symbol = type.Symbol;
+            if (symbol.Names.Count == 0)
+            {
+                fn.Return($"%kz.str {StringValue("None")}"); // no name, so no set but the one that holds nothing
+                return;
+            }
+
+            var none = fn.Label("none");
+            var names = fn.Label("names");
+            fn.CondBranch(fn.Value("icmp eq i32 %a0, 0"), none, names);
+            fn.Block(none);
+            fn.Return($"%kz.str {StringValue("None")}");
+            fn.Block(names);
+            var empty = StringValue(string.Empty);
+            var pieces = new List<InterpolationPiece>();
+            var before = 0;
+            for (var i = 0; i < symbol.Names.Count; i++)
+            {
+                var holds = fn.Value($"icmp ne i32 {fn.Value($"and i32 %a0, {Number(symbol.Bits[i])}")}, 0");
+                if (before != 0)
+                {
+                    // `" | "` before a name the set holds where it holds a name declared before it
+                    var after = fn.Value($"and i1 {holds}, {fn.Value($"icmp ne i32 {fn.Value($"and i32 %a0, {Number(before)}")}, 0")}");
+                    pieces.Add(TextPiece(fn.Value($"select i1 {after}, %kz.str {StringValue(" | ")}, %kz.str {empty}")));
+                }
+
+                pieces.Add(TextPiece(fn.Value($"select i1 {holds}, %kz.str {StringValue(symbol.Names[i])}, %kz.str {empty}")));
+                before |= symbol.Bits[i];
+            }
+
+            fn.Return($"%kz.str {InOneBlock(pieces)}");
+        });
+        return fn.Value($"call %kz.str {name}(i32 {value})");
+    }
+
+    /// <summary>D13, D17: <c>set.Has(flag)</c>, whether the set holds every name of <c>flag</c>: the bits they share are those of <c>flag</c>.</summary>
+    private string EmitFlagsHas(CallExpression c)
+    {
+        var member = (MemberAccess)Unwrap(c.Callee);
+        var set = EmitExpression(member.Target);
+        var flag = EmitExpression(c.Arguments[0].Value);
+        return fn.Value($"icmp eq i32 {fn.Value($"and i32 {set}, {flag}")}, {flag}");
+    }
+
+    /// <summary>
+    /// D19: <c>Access.From(n)</c>, the set whose number is <c>n</c>, where <c>n</c> holds no bit that no name has, the sign's among them,
+    /// or the case <c>Invalid</c>.
+    /// </summary>
+    private string EmitFlagsFrom(CallExpression c, CallInfo info)
+    {
+        var type = (FlagsType)info.Target!;
+        var number = Arguments(c, info, _ => Types.Int, _ => false, _ => null, cConvention: false, owned: false).Single()["i32 ".Length..];
+        var union = (UnionType)Sub(info.Result);
+        var named = fn.Value($"icmp eq i32 {fn.Value($"and i32 {number}, {Number(~type.Symbol.All)}")}, 0");
+        var set = MakeUnion(union, type, number);
+        var invalid = MakeUnion(union, union.Cases.Single(c => !Types.Same(c, type)), "zeroinitializer");
+        return fn.Value($"select i1 {named}, {Ir(union)} {set}, {Ir(union)} {invalid}");
+    }
+
     /// <summary>A3: `Name { Field = text, ... }`, or the name alone for a type without fields, its pieces in one block (<see cref="Joined"/>).</summary>
     private string RecordText(DataType type, List<string> values, int line)
     {
@@ -605,6 +889,32 @@ public sealed partial class Emitter
     /// as <c>%a0</c>, <c>%a1</c> and so on, while the function being emitted waits; <paramref name="attributes"/> are its own function
     /// attributes.
     /// </summary>
+    /// <summary>
+    /// K4, K5: the equality of two instances of the class, by their addresses: by identity, or one instance equal to itself and two by
+    /// the fields that count, each as a field of a <c>data</c> value compares (D3).
+    /// </summary>
+    private string ClassEqual(ClassSymbol symbol) => symbol.ComparesByIdentity
+        ? Helper("equal.identity", "i1", ["ptr", "ptr"], () => fn.Return($"i1 {fn.Value("icmp eq ptr %a0, %a1")}"))
+        : Helper($"equal.{Lower.Mangle(new ClassType(symbol))}", "i1", ["ptr", "ptr"], () =>
+        {
+            var fields = fn.Label("fields");
+            var same = fn.Label("same");
+            fn.CondBranch(fn.Value("icmp eq ptr %a0, %a1"), same, fields);
+            fn.Block(same);
+            fn.Return("i1 true");
+            fn.Block(fields);
+            var result = "true";
+            foreach (var field in symbol.FieldsThatCount)
+            {
+                var index = symbol.Fields.IndexOf(field);
+                var l = fn.Value($"load {Ir(field.Type)}, ptr {InstanceFieldPointer(symbol, "%a0", index)}");
+                var r = fn.Value($"load {Ir(field.Type)}, ptr {InstanceFieldPointer(symbol, "%a1", index)}");
+                result = And(result, Equal(l, r, field.Type, symbol.Line));
+            }
+
+            fn.Return($"i1 {result}");
+        });
+
     private string Helper(string key, string result, IReadOnlyList<string> parameters, Action body, params string[] attributes)
     {
         var name = $"@\"{key}\"";
@@ -614,9 +924,10 @@ public sealed partial class Emitter
         }
 
         var saved = fn;
-        var (savedRegions, savedScopes) = (regions, scopes);
+        var (savedRegions, savedScopes, savedFeatures) = (regions, scopes, features);
         fn = new IrFunction($"internal {result} {name}({string.Join(", ", parameters.Select((p, i) => $"{p} %a{Number(i)}"))})", attributes);
         (regions, scopes) = ([], []); // a helper makes no temporary and has no variable
+        features = NoFeatures; // one helper serves every caller, so what it calls is compiled for the CPU alone (R18)
         try
         {
             body();
@@ -625,7 +936,7 @@ public sealed partial class Emitter
         finally
         {
             fn = saved;
-            (regions, scopes) = (savedRegions, savedScopes);
+            (regions, scopes, features) = (savedRegions, savedScopes, savedFeatures);
         }
 
         return name;

@@ -57,7 +57,10 @@ is `python3`. Every step ends in its gate, a HAZARD with its issue, or `judgment
    event (the `pull_request` types in `gates.yml`). Red: open
    the log, read the `=== gates` table at its end, fix the first row that is FAIL, BROKEN or
    NOT RUN, or PARTLY on a gate other than `merge-checks`. No run at all on a head: a merge
-   conflict, or a skip literal in the head commit. Gate: the required check `gates`.
+   conflict, a skip literal in the head commit, or a push the pull request did not take up, its
+   head still the one before (`knowledge/the-pull-request-shows-the-old-head-after-a-push.md`).
+   Gate: the required check `gates` for the first two; HAZARD (#432) for a push the pull request
+   did not take up, whose pull request shows the old head's checks.
 
 ## 3. Review
 
@@ -110,7 +113,9 @@ the head that will be reviewed is a `judgment step`.
      posted, what converged is replayed, and the run after it continues with the rest. A run that
      labelled the pull request is a round whatever kind it ends with (item 8): running it again
      after any of them, `budget`, `usage-limit`, `head-moved` and the reviewer's own defects among
-     them, takes the one round, and after it no run follows.
+     them, takes the one round, and after it no run follows; but a run that `usage-limit` ended
+     before any paid pass took its label off again, its note and its status say so, and its run
+     after the reset is the round.
      `head-moved`: a push arrived; review the new head. `oversized`: split the change. `base`:
      the pull request must target the default branch. `cap`: the pull request had its one
      review round, and item 8 says what follows. `rules`, `empty`, `bad-diff`: the line says
@@ -166,8 +171,9 @@ the head that will be reviewed is a `judgment step`.
    `judgment step`
 8. The cap: a pull request gets one review round, the rounds before the cap counted (the
    owner, 2026-10-22; three from 2026-10-21). A round is a run that labelled the pull request: a run with files to
-   review puts `review-round-<n>` on before its first pass, whatever follows; a dry run and
-   `--plan` put none on. `gh pr view <N> --json labels` shows the labels, and the count is the
+   review puts `review-round-<n>` on before its first pass, whatever follows, but for a run that
+   the usage limit ends before any paid pass, which takes its own label off again and is no round
+   (the owner, 2026-11-02, issue 156); a dry run and `--plan` put none on. `gh pr view <N> --json labels` shows the labels, and the count is the
    highest `n`; a second run with a file the cache does not answer ends before any pass as
    `REVIEW DID NOT COMPLETE (cap)`, and in CI
    its `error` takes the place of the `review` status on its head, the head the round at the cap
@@ -196,8 +202,9 @@ the head that will be reviewed is a `judgment step`.
       and the title and the description are as the round read them. The status is read by the dry
       run, `py -3 tools/merge_pr.py <N> <full head sha> --dry-run` at the reviewed head: its refusal
       of the branch behind `main` says whether the round converged on every file, and where it did
-      not, or where the status does not show it, that taking `main` costs a paid round and the
-      owner chooses: a paid round, over red at the new head, or hold
+      not, or where the status does not show it, that taking `main` makes the review of the new
+      head end as `cap` before any pass and the owner chooses: a paid round, over red at the new
+      head, or hold
       (`knowledge/a-round-that-did-not-converge-makes-main-a-round.md`). A push to a Ready pull request
       starts the run; on a Draft, `py -3 tools/review/review.py --pr <N> --plan` prints 0 batches
       before the dispatch. A head with a file to review ends as `cap` before any pass and needs the
@@ -241,7 +248,11 @@ the head that will be reviewed is a `judgment step`.
    - Exit 4: the state of the merge is unknown. Look at the pull request before anything else.
    - Exit 6: the merge landed and the record of the waiver is missing: post the line the tool
      printed on the pull request.
-5. Delete the branch. The `gates` job runs again on `main`; a red run there is fixed by the next
+5. Delete the branch: `py -3 tools/merge_pr.py --delete-branch <N> --dry-run`, then the same
+   without `--dry-run`, never `git push origin --delete`; the rule in `CLAUDE.md` that names the
+   command says why. Tell the owner of each pull request it names that its base changed.
+   Gate: `self-tests`; a deletion by hand: HAZARD (#14).
+   The `gates` job runs again on `main`; a red run there is fixed by the next
    pull request, before any other merges. `judgment step`
 
 ## When something escaped

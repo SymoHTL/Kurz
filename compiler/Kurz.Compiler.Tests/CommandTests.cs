@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
+using Kurz.Compiler.Emit;
 using Xunit;
 
 namespace Kurz.Compiler.Tests;
@@ -15,16 +16,16 @@ namespace Kurz.Compiler.Tests;
 /// </summary>
 public sealed class CommandTests : IDisposable
 {
-    private static readonly string Dll = Path.Combine(AppContext.BaseDirectory, "kurz.dll");
+    internal static readonly string Dll = Path.Combine(AppContext.BaseDirectory, "kurz.dll");
 
-    private static readonly string Host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+    internal static readonly string Host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
 
     private readonly string root = Directory.CreateTempSubdirectory("kurz-command-").FullName;
 
     public void Dispose() => Directory.Delete(root, recursive: true);
 
     /// <summary>Runs <c>kurz</c> with the arguments given; its exit code and both streams.</summary>
-    private static (int Code, string Output, string Error) Kurz(params string[] arguments)
+    internal static (int Code, string Output, string Error) Kurz(params string[] arguments)
     {
         Assert.True(File.Exists(Dll), $"the command is not built beside the suite: {Dll}");
         return Processes.Capture(Host, [Dll, .. arguments], null, TimeSpan.FromMinutes(2));
@@ -138,6 +139,36 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
+    public void Build_ends_for_a_default_that_builds_its_own_class_and_its_run_ends_in_stack_overflow()
+    {
+        // K7 with the owner's answer of 2026-11-02: the defaults of a class's body are one function per class that each construction
+        // calls, so a default that builds its own class, and two classes whose defaults build each other, end the build, where the
+        // emitter built them into each construction without end and the compiler's own stack ran out; the run recurses into
+        // `stack-overflow`, as C#'s initializer does. Where the stack runs out, in the allocator of `std/` or in a default, decides the
+        // error line, so the trace's frames at the defaults are held, each named by its class
+        (string Name, string Text, (string Class, int Line)[] Frames)[] programs =
+        [
+            ("self", "class A(int N) {\n    int d = A(N - 1).d\n\n    pub int D() => d\n}\n\nprint(A(1).D())\n", [("A", 2)]),
+            ("each-other", "class A(int N) {\n    int d = B(N).e\n\n    pub int D() => d\n}\n\nclass B(int M) {\n    pub int e = A(M).D()\n}\n\nprint(A(1).D())\n", [("A", 2), ("B", 8)]),
+        ];
+        foreach (var (name, text, frames) in programs)
+        {
+            var source = Path.Combine(root, $"{name}.kz");
+            File.WriteAllText(source, text);
+            var output = Path.Combine(root, OperatingSystem.IsWindows() ? $"{name}.exe" : name);
+            Assert.Equal((0, "", ""), Kurz("build", source, "-o", output));
+            var (code, printed, error) = Processes.Capture(output, [], null, TimeSpan.FromSeconds(60), new Dictionary<string, string?> { ["KURZ_TRACE"] = "1" });
+            Assert.Equal("", printed);
+            Assert.NotEqual(0, code);
+            if (OperatingSystem.IsLinux())
+            {
+                Assert.StartsWith("error: stack-overflow at ", error, StringComparison.Ordinal); // on Windows the system ends it (section 6)
+                Assert.All(frames, f => Assert.Contains($"\n  at {f.Class} in {source}:{f.Line}\n", error, StringComparison.Ordinal));
+            }
+        }
+    }
+
+    [Fact]
     public void Build_writes_the_line_tables_into_a_test_build_and_into_a_release_build_where_lines_says_so()
     {
         // the owner, 2026-10-29, "build, run and exec": `--lines` keeps them in a release build and changes nothing in a test build
@@ -152,6 +183,153 @@ public sealed class CommandTests : IDisposable
             Assert.Equal((string.Join(' ', options), tables), (string.Join(' ', options), Toolchain.HasLineTables(output)));
             Assert.Equal((0, "1\n", ""), Processes.Capture(output, [], null, TimeSpan.FromSeconds(30)));
         }
+    }
+
+    [Fact]
+    public void Build_run_and_exec_build_for_the_cpu_that_cpu_names_native_among_them()
+    {
+        // section 2 and R18 (the owner, 2026-11-01, "--cpu on build, run and exec"): a test the named CPU answers is a constant, one it
+        // does not answer reads the machine's word, and either way the block runs on a machine that has the set, as this one must
+        Assert.True(System.Runtime.Intrinsics.X86.Sse41.IsSupported, "this machine lacks SSE4.1, so the guarded block is not run here");
+        const string text = "v = Vector128.Create(1, 2, 3, 4)\nif X86.Sse41.IsSupported {\n    print(X86.Sse41.Extract(v, 2))\n} else {\n    print(\"plain\")\n}\n";
+        var source = Path.Combine(root, "lanes.kz");
+        File.WriteAllText(source, text);
+        var output = Path.Combine(root, OperatingSystem.IsWindows() ? "lanes.exe" : "lanes");
+        foreach (var cpu in new[] { "native", "x86-64", "x86-64-v2" })
+        {
+            var built = Kurz("build", "--cpu", cpu, source, "-o", output);
+            Assert.Equal((cpu, 0, "", ""), (cpu, built.Code, built.Output, built.Error));
+            Assert.Equal((0, "3\n", ""), Processes.Capture(output, [], null, TimeSpan.FromSeconds(30)));
+        }
+
+        Assert.Equal((0, "3\n", ""), KurzWithPlaces("run", "--cpu", "native", source));
+        Assert.Equal((0, "3\n", ""), KurzWithPlaces("exec", "--release", "--cpu", "x86-64-v2", text));
+        NoPlaceLeft(made: true);
+    }
+
+    [Fact]
+    public void A_cpu_clang_does_not_know_is_the_commands_own_failure_naming_clangs_list_once_the_program_was_accepted()
+    {
+        // the owner, 2026-11-01 (#39): Kurz's own text, with clang's release, the triple clang builds for and the command that lists its CPUs
+        var clang = Clang.Find().Found ?? throw new InvalidOperationException("no clang of the pinned major is found");
+        var source = Path.Combine(root, "cpu.kz");
+        File.WriteAllText(source, "print(1)\n");
+        var (code, output, error) = Kurz("build", "--cpu", "pentium9", source);
+        var (printed, printedTriple, _) = Processes.Capture(clang.Path, ["-print-target-triple"], null, TimeSpan.FromSeconds(30));
+        Assert.Equal(0, printed);
+        var triple = printedTriple.Trim(); // the triple clang builds for, as clang itself prints it, not as the text under test names it
+        Assert.StartsWith("x86_64-", triple, StringComparison.Ordinal);
+        Assert.Equal(
+            (1, "", $"error: clang {clang.Version} knows no x86-64 CPU named `pentium9`\n  note: `clang --target={triple} --print-supported-cpus` lists the ones it knows\n  help: name one of those, or native\n"),
+            (code, output, error));
+        Assert.False(File.Exists(Path.Combine(root, OperatingSystem.IsWindows() ? "cpu.exe" : "cpu")));
+        Assert.Equal((1, "", error), KurzWithPlaces("run", "--cpu", "pentium9", source));
+        Assert.Equal((1, "", error), KurzWithPlaces("exec", "--cpu", "pentium9", "print(1)"));
+
+        // a CPU of another architecture than the target's, `cortex-a72` on x86-64, fails as one clang does not know (section 2)
+        Assert.Equal((1, "", error.Replace("`pentium9`", "`cortex-a72`", StringComparison.Ordinal)), Kurz("build", "--cpu", "cortex-a72", source));
+
+        // the note's command does list the CPUs, on standard error as clang writes it, with one the build takes among them
+        var (listed, listOut, listError) = Processes.Capture(clang.Path, [$"--target={triple}", "--print-supported-cpus"], null, TimeSpan.FromSeconds(30));
+        Assert.Equal(0, listed);
+        Assert.Contains("\tx86-64-v2\n", (listOut + listError).ReplaceLineEndings("\n"), StringComparison.Ordinal);
+
+        // a program the compiler refuses gets its lines and no question to clang
+        File.WriteAllText(source, "print(y)\n");
+        var refused = Run(() => throw new InvalidOperationException("the search ran"), "build", "--cpu", "pentium9", source);
+        Assert.Equal((1, ""), (refused.Code, refused.Output));
+        Assert.StartsWith($"{source}:1: unknown-name: ", refused.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("pentium9", refused.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void For_a_64_bit_arm_machine_a_cpu_clang_does_not_know_is_unknown_and_one_with_sets_beyond_the_baseline_is_not_supported()
+    {
+        // clang's driver for a 64-bit Arm target refuses a CPU it does not know in the run that shows the target, which reads as a CPU
+        // clang does not know (section 2); a CPU with sets beyond the baseline has no start check that reads them there (the owner,
+        // 2026-11-02, #39: `not supported`), and the baseline's CPU is taken
+        var clang = Clang.Find().Found ?? throw new InvalidOperationException("no clang of the pinned major is found");
+        Assert.Null(clang.DescribeCpu("pentium9", x86: false, "aarch64-linux-gnu", out var target));
+        Assert.Equal("aarch64-unknown-linux-gnu", target);
+        string Refusal(string name)
+        {
+            using var error = new StringWriter();
+            Assert.Null(Command.CpuOf(name, Clang.Find, error, Cpu.ArmBaseline, "aarch64-linux-gnu")());
+            return error.ToString();
+        }
+
+        Assert.Equal($"error: clang {clang.Version} knows no 64-bit Arm CPU named `pentium9`\n  note: `clang --target=aarch64-unknown-linux-gnu --print-supported-cpus` lists the ones it knows\n  help: name one of those, or native\n", Refusal("pentium9"));
+        Assert.Equal("error: not supported: `neoverse-v2`, a 64-bit Arm CPU with sets beyond the baseline, which no start check reads (R18)\n  help: build without --cpu\n", Refusal("neoverse-v2"));
+        using var none = new StringWriter();
+        var generic = Command.CpuOf("generic", Clang.Find, none, Cpu.ArmBaseline, "aarch64-linux-gnu")();
+        Assert.Equal("", none.ToString());
+        Assert.Equal(("generic", false), (generic!.Name, generic.X86));
+        Assert.Empty(generic.Sets);
+        Assert.NotEmpty(clang.DescribeCpu("neoverse-v2", x86: false, "aarch64-linux-gnu", out _)!.Sets); // the refusal reads the sets, not the name
+    }
+
+    [Fact]
+    public void A_cpu_clang_gives_a_set_the_start_check_cannot_read_is_refused_naming_the_set()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return; // the clang that answers so is a shell script, which Windows does not start: nothing checks the refusal there
+        }
+
+        // the owner, 2026-11-02 (#39): a set the table lacks fails the build with a text that names it; no clang of the pinned release
+        // gives one (`IntrinsicTests.Every_x86_64_cpu_clang_knows_has_only_sets_the_start_check_reads`), so a script answers as a later one could
+        var directory = Path.Combine(root, "bin");
+        Directory.CreateDirectory(directory);
+        var file = Path.Combine(directory, "clang-23");
+        File.WriteAllText(file, """
+            #!/bin/sh
+            for a in "$@"; do
+                if [ "$a" = "-###" ]; then echo 'Target: x86_64-unknown-linux-gnu' >&2; exit 0; fi
+            done
+            printf '#define __SSE__ 1\n#define __SSE2__ 1\n'
+            for a in "$@"; do
+                if [ "$a" = "-march=later" ]; then printf '#define __AVX2__ 1\n#define __AVX512NEXT__ 1\n'; fi
+                if [ "$a" = "-march=known" ]; then printf '#define __AVX2__ 1\n'; fi
+            done
+
+            """);
+        File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ClangSearch Find() => Clang.Find(directory, null, windows: false, _ => "clang version 23.1.4\n");
+        var source = Path.Combine(root, "hello.kz");
+        File.WriteAllText(source, "print(1)\n");
+        Assert.Equal(
+            (1, "", "error: clang 23.1.4 gives the x86-64 CPU `later` a set the start check cannot read, `__AVX512NEXT__`\n  help: name a CPU without it, or none\n"),
+            Run(Find, "build", "--cpu", "later", source));
+        Assert.False(File.Exists(Path.Combine(root, "hello")));
+
+        // the positive control: the same clang's CPU without that set is taken, with the set the table reads
+        using var error = new StringWriter();
+        var known = Command.CpuOf("known", Find, error, Builder.HostCpu, null)();
+        Assert.Equal("", error.ToString());
+        Assert.Equal(["__AVX2__"], known!.Sets);
+    }
+
+    [Fact]
+    public void A_clang_that_fails_on_the_question_of_the_cpu_writes_what_it_wrote_and_exits_1()
+    {
+        var source = Path.Combine(root, "hello.kz");
+        File.WriteAllText(source, "print(1)\n");
+        var (find, path) = Found(); // an empty file named clang-23, which does not start
+        var (code, output, error) = Run(find, "build", "--cpu", "native", source);
+        Assert.Equal((1, ""), (code, output));
+        Assert.StartsWith($"error: clang did not answer which CPU `native` is\n  note: {path} exited with -1 and wrote:\n    ", error, StringComparison.Ordinal);
+        Assert.EndsWith("\n  help: check that the clang found runs\n", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_cpu_with_no_clang_found_writes_the_search_once_the_program_was_accepted_and_exits_1()
+    {
+        var source = Path.Combine(root, "hello.kz");
+        File.WriteAllText(source, "print(1)\n");
+        var search = new ClangSearch(null, Path.Combine(root, "clang"), "20.1.2", ["clang-23 on the path", "clang on the path"]);
+        Assert.Equal(
+            (1, "", $"error: clang 20.1.2 is not LLVM 23\n  note: found at {Path.Combine(root, "clang")}\n  help: install LLVM 23, ahead of this clang on the path\n"),
+            Run(() => search, "build", "--cpu", "native", source));
     }
 
     [Theory]
@@ -293,12 +471,215 @@ public sealed class CommandTests : IDisposable
     [InlineData("exec", "print(1)", "--lines")]
     [InlineData("exec", "--", "print(1)")]
     [InlineData("exec", "print(1)", "a", "--", "b")]
+    [InlineData("build", "--cpu", "a.kz")] // the option takes the next word as its name
+    [InlineData("build", "a.kz", "--cpu")]
+    [InlineData("build", "--cpu", "native", "--cpu", "native", "a.kz")]
+    [InlineData("run", "a.kz", "--cpu")]
+    [InlineData("run", "--cpu", "native", "--cpu", "native", "a.kz")]
+    [InlineData("run", "--cpu", "--", "a.kz")]
+    [InlineData("exec", "--cpu", "print(1)")]
+    [InlineData("exec", "--cpu", "native")]
+    [InlineData("exec", "--cpu", "native", "--cpu", "native", "print(1)")]
+    [InlineData("exec", "print(1)", "--cpu", "native")]
+    [InlineData("test")]
+    [InlineData("test", "a.kz", "--")] // Y2, F17: a test reads no `args`, so `test` takes no word for the program
+    [InlineData("test", "a.kz", "--", "x")]
+    [InlineData("test", "a.kz", "b.kz")]
+    [InlineData("test", "--release", "--release", "a.kz")]
+    [InlineData("test", "a.kz", "--cpu")]
+    [InlineData("test", "--seed", "1", "--seed", "1", "a.kz")] // Y11: `--seed` once, and a value after it
+    [InlineData("test", "--seed", "1", "--seed", "x", "a.kz")] // Y11: the words read left to right, the second `--seed` the usage's before its value
+    [InlineData("test", "a.kz", "--seed")]
+    [InlineData("test", "--seed")] // Y11: a `--seed` that is the last word, before any file
+    [InlineData("test", "a.kz", "--seed", "1")] // Y2, Y11: an option after the file is the usage's
+    [InlineData("test", "a.kz", "--release")]
+    [InlineData("run", "--seed", "1", "a.kz")] // Y11: the seed is `test`'s alone
+    [InlineData("build", "--seed", "1", "a.kz")]
+    [InlineData("exec", "--seed", "1", "print(1)")]
     public void A_command_line_the_command_cannot_read_gets_the_usage_and_exit_1(params string[] arguments) =>
         Assert.Equal(
-            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] <file.kz> [-o <output>]\n"
-                + "       kurz run [--release] [--lines] <file.kz> [-- <argument>...]\n       kurz exec [--release] [--lines] \"<program text>\" [-- <argument>...]\n"
+            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] <file.kz> [-o <output>]\n"
+                + "       kurz run [--release] [--lines] [--cpu <name>] <file.kz> [-- <argument>...]\n       kurz exec [--release] [--lines] [--cpu <name>] \"<program text>\" [-- <argument>...]\n"
+                + "       kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>\n"
                 + "       run and exec pass the words after -- to the program\n"),
             Kurz(arguments));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("x")]
+    [InlineData("-1")]
+    [InlineData("+1")]
+    [InlineData(" 1")]
+    [InlineData("1.0")]
+    [InlineData("18446744073709551616")]
+    [InlineData("--release")] // Y11: the word after the flag is its value, whatever it is, an option or a file
+    [InlineData("a.kz")]
+    public void A_seed_that_is_no_ulong_in_digits_ends_the_command_before_its_build(string value) =>
+        // Y11: the value of `--seed` in digits alone, 0 to the greatest `ulong`; any other ends the command with its line, before the
+        // file is read, so that a file that is not there is not named
+        Assert.Equal((1, "", $"error: seed ({value})\n"), Kurz("test", "--seed", value, "missing.kz"));
+
+    [Fact]
+    public void A_command_line_ends_at_the_first_word_that_breaks_a_rule() =>
+        // Y11: the words are read left to right, and the first that breaks a rule ends the command with that rule's error, so that a
+        // refused seed before an option after the file is the seed's error, where a second `--seed` before a refused value is the usage's
+        Assert.Equal((1, "", "error: seed (x)\n"), Kurz("test", "--seed", "x", "missing.kz", "--release"));
+
+    [Fact]
+    public void A_refused_draw_of_a_new_seed_ends_the_command_before_its_build_with_its_own_line()
+    {
+        // Y11, Q4 (a) of comment 7228411861: where the system's generator refuses the new seed, the command ends with its own line and the
+        // exit code 1 before its build, so that a file that is not there is not named; a seed given draws none, so that the same command
+        // line with `--seed` reaches the read of the file
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var missing = Path.Combine(root, "missing.kz");
+        var places = Path.Combine(root, "cache", "kurz");
+        var code = Command.Run(["test", missing], output, error, Clang.Find, Builder.HostTarget, () => places, () => null);
+        Assert.Equal((1, "", "error: seed (the system gave no random number)\n"), (code, output.ToString(), error.ToString()));
+        using var given = new StringWriter();
+        Assert.Equal(1, Command.Run(["test", "--seed", "1", missing], output, given, Clang.Find, Builder.HostTarget, () => places, () => throw new InvalidOperationException("a seed given draws none")));
+        Assert.Matches(@"^error: the source cannot be read\n  note: .+\n  help: name a Kurz source file that can be read\n$", given.ToString());
+    }
+
+    [Fact]
+    public void A_seed_with_leading_zeros_names_its_number()
+    {
+        // Y11 (§2, assumed there): `007` is the seed 7, which the failed line names as its number
+        var source = Path.Combine(root, "zeros.kz");
+        File.WriteAllText(source, "test \"fails\" {\n    n = 2\n    check n == 3\n}\n");
+        Assert.Equal((1, $"test \"fails\" ... FAILED (seed 7)\n    check-failed \"n == 3 (2 == 3)\" at {source}:3\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "007", source));
+    }
+
+    [Fact]
+    public void The_order_a_seed_draws_is_the_one_splitmix64_and_xoshiro256pp_give_by_the_take_of_Y11()
+    {
+        // Y11 (§2, assumed there): the order of the four speakers ready at one turn, worked out here apart from the runtime, from
+        // SplitMix64 and xoshiro256++ as their authors give them; the seed 0's order is the corpus case's, `b c a d`
+        Assert.Equal("bcad", WorkedOrder(0));
+        var source = Path.Combine(root, "worked.kz");
+        File.WriteAllText(source, Speakers + "test \"speaks\" {\n" + Spawned + "}\n");
+        foreach (var seed in new ulong[] { 0, 1, 2, 3, 4, 5, 18446744073709551615 })
+        {
+            var (code, output, error) = KurzWithPlaces("test", "--seed", seed.ToString(System.Globalization.CultureInfo.InvariantCulture), source);
+            Assert.Equal((0, ""), (code, error));
+            Assert.Equal(WorkedOrder(seed), string.Concat(output.Split('\n')[..4]));
+        }
+    }
+
+    /// <summary>
+    /// The order in which the four speakers of <see cref="Spawned"/> print under <paramref name="seed"/>, as Y11 states it: SplitMix64's
+    /// first eight words from the seed, the order's generator the four after the first four, xoshiro256++; the test's own actor, alone in
+    /// its turn, takes the first word of the order, and each take of the speakers' turn is the one of those left at the word drawn for it
+    /// modulo their count, those left keeping their order in the queue.
+    /// </summary>
+    private static string WorkedOrder(ulong seed)
+    {
+        var words = new ulong[8];
+        var x = seed;
+        for (var i = 0; i < 8; i++)
+        {
+            x = unchecked(x + 0x9E3779B97F4A7C15UL);
+            var z = x;
+            z = unchecked((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL);
+            z = unchecked((z ^ (z >> 27)) * 0x94D049BB133111EBUL);
+            words[i] = z ^ (z >> 31);
+        }
+
+        var s = words[4..];
+        ulong Drawn()
+        {
+            var result = unchecked(System.Numerics.BitOperations.RotateLeft(unchecked(s[0] + s[3]), 23) + s[0]);
+            var t = s[1] << 17;
+            s[2] ^= s[0];
+            s[3] ^= s[1];
+            s[1] ^= s[2];
+            s[0] ^= s[3];
+            s[2] ^= t;
+            s[3] = System.Numerics.BitOperations.RotateLeft(s[3], 45);
+            return result;
+        }
+
+        _ = Drawn();
+        var left = new List<char> { 'a', 'b', 'c', 'd' };
+        var order = new System.Text.StringBuilder();
+        while (left.Count > 0)
+        {
+            var index = (int)(Drawn() % (ulong)left.Count);
+            order.Append(left[index]);
+            left.RemoveAt(index);
+        }
+
+        return order.ToString();
+    }
+
+    [Fact]
+    public void Test_with_no_seed_takes_a_new_one_which_the_failed_line_names_and_which_replays_the_run()
+    {
+        // Y11, Q2 a, Q3 a: with no `--seed` each run takes a new seed, two runs two seeds (the same one twice by a chance of one in 2 to
+        // the 64th), the failed test's line names it in digits, and `--seed` with it writes the same lines, the order of the ready actors
+        // among them
+        var source = Path.Combine(root, "replays.kz");
+        File.WriteAllText(source, Speakers + "test \"speaks\" {\n" + Spawned + "    check false\n}\n");
+        var first = KurzWithPlaces("test", source);
+        var seed = Regex.Match(first.Output, "^test \"speaks\" \\.\\.\\. FAILED \\(seed ([0-9]+)\\)$", RegexOptions.Multiline);
+        Assert.True(seed.Success, first.Output);
+        var second = KurzWithPlaces("test", source);
+        var other = Regex.Match(second.Output, "^test \"speaks\" \\.\\.\\. FAILED \\(seed ([0-9]+)\\)$", RegexOptions.Multiline);
+        Assert.True(other.Success, second.Output);
+        Assert.NotEqual(seed.Groups[1].Value, other.Groups[1].Value);
+        Assert.Equal(first, KurzWithPlaces("test", "--seed", seed.Groups[1].Value, source));
+    }
+
+    [Fact]
+    public void A_seed_orders_the_actors_ready_at_a_turn_the_same_on_every_run_and_KURZ_THREADS_1_keeps_their_queue()
+    {
+        // Y11, Q1 b: the four actors woken at one turn print in an order their seed draws, every one once, the same for a seed on each run,
+        // and more than one order across the seeds; on Linux `KURZ_THREADS` set to 1 runs them first in, first out under any seed (U35)
+        var source = Path.Combine(root, "orders.kz");
+        File.WriteAllText(source, Speakers + "test \"speaks\" {\n" + Spawned + "}\n");
+        var orders = new List<string>();
+        for (var seed = 1; seed <= 6; seed++)
+        {
+            var (code, output, error) = KurzWithPlaces("test", "--seed", seed.ToString(System.Globalization.CultureInfo.InvariantCulture), source);
+            Assert.Equal((0, ""), (code, error));
+            var lines = output.Split('\n');
+            Assert.Equal(["a", "b", "c", "d"], lines[..4].Order().ToList());
+            Assert.Equal(["test \"speaks\" ... ok", "1 test: 1 passed, 0 failed", ""], lines[4..].ToList());
+            orders.Add(string.Concat(lines[..4]));
+        }
+
+        Assert.True(orders.Distinct().Count() > 1, string.Join(" ", orders));
+        Assert.Equal(orders[2], string.Concat(KurzWithPlaces("test", "--seed", "3", source).Output.Split('\n')[..4]));
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var drawn = orders.FindIndex(o => o != "abcd") + 1;
+        var one = Processes.Capture(Host, [Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
+            new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = "1" });
+        Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), one);
+
+        // Y11, U35, Q5 (b) of comment 7228411861: a process that may use one core and no `KURZ_THREADS` is a count of 1 too, first in, first
+        // out under the same seed
+        var core = Processes.Capture("taskset", ["-c", "0", Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
+            new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
+        Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), core);
+
+        // U35, Q5 (c) of comment 7205593463: `KURZ_THREADS` set to more than 1 leaves a test's actors on one thread, so the seed's order
+        // holds there too
+        var four = Processes.Capture(Host, [Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
+            new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = "4" });
+        Assert.Equal((0, string.Concat(orders[drawn - 1].Select(c => $"{c}\n")) + "test \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), four);
+    }
+
+    /// <summary>The actor of the tests of the seed, which prints its name for <c>Say</c> (Y11).</summary>
+    private const string Speakers = "actor Speaker(string Name) {\n    pub void Say() {\n        print(Name)\n    }\n\n    pub int Said() => 1\n}\n\n";
+
+    /// <summary>A test's four speakers, each sent <c>Say</c> before the call that waits for all four, so that all four are ready at one turn.</summary>
+    private const string Spawned = "    a = spawn Speaker(\"a\")\n    b = spawn Speaker(\"b\")\n    c = spawn Speaker(\"c\")\n    d = spawn Speaker(\"d\")\n"
+        + "    send a.Say()\n    send b.Say()\n    send c.Say()\n    send d.Say()\n    check a.Said() + b.Said() + c.Said() + d.Said() == 4\n";
 
     /// <summary>
     /// Runs <c>kurz</c> with the places under the test's directory on Linux; on Windows the known folder is the system's answer and
@@ -343,6 +724,181 @@ public sealed class CommandTests : IDisposable
         Assert.Equal((0, "-2147483648\n", ""), KurzWithPlaces("exec", "--release", "int Next(int n) => n + 1\nprint(Next(2147483647))"));
         Assert.Equal((0, "", ""), KurzWithPlaces("exec", "")); // an empty text is an empty program, as an empty file is
         NoPlaceLeft(made: true);
+    }
+
+    [Fact]
+    public void Test_writes_a_line_for_each_test_the_words_under_a_failed_one_and_the_counts_and_exits_1_where_one_failed_else_0()
+    {
+        // Y3, Q3, Q4, F1, F21: `ok` or `FAILED` for each test, the words of the failed test's crash indented under its line, the counts,
+        // `1 test:` for one, and the exit code 1 where a test failed, 0 where every test passed; Y11: the failed line names the seed, the
+        // greatest `ulong` among the values `--seed` takes
+        var source = Path.Combine(root, "adds.kz");
+        File.WriteAllText(source, "test \"adds\" {\n    check 1 + 1 == 2\n}\n\ntest \"counts\" {\n    names = [\"a\", \"b\", \"c\"]\n    check names.Count == 2\n}\n");
+        Assert.Equal((1, $"test \"adds\" ... ok\ntest \"counts\" ... FAILED (seed 18446744073709551615)\n    check-failed \"names.Count == 2 (3 == 2)\" at {source}:7\n2 tests: 1 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "18446744073709551615", source));
+        var one = Path.Combine(root, "one.kz");
+        File.WriteAllText(one, "test \"adds\" {\n    check 1 + 1 == 2\n}\n");
+        Assert.Equal((0, "test \"adds\" ... ok\n1 test: 1 passed, 0 failed\n", ""), KurzWithPlaces("test", one));
+        NoPlaceLeft(made: true);
+    }
+
+    [Fact]
+    public void Test_runs_no_top_level_code_and_the_tests_in_the_order_of_the_file()
+    {
+        // Y2, D1: the top-level code does not run, and the tests run in the order the file writes them, not by name
+        var source = Path.Combine(root, "order.kz");
+        File.WriteAllText(source, "print(\"top\")\n\ntest \"b\" {\n    print(\"in b\")\n}\n\nprint(\"middle\")\n\ntest \"a\" {\n    print(\"in a\")\n}\n");
+        Assert.Equal((0, "in b\ntest \"b\" ... ok\nin a\ntest \"a\" ... ok\n2 tests: 2 passed, 0 failed\n", ""), KurzWithPlaces("test", source));
+    }
+
+    [Fact]
+    public void A_test_that_crashes_fails_alone_and_the_run_goes_on_with_the_test_after_it()
+    {
+        // Y5, Q2, F3: the crash of a test's own actor fails that test, its words under its line and no line on standard error, and the
+        // test after it runs
+        var source = Path.Combine(root, "crash.kz");
+        File.WriteAllText(source, "test \"throws\" {\n    throw \"down\"\n}\n\ntest \"passes\" {\n    print(\"ran\")\n}\n");
+        Assert.Equal((1, $"test \"throws\" ... FAILED (seed 1)\n    thrown \"down\" at {source}:2\nran\ntest \"passes\" ... ok\n2 tests: 1 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", source));
+    }
+
+    [Fact]
+    public void A_test_whose_wait_nothing_can_end_fails_with_deadlock_at_its_line_and_the_run_goes_on()
+    {
+        // Y5, Q2, F5: the test waits on its child, whose block of `on crash` runs in the test's actor once the test's message ends; the
+        // child's crash closes that loop, at which the runtime follows the line from the test's wait, so that the test's call raises
+        // `deadlock` at its line, the loop's waits in its words, each with its chain ID (U61, U63; issue 673, comment 7237520177), and
+        // the test fails with that crash of its actor, raises nothing, and runs the test after it; inside the crash's quoted words each
+        // `\` of the path stands after a `\` (P7), as a path of Windows writes them
+        var source = Path.Combine(root, "deadlock.kz");
+        var quoted = source.Replace("\\", "\\\\");
+        File.WriteAllText(source, "actor Worker {\n    pub void Fail() {\n        throw \"down\"\n    }\n\n    pub int Get() => 1\n}\n\n"
+            + "test \"waits\" {\n    w = spawn Worker() on crash (c) {\n        restart\n    }\n\n    send w.Fail()\n    print(w.Get())\n}\n\n"
+            + "test \"after\" {\n    print(\"after\")\n}\n");
+        var run = KurzWithPlaces("test", "--seed", "1", source);
+        Assert.Equal((1, $"test \"waits\" ... FAILED (seed 1)\n    deadlock \"test#1 waits at {quoted}:15 on Worker#2 in chain <chain>\\n"
+            + $"Worker#2 waits for the decision of test#1 on its crash in chain <chain>\" at {source}:15\nafter\ntest \"after\" ... ok\n2 tests: 1 passed, 1 failed\n", ""),
+            (run.Code, RunTests.Chains(run.Output), run.Error));
+    }
+
+    [Fact]
+    public void Test_of_a_program_with_no_test_is_the_commands_own_failure_and_exits_1()
+    {
+        // Y4, Q6: a run that checked nothing does not look like a pass; the program is not built, and no place is made
+        var source = Path.Combine(root, "none.kz");
+        File.WriteAllText(source, "print(1)\n");
+        Assert.Equal((1, "", $"error: no test in {source}\n  help: write a test as `test \"name\" {{ ... }}` at the top level of the file\n"), KurzWithPlaces("test", source));
+        NoPlaceLeft(made: false);
+    }
+
+    [Fact]
+    public void Run_and_exec_of_a_program_with_tests_run_none_of_them()
+    {
+        // Q5, Y7: a test block is checked by every command, and only `kurz test` runs it
+        var source = Path.Combine(root, "both.kz");
+        const string text = "print(\"top\")\n\ntest \"t\" {\n    print(\"in t\")\n}\n";
+        File.WriteAllText(source, text);
+        Assert.Equal((0, "top\n", ""), KurzWithPlaces("run", source));
+        Assert.Equal((0, "top\n", ""), KurzWithPlaces("exec", text));
+    }
+
+    [Fact]
+    public void Test_with_release_builds_the_release_build_whose_integers_wrap()
+    {
+        // section 2, T5: `kurz test` builds the test build unless `--release` says otherwise, as `run` does
+        var source = Path.Combine(root, "wraps.kz");
+        File.WriteAllText(source, "int Bump(int n) => n + 1\n\ntest \"wraps\" {\n    print(Bump(2147483647))\n}\n");
+        Assert.Equal((1, $"test \"wraps\" ... FAILED (seed 1)\n    overflow at {source}:1\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", source));
+        Assert.Equal((0, "-2147483648\ntest \"wraps\" ... ok\n1 test: 1 passed, 0 failed\n", ""), KurzWithPlaces("test", "--release", source));
+    }
+
+    [Fact]
+    public void A_failed_check_evaluates_each_side_once_and_shows_the_left_side_first()
+    {
+        // Y6, Q1, F1: `Bump()` prints once, and the failure shows its value before the right side's
+        var source = Path.Combine(root, "once.kz");
+        File.WriteAllText(source, "int Bump() {\n    print(\"bump\")\n    return 2\n}\n\ntest \"bump is one\" {\n    check Bump() == 1\n}\n");
+        Assert.Equal((1, $"bump\ntest \"bump is one\" ... FAILED (seed 1)\n    check-failed \"Bump() == 1 (2 == 1)\" at {source}:7\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", source));
+    }
+
+    [Fact]
+    public void A_failed_check_of_the_top_level_code_writes_its_text_on_the_line_after_the_error_line()
+    {
+        // Y6, F10: at the top level the failed check ends the process (U19), its error line ending with a colon and the condition's
+        // text, each side's value after it, on the line after it, as a thrown value's text stands after its error line (O6); a corpus
+        // case pins the id and the line alone (E2)
+        var source = Path.Combine(root, "top.kz");
+        File.WriteAllText(source, "names = [\"a\", \"b\", \"c\"]\nprint(\"before\")\ncheck names.Count == 2\nprint(\"after\")\n");
+        Assert.Equal((1, "before\n", $"error: check-failed at {source}:3:\nnames.Count == 2 (3 == 2)\n"), KurzWithPlaces("run", source));
+    }
+
+    [Fact]
+    public void Test_takes_lines_as_run_does_so_that_a_release_build_names_the_line_of_a_tests_stack_overflow()
+    {
+        // D4, section 2: `--lines` is taken as `kurz run` takes it; on Linux, where an overflow of an actor's stack is its crash (U19), the
+        // release build names the overflow's line only with the line tables, while on Windows that overflow ends the process
+        var source = Path.Combine(root, "lines.kz");
+        File.WriteAllText(source, "test \"adds\" {\n    check 1 + 1 == 2\n}\n");
+        Assert.Equal((0, "test \"adds\" ... ok\n1 test: 1 passed, 0 failed\n", ""), KurzWithPlaces("test", "--lines", source));
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var deep = Path.Combine(root, "deep.kz");
+        File.WriteAllText(deep, "int Down(int n) {\n    int deeper = Down(n + 1)\n    print(deeper)\n    return deeper\n}\n\ntest \"recurses\" {\n    print(Down(0))\n}\n");
+        Assert.Equal((1, "test \"recurses\" ... FAILED (seed 1)\n    stack-overflow (no line tables: build with --lines)\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--release", "--seed", "1", deep));
+        Assert.Equal((1, $"test \"recurses\" ... FAILED (seed 1)\n    stack-overflow at {deep}:2\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", "--release", "--lines", deep));
+    }
+
+    [Fact]
+    public void Test_takes_cpu_as_run_does_and_refuses_a_name_clang_does_not_know_as_build_refuses_it()
+    {
+        // D4, section 2, R18: `--cpu` takes the word after it as the CPU's name, as `kurz run` takes it: `native`, which every host's clang
+        // takes, builds the tests, and a name clang does not know is the command's own failure, the words of `kurz build`'s
+        var source = Path.Combine(root, "cpu.kz");
+        File.WriteAllText(source, "test \"adds\" {\n    check 1 + 1 == 2\n}\n");
+        Assert.Equal((0, "test \"adds\" ... ok\n1 test: 1 passed, 0 failed\n", ""), KurzWithPlaces("test", "--cpu", "native", source));
+        var (code, output, error) = Kurz("build", "--cpu", "pentium9", source);
+        Assert.Equal((1, ""), (code, output));
+        Assert.Contains("`pentium9`", error, StringComparison.Ordinal);
+        Assert.Equal((1, "", error), KurzWithPlaces("test", "--cpu", "pentium9", source));
+    }
+
+    [Fact]
+    public void Build_of_a_program_with_tests_writes_an_executable_that_runs_its_top_level_code_and_no_test()
+    {
+        // Q5, Y7: a test block is checked by every command, and only `kurz test` runs it: the executable `kurz build` writes prints the
+        // lines of the top-level code alone
+        var source = Path.Combine(root, "built.kz");
+        File.WriteAllText(source, "print(\"top\")\n\ntest \"t\" {\n    print(\"in t\")\n}\n\nprint(\"after\")\n");
+        var output = Path.Combine(root, OperatingSystem.IsWindows() ? "built.exe" : "built");
+        Assert.Equal((0, "", ""), Kurz("build", source, "-o", output));
+        Assert.Equal((0, "top\nafter\n", ""), Processes.Capture(output, [], null, TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public void The_numbers_of_actors_go_on_counting_across_tests()
+    {
+        // F6, U2: the end of a test frees its actors and leaves the count of the actors spawned as it stands, so that the first test's own
+        // actor is #1 and its child #2, and the second test's #3 and #4, which the log line of each child's crash names (U24)
+        var source = Path.Combine(root, "numbers.kz");
+        File.WriteAllText(source, "actor Flaky {\n    pub void Fail() {\n        throw \"flaky\"\n    }\n\n    pub int Ping() => 1\n}\n\n"
+            + "test \"first\" {\n    f = spawn Flaky() on crash restart after 1ms\n    send f.Fail()\n    print(f.Ping())\n}\n\n"
+            + "test \"second\" {\n    f = spawn Flaky() on crash restart after 1ms\n    send f.Fail()\n    print(f.Ping())\n}\n");
+        var (code, output, error) = KurzWithPlaces("test", source);
+        var (crashes, rest) = ActorTests.Logged(error);
+        Assert.Equal((0, "1\ntest \"first\" ... ok\n1\ntest \"second\" ... ok\n2 tests: 2 passed, 0 failed\n", ""), (code, output, rest));
+        Assert.Equal([$"Flaky#2 crashed: thrown \"flaky\" at {source}:3", $"Flaky#4 crashed: thrown \"flaky\" at {source}:3"], crashes);
+    }
+
+    [Fact]
+    public void An_error_that_ends_the_process_in_a_test_ends_the_run_with_its_error_line_no_counts_and_exit_1()
+    {
+        // Y5, U19, O11: `allocation-failed` ends the process wherever it is raised, a test's actor among them, as an abort ends Rust's
+        // harness: the lines of the tests before it stand, and neither that test's line, nor the tests after it, nor the counts are written
+        var source = Path.Combine(root, "ends.kz");
+        File.WriteAllText(source, "test \"before\" {\n    print(\"before\")\n}\n\ntest \"grows past the limit\" {\n    mut s = \"a\"\n    mut i = 0\n    while i < 16 {\n"
+            + "        s = \"{s}{s}\"\n        i = i + 1\n    }\n\n    t = s.Replace(\"a\", s)\n    print(t.Bytes.Count)\n}\n\ntest \"after\" {\n    print(\"after\")\n}\n");
+        Assert.Equal((1, "before\ntest \"before\" ... ok\n", "error: allocation-failed (4294967296 bytes)\n"), KurzWithPlaces("test", source));
     }
 
     [Fact]

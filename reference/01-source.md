@@ -173,9 +173,9 @@ a = 1
 print(a); print(a + 1)
 ```
 
-### L6 (decided, §8) Interpolation is on in every string but an `asm` template
+### L6 (decided, §8) Interpolation is on in every string that is not raw, but an `asm` template
 
-Inside a string literal, `{expression}` is replaced by the text (A2 to A15) of the expression's value.
+Inside a string literal that is not raw (L20), `{expression}` is replaced by the text (A2 to A15) of the expression's value.
 The template of an `asm` statement is the one exception: there `{name}` names an operand (R11, §3).
 
 Case: [source/interpolation.kz](../corpus/source/interpolation.kz)
@@ -189,7 +189,7 @@ print("next {count + 1}")
 
 ### L7 (assumed, §8) Escapes
 
-Inside a string literal, `\n`, `\t`, `\"` and `\\` mean what they mean in C#, and `\{` is a brace
+Inside a string literal that is not raw (L20), `\n`, `\t`, `\"` and `\\` mean what they mean in C#, and `\{` is a brace
 that does not start an interpolation. A `}` outside an interpolation is an ordinary character.
 The other escapes of C#, and a backslash before any other character, are L16.
 
@@ -601,8 +601,25 @@ use as syntax, and `extern`, which the boundary with C uses (§2, §13, R16, R17
 (R11), are words inside an `asm` alone (§3, the owner, 2026-10-21), as are `inlateout`, `const`,
 `sym`, `label` and `options` *(assumed: as §3 marks them)*; `in` is a core word already. `thread` is
 a word only before `static` in R13's declaration and a name everywhere else (§3, the owner,
-2026-10-21). `Ptr` and `SizeOf`, which R14 uses as syntax, are core words too (§3, the owner,
-2026-10-21).
+2026-10-21). `const` is a word only before the type of a type parameter that holds a constant (T35) and before
+`assert(` at the start of a statement, where `assert` is a word too (T37), but not where the `)` that
+closes that `(` is followed by `=>` or `{`, the shape of a function's body, so that
+`const assert(int x) => const(x)` declares a function named `assert` whose type is named `const`
+(§4, the owner, 2026-11-06), while an `=>` or a `{` on the next line after that `)` makes no function
+*(assumed, §4: the line ends at the `)`, L2)*, beside the words of an `asm`, and both are names everywhere else *(assumed, §4: as `thread` is
+before `static`)*. `Ptr` and `SizeOf`, which R14 uses as syntax, are core words too (§3, the owner,
+2026-10-21). `as` is a word of a `use` line alone, after the folder it renames (F10), and a name
+everywhere else *(assumed, §13)*. `internal`, which F9 uses as syntax for a member visible to its
+folder (§8, the owner, 2026-11-03), is a core word too *(assumed, §8: as C# reserves it)*. `base` is a
+word right after a constructor's `:` (K14) and a name everywhere else (§4, the owner, 2026-11-03).
+`actor`, `spawn` and `send`, which chapter 19 uses as syntax, are core words too (U1). `test`, `check`,
+`mock` and `advance`, which chapter 20 uses as syntax, are words only where its forms stand, `check(x)`
+among them, and names everywhere else, a variable named so among them, but for a call of a variable named
+`check` or `advance` at the start of a statement, which is the statement, as every other `const assert(`
+there is, so that a function value so named is not called there and `check x = 1` is a `check` with `= 1`
+after it, `syntax` (Y1; §11, assumed there: D2 of issue 586, comment 6992687784, and F9 of comment
+6993110710, a reading of the build said back there, for `advance(d)` and the declaration; for `check(x)` §11,
+the owner, 2026-11-20, comment 7051499099: F9 as comment 6994632453 said it back stands).
 
 Case: [source/core-word-as-name.kz](../corpus/source/core-word-as-name.kz)
 ```kurz
@@ -628,13 +645,90 @@ SizeOf = 1
 print(SizeOf)
 ```
 
+Case: [classes/base-arguments.kz](../corpus/classes/base-arguments.kz)
+```kurz
+class Animal(string Name) {
+    pub Animal(int legs) : this("legs {legs}") {
+        print("Animal {legs}")
+    }
+}
+
+class Dog : Animal {
+    pub Dog(int legs) : base(legs) {
+        print("Dog {Name}")
+    }
+
+    pub Dog(string name) : base(name) { }
+}
+
+class Pet(string Name = "pet")
+
+class Cat : Pet
+
+base = Dog(4) // a name here: `base` is a word right after a constructor's `:` alone (L18)
+print(base.Name)
+print(Dog("rex").Name)
+print(Cat().Name)
+```
+
+Case: [source/test-words-as-names.kz](../corpus/source/test-words-as-names.kz)
+```kurz
+test = 1
+check = 2
+mock = 3
+advance = 4
+print(test + check + mock + advance)
+```
+
+Case: [source/check-call-is-the-statement.kz](../corpus/source/check-call-is-the-statement.kz)
+```kurz
+// `check(x)` at the start of a statement is the statement, a `check` of `(x)`, so that the function value the variable
+// `check` holds is not called there, and is called by another name
+check = (bool b) => print("called {b}")
+check(true)
+f = check
+f(false)
+```
+
+Case: [source/check-before-bracket-and-dot.kz](../corpus/source/check-before-bracket-and-dot.kz)
+```kurz
+// before `[` and `.` at the start of a statement the word `check` is a name, so that a variable named so keeps its meaning there
+mut check = [1, 2, 3]
+check[0] = 7
+check.Add(4)
+print(check[0])
+print(check.Count)
+```
+
+Case: [source/test-and-mock-as-type-names.kz](../corpus/source/test-and-mock-as-type-names.kz)
+```kurz
+// `test` before `cluster` and `=`, and `mock` before a name and `=`, start declarations of variables whose types are named so
+data test(int N)
+data mock(int N)
+
+test cluster = test(1)
+mock x = mock(2)
+print(cluster.N + x.N)
+```
+
+Case: [source/check-declaration-is-a-check.kz](../corpus/source/check-declaration-is-a-check.kz)
+```kurz
+// `check` before a name at the start of a statement is the statement, so that a declaration of a variable whose type is
+// named `check` is a `check` of `x` with `= check(1)` after it
+data check(int N)
+
+check x = check(1)
+print(x.N)
+```
+
 ### L19 (decided, §8) The names of the built-in types are core words
 
 The names of the built-in types are core words beside L18's list: `sbyte`, `byte`, `short`,
 `ushort`, `int`, `uint`, `long`, `ulong`, `float`, `double`, `decimal`, `bool`, `string`, `char`,
-`duration`, `timestamp`, `longduration` and `longtimestamp`; the last two are T29's names, which T29 marks
-as assumed, accepted by the rule's id on 2026-10-09. Using one as a name is `reserved-word` (L12), as it is in C# for the
-first fourteen, which are keywords there; the four time types C# does not reserve. The owner chose
+`duration`, `timestamp`, `longduration`, `longtimestamp` and `instant`; `longduration` and `longtimestamp` are T29's
+names, which T29 marks as assumed, accepted by the rule's id on 2026-10-09, and `instant` is T36's, the built-in type of
+the monotonic clock (§12, the owner, 2026-11-04, the monotonic clock, Q1 (a)). Using one as a name is `reserved-word`
+(L12), as it is in C# for the first fourteen, which are keywords there; the five time types C# does not reserve. The owner chose
 this on 2026-10-04, against ordinary names that a declaration hides in its block, under which
 `long(x)` (T10) would have two readings in one program; the cost is that nothing can be called
 `string`, and that a ported program with a local called `duration` or `timestamp` has to rename it.
@@ -643,6 +737,12 @@ Case: [source/type-name-as-name.kz](../corpus/source/type-name-as-name.kz)
 ```kurz
 int = 1
 print(1)
+```
+
+Case: [source/instant-as-name.kz](../corpus/source/instant-as-name.kz)
+```kurz
+int instant = 1
+print(instant)
 ```
 
 ### L13 (decided, §8) A string over several lines
@@ -787,7 +887,7 @@ print(0x10ms)
 
 ### L15 (decided, §8) What is special inside a `"""` block
 
-Inside a `"""` block (L13), `{expression}` is replaced (L6) and `\` starts an escape (L7), as in
+Inside a `"""` block (L13) that is not raw (L20), `{expression}` is replaced (L6) and `\` starts an escape (L7), as in
 every other literal. A brace that starts no interpolation is written `\{`. This is where the
 block leaves the raw string of C#, which never treats `\` as an escape and replaces
 `{expression}` only when it is marked with `$`. A `"` inside
@@ -800,5 +900,61 @@ text = """
     \{ "table": "{table}" }
     a\\b
     """
+print(text)
+```
+
+### L20 (decided, §8) Raw literals
+
+A raw literal, `r"\d{2,4}"`, holds its text as it is written, with no escape and no interpolation, as
+Rust's raw string literal does: `\` and `{` are ordinary characters in it. `r#"say "hi""#` holds a `"`:
+the literal opens with `r`, one or more `#` and a `"`, and closes at a `"` followed by as many `#`. A raw
+block stands beside the `"""` block, with no escape and no interpolation in its text (§8, the owner,
+2026-11-01, "Rust's raw r\"...\""): it opens with `r"""` at the end of a line and takes every rule of
+L13. Every literal that is not
+raw keeps its escapes (L7, L16) and its interpolation (L6, L15). A raw literal takes at most 255 `#`, as
+Rust's lexer does; it ends on the line it starts on, as an ordinary literal does (L13), and one that does
+not is `syntax` (E4); a raw block has no `#` form, and one of a wrong shape is the error L13 gives that
+shape; an `r` directly before `"`, or before `#` and a `"`, starts a raw literal wherever a name could
+start; and a raw literal stands wherever a literal does, an interpolation's hole (L6) and an `asm`
+template (R11) among them, where its `{name}` names an operand as in any template. *(assumed, §8: the
+spelling `r"""` and the rules of L13 for the raw block, the count of `#`, the end on its line, no `#`
+form of the block, the `r` and where a raw literal stands)*
+
+Case: [source/raw-literal.kz](../corpus/source/raw-literal.kz)
+```kurz
+print(r"\d{2,4}")
+print(r"a\nb\tc")
+print(r#"say "hi""#)
+print(r##"a "# b"##)
+print(r"" == "")
+```
+
+Case: [source/raw-block.kz](../corpus/source/raw-block.kz)
+```kurz
+text = r"""
+    { "pattern": "\d+" }
+      {indented}
+    """
+print(text)
+```
+
+Case: [source/raw-in-interpolation.kz](../corpus/source/raw-in-interpolation.kz)
+```kurz
+print("got {r"a\"}")
+```
+
+Case: [source/raw-literal-unclosed.kz](../corpus/source/raw-literal-unclosed.kz)
+```kurz
+print(r"abc)
+```
+
+Case: [source/raw-hash-unclosed.kz](../corpus/source/raw-hash-unclosed.kz)
+```kurz
+print(r#"a"b")
+```
+
+Case: [source/raw-block-one-line.kz](../corpus/source/raw-block-one-line.kz)
+```kurz
+text = r"""abc"""
 print(text)
 ```

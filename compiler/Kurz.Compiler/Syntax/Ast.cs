@@ -20,14 +20,20 @@ public sealed record NullableType(int Line, TypeSyntax Inner) : TypeSyntax(Line)
 /// <summary><c>A | B</c> (D9).</summary>
 public sealed record UnionType(int Line, IReadOnlyList<TypeSyntax> Cases) : TypeSyntax(Line);
 
-/// <summary><c>(int) => bool</c> (F11).</summary>
-public sealed record FunctionType(int Line, IReadOnlyList<TypeSyntax> Parameters, TypeSyntax Result) : TypeSyntax(Line);
+/// <summary><c>(int) => bool</c> (F11), with <c>move</c> before a parameter's type where <paramref name="Moves"/> says so, <c>(move Cart) => void</c> (U12); null where no parameter has it.</summary>
+public sealed record FunctionType(int Line, IReadOnlyList<TypeSyntax> Parameters, TypeSyntax Result, IReadOnlyList<bool>? Moves = null) : TypeSyntax(Line);
 
 /// <summary><c>weak T?</c> (R3, R5). The inner type is what was written after <c>weak</c>, with or without its <c>?</c>.</summary>
 public sealed record WeakType(int Line, TypeSyntax Inner) : TypeSyntax(Line);
 
 /// <summary><c>void</c> (F4), as a result type.</summary>
 public sealed record VoidType(int Line) : TypeSyntax(Line);
+
+/// <summary>
+/// T35: a literal among a call's type arguments, the constant a type parameter that holds one takes: <c>Buffer&lt;64&gt;()</c>,
+/// <c>Pick&lt;T, true&gt;(x)</c>, an integer with its <c>-</c>, a <c>bool</c> or a <c>char</c>.
+/// </summary>
+public sealed record ConstantTypeArgument(int Line, Expression Value) : TypeSyntax(Line);
 
 /// <summary><c>int*</c>, a raw pointer to what <paramref name="Pointee"/> names, <c>void*</c> among them (R10, R14).</summary>
 public sealed record PointerType(int Line, TypeSyntax Pointee) : TypeSyntax(Line);
@@ -52,8 +58,8 @@ public abstract record StringSegment;
 
 public sealed record TextSegment(string Text) : StringSegment;
 
-/// <summary>An interpolation (L6).</summary>
-public sealed record HoleSegment(Expression Expression) : StringSegment;
+/// <summary>An interpolation (L6), with the text between its braces, which names the field of a log call's template (P2).</summary>
+public sealed record HoleSegment(Expression Expression, string Source = "") : StringSegment;
 
 /// <summary>A string literal, one line or a <c>"""</c> block, as text and holes (L6, L7, L13).</summary>
 public sealed record StringLiteral(int Line, IReadOnlyList<StringSegment> Segments) : Expression(Line)
@@ -82,11 +88,39 @@ public sealed record MemberAccess(int Line, Expression Target, string Member, bo
 /// <summary><c>List&lt;T&gt;.FromRaw</c>: a member of a type with type arguments, which R15 writes before a call. The line is the line of the dot.</summary>
 public sealed record TypeMemberAccess(int Line, TypeSyntax Type, string Member) : Expression(Line);
 
-/// <summary>An argument of a call: by position or by name (D11), with <c>mut</c> in front for a <c>mut</c> parameter (M7).</summary>
-public sealed record Argument(int Line, string? Name, bool Mut, Expression Value);
+/// <summary>
+/// An argument of a call: by position or by name (D11), with the word in front of it: <c>mut</c> for a <c>mut</c> parameter (M7), <c>copy</c>
+/// for a deep copy and <c>move</c> for a value whose sender's paths end (U12), or none.
+/// </summary>
+public sealed record Argument(int Line, string? Name, ArgumentWord Word, Expression Value)
+{
+    /// <summary>M7: whether <c>mut</c> stands in front of the argument.</summary>
+    public bool Mut => Word == ArgumentWord.Mut;
+}
 
-/// <summary>A call, a construction (D2) or a conversion (T10); type arguments where the call writes them (T19).</summary>
-public sealed record CallExpression(int Line, Expression Callee, IReadOnlyList<TypeSyntax> TypeArguments, IReadOnlyList<Argument> Arguments) : Expression(Line);
+/// <summary>The word in front of an argument (<see cref="Argument"/>): none, <c>mut</c> (M7), <c>copy</c> or <c>move</c> (U12).</summary>
+public enum ArgumentWord
+{
+    None,
+    Mut,
+    Copy,
+    Move,
+}
+
+/// <summary>
+/// A call, a construction (D2) or a conversion (T10); type arguments where the call writes them (T19). <paramref name="Within"/> is the
+/// bound of the call clause <c>x.M() within d</c> (U39, record section 6), null where the call writes none. <paramref name="Vouch"/> is
+/// the line of the word <c>vouch</c> before the call, <c>vouch c.Size()</c> (U58, record section 6), 0 where none stands: a word of the
+/// call, as its clause is, and no node of its own.
+/// </summary>
+public sealed record CallExpression(int Line, Expression Callee, IReadOnlyList<TypeSyntax> TypeArguments, IReadOnlyList<Argument> Arguments, Expression? Within = null, int Vouch = 0) : Expression(Line)
+{
+    /// <summary>
+    /// The bound of the call's clause, none or one, a part of the call that runs after its arguments, as it is written after them; a
+    /// method, so that a walk of a node's properties meets the bound once, as <see cref="Within"/>.
+    /// </summary>
+    public IReadOnlyList<Expression> Clause() => Within is null ? [] : [Within];
+}
 
 /// <summary><c>[1, 2, 3]</c> and <c>[]</c>: a list written by its items (M11); the line is the opening bracket's.</summary>
 public sealed record ListLiteral(int Line, IReadOnlyList<Expression> Items) : Expression(Line);
@@ -99,6 +133,9 @@ public sealed record UnaryExpression(int Line, TokenKind Operator, Expression Op
 
 /// <summary>A binary operator of T18, T22 or T12, or N4's <c>??</c>; the line is the operator's (E1).</summary>
 public sealed record BinaryExpression(int Line, TokenKind Operator, Expression Left, Expression Right) : Expression(Line);
+
+/// <summary>T40: C#'s conditional, <c>c ? a : b</c>, <c>a</c> where the condition holds and <c>b</c> where it does not; the line is the <c>?</c>'s (E1).</summary>
+public sealed record ConditionalExpression(int Line, Expression Condition, Expression Then, Expression Else) : Expression(Line);
 
 /// <summary><c>a..b</c> or <c>a..&lt;b</c> (C8); the line is the operator's.</summary>
 public sealed record RangeExpression(int Line, Expression Start, Expression End, bool Inclusive) : Expression(Line);
@@ -119,6 +156,40 @@ public sealed record ElseExpression(int Line, Expression Call, IReadOnlyList<Mat
 
 /// <summary>An expression in parentheses, which is an expression like any other (C1).</summary>
 public sealed record ParenthesizedExpression(int Line, Expression Inner) : Expression(Line);
+
+/// <summary>
+/// <c>spawn Counter(1)</c> (U2): an actor made by its name and the arguments of its constructor, which <paramref name="Call"/> holds.
+/// <paramref name="Policy"/> is the policy written after the call, <c>on crash stop</c> or the block <c>on crash (c) { ... }</c> (U25,
+/// U28), null without one.
+/// </summary>
+public sealed record SpawnExpression(int Line, CallExpression Call, CrashPolicy? Policy = null) : Expression(Line);
+
+/// <summary>
+/// <c>attempt { ... }</c> or <c>retry { ... }</c> (<see cref="Word"/>), the block that runs a piece of code with its crash kept to it (section 6);
+/// the checker says <c>not supported</c> to it.
+/// </summary>
+public sealed record AttemptExpression(int Line, string Word, Block Body) : Expression(Line);
+
+/// <summary>
+/// <c>loop { ... }</c>, the block that repeats until a <c>break</c> leaves it, whose <c>break</c> may give it a value (C11), as Rust's
+/// <c>loop</c>; it stands as a statement and where a value does.
+/// </summary>
+public sealed record LoopExpression(int Line, Block Body) : Expression(Line);
+
+/// <summary>
+/// J11: a use of a keyword where an expression stands, <paramref name="Expansion"/> the block its template fills (J4), whose last
+/// statement is an expression, the use's value (record section 9, Q4, Q11 (a)); an empty block where the use's error was reported (E1).
+/// </summary>
+public sealed record KeywordExpression(int Line, Block Expansion) : Expression(Line);
+
+/// <summary>
+/// The words of a policy after <c>on crash</c> (section 6, U25, U26, U28): <paramref name="Word"/> is <c>restart</c>, <c>stop</c> or
+/// <c>escalate</c>, or <c>block</c> for the block that decides, <c>on crash (c) { ... }</c>, which <paramref name="Block"/> holds as a
+/// lambda of its one parameter, the crash, whose body decides; after <c>restart</c>, <paramref name="After"/> is the literal after
+/// <c>after</c>, the first pause, and <paramref name="Max"/> and <paramref name="Within"/> the literals of <c>max N in &lt;duration&gt;</c>,
+/// the limit, each null where it is not written.
+/// </summary>
+public sealed record CrashPolicy(int Line, string Word, Expression? After = null, Expression? Max = null, Expression? Within = null, LambdaExpression? Block = null);
 
 // ---- match -------------------------------------------------------------------------------------
 
@@ -141,7 +212,14 @@ public sealed record MatchArm(int Line, Pattern Pattern, Statement Body);
 public abstract record Statement(int Line) : Node(Line);
 
 /// <summary>Statements between braces. <paramref name="EndLine"/> is the line of the closing brace.</summary>
-public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int EndLine) : Statement(Line);
+public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int EndLine) : Statement(Line)
+{
+    /// <summary>J4, J7: the word of the keyword whose use this block fills, whose template's free names the checker reads; null for any other block.</summary>
+    public string? Expands { get; init; }
+
+    /// <summary>Z1: the block <c>parallel { ... }</c>, whose statements run at once and which is no scope, the names its statements declare standing after it (Z2); false for any other block.</summary>
+    public bool Parallel { get; init; }
+}
 
 /// <summary>
 /// A declaration with <c>mut</c> or a written type (V2, V3, V4, V9): <c>mut x = 1</c>, <c>int x = 1</c>, <c>mut int x = 1</c>. Every
@@ -168,8 +246,12 @@ public sealed record IfStatement(int Line, Expression Condition, Block Then, Sta
 /// <summary><c>while condition { }</c> (C5).</summary>
 public sealed record WhileStatement(int Line, Expression Condition, Block Body) : Statement(Line);
 
-/// <summary><c>for name in collection { }</c> (C6, C8), and <c>for key, value in map { }</c>, whose second name is <paramref name="Second"/> (C6).</summary>
-public sealed record ForInStatement(int Line, string Variable, int VariableLine, Expression Collection, Block Body, LoopName? Second = null) : Statement(Line);
+/// <summary>
+/// <c>for name in collection { }</c> (C6, C8), and <c>for key, value in map { }</c>, whose second name is <paramref name="Second"/> (C6);
+/// <paramref name="Arms"/> are those of an <c>else</c> after the block, which handles the cases its collection fails with (S16), null without one,
+/// and <paramref name="ElseLine"/> is the line of that <c>else</c> keyword, 0 without one.
+/// </summary>
+public sealed record ForInStatement(int Line, string Variable, int VariableLine, Expression Collection, Block Body, LoopName? Second = null, IReadOnlyList<MatchArm>? Arms = null, int ElseLine = 0) : Statement(Line);
 
 /// <summary>The second name of <c>for key, value in map { }</c>, which takes an entry's value (C6).</summary>
 public sealed record LoopName(int Line, string Name) : Node(Line);
@@ -177,8 +259,12 @@ public sealed record LoopName(int Line, string Name) : Node(Line);
 /// <summary><c>match value { }</c> as a statement (C4, C9).</summary>
 public sealed record MatchStatement(int Line, Expression Subject, IReadOnlyList<MatchArm> Arms) : Statement(Line);
 
-/// <summary><c>break</c> (C7).</summary>
-public sealed record BreakStatement(int Line) : Statement(Line);
+/// <summary><c>break</c> (C7), or <c>break v</c>, which gives the <c>loop</c> it leaves the value <see cref="Value"/> (C11).</summary>
+public sealed record BreakStatement(int Line) : Statement(Line)
+{
+    /// <summary>The value of <c>break v</c>, written on the line of <c>break</c>; null for a <c>break</c> alone.</summary>
+    public Expression? Value { get; init; }
+}
 
 /// <summary><c>continue</c> (C7).</summary>
 public sealed record ContinueStatement(int Line) : Statement(Line);
@@ -195,14 +281,68 @@ public sealed record RawBlock(int Line, Block Body) : Statement(Line);
 /// <summary><c>use folder</c> (F10).</summary>
 public sealed record UseStatement(int Line, string Target) : Statement(Line);
 
+/// <summary><c>send c.Add(1)</c> (U6): a call of an actor's method that does not wait, which <paramref name="Call"/> holds.</summary>
+public sealed record SendStatement(int Line, CallExpression Call) : Statement(Line);
+
+/// <summary>
+/// <c>within 2s { ... }</c> (U38): one deadline, <paramref name="Bound"/> from the block's entry, for every call that waits, made in the
+/// block or in the functions it calls, a <c>send</c> carrying its chain's deadline.
+/// </summary>
+public sealed record WithinStatement(int Line, Expression Bound, Block Body) : Statement(Line);
+
+/// <summary>
+/// <c>restart</c>, <c>stop</c> or <c>escalate</c> as a statement of the block <c>on crash (c) { ... }</c> (U29): the decision the block
+/// gives, <paramref name="Word"/>, which ends its path as <c>return</c> ends a function's.
+/// </summary>
+public sealed record DecisionStatement(int Line, string Word) : Statement(Line);
+
 /// <summary>
 /// An <c>asm</c> statement (R11): its templates, each a string literal whose <c>{name}</c> names an operand and is no
 /// interpolation (L6), then its operands.
 /// </summary>
 public sealed record AsmStatement(int Line, IReadOnlyList<AsmTemplate> Templates, IReadOnlyList<AsmOperand> Operands) : Statement(Line);
 
-/// <summary>A template of an <c>asm</c>, its text with the escapes of a string literal read and its braces as written.</summary>
-public sealed record AsmTemplate(int Line, string Text);
+/// <summary>
+/// <c>const assert(condition, text)</c> (T37): a condition known while the program compiles, checked then, in each copy of a generic
+/// function; where it is false, the build stops with the text.
+/// </summary>
+public sealed record ConstAssertStatement(int Line, Expression Condition, StringLiteral Text) : Statement(Line);
+
+/// <summary>
+/// <c>test "name" { ... }</c> (Y1, record section 11): a test of the program, which <c>kurz test</c> runs and no other command runs (Y2,
+/// Y7). <paramref name="Name"/> is the value of its plain string literal and <paramref name="Written"/> that literal as written, its quotes
+/// included, which the command prints (Y3). <paramref name="Cluster"/> marks section 13's <c>test cluster N seed S { ... }</c>, whose words
+/// and body the parser passes over, so that it has no name and an empty body, and which the checker says <c>not supported</c> to (Y8).
+/// </summary>
+public sealed record TestDeclaration(int Line, string? Name, string? Written, Block Body, bool Cluster = false) : Statement(Line);
+
+/// <summary>
+/// <c>check condition</c> (Y6): a <c>bool</c> that crashes the actor that runs it with the run-time error <c>check-failed</c> where it is
+/// false. <paramref name="Text"/> is the condition as written, from its first token to its last, each run of spaces, line breaks and comments
+/// between two tokens one space. Named neither <c>CheckStatement</c> nor <c>CheckCondition</c>, the names of two methods of the checker, which
+/// a type pattern inside that class would bind to.
+/// </summary>
+public sealed record AssertionStatement(int Line, Expression Condition, string Text) : Statement(Line);
+
+/// <summary><c>mock X with Y</c> (Y9, record section 11): read, and said <c>not supported</c> to by the checker, while what it accepts is open.</summary>
+public sealed record MockStatement(int Line, TypeSyntax Target, TypeSyntax Replacement) : Statement(Line);
+
+/// <summary>
+/// <c>advance d</c> (Y10, record section 11): read, its duration read as any expression is, and said <c>not supported</c> to by the checker,
+/// while where it stands is open.
+/// </summary>
+public sealed record AdvanceStatement(int Line, Expression Duration) : Statement(Line);
+
+/// <summary>
+/// A template of an <c>asm</c>, its text with the escapes of a string literal read and its braces as written; for a <c>"""</c> block (L13),
+/// <paramref name="LineStarts"/> holds the offset in the text at which each line of the block starts, the first on the line after
+/// <paramref name="Line"/>, which is the opening quotes'.
+/// </summary>
+public sealed record AsmTemplate(int Line, string Text, IReadOnlyList<int>? LineStarts = null)
+{
+    /// <summary>The line of the program that holds the character of the text at <paramref name="offset"/>.</summary>
+    public int LineAt(int offset) => LineStarts is null ? Line : Line + LineStarts.Count(start => start <= offset);
+}
 
 /// <summary>
 /// An operand of an <c>asm</c> as Rust writes one (R11): an optional <c>name =</c>, a word, then the list in parentheses of
@@ -241,15 +381,29 @@ public enum Modifiers
     Naked = 64,
     Thread = 128,
     Extern = 256,
+    Internal = 512, // F9: visible to the files of the folder that declares it
 }
 
-/// <summary>A parameter of a function, a lambda or a primary constructor: <c>mut</c> (M7), a type (absent on an untyped lambda parameter), a name and a default (D11).</summary>
-public sealed record Parameter(int Line, bool Mut, TypeSyntax? Type, string Name, Expression? Default);
+/// <summary>
+/// A parameter of a function, a lambda or a primary constructor: <c>mut</c> (M7), a type (absent on an untyped lambda parameter), a name
+/// and a default (D11); <paramref name="Move"/> where <c>move</c> stands before its type, or before the name of an untyped lambda
+/// parameter, a parameter the function may send (U12; section 6, a parameter written <c>move</c>).
+/// </summary>
+public sealed record Parameter(int Line, bool Mut, TypeSyntax? Type, string Name, Expression? Default, bool Move = false);
 
-/// <summary>A type parameter with its limit (T19): <c>T</c>, <c>T: Comparable</c>.</summary>
-public sealed record TypeParameter(int Line, string Name, TypeSyntax? Limit);
+/// <summary>
+/// A type parameter with its limits (T19): <c>T</c>, <c>T: Shape</c>, <c>T: Shape &amp; Named</c>; or one that holds a constant of a
+/// type, with its default (T35): <c>const JsonKeys K</c>, <c>const Mode M = Mode.Plain</c>.
+/// </summary>
+public sealed record TypeParameter(int Line, string Name, IReadOnlyList<TypeSyntax> Limits, TypeSyntax? Constant = null, Expression? Default = null);
 
-/// <summary>A function or a method (F1 to F4, K7). Both bodies are null for the signature of an interface method.</summary>
+/// <summary>
+/// A function or a method (F1 to F4, K7). Both bodies are null for the signature of an interface method. <paramref name="Property"/>
+/// marks a read-only property of a type body, <c>pub int Count => names.Count</c> (K7): a method without parameters, read without a call.
+/// <paramref name="Within"/> is the literal of the declaration clause <c>pub T M(...) within d</c> (U39; U41, assumed: T13 of comment
+/// 6967625156, the literal alone), a number literal, its sign included, whose type the checker holds to <c>duration</c> as U40 reads a
+/// bound (U41; assumed: a reading of the build, any number literal and its sign), null where the declaration writes none.
+/// </summary>
 public sealed record FunctionDeclaration(
     int Line,
     Modifiers Modifiers,
@@ -258,13 +412,18 @@ public sealed record FunctionDeclaration(
     IReadOnlyList<TypeParameter> TypeParameters,
     IReadOnlyList<Parameter> Parameters,
     Expression? ExpressionBody,
-    Block? BlockBody) : Statement(Line);
+    Block? BlockBody,
+    bool Property = false,
+    Expression? Within = null) : Statement(Line);
 
 /// <summary>A field written in a type body (K7): <c>mut int count = 0</c>, <c>pub static int Step = 2</c>, <c>int x</c>, or <c>mut count = 0</c> without a written type, the reading on K7 with V2 (K7 shows a field as <c>Type name</c>; V2 declares a variable without one, and the record's actor bodies write the form).</summary>
 public sealed record FieldDeclaration(int Line, Modifiers Modifiers, TypeSyntax? Type, string Name, Expression? Value) : Statement(Line);
 
-/// <summary>A further constructor (K14): <c>pub Counter() : this(0) { }</c>.</summary>
-public sealed record ConstructorDeclaration(int Line, Modifiers Modifiers, string Name, IReadOnlyList<Parameter> Parameters, IReadOnlyList<Argument>? ThisArguments, Block Body) : Statement(Line);
+/// <summary>
+/// A further constructor (K14): <c>pub Counter() : this(0) { }</c>, or one that passes the arguments of its base,
+/// <c>pub Dog(string n) : base(n) { }</c>; at most one of the two lists is set.
+/// </summary>
+public sealed record ConstructorDeclaration(int Line, Modifiers Modifiers, string Name, IReadOnlyList<Parameter> Parameters, IReadOnlyList<Argument>? ThisArguments, IReadOnlyList<Argument>? BaseArguments, Block Body) : Statement(Line);
 
 public enum TypeDeclarationKind
 {
@@ -273,7 +432,17 @@ public enum TypeDeclarationKind
     Interface,
     Enum,
     Flags,
+    Actor, // U1: a class's body behind `actor`
 }
+
+/// <summary>
+/// A word that starts a clause after an actor's name (section 6): <c>per</c>, <c>yield</c>, <c>inbox</c>, <c>stack</c> or <c>on crash</c>,
+/// with its line. The parser keeps the word and passes over what follows it, which the checker says <c>not supported</c> to, but for
+/// <c>stack</c>, whose <paramref name="Size"/> is the literal of bytes after it (U1), for an <c>on crash</c>, whose words of a
+/// policy or block, the type's default, <paramref name="Policy"/> holds (U27, U28), and for <c>per</c>, whose words before the clause
+/// after it or the body <paramref name="Words"/> holds, <c>node</c> alone for <c>per node</c> (U51).
+/// </summary>
+public sealed record ActorClause(int Line, string Word, UnitLiteral? Size = null, CrashPolicy? Policy = null, IReadOnlyList<string>? Words = null);
 
 /// <summary>A base class or an interface after the colon (K6, K10), with the arguments of the explicit form.</summary>
 public sealed record BaseSpecifier(int Line, TypeSyntax Type, IReadOnlyList<Argument>? Arguments);
@@ -282,11 +451,12 @@ public sealed record BaseSpecifier(int Line, TypeSyntax Type, IReadOnlyList<Argu
 public sealed record EnumMember(int Line, string Name, Expression? Number);
 
 /// <summary>
-/// <c>data</c>, <c>class</c>, <c>interface</c>, <c>enum</c> or <c>flags</c>. The primary constructor is
+/// <c>data</c>, <c>class</c>, <c>interface</c>, <c>enum</c>, <c>flags</c> or <c>actor</c>. The primary constructor is
 /// null when none is written (a class without one, D8's bare <c>data</c> name). Members are the
 /// fields, methods and constructors of the body, null where no body is written and an empty list
 /// for <c>{ }</c>; values are the members of an enum or flags type. The modifiers written in
-/// front of the declaration stay on it for the checker to judge.
+/// front of the declaration stay on it for the checker to judge. <paramref name="Clauses"/> are the
+/// clauses an actor writes after its name and before its body (U1), null for every other kind.
 /// </summary>
 public sealed record TypeDeclaration(
     int Line,
@@ -298,7 +468,49 @@ public sealed record TypeDeclaration(
     IReadOnlyList<BaseSpecifier> Bases,
     IReadOnlyList<string> EqualBy,
     IReadOnlyList<Statement>? Members,
-    IReadOnlyList<EnumMember> Values) : Statement(Line);
+    IReadOnlyList<EnumMember> Values,
+    IReadOnlyList<ActorClause>? Clauses = null) : Statement(Line);
 
-/// <summary>One file: its statements and declarations in source order (F5).</summary>
-public sealed record ProgramSyntax(IReadOnlyList<Statement> Statements);
+/// <summary>A part of a keyword's pattern (J2): a fixed word, a slot, or an optional part.</summary>
+public abstract record KeywordElement(int Line);
+
+/// <summary>A fixed word of a pattern (J2), which a use writes as it stands.</summary>
+public sealed record KeywordWord(int Line, string Word) : KeywordElement(Line);
+
+/// <summary>What a slot of a pattern takes (J2).</summary>
+public enum KeywordSlotKind
+{
+    /// <summary><c>&lt;int times&gt;</c>: an expression of the type, evaluated once at the use (J5).</summary>
+    Expression,
+
+    /// <summary><c>&lt;block body&gt;</c>: a block whose jumps act on the function and the loop around the use (J6).</summary>
+    Block,
+
+    /// <summary><c>&lt;detached block job&gt;</c>: a block the template runs apart, where no jump leaves it (J6).</summary>
+    DetachedBlock,
+
+    /// <summary><c>&lt;name attempt&gt;</c>: a name the use gives to a variable of the template (J7).</summary>
+    Name,
+}
+
+/// <summary>A slot of a pattern (J2); <paramref name="Type"/> is the type of an expression slot, and null for the other kinds.</summary>
+public sealed record KeywordSlot(int Line, KeywordSlotKind Kind, TypeSyntax? Type, string Name) : KeywordElement(Line);
+
+/// <summary>An optional part of a pattern, <c>[as &lt;name attempt&gt;]</c>, whose first element is a fixed word (J2).</summary>
+public sealed record KeywordOptional(int Line, IReadOnlyList<KeywordElement> Elements) : KeywordElement(Line);
+
+/// <summary>
+/// <c>keyword repeat &lt;int times&gt; &lt;block body&gt; { ... }</c> (J1, record section 9): the keyword's word, its pattern and its template,
+/// which the parser fills at each use (J4). The declaration stands in <see cref="ProgramSyntax.Keywords"/> and in no list of statements.
+/// </summary>
+public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<KeywordElement> Pattern, Block Template) : Statement(Line)
+{
+    /// <summary>J7: each name the template reads and does not declare, at the line where the template first writes it.</summary>
+    public IReadOnlyDictionary<string, int> Free { get; init; } = new Dictionary<string, int>();
+}
+
+/// <summary>One file: its statements and declarations in source order (F5), and the keywords it declares (J1).</summary>
+public sealed record ProgramSyntax(IReadOnlyList<Statement> Statements)
+{
+    public IReadOnlyList<KeywordDeclaration> Keywords { get; init; } = [];
+}

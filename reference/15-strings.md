@@ -213,7 +213,9 @@ print(s.Replace("-", '+'))
 
 `string.Join(separator, values)` takes a list of any item type and writes the text of each item (A4)
 with the separator between two items, as C#'s `Join` calls `ToString`; an item type that has no text
-is `no-text` (§12, the owner, 2026-10-31, "Any list"). The separator is a `string` or a `char`, as
+is `no-text` (§12, the owner, 2026-10-31, "Any list"). An item type whose text is a `Text()` without
+`pub`, of a class or a `data` type, is `not-visible` at the call, inside the type too, as `print` of it
+is (A9, A15) (§12, the owner, 2026-11-11, "(a) Join refuses it"). The separator is a `string` or a `char`, as
 C#'s `Join(char, ...)` (§12, the owner, 2026-10-31, "Join(char, items)"). A call that fits neither
 form, a separator of another type or values that are no list, is `argument-mismatch`, with a line for
 each form (F13). An empty list literal, `string.Join(",", [])`, is a list from which no item type is
@@ -233,6 +235,16 @@ print(string.Join(", ", ["a", "b", "c"]))
 print(string.Join("-", [1, 2, 3]))
 print(string.Join(", ", List<string>()) == "")
 print(string.Join('/', ["a", "b"]))
+```
+
+Case: [strings/join-private-text.kz](../corpus/strings/join-private-text.kz)
+```kurz
+// `Point`'s `Text()` has no `pub`, so `string.Join` reaches no text of it, as `print` reaches none (A9)
+data Point(int X, int Y) {
+    string Text() => "({X}, {Y})"
+}
+
+print(string.Join(", ", [Point(1, 2)]))
 ```
 
 Case: [strings/join-no-text.kz](../corpus/strings/join-no-text.kz)
@@ -564,7 +576,8 @@ print(1)
 (below); `xs.SortBy(x => key)`
 sorts it by a key of such a type; `xs.SortUnstable()` sorts it without the buffer of the stable sort,
 as Rust's `sort`, `sort_by_key` and `sort_unstable`. Each changes the list and takes it through a
-`mut` variable, as `Add` does (M5) (§12, the owner, 2026-10-31, "Same + SortUnstable"). A list of
+`mut` variable, or a `mut` field of an instance (K2), as `Add` does (M5) (§12, the owner, 2026-10-31,
+"Same + SortUnstable"). A list of
 `double` or `float` values sorts as C#'s `double.CompareTo` orders them: NaN first, `-0` equal to `0`,
 so that the stable sort keeps the order of `-0` and `0` (§12, the owner, 2026-10-31, "C# CompareTo").
 A buffer the system refuses, the keys `SortBy` keeps among them, raises `allocation-failed`, as a
@@ -586,6 +599,24 @@ does not order, a nullable form of one it orders aside, is `type-mismatch`, as `
 nullable items, and a nullable key, sort with `null` before every value, as C#'s
 `Comparer<T>.Default` and Rust's ordering of `Option`, though `<` takes no nullable operand (§12, the
 owner, 2026-10-31, "Null first, as C#/Rust").
+A key that changes the list it sorts, through an instance whose field holds the list (K2), leaves its
+change standing, and the sort of the list as it was read is dropped (§12, the owner, 2026-11-01, "Change
+stands, as C#", #39, comment 6562795140). C#'s `List.Sort` does the same where a comparer assigns the
+field another list: it sorts the list it read. Where a comparer adds to the list, C#'s result depends on
+the list's capacity, the items it read sorted where the add finds room in their block and not where it
+moves them to a new one (§12, .NET 10's `List<T>.Sort`, run 2026-11-03); Kurz drops the sort as for any
+change. Every key is made over the items of the list as it was read *(assumed, §12)*. The list counts as
+changed where the field holds another list than the one read once the keys are made, whatever items that
+list holds: a field assigned the list it held, or given it back, is unchanged and sorted (§12, the owner,
+2026-11-02, #194, comment 6573115730). The sort holds the list as it was read while the keys are made,
+so a key's write into the list through the field, an `Add`, is not seen in the list the sort read, as a
+later change on one side is not seen on the other (M3): the field then holds another list, and the sort
+is dropped, as the case `sortby-key-adds-to-list.kz` below shows. Where a
+key gives a field on the way to the list another instance, `h.B.Items.SortBy(x => h.Swap(x))` with a
+`Swap` that assigns `B`, the field read after the keys and written with the sort is the one of the
+instance read before them, which that read holds to the end of its statement (R3), as C# evaluates a
+call's receiver once, before the call: the instance read has its list sorted, and the new one keeps its
+own *(assumed, §12)*.
 
 Case: [strings/sort.kz](../corpus/strings/sort.kz)
 ```kurz
@@ -637,6 +668,102 @@ one.SortBy(x => Key(x))
 print(one)
 mut empty = List<int>()
 empty.SortBy(x => Key(x))
+```
+
+Case: [strings/sortby-key-replaces-list.kz](../corpus/strings/sortby-key-replaces-list.kz)
+```kurz
+class Bag(mut List<int> Items) {
+    pub int Reset(int x) {
+        Items = [0]
+        return x
+    }
+}
+
+// a key that replaces the list: the change stands, and the sort of the list it read is dropped
+b = Bag([3, 1, 2])
+b.Items.SortBy(x => b.Reset(x))
+print(b.Items)
+// a list of one item makes its one key too, and its change stands
+one = Bag([7])
+one.Items.SortBy(x => one.Reset(x))
+print(one.Items)
+// a key that changes nothing sorts
+d = Bag([3, 1, 2])
+d.Items.SortBy(x => x)
+print(d.Items)
+```
+
+Case: [strings/sortby-key-adds-to-list.kz](../corpus/strings/sortby-key-adds-to-list.kz)
+```kurz
+class Bag(mut List<int> Items) {
+    pub int Push(int x) {
+        Items.Add(x * 10)
+        return x
+    }
+}
+
+// a key that adds to the list: the adds stand, and the list is not sorted
+c = Bag([3, 1, 2])
+c.Items.SortBy(x => c.Push(x))
+print(c.Items)
+// a key that changes nothing sorts
+d = Bag([3, 1, 2])
+d.Items.SortBy(x => x)
+print(d.Items)
+```
+
+Case: [strings/sortby-key-assigns-same-list.kz](../corpus/strings/sortby-key-assigns-same-list.kz)
+```kurz
+class Bag(mut List<int> Items) {
+    pub int Equal(int x) {
+        Items = [3, 1, 2]
+        return x
+    }
+
+    pub int Same(int x) {
+        Items = Items
+        return x
+    }
+
+    pub int Restore(int x) {
+        saved = Items
+        Items.Add(9)
+        Items = saved
+        return x
+    }
+}
+
+// another list with the same items is a change: it stands, and the sort of the list it read is dropped
+b = Bag([3, 1, 2])
+b.Items.SortBy(x => b.Equal(x))
+print(b.Items)
+// the list the field holds, assigned to it, is no change, and the list is sorted
+c = Bag([3, 1, 2])
+c.Items.SortBy(x => c.Same(x))
+print(c.Items)
+// nor is the list given back after an add, which copied it
+d = Bag([3, 1, 2])
+d.Items.SortBy(x => d.Restore(x))
+print(d.Items)
+```
+
+Case: [strings/sortby-key-replaces-instance.kz](../corpus/strings/sortby-key-replaces-instance.kz)
+```kurz
+class Bag(mut List<int> Items)
+
+class Holder(mut Bag B) {
+    pub int Swap(int x) {
+        B = Bag([0])
+        return x
+    }
+}
+
+// a key that gives the field on the way to the list another instance: the instance read has its list sorted, and the new one keeps its own
+h = Holder(Bag([3, 1, 2]))
+old = h.B
+h.B.Items.SortBy(x => h.Swap(x))
+print(old.Items)
+print(h.B.Items)
 ```
 
 Case: [strings/sort-of-bools.kz](../corpus/strings/sort-of-bools.kz)
@@ -779,3 +906,124 @@ The position of the cut stands on the line below the error line, where the text 
 *(assumed, §12)*.
 
 No case: a case pins the id and the line of the error (E3), and no case reads the lines below it.
+
+### X11 (decided, §12) Inserting and removing an item
+
+`xs.Insert(index, item)` puts `item` at the position `index` and moves the items from there one place on,
+and `xs.RemoveAt(index)` takes the item at `index` out of the list, moves the items after it one place
+back and gives the item, as C#'s `List.Insert` and `List.RemoveAt` name them and as Rust's `Vec::insert`
+and `Vec::remove` work; `Insert` at `Count` appends the item, as `Add` does (§12, the owner, 2026-11-01,
+"C# names, RemoveAt gives item"). The item `RemoveAt` gives may be dropped, as the map's `Remove` gives
+one (M9), and both take the list through a `mut` variable (M5) *(assumed, §12)*. Their parameters are
+`int index` and `item`, as C#'s are, an index of another type widened or refused as for any `int`
+parameter (T7), and a `Bytes` has both, as it has the list's other members *(assumed, §12)*.
+
+Case: [strings/list-insert-remove-at.kz](../corpus/strings/list-insert-remove-at.kz)
+```kurz
+mut xs = [1, 2, 4]
+xs.Insert(2, 3)
+print(xs)
+// at `Count`, `Insert` appends
+xs.Insert(4, 5)
+print(xs)
+xs.Insert(0, 0)
+print(xs)
+// `RemoveAt` gives the item it takes out, the first and then the last
+print(xs.RemoveAt(0))
+print(xs.RemoveAt(4))
+// the item it gives may be dropped
+xs.RemoveAt(1)
+print(xs)
+mut names = List<string>()
+names.Insert(0, "a")
+print(names)
+mut b = "ac".Bytes
+b.Insert(1, byte(98))
+print(b)
+```
+
+A list whose storage another value holds is copied first, as a write copies it (M3; §12, the same
+answer). `Insert` stores its item before the list changes, as `Add` and `AddRange` store first (M7), so
+that `xs.Insert(0, xs[1])` puts the second item before the first *(assumed, §12)*.
+
+Case: [strings/list-insert-shared.kz](../corpus/strings/list-insert-shared.kz)
+```kurz
+mut xs = [1, 2]
+ys = xs
+// the item is read before the list changes, and the list another value holds is copied first
+xs.Insert(0, xs[1])
+print(xs)
+print(ys)
+mut zs = ys
+print(zs.RemoveAt(1))
+print(ys)
+print(zs)
+```
+
+An index outside the list raises `index-out-of-range`, as a list's index does (M9; §12, the same answer):
+for `Insert` an index below 0 or past `Count`, for `RemoveAt` an index below 0 or at `Count` or past it
+*(assumed, §12: below 0, and `Count` for `RemoveAt`, as C# throws and Rust panics there)*. The arguments
+are read in the order written, as every call reads them (F12), and the index is then checked before the list
+is copied or grows, so that an `Insert` or a `RemoveAt` outside the list leaves it, and every value that
+shares its block, as it was, and an `Insert` past the largest `int` of items raises `allocation-failed`, as
+`Add` does (M9) *(assumed, §12)*.
+
+Case: [strings/list-insert-argument-order.kz](../corpus/strings/list-insert-argument-order.kz)
+```kurz
+string Item() {
+    print("item")
+    return "b"
+}
+
+mut xs = ["a"]
+// the arguments are read in the order written, and the index is checked after them
+xs.Insert(5, Item())
+print(xs)
+```
+
+Case: [strings/list-insert-below-zero.kz](../corpus/strings/list-insert-below-zero.kz)
+```kurz
+mut xs = [1, 2]
+xs.Insert(0, 0)
+xs.Insert(-1, 9)
+print(xs)
+```
+
+Case: [strings/list-insert-past-count.kz](../corpus/strings/list-insert-past-count.kz)
+```kurz
+mut xs = [1, 2]
+// at `Count` the item is appended; one past it is outside the list
+xs.Insert(2, 3)
+xs.Insert(4, 9)
+print(xs)
+```
+
+Case: [strings/list-remove-at-below-zero.kz](../corpus/strings/list-remove-at-below-zero.kz)
+```kurz
+mut xs = [1, 2]
+print(xs.RemoveAt(1))
+print(xs.RemoveAt(-1))
+```
+
+Case: [strings/list-remove-at-count.kz](../corpus/strings/list-remove-at-count.kz)
+```kurz
+mut xs = [1, 2]
+print(xs.RemoveAt(1))
+// the last item is at `Count - 1`; `Count` is outside the list
+print(xs.RemoveAt(1))
+```
+
+On a list no `mut` variable holds, each is `mut-required`, as `Add` is (M5) *(assumed, §12)*.
+
+Case: [strings/list-insert-without-mut.kz](../corpus/strings/list-insert-without-mut.kz)
+```kurz
+xs = [1]
+xs.Insert(0, 2)
+print(xs)
+```
+
+Case: [strings/list-remove-at-without-mut.kz](../corpus/strings/list-remove-at-without-mut.kz)
+```kurz
+xs = [1]
+print(xs.RemoveAt(0))
+```

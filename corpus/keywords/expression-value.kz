@@ -1,0 +1,35 @@
+// expect: output
+// | 6
+// | hi ann
+// | in
+// | 2
+// | 8
+// allow: keywords
+// rules: J11
+
+keyword twice <int n> {
+    m = n * 2
+    m
+}
+
+keyword greet <string who> {
+    s = "hi {who}"
+    s
+}
+
+keyword timed <block body> {
+    body
+    1
+}
+
+keyword seven {
+    7
+}
+
+print(twice 3)
+print(greet "ann")
+v = timed {
+    print("in")
+} + 1
+print(v)
+print(seven + 1)

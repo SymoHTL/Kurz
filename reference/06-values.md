@@ -96,6 +96,26 @@ node.Children.Add("leaf")
 print(node.Children.Count)
 ```
 
+Case: [functions/capture-calls-field-method.kz](../corpus/functions/capture-calls-field-method.kz)
+```kurz
+class Box(mut List<int> Items)
+
+b = Box([1, 0])
+more = () => b.Items.Add(3)
+more()
+print(b.Items)
+```
+
+Case: [null/conditional-call-no-place.kz](../corpus/null/conditional-call-no-place.kz)
+```kurz
+// a `mut` call after `?.` on a value that is no place is the error the same call gets without `?.`
+List<int>? Make() {
+    return [1]
+}
+
+Make()?.Add(2)
+```
+
 ### M6 (decided, §4) Where the `mut` marker of a method is written
 
 In front of the return type: `mut void Add(T item)`. `mut` stands in front everywhere else as
@@ -126,12 +146,34 @@ not `mut`, or passing an immutable variable as `mut`, is the compile error `mut-
 assigning to such a parameter is F8's `assign-immutable`, as assigning to any immutable variable
 is. Leaving `mut` out at the call is the compile error `mut-at-call`. What may stand after `mut` at
 a call is a `mut` variable or a path from one, through fields of `data` values, to the value that
-is passed (`Fill(mut c.Items)`), or a `mut` field of a class instance (M4); a call result or a
-literal cannot stand there, and `mut` in front of an argument whose parameter is not `mut` is
-`mut-at-call` as well. Passing one variable twice as `mut` (`Swap(mut a, mut a)`), or a variable
-and a path into it, is `mut-at-call` too: each `mut` parameter is the only way its value changes
-while the function runs (M3). *(proposed: the forms after `mut`, and the two further uses of
-`mut-at-call`)*
+is passed (`Fill(mut c.Items)`), or a `mut` field of the instance named alone in its method (M4,
+K7); a call result or a literal cannot stand there, and `mut` in front of an argument whose parameter
+is not `mut` is `mut-at-call` as well. Passing one variable, one path or one `mut` field of the
+instance named alone in its method twice as `mut` (`Swap(mut a, mut a)`, `Two(mut Items, mut Items)`),
+or a variable or a path beside a longer path into it
+(`Pair(mut p.In, mut p.In.A)`), is `mut-at-call` too: each `mut` parameter is the only way its value
+changes while the function runs (M3). A field of the instance named alone meets no longer path into
+it at a call: such a path runs through the class instance, which stays `not supported` as a field of
+a class instance on a path does, so that `Pair(mut In, mut In.A)` in a method of a class with a
+`mut` field `In` is `not supported` at its second argument. The path of `data` fields after `mut` is
+decided (§4, the owner, 2026-11-25, issue 646, comment 7167181142, "Decide + build") *(proposed: a
+`mut` field of the instance named alone in its method after `mut`, and the uses of `mut-at-call` for
+`mut` in front of an argument whose parameter is not `mut` and for one variable, path or field named
+alone passed twice, or a variable or path beside a longer path into it, a field named alone meeting
+none)*.
+
+A path of `data` fields passed as `mut`, `Grow(mut b.Items)`, gives the callee the place at the end of
+the path, as C#'s `ref b.Items` and Rust's `&mut b.items` do: a block on the path that another value
+holds is copied first, as an assignment into the path copies it (M4), so that a variable that held it
+keeps its value, and one the variable holds alone is written where it stands (§4, the owner, 2026-11-25,
+"Copy if shared"). An item of a list, an entry of a map, a field of a class instance and a `weak`
+reference on the path stay `not supported` (§4, the owner, 2026-11-25, "Data fields only").
+*(assumed, §4: the place is taken after the other arguments ran, as a variable's is; a path that
+ends at a `weak` field given to a strong `mut T?` parameter is `not supported`, and one given to a
+`mut weak T?` parameter keeps the `type-mismatch` the build gives it, since a read of the field is the
+strong `T?` (R3).)* *(proposed, as the field named alone after `mut` that it rests on is: a `weak`
+field named alone in its method, which is no path, is `not supported` given to a strong `mut T?`
+parameter and `type-mismatch` given to a `mut weak T?` one, as a path to one is.)*
 
 Within one expression, a read of what a call takes as `mut`, of a value that holds it or of one it
 holds (the variable itself, a path of fields, an item of a list), is the compile error
@@ -586,6 +628,108 @@ mut xs = [1]
 print([xs, Grow(mut xs)])
 ```
 
+Case: [functions/capture-passes-field-mut.kz](../corpus/functions/capture-passes-field-mut.kz)
+```kurz
+void Fill(mut List<int> xs) {
+    xs.Add(xs.Count)
+}
+
+class Box(mut List<int> Items) {
+    pub () => void Filler() => () => Fill(mut Items)
+}
+
+b = Box([1, 0])
+fill = b.Filler()
+fill()
+print(b.Items.Count)
+```
+
+Case: [values/mut-path-argument.kz](../corpus/values/mut-path-argument.kz)
+```kurz
+// a path of `data` fields passed as `mut` gives the callee the place at the end of the path: a block that another variable holds is
+// copied first, so that variable keeps its value, two paths of one variable are two places, and the path may run through a `mut`
+// parameter and through a field of a field; `Pair` is a block, since a type derives from it, and `Config` stands in the variable's
+// own place
+data Config(List<int> Items)
+data Pair(List<int> A, List<int> B)
+data Tagged(int Tag) : Pair
+data Inner(List<int> Items, int N)
+data Outer(Inner In, string Tag)
+
+void Grow(mut List<int> xs) {
+    xs.Add(4)
+}
+
+void Two(mut List<int> xs, mut List<int> ys) {
+    xs.Add(5)
+    ys.Add(6)
+}
+
+void Bump(mut int n) {
+    n = n + 1
+}
+
+void Through(mut Config cfg) {
+    Grow(mut cfg.Items)
+}
+
+mut b = Config([1])
+Grow(mut b.Items)
+print(b.Items)
+mut c = Config([1])
+Through(mut c)
+print(c.Items)
+mut p = Pair([2], [3])
+held = p
+Two(mut p.A, mut p.B)
+print(held.A)
+print(p.A)
+print(p.B)
+print(held.B)
+mut o = Outer(Inner([1], 0), "t")
+kept = o
+Grow(mut o.In.Items)
+Bump(mut o.In.N)
+print(o.In.Items)
+print(o.In.N)
+print(kept.In.Items)
+```
+
+A path beside a longer path into it, passed as `mut` to one call, is `mut-at-call`:
+
+Case: [values/mut-path-overlap.kz](../corpus/values/mut-path-overlap.kz)
+```kurz
+// a path and a longer path that it is a prefix of, both passed as `mut` to one call, would give the callee two ways to change one value
+data Inner(List<int> A)
+data Outer(Inner In)
+
+void Pair(mut Inner i, mut List<int> a) {
+    a.Add(i.A.Count)
+}
+
+mut p = Outer(Inner([1]))
+Pair(mut p.In, mut p.In.A)
+print(p.In.A)
+```
+
+A path that ends at a `weak` field, given to a `mut weak T?` parameter, is `type-mismatch` *(assumed, §4)*:
+
+Case: [values/mut-path-weak-field.kz](../corpus/values/mut-path-weak-field.kz)
+```kurz
+// a read of a `weak` field is the strong `T?` (R3), so a path that ends at one is no place a `mut weak T?` parameter takes
+class Box(List<int> Items)
+data Link(weak Box? To)
+
+void Drop(mut weak Box? x) {
+    x = null
+}
+
+b = Box([1])
+mut l = Link(b)
+Drop(mut l.To)
+print(b.Items)
+```
+
 ### M8 (decided, §4) One family of collections
 
 There is one family of collections, and every value can cross between actors.
@@ -628,7 +772,7 @@ C#'s `Equals` (§4). A class instance is a key as K12 says: `mutable-key` where 
 union's and a function type's among them (N1), so `map[key]` and `Remove(key)` give `V?` for every `V`
 (§4, the owner, 2026-10-30, "Nullable form, as Option"), a `V` that is nullable already giving that type,
 in which a missing entry and an entry that holds `null` read alike and `ContainsKey` alone tells them
-apart, called while the entry stands, before a `Remove` takes it out (N11; §4, the owner, 2026-10-30, "Flatten, as C#"). A key of a nullable type, with
+apart, called before a `Remove(key)`, whose result does not (N11; §4, the owner, 2026-10-30, "Flatten, as C#"). A key of a nullable type, with
 `null` among its keys, compares as `==` compares two nullable values (N10), `null` equal to `null` alone
 and two values as their type compares as a key *(assumed, §4: for the nullable types beside `double?` and
 `float?`)*, and a `double?` or a `float?` key compares its value as a `double` key does. `xs == ys` on two
@@ -638,8 +782,8 @@ lists of items `==` does not take are `type-mismatch`. Items of a nullable type 
 two nullable values (N10) *(assumed, §4: for the nullable types beside `double?` and `float?`)*, and the
 values of `double?` and `float?` items by IEEE's `==`, as Rust's `Vec<Option<f64>>` compares. A list held
 in a `data` value under `==` compares its `double` and `float` items, and the values of its `double?` and
-`float?` items, as C#'s `Equals` does (D3), and so does a list in a key. A key's hash is SipHash-1-3 under keys drawn from the system's randomness (M10), taken when a thread's first map takes its first block, at that map's first write *(assumed, §4: the
-moment)*, from the sources Rust's standard library takes them from: on Linux from `getrandom` with `GRND_INSECURE`, or `GRND_NONBLOCK` where the kernel refuses that flag, and from `/dev/urandom` where the system refuses `getrandom` or its pool is not ready, and on Windows from `ProcessPrng`, as Rust 1.82 takes them there, which does not fail (§4, the owner, 2026-10-30, "ProcessPrng, as Rust 1.82"; `random-failed` where its library or the call is missing, on a system older than Windows 8 or Windows Server 2008 R2, the floor Microsoft's page of the call names, assumed there); on Linux, where none of them gives the bytes, where Rust panics, the program ends there with `random-failed` (§4, the owner, 2026-10-30, "End with an error, as Rust" and "Rust's full path"), whose line is `error: random-failed`, with the exit code 1 and no place and no trace, as the line of `allocation-failed` (O11) *(assumed, §4: the id, the name the question gave as an example, and the shape of its line)*. `Count` is
+`float?` items, as C#'s `Equals` does (D3), and so does a list in a key. A key's hash is a fast hash without keys until one insert's probe passes the bound, or a lookup's where the sentences after this one say, and from then on SipHash-1-3 under keys drawn from the system's randomness, the map moving its entries under that hash one time, as .NET's `Dictionary<string, ...>` switches to a randomized hash (M10; §4, the owner, 2026-11-01, "Switch, as .NET", which replaces "SipHash, random keys" of 2026-10-30) *(assumed, §4: the fast hash, foldhash 0.2.0's `fast::FixedState`; the bound, more than 512 slots of the groups one insert's lookup of its key passes; a switch per map; every type of key)*. A read's lookup of a key, `map[key]`'s and `ContainsKey(key)`'s, that passes the bound in a map on the fast hash rehashes the map's entries under SipHash-1-3 within its own block, as hashbrown's `rehash_in_place` does, so that every value that holds the block finds them (§4, the owner, 2026-11-02, "lookups count too") *(assumed, §4: the bound of a lookup, more than 512 slots of groups with no empty slot; the lookups of `m[k] = v` and `Remove` counted)*. A lookup past the bound in a map on SipHash-1-3 goes on with its probe without a rehash (§4, the owner, 2026-11-02). One inside a loop that holds the block, a loop over the map or over any value that shares its block, goes on with its probe too, the block left on the fast hash (§4, the owner, 2026-11-03), and so does one that a class's `Text()` makes inside the text of a map that walks the block *(assumed, §4: the text of a map beside the loop)*. The keys are taken when a thread's first map takes its first block, at that map's first write, though a map hashes with them only after a switch *(assumed, §4: the
+moment)*, from the sources Rust's standard library takes them from: on Linux from `getrandom` with `GRND_INSECURE`, or `GRND_NONBLOCK` where the kernel refuses that flag, and from `/dev/urandom` where the system refuses `getrandom` or its pool is not ready, and on Windows from `ProcessPrng`, as Rust 1.82 takes them there, which does not fail (§4, the owner, 2026-10-30, "ProcessPrng, as Rust 1.82"; `random-failed` where its library or the call is missing, on a system older than Windows 8 or Windows Server 2008 R2, the floor Microsoft's page of the call names, assumed there); on Linux, where none of them gives the bytes, where Rust panics, the program ends there with `random-failed` (§4, the owner, 2026-10-30, "End with an error, as Rust" and "Rust's full path"), whose line is `error: random-failed`, with the exit code 1 and no place and no trace, as the line of `allocation-failed` (O11) *(assumed, §4: the id, the name the question gave as an example, and the shape of its line)*. A build of `kurz test` takes the keys from the draws of its seed in place of the system's randomness, and so never ends with `random-failed` there (Y11; §2, assumed there). `Count` is
 the number of a map's entries, an `int`; `ContainsKey(key)` is a `bool`; `Remove(key)`, a `mut` method,
 takes the key's entry out of the map and gives its value, or `null` where there is none, of the type
 `map[key]` has, and copies a map another value holds first (M3); `Clear()`, a `mut` method, removes every
@@ -1042,9 +1186,11 @@ print(k == Wrap<Wrap<int>>(Wrap<int>(5)))
 
 A map has no order a program may rely on. A `for` loop over it (C6) and its text (A6) yield the
 entries in the order of the map's storage, which can differ between runs and versions, as the
-documentation of C#'s `Dictionary` leaves its order undefined. Two runs of one program can print
-the same map differently, and do as a rule, since the hash of a map's keys takes keys drawn from the
-system's randomness, as Rust's `HashMap` takes them (§4, the owner, 2026-10-30).
+documentation of C#'s `Dictionary` leaves its order undefined. A map gives its entries in the same
+order in every run of one build until it switches to SipHash-1-3 under keys drawn from the system's
+randomness, where an insert's probe passed the bound (M9), and a switched map's order can differ
+between runs; a program still may rely on no order of a map (§4, the owner, 2026-11-01, "Switch, as
+.NET").
 
 No case: no order can be expected, so a case can show a map of one entry only, which the case of
 A6 does.
@@ -1054,7 +1200,7 @@ A6 does.
 `[1, 2, 3]` is a list of the items between the brackets, and `[]` a list without items, as C# 12's
 collection expression writes one (§4, the owner, 2026-10-30, "[1, 2, 3], as C#"). The literal takes
 the list type where one stands, a written type, `List<int> xs = [1, 2, 3]`, or a parameter's,
-`Take([1, 2])`, and each item is read under its item type as an argument is under its parameter's: a
+`Sum([1, 2])` with `int Sum(List<int> numbers)`, and each item is read under its item type as an argument is under its parameter's: a
 literal takes it (L17), so `Bytes b = [1, 300]` is `constant-overflow`, a lambda takes its parameters
 from it (F11), and an item of another type is `type-mismatch` (T1). The list type stands wherever a
 type is expected, as L17 reads it for a number literal, but for the other operand of `==` (below):
@@ -1070,13 +1216,14 @@ Where no list type stands, the items give it, as T27 infers a type parameter fro
 of a `null` that no nullable type takes (N6) *(assumed, §4: as T27 and N6 read `Pick(1, null)`)*. A
 literal of one or more literal items given to a parameter `List<T>` of a generic call gives its items to the
 literal arguments of `T` (T27), so that with `Pair<T>(T a, List<T> b)` the call `Pair(1L, [1])` makes
-`T` a `long`, and with two parameters `List<T>` the call `Pick([1], [2L])` does, as `Pick(1, 2L)` does
+`T` a `long`, and with `Both<T>(List<T> a, List<T> b)` the call `Both([1], [2L])` does, as `Pick(1, 2L)` does
 and as C# 12 infers for a collection expression and Rust for `vec![1]`; a literal with an item that is
 not a literal, `[x]`, gives `T` the type of that item, as any other argument does, and `[]` gives it
 nothing and takes the list type the other arguments give, `Pair(1L, [])` a `List<long>`, so that where no
-other argument gives `T`, `Take([])` with `Take<T>(List<T> xs)` and `Pick([], [])` are `cannot-infer`, as
+other argument gives `T`, `Take([])` with `Take<T>(List<T> xs)` and `Both([], [])` are `cannot-infer`, as
 `x = []` is *(assumed, §4: the items read as arguments of the parameter, of which `[]` has none, "From its
-items")*.
+items"; one `cannot-infer` at each empty literal, so two on the line of `Both([], [])`, each literal a
+defect of its own under E1)*.
 
 A comma after the last item is accepted, `[1, 2,]` (§4, the owner, 2026-10-30, "Accept, as C# 12
 and Rust"); a line break inside the brackets continues the statement (L4), and where no `(` or `[` is
@@ -1162,7 +1309,7 @@ Case: [values/list-literal-held.kz](../corpus/values/list-literal-held.kz)
 Case: [values/list-literal-inference.kz](../corpus/values/list-literal-inference.kz)
 ```kurz
 List<T> Pair<T>(T a, List<T> b) => b
-List<T> Pick<T>(List<T> a, List<T> b) => b
+List<T> Both<T>(List<T> a, List<T> b) => b
 
 r1 = Pair(1L, [1])
 List<long> y1 = r1
@@ -1170,14 +1317,14 @@ print(y1)
 r2 = Pair(1, [2L])
 List<long> y2 = r2
 print(y2)
-r3 = Pick([1], [2L])
+r3 = Both([1], [2L])
 List<long> y3 = r3
 print(y3)
 r4 = Pair(1, [2, 3])
 List<int> y4 = r4
 print(y4)
 List<long> xs = [1]
-r5 = Pick(xs, [7])
+r5 = Both(xs, [7])
 List<long> y5 = r5
 print(y5)
 byte small = 1

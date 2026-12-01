@@ -20,6 +20,22 @@ public sealed partial class Emitter
         var around = f.Location;
         At(e.Line);
         var value = EmitExpressionAt(e);
+        if (Model.IsCopied(e))
+        {
+            value = Copied(e, value, Sub(Model.TypeOf(e).Type)); // U12: an argument after `copy`
+        }
+
+        f.Location = around;
+        return value;
+    }
+
+    /// <summary>The IR value of an argument after <c>copy</c> before its copy, which its call makes (<see cref="CopiedLate"/>).</summary>
+    private string EmitUncopied(Expression e)
+    {
+        var f = fn;
+        var around = f.Location;
+        At(e.Line);
+        var value = EmitExpressionAt(e);
         f.Location = around;
         return value;
     }
@@ -34,34 +50,63 @@ public sealed partial class Emitter
             return Constant(typed.Constant, type, e.Line);
         }
 
+        if (Model.IsStaticField(e, out var staticField))
+        {
+            return Constant(staticField.Value!, type, e.Line); // K18: a `static` field holds a constant, which each read gives
+        }
+
         switch (e)
         {
             case StringLiteral s:
                 return EmitInterpolation(s);
+            case MemberAccess or NameExpression when Model.PropertyCallOf(e) is { } property:
+                return EmitPropertyRead(property, type); // K7
             case NameExpression n when Model.IsImplicitField(n, out _, out var field) && field is not null:
                 return ImplicitField(n, field, type); // K7
             case ThisExpression t:
-                return This(t, t.Line); // K7: borrowed, as a parameter is
+                return type is ActorType ? Reference(This(t, t.Line)) : This(t, t.Line); // K7: borrowed, as a parameter is; U10: inside an actor, as a value, its reference
+            case SpawnExpression s:
+                return EmitActorSpawn(s); // U2's reference, with no count: a reference whose actor ended finds no actor (section 6)
+            case AttemptExpression a:
+                return Temp(EmitAttempt(a) ?? throw new InvalidOperationException($"an `attempt` whose block gives no value stands as a value at line {a.Line}: the checker reports it"), type);
             case NameExpression n when Model.IsVariable(n):
                 {
                     var stored = Sub(Model.VariableOf(n).Type);
-                    return HeldCopy(n, Narrowed(fn.Value($"load {Ir(stored)}, ptr {Place(Model.VariableOf(n), n.Line)}"), stored, type), type);
+                    var loaded = fn.Value($"load {Ir(stored)}, ptr {Place(Model.VariableOf(n), n.Line)}");
+                    if (stored is WeakRefType weak)
+                    {
+                        return Upgrade(loaded, weak); // R3: a strong `T?`, held to the end of the statement
+                    }
+
+                    return HeldCopy(n, Narrowed(loaded, stored, type), type);
                 }
 
             case NameExpression n:
-                return Instance(Model.FunctionNameOf(n), NoMap); // R17: a function of the C calling convention as a value, its address
+                return Instance(Model.FunctionNameOf(n), NoMap, NoFeatures); // R17: a function of the C calling convention as a value, its address, never a copy (R18)
+            case MemberAccess m when Model.SupportTestOf(m) is { } tested:
+                return EmitSupportTest(tested); // R18
             case MemberAccess m when Model.IsChainMember(m, out var member):
                 return Temp(EmitChainMember(m, Sub(member), (UnionType)type), type);
             case MemberAccess m when Model.IsClockRead(m):
                 return EmitNow(m.Line);
+            case MemberAccess m when Model.IsMonotonicRead(m):
+                return EmitMonotonicNow(m.Line);
             case MemberAccess m:
                 return HeldCopy(m, EmitMember(m, type), type);
+            case ChainValue v:
+                return chainPayloads[v]; // N5: the value the chain's call is called on, where the chain did not stop
+            case CallExpression c when Model.IsChainCall(c, out _):
+                return Temp(EmitCall(c) ?? throw new InvalidOperationException($"a `void` call stands as a value at line {c.Line}: the checker reports it"), type);
+            case CallExpression c when !Model.IsMade(c, out _) && Model.CallOf(c).Result is WeakRefType weak: // `T.Make` is its construction, no call (T33)
+                return Upgrade(Temp(EmitCall(c)!, weak), weak); // R3: a `weak T?` result, read as a strong `T?`
             case CallExpression c:
                 return Temp(EmitCall(c) ?? throw new InvalidOperationException($"a `void` call stands as a value at line {c.Line}: the checker reports it"), type);
             case IndexExpression { Conditional: true } i:
                 return Temp(EmitConditionalIndex(i, (UnionType)type), type);
             case IndexExpression i when TypeOf(i.Target) is PointerType p:
                 return fn.Value($"load {Ir(type)}, ptr {ElementPointer(EmitExpression(i.Target), p.Pointee, i.Index)}");
+            case IndexExpression i when TypeOf(i.Target) is ListType { Element: WeakRefType weak } list:
+                return Upgrade(EmitListIndex(i, list), weak); // R3: a strong `T?`, held to the end of the statement
             case IndexExpression i when TypeOf(i.Target) is ListType list:
                 return HeldCopy(i, EmitListIndex(i, list), type);
             case IndexExpression i when TypeOf(i.Target) is MapType map:
@@ -72,19 +117,59 @@ public sealed partial class Emitter
                 return EmitUnary(u, type);
             case BinaryExpression b:
                 return EmitBinary(b, type);
+            case ConditionalExpression c:
+                return Temp(EmitConditional(c, type), type);
             case ParenthesizedExpression p:
                 return EmitExpression(p.Inner);
             case WithExpression w:
                 return Temp(EmitWith(w), type);
             case MatchExpression m:
                 return Temp(EmitMatch(m.Subject, m.Arms, type)!, type);
+            case LoopExpression l:
+                return Temp(EmitLoop(l) ?? throw new InvalidOperationException($"a `loop` whose breaks give no value stands as a value at line {l.Line}: the checker reports it"), type);
             case ElseExpression el:
                 return Temp(EmitElse(el, asValue: true) ?? throw new InvalidOperationException($"`else` with a `void` success stands as a value at line {el.Line}: the checker reports it"), type);
             case LambdaExpression l:
                 return EmitLambda(l, (FunctionType)type);
+            case KeywordExpression k:
+                return Temp(EmitKeywordValue(k, type), type);
             default:
                 throw Unsupported(e.Line, ExpressionName(e));
         }
+    }
+
+    /// <summary>
+    /// J11: a keyword's use as an expression, the block its use fills emitted where the use is evaluated, its variables held to the block's
+    /// end: the statements before the last as statements, and the last, the expression, converted to the use's type into a slot that the
+    /// code after the block reads, as an arm's value of a <c>match</c> is (C9); a jump among the statements leaves the block as it leaves
+    /// any (J6), and the slot is then read by no path.
+    /// </summary>
+    private string EmitKeywordValue(KeywordExpression k, KurzType type)
+    {
+        var statements = k.Expansion.Statements;
+        var last = (ExpressionStatement)statements[^1];
+        var slot = fn.Alloca(Ir(type), "keyword");
+        var done = fn.Label("expanded");
+        InScope(() =>
+        {
+            for (var i = 0; i < statements.Count - 1 && !fn.Terminated; i++)
+            {
+                EmitStatement(statements[i]);
+            }
+
+            if (!fn.Terminated)
+            {
+                InRegion(() => fn.Emit($"store {Ir(type)} {Convert(Owned(last.Expression), TypeOf(last.Expression), type, last.Line)}, ptr {slot}"));
+            }
+        });
+
+        if (!fn.Terminated)
+        {
+            fn.Branch(done);
+        }
+
+        fn.Block(done);
+        return fn.Value($"load {Ir(type)}, ptr {slot}");
     }
 
     /// <summary>
@@ -101,6 +186,20 @@ public sealed partial class Emitter
 
         Retain(value, type);
         return Temp(value, type);
+    }
+
+    /// <summary>
+    /// K7: a read of a property, <c>h.Count</c> or <c>Count</c> inside its class, the call of its method, the instance before the dot or
+    /// <c>this</c> borrowed for it as for any method; its result is a temporary of the statement, as a call's is.
+    /// </summary>
+    private string EmitPropertyRead(CallExpression call, KurzType type)
+    {
+        if (Model.CallOf(call).Result is WeakRefType weak)
+        {
+            return Upgrade(Temp(EmitCall(call)!, weak), weak); // R3: a `weak T?` result, read as a strong `T?`
+        }
+
+        return Temp(EmitCall(call) ?? throw new InvalidOperationException($"a `void` property is read at line {call.Line}: the checker reports it"), type);
     }
 
     /// <summary>What an expression the emitter does not lay out is, for its <c>not supported</c>.</summary>
@@ -141,11 +240,12 @@ public sealed partial class Emitter
                 return "zeroinitializer"; // N1: the value of a nullable type's case `null`, of no size
             case UnitConstant when type is DataType d && layout.IsBlock(d):
                 {
-                    // D8: the one value of a type without fields, a block that is never written, since a write copies a block first
+                    // D8: the one value of a type without fields, a block that is never written, since a write copies a block first, whose
+                    // count carries the highest bit, held for ever, which a count's change tests for (RetainBlock)
                     var name = $"@\"unit.{Lower.Mangle(d)}\"";
                     if (helpers.Add(name))
                     {
-                        module.Global($"{name} = private unnamed_addr constant {layout.Block(d.Symbol)} {{ i32 {Number(layout.Number(d))} }}");
+                        module.Global($"{name} = private unnamed_addr constant {layout.Block(d.Symbol)} {{ i64 {long.MinValue.ToString(CultureInfo.InvariantCulture)}, i32 {Number(layout.Number(d))} }}");
                     }
 
                     return name;
@@ -155,6 +255,8 @@ public sealed partial class Emitter
                 return "zeroinitializer"; // D8: a structure of no fields
             case EnumConstant e when type is EnumType enumType:
                 return IntegerText(Lower.EnumStored(enumType.Symbol, e.Index), type); // D12, D18: its number, or its place
+            case FlagsConstant f when type is FlagsType:
+                return IntegerText(f.Bits, Types.Int); // D13, D19: the bits of the names it holds
             default:
                 throw Unsupported(line, $"a constant of type `{type}`");
         }
@@ -261,12 +363,14 @@ public sealed partial class Emitter
 
     /// <summary>
     /// The pieces in one block of <c>string.Allocate</c> that holds their bytes together, each written after the one before, as Rust's
-    /// <c>format!</c> writes its pieces into one <c>String</c> and C#'s interpolation into one buffer, with no text made of the pieces
-    /// before the last: a text copied, and an integer's digits counted first and written in place by the runtime's
-    /// <c>WriteDigits</c>, a <c>-</c> before those of a negative one, as its text has them (A2), so that no text of it is made, as Rust's
-    /// <c>Display</c> of an integer writes its digits into the buffer it was given; more bytes than the largest <c>int</c> end the
-    /// process with the count asked for (T15). Pieces of no bytes together are the empty string, with no block, as Rust's
-    /// <c>format!</c> asks for none.
+    /// <c>format!</c> writes its pieces into one <c>String</c>, and C#'s interpolation into a rented buffer that it grows where a hole
+    /// does not fit and copies into the string once, with no text made of the pieces before the last: a text copied, and an integer's
+    /// digits counted first and written in place by the runtime's <c>WriteDigits</c>, a <c>-</c> before those of a negative one, as its
+    /// text has them (A2), so that no text of it is made, where Rust's <c>Display</c> of an integer writes them into a buffer of its own
+    /// on the stack and copies them; more bytes than the largest <c>int</c> end the process with the count asked for (T15). Pieces of
+    /// no bytes together are the empty string, with no block, as Rust's <c>format!</c> asks for none. A hole of a string read from a
+    /// place holds no count of it until the block is written, and nothing changes that place before then: the checker refuses a later
+    /// hole that changes it (M7, <c>changed-while-held</c>).
     /// </summary>
     private string InOneBlock(List<InterpolationPiece> pieces)
     {
@@ -342,7 +446,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// A field of a data value (D1), a string's <c>Pointer</c> and the count of its <c>Bytes</c> (R15, T15), read from the string itself,
-    /// a string's <c>Bytes</c> as a list (T15), a list's <c>Count</c> (M9) and <c>Pointer</c> (R15), and a listener's <c>Port</c> (S9);
+    /// a string's <c>Bytes</c> as a list (T15), a list's <c>Count</c> (M9) and <c>Pointer</c> (R15), a duration's counts (T39), and a
+    /// listener's <c>Port</c> (S9);
     /// every other member is not emitted.
     /// </summary>
     private string EmitMember(MemberAccess m, KurzType type) => MemberOf(m, () => EmitExpression(m.Target), TypeOf(m.Target), type);
@@ -355,6 +460,11 @@ public sealed partial class Emitter
             case DataType d:
                 {
                     var index = Layout.FieldIndex(d, m.Member);
+                    if (Layout.Fields(d)[index] is WeakRefType weak)
+                    {
+                        return Upgrade(Field(target(), d, index), weak); // R3: a strong `T?`, held to the end of the statement
+                    }
+
                     return Narrowed(Field(target(), d, index), Layout.Fields(d)[index], type);
                 }
 
@@ -385,8 +495,20 @@ public sealed partial class Emitter
                 return ListPointer(target(), list.Element);
             case EnumType e when m.Member == "Number":
                 return EnumNumber(target(), e); // D18
+            case FlagsType when m.Member == "Number":
+                return target(); // D19: the sum of the bits it holds, which is the set itself
+            case PrimitiveType { Kind: Primitive.Duration or Primitive.LongDuration } when Checker.TotalScale(m.Member) is { } scale:
+                return DurationTotal(target(), targetType, scale); // T39
+            case PrimitiveType { Kind: Primitive.Duration } when m.Member == "WholeNanoseconds":
+                return target(); // T39: the count of nanoseconds a duration is
+            case PrimitiveType { Kind: Primitive.Instant } when m.Member == "Elapsed":
+                return Elapsed(target(), m.Line); // S25
             case HandleType when m.Member == "Port":
                 return fn.Value($"load i32, ptr {HandleField(target(), 12)}"); // S9
+            case ChildProcessType when m.Member == "Id":
+                return fn.Value($"load i32, ptr {HandleField(target(), ChildPid)}"); // S19
+            case ChildProcessType:
+                return Narrowed(ChildStream(target(), m.Member), Types.Nullable(Types.File), type); // S19, N3
 
             default:
                 throw Unsupported(m.Line, $"the member `{m.Member}` of {Lower.Refusal(targetType)}");
@@ -427,7 +549,9 @@ public sealed partial class Emitter
             case TokenKind.Tilde:
                 {
                     var x = Convert(EmitExpression(u.Operand), TypeOf(u.Operand), type, u.Line);
-                    return fn.Value($"xor {Ir(type)} {x}, -1");
+                    var flipped = fn.Value($"xor {Ir(type)} {x}, -1");
+                    // D17: of a set, the names of the type it does not hold, and no bit that no name has
+                    return type is FlagsType flags ? fn.Value($"and i32 {flipped}, {Number(flags.Symbol.All)}") : flipped;
                 }
 
             case TokenKind.Star:
@@ -460,6 +584,8 @@ public sealed partial class Emitter
         var rightType = TypeOf(b.Right);
         switch (op)
         {
+            case TokenKind.AmpersandAmpersand or TokenKind.BarBar when ConstantTest(b) is bool known:
+                return known ? "true" : "false"; // R18: tests the CPU or the function's sets answer
             case TokenKind.AmpersandAmpersand or TokenKind.BarBar:
                 {
                     // T18: the right side runs only when the left leaves the answer open
@@ -471,7 +597,7 @@ public sealed partial class Emitter
                     var done = fn.Label("logic");
                     fn.CondBranch(left, isAnd ? right : done, isAnd ? done : right);
                     fn.Block(right);
-                    InRegion(() => fn.Emit($"store i1 {EmitExpression(b.Right)}, ptr {slot}")); // what the right side makes is let go of where it ran
+                    EmitLogicalRight(b.Right, slot);
 
                     fn.Branch(done);
                     fn.Block(done);
@@ -559,6 +685,51 @@ public sealed partial class Emitter
         }
     }
 
+    /// <summary>
+    /// T40: <c>c ? a : b</c>, a value of its own that the caller makes a temporary of: the condition, then <c>a</c> where it holds and
+    /// <c>b</c> where it does not, each run there alone, owned and converted to the conditional's type, and letting go of what it makes
+    /// there, as the right side of <c>??</c> does.
+    /// </summary>
+    private string EmitConditional(ConditionalExpression c, KurzType type)
+    {
+        var slot = fn.Alloca(Ir(type), "conditional");
+        var test = EmitExpression(c.Condition);
+        var then = fn.Label("then");
+        var other = fn.Label("otherwise");
+        var done = fn.Label("conditioned");
+        fn.CondBranch(test, then, other);
+        fn.Block(then);
+        EmitSide(c.Then, type, slot);
+        fn.Branch(done);
+        fn.Block(other);
+        EmitSide(c.Else, type, slot);
+        fn.Branch(done);
+        fn.Block(done);
+        return fn.Value($"load {Ir(type)}, ptr {slot}");
+    }
+
+    /// <summary>
+    /// T40: a side of a conditional into <paramref name="slot"/>: in place, or, where a test in the condition guards it for sets the
+    /// function lacks, as a guarded block's function, as the right side of <c>&amp;&amp;</c> is (R18).
+    /// </summary>
+    private void EmitSide(Expression side, KurzType type, string slot)
+    {
+        void Store(string target) => InRegion(() => fn.Emit($"store {Ir(type)} {Convert(Owned(side), TypeOf(side), type, side.Line)}, ptr {target}"));
+        var guards = NewGuards(side);
+        if (guards.Count == 0)
+        {
+            Store(slot);
+        }
+        else if (guards.Any(g => Known(g) == false))
+        {
+            fn.Unreachable(); // the condition showed a set the target cannot have
+        }
+        else
+        {
+            EmitGuarded(guards, side.Line, [slot], given => Store(given[0]));
+        }
+    }
+
     /// <summary>R10: `p + n` and `p - n` count elements of the pointee and wrap, as Rust's <c>wrapping_add</c>; `p - q` is the count of elements from `q` to `p`.</summary>
     private string PointerArithmetic(BinaryExpression b, PointerType pointer, KurzType rightType)
     {
@@ -642,6 +813,23 @@ public sealed partial class Emitter
     {
         var left = EmitExpression(b.Left);
         var right = EmitExpression(b.Right);
+        return Compared(b, left, leftType, right, rightType);
+    }
+
+    /// <summary>
+    /// The comparison <paramref name="b"/> of two values its sides gave, each evaluated once, which a <c>check</c> shows on its failure too
+    /// (Y6): a side <c>null</c> tests the other's case, as <see cref="EmitNullTest"/> does, a nullable side is lifted
+    /// (<see cref="LiftedEquality"/>), and two other values compare as their types do.
+    /// </summary>
+    private string Compared(BinaryExpression b, string left, KurzType leftType, string right, KurzType rightType)
+    {
+        if (b.Operator is TokenKind.EqualEqual or TokenKind.NotEqual && (leftType is NullType || rightType is NullType))
+        {
+            var (other, otherType) = leftType is NullType ? (right, rightType) : (left, leftType);
+            var test = otherType is UnionType union ? IsCase(Tag(other, union), union, Types.Null) : "true";
+            return b.Operator == TokenKind.EqualEqual ? test : fn.Value($"xor i1 {test}, true");
+        }
+
         return Types.NonNull(leftType) is not null || Types.NonNull(rightType) is not null
             ? LiftedEquality(b, left, leftType, right, rightType)
             : Compare(b.Operator, left, leftType, right, rightType, b.Line);
@@ -724,6 +912,11 @@ public sealed partial class Emitter
             return fn.Value($"icmp {Condition(op, Lower.EnumSigned(e.Symbol))} {Ir(leftType)} {left}, {right}"); // D12, D18: by their numbers
         }
 
+        if (leftType is FlagsType)
+        {
+            return fn.Value($"icmp {Condition(op, signed: false)} {Ir(leftType)} {left}, {right}"); // D13: `==` and `!=` by the names held, the bits; the checker gives no order
+        }
+
         if (leftType is PointerType or CFunctionType && rightType is PointerType or CFunctionType)
         {
             return fn.Value($"icmp {Condition(op, signed: false)} ptr {left}, {right}"); // R10: the addresses, compared as numbers that are never negative
@@ -769,13 +962,48 @@ public sealed partial class Emitter
     /// integer or a <c>float</c> into a floating-point type (T23); an integer into a <c>decimal</c> (T23); a narrow time value into
     /// the wide pair (T29); a
     /// derived data value as its base (D6), the same block, and no data value as a type it does not derive from; a value into the one
-    /// case of a union it goes to (D9, T8 with D9); a union into a union (D9 with O1).
+    /// case of a union it goes to (D9, T8 with D9); a union into a union (D9 with O1); a <c>T</c>, a <c>T?</c> or <c>null</c> into a
+    /// <c>weak T?</c> (R3, <see cref="Weaken"/>), which the place holds unless <paramref name="owned"/> says the callee borrows it.
     /// </summary>
-    private string Convert(string value, KurzType from, KurzType to, int line)
+    private string Convert(string value, KurzType from, KurzType to, int line, bool owned = true)
     {
         if (Types.Same(from, to) || (from is PointerType or CFunctionType && to is PointerType or CFunctionType))
         {
             return value;
+        }
+
+        if (from is FunctionType ff && to is FunctionType tf && !Types.SameMoves(ff, tf))
+        {
+            // U12: the function would borrow an argument its caller hands over as the callee's (Q4 of comment 6657251688); a nullable
+            // function type or a union that holds one reaches this check through its case: a function value given for `((move Cart) =>
+            // void)?` is converted into that case below (`Convert` of the value for the case), and a nullable one through
+            // `ConvertUnion`, which converts each case
+            throw Unsupported(line, "a function value whose parameter is not written `move` where its type writes `move`, which the build does not wrap (U12, F11)");
+        }
+
+        if (from is ClassType fc && to is ClassType tc)
+        {
+            return Layout.Fat(tc.Symbol) && !Layout.Fat(fc.Symbol) ? Pair(value, Table(fc.Symbol)) : value; // K6: an instance of a derived class with its class's table
+        }
+
+        if (from is ClassType ic && to is InterfaceType face)
+        {
+            return AsInterface(value, ic.Symbol, face.Symbol); // K6: the instance with its class's table for the interface
+        }
+
+        if (from is ActorType ia && to is InterfaceType actorFace)
+        {
+            return ActorAsInterface(value, ia.Symbol, actorFace.Symbol); // U1: the reference in a block of its own with the actor's table for the interface
+        }
+
+        if (from is WeakRefType fw && to is WeakRefType tw)
+        {
+            return Layout.Fat(tw.Target.Symbol) && !Layout.Fat(fw.Target.Symbol) ? Pair(value, Table(fw.Target.Symbol)) : value; // R3 with K6: the same weak count
+        }
+
+        if (to is WeakRefType weak)
+        {
+            return Weaken(value, from, weak, owned); // R3: a value the place holds, unless the callee borrows it
         }
 
         if (Types.IsInteger(from) && Types.IsInteger(to))
@@ -931,12 +1159,29 @@ public sealed partial class Emitter
                 return DerivedText(value, type, line);
             case ClassType c:
                 return InstanceText(value, c); // A5
+            case InterfaceType face:
+                return face.Symbol.TextMethod is { } faceText ? CallThrough(faceText, value, face.Symbol, [], line) // A10
+                    : namesClasses ? FaceText(value, face.Symbol) // O7: in the text of a thrown value, that of the instance's class
+                    : throw new InvalidOperationException($"`{face}` declares no `Text()`: `no-text`, which the checker reports (A10)");
+            case WeakRefType w:
+                {
+                    // A4 with R3: the text of what its read gives, the target's `Text()` or `null`
+                    var strong = Upgraded(value, w);
+                    var text = TextOf(strong, Types.Read(w), line);
+                    Release(strong, Types.Read(w));
+                    return text;
+                }
+
             case EnumType e:
                 return EnumText(value, e); // A4
+            case FlagsType f:
+                return FlagsText(value, f); // A13
             case NullType:
                 return StringValue("null"); // A4
             case HasherType:
                 return StringValue(type.Text); // H6: the name of its type and nothing of its state
+            case ActorType:
+                return fn.Value($"call %kz.str {RuntimeFunction("ActorText")}(%kz.str {StringValue(type.Text)}, i64 {fn.Value($"extractvalue %kz.actor {value}, 1")})"); // U2: `Counter#1`, of the number
             case ListType list:
                 return ListText(value, list, line);
             case MapType map:

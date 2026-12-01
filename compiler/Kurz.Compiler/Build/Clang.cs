@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Kurz.Compiler.Emit;
 
 namespace Kurz.Compiler.Build;
 
@@ -133,10 +134,72 @@ public sealed partial class Clang
     /// them into the PDB. The failure, with what clang wrote, where it
     /// does not exit with 0.
     /// </summary>
-    public void Build(string irPath, string outputPath, IReadOnlyList<string> libraries, bool release, bool lines)
+    public void Build(string irPath, string outputPath, IReadOnlyList<string> libraries, bool release, bool lines, string? cpuFlag = null)
+    {
+        var (code, _, error) = Processes.Capture(Path, Arguments(irPath, outputPath, libraries, release, lines, cpuFlag), null, TimeSpan.FromMinutes(2));
+        if (code != 0)
+        {
+            throw new ToolchainException($"{Path} exited with {code.ToString(CultureInfo.InvariantCulture)} and wrote:\n{error.TrimEnd()}");
+        }
+    }
+
+    /// <summary>
+    /// R11, R12: compiles the IR at <paramref name="irPath"/> into an object at <paramref name="objectPath"/>, for the CPU of the build, as
+    /// <see cref="Builder.Build"/> assembles an <c>asm</c> of the program alone; null, or what clang wrote where it does not exit with 0.
+    /// </summary>
+    internal string? Assemble(string irPath, string objectPath, string? cpuFlag)
+    {
+        var (code, _, error) = Processes.Capture(Path, ["-O0", "-c", irPath, "-o", objectPath, .. cpuFlag is null ? Array.Empty<string>() : [cpuFlag]], null, TimeSpan.FromMinutes(2));
+        return code == 0 ? null : error;
+    }
+
+    /// <summary>
+    /// R11: writes the code a release build hands the assembler, the IR at <paramref name="irPath"/> optimised and turned into machine code
+    /// as <see cref="Build"/> does it, in LLVM's text of machine IR as the code generator holds it once it placed the blocks
+    /// (<c>-stop-after=block-placement</c>), into <paramref name="outputPath"/>, for the CPU of the build, where <see cref="Builder.Build"/>
+    /// reads which calls of inline assembly the optimiser left and which the code generator copied: its tail duplication, which block
+    /// placement runs too, copies a block that holds such a call into the blocks before it, as its <c>shouldTailDuplicate</c> refuses a
+    /// block, of the instructions it holds, for one that cannot be duplicated, a convergent one, an <c>asm goto</c> (<c>INLINEASM_BR</c>),
+    /// or before register allocation a return or a call, and an <c>INLINEASM</c> the emitter writes is none of these
+    /// (<c>llvm/lib/CodeGen/TailDuplicator.cpp</c>, LLVM 23.1.4), and no pass after it copies a block (clang 23); null, or what clang wrote
+    /// where it does not exit with 0.
+    /// </summary>
+    internal string? Generate(string irPath, string outputPath, string? cpuFlag)
+    {
+        var (code, _, error) = Processes.Capture(Path, [.. Release, "-S", "-mllvm", "-stop-after=block-placement", irPath, "-o", outputPath, .. cpuFlag is null ? Array.Empty<string>() : [cpuFlag]], null, TimeSpan.FromMinutes(2));
+        return code == 0 ? null : error;
+    }
+
+    /// <summary>The options of a release build's optimiser and code generator (<see cref="Arguments"/>).</summary>
+    private static readonly string[] Release = ["-O2", "-mllvm", "-align-all-functions=6", "-falign-loops=64"];
+
+    /// <summary>
+    /// The arguments <see cref="Build"/> gives this clang, the one list on every target. A release build aligns every function at
+    /// 64 bytes, LLVM's <c>-align-all-functions=6</c>, where LLVM aligns a function at 16 bytes unless it is tiny, as rustc leaves
+    /// it: the owner's choice of 2026-11-02 (issue 156, comment 6580739215), an exception to "no row slower beyond noise" taken
+    /// for the rows it makes faster, against the 8 it makes slower. Of the sweep's 56 rows on Linux x86-64, 18 ran faster beyond
+    /// their band and 8 slower: parsing doubles of 17 digits took 111.90 ms against 136.91, and of 5 digits 43.39 against 55.76,
+    /// while setting and getting strings in a map took 77.35 against 71.07 and 69.96. The option goes to LLVM's code generator,
+    /// which the IR is handed to: clang's <c>-falign-functions</c> is read by its front end, which IR does not pass through, and
+    /// aligns nothing here. A release build aligns the head of every loop at 64 bytes as well, clang's <c>-falign-loops=64</c>, which
+    /// reaches IR, where LLVM aligns a loop's head at 16 bytes on x86-64 and leaves it unaligned on 64-bit Arm: the owner's choice of
+    /// 2026-11-20 (issue 157, comment 7051500158, S2), an exception to "no row slower beyond noise" as the alignment of functions is,
+    /// taken against leaving the loops to LLVM. The Cyrillic rows of <c>ToLower</c> and <c>ToUpper</c>, whose walk's head stood at 48
+    /// mod 64, ran 16.1% faster, and 42 of the 102 rows of that issue's sweep ran slower beyond the band of two copies of a build, by
+    /// up to 12.2% (<c>sort-unstable-string</c>), in a larger binary. Measured with the build of the option, it alone keeps five
+    /// rows slower beyond the noise of S3 in two runs of that sweep and adds 10.3% to 13.6% to the text of each of its programs.
+    /// A test build keeps LLVM's alignment of both.
+    /// </summary>
+    internal List<string> Arguments(string irPath, string outputPath, IReadOnlyList<string> libraries, bool release, bool lines, string? cpuFlag = null)
     {
         ArgumentNullException.ThrowIfNull(libraries);
-        var arguments = new List<string> { release ? "-O2" : "-O0", irPath, "-o", outputPath };
+        var arguments = release ? new List<string>(Release) : new List<string> { "-O0" };
+        arguments.AddRange([irPath, "-o", outputPath]);
+        if (cpuFlag is not null)
+        {
+            arguments.Add(cpuFlag); // section 2: the CPU the build names, as rustc passes `-C target-cpu`
+        }
+
         if (lines)
         {
             arguments.Add("-g");
@@ -152,10 +215,94 @@ public sealed partial class Clang
         {
             arguments.Add("-lm");
         }
-        var (code, _, error) = Processes.Capture(Path, arguments, null, TimeSpan.FromMinutes(2));
-        if (code != 0)
+
+        return arguments;
+    }
+
+    /// <summary>The option that names the CPU to clang, as rustc's <c>-C target-cpu</c> reaches LLVM: <c>-march</c> on x86-64, <c>-mcpu</c> on Arm.</summary>
+    public static string CpuFlag(string name, bool x86) => (x86 ? "-march=" : "-mcpu=") + name;
+
+    [GeneratedRegex(@"^Target: (\S+)", RegexOptions.Multiline)]
+    private static partial Regex TargetText();
+
+    [GeneratedRegex(@"""-target-(cpu|feature)"" ""([^""]*)""")]
+    private static partial Regex DriverText();
+
+    [GeneratedRegex(@"^#define (\w+) ", RegexOptions.Multiline)]
+    private static partial Regex MacroText();
+
+    [GeneratedRegex(@"^#define __ARM_\w* .*$", RegexOptions.Multiline)]
+    private static partial Regex ArmText();
+
+    /// <summary>
+    /// The CPU clang knows by <paramref name="name"/>, <c>native</c> among them, as a build that names it compiles for (design record,
+    /// section 2): the classes of intrinsics it has, from the macros clang defines for it (R18), and the features clang's driver passes
+    /// for it, which a function compiled for more sets carries in front of theirs. Null where clang knows no CPU of that name for the
+    /// machine's architecture, with the target clang builds for in <paramref name="target"/>; a <see cref="ToolchainException"/> where
+    /// clang fails otherwise.
+    /// </summary>
+    public Cpu? DescribeCpu(string name, bool x86, out string target) => DescribeCpu(name, x86, null, out target);
+
+    /// <summary>
+    /// <see cref="DescribeCpu(string, bool, out string)"/> for the target <paramref name="triple"/> names, the machine's where it is null:
+    /// on a 64-bit Arm machine clang's driver refuses a CPU it does not know already in the run that shows its target, where on x86-64
+    /// the run of the macros refuses it.
+    /// </summary>
+    internal Cpu? DescribeCpu(string name, bool x86, string? triple, out string target)
+    {
+        var work = Directory.CreateTempSubdirectory("kurz-cpu-");
+        try
         {
-            throw new ToolchainException($"{Path} exited with {code.ToString(CultureInfo.InvariantCulture)} and wrote:\n{error.TrimEnd()}");
+            var empty = System.IO.Path.Combine(work.FullName, "cpu.c");
+            File.WriteAllText(empty, string.Empty);
+            string[] flags = triple is null ? [CpuFlag(name, x86)] : [$"--target={triple}", CpuFlag(name, x86)];
+            var (driverCode, _, driver) = Processes.Capture(Path, [.. flags, "-###", "-c", empty], work.FullName, TimeSpan.FromSeconds(30));
+            target = TargetText().Match(driver) is { Success: true } t ? t.Groups[1].Value : "the default target";
+            if (driverCode != 0 && driver.Contains($"unsupported argument '{name}' to option '-mcpu='", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (driverCode != 0)
+            {
+                throw new ToolchainException($"{Path} exited with {driverCode.ToString(CultureInfo.InvariantCulture)} and wrote:\n{driver.TrimEnd()}");
+            }
+
+            var (code, macros, error) = Processes.Capture(Path, [.. flags, "-E", "-dM", empty], work.FullName, TimeSpan.FromSeconds(30));
+            if (code != 0 && error.Contains("unknown target CPU", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (code != 0)
+            {
+                throw new ToolchainException($"{Path} exited with {code.ToString(CultureInfo.InvariantCulture)} and wrote:\n{error.TrimEnd()}");
+            }
+
+            var defined = MacroText().Matches(macros).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+            var classes = !x86 ? [] : Semantics.Intrinsics.Classes.Values
+                .Where(c => c.IsX86 && (c.Base is null || (c.Macro is not null && defined.Contains(c.Macro))))
+                .Select(c => c.Name)
+                .ToList();
+            var features = DriverText().Matches(driver).Where(m => m.Groups[1].Value == "feature").Select(m => m.Groups[2].Value).ToList();
+
+            // the sets beyond the target's baseline, which the start check reads (section 2, the owner, 2026-11-02): x86-64's by the
+            // macros that name a set, a 64-bit Arm CPU's by the lines of its `__ARM_` macros, their values among them
+            string[] baselineFlags = [.. flags.SkipLast(1), .. x86 ? [CpuFlag("x86-64", x86: true)] : Array.Empty<string>()];
+            var (baselineCode, baseline, baselineError) = Processes.Capture(Path, [.. baselineFlags, "-E", "-dM", empty], work.FullName, TimeSpan.FromSeconds(30));
+            if (baselineCode != 0)
+            {
+                throw new ToolchainException($"{Path} exited with {baselineCode.ToString(CultureInfo.InvariantCulture)} and wrote:\n{baselineError.TrimEnd()}");
+            }
+
+            var sets = x86
+                ? defined.Where(CpuSets.NamesASet).Except(MacroText().Matches(baseline).Select(m => m.Groups[1].Value), StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList()
+                : ArmText().Matches(macros).Select(m => m.Value.TrimEnd()).Except(ArmText().Matches(baseline).Select(m => m.Value.TrimEnd()), StringComparer.Ordinal).ToList();
+            return new Cpu(name, classes, features, x86) { Sets = sets };
+        }
+        finally
+        {
+            work.Delete(recursive: true);
         }
     }
 

@@ -5,8 +5,70 @@
 There are no lifetimes, no borrow annotations and no garbage collector. The compiler inserts
 reference counts and removes most of them at compile time.
 
-No case: what a program prints of it, when a `weak` reference finds its instance freed, the
-cases of R3 show.
+An instance whose last count ends lets go of the instances its fields hold through a work list,
+not by a call for each, so a chain of any length is freed without exhausting the stack: a million
+links are freed as two are (§3, the owner, 2026-11-01, "Iterative, never crashes", against a
+release that calls itself for each nested instance, as Rust's drop glue does, under which a long
+chain ends the program with `stack-overflow`). The list needs no memory of its own: an instance on
+it is linked through its strong count, which counts nothing from then on, so the release allocates
+nothing and cannot run out *(assumed, as §3 marks it)*. Its cost is a pause: an assignment that lets
+go of the head of a million links frees all of them before it returns, where a region is freed in
+one sweep only for the memory of a message (§13, "Region per message", the research verdict on
+Goose's data stacks).
+
+The end of an instance or of a block lets go of what its fields hold in the order of the fields, as
+Rust drops a value's fields (§3, §4, the owner, 2026-11-04, issue 156, comment 6643376941), a derived
+block's base's fields first (§4, the owner, 2026-11-05, issue 110, comment 6657251329, recorded as a
+reading of that answer from D7), an instance of a derived class its base's fields first too, and a
+value whose last count a field held ends after the value that held it, from the work list.
+*(assumed, §3, §4: the end after its holder, a reading of the owner's answer on classes of
+2026-11-01, "Iterative, never crashes", issue 110, comment 6560107950; a derived class's base's
+fields first, a reading of the answer of 2026-11-05, given for a derived block, as K6 lays the
+base's fields out first)* No case shows the
+order: a release runs no code of the program between two fields, and a handle that closes at its
+last count (S5) shows it only outside the program.
+
+A jump out of a construction or of a call that is no message before its last argument, a case one of its
+arguments propagates among them, lets go of what it holds of the arguments before that one, the values
+they made, a call's one copy among them, what the slots took and each copy a call of more than one copy
+made, and of the callee or the receiver that the call made before its arguments, a lambda written at the
+call, a function value a call gave, or an instance a construction or a call gave, the last made first,
+so that the callee or the receiver goes last, as Rust drops the operands of an expression that one of
+its operands leaves (the Rust Reference, "Destructors", `destructors.scope.operands`, read on
+2026-11-19: "Tuple expression doesn't finish evaluating so operands drop in reverse order"), the callee
+and the receiver being operands of the call as Rust's function operand and receiver are
+(`expr.call.intro`, "an expression, called the *function operand*", and `expr.method.intro`, "an
+expression (the *receiver*)", read the same day). The memo of the one copy of a call that is no message ends when that copy is made,
+and the memo of such a call of more than one copy once its last copy is made; where a jump out of such a call comes
+after its first copy and before its last, the memo ends before the jump lets go of anything, the values made
+after the first copy among them; so each copy goes after the end of its call's memo, which points the `weak`
+references of the call's copies (U12) *(assumed: a reading of the build, proposed with `kurz-design.md`
+section 3, the bullet "Lifetimes", and not put to the owner)*. The copies a message's
+arguments made before a jump out of it are freed where the builder leaves, with the heap of the message's
+own they were built in, which a message takes wherever an argument after one that crosses can wait (U21;
+§6, the owner, 2026-11-20, #519, comment 7051492844, "T24 (1)"), the memo of those copies ending before
+that heap is freed *(assumed: a reading of the build, as for a call that is no message)*; where such an
+argument can raise with no call in it, the crossing arguments are copied after the last, so that none is
+made before the raise (U21; §6, the owner, 2026-11-21, #519, comment 7060155980, "T83 1"). The copies
+a `spawn`'s arguments made before such a raise are freed with the heap of the actor it was making, which
+the crash of its spawner frees where its first crossing argument, or an argument after it, can raise or
+wait, a raise before that argument finding no heap (U21; §6, the same comment, "T82 1", and 2026-11-23,
+comment 7095825398, "T87 3") *(assumed: a reading of T82 1, the heap freed whole)*. No case shows
+that order either: nothing of the program runs at a release, nor between a jump
+and the releases it makes.
+
+Case: [memory/long-chain-freed.kz](../corpus/memory/long-chain-freed.kz)
+```kurz
+class Link(int Value, Link? Next)
+
+mut Link? head = null
+for i in 0..<1000000 {
+    head = Link(i, head)
+}
+print(head?.Value ?? -1)
+head = null
+print("freed")
+```
 
 ### R2 (decided, §3) A possible reference cycle is an error
 
@@ -45,7 +107,7 @@ print(b.Next?.Value ?? 0)
 ### R9 (decided, §3) Fields of function type in the cycle rule
 
 A field of function type, `mut` or not, counts as a field that can reach every class whose
-instance a lambda in the program captures, as R8 treats a field of interface type; R2's `mut`
+instance a lambda it counts captures (below), as R8 treats a field of interface type; R2's `mut`
 field can be the function field or any other field on the path. With
 `class Button(string Name, mut () => void OnClick)` and a `b.OnClick = () => print(b.Name)`
 anywhere in the program, `Button` reaches itself, and the class is `reference-cycle`; with
@@ -54,10 +116,21 @@ anywhere in the program, `Button` reaches itself, and the class is `reference-cy
 on the path is the error. The owner chose this on 2026-10-03, against a weak capture inside
 stored lambdas, which would need a rule for what a gone capture reads as and a check at every
 use, and against forbidding such a capture. *(assumed: that a field without `mut` counts, which
-the second ring needs)* The cost is not local: once a class has a field of function type, any
-lambda anywhere in the program that captures an instance of that class, or of a class that holds
-one, makes it an error, and the lambda can sit in another file. An event handler escapes the
-error only in a program in which no lambda captures the button's class: through an interface
+the second ring needs)* The field counts the lambdas whose type it can hold, and the lambdas a
+function value such a lambda captures can be, every lambda counting where a type on the way names a
+type parameter; so a button's `mut () => void` field is not reached by an `(int) => void` lambda
+that reads the button, unless a `() => void` lambda captures that one (§3, the owner,
+2026-11-04, #110, comment 6643368937, answering comment 6624472418). *(assumed, §3: the count is transitive,
+the lambdas a function value of a counted lambda can be counted in turn until no lambda is added;
+the types on the way are the lambda's own type, which, where that type names a type parameter,
+makes the lambda count for every field, so that a `(T) => void` lambda that reads the button
+reaches its `() => void` field, and the type of a value a counted lambda captures, or of a function
+value such a value holds, which, where that type names a type parameter, makes every lambda of the
+program count)* The cost
+is not local: once a class has a field of function type, any lambda the field counts, anywhere in
+the program, that captures an instance of that class, or of a class that holds one, makes it an
+error, and the lambda can sit in another file. An event handler escapes the error only in a program
+in which no lambda the button's field counts captures the button's class: through an interface
 (R8), whose class must not hold the button, or by receiving the button as a parameter.
 
 Case: [memory/cycle-through-function-field.kz](../corpus/memory/cycle-through-function-field.kz)
@@ -88,16 +161,194 @@ b = Button("ok", () => print("clicked"))
 b.OnClick()
 ```
 
+Case: [memory/function-field-other-type.kz](../corpus/memory/function-field-other-type.kz)
+```kurz
+// a lambda whose type the field cannot hold, `(int) => void` beside a `() => void` field, closes no ring through it in this program,
+// though it reads the button: the field does not count it by its type, and no lambda the field counts captures a function value that
+// can be it (R9, the owner, 2026-11-04, #110, comment 6643368937); its own type names no type parameter, and no lambda the field
+// counts captures a value whose type names one (R9, assumed)
+class Button(string Name, mut () => void OnClick)
+
+void Each(List<int> xs, (int) => void f) {
+    for x in xs {
+        f(x)
+    }
+}
+
+b = Button("ok", () => print("clicked"))
+Each([1], (int n) => print(b.Name))
+b.OnClick()
+```
+
+Case: [memory/cycle-through-captured-function.kz](../corpus/memory/cycle-through-captured-function.kz)
+```kurz
+// a lambda of another type that reads the button, which a `() => void` lambda that the field can hold captures, closes the ring
+// through the field as the handler that reads the button itself does (R9, the owner, 2026-11-04, #110, comment 6643368937)
+class Button(string Name, mut () => void OnClick)
+
+b = Button("ok", () => print("x"))
+inner = (int n) => print(b.Name)
+b.OnClick = () => inner(1)
+b.OnClick()
+```
+
+Case: [memory/cycle-through-open-capture.kz](../corpus/memory/cycle-through-open-capture.kz)
+```kurz
+// a lambda the field can hold that captures a value of a type parameter holds whatever function a use gives that parameter, so a
+// lambda of another type that reads the button closes the ring through the field (R9, assumed)
+class Button(string Name, mut () => void OnClick)
+class Panel(Button B)
+
+void Keep<T>(T x) {
+}
+
+void Wire<T>(Button button, T x) {
+    button.OnClick = () => Keep(x)
+}
+
+b = Button("ok", () => print("x"))
+p = Panel(b)
+f = (int n) => print(p.B.Name)
+Wire(b, f)
+b.OnClick()
+```
+
+Case: [memory/cycle-through-generic-lambda.kz](../corpus/memory/cycle-through-generic-lambda.kz)
+```kurz
+// a lambda whose type names a type parameter is a lambda of whatever type a use gives that parameter, so one that reads the button
+// through a panel closes the ring through a field of another function type (R9, assumed)
+class Button(string Name, mut (int) => void OnClick)
+class Panel(Button B)
+
+(T) => void Show<T>(Panel panel) => (T t) => print(panel.B.Name)
+
+b = Button("ok", (int n) => print("x"))
+p = Panel(b)
+b.OnClick = Show<int>(p)
+b.OnClick(1)
+```
+
+Case: [memory/cycle-through-type-parameter-lambda.kz](../corpus/memory/cycle-through-type-parameter-lambda.kz)
+```kurz
+// a lambda whose own type names a type parameter counts for a field of any function type: a `(T) => void` lambda that reads the
+// button through a panel closes the ring through a `() => void` field (R9, assumed)
+class Button(string Name, mut () => void OnClick)
+class Panel(Button B)
+
+(T) => void Show<T>(Panel panel) => (T t) => print(panel.B.Name)
+
+b = Button("ok", () => print("x"))
+p = Panel(b)
+f = Show<int>(p)
+f(1)
+b.OnClick()
+```
+
+Case: [http/stream-cycle.kz](../corpus/http/stream-cycle.kz)
+```kurz
+// a function that writes a response's body and reads a class that holds a `mut` response closes a ring through the response's
+// function, which the cycle rule refuses, while a handler that reads that class closes none, since the response's function cannot
+// be a handler (R9, the owner, 2026-11-04, #110, comment 6643368937)
+class App(mut HttpResponse Cached)
+
+void Keep((HttpRequest) => HttpResponse handler) {
+}
+
+app = App(HttpResponse.Text(200, "x"))
+Keep((HttpRequest r) => app.Cached)
+streamed = HttpResponse.Stream(200, (HttpWriter w) => w.Write("{app.Cached.Status}"))
+print(streamed.Status)
+```
+
+Case: [http/stream-handler-no-cycle.kz](../corpus/http/stream-handler-no-cycle.kz)
+```kurz
+// a handler that reads a class that holds a `mut` response closes no ring through the response's function, since no lambda that
+// field counts captures `app`: a handler is no lambda of a type the field can hold (R9, the owner, 2026-11-04, #110, comment
+// 6643368937), the function that writes the body reads nothing of the class, and neither lambda captures a function value, through
+// which the field would count more (R9, the owner, the same comment), or a value whose type names a type parameter (R9, assumed)
+class App(mut HttpResponse Cached)
+
+void Keep((HttpRequest) => HttpResponse handler) {
+}
+
+app = App(HttpResponse.Text(200, "x"))
+Keep((HttpRequest r) => app.Cached)
+app.Cached = HttpResponse.Stream(201, (HttpWriter w) => w.Write("y"))
+print(app.Cached.Status)
+```
+
+What a lambda captures is read as a field of its type. A `weak` reference it captures reaches no
+class, as R3 says of a `weak` field, so a handler that reads its button through a `weak` reference
+closes no ring (§3, the owner, 2026-11-02, #110, comment 6573113786, R9a, against counting it as
+strong, which would close to a lambda the escape `weak` gives a field). A value of a type parameter
+reaches the classes of the type argument every call of its function names or infers, and through a
+generic caller's type parameter those of that caller's calls, as the copy of section 4 for each list
+of type arguments holds them (R9b, against every class of the program, under which one such lambda
+anywhere makes every ring through a field of function type an error). A method taken as a value
+captures its instance, as the lambda `() => c.Get()` does and as a C# delegate keeps its target
+(R9c, against capturing nothing, under which `b.OnClick = b.Show` would hold `b` in `b` with no ring
+reported); a method as a value is `not supported` (K7, F11), so R9c has no case of its own.
+
+Case: [memory/function-field-weak-capture.kz](../corpus/memory/function-field-weak-capture.kz)
+```kurz
+class Button(string Name, mut () => void OnClick)
+
+b = Button("ok", () => print("x"))
+weak Button? w = b
+b.OnClick = () => print(w?.Name ?? "gone")
+b.OnClick()
+```
+
+Case: [memory/cycle-through-type-argument.kz](../corpus/memory/cycle-through-type-argument.kz)
+```kurz
+class Button(string Name, mut () => void OnClick)
+
+T Hook<T>(T x) {
+    f = () => x
+    return f()
+}
+
+b = Button("ok", () => print("x"))
+b.OnClick()
+print(Hook(b).Name)
+```
+
 ### R3 (decided, §3) `weak`
 
 A `weak` reference points at an instance without keeping it alive. It is nullable, and it is
 null once its target has been freed. A field that is `weak` is not a strong field for R2. When a
 target is freed follows from what holds it: a variable holds its instance until the end of the
 block that declares the variable, a field as long as its owner lives, and a temporary until the
-end of its statement; an instance is freed when the last of these ends. So in the case under N9
+end of its statement, or of its condition in an `if` or a `while`, as N9 ends a narrowing there (§4); an instance is freed when the last of these ends. So in the case under N9
 the `o` that is declared at the top level keeps `Ann` alive while `p.Keeper` is read. *(the
 record marks the lifetimes as assumed: proposed on 2026-10-03, against releasing a variable after
 its last use, which would free `Ann` before the print)*
+
+A read of a `weak T?` place, a field, a variable or an item, gives a strong `T?`, which holds the
+target as a temporary does, to the end of its statement or its condition, and longer where the read is stored:
+`k = p.Keeper` keeps the target alive while `k` lives, and a `T?` parameter takes the read as it
+is (§3, the owner, 2026-11-01, "A strong T?, held", against a read that stays `weak T?` until
+`?.`, `??`, a test or a member makes a `T?` of it, as Rust's `Weak::upgrade` gives one).
+
+`weak` may stand before an interface as before a class: a `weak I?` is the two words of a value of
+the interface and holds the weak count of the instance's block, as Rust's `Weak<dyn Trait>` (§3,
+the owner, 2026-11-02, #110, comment 6573113786, against a compile error). What it holds where the
+value is an actor's, which may implement an interface (U1), or one of a type an `impl` block
+declares, stands open (§14).
+
+A `weak T?` type stands wherever a type stands: a field, a list's item, a variable, a parameter, a
+return type, a map's value and a union's case (§3, the owner, 2026-11-01, "Anywhere a type
+stands", against a field and a list's item alone). What a nullable type written as a case of a
+union is stays open (§14), a `weak T?` among them.
+
+A `weak T?` field of a `data` value compares by its target's identity (D3): two values are equal
+where it reaches the same instance, and a freed target reads as null, so two freed ones are equal
+and a freed one equals `null` (§3, the owner, 2026-11-02, #110, comment 6580085338). A `weak T?` is
+no key of a `Map`, nor is a type that reaches one through what `==` compares by content, a field of
+a `data` value, an item or a nullable, while a `weak` behind a class does not count: such a key type
+is the compile error `weak-key` at the line that writes it (§3, the owner, 2026-11-02, #110, comments
+6580085338 and 6580137405; the id and the line *(assumed, as §3 marks them)*). A clause of K8 that
+names a `weak` field is `equal-by-weak` (K8).
 
 Case: [memory/weak-back-pointer.kz](../corpus/memory/weak-back-pointer.kz)
 ```kurz
@@ -134,6 +385,77 @@ p = Pet(o)
 if p.Keeper != null {
     print(p.Keeper.Name)
 }
+```
+
+Case: [memory/weak-read-holds.kz](../corpus/memory/weak-read-holds.kz)
+```kurz
+class Owner(string Name)
+class Home(mut Owner Resident)
+class Pet(weak Owner? Keeper)
+
+h = Home(Owner("Ann"))
+p = Pet(h.Resident)
+k = p.Keeper
+h.Resident = Owner("Bob")
+print(k?.Name ?? "gone")
+print(p.Keeper?.Name ?? "gone")
+```
+
+Case: [memory/weak-anywhere.kz](../corpus/memory/weak-anywhere.kz)
+```kurz
+class Owner(string Name)
+
+weak Owner? Remember(weak Owner? r) {
+    return r
+}
+
+string NameOf(weak Owner? r) {
+    return r?.Name ?? "gone"
+}
+
+o = Owner("Ann")
+weak Owner? a = Remember(o)
+print(NameOf(a))
+weak Owner? b = Remember(Owner("Bob"))
+print(NameOf(b))
+```
+
+Case: [memory/weak-map-value.kz](../corpus/memory/weak-map-value.kz)
+```kurz
+class Owner(string Name)
+
+o = Owner("Ann")
+mut keepers = Map<string, weak Owner?>()
+keepers["ann"] = o
+print(keepers["ann"]?.Name ?? "gone")
+```
+
+Case: [memory/weak-data-equality.kz](../corpus/memory/weak-data-equality.kz)
+```kurz
+class Owner(string Name)
+data Tag(string Label, weak Owner? Keeper)
+
+o = Owner("Ann")
+print(Tag("x", o) == Tag("x", o))
+print(Tag("x", o) == Tag("x", Owner("Bo")))
+gone = Tag("x", Owner("Cy"))
+print(gone == Tag("x", null))
+```
+
+Case: [memory/weak-key.kz](../corpus/memory/weak-key.kz)
+```kurz
+class Owner(string Name)
+
+seen = Map<weak Owner?, int>()
+print(seen.Count)
+```
+
+Case: [classes/equal-by-weak.kz](../corpus/classes/equal-by-weak.kz)
+```kurz
+class Owner(string Name)
+class Pet(string Name, weak Owner? Keeper) equal by Name, Keeper
+
+print(Pet("Rex", null) == Pet("Rex", null))
 ```
 
 ### R4 (decided, §3) Where `weak` is enough
@@ -413,10 +735,134 @@ template and of its words, as §3 marks them)*. On WebAssembly and on Xtensa the
 those of Rust's experimental support for them, `local` on wasm32 and `reg`, `freg`, `sreg` and
 `breg` on Xtensa; a breach of the template's rules is the compile error `asm-operand`, and an operand
 that writes a variable without `mut` is `assign-immutable`, as any assignment to it is *(assumed: as §3
-marks them)*. A register class is read against the table of the target the build compiles for, so
+marks them)*. The operands' values are read, and the places outputs write through a pointer
+(`*p`, `p[i]`) found, in the order the operands are written, except the input of an `inout` without
+`=>`, which is loaded when the `asm` runs; such an `inout` loads from and stores into the one place it
+finds, so a call in `p[Index()]` runs once, as Rust's compiler
+lowers the operands of `asm!` *(assumed: Rust's order and Rust's `inout`, which no answer named, as §3
+marks them)*. An `inout` without `=>` loads its input when the `asm` runs, after every operand ran, one into a
+variable, or into a path of fields from one, from the place the variable has then, and one through a
+pointer from the place found in the order the operands are written, so the `asm` reads what a later
+operand's call wrote there, as Rust's compiler reads the copy of an `inout`'s place at the `asm`
+*(assumed: Rust's `inout`, which no answer named, as §3 marks it)*. An
+output into a variable, or into a path of fields from one, is stored after the call,
+into the place the variable has then, so a variable a later operand's call changed is written as that
+call left it, as Rust writes an `out` operand's place and as an assignment into a path is written (M4)
+(§3, the owner, 2026-11-13). The outputs are stored in the order the operands are written, so of two
+outputs into one variable the later one stays, as Rust's compiler stores them *(assumed: Rust's
+order, which no answer named, as §3 marks it)*. An instruction of an `asm`
+that the assembler refuses is the compile error `asm-refused` at the line of the `asm`, which the build
+raises once clang refuses the program (§3, the owner, 2026-11-13), and so is one of a `naked`
+function's `asm` (R12) *(assumed: the id's name and the `naked` function's, as §3 marks them)*. An
+`asm` the optimiser drops before the assembler reads it raises nothing, so a `pure` `asm` whose outputs
+nothing reads is `asm-refused` in a test build, which keeps its call, and builds in a release build,
+which drops it, as Rust's builds differ so (§3, the owner, 2026-11-13, pull request 530, comment 6854386584). The
+build assembles the program's `asm`s together in the order LLVM meets them, the order of the code its
+code generator writes, in one file as across files: the `naked` functions' assembly first (R12), in the
+order the compiler writes the functions, then the calls of the `asm` statements, in a test build as the
+compiler writes them, in the order of the functions that hold them, a guarded block's (R18) before the
+function it stands in, and of the statements in each, and in a release build as its code generator
+holds them (§3, the owner, 2026-11-13, pull request 532, comment 6860019854); each beside those before
+it that the assembler took, and each one whose addition the assembler refuses is `asm-refused` at the
+line of its `asm`, a line named once for each message the assembler refuses its copies with, the first
+message it gives for a copy without the place in the template it names, as the build compares them, so
+that copies refused with one message are one error *(assumed: Rust's, whose compiler reports identical
+diagnostics once, `deduplicate_diagnostics` and `emit_diagnostic` in `rustc_errors/src/lib.rs` of Rust
+1.100.0, read on 2026-11-13, which no answer named)*, in that order,
+so that the line named is the one LLVM refuses: one it refuses alone, and of two `naked` functions that
+define one label the one LLVM meets second, whose label the assembler refuses beside the first's, the
+earlier line's where the two are first used out of the order of their lines, where Rust's compiler,
+which gives a naked function's assembly no `!srcloc`, names neither (§3, the owner, 2026-11-13, pull
+request 530, comment 6855725580). The copies are assembled beside a label for each symbol the program
+defines (R12), so that a `naked` function's label that is one of them is refused there and named at the
+line of its `asm`, where LLVM refuses it with no line of the template *(assumed: the build's mechanism,
+which no answer named, as §3 marks it)*. The
+compiler writes the top-level code's function first, then every other function in the order its first
+use, a call, a `sym` operand or a function value, is reached, those the top-level code reaches before
+those their own text reaches, each standing where its text ends, and a function no use reaches not at
+all, so that the `asm` of a `naked` function nothing uses is not assembled *(assumed: this compiler's
+order, which no answer named, as §3 marks it)*. The build
+marks every `asm` call with its line, in a test build as in a release build. Where clang refuses a
+release build, whose optimiser can copy the call of an `asm`, as where it inlines a function into two
+callers, or drop it, and whose code generator can copy it, as where it duplicates the block that holds
+it into the blocks before it, the build assembles one copy for each call the release build still holds
+when its code is generated, in the order it holds them, so that the line named is the one LLVM refuses:
+each copy is assembled, and one whose addition the assembler refuses is `asm-refused`, its line named
+once for each message, among them a copy after the first of a call LLVM copied whose text defines again
+a symbol that a copy the assembler took defines and that the assembler takes one definition of, a label
+or a symbol of `.equiv`, and not one whose text defines it by `.set` or `=` or as a local label, `2:`,
+which the assembler takes again *(assumed: the assembler's, clang 23.1.4's, as §3 marks it)*, and an
+`asm` the optimiser dropped is named by none; a test build assembles its copies of the program as the
+compiler wrote it (§3, the
+owner, 2026-11-13, pull request 532, comment 6860019854, "Copies from optimised IR", against R11
+narrowed for a release build, so that an `asm` the optimiser copies or drops can stay clang's failure
+with no line, at the cost of a decided rule narrowed and a failure of a release build alone that names
+no line of the program; the cost is paid by a refused release build alone: the optimised IR is written
+and read again). The mark is a `!srcloc` on the call that holds the line of the `asm`, as Rust's
+compiler puts one on each call of inline assembly where the build uses no LTO, not even the thin-local LTO of its
+default optimised build of several codegen units, and needs no bitcode, and
+every copy LLVM makes keeps it, so the build reads the calls of a release build from the machine IR
+its code generator holds once it has placed the blocks, the last of its passes that copies one, in
+place of the optimised IR, at the same one run of clang, as clang given IR maps no `!srcloc`
+*(assumed: the mark and the reading, the build's mechanism, which no answer named, as §3 marks them)*.
+Where the assembler refuses no copy, the failure stays clang's, which names no line of the program
+*(assumed: the build's mechanism, as §3 marks it)*. Two `asm`s that define one label by a name the reading of
+labels takes are those of two `naked` functions (R12), since such a label of an inline `asm` is
+`named-asm-label` (§3, the owner, 2026-11-13); two inline `asm`s can still define one label the reading
+takes for none, a quoted one, `"twice":`, or one after a comment, `/* c */ twice:`, and one symbol a
+directive defines, `.equiv twice, 1`, as Rust's lint leaves them, and the one the assembler refuses
+beside those before it is `asm-refused` in LLVM's order *(assumed: Rust's reading of a template, as §3
+marks it)*. Across the files of a
+program the `asm`s are named in the order LLVM meets them, the order of the code its code generator
+writes, and no order of the files, by their paths or by their `use` lines, is stated, as Rust's compiler
+reports the errors of LLVM as they come (§3, the owner, 2026-11-13, pull request 530, comment
+6854386584). A label an `asm`'s template
+defines by name, `again:`, is the compile error `named-asm-label` at the line of the label, in a `"""` block
+the label's own line, and local labels, `2:` with `2b` or `2f`, take its place, since LLVM may copy an
+`asm`, as where a function is inlined into two callers, and the copy defines the label a second time; on
+x86 and x86-64 *(assumed: the answer's "On x86", pull request 530, comment 6853075322, read as the
+family, x86-64 among it, as Rust's `binary_asm_labels` takes both, which the answer did not name, as §3
+marks it)* a label of only the digits 0 and 1, `1:`
+among them, is the compile error `binary-asm-label`,
+since the assembler reads its use, `1b`, as a binary number; R12 states which labels the `asm` of a
+`naked` function may define; each as Rust's lints `named_asm_labels` and `binary_asm_labels` refuse them (§3, the owner,
+2026-11-13). A template is read for its labels as Rust's lint pass reads it: it splits into statements at
+each line break and `;`, a statement's text from `//` on is set aside, and each text before a `:` of a
+statement, trimmed, from the statement's start or from the label before it, is a label where it starts
+with an ASCII letter, `.` or `_` and goes on with ASCII letters, digits, `_` and `$`, or where it holds a
+placeholder outside `options(raw)`, `{}:` or the `{0` of `{0:e}`, both named, and the text before its
+first `{` is empty, a name or the digits 0 and 1 alone, its characters after that `{` any but `{` inside
+the braces and, outside them, those a name goes on with, ASCII letters, digits, `_` and `$`, or a `{`
+that opens another placeholder *(assumed: Rust's, `AsmLabels` in `rustc_lint/src/builtin.rs` of Rust
+1.100.0, read on 2026-11-13, which no answer named)*, so that `1{0}:`, `a{0}b:` and `a{0}{1}:` define a
+label and `2{0}:` and `inc {0` of `inc {0:e}` none, or where it holds the
+digits 0 and 1 alone, binary, the first such text that is no label ending the statement's labels, so
+that `2bar: done:` defines none; a binary label is an error in Intel's syntax alone, so that
+`options(att_syntax)` takes `1:`; a template cannot be read where a `{` is not closed or a `}` closes
+none, or where a placeholder's text before a `:` or its `}`, white space at its end set aside, is
+neither empty, which takes the operands without a name in their order, nor digits, a position, nor a
+name, as in `{a b}`, each `asm-operand`, so that `{}`, `{:e}`, `{ }`, `{a }` and `{a :e}` are read,
+while the text after the `:`, white space at its end set aside too, is the modifier, none where that
+text is empty, so that `{r:e }` is read as `{r:e}`, and `{r:}` and `{r: }` as `{r}`; white space is the
+characters of Unicode's White_Space, as Rust's `char::is_whitespace` takes them, a no-break space
+among them *(assumed: Rust's, `argument`, `inline_asm` and `next` in `rustc_parse_format/src/lib.rs`,
+`expand_preparsed_asm` in `rustc_builtin_macros/src/asm.rs` and `char::is_whitespace` in
+`library/core/src/char/methods.rs` of Rust 1.100.0, read on 2026-11-13 and 2026-11-14, which no answer
+named)*, and an
+`asm` one of whose templates cannot be read is read for no label and for no template after that one,
+so that it raises one such `asm-operand`, and none for an operand its templates do not use, as Rust's
+`asm!` is then no expression and Rust's reading of its templates stops at that one, before its check
+of the operands no template uses *(assumed: Rust's, `expand_preparsed_asm` in
+`rustc_builtin_macros/src/asm.rs` of Rust 1.100.0, read on 2026-11-13, which no answer named)*, while
+the other breaches of `asm-operand`, a name no operand has,
+`{zz}`, among them, leave its labels read *(assumed: Rust's reading of a template, its exemption of `att_syntax`
+and the ids' names, which no answer named, as §3 marks them)*. A
+register class is read against the table of the target the build compiles for, so
 that a class that target does not have is `asm-operand`, and a case is read for x86-64 where its
 header names no target (§3, the owner, 2026-10-22); how a header names the target is open (§14), and
-no case names one. An `asm` outside a `raw` block and outside the body of a
+no case names one. On a 64-bit Arm target the templates of an `asm` are AArch64's assembly, as Rust's
+`asm!` takes them on `aarch64` (§3, the owner, 2026-11-15, #519, comment 6892812780, Q2, "Rust: AArch64 switch
+now"). An `asm` outside a `raw` block and outside the body of a
 `naked` function (R12) is the compile error `raw-required` (R10) *(assumed: the id, as §3 marks it)*.
 `asm` is a core word (L18). The cases of an `asm` in a `raw` block take the grant through their
 header (R7). Every case runs through the compiler's front end, which reads `asm("nop")` with no error
@@ -457,6 +903,146 @@ raw {
 }
 ```
 
+Case: [memory/asm-operands.kz](../corpus/memory/asm-operands.kz)
+```kurz
+mut long count = 41
+mut long seven = 0
+mut long high = 0
+mut long low = 0
+mut long doubled = 0
+mut double x = 1.25
+mut long n = 1
+mut long kept = 5
+raw {
+    long* p = &n
+    asm("add {r}, 1", r = inout(reg) count)
+    asm("mov {x:e}, 7", x = out(reg) seven)
+    print(count)
+    print(seven)
+    asm("lea {r}, [{r} + {k}]", r = inout(reg) count, k = const 100)
+    print(count)
+    asm("mul {f}", f = in(reg) 8, inlateout("rax") 4611686018427387904 => low, lateout("rdx") high)
+    print(high)
+    print(low)
+    asm("lea {o}, [{i} + {i}]", i = in(reg) 21, o = out(reg) doubled, options(pure, nomem, nostack))
+    print(doubled)
+    asm("addsd {a}, {b}", a = inout(xmm_reg) x, b = in(xmm_reg) 2.5)
+    print(x)
+    asm("mov {v}, 9", v = out(reg) *p)
+    print(n)
+    // writes rcx and r8, which no output names, and the program goes on; the registers `clobber_abi` lets go of are
+    // pinned by the compiler's test of the options, since `kept` sits in memory in a build that is not optimised
+    asm("mov ecx, 3", "mov r8d, 4", clobber_abi("C"))
+    print(kept)
+}
+```
+
+Case: [memory/asm-inout-place.kz](../corpus/memory/asm-inout-place.kz)
+```kurz
+long Index() {
+    print("index")
+    return 0
+}
+
+mut long n = 10
+raw {
+    long* p = &n
+    asm("add {r}, 1", r = inout(reg) p[Index()])
+}
+print(n)
+```
+
+Case: [memory/asm-inout-after-call.kz](../corpus/memory/asm-inout-after-call.kz)
+```kurz
+data Point(long X, long Y)
+
+long Bump(mut Point point) {
+    point = Point(10, 20)
+    return 1
+}
+
+long Ten(long* slot) {
+    raw {
+        *slot = 10
+    }
+    return 1
+}
+
+mut Point p = Point(0, 0)
+mut long n = 0
+raw {
+    long* q = &n
+    asm("add {r}, {k}", r = inout(reg) p.X, k = in(reg) Bump(mut p))
+    asm("add {r}, {k}", r = inout(reg) *q, k = in(reg) Ten(q))
+}
+print(p)
+print(n)
+```
+
+Case: [memory/asm-operand-read-order.kz](../corpus/memory/asm-operand-read-order.kz)
+```kurz
+long Show(long v) {
+    print(v)
+    return v
+}
+
+mut long m = 0
+raw {
+    long* p = &m
+    asm("mov {a}, {x}", a = out(reg) p[Show(0)], x = in(reg) Show(1))
+}
+print(m)
+```
+
+Case: [memory/asm-output-store-order.kz](../corpus/memory/asm-output-store-order.kz)
+```kurz
+mut long n = 0
+raw {
+    asm("mov {a}, 1", "mov {b}, 2", a = out(reg) n, b = out(reg) n)
+}
+print(n)
+```
+
+Case: [memory/asm-out-after-call.kz](../corpus/memory/asm-out-after-call.kz)
+```kurz
+data Base(long X)
+data Point(long Y) : Base
+
+long Bump(mut Point point) {
+    point = Point(10, 20)
+    return 5
+}
+
+mut Point p = Point(0, 0)
+mut long n = 0
+raw {
+    asm("mov {x}, 7", "mov {n}, {k}", x = out(reg) p.X, n = out(reg) n, k = in(reg) Bump(mut p))
+}
+print(n)
+print(p)
+```
+
+Case: [memory/naked-function.kz](../corpus/memory/naked-function.kz)
+```kurz
+long Nine() => 9
+
+naked long Seven() {
+    asm("mov eax, 7", "ret")
+}
+
+naked long Answer() {
+    asm("mov eax, {k}", "ret", k = const 40 + 2)
+}
+
+naked long Forward() {
+    asm("jmp {f}", f = sym Nine)
+}
+
+print(Seven())
+print(Answer())
+print(Forward())
+```
+
 Case: [memory/asm-register-twice.kz](../corpus/memory/asm-register-twice.kz)
 ```kurz
 raw {
@@ -474,6 +1060,85 @@ print(n)
 // `vreg` is a register class of AArch64 and not of x86-64; the case names no target, so it is read for x86-64 (R11)
 ```
 
+Case: [memory/asm-refused.kz](../corpus/memory/asm-refused.kz)
+```kurz
+mut long n = 1
+raw {
+    asm("add {r}, 1", r = inout(reg) n)
+    asm("add {r}, 1", "frobnicate {r}", r = inout(reg) n)
+}
+print(n)
+```
+
+Case: [memory/asm-label-twice.kz](../corpus/memory/asm-label-twice.kz)
+```kurz
+naked long One() {
+    asm("twice:", "mov eax, 1", "ret")
+}
+
+naked long Two() {
+    asm("mov eax, 2", "ret")
+}
+
+naked long Three() {
+    asm("twice:", "mov eax, 3", "ret")
+}
+
+print(One() + Two() + Three())
+```
+
+Case: [memory/asm-named-label.kz](../corpus/memory/asm-named-label.kz)
+```kurz
+mut long n = 3
+raw {
+    asm("again:", "dec {n}", "jnz again", n = inout(reg) n)
+}
+print(n)
+// LLVM may copy an `asm`, as where a function is inlined into two callers, and the copy defines `again` a second time; a local label, `2:` with `2b`, takes its place (R11)
+```
+
+Case: [memory/asm-binary-label.kz](../corpus/memory/asm-binary-label.kz)
+```kurz
+mut long n = 3
+raw {
+    asm("1:", "dec {n}", "jnz 1b", n = inout(reg) n)
+}
+print(n)
+// the case names no target, so it is read for x86-64, whose assembler reads `1b` in Intel's syntax as a binary number (R11)
+```
+
+Case: [memory/asm-local-label.kz](../corpus/memory/asm-local-label.kz)
+```kurz
+mut long n = 3
+mut long steps = 0
+raw {
+    asm("2:", "inc {s}", "dec {n}", "jnz 2b", n = inout(reg) n, s = inout(reg) steps)
+}
+print(steps)
+print(n)
+// a local label, `2:` with `2b`, takes the place of a label by name, which a copy of the `asm` LLVM makes would define a second time (R11)
+```
+
+Case: [memory/asm-att-binary-label.kz](../corpus/memory/asm-att-binary-label.kz)
+```kurz
+mut long kept = 7
+raw {
+    asm("jmp 1f", "mov $9, {k}", "1:", k = inout(reg) kept, options(att_syntax))
+}
+print(kept)
+// a label of only the digits 0 and 1 is binary-asm-label in Intel's syntax alone, so `1:` stands under `att_syntax` (R11)
+```
+
+Case: [memory/naked-named-label.kz](../corpus/memory/naked-named-label.kz)
+```kurz
+naked long Seven() {
+    asm("jmp done", "mov eax, 1", "ret", "done:", "mov eax, 7", "ret")
+}
+
+print(Seven())
+// the compiler emits a `naked` function with no type parameters once, so its `asm` may define a label by name (R12)
+```
+
 ### R12 (decided, §3) A function with no frame
 
 A function marked `naked` before its signature, `naked void Switch(...)`, gets no prologue and no
@@ -483,7 +1148,30 @@ there). One in a package without the grant, or in a program without a project fi
 error `naked-not-allowed`, and its body, a `raw` block, raises no `raw-not-allowed` beside it *(assumed:
 the id and the one error, as §3 marks them)*.
 Its `asm` takes `sym` and `const` operands alone, its instructions return or never end, and the
-function is called by the C calling convention of its target *(assumed: as §3 marks them)*. A body
+function is called by the C calling convention of its target *(assumed: as §3 marks them)*. On a
+64-bit Arm target its `asm` is AArch64's assembly, so that the runtime's switch of stacks is written
+there as on x86-64 (§2, §3, the owner, 2026-11-15, #519, comment 6892812780, Q2, "Rust: AArch64 switch now"). Its `asm`
+may define labels by name, which R11 refuses in an inline `asm` (§3, the owner, 2026-11-13), and labels of
+only the digits 0 and 1 *(assumed: binary labels within the exemption, as §3 marks them)*. A `naked`
+function with type parameters is one no rule states, and the compiler reads none; where one is read,
+its `asm`, which would be emitted once for each copy, is read for its labels as an inline `asm` is (R11),
+as Rust exempts a naked function that is not generic *(assumed: a function with type parameters
+outside the exemption, as §3 marks it)*. A label of its `asm` that is a symbol the program defines is
+`asm-refused` (R11): those symbols are `main`, which the C library's start calls, and the functions,
+globals and constants the compiler writes, and the compiler names all of them but `main`, so which other
+label is one is the compiler's, as Rust's compiler mangles the symbols of its items but those of
+`#[no_mangle]` ones, and no case rests on one; a label with the name of a C function the program
+declares (R16) is no such symbol, and the assembler takes it, as Rust's compiler hands LLVM a naked
+function's assembly as module-level assembly, beside which LLVM takes a label of a symbol the module
+declares *(assumed: Rust's way, which no answer named, as §3 marks it)*. Where the program calls that
+C function, the call reaches the label in a build that keeps the call, as the call is bound to the
+label in the one object the build writes, by the assembler or by the linker as the target has it, and
+not where a release build replaces the call of a C function LLVM knows as a library function, `abs`
+among them, with code of its own, so a test build and a release build of such a program can differ;
+this is a misuse
+of `raw` code, which no compiler checks, as Rust's compiler checks no such label *(assumed: Rust's,
+`codegen_naked_asm` in `rustc_codegen_ssa/src/mir/naked_asm.rs` of Rust 1.100.0, read on 2026-11-13,
+which no answer named)*. A body
 other than one `asm`, or an operand there other than `sym` and `const`, is the compile error
 `naked-body`, and instructions that fall through the function's end are a misuse of `raw` code, which
 no compiler checks *(assumed: as §3 marks them)*. `naked` stands before a function at the top level
@@ -494,6 +1182,8 @@ alone, R16's grant going with the word `extern "C"` written and not with the C c
 which a `naked` function takes in any case, so that in a package with neither grant a
 `naked extern "C"` function is `naked-not-allowed` and `native-not-allowed` at its declaration, two
 errors at one line, which no case shows, a case expecting one error *(assumed: as §3 marks it)*. `naked` is a core word (L18).
+An instruction of its `asm` that the assembler refuses is `asm-refused` at the line of that `asm` (R11)
+*(assumed: as §3 marks it)*.
 
 Case: [memory/naked-not-allowed.kz](../corpus/memory/naked-not-allowed.kz)
 ```kurz
@@ -518,6 +1208,21 @@ class Switcher {
 }
 // the grant keeps `naked-not-allowed` out, and a `naked` body counts as a `raw` block, so that the place of `naked` is the one defect (R12)
 ```
+
+Case: [memory/naked-function.kz](../corpus/memory/naked-function.kz)
+
+Case: [memory/naked-refused.kz](../corpus/memory/naked-refused.kz)
+```kurz
+naked long Seven() {
+    asm("mov eax, 7", "frobnicate eax", "ret")
+}
+
+print(Seven())
+```
+
+Case: [memory/asm-label-twice.kz](../corpus/memory/asm-label-twice.kz)
+
+Case: [memory/naked-named-label.kz](../corpus/memory/naked-named-label.kz)
 
 ### R13 (decided, §3) State outside a function
 
@@ -953,18 +1658,29 @@ An intrinsic is a function of the class of an instruction set, which the compile
 set's instructions, `X86.Sse41.Extract(v, 2)`; the classes stand under `X86` and `Arm`, the value
 types `Vector128<T>` and `Vector256<T>` hold the lanes, and each class has `IsSupported`, which tests
 the CPU for its set (§13, the owner, 2026-11-01, "C#'s shape"). The classes and their functions take
-the names, and each class the class it derives from, of .NET 10's `System.Runtime.Intrinsics`, the
-class of x86's SHA set is `X86.Sha`, derived from `X86.Sse2`, and the operations of `Vector128<T>` and
-`Vector256<T>` on their lanes, `Vector128.Create(1, 2, 3, 4)` and `v.GetElement(2)`, are no
+the names, and each class the class it derives from, of .NET 10's `System.Runtime.Intrinsics`; the
+class of x86's SHA set, which .NET 10 does not have, is `X86.Sha`, derived from `X86.Sse2` as the
+class of .NET's closed proposal was; and the operations of `Vector128<T>` and `Vector256<T>` on their
+lanes, `Vector128.Create(1, 2, 3, 4)` and `v.GetElement(2)`, are no
 intrinsics and need no test *(assumed: as §13 marks them)*. The functions of `X86.Sha` are the seven
 of .NET's closed proposal, `Sha256TwoRounds` among them, on `Vector128<uint>` (§13, the owner,
 2026-11-01, "Proposal names, uint lanes"). A constant given for an intrinsic's parameter that C#
 types `byte`, the `2` of `X86.Sse41.Extract(v, 2)`, is an `int` for the pick of the function (F14)
-and has to fit the parameter's type: `X86.Sse41.Extract(v, 256)` is `constant-overflow`, and one
-that fits and lies past the lanes names the lane its low bits name, as .NET 10 gives it, so
-`X86.Sse41.Extract(v, 255)` of four lanes gives lane 3 *(assumed: as §13 marks it)*. `Vector128.Create` takes one value for every lane or one for each lane, another count being
-`argument-mismatch`, its lane type picked as a call's function is (F13, F14), and `GetElement` of an
-index below 0 or past the lanes raises `index-out-of-range` *(assumed: as §13 marks them)*. A file's
+and has to fit the parameter's type: `X86.Sse41.Extract(v, 256)` is `constant-overflow`; one for a
+parameter that names a lane, the `index` of `X86.Sse41.Extract`, that fits and lies past the lanes
+is the compile error `lane-out-of-range` at its line, whose text names the lane and the count of the
+lanes, so `X86.Sse41.Extract(v, 255)` of four lanes builds nothing (§13, the owner, 2026-11-02); any
+other constant is read as the instruction reads it, a count of 32 bytes or more giving 0 in
+`X86.Ssse3.AlignRight`, and one of 16 to 31 the bytes of its left operand from the count less 16 on,
+then zeros *(assumed: as §13 marks them)*. What such a parameter takes
+from a value that is not a constant is open (§14): refused, as Rust refuses it, or chosen at run time
+among the instruction's forms. `Vector128.Create` and `Vector256.Create` take one value, which every
+lane takes, or one for each lane, another count being `argument-mismatch`, its lane type picked as a call's function is (F13, F14), and `GetElement` of an
+index below 0 or past the lanes raises `index-out-of-range` *(assumed: as §13 marks them)*.
+`Vector128.Create` read as a value is `syntax`, as every function of a type read so is, a name that
+cannot stand as a value (F11), R19's `AtomicLong.FromPtr` and D18's `Plan.From` among them (§6, the
+owner, 2026-11-17, #572, comment 6961064484, Q3, "syntax for all (Recommended)"), and so is an
+intrinsic read as a value, `X86.Sse41.Extract`, a function of its class *(assumed in §6)*. A file's
 own declaration of `X86`, `Arm`, `Vector128` or `Vector256`, at any level, is `redeclared`, as a file's
 own `EnvError` is (S14), while a field takes the name (§13, the owner, 2026-11-01, "redeclared, as
 File").
@@ -986,25 +1702,78 @@ runtime's included, again for them, in which the
 tests of those sets are `true`; where the build names a CPU that has a set, its test is `true`
 everywhere (§2, §13, the owner, 2026-11-01, "Guarded block", "Copied per feature" and "Transitive,
 all"). That function and each copy are compiled for the sets the tests of every guarded block they
-stand in name, and the sets those derive from, all of whose tests are `true` in them; the copy stops
-at a C declaration (R16), at a call through a function value, which runs the function as it was
-compiled where the value was made, and at the compiler's own helpers; a lambda written in a guarded
-block is guarded and compiled for the block's sets *(assumed: as §13 marks them)*. A guarded block
-reads and writes the function's variables, and its `return`, `break`, `continue` and `throw` act as in
-any block; the CPU is read once per process, at its start, in a program that has a test the build
-does not answer as a constant; the two branches of a
-guarded block can give different results *(assumed: as §13 marks them)*.
-`IsSupported` of a set the target's architecture does not have is `false`, and its block is still
-checked and not compiled; a case is read for x86-64 (R11), where the test of every class under `Arm`
+stand in name, and the sets those derive from, all of whose tests are `true` in them, one copy of a
+function for each such union, so that a function that blocks of two sets reach is compiled for each,
+and for both where one of the blocks stands in the other; the copy stops at a C declaration (R16), at
+a call through a function value, which runs the function as it was compiled where the value was made,
+a lambda's, or a C function's (R17), whose address is that of the function compiled for the build's
+CPU alone wherever it is taken, a function of the program being no value (F11), and at the compiler's
+own helpers, the functions it writes into every program itself, the `==` of two values of a `data`
+type or the sort of a list, while the functions of the runtime and the standard library, `print`'s
+among them, are copied; a lambda written in a guarded block is guarded and compiled for the block's
+sets *(assumed: as §13 marks them)*. In a block, the statements from the first that a test guards to
+the block's end are compiled as the guarded block's function: the block of a test, the `else` block
+of a test turned around, the body of a `while` and the rest of a block after a test turned around
+whose block always leaves; the right side of `&&` after a test, and of `||` after a test turned around, is a function of
+its own that gives the side's value; and a statement in either that a test guards for more sets is a
+function again, for them all *(assumed: as §13 marks them)*. A guarded block reads and writes the
+function's variables, and its `return`, `break`, `continue` and `throw` act as in any block; beside
+the call, the function it is compiled into costs this: the variables it reads or writes pass to it by
+their addresses and stay in memory across the call, how it left comes back as a number the caller acts
+on, and the call is never inlined, since the function is compiled for sets its caller is not; where
+its test is a constant `true`, the build naming a CPU that has the set or a copy being compiled for
+it, the block is compiled in place, with none of these costs; the CPU is read once per process, at its
+start, in a program that has a test the build does not answer as a constant, as it is in a build whose
+CPU option names sets beyond the baseline (decided below); the guarded code and the
+code that runs where its test is `false` are the program's own and can give different results
+*(assumed: as §13 marks them)*.
+`IsSupported` of a set the target's architecture does not have, a class under `Arm` on x86-64 and one
+under `X86` on Arm, or of one a target cannot test, is a constant `false`, and the code it guards is still checked and not compiled, with no copy made for its
+set; a case is read for x86-64 (R11), where the test of every class under `Arm`
 is `false` *(assumed: as §13 marks it)*. A set every CPU of the architecture has, `X86.Sse2` on x86-64, is tested as any other: its
-test is `true`, and an intrinsic of it outside a test and outside `raw` is `intrinsic-unguarded`
-*(assumed: as §13 marks them)*. A `raw` block that runs an intrinsic of a set the CPU lacks ends the
-process with an illegal instruction: that the set is there is an invariant `raw` code keeps
-*(assumed: as §13 marks it)*.
-
-The checker does not read the names `X86`, `Arm`, `Vector128` and `Vector256`, and says
-`not supported` to them, so a case of this rule runs through the front end alone; what it prints
-and the error it expects are read against this rule.
+test is a constant `true`, and an intrinsic of it outside a test and outside `raw` is
+`intrinsic-unguarded` *(assumed: as §13 marks them)*. A `raw` block that runs an intrinsic of a set
+the CPU lacks, of the classes the compiler builds, whose every instruction is one a CPU without its set
+refuses *(assumed: as §13 marks it)*, ends the process with an illegal instruction, and nothing beyond the platform's fault
+for it is promised: that the set is there is an invariant `raw` code keeps *(assumed: as §13 marks it)*. A build whose CPU
+option names sets beyond the target's baseline, in which the test of such a set is a constant `true`,
+reads the CPU once at its start, every such set as LLVM reads the CPU for `native`, the state the
+system saves for the sets of AVX and after among it, and where the CPU lacks one of them ends before
+the program's first statement with the exit code 1 and the line
+`error: cpu-lacks-set (<the CPU option>: <the sets it lacks, by clang's names>)`, as .NET's Native AOT
+ends where the sets a build requires are missing; a build without the option, or whose option names
+the baseline, reads nothing for it; a set the build's clang gives the CPU that the check cannot read
+fails the build with a text that names it; and on a 64-bit Arm target such an option is
+`not supported` (§2, §13, the owner, 2026-11-02). The run setting turns sets off for a run, as .NET's
+`DOTNET_EnableHWIntrinsic=0` does: the variable `KURZ_INTRINSICS` of the environment set to `0` turns
+off every set beyond the baseline, and `KURZ_INTRINSICS_<SET>`, the name of a class under `X86`
+upper-cased, `KURZ_INTRINSICS_SSE41` for `X86.Sse41`, the class's set and every set whose class derives
+from it, while the variable of a class of the baseline, `X86.X86Base`, `X86.Sse` or `X86.Sse2`, turns
+nothing off, not even the sets whose classes derive from it, as `KURZ_INTRINSICS=0` keeps the baseline,
+where .NET's turns its baseline off too (the owner, 2026-11-02); they are read once, with the CPU, in a program that reads the CPU: `KURZ_INTRINSICS` and the variables of
+the seven classes a test reads the CPU for, `X86.Sse3`, `X86.Ssse3`, `X86.Sse41`, `X86.Sse42`, `X86.Aes`,
+`X86.Pclmulqdq` and `X86.Sha`, where a test reads it, and for each set the start check reads,
+`KURZ_INTRINSICS` and the variables of the set's class and of the classes beyond the baseline it derives
+from *(assumed: as §13 marks it)*; and a value other than `0`,
+and a name that names no class, turns nothing off *(assumed: the names and that only `0` acts, said
+back to the owner, as §13 marks them)*. A test of a set the setting turned off is `false`, and a set of
+the build's CPU option that it turned off fails the start check, whose line names the variable after
+the set, `avx2 turned off by KURZ_INTRINSICS_AVX2` (§13, the owner, 2026-11-02); where it names several
+sets, the line is grouped: the sets the CPU lacks first, then one group for each variable that turned
+off sets the CPU has, the groups apart by
+`; `, `error: cpu-lacks-set (x86-64-v4: avx512f, avx512bw; avx2 turned off by KURZ_INTRINSICS_AVX2)`
+(§13, the owner, 2026-11-02). In the list of the sets the CPU lacks and in each group the sets stand in
+the order of the start check's table, LLVM's for `native`; the groups stand in the order of their
+variable's class's own set in that table, the group of `KURZ_INTRINSICS` last; and a set that several
+variables turned off stands in the group of the nearest of them: its class's variable, else the
+variable of the nearest class its class derives from, else `KURZ_INTRINSICS` (the owner, 2026-11-02).
+A trace and the line tables name the function a guarded block is compiled
+into after the function it stands in, `<function>.guarded`, `Pick.guarded` for a block in `Pick`, in the
+pattern of a lambda's `main.lambda` (§13, the owner, 2026-11-02). The function is the one written in the
+source: a block in the method `Twice` of `Doubler` is `Doubler.Twice.guarded`, one in a lambda written in
+`main` is `main.lambda.guarded`, and a lambda written in a guarded block of `main` is `main.lambda`, as
+outside it *(assumed: as §13 marks them)*. A guarded block written in a guarded block adds its own mark:
+one in a guarded block of `Pick` is `Pick.guarded.guarded` (§13, the owner, 2026-11-03).
 
 Case: [memory/intrinsic-guarded.kz](../corpus/memory/intrinsic-guarded.kz)
 ```kurz
@@ -1032,21 +1801,44 @@ if X86.Sse41.IsSupported {
 }
 ```
 
-Case: [memory/intrinsic-low-bits.kz](../corpus/memory/intrinsic-low-bits.kz)
+Case: [memory/intrinsic-lane-out-of-range.kz](../corpus/memory/intrinsic-lane-out-of-range.kz)
 ```kurz
 v = Vector128.Create(1, 2, 3, 4)
 if X86.Sse41.IsSupported {
-    // 255 fits a `byte`; past the four lanes, its low bits name lane 3, as .NET 10 gives it (R18)
-    print(X86.Sse41.Extract(v, 255))
-} else {
-    print(v.GetElement(3))
+    // 4 fits a `byte`, and is the first lane past the four lanes of an `int` vector (R18)
+    print(X86.Sse41.Extract(v, 4))
 }
 ```
 
 Case: [memory/intrinsic-create-count.kz](../corpus/memory/intrinsic-create-count.kz)
 ```kurz
 // `Create` takes one value, or one for each of the four lanes of an `int` vector (R18)
-v = Vector128.Create(1, 2, 3)
+print(Vector128.Create(1, 2, 3).GetElement(0))
+```
+
+Case: [memory/intrinsic-function-value.kz](../corpus/memory/intrinsic-function-value.kz)
+```kurz
+// a function of a type is called, and no value (R18, F11)
+print(Vector128.Create)
+```
+
+Case: [memory/intrinsic-redeclared.kz](../corpus/memory/intrinsic-redeclared.kz)
+```kurz
+// a file's own `X86`, `Arm`, `Vector128` or `Vector256`, a type, a function, a variable or a parameter, is redeclared, while a field
+// takes the name, a parameter of a primary constructor among them (R18)
+data Vector128(int X)
+```
+
+Case: [memory/intrinsic-field.kz](../corpus/memory/intrinsic-field.kz)
+```kurz
+// a field takes the name `X86`, `Arm`, `Vector128` or `Vector256`, a parameter of a primary constructor among them (R18)
+data Lanes(int X86, int Vector128)
+class Unit(int Arm, int Vector256)
+
+lanes = Lanes(1, 2)
+print(lanes.X86 + lanes.Vector128)
+unit = Unit(3, 1)
+print(unit.Arm + unit.Vector256)
 ```
 
 Case: [memory/intrinsic-element-range.kz](../corpus/memory/intrinsic-element-range.kz)
@@ -1065,10 +1857,17 @@ print(X86.Sse2.Add(v, v).GetElement(2))
 
 Case: [memory/intrinsic-and.kz](../corpus/memory/intrinsic-and.kz)
 ```kurz
+bool Shown(int lane) {
+    print(lane)
+    return true
+}
+
 v = Vector128.Create(1, 2, 3, 4)
-// the right side of `&&` after a test is guarded (R18)
-found = X86.Sse41.IsSupported && X86.Sse41.Extract(v, 2) == 3
-print(found || v.GetElement(2) == 3)
+// the right side of `&&` after a test is guarded, and prints the lane it extracted (R18)
+found = X86.Sse41.IsSupported && Shown(X86.Sse41.Extract(v, 2))
+if !found {
+    print(v.GetElement(2))
+}
 ```
 
 Case: [memory/intrinsic-not-else.kz](../corpus/memory/intrinsic-not-else.kz)
@@ -1086,10 +1885,10 @@ Case: [memory/intrinsic-derived.kz](../corpus/memory/intrinsic-derived.kz)
 ```kurz
 v = Vector128.Create(1, 2, 3, 4)
 if X86.Sse41.IsSupported {
-    // a test of `X86.Sse41` guards the intrinsics of the classes it derives from, `X86.Sse2` among them (R18)
-    print(X86.Sse2.Add(v, v).GetElement(2))
+    // a test of `X86.Sse41` guards the intrinsics of the classes it derives from, `X86.Ssse3` among them (R18)
+    print(X86.Ssse3.AlignRight(v, v, 4).GetElement(2))
 } else {
-    print(v.GetElement(2) * 2)
+    print(v.GetElement(3))
 }
 ```
 
@@ -1129,9 +1928,10 @@ print(Third(Vector128.Create(1, 2, 3, 4)))
 Case: [memory/intrinsic-other-target-checked.kz](../corpus/memory/intrinsic-other-target-checked.kz)
 ```kurz
 v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
 if Arm.AdvSimd.IsSupported {
-    // the test of a class under `Arm` is `false` on x86-64 and its block is still checked: an x86 intrinsic in it is unguarded (R18)
-    print(X86.Sse41.Extract(v, 2))
+    // the test of a class under `Arm` is `false` on x86-64 and its block is still checked: a call of lanes that fit none of its functions is reported (R18)
+    print(Arm.AdvSimd.Add(v, b).GetElement(2))
 }
 ```
 
@@ -1158,7 +1958,10 @@ if Arm.AdvSimd.IsSupported {
 ### R8 (decided, §3) Fields of interface type
 
 A `mut` field of interface type can hold any implementer, so R2 is judged with the whole program
-in view.
+in view. A field of interface type without `mut` reaches every implementer as well, so a ring
+through it is refused where another field on the ring is `mut`, as R2 and R4 read a field of a
+base's type *(assumed, §3: proposed on #110, comment 6567439435, and not objected to in the
+answer, comment 6573113786)*.
 
 Case: [memory/cycle-through-interface.kz](../corpus/memory/cycle-through-interface.kz)
 ```kurz
@@ -1189,4 +1992,313 @@ class Canvas(mut List<Shape> Parts)
 c = Canvas(List<Shape>())
 c.Parts.Add(Square(3))
 print(c.Parts[0].Area())
+```
+
+### R19 (decided, §6) Atomic types
+
+The words that threads share are reached through Rust's atomic types of `core::sync::atomic` in
+Kurz's names, `AtomicBool`, `AtomicInt`, `AtomicLong` and `AtomicPtr<T>`, a word of `bool`, `int`,
+`long` or `T*`, each operation with an order of the `enum` `MemoryOrder`, `Relaxed`, `Release`,
+`Acquire`, `AcqRel` and `SeqCst`, as Rust's `Ordering`, beside `Fence(order)`, as Rust's `fence`, and
+a value of an atomic type is a view of a word through a pointer, as Rust's `AtomicUsize::from_ptr`
+gives one (§6, the owner, 2026-11-17, #519, comment 6946657505, Q1, "Rust's set (Recommended)"), the
+type of the orders named as C++'s `std::memory_order` (§6, the owner, 2026-11-17, #519, comment
+6948910734, Q7, "MemoryOrder (Recommended)"). A view is made by `FromPtr` alone, with no `New`, as
+C++'s `std::atomic_ref` is: `AtomicLong.FromPtr(p)` of a `long*`, `AtomicPtr<T>.FromPtr(p)` of a
+`T**`, `T` a type a pointer points to (R10), and the word it reads is a plain value of the program's
+memory (§6, the owner, 2026-11-17, #519, comment 6948910734, Q6, "View only (Recommended)"),
+aligned to its size, as Rust's `from_ptr` requires; `FromPtr` reads nothing, so it needs no `raw`
+block, as `Ptr<T>(x)` needs none (R14) *(assumed in §6)*. A member on a word not aligned to its
+size is a misuse of `raw` code, as a read through `null` is (R10), and so is a member of an
+`AtomicBool` on a byte that holds neither 0 nor 1, which no Rust `bool` holds *(assumed in §6)*.
+`AtomicPtr` with no type argument is `cannot-infer` where it stands as a type, as `List` is (M9),
+and `AtomicPtr.FromPtr(p)` takes its `T` from `p`, a `T**`, as T27 infers a type argument a call
+does not write, a `p` of another type giving `T` nothing and the call `cannot-infer`; a type
+argument on `AtomicBool`, `AtomicInt`, `AtomicLong` or `Fence`, and a count other than one on
+`AtomicPtr`, is `syntax` (T17, T19, E4); the name of an atomic type or of `Fence` where a value
+stands is `syntax`, as a type's (T10) and a function's (F11) are *(assumed in §6)*.
+`AtomicLong.FromPtr` read as a value is `syntax` too, as every function of a type read so is, a name
+that cannot stand as a value (F11), R18's `Vector128.Create` and D18's `Plan.From` among them (§6, the
+owner, 2026-11-17, #572, comment 6961064484, Q3, "syntax for all (Recommended)"). A view crosses into no actor, as a pointer does not (U12; §6, the owner,
+2026-11-17, #572, comment 6961064484, Q1, "Refuse with an id (Recommended)"), and either is
+`pointer-crosses`, with a word or with none *(assumed in §6: the id and the words)*.
+
+The members are a set chosen from Rust's, where Rust gives them to the type (§6, Q1), with Rust's parameters: `Load(order)`,
+`Store(val, order)`, `Swap(val, order)`, `CompareExchange(current, new, success, failure)` and
+`CompareExchangeWeak(current, new, success, failure)` on all four, `FetchAdd(val, order)` and
+`FetchSub(val, order)` on `AtomicInt` and `AtomicLong`, and `FetchAnd`, `FetchOr` and `FetchXor` on all
+four, an `AtomicPtr<T>`'s taking a `long` of bits for the address, as Rust's take a `usize`
+*(assumed in §6: the parameters, and no `FetchAdd` or `FetchSub` on `AtomicBool` or `AtomicPtr<T>`, as Rust
+has none of those names there)*; another member is `unknown-name`. `Load` gives the word, `Swap` and the
+`Fetch` members the value it held before, `FetchAdd` and `FetchSub` wrapping as Rust's do, and `Store`
+and `Fence` nothing *(assumed in §6)*. `CompareExchange` gives
+a union (O1), the value it found where it stored, or the case `NotExchanged<T>(T Value)` with the value
+it found where it did not, as Rust's `Result<T, T>`, and `CompareExchangeWeak` may not store where the
+word holds `current`, as Rust's may fail spuriously *(assumed in §6)*. A member and `Fence` stand in a
+`raw` block, and anywhere else are `raw-required`, as a read through a pointer is (R10)
+*(assumed in §6)*.
+
+An order written at the call as a value of `MemoryOrder`, `MemoryOrder.Release`, in parentheses or not, that Rust's lint
+`invalid_atomic_ordering` refuses is the compile error `invalid-ordering` at its argument: `Release`
+or `AcqRel` for a `Load`, `Acquire` or `AcqRel` for a `Store`, `Release` or `AcqRel` for the failure
+order of a compare-exchange, and `Relaxed` for `Fence`; any other order is read when the call runs,
+and an order this rule refuses for the call, read there, is the exception
+`invalid-ordering-at-run-time` at the call's line (E3), which in a message is the crash of its actor
+(U19), as Rust's `load` panics on it *(assumed in §6)*. A file's own type or function named
+`AtomicBool`, `AtomicInt`, `AtomicLong`, `AtomicPtr`, `Fence`, `MemoryOrder` or `NotExchanged` is
+`redeclared`, as R18's names are, and `Ordering` stays free for a program's own type (§6, Q7); a
+variable or a parameter so named is `redeclared` too, and a field so named, a parameter of a primary
+constructor among them, excepted *(assumed in §6)*; a view has no text (`no-text`), and neither `==` nor `!=` takes it
+(`type-mismatch`), as Rust's atomic types implement neither `Display` nor `PartialEq` *(assumed in
+§6)*.
+
+Case: [memory/atomic-long.kz](../corpus/memory/atomic-long.kz)
+```kurz
+// a view of a word through a pointer to it: each member reads or writes the word in one step
+mut long word = 5
+counter = AtomicLong.FromPtr(&word)
+raw {
+    print(counter.Load(MemoryOrder.SeqCst))
+    counter.Store(7, MemoryOrder.Release)
+    print(counter.Swap(9, MemoryOrder.AcqRel))
+    print(counter.FetchAdd(3, MemoryOrder.Relaxed))
+    print(counter.FetchSub(2, MemoryOrder.Acquire))
+    print(counter.FetchAnd(6, MemoryOrder.SeqCst))
+    print(counter.FetchOr(3, MemoryOrder.SeqCst))
+    print(counter.FetchXor(15, MemoryOrder.SeqCst))
+    Fence(MemoryOrder.SeqCst)
+}
+print(word)
+```
+
+Case: [memory/atomic-kinds.kz](../corpus/memory/atomic-kinds.kz)
+```kurz
+mut bool flag = false
+mut int count = 2147483647
+mut long least = -9223372036854775808
+mut long cell = 7
+mut long* slot = &cell
+done = AtomicBool.FromPtr(&flag)
+total = AtomicInt.FromPtr(&count)
+bottom = AtomicLong.FromPtr(&least)
+head = AtomicPtr<long>.FromPtr(&slot)
+raw {
+    print(done.Swap(true, MemoryOrder.AcqRel))
+    print(done.Load(MemoryOrder.Acquire))
+    print(total.FetchAdd(1, MemoryOrder.Relaxed))
+    print(total.Load(MemoryOrder.Relaxed))
+    print(bottom.FetchSub(1, MemoryOrder.Relaxed))
+    print(bottom.Load(MemoryOrder.Relaxed))
+    print(long(head.FetchOr(1, MemoryOrder.SeqCst)) - long(&cell))
+    print(long(head.FetchAnd(-2, MemoryOrder.SeqCst)) - long(&cell))
+    print(*head.Load(MemoryOrder.SeqCst))
+}
+```
+
+Case: [memory/atomic-compare-exchange.kz](../corpus/memory/atomic-compare-exchange.kz)
+```kurz
+mut long word = 8
+cell = AtomicLong.FromPtr(&word)
+raw {
+    match cell.CompareExchange(8, 20, MemoryOrder.AcqRel, MemoryOrder.Acquire) {
+        long found => print("stored over {found}")
+        NotExchanged<long> missed => print("found {missed.Value}")
+    }
+    match cell.CompareExchangeWeak(8, 30, MemoryOrder.SeqCst, MemoryOrder.Relaxed) {
+        long found => print("stored over {found}")
+        NotExchanged<long> missed => print("found {missed.Value}")
+    }
+}
+print(word)
+```
+
+Case: [memory/atomic-order-variable.kz](../corpus/memory/atomic-order-variable.kz)
+```kurz
+// an order held in a variable is read when the call runs
+void Bump(AtomicLong cell, MemoryOrder order) {
+    raw {
+        print(cell.FetchAdd(1, order))
+    }
+}
+
+mut long word = 3
+counter = AtomicLong.FromPtr(&word)
+Bump(counter, MemoryOrder.Relaxed)
+Bump(counter, MemoryOrder.SeqCst)
+```
+
+Case: [memory/atomic-order-at-run-time.kz](../corpus/memory/atomic-order-at-run-time.kz)
+```kurz
+mut long word = 5
+counter = AtomicLong.FromPtr(&word)
+MemoryOrder order = MemoryOrder.Release
+raw {
+    print(counter.Load(MemoryOrder.Relaxed))
+    print(counter.Load(order))
+}
+```
+
+Case: [memory/atomic-invalid-ordering.kz](../corpus/memory/atomic-invalid-ordering.kz)
+```kurz
+mut long word = 5
+counter = AtomicLong.FromPtr(&word)
+raw {
+    print(counter.Load(MemoryOrder.SeqCst))
+    print(counter.Load(MemoryOrder.Release))
+}
+```
+
+Case: [memory/atomic-outside-raw.kz](../corpus/memory/atomic-outside-raw.kz)
+```kurz
+mut long word = 5
+counter = AtomicLong.FromPtr(&word)
+print(counter.Load(MemoryOrder.SeqCst))
+```
+
+Case: [memory/atomic-no-member.kz](../corpus/memory/atomic-no-member.kz)
+```kurz
+mut bool flag = false
+done = AtomicBool.FromPtr(&flag)
+raw {
+    print(done.FetchAdd(true, MemoryOrder.SeqCst))
+}
+```
+
+Case: [memory/atomic-redeclared.kz](../corpus/memory/atomic-redeclared.kz)
+```kurz
+enum MemoryOrder { Weak, Strong }
+
+print(1)
+```
+
+Case: [memory/atomic-no-text.kz](../corpus/memory/atomic-no-text.kz)
+```kurz
+mut long word = 5
+counter = AtomicLong.FromPtr(&word)
+print(counter)
+```
+
+Case: [memory/atomic-equals.kz](../corpus/memory/atomic-equals.kz)
+```kurz
+mut long word = 5
+first = AtomicLong.FromPtr(&word)
+second = AtomicLong.FromPtr(&word)
+print(first == second)
+```
+
+Case: [memory/atomic-ptr-inferred.kz](../corpus/memory/atomic-ptr-inferred.kz)
+```kurz
+// `&slot`, a `long**`, gives the `T` of `AtomicPtr<T>.FromPtr`, which the call does not write, its `long` (T27)
+mut long cell = 7
+mut long* slot = &cell
+head = AtomicPtr.FromPtr(&slot)
+raw {
+    print(*head.Load(MemoryOrder.SeqCst))
+}
+```
+
+Case: [memory/atomic-ptr-no-type-argument.kz](../corpus/memory/atomic-ptr-no-type-argument.kz)
+```kurz
+void Take(AtomicPtr cell) {
+    print(1)
+}
+
+print(2)
+```
+
+Case: [memory/atomic-type-argument.kz](../corpus/memory/atomic-type-argument.kz)
+```kurz
+void Take(AtomicLong<int> cell) {
+    print(1)
+}
+
+print(2)
+```
+
+Case: [memory/atomic-function-value.kz](../corpus/memory/atomic-function-value.kz)
+```kurz
+// a function of a type is called, and no value (R19, F11)
+print(AtomicLong.FromPtr)
+```
+
+Case: [memory/atomic-crosses.kz](../corpus/memory/atomic-crosses.kz)
+```kurz
+actor Counter(AtomicLong Word) {
+    pub void Show() {
+        print(1)
+    }
+}
+
+mut long word = 5
+// a view crosses into no actor, as the pointer it holds does not (R19, U12)
+c = spawn Counter(AtomicLong.FromPtr(&word))
+c.Show()
+```
+
+Case: [memory/atomic-invalid-store.kz](../corpus/memory/atomic-invalid-store.kz)
+```kurz
+mut long word = 5
+counter = AtomicLong.FromPtr(&word)
+raw {
+    counter.Store(6, MemoryOrder.Release)
+    counter.Store(7, MemoryOrder.Acquire)
+}
+```
+
+Case: [memory/atomic-invalid-fence.kz](../corpus/memory/atomic-invalid-fence.kz)
+```kurz
+raw {
+    Fence(MemoryOrder.SeqCst)
+    Fence(MemoryOrder.Relaxed)
+}
+```
+
+Case: [memory/atomic-invalid-failure.kz](../corpus/memory/atomic-invalid-failure.kz)
+```kurz
+mut long word = 8
+cell = AtomicLong.FromPtr(&word)
+raw {
+    match cell.CompareExchange(8, 9, MemoryOrder.AcqRel,
+        MemoryOrder.Release) {
+        long found => print(found)
+        NotExchanged<long> missed => print(missed.Value)
+    }
+}
+```
+
+Case: [memory/atomic-invalid-parentheses.kz](../corpus/memory/atomic-invalid-parentheses.kz)
+```kurz
+// an order in parentheses is still written at the call
+mut long word = 5
+counter = AtomicLong.FromPtr(&word)
+raw {
+    print(counter.Load((MemoryOrder.Acquire)))
+    print(counter.Load((MemoryOrder.AcqRel)))
+}
+```
+
+Case: [actors/block-reason-atomic-order.kz](../corpus/actors/block-reason-atomic-order.kz)
+```kurz
+actor Reader {
+    pub void Show(MemoryOrder order) {
+        mut long word = 5
+        cell = AtomicLong.FromPtr(&word)
+        raw {
+            print(cell.Load(order))
+        }
+    }
+
+    pub int Half(int n) => n / 2
+}
+
+r = spawn Reader() on crash (c) {
+    match c.Reason {
+        RuntimeError e => print("{e.Kind} at {c.Place.Line}")
+    }
+
+    restart
+}
+send r.Show(MemoryOrder.Release)
+send r.Show(MemoryOrder.Acquire)
+print(r.Half(4))
 ```

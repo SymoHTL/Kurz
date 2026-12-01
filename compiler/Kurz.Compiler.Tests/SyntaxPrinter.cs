@@ -20,21 +20,29 @@ internal static class SyntaxPrinter
         AssignOrDeclare a => $"(assign-or-declare {a.Name} {Print(a.Value)})",
         Assignment a => $"(assign {Print(a.Target)} {Print(a.Value)})",
         ExpressionStatement e => Print(e.Expression),
+        SendStatement s => $"(send {Print(s.Call)})",
+        WithinStatement w => $"(within {Print(w.Bound)} {Print(w.Body)})",
+        DecisionStatement d => $"(decide {d.Word})",
         IfStatement i => $"(if {Print(i.Condition)} {Print(i.Then)}{(i.Else is null ? "" : " else " + Print(i.Else))})",
         WhileStatement w => $"(while {Print(w.Condition)} {Print(w.Body)})",
-        ForInStatement f => $"(for {f.Variable}{(f.Second is null ? "" : ", " + f.Second.Name)} in {Print(f.Collection)} {Print(f.Body)})",
+        ForInStatement f => $"(for {f.Variable}{(f.Second is null ? "" : ", " + f.Second.Name)} in {Print(f.Collection)} {Print(f.Body)}{(f.Arms is null ? "" : " else " + Arms(f.Arms))})",
         MatchStatement m => $"(match {Print(m.Subject)} {Arms(m.Arms)})",
-        BreakStatement => "(break)",
+        BreakStatement b => b.Value is null ? "(break)" : $"(break {Print(b.Value)})",
         ContinueStatement => "(continue)",
         ReturnStatement r => r.Value is null ? "(return)" : $"(return {Print(r.Value)})",
         ThrowStatement t => t.Value is null ? "(throw)" : $"(throw {Print(t.Value)})",
         RawBlock r => $"(raw {Print(r.Body)})",
+        ConstAssertStatement c => $"(const-assert {Print(c.Condition)} {Print(c.Text)})",
+        TestDeclaration t => t.Cluster ? $"(test-cluster {Print(t.Body)})" : $"(test {t.Written} {Print(t.Body)})",
+        AssertionStatement a => $"(check {Print(a.Condition)} {Quote(a.Text)})",
+        MockStatement m => $"(mock {Type(m.Target).TrimEnd()} with {Type(m.Replacement).TrimEnd()})",
+        AdvanceStatement a => $"(advance {Print(a.Duration)})",
         UseStatement u => $"(use {u.Target})",
         AsmStatement a => $"(asm {string.Join(" ", a.Templates.Select(x => Quote(x.Text)))}{string.Concat(a.Operands.Select(o => " " + Operand(o)))})",
         ExternBlock e => $"(extern{(e.Library is null ? "" : " in " + Quote(e.Library))} {{{string.Join(" ", e.Functions.Select(CFunction))}}})",
         FunctionDeclaration f => Function(f),
         FieldDeclaration f => $"(field {Mods(f.Modifiers)}{Type(f.Type)}{f.Name}{(f.Value is null ? "" : " " + Print(f.Value))})",
-        ConstructorDeclaration c => $"(constructor {Mods(c.Modifiers)}{c.Name}({Parameters(c.Parameters)}){(c.ThisArguments is null ? "" : " this(" + Arguments(c.ThisArguments) + ")")} {Print(c.Body)})",
+        ConstructorDeclaration c => $"(constructor {Mods(c.Modifiers)}{c.Name}({Parameters(c.Parameters)}){(c.ThisArguments is null ? "" : " this(" + Arguments(c.ThisArguments) + ")")}{(c.BaseArguments is null ? "" : " base(" + Arguments(c.BaseArguments) + ")")} {Print(c.Body)})",
         TypeDeclaration t => TypeDeclaration(t),
         _ => throw new InvalidOperationException(statement.GetType().Name),
     };
@@ -55,12 +63,23 @@ internal static class SyntaxPrinter
     {
         var typeParameters = TypeParameters(f.TypeParameters);
         var body = f.ExpressionBody is not null ? " => " + Print(f.ExpressionBody) : f.BlockBody is not null ? " " + Print(f.BlockBody) : "";
-        return $"(function {Mods(f.Modifiers)}{Type(f.ReturnType)}{f.Name}{typeParameters}({Parameters(f.Parameters)}){body})";
+        var within = f.Within is null ? "" : $" (within {Print(f.Within)})";
+        return $"(function {Mods(f.Modifiers)}{Type(f.ReturnType)}{f.Name}{typeParameters}({Parameters(f.Parameters)}){within}{body})";
     }
 
-    /// <summary>Type parameters with their limits, <c>&lt;T, U: Shape&gt;</c>, so that a limit the parser dropped shows; nothing for none.</summary>
+    /// <summary>
+    /// Type parameters with their limits, <c>&lt;T, U: Shape, V: Shape &amp; Named&gt;</c>, and one that holds a constant with its type and default,
+    /// <c>&lt;const Mode M = (. Mode Plain)&gt;</c>, so that a limit or a default the parser dropped shows; nothing for none.
+    /// </summary>
     private static string TypeParameters(IReadOnlyList<TypeParameter> parameters) =>
-        parameters.Count == 0 ? "" : "<" + string.Join(", ", parameters.Select(p => p.Limit is null ? p.Name : $"{p.Name}: {Type(p.Limit)}".TrimEnd())) + ">";
+        parameters.Count == 0 ? "" : "<" + string.Join(", ", parameters.Select(TypeParameter)) + ">";
+
+    private static string TypeParameter(TypeParameter p) => p switch
+    {
+        { Constant: { } constant } => $"const {Type(constant)}{p.Name}{(p.Default is null ? "" : " = " + Print(p.Default))}",
+        { Limits.Count: > 0 } => $"{p.Name}: {string.Join(" + ", p.Limits.Select(l => Type(l).TrimEnd()))}",
+        _ => p.Name,
+    };
 
     private static string TypeDeclaration(TypeDeclaration t)
     {
@@ -87,6 +106,11 @@ internal static class SyntaxPrinter
             sb.Append(" {").Append(string.Join(", ", t.Values.Select(v => v.Number is null ? v.Name : $"{v.Name} = {Print(v.Number)}"))).Append('}');
         }
 
+        if (t.Clauses is { Count: > 0 } clauses)
+        {
+            sb.Append(' ').Append(string.Join(" ", clauses.Select(c => c.Policy is { } policy ? Policy(policy) : c.Size is { } size ? $"[{c.Word} {c.Line} {Print(size)}]" : $"[{string.Join(" ", new[] { c.Word, $"{c.Line}" }.Concat(c.Words ?? []))}]"))); // U1: each clause's word with its line, `stack`'s size, the type's policy (U27), the words of `per` (U51)
+        }
+
         if (t.Members is not null)
         {
             sb.Append(" {").Append(string.Join(" ", t.Members.Select(Print))).Append('}'); // `{}` for a body with nothing in it, nothing for no body
@@ -98,10 +122,10 @@ internal static class SyntaxPrinter
     private static string Mods(Modifiers modifiers) => modifiers == Modifiers.None ? "" : modifiers.ToString().ToLowerInvariant().Replace(", ", " ", StringComparison.Ordinal) + " ";
 
     private static string Parameters(IReadOnlyList<Parameter> parameters) =>
-        string.Join(", ", parameters.Select(p => $"{(p.Mut ? "mut " : "")}{Type(p.Type)}{p.Name}{(p.Default is null ? "" : " = " + Print(p.Default))}"));
+        string.Join(", ", parameters.Select(p => $"{(p.Mut ? "mut " : "")}{(p.Move ? "move " : "")}{Type(p.Type)}{p.Name}{(p.Default is null ? "" : " = " + Print(p.Default))}"));
 
     private static string Arguments(IReadOnlyList<Argument> arguments) =>
-        string.Join(", ", arguments.Select(a => $"{(a.Name is null ? "" : a.Name + ": ")}{(a.Mut ? "mut " : "")}{Print(a.Value)}"));
+        string.Join(", ", arguments.Select(a => $"{(a.Name is null ? "" : a.Name + ": ")}{(a.Word == ArgumentWord.None ? "" : a.Word.ToString().ToLowerInvariant() + " ")}{Print(a.Value)}"));
 
     private static string Arms(IReadOnlyList<MatchArm> arms) => "[" + string.Join(" ", arms.Select(a => $"({Pattern(a.Pattern)} => {Print(a.Body)})")) + "]";
 
@@ -125,10 +149,11 @@ internal static class SyntaxPrinter
         NullableType { Inner: FunctionType or UnionType or WeakType or ExternFunctionType } n => "(" + Type(n.Inner).TrimEnd() + ")? ",
         NullableType n => Type(n.Inner).TrimEnd() + "? ",
         UnionType u => string.Join(" | ", u.Cases.Select(c => c is FunctionType or UnionType or ExternFunctionType ? "(" + Type(c).TrimEnd() + ")" : Type(c).TrimEnd())) + " ",
-        FunctionType f => "(" + string.Join(", ", f.Parameters.Select(p => Type(p).TrimEnd())) + ") => " + (f.Result is UnionType ? "(" + Type(f.Result).TrimEnd() + ") " : Type(f.Result)),
+        FunctionType f => "(" + string.Join(", ", f.Parameters.Select((p, i) => (f.Moves?[i] == true ? "move " : "") + Type(p).TrimEnd())) + ") => " + (f.Result is UnionType ? "(" + Type(f.Result).TrimEnd() + ") " : Type(f.Result)),
         WeakType { Inner: UnionType } w => "weak (" + Type(w.Inner).TrimEnd() + ") ",
         WeakType w => "weak " + Type(w.Inner),
         VoidType => "void ",
+        ConstantTypeArgument c => Print(c.Value) + " ",
         // a pointer to a union, a function type or a weak type is parenthesized as a nullable one is: `(A | B)*` against `A | B*`
         PointerType { Pointee: FunctionType or UnionType or WeakType or ExternFunctionType } p => "(" + Type(p.Pointee).TrimEnd() + ")* ",
         PointerType p => Type(p.Pointee).TrimEnd() + "* ",
@@ -149,19 +174,28 @@ internal static class SyntaxPrinter
         ThisExpression => "this",
         MemberAccess m => $"({(m.Conditional ? "?." : ".")} {Print(m.Target)} {m.Member})",
         TypeMemberAccess m => $"(. {Type(m.Type).TrimEnd()} {m.Member})",
-        CallExpression c => $"(call {Print(c.Callee)}{(c.TypeArguments.Count == 0 ? "" : "<" + string.Join(", ", c.TypeArguments.Select(t => Type(t).TrimEnd())) + ">")}{(c.Arguments.Count == 0 ? "" : " " + Arguments(c.Arguments))})",
+        CallExpression { Vouch: > 0 } c => $"(vouch {c.Vouch} {Print(c with { Vouch = 0 })})",
+        CallExpression c => $"(call {Print(c.Callee)}{(c.TypeArguments.Count == 0 ? "" : "<" + string.Join(", ", c.TypeArguments.Select(t => Type(t).TrimEnd())) + ">")}{(c.Arguments.Count == 0 ? "" : " " + Arguments(c.Arguments))}{(c.Within is null ? "" : $" (within {Print(c.Within)})")})",
         IndexExpression i => $"(index {Print(i.Target)} {Print(i.Index)})",
         ListLiteral l => "(list" + string.Concat(l.Items.Select(item => " " + Print(item))) + ")",
         UnaryExpression u => $"({Op(u.Operator)} {Print(u.Operand)})",
         BinaryExpression b => $"({Op(b.Operator)} {Print(b.Left)} {Print(b.Right)})",
+        ConditionalExpression c => $"(?: {Print(c.Condition)} {Print(c.Then)} {Print(c.Else)})",
         RangeExpression r => $"({(r.Inclusive ? ".." : "..<")} {Print(r.Start)} {Print(r.End)})",
+        AttemptExpression a => $"({a.Word} {Print(a.Body)})",
+        LoopExpression l => $"(loop {Print(l.Body)})",
         LambdaExpression l => $"(lambda ({Parameters(l.Parameters)}) {(l.ExpressionBody is not null ? Print(l.ExpressionBody) : Print(l.BlockBody!))})",
         MatchExpression m => $"(match-expression {Print(m.Subject)} {Arms(m.Arms)})",
         WithExpression w => $"(with {Print(w.Target)} {string.Join(", ", w.Assignments.Select(a => a.Field + " = " + Print(a.Value)))})",
         ElseExpression e => $"(else {Print(e.Call)} {Arms(e.Arms)})",
         ParenthesizedExpression p => $"(paren {Print(p.Inner)})",
+        SpawnExpression s => $"(spawn {Print(s.Call)}{(s.Policy is { } policy ? " " + Policy(policy) : "")})",
         _ => throw new InvalidOperationException(expression.GetType().Name),
     };
+
+    /// <summary>U25, U26: the words of a policy with the line of its <c>on crash</c>, each knob with its value.</summary>
+    private static string Policy(CrashPolicy p) =>
+        $"[on crash {p.Line} {p.Word}{(p.After is null ? "" : $" after {Print(p.After)}")}{(p.Max is null ? "" : $" max {Print(p.Max)} in {Print(p.Within!)}")}{(p.Block is null ? "" : " " + Print(p.Block))}]";
 
     private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 

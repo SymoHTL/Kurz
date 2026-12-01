@@ -1,0 +1,18 @@
+// expect: output
+// | 0
+// | 1
+// | 1
+// allow: raw
+// rules: R11
+
+long Show(long v) {
+    print(v)
+    return v
+}
+
+mut long m = 0
+raw {
+    long* p = &m
+    asm("mov {a}, {x}", a = out(reg) p[Show(0)], x = in(reg) Show(1))
+}
+print(m)

@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Reflection;
+using System.Security.Cryptography;
 using Kurz.Compiler.Emit;
 using Kurz.Compiler.Text;
 
@@ -13,23 +15,30 @@ namespace Kurz.Compiler.Build;
 /// search refused the clang it found, or found none, they write what they know before the clang, the
 /// failure on standard error in the form of the record's failures of the command (<c>error:</c>, then
 /// indented <c>note:</c> and <c>help:</c> lines), and exit with 1.
-/// <c>kurz build [--release] [--lines] file.kz [-o output]</c> builds the program for the machine that builds, the test build unless
+/// <c>kurz build [--release] [--lines] [--cpu name] file.kz [-o output]</c> builds the program for the machine that builds, the test build unless
 /// <c>--release</c> says otherwise, a release build with the line tables a test build has where <c>--lines</c> says so (the owner,
-/// 2026-10-29, "build, run and exec"), into the executable beside the source, named after it, <c>hello.exe</c> on Windows, or where
+/// 2026-10-29, "build, run and exec"), for the baseline of the machine's architecture, or for the CPU <c>--cpu</c> names as clang knows
+/// it, <c>native</c> the machine's own, which clang gets as rustc passes <c>-C target-cpu</c> and whose sets make their tests constants
+/// (section 2; R18; the owner, 2026-11-01, "--cpu on build, run and exec"; a CPU clang does not know is a failure of the command's own),
+/// into the executable beside the source, named after it, <c>hello.exe</c> on Windows, or where
 /// <c>-o</c> says, written over an executable that is there; it refuses to write over the source or a directory. A program the
 /// compiler refuses gets its lines on standard error, <c>hello.kz:3: &lt;id&gt;: &lt;text&gt;</c> or
 /// <c>hello.kz:3: not supported: &lt;text&gt;</c>, and no executable; that, and every failure of the command's own, exits with 1. The
-/// command grants a program neither <c>raw</c> nor <c>native</c> (R7, R16). <c>kurz run [--release] [--lines] file.kz</c> builds the file
-/// and runs it, and <c>kurz exec [--release] [--lines] "program text"</c> builds its argument, whose lines are named <c>exec</c>, and runs
+/// command grants a program neither <c>raw</c> nor <c>native</c> (R7, R16). <c>kurz run [--release] [--lines] [--cpu name] file.kz</c> builds the file
+/// and runs it, and <c>kurz exec [--release] [--lines] [--cpu name] "program text"</c> builds its argument, whose lines are named <c>exec</c>, and runs
 /// it, each in a place of its own (<see cref="Place"/>), which it removes after the run, with the places a run cut short left removed at its
 /// start; the program takes the words after <c>--</c> and the command's streams (<see cref="Processes.Run"/>), and the command ends with the
-/// program's exit code. A command line it cannot read gets the usage on standard error and the exit code 1.
+/// program's exit code. <c>kurz test [--release] [--lines] [--cpu name] [--seed N] file.kz</c> builds the file's tests in place of its
+/// top-level code and runs them as <c>run</c> runs a program, with no words for it, under the seed <c>N</c> or a new one (Y11), and ends
+/// with the exit code of the run (chapter 20, Y2 to Y5, Y11). A
+/// command line it cannot read gets the usage on standard error and the exit code 1.
 /// </summary>
 public static class Command
 {
     /// <summary>What the command prints for a command line it cannot read.</summary>
-    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] <file.kz> [-o <output>]\n"
-        + "       kurz run [--release] [--lines] <file.kz> [-- <argument>...]\n       kurz exec [--release] [--lines] \"<program text>\" [-- <argument>...]\n"
+    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] <file.kz> [-o <output>]\n"
+        + "       kurz run [--release] [--lines] [--cpu <name>] <file.kz> [-- <argument>...]\n       kurz exec [--release] [--lines] [--cpu <name>] \"<program text>\" [-- <argument>...]\n"
+        + "       kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>\n"
         + "       run and exec pass the words after -- to the program\n";
 
     private const string OnThePath = " on the path";
@@ -51,13 +60,18 @@ public static class Command
         Run(arguments, output, error, find, host, Place.Root);
 
     /// <summary>As above, with the directory of the places <paramref name="places"/> gives, null where there is none.</summary>
-    internal static int Run(IReadOnlyList<string> arguments, TextWriter output, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places)
+    internal static int Run(IReadOnlyList<string> arguments, TextWriter output, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places) =>
+        Run(arguments, output, error, find, host, places, NewSeed);
+
+    /// <summary>As above, with the new seed of <c>test</c> that <paramref name="draw"/> draws, null where the system's generator refused it.</summary>
+    internal static int Run(IReadOnlyList<string> arguments, TextWriter output, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, Func<ulong?> draw)
     {
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
         ArgumentNullException.ThrowIfNull(find);
         ArgumentNullException.ThrowIfNull(places);
+        ArgumentNullException.ThrowIfNull(draw);
         switch (arguments)
         {
             case ["build", ..]:
@@ -66,6 +80,8 @@ public static class Command
                 return RunFile(arguments.Skip(1).ToList(), error, find, host, places);
             case ["exec", ..]:
                 return Exec(arguments.Skip(1).ToList(), error, find, host, places);
+            case ["test", ..]:
+                return TestFile(arguments.Skip(1).ToList(), error, find, host, places, draw);
         }
 
         bool verbose;
@@ -100,6 +116,7 @@ public static class Command
     {
         var release = false;
         var lines = false;
+        string? cpu = null;
         string? sourcePath = null;
         string? outputPath = null;
         for (var i = 0; i < arguments.Count; i++)
@@ -111,6 +128,9 @@ public static class Command
                     break;
                 case "--lines" when !lines:
                     lines = true;
+                    break;
+                case "--cpu" when cpu is null && i + 1 < arguments.Count:
+                    cpu = arguments[++i];
                     break;
                 case "-o" when outputPath is null && i + 1 < arguments.Count:
                     outputPath = arguments[++i];
@@ -156,7 +176,7 @@ public static class Command
             return 1;
         }
 
-        if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, error) is not { } program)
+        if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), error) is not { } program)
         {
             return 1;
         }
@@ -171,13 +191,7 @@ public static class Command
         var work = Directory.CreateTempSubdirectory("kurz-build-");
         try
         {
-            Builder.Build(program, clang, work.FullName, outputPath);
-            return 0;
-        }
-        catch (ToolchainException e)
-        {
-            error.Write(ClangFailed(e));
-            return 1;
+            return Built(program, clang, work.FullName, outputPath, source.Name, error) ? 0 : 1;
         }
         finally
         {
@@ -189,34 +203,8 @@ public static class Command
     {
         var release = false;
         var lines = false;
+        string? cpu = null;
         string? sourcePath = null;
-        var (own, program) = AtDashes(arguments);
-        foreach (var a in own)
-        {
-            switch (a)
-            {
-                case "--release" when !release:
-                    release = true;
-                    break;
-                case "--lines" when !lines:
-                    lines = true;
-                    break;
-                case var p when sourcePath is null && !p.StartsWith('-'):
-                    sourcePath = p;
-                    break;
-                default:
-                    return Usage1(error);
-            }
-        }
-
-        return sourcePath is null ? Usage1(error) : BuildAndRun(() => Read(sourcePath, error), program, release, lines, error, find, host, places);
-    }
-
-    /// <summary><c>exec</c>'s options, each once, before its text, which is the last argument before <c>--</c> and no option.</summary>
-    private static int Exec(List<string> arguments, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places)
-    {
-        var release = false;
-        var lines = false;
         var (own, program) = AtDashes(arguments);
         for (var i = 0; i < own.Count; i++)
         {
@@ -228,8 +216,123 @@ public static class Command
                 case "--lines" when !lines:
                     lines = true;
                     break;
-                case var text when i == own.Count - 1 && text is not ("--release" or "--lines"):
-                    return BuildAndRun(() => SourceText.FromString("exec", text), program, release, lines, error, find, host, places);
+                case "--cpu" when cpu is null && i + 1 < own.Count:
+                    cpu = own[++i];
+                    break;
+                case var p when sourcePath is null && !p.StartsWith('-'):
+                    sourcePath = p;
+                    break;
+                default:
+                    return Usage1(error);
+            }
+        }
+
+        return sourcePath is null ? Usage1(error) : BuildAndRun(() => Read(sourcePath, error), program, release, lines, cpu, error, find, host, places);
+    }
+
+    /// <summary>
+    /// <c>test</c>'s options, each once, before its file, as Y2 has them, with no word for the program: a test reads no <c>args</c>, so
+    /// <c>--</c>, an argument and an option after the file are the usage's (Y2, F17, Y11). The build runs the program's tests and the command
+    /// ends with its exit code, 0 where every test passed, else 1 (Y3, Q4). <c>--seed</c> takes a <c>ulong</c> in digits alone, any
+    /// other value ending the command before its build with <c>error: seed (&lt;the value&gt;)</c> and the exit code 1 (section 2, the owner,
+    /// 2026-11-27, issue 657, comment 7215317771, Q1 and Q2 of comment 7205593463), its value the word after it, whatever it is (section 2,
+    /// assumed there), and where it is
+    /// not given the run takes a new seed from the system's randomness, which the line of a failed test names (Y11; section 2, the owner,
+    /// 2026-11-26, comment 7189038775, Q2 a and Q3 a; the rest assumed there), a refusal of that draw ending the command before its build
+    /// with <c>error: seed (the system gave no random number)</c> and the exit code 1 (section 2, the owner, 2026-11-28, issue 39, comment
+    /// 7236862019, Q4 of comment 7228411861).
+    /// </summary>
+    private static int TestFile(List<string> arguments, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, Func<ulong?> draw)
+    {
+        var release = false;
+        var lines = false;
+        string? cpu = null;
+        ulong? seed = null;
+        string? sourcePath = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            switch (arguments[i])
+            {
+                case "--release" when !release && sourcePath is null:
+                    release = true;
+                    break;
+                case "--lines" when !lines && sourcePath is null:
+                    lines = true;
+                    break;
+                case "--cpu" when cpu is null && sourcePath is null && i + 1 < arguments.Count:
+                    cpu = arguments[++i];
+                    break;
+                case "--seed" when seed is null && sourcePath is null && i + 1 < arguments.Count:
+                    var written = arguments[++i];
+                    if (!ulong.TryParse(written, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+                    {
+                        error.Write($"error: seed ({written})\n");
+                        return 1;
+                    }
+
+                    seed = value;
+                    break;
+                case var p when sourcePath is null && !p.StartsWith('-'):
+                    sourcePath = p;
+                    break;
+                default:
+                    return Usage1(error);
+            }
+        }
+
+        if (sourcePath is null)
+        {
+            return Usage1(error);
+        }
+
+        if ((seed ?? draw()) is not { } drawn)
+        {
+            error.Write("error: seed (the system gave no random number)\n");
+            return 1;
+        }
+
+        return BuildAndRun(() => Read(sourcePath, error), [], release, lines, cpu, error, find, host, places, tests: true, drawn);
+    }
+
+    /// <summary>
+    /// A new seed for a run of <c>kurz test</c> that names none, 8 bytes of the system's randomness, drawn before the build (Y11, assumed
+    /// in section 2), null where .NET's generator refuses them, which <c>test</c> ends with its own line (Y11; section 2, the owner,
+    /// 2026-11-28, issue 39, comment 7236862019, Q4 of comment 7228411861).
+    /// </summary>
+    private static ulong? NewSeed()
+    {
+        try
+        {
+            return BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8));
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary><c>exec</c>'s options, each once, before its text, which is the last argument before <c>--</c> and no option.</summary>
+    private static int Exec(List<string> arguments, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places)
+    {
+        var release = false;
+        var lines = false;
+        string? cpu = null;
+        var (own, program) = AtDashes(arguments);
+        for (var i = 0; i < own.Count; i++)
+        {
+            switch (own[i])
+            {
+                case "--release" when !release:
+                    release = true;
+                    break;
+                case "--lines" when !lines:
+                    lines = true;
+                    break;
+                case "--cpu" when cpu is null && i + 2 < own.Count:
+                    cpu = own[++i];
+                    break;
+                case var text when i == own.Count - 1 && text is not ("--release" or "--lines" or "--cpu"):
+                    return BuildAndRun(() => SourceText.FromString("exec", text), program, release, lines, cpu, error, find, host, places);
                 default:
                     return Usage1(error);
             }
@@ -248,9 +351,10 @@ public static class Command
     /// <summary>
     /// Builds the program <paramref name="read"/> reads, a file or <c>exec</c>'s text, into a place of its own and runs it with
     /// <paramref name="program"/> as its arguments; the program's exit code, or 1 where it was refused or the command failed. The
-    /// places a run cut short left are removed at the start, before the build.
+    /// places a run cut short left are removed at the start, before the build. Where <paramref name="tests"/> holds, the build runs the
+    /// program's tests (<c>kurz test</c>) under the seed <paramref name="seed"/> (Y11).
     /// </summary>
-    private static int BuildAndRun(Func<SourceText?> read, IReadOnlyList<string> program, bool release, bool lines, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places)
+    private static int BuildAndRun(Func<SourceText?> read, IReadOnlyList<string> program, bool release, bool lines, string? cpu, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, bool tests = false, ulong seed = 0)
     {
         if (host is not { } target)
         {
@@ -267,7 +371,7 @@ public static class Command
         }
 
         Place.RemoveLeft(root);
-        if (read() is not { } source || Compile(source, target, release, lines, error) is not { } emitted)
+        if (read() is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), error, tests, seed) is not { } emitted)
         {
             return 1;
         }
@@ -293,17 +397,35 @@ public static class Command
         using (place)
         {
             var executable = Path.Combine(place.Directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
-            try
+            return Built(emitted, clang, place.Directory, executable, source.Name, error) ? RunProgram(executable, program, root, error) : 1;
+        }
+    }
+
+    /// <summary>
+    /// Has clang build the program (<see cref="Builder.Build"/>); false with the failure written where it does not: each <c>asm</c> the
+    /// assembler refuses as the command writes a compile error, <c>asm-refused</c> at its line of the source named
+    /// <paramref name="sourceName"/> (R11, R12), and any other failure as clang's.
+    /// </summary>
+    internal static bool Built(EmittedProgram program, Clang clang, string workingDirectory, string outputPath, string sourceName, TextWriter error)
+    {
+        try
+        {
+            Builder.Build(program, clang, workingDirectory, outputPath);
+            return true;
+        }
+        catch (AsmRefusedException e)
+        {
+            foreach (var d in e.Refused)
             {
-                Builder.Build(emitted, clang, place.Directory, executable);
-            }
-            catch (ToolchainException e)
-            {
-                error.Write(ClangFailed(e));
-                return 1;
+                error.Write(d.At(sourceName) + "\n");
             }
 
-            return RunProgram(executable, program, root, error);
+            return false;
+        }
+        catch (ToolchainException e)
+        {
+            error.Write(ClangFailed(e));
+            return false;
         }
     }
 
@@ -344,17 +466,84 @@ public static class Command
         return source;
     }
 
-    /// <summary>The program the compiler emits for the source, or null where it refused it, with its lines written, named by the source's name.</summary>
-    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, TextWriter error)
+    /// <summary>
+    /// The program the compiler emits for the source and the CPU <paramref name="cpu"/> gives, or null where it refused it, with its lines
+    /// written, named by the source's name, or where the CPU failed; in the build of <c>kurz test</c> (<paramref name="tests"/>), null for a
+    /// program with no test too, with the command's failure written, so that a run that checked nothing does not look like a pass (Y4, Q6).
+    /// </summary>
+    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, Func<Cpu?> cpu, TextWriter error, bool tests = false, ulong seed = 0)
     {
-        var compilation = Builder.Compile(source, [], Builder.CheckRuntime(target), testBuild: !release, lines);
+        var compilation = Builder.Compile(source, [], Builder.CheckRuntime(target), testBuild: !release, lines, cpu, tests, seed);
         foreach (var d in compilation.Diagnostics.Sorted)
         {
             error.Write(d.At(source.Name) + "\n");
         }
 
+        if (compilation.NoTest)
+        {
+            error.Write($"error: no test in {source.Name}\n  help: write a test as `test \"name\" {{ ... }}` at the top level of the file\n");
+        }
+
         return compilation.Program;
     }
+
+    /// <summary>
+    /// The CPU <c>--cpu</c> names, as the clang found knows it, once the checker accepted the program, or the machine's baseline without
+    /// the option; null with the failure written where no clang is found, where clang knows no CPU of that name for the machine's
+    /// architecture (the owner, 2026-11-01: the failure is the command's own, naming clang's list), or where clang fails on the question
+    /// (the owner, 2026-11-01: "clang did not answer which CPU", with what it wrote).
+    /// </summary>
+    private static Func<Cpu?> CpuOf(string? name, Func<ClangSearch> find, TextWriter error) => CpuOf(name, find, error, Builder.HostCpu, null);
+
+    /// <summary>
+    /// <see cref="CpuOf(string?, Func{ClangSearch}, TextWriter)"/> on a machine whose baseline is <paramref name="host"/>, for the target
+    /// <paramref name="target"/> names, the machine's where it is null; and where the CPU has a set beyond the baseline, the start check's
+    /// refusals (section 2, the owner, 2026-11-02): an x86-64 set the check cannot read, named, and on 64-bit Arm any such set, whose
+    /// check no machine here runs (`not supported`).
+    /// </summary>
+    internal static Func<Cpu?> CpuOf(string? name, Func<ClangSearch> find, TextWriter error, Cpu host, string? target) => () =>
+    {
+        if (name is null)
+        {
+            return host;
+        }
+
+        var search = find();
+        if (search.Found is not { } clang)
+        {
+            error.Write(Failure(search));
+            return null;
+        }
+
+        var x86 = host.X86;
+        try
+        {
+            if (clang.DescribeCpu(name, x86, target, out var triple) is { } cpu)
+            {
+                if (!x86 && cpu.Sets.Count > 0)
+                {
+                    error.Write($"error: not supported: `{name}`, a 64-bit Arm CPU with sets beyond the baseline, which no start check reads (R18)\n  help: build without --cpu\n");
+                    return null;
+                }
+
+                if (cpu.Sets.FirstOrDefault(m => !CpuSets.All.ContainsKey(m)) is { } unread)
+                {
+                    error.Write($"error: clang {clang.Version} gives the x86-64 CPU `{name}` a set the start check cannot read, `{unread}`\n  help: name a CPU without it, or none\n");
+                    return null;
+                }
+
+                return cpu;
+            }
+
+            error.Write($"error: clang {clang.Version} knows no {(x86 ? "x86-64" : "64-bit Arm")} CPU named `{name}`\n  note: `clang --target={triple} --print-supported-cpus` lists the ones it knows\n  help: name one of those, or native\n");
+            return null;
+        }
+        catch (ToolchainException e)
+        {
+            error.Write($"error: clang did not answer which CPU `{name}` is\n  note: {e.Message.Replace("\n", "\n    ", StringComparison.Ordinal)}\n  help: check that the clang found runs\n");
+            return null;
+        }
+    };
 
     private static int Usage1(TextWriter error)
     {
