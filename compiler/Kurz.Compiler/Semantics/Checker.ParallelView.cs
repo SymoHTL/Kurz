@@ -67,8 +67,8 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// Z9: a member of a parallel view of <paramref name="view"/>'s items, each of section 4's meaning or, where section 4 has none,
-    /// LINQ's (issue 525, comment 7250308116): <c>Select(selector)</c>, <c>Where(test)</c> and <c>OrderBy(keySelector)</c> give a view;
+    /// Z9: a member of a parallel view of <paramref name="view"/>'s items, each with the meaning Z9 gives it
+    /// (issue 525, comment 7250308116): <c>Select(selector)</c>, <c>Where(test)</c> and <c>OrderBy(keySelector)</c> give a view;
     /// <c>ToList()</c> a list; <c>ForEach(action)</c> nothing; <c>Sum()</c> of numbers and <c>Sum(selector)</c> a number; <c>Any(test)</c>
     /// and <c>All(test)</c> a <c>bool</c>; <c>Aggregate(func)</c>, a <c>T?</c>, and <c>Aggregate(seed, func)</c>, a value of the seed's type, a list's two forms (X12); <c>Min()</c>
     /// and <c>Max()</c> of the items, and <c>Min(selector)</c> and <c>Max(selector)</c> of each item's result, a <c>T?</c>, <c>null</c> for
