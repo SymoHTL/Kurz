@@ -9645,5 +9645,6 @@ public sealed class CheckerTests
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().Select(x => r).ToList().Count)\n");
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().OrderBy(x => r).ToList().Count)\n");
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().Sum(x => r))\n");
+        NotSupportedAt(4, "Z13", union + "print([1].Parallel().Min(x => r) == null)\n");
     }
 }

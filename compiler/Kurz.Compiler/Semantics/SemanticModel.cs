@@ -173,7 +173,7 @@ public enum CallKind
     /// <summary>A parallel view's <c>All(test)</c> (Z9).</summary>
     ViewAll,
 
-    /// <summary>A parallel view's <c>Aggregate(seed, func)</c>, rayon's <c>reduce</c> (Z9).</summary>
+    /// <summary>A parallel view's <c>Aggregate</c>, in a list's two forms (Z9, X12).</summary>
     ViewAggregate,
 
     /// <summary>A parallel view's <c>Min()</c> or <c>Min(selector)</c>, a <c>T?</c>, <c>null</c> for a view with no items (Z9).</summary>

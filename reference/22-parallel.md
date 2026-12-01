@@ -478,6 +478,13 @@ print(xs.Parallel().Aggregate(0, (a, b) => a + b))
 print(xs.Parallel().Aggregate("", (acc, x) => "{acc}{x}"))
 print(xs.Parallel().Aggregate((a, b) => a * b) ?? -1)
 print(none.Parallel().Aggregate((a, b) => a + b) ?? -1)
+
+// this build runs the bodies one after another on the caller's thread, in the items' order, and `Any` ends at the first item its test passes
+xs.Parallel().ForEach(x => print(x))
+print(xs.Parallel().Any(x => {
+    print(x)
+    return x > 4
+}))
 ```
 
 Case: [parallel/view-min-max.kz](../corpus/parallel/view-min-max.kz)
@@ -533,15 +540,17 @@ view gives no speed (issue 525, comment 7250308116, Q15 (a), which the owner cho
 
 Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
 
+Case: [parallel/view-any-all.kz](../corpus/parallel/view-any-all.kz)
+
 ### Z11 (decided, §6) The order of the results
 
 A read gives each result as its body finishes, so that the order changes from run to run, as PLINQ
 gives its results without `AsOrdered()` (§6, "What a view gives", the owner, 2026-11-13, issue 525,
 comment 6850539472, "Finish order"). A program that needs an order sorts the results with
-`OrderBy(keySelector)`, as LINQ's `OrderBy` sorts a PLINQ query's *(assumed: the reading of the
-owner's words "but it supports .ORderBy or smth", §6)*, by the key the function gives for each item,
-stably, as `SortBy` sorts a list (X8), and a key of a type that has no order is refused as
-`SortBy`'s is.
+`OrderBy(keySelector)`, as LINQ's `OrderBy` sorts a PLINQ query's, by the key the function gives for
+each item, stably, as `SortBy` sorts a list (X8) *(assumed: the reading of the owner's words "but it
+supports .ORderBy or smth", §6, and its stable sort, a reading of the product pass of issue 525,
+comment 7250308116)*, and a key of a type that has no order is refused as `SortBy`'s is.
 
 Case: [parallel/view-order.kz](../corpus/parallel/view-order.kz)
 ```kurz

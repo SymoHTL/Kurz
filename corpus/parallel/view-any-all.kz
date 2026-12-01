@@ -5,7 +5,13 @@
 // | 358
 // | 120
 // | -1
-// rules: Z9
+// | 3
+// | 5
+// | 8
+// | 3
+// | 5
+// | true
+// rules: Z9, Z10
 
 xs = [3, 5, 8]
 none = List<int>()
@@ -17,3 +23,10 @@ print(xs.Parallel().Aggregate(0, (a, b) => a + b))
 print(xs.Parallel().Aggregate("", (acc, x) => "{acc}{x}"))
 print(xs.Parallel().Aggregate((a, b) => a * b) ?? -1)
 print(none.Parallel().Aggregate((a, b) => a + b) ?? -1)
+
+// this build runs the bodies one after another on the caller's thread, in the items' order, and `Any` ends at the first item its test passes
+xs.Parallel().ForEach(x => print(x))
+print(xs.Parallel().Any(x => {
+    print(x)
+    return x > 4
+}))
