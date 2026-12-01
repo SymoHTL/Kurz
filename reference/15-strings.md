@@ -1042,7 +1042,10 @@ it (§6); and `xs.OrderBy(keySelector)`, a new list of the items sorted by the k
 `xs.Aggregate(func)` folds the items from the first one and gives `T?`, `null` for an empty list, and
 `xs.Aggregate(seed, func)` folds them from `seed` and gives the seed's type, `func` taking the value so far
 and the item, as C#'s two forms (§12, the owner, 2026-11-29, issue 626, comment 7258003647, Q-D, "C#'s two
-forms").
+forms"). `func` gives the type of the value so far, the item type `T` without a seed and the seed's type
+with one; the seed is read with no type expected, so that a literal takes its own type, `0` an `int` and
+`0L` a `long`, as C#'s inference takes `TAccumulate` from the seed, and a function of another type is
+`type-mismatch` *(assumed, §12: the build's reading)*.
 
 Case: [strings/list-queries.kz](../corpus/strings/list-queries.kz)
 ```kurz
@@ -1069,8 +1072,8 @@ of a number type of T2 alone, and the sum keeps that type, with no widening, as 
 it; and `OrderBy` sorts as `SortBy` does (X8), stable, a nullable key with `null` before every value,
 the key called once for each item, into a new list, the list it is called on left as it was. A list these
 members make stands in the build report as an allocation, not as a copy (§3) *(assumed, §12: the
-defaults of the build's product pass, issue 626, comment 7256204901, Q-D2, Q-D3, Q-D4 and Q-F, not put
-to the owner)*.
+defaults of the build's product pass, issue 626, comment 7256204901, Q-D2, Q-D3, Q-D4 and Q-F, proposed
+in the pass the owner answered, comment 7258003647, and not objected to)*.
 
 Case: [strings/list-queries-empty.kz](../corpus/strings/list-queries-empty.kz)
 ```kurz
@@ -1172,11 +1175,13 @@ print(xs.Aggregate(seed: 100L, func: (acc, x) => acc - long(x)))
 print(["b", "c"].Aggregate("a", (acc, x) => "{acc}{x}"))
 ```
 
-A sum of an integer type that leaves its type raises `overflow` in a test build and wraps in any other,
+`Sum` starts at 0 of its type and adds the items, or the values its selector gives, one at a time in the
+order of the list, so that where an `overflow` stands and how a sum rounds follow that order *(assumed,
+§12: the build's reading)*. A sum of an integer type that leaves its type raises `overflow` in a test build and wraps in any other,
 as `+` does (T4, T5), and a `decimal` sum raises it in every build, as `+` on two `decimal` values does
 (T30) *(assumed, §12: the product pass's reading, issue 626, comment 7256204901, item 2)*. A `float`
-list is added in a `double` and the sum made a `float`, as .NET's `Sum` adds `float` values *(assumed,
-§12)*.
+sum, of a `float` list or of a selector that gives a `float`, is added in a `double` and made a `float`,
+as .NET's `Sum` adds `float` values *(assumed, §12)*.
 
 Case: [strings/list-sum-float.kz](../corpus/strings/list-sum-float.kz)
 ```kurz
@@ -1189,6 +1194,8 @@ for x in xs {
     total = total + x
 }
 print(total)
+// a selector that gives a `float` is added in a `double` too
+print([16777216, 1, 1].Sum(x => float(x)))
 ```
 
 Case: [strings/list-sum-overflow.kz](../corpus/strings/list-sum-overflow.kz)
@@ -1213,11 +1220,20 @@ xs = [79228162514264337593543950335m, 1m]
 print(xs.Sum())
 ```
 
-`Sum` of a type that is no number is `type-mismatch`, as is `Min` or `Max` of a type `Sort` does not
-order, and of a nullable type, items or values of the selector: its `null` would not say whether the list
-was empty, where C#'s `Min` of a nullable type skips the nulls *(assumed, §12: the reading of Q-D2 and
-Q-D4 of comment 7256204901, whose types are the number types and the types `<` orders, and `<` takes no
-nullable operand)*.
+`Sum` of a type that is no number is `type-mismatch`, a nullable number among them, items or values of
+the selector, since the sum adds the number types of T2 alone, where C#'s `Sum` of a nullable type skips
+the nulls; and so is `Min` or `Max` of a type `Sort` does not order, and of a nullable type, items or
+values of the selector: its `null` would not say whether the list was empty, where C#'s `Min` of a
+nullable type skips the nulls *(assumed, §12: the reading of Q-D2 and Q-D4 of comment 7256204901, whose
+types are the number types and the types `<` orders, and `<` takes no nullable operand)*. An `enum` that
+numbers none is `enum-number` for `Min`, `Max` and a key of `OrderBy`, as a sort of its values is (X8).
+
+Case: [strings/list-min-of-enums-without-numbers.kz](../corpus/strings/list-min-of-enums-without-numbers.kz)
+```kurz
+enum Plan { Free, Pro }
+plans = [Plan.Pro, Plan.Free]
+print(plans.Min())
+```
 
 Case: [strings/list-sum-of-strings.kz](../corpus/strings/list-sum-of-strings.kz)
 ```kurz
@@ -1232,12 +1248,23 @@ List<int?> xs = [1, null]
 print(xs.Min())
 ```
 
+Case: [strings/list-sum-of-nullables.kz](../corpus/strings/list-sum-of-nullables.kz)
+```kurz
+List<int?> xs = [1, null]
+// a nullable number is no number the sum adds
+print(xs.Sum())
+```
+
 The parameters take C#'s names, `selector`, `action`, `keySelector`, `seed` and `func`, and `test` for
 `Any` and `All`, as `Where` names its test (M9), where C# names it `predicate`; the two arguments of
 `Aggregate` may be named in either order, as C#'s named arguments may (F12). A call that fits none of a
 member's forms, a lambda of another count of parameters than one among them, or two for `Aggregate`'s
 function, is `argument-mismatch`, and a function of another type `type-mismatch`, as for the key of
-`SortBy` (X8) *(assumed, §12)*.
+`SortBy` (X8) *(assumed, §12)*. A selector gives a value of any type, which `Select` makes the item type
+of its list, and one that gives nothing is `type-mismatch`; `ForEach`'s action gives nothing, as a
+parameter of a function type whose result is `void` takes it: a lambda whose body is a call leaves what
+the call gives, one whose body is another expression that gives a value is `syntax` (F11, E4), and a
+function value whose result is not `void` is `type-mismatch` (T1) *(assumed, §12: the build's reading)*.
 
 Case: [strings/list-select-two-parameters.kz](../corpus/strings/list-select-two-parameters.kz)
 ```kurz
@@ -1249,7 +1276,9 @@ A function that changes the list through an instance whose field holds it (K2) l
 standing, and the query reads the list as it was read, which it holds with a count of its own across the
 calls, as `SortBy` reads it (X8), so that a `ForEach` that adds to the list calls its action for the items
 it read *(assumed, §12: the default of Q-C of comment 7256204901, a change held as one made by `SortBy`'s
-key is)*.
+key is)*. The query reads the storage of the list it read, which its count shares with the list, so that a
+write in place or a `RemoveAt` in such a function copies the list first, as any write to shared storage
+does (M3), and reaches the list and not the walk *(assumed, §12: the build's reading)*.
 
 Case: [strings/list-foreach-change.kz](../corpus/strings/list-foreach-change.kz)
 ```kurz
@@ -1262,5 +1291,28 @@ class Bag(mut List<int> Items) {
 b = Bag([1, 2])
 // the walk reads the list as it was read, and the change stands
 b.Items.ForEach(x => b.Push(x))
+print(b.Items)
+```
+
+Case: [strings/list-query-write-remove.kz](../corpus/strings/list-query-write-remove.kz)
+```kurz
+class Bag(mut List<int> Items) {
+    pub int Write(int x) {
+        Items[0] = 9
+        return x
+    }
+
+    pub int Drop(int x) {
+        Items.RemoveAt(0)
+        return x
+    }
+}
+
+// a write in place and a removal in the function copy the list first, which the walk shares, and reach the list alone
+a = Bag([1, 2, 3])
+print(a.Items.Select(x => a.Write(x)))
+print(a.Items)
+b = Bag([1, 2, 3])
+print(b.Items.Select(x => b.Drop(x)))
 print(b.Items)
 ```
