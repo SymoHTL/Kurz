@@ -61,6 +61,13 @@ public sealed partial class Emitter
             CallKind.MapNew => "null", // M9: a map without entries, which takes no block
             CallKind.ListAdd => EmitListAddCall(c),
             CallKind.ListWhere => EmitListWhere(c, info),
+            CallKind.ListSelect => EmitListSelect(c, info),
+            CallKind.ListForEach => EmitListForEach(c, info),
+            CallKind.ListSum => EmitListSum(c, info),
+            CallKind.ListMin or CallKind.ListMax => EmitListExtreme(c, info, greatest: info.Kind == CallKind.ListMax),
+            CallKind.ListAny or CallKind.ListAll => EmitListTest(c, info, all: info.Kind == CallKind.ListAll),
+            CallKind.ListAggregate => EmitListAggregate(c, info),
+            CallKind.ListOrderBy => EmitListOrderBy(c, info),
             CallKind.FromRaw => EmitListFromRaw(c, info),
             CallKind.DataNew => EmitConstruction(c, info),
             CallKind.ClassNew => EmitClassNew(c, info),

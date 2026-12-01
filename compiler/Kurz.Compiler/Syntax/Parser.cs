@@ -47,7 +47,7 @@ public sealed partial class Parser
         var tokens = new Lexer(source, diagnostics).Lex();
         var parser = new Parser(source, tokens, diagnostics);
         var keywords = parser.ReadKeywords(); // J1: before the statements, so that a use may stand before its declaration and in a template
-        var statements = parser.ParseStatementsUntil(TokenKind.EndOfFile);
+        var statements = parser.FillLists(parser.ParseStatementsUntil(TokenKind.EndOfFile)); // J12: after every use, wherever it stands
         parser.HandTaken(); // J7, rule 4: the diagnostics name what a template wrote, not the names its expansions took
         return new ProgramSyntax(statements) { Keywords = keywords };
     }
@@ -1630,6 +1630,13 @@ public sealed partial class Parser
             Advance();
             SkipNewlines();
             return new FunctionDeclaration(start.Line, modifiers, type, declared.Text, [], [], ParseExpression(), null, Property: true);
+        }
+
+        if (typeName is null && file && statementDepth == 1 && expansionDepth == 0 && table.Lists.Contains(declared.Text) && EndsStatement())
+        {
+            // J12: the list a keyword's `into` names, declared at the top level with its type and no value (record section 9, the owner,
+            // 2026-11-29, issue 667, comment 7255855111, Q40); the uses' entries become its value once the file is read (FillLists)
+            return new VariableDeclaration(start.Line, modifiers, type, declared.Text, null) { Filled = true };
         }
 
         if (typeName is null && (modifiers & (Modifiers.Static | Modifiers.Mut)) == (Modifiers.Static | Modifiers.Mut) && EndsStatement())

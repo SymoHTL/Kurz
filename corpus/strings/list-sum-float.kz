@@ -1,0 +1,14 @@
+// expect: output
+// | 16777218
+// | 16777216
+// rules: X12
+
+// a `float` list is added in a `double`, as .NET's `Sum` adds `float` values, and the sum made a `float`
+xs = [float(16777216), float(1), float(1)]
+print(xs.Sum())
+// added in a `float`, each step rounds back
+mut float total = float(0)
+for x in xs {
+    total = total + x
+}
+print(total)

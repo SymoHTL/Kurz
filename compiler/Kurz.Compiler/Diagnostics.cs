@@ -238,6 +238,8 @@ public static class ErrorIds
     public const string KeywordJump = "keyword-jump";
     public const string KeywordGrant = "keyword-grant";
     public const string KeywordPlace = "keyword-place";
+    public const string KeywordEntry = "keyword-entry";
+    public const string KeywordEntryValue = "keyword-entry-value";
     public const string UnknownFormat = "unknown-format";
     public const string FormatMismatch = "format-mismatch";
 

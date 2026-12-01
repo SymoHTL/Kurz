@@ -50,6 +50,33 @@ public enum CallKind
     /// <summary>A list's <c>Where</c> (M9).</summary>
     ListWhere,
 
+    /// <summary>A list's <c>Select</c> (X12).</summary>
+    ListSelect,
+
+    /// <summary>A list's <c>ForEach</c> (X12).</summary>
+    ListForEach,
+
+    /// <summary>A list's <c>Sum</c>, with a selector where the call has an argument (X12).</summary>
+    ListSum,
+
+    /// <summary>A list's <c>Min</c>, with a selector where the call has an argument (X12).</summary>
+    ListMin,
+
+    /// <summary>A list's <c>Max</c>, with a selector where the call has an argument (X12).</summary>
+    ListMax,
+
+    /// <summary>A list's <c>Any</c>, with a test where the call has an argument (X12).</summary>
+    ListAny,
+
+    /// <summary>A list's <c>All</c> (X12).</summary>
+    ListAll,
+
+    /// <summary>A list's <c>Aggregate</c>, from a seed where the call has two arguments (X12).</summary>
+    ListAggregate,
+
+    /// <summary>A list's <c>OrderBy</c> (X12).</summary>
+    ListOrderBy,
+
     /// <summary><c>Ptr&lt;T&gt;(x)</c> (R14); <see cref="CallInfo.Target"/> is the pointer type.</summary>
     PointerConversion,
 
@@ -510,6 +537,9 @@ public sealed class SemanticModel
 
     /// <summary>The type of an expression, and its value where it is a constant; for a call that stands as a value, its success (O2).</summary>
     public Typed TypeOf(Expression expression) => types.TryGetValue(expression, out var t) ? t : throw Missing("expression", expression.Line);
+
+    /// <summary>The type of an expression the checker read, null for one it did not reach.</summary>
+    internal Typed? TryTypeOf(Expression expression) => types.GetValueOrDefault(expression);
 
     /// <summary>Whether the checker typed the expression.</summary>
     public bool HasType(Expression expression) => types.ContainsKey(expression);
