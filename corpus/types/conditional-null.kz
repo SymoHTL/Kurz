@@ -1,0 +1,14 @@
+// expect: output
+// | 7
+// | -1
+// | -1
+// rules: T40, N1
+
+// `null` beside a side of a type is that type's `null`, after the `:` or after the `?`
+n = 7
+found = n > 5 ? n : null
+print(found ?? -1)
+missing = n > 10 ? n : null
+print(missing ?? -1)
+first = n > 5 ? null : n
+print(first ?? -1)

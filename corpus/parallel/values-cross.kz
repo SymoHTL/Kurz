@@ -2,7 +2,7 @@
 // | 4
 // | 20
 // | 3
-// rules: Z1, Z2, Z5
+// rules: Z1, Z2
 
 List<int> Doubled(List<int> items) {
     mut ys = List<int>()
@@ -13,7 +13,7 @@ List<int> Doubled(List<int> items) {
     return ys
 }
 
-// the lists the statements make stand after the block with no copy, and the list one takes is copied into its heap
+// the lists the statements make stand after the block with no copy
 xs = [1, 2, 3]
 parallel {
     a = Doubled(xs)

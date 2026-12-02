@@ -464,8 +464,10 @@ public sealed partial class Checker
     /// T40: <c>c ? a : b</c> is <c>a</c> where the condition holds and <c>b</c> where it does not, as in C# (section 4, the owner,
     /// 2026-11-29, issue 626, comment 7253279344, Q1). The condition is a <c>bool</c> (C3); each side runs on its branch alone, read
     /// with what the condition shows there (N3, R18) and with what was moved before the conditional (U12), as a branch of an <c>if</c>
-    /// is, and after it holds what both sides keep. A side made of literals alone takes the other side's number type, as an operand
-    /// does (L17). The type is <see cref="SidesType"/>'s.
+    /// is; after it a variable stays narrowed where both sides narrow it, and a value moved on either side counts as moved. A side made
+    /// of literals alone beside a side of a number type takes that type as a literal operand does (L17): an integer literal takes it,
+    /// while a fraction literal beside a side of an integer type keeps its own type, which that side widens to; two sides of literals
+    /// alone each keep their own type. The type is <see cref="SidesType"/>'s.
     /// </summary>
     private Typed CheckConditional(ConditionalExpression c, KurzType? expected)
     {
@@ -514,7 +516,7 @@ public sealed partial class Checker
     /// the side the other widens to (T8, T23), and beside <c>null</c> the other side's nullable type (N1), so that <c>c ? 1 : null</c> is
     /// an <c>int?</c> (section 4, the owner, 2026-11-29, issue 626, comment 7258003647, Q-B). Two sides neither of which widens to the
     /// other are <c>type-mismatch</c> at the side after the <c>:</c>, and a side of no value, a call with a <c>void</c> success, is O10's
-    /// <c>syntax</c>.
+    /// <c>syntax</c>; each error of a whole side stands at the line where the side starts (E1, <see cref="BoundLine"/>).
     /// </summary>
     private KurzType SidesType(ConditionalExpression c, Typed then, Typed other, KurzType? expected)
     {
@@ -525,7 +527,7 @@ public sealed partial class Checker
 
         if (Types.IsVoid(then.Type) || Types.IsVoid(other.Type))
         {
-            Report(ErrorIds.Syntax, (Types.IsVoid(then.Type) ? c.Then : c.Else).Line, "a call with a `void` success used as a value (O10)");
+            Report(ErrorIds.Syntax, BoundLine(Types.IsVoid(then.Type) ? c.Then : c.Else), "a call with a `void` success used as a value (O10)");
             return Types.Error;
         }
 
@@ -536,7 +538,7 @@ public sealed partial class Checker
             {
                 if (!Types.Assignable(value.Type, expected))
                 {
-                    ReportMismatch(value.Type, expected, side.Line, $"a side of `c ? a : b` is {Types.A(value.Type)} where {Types.A(expected)} is required", "T40");
+                    ReportMismatch(value.Type, expected, BoundLine(side), $"a side of `c ? a : b` is {Types.A(value.Type)} where {Types.A(expected)} is required", "T40");
                     fits = false;
                 }
             }
@@ -559,7 +561,7 @@ public sealed partial class Checker
             return Types.Nullable(then.Type is NullType ? other.Type : then.Type);
         }
 
-        Report(ErrorIds.TypeMismatch, c.Else.Line, $"the side after `:` is {Types.A(other.Type)} where the side after `?` is {Types.A(then.Type)}: one side of `c ? a : b` widens to the other's type (T40)");
+        Report(ErrorIds.TypeMismatch, BoundLine(c.Else), $"the side after `:` is {Types.A(other.Type)} where the side after `?` is {Types.A(then.Type)}: one side of `c ? a : b` widens to the other's type (T40)");
         return Types.Error;
     }
 

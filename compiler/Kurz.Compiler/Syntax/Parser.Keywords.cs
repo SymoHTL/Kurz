@@ -184,10 +184,12 @@ public sealed partial class Parser
 
         public List<(int Open, int Close, KeywordOptional Part)> Groups { get; } = []; // J2: the template's groups, by the indexes of their `[` and `]`
 
-        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free };
+        public List<(string LeftOut, Block Template)> Omissions { get; } = []; // J2: the template read with each set of groups left out (Q-G3 (a))
+
+        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions };
     }
 
-    private static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
+    internal static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
         pattern.SelectMany(e => e switch
         {
             KeywordSlot slot => [slot],
@@ -328,7 +330,8 @@ public sealed partial class Parser
     /// <summary>
     /// J12: each list a keyword's <c>into</c> names, declared at the top level of the file with its type and no value (record section 9,
     /// Q40), takes the entries of the uses in the order they stand (Q14 (a), Q37 (a)), as a list literal of the uses' values, which the
-    /// checker holds to values the build computes (Q34 (a), Q41). The list is a <c>List</c> of the entries' type and read-only (Q33 (a),
+    /// checker holds to values the build computes (Q34 (a), Q41) and the emitter lays out as constant data (<c>Emitter.EntryList</c>; the
+    /// owner, 2026-12-01, issue 39, comment 7326739204, "Build it as data now"). The list is a <c>List</c> of the entries' type and read-only (Q33 (a),
     /// Q39 (a)): a <c>mut</c> on it, another type, a list declared with a value and a list the file does not declare are
     /// <c>keyword-entry</c> (assumed: the build's reading, its id that of the list J12 names).
     /// </summary>
@@ -584,20 +587,66 @@ public sealed partial class Parser
         else
         {
             Learn(keyword);
+            ReadOmissions(keyword);
         }
 
         keyword.State = 2;
     }
 
     /// <summary>
+    /// J2: the template read again with each set of its groups left out, as a use that leaves out their parts fills it, so that the code
+    /// of such a use is read where the keyword is declared (record section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a),
+    /// "Every combination"): 2^n - 1 reads for n parts that groups name, the smallest sets first. An error that a read finds is the
+    /// declaration's, at its line in the template, once, naming the parts of the first set that found it, and the template is broken (E1);
+    /// each read that finds none is kept for the checker, which reads it as it reads the template (<see cref="KeywordDeclaration.Omissions"/>).
+    /// </summary>
+    private void ReadOmissions(Keyword keyword)
+    {
+        var parts = keyword.Groups.Select(g => g.Part).Distinct<KeywordOptional>(ReferenceEqualityComparer.Instance).ToList();
+        var reported = new HashSet<Diagnostic>();
+        foreach (var set in Enumerable.Range(1, (1 << parts.Count) - 1).OrderBy(s => System.Numerics.BitOperations.PopCount((uint)s)))
+        {
+            var left = parts.Where((_, i) => (set & (1 << i)) != 0).ToList();
+            var leftOut = LeftOut(left);
+            var bag = new DiagnosticBag();
+            var reader = new Parser(source, [.. Grouped(keyword, p => !left.Any(l => ReferenceEquals(l, p))), new Token(TokenKind.EndOfFile, string.Empty, keyword.CloseToken.Line, keyword.CloseToken.Offset)], bag)
+            {
+                table = table, expansionDepth = 1, statementDepth = 1,
+            };
+            var template = new Block(keyword.Open.Line, reader.ParseStatementsUntil(TokenKind.EndOfFile), keyword.CloseToken.Line);
+            var errors = bag.Items.Where(d => d.IsError || d.IsNotSupported).ToList();
+            if (errors.Count == 0)
+            {
+                keyword.Omissions.Add((leftOut, template));
+                continue;
+            }
+
+            keyword.Broken = true;
+            foreach (var d in errors.Where(reported.Add))
+            {
+                diagnostics.Add(d with { Message = $"{d.Message}, where a use leaves out {leftOut} (J2)" });
+            }
+        }
+    }
+
+    /// <summary>J2: the optional parts a set of groups leaves out, by their first words: <c>the part `else`</c>, <c>the parts `as` and `then`</c>.</summary>
+    internal static string LeftOut(IReadOnlyList<KeywordOptional> parts)
+    {
+        var words = parts.Select(p => $"`{((KeywordWord)p.Elements[0]).Word}`").ToList();
+        return words.Count == 1 ? $"the part {words[0]}" : $"the parts {string.Join(", ", words.SkipLast(1))} and {words[^1]}";
+    }
+
+    /// <summary>
     /// J2: the groups of a template, each a <c>[</c> whose first word is the first fixed word of an optional part of the pattern, to the
     /// <c>]</c> that closes it: the code of that part, which a use that wrote the part fills and any other use leaves out, as Rust's
-    /// <c>$( ... )?</c> in a macro's transcriber (record section 9, the owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)). Any
+    /// <c>$( ... )?</c> in a macro's transcriber (record section 9, the owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)), but for
+    /// a <c>[</c> right after an expression, which is an index (<see cref="IndexAt"/>; the owner, 2026-12-02, Q-G1 (a)). Any
     /// other <c>[</c> is a list or an index, as anywhere, and a group names that one part, one level (assumed: the product pass's defaults,
     /// comment 7258061080, Q7 and Q8). A group that names no optional part is <c>syntax</c>, and a group inside a group is <c>not
     /// supported</c>, as an optional part inside another (item 5); that a <c>[</c> whose first word is a core word no expression starts
-    /// with names no part, that a word two parts start with names none, and that a group no <c>]</c> closes is <c>syntax</c> too, are the
-    /// build's readings (assumed). False where the template has such an error, reported at the line of its <c>[</c>.
+    /// with names no part, and that a group no <c>]</c> closes is <c>syntax</c> too, are the build's readings (assumed); a word two parts
+    /// start with names none, <c>syntax</c> at the group (the owner, 2026-12-02, issue 667, comment 7338241330). False where the template
+    /// has such an error, reported at the line of its <c>[</c>.
     /// </summary>
     private bool ReadGroups(Keyword keyword)
     {
@@ -616,7 +665,7 @@ public sealed partial class Parser
         {
             var open = tokens[i];
             var word = tokens[i + 1];
-            if (open.Kind != TokenKind.LeftBracket || word.Kind is not (TokenKind.Name or TokenKind.Keyword))
+            if (open.Kind != TokenKind.LeftBracket || word.Kind is not (TokenKind.Name or TokenKind.Keyword) || IndexAt(tokens, i))
             {
                 continue;
             }
@@ -655,6 +704,25 @@ public sealed partial class Parser
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// J2: whether the <c>[</c> at <paramref name="open"/> stands right after an expression, as the parser reads an index (M9, N5): after a
+    /// name, a literal, <c>)</c>, <c>]</c> or one of the words <c>this</c>, <c>true</c>, <c>false</c> and <c>null</c>, or after a <c>?</c>
+    /// that follows one. Such a <c>[</c> is an index, as anywhere, and starts no group (record section 9, the owner, 2026-12-02, issue 39,
+    /// comment 7338240726, Q-G1 (a), "An index stays an index").
+    /// </summary>
+    private static bool IndexAt(List<Token> tokens, int open)
+    {
+        var before = open - 1;
+        if (before >= 1 && tokens[before].Kind == TokenKind.Question)
+        {
+            before--;
+        }
+
+        return before >= 0 && tokens[before] is var t && (t.Kind is TokenKind.Name or TokenKind.IntegerLiteral or TokenKind.RealLiteral
+            or TokenKind.UnitLiteral or TokenKind.StringLiteral or TokenKind.CharLiteral or TokenKind.RightParen or TokenKind.RightBracket
+            || (t.Kind == TokenKind.Keyword && t.Text is "this" or "true" or "false" or "null"));
     }
 
     /// <summary>The index of the <c>]</c> that closes the <c>[</c> at <paramref name="open"/>, past the brackets and braces inside; -1 where another token closes it or none does.</summary>
@@ -717,7 +785,8 @@ public sealed partial class Parser
     /// J6, J7: the names the template declares, each slot's use, and where a block slot runs: a block slot stands alone as a statement,
     /// a plain one in no <c>attempt</c> of the template (its <c>return</c> would end the attempt's block; record section 9, the owner,
     /// 2026-11-28, issue 667, comment 7240123573, Q24 (a)) and in no lambda or function of it (its <c>return</c> would leave that code;
-    /// assumed in record section 9: the build's reading of Q3), and every slot is named in the template; and the names the template reads
+    /// assumed in record section 9: the build's reading of Q3, said back on issue 667, comment 7229762585), and every slot is named in
+    /// the template; and the names the template reads
     /// and does not declare.
     /// </summary>
     private void Learn(Keyword keyword)
@@ -931,11 +1000,11 @@ public sealed partial class Parser
 
     /// <summary>
     /// J11: an expansion whose last statement is a use of another keyword, read as a statement where the template writes it, ends in
-    /// that use's value where the use's own expansion ends in an expression, as an arm's block takes the value of a block at its end (O5;
-    /// assumed: the build's reading of Q11 (a), the template's shape read through the use at its end). The use then stands as an
+    /// that use's value where the use's own expansion ends in an expression, as a block's last expression gives its value (record section
+    /// 9, the owner, 2026-12-01, issue 39, comment 7306828735, point 1, "Its value, as built (Recommended)"). The use then stands as an
     /// expression at the end of the block, and the block is unchanged otherwise.
     /// </summary>
-    private static Block EndingInValue(Block expansion)
+    internal static Block EndingInValue(Block expansion)
     {
         if (expansion.Statements is not [.., Block { Expands: not null } use])
         {
@@ -958,7 +1027,8 @@ public sealed partial class Parser
         if (keyword.Unread)
         {
             // E1: the declaration's pattern has its error; the use is passed over to the end of its statement, with the brackets and
-            // braces that open on its line, and stands as an empty block
+            // braces that open on its line, and stands as an empty block; a use as an expression is passed over to a `,` or a closing
+            // bracket of the expression around it too, so that the arguments after it stay that expression's (J11)
             for (var depth = 0; !At(TokenKind.EndOfFile) && (depth > 0 || !At(TokenKind.Newline)); Advance())
             {
                 if (Current.Kind is TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace)
@@ -973,6 +1043,10 @@ public sealed partial class Parser
                     }
 
                     depth--;
+                }
+                else if (asExpression && depth == 0 && Current.Kind == TokenKind.Comma)
+                {
+                    break; // the `,` before another argument or item of the expression around the use
                 }
             }
 

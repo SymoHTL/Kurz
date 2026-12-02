@@ -1,0 +1,8 @@
+// expect: output
+// | 1
+// rules: T40
+
+// a `?` that `[` follows is `?[`, so a list literal after the `?` stands in parentheses
+n = 7
+xs = n > 5 ? ([1]) : [2, 3]
+print(xs.Count)

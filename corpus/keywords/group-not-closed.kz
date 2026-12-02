@@ -1,0 +1,12 @@
+// expect: error syntax at 9
+// allow: keywords
+// rules: J2
+
+// no `]` closes the group `[else` of the template
+keyword unless <bool ok> <block body> [else <block other>] {
+    if !ok {
+        body
+    } [else {
+        other
+    }
+}

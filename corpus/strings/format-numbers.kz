@@ -3,7 +3,8 @@
 // | 2|0.12|2.67|2.500E+000|12.5 %
 // | 3|0.13|1.230|1.23|2.500
 // | -0.00|-0.00
-// | 10000000000000000|1.2345678901234568E+17|0.33333|0.333
+// | 10000000000000000|1.2345678901234568E+17
+// | 0.33333|0.333
 // | 2|2.5E+000
 // | FF|00FF|-001
 // rules: X13
@@ -26,11 +27,14 @@ print("{m:F0}|{k:F2}|{z:G}|{z:G0}|{m:N3}")
 small = -0.001m
 tiny = -0.001
 print("{small:F2}|{tiny:F2}")
-// `G` without a count writes the fewest digits that read back, with an exponent past 17 digits
+// `G` without a count writes .NET 10's text, a `double` in full up to 17 places before the point and with an exponent past them,
+// and where that text does not read back as the value, the shortest digits that do
 big = 1e16
 bigger = 123456789012345678.0
+print("{big:G}|{bigger:G}")
+// `G` with a count writes at most that many digits, and `g` as `G` with a lower-case exponent
 third = 1.0 / 3.0
-print("{big:G}|{bigger:G}|{third:G5}|{third:g3}")
+print("{third:G5}|{third:g3}")
 float h = 2.5
 print("{h:F0}|{h:E1}")
 // `X` writes the bits of the type's own width

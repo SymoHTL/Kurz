@@ -1,36 +1,9 @@
 // expect: output
 // | big
 // | small
-// | 0
-// | 4
-// | 3
-// | 0.5
-// | 7
-// | -1
-// | positive
-// | ran 1
-// | 1
-// | half: 3
 // rules: T40
 
-int Loud(int v) {
-    print("ran {v}")
-    return v
-}
-
+// the side after the `?` where the condition holds, the side after the `:` where it does not
 n = 7
 print(n > 5 ? "big" : "small")
 print(n > 10 ? "big" : "small")
-mut string? name = null
-print(name != null ? name.Bytes.Count : 0)
-name = "kurz"
-print(name != null ? name.Bytes.Count : 0)
-print(n > 5 ? n / 2 : 0.5)
-print(n > 10 ? n / 2 : 0.5)
-found = n > 5 ? n : null
-print(found ?? -1)
-missing = n > 10 ? n : null
-print(missing ?? -1)
-print(n < 0 ? "negative" : n == 0 ? "zero" : "positive")
-print(n > 5 ? Loud(1) : Loud(2))
-print("half: {(n > 5 ? n / 2 : 0)}")

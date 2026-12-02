@@ -48,9 +48,11 @@ public sealed partial class Checker
     private readonly List<(VariableDeclaration Declaration, bool Named)> stateDeclarations = [];
     private readonly Dictionary<string, VariableSymbol> statics = new(StringComparer.Ordinal); // R13: that state, which every function reaches, at the error type while its declaration is not checked
     private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
-    private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a))
+    private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a)); J2: or whose check with groups left out found an error (Q-G3 (a))
     private readonly HashSet<KeywordDeclaration> stdKeywords = new(ReferenceEqualityComparer.Instance); // J14: the keywords of `std/` the file uses
     private readonly HashSet<Block> stdUses = new(ReferenceEqualityComparer.Instance); // J14: the blocks the uses of those keywords fill, which RefuseRetryMessages reads
+    private HashSet<string>? readByUse; // J2: the name slots of the template a stand-in check reads, whose variables V5 leaves to the block of a use (Q-G3 (a))
+    private readonly HashSet<KeywordExpression> usesThatEnd = new(ReferenceEqualityComparer.Instance); // J11, F3: the uses as an expression whose statements end before the value
     private readonly HashSet<KeywordExpression> entries = new(ReferenceEqualityComparer.Instance); // J12: the uses' values that fill a list a keyword names
     private readonly HashSet<string> entriesWithoutValue = new(StringComparer.Ordinal); // J12: the keywords whose `keyword-place` for a value-less entry was reported (Q38 (a))
     private readonly Dictionary<DataSymbol, List<DataSymbol>> baseCycles = [];
@@ -312,6 +314,9 @@ public sealed partial class Checker
         /// <summary>T33: the copy whose body this is, which binds the names of its function's type parameters to its type arguments.</summary>
         public Copy? Copy { get; init; }
 
+        /// <summary>J12, D16: the constants of the fields a body field's initializer reads by name, where the checker folds it for an entry (<see cref="FoldBody"/>).</summary>
+        public IReadOnlyDictionary<string, ConstantArgument>? Folding { get; init; }
+
         /// <summary>F16: the names of the top-level variables, which a top-level function neither reads nor declares.</summary>
         public HashSet<string>? Reserved { get; init; }
 
@@ -511,6 +516,8 @@ public sealed partial class Checker
         CollectReserved(program.Statements);
         RefuseReservedTypeParameters(); // F16
         RefuseTemplatesThatNameVariables(); // J7
+        RefuseOmissions(); // J2, Q-G3 (a)
+        RefuseEntriesWithoutValue(); // J12
         CheckFieldDefaults(); // K7
 
         FindReaders();
@@ -663,6 +670,129 @@ public sealed partial class Checker
                 keywordsRefused.Add(keyword.Word);
             }
         }
+    }
+
+    /// <summary>
+    /// J12: a template with <c>into</c> that ends in a call with no value is <c>keyword-place</c> at the keyword's declaration, with J11's
+    /// text (record section 9, Q38 (a) of comment 7249420175, which names the call with no value), once for each keyword, whether or not
+    /// the file uses the keyword, as J8 reads a template where it is declared (assumed: the build's reading of "once" and of a keyword with
+    /// no use). The template's value is read there once, its expression slots
+    /// variables of their types, as a function's parameters are, in a capture of its own whose diagnostics are dropped, since each use
+    /// reports its own (E1); a keyword whose template names a variable of the file reports nothing more (J7).
+    /// </summary>
+    private void RefuseEntriesWithoutValue()
+    {
+        foreach (var keyword in keywordsByWord.Values.Where(k => k.Fills && !keywordsRefused.Contains(k.Word)))
+        {
+            if (TemplateValue(keyword) is { IsError: false } value && Types.IsVoid(value.Type) && entriesWithoutValue.Add(keyword.Word))
+            {
+                Report(ErrorIds.KeywordPlace, keyword.Line, $"`{keyword.Word}` cannot stand as an expression: its template ends in no expression (Q11)");
+            }
+        }
+    }
+
+    /// <summary>J12: the type of a template's value, its last expression, read with its expression slots as variables of their types; null where it ends in none.</summary>
+    private Typed? TemplateValue(KeywordDeclaration keyword)
+    {
+        var template = Parser.EndingInValue(keyword.Template);
+        if (template.Statements is not [.., ExpressionStatement last])
+        {
+            return null; // the parser reported it (J12, Q38 (a))
+        }
+
+        IEnumerable<KeywordSlot> Slots(IEnumerable<KeywordElement> pattern) => pattern.SelectMany(e => e switch
+        {
+            KeywordSlot { Kind: KeywordSlotKind.Expression } slot => [slot],
+            KeywordOptional optional => Slots(optional.Elements),
+            _ => Enumerable.Empty<KeywordSlot>(),
+        });
+
+        var around = frame;
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel };
+        Push();
+        try
+        {
+            PushScope();
+            foreach (var slot in Slots(keyword.Pattern))
+            {
+                Declare(slot.Name, Resolve(slot.Type!), false, VariableKind.Parameter, slot.Line, slot);
+            }
+
+            foreach (var s in template.Statements.SkipLast(1))
+            {
+                CheckStatement(s);
+            }
+
+            var value = CheckExpression(last.Expression, null);
+            PopScope();
+            return value;
+        }
+        finally
+        {
+            Pop(commit: false);
+            frame = around;
+        }
+    }
+
+    /// <summary>
+    /// J2: a template whose groups name optional parts, checked where the keyword is declared with each set of those groups left out, as it
+    /// is checked with every group in it: an error such a check finds and the check with every group does not is the declaration's, at its
+    /// line in the template, once, naming the parts of the first set that found it, and each use of the keyword reports nothing more (E1)
+    /// (record section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination"). The errors the check with
+    /// every group finds are left to each use, as before.
+    /// </summary>
+    private void RefuseOmissions()
+    {
+        foreach (var keyword in keywordsByWord.Values.Where(k => k.Omissions.Count > 0 && !keywordsRefused.Contains(k.Word)))
+        {
+            var whole = StandIn(keyword, keyword.Template).ToHashSet();
+            var reported = new HashSet<Diagnostic>();
+            foreach (var (leftOut, template) in keyword.Omissions)
+            {
+                foreach (var d in StandIn(keyword, template).Where(d => !whole.Contains(d) && reported.Add(d)))
+                {
+                    Add(d with { Message = $"{d.Message}, where a use leaves out {leftOut} (J2)" });
+                    keywordsRefused.Add(keyword.Word);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// J2: the errors and the forms not supported of a template read where its keyword is declared, in a capture of its own: its expression
+    /// slots variables of their types, as a function's parameters are (<see cref="TemplateValue"/>), each block slot an empty block, the
+    /// block of a use that writes nothing, and a name slot's variable never <c>unused-variable</c>, since the block of a use may read it.
+    /// </summary>
+    private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template)
+    {
+        var slots = Parser.Slots(keyword.Pattern).ToList();
+        var blocks = slots.Where(s => s.Kind is KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        var read = SyntaxCopy.Copy(template, (_, _) => null, (s, _) => s is ExpressionStatement { Expression: NameExpression n } && blocks.Contains(n.Name) ? new Block(s.Line, [], s.Line) : null);
+        var around = (frame, readByUse);
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel };
+        readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        Push();
+        try
+        {
+            PushScope();
+            foreach (var slot in slots.Where(s => s.Kind == KeywordSlotKind.Expression))
+            {
+                Declare(slot.Name, Resolve(slot.Type!), false, VariableKind.Parameter, slot.Line, slot);
+            }
+
+            foreach (var s in read.Statements)
+            {
+                CheckStatement(s);
+            }
+
+            PopScope();
+        }
+        finally
+        {
+            (frame, readByUse) = around;
+        }
+
+        return [.. Pop(commit: false).Where(d => d.IsError || d.IsNotSupported)];
     }
 
     /// <summary>
@@ -823,8 +953,10 @@ public sealed partial class Checker
     /// <summary>
     /// J11: a use of a keyword as an expression, its block read as <see cref="CheckExpansion"/> reads a use's, in a scope of its own: the
     /// statements before the last as statements, and the last, the expression, against what the place around the use expects, its type
-    /// the use's (record section 9, Q4, Q11 (a)) and no constant, since the statements before it run where the use is evaluated (assumed:
-    /// the build's reading of Q4). An empty block, a use whose error the parser reported, is the error and reports nothing more (E1).
+    /// the use's (record section 9, Q4, Q11 (a)) and no constant, since the statements before it run where the use is evaluated (record
+    /// section 9, the owner, 2026-11-29, issue 667, comment 7253278614, Q1). A use whose statements end, a <c>return</c> among them, ends
+    /// the statement that holds it where that statement runs it on every path (<see cref="CheckStatement"/>), as a block statement that
+    /// ends does (F3). An empty block, a use whose error the parser reported, is the error and reports nothing more (E1).
     /// </summary>
     private Typed CheckKeywordExpression(KeywordExpression k, KurzType? expected, bool keepCases, IReadOnlyList<KurzType>? given)
     {
@@ -853,16 +985,23 @@ public sealed partial class Checker
         PushNested(b.Statements);
         blockDepth++;
         var unreached = frame.Unreached;
+        var ends = false;
         foreach (var s in b.Statements.SkipLast(1))
         {
             if (CheckStatement(s) == Flow.Ends)
             {
+                ends = true;
                 frame.Unreached = true; // F3, N3: what follows it is never reached
             }
         }
 
         var typed = CheckExpression(last.Expression, expected, keepCases, given);
         frame.Unreached = unreached;
+        if (ends || EndsAlways(last.Expression))
+        {
+            usesThatEnd.Add(k);
+        }
+
         blockDepth--;
         PopNested();
         PopScope();
@@ -880,7 +1019,8 @@ public sealed partial class Checker
         if (!typed.IsError && Types.IsVoid(typed.Type) && entries.Contains(k))
         {
             // J12: an entry is the template's value, so a template that ends in a call with no value is `keyword-place` at the declaration,
-            // once, with J11's text, as one that ends in a declaration or a loop is (record section 9, Q38 (a)); the entry reports nothing more (E1)
+            // once, with J11's text, as one that ends in a declaration or a loop is (record section 9, Q38 (a)), which the read of the
+            // template at its declaration reported where it read the call's type (RefuseEntriesWithoutValue); the entry reports nothing more (E1)
             if (entriesWithoutValue.Add(keyword.Word))
             {
                 Report(ErrorIds.KeywordPlace, keyword.Line, $"`{keyword.Word}` cannot stand as an expression: its template ends in no expression (Q11)");
@@ -892,17 +1032,49 @@ public sealed partial class Checker
         return typed.IsError ? Typed.Error : new Typed(typed.Type);
     }
 
+    /// <summary>J11, F3: the expressions a statement runs on every path, before what it does itself: its value, its target, its condition.</summary>
+    private static IEnumerable<Expression> Runs(Statement statement) => statement switch
+    {
+        ExpressionStatement e => [e.Expression],
+        VariableDeclaration { Value: { } value } => [value],
+        AssignOrDeclare a => [a.Value],
+        Assignment a => [a.Target, a.Value],
+        IfStatement i => [i.Condition],
+        WhileStatement w => [w.Condition],
+        _ => [],
+    };
+
+    /// <summary>
+    /// J11, F3: whether the expression runs, on every path through it, a use as an expression whose statements end: through its operands,
+    /// a call's callee and arguments, a member's target and an index; never through what runs on some paths alone, the right side of
+    /// <c>&amp;&amp;</c>, <c>||</c> and <c>??</c>, the sides of a conditional, what a chain of <c>?.</c> or <c>?[</c> skips and a lambda's body.
+    /// </summary>
+    private bool EndsAlways(Expression e) => e switch
+    {
+        KeywordExpression k => usesThatEnd.Contains(k),
+        ParenthesizedExpression p => EndsAlways(p.Inner),
+        UnaryExpression u => EndsAlways(u.Operand),
+        BinaryExpression { Operator: TokenKind.AmpersandAmpersand or TokenKind.BarBar or TokenKind.QuestionQuestion } b => EndsAlways(b.Left),
+        BinaryExpression b => EndsAlways(b.Left) || EndsAlways(b.Right),
+        ConditionalExpression c => EndsAlways(c.Condition),
+        CallExpression c => EndsAlways(c.Callee) || (!InChain(c) && c.Arguments.Any(a => EndsAlways(a.Value))),
+        MemberAccess m => EndsAlways(m.Target),
+        IndexExpression i => EndsAlways(i.Target) || (!i.Conditional && !InChain(i.Target) && EndsAlways(i.Index)),
+        _ => false,
+    };
+
     /// <summary>
     /// J12: each entry of a list keywords fill is a value the build computes (record section 9, Q34 (a)): what a parameter's default holds,
     /// a literal, literals that T6 folds and a <c>data</c> value of such values (F12), and a lambda that captures nothing (the owner,
     /// 2026-11-29, issue 667, Q41 asked again, "Capture-free lambda (Recommended)"); a use's expansion may name such a value first, as a
-    /// slot's binding does (J5; assumed: the build's reading). Any other entry is <c>keyword-entry-value</c> at its use.
+    /// slot's binding does (J5; assumed: the build's reading). A <c>data</c> value whose type has fields of its body (D16) is such a value
+    /// where each initializer folds to a constant (<see cref="FoldBody"/>). Any other entry is <c>keyword-entry-value</c> at its use.
     /// </summary>
     private void CheckEntries(ListLiteral list)
     {
         foreach (var entry in list.Items.OfType<KeywordExpression>())
         {
-            if (model.TryTypeOf(entry) is not { IsError: false } || BuildKnown(entry, new HashSet<string>(StringComparer.Ordinal)))
+            if (model.TryTypeOf(entry) is not { IsError: false } || BuildKnown(entry, new Dictionary<string, Constant?>(StringComparer.Ordinal)))
             {
                 continue;
             }
@@ -911,8 +1083,11 @@ public sealed partial class Checker
         }
     }
 
-    /// <summary>J12: whether the build computes the value, with <paramref name="known"/> the names an expansion bound to such values before it.</summary>
-    private bool BuildKnown(Expression value, HashSet<string> known)
+    /// <summary>
+    /// J12: whether the build computes the value, with <paramref name="known"/> the names an expansion bound to such values before it, each
+    /// with its constant, or null for a value that is no constant of T6, a <c>data</c> value or a lambda.
+    /// </summary>
+    private bool BuildKnown(Expression value, Dictionary<string, Constant?> known)
     {
         if (model.TryTypeOf(value) is { Constant: not null })
         {
@@ -935,19 +1110,100 @@ public sealed partial class Checker
                         return false;
                     }
 
-                    known.Add(name);
+                    known[name] = ConstantOf(bound!, known);
                 }
 
                 return BuildKnown(last.Expression, known);
             case NameExpression n:
-                return known.Contains(n.Name);
+                return known.ContainsKey(n.Name);
             case LambdaExpression l:
                 return model.LambdaOf(l).Captures.Count == 0;
             case CallExpression c:
-                return model.TryCallOf(c) is { Kind: CallKind.DataNew } && c.Arguments.All(a => BuildKnown(a.Value, known));
+                return model.TryCallOf(c) is { Kind: CallKind.DataNew } info && c.Arguments.All(a => BuildKnown(a.Value, known)) && FoldBody(c, info, known);
             default:
                 return false;
         }
+    }
+
+    /// <summary>J12: the constant of T6 a value the build computes holds, through a name an expansion bound to one, or null.</summary>
+    private Constant? ConstantOf(Expression value, IReadOnlyDictionary<string, Constant?> known) =>
+        model.TryTypeOf(value)?.Constant ?? (value is NameExpression n ? known.GetValueOrDefault(n.Name) : null);
+
+    /// <summary>
+    /// J12, D16: whether the build computes the fields of the body of the <c>data</c> value <paramref name="c"/> makes, each initializer read
+    /// again with the constant of each field before it bound to the field's name, as a copy binds a constant parameter's name (T35), so that
+    /// T6 folds it as it folds literals, in the order the value computes them (§4, H4), and the constants recorded for the emitter (the
+    /// owner, 2026-12-02, issue 39, comment 7328350851, "Lay out both as data"); a default its arguments leave to a slot is read as an
+    /// argument is (D11). An initializer that reads a field which holds no such constant, or that folds to none, needs code at run time,
+    /// and so does a body of a generic type *(assumed: the build's readings, as Q34 (a) reads a call's value)*.
+    /// </summary>
+    private bool FoldBody(CallExpression c, CallInfo info, IReadOnlyDictionary<string, Constant?> known)
+    {
+        if (model.HasFoldedBody(c) || info.Result is not DataType type)
+        {
+            return true;
+        }
+
+        var symbol = type.Symbol;
+        var given = symbol.ConstructorFields;
+        var bound = new Dictionary<string, ConstantArgument>(StringComparer.Ordinal);
+        for (var slot = 0; slot < given.Count; slot++)
+        {
+            var argument = info.Binding.Select((s, i) => (s, i)).Where(p => p.s == slot).Select(p => c.Arguments[p.i].Value).FirstOrDefault();
+            var value = argument ?? symbol.DefaultOf(slot).Value;
+            if (argument is null && value is CallExpression made && model.TryCallOf(made) is not null && !BuildKnown(made, new Dictionary<string, Constant?>(StringComparer.Ordinal)))
+            {
+                return false; // D11: a default of the file that makes a `data` value whose body the build does not compute
+            }
+
+            if (value is not null && (argument is null ? model.TryTypeOf(value)?.Constant : ConstantOf(value, known)) is { } constant)
+            {
+                bound[given[slot].Name] = new ConstantArgument(given[slot].Type, AsField(constant, given[slot].Type));
+            }
+        }
+
+        var folded = new Dictionary<string, (Constant Value, KurzType Type)>(StringComparer.Ordinal);
+        foreach (var field in symbol.Chain.SelectMany(owner => symbol.Fields.Where(f => f.Body is not null && ReferenceEquals(symbol.Declaring(f), owner))))
+        {
+            if (symbol.IsGeneric || field.Body!.Value is not { } initializer || Folded(initializer, field.Type, bound, c.Line) is not { } constant)
+            {
+                return false;
+            }
+
+            folded[field.Name] = (constant.Value, constant.Of);
+            bound[field.Name] = new ConstantArgument(field.Type, AsField(constant.Value, field.Type));
+        }
+
+        model.RecordFoldedBody(c, folded);
+        return true;
+    }
+
+    /// <summary>J12: a constant given to a field, written again as a floating-point number where the field holds one, as an integer constant converts (T6).</summary>
+    private static Constant AsField(Constant constant, KurzType field) => constant is IntegerConstant i && Types.IsFloating(field) ? new RealConstant((double)i.Value) : constant;
+
+    /// <summary>
+    /// J12, D16: the constant of T6 a copy of the initializer folds to, read in a frame of its own whose names are the constants of
+    /// <paramref name="bound"/> alone, with what that reading reports dropped; null where it reports an error or folds to no constant.
+    /// </summary>
+    private ConstantArgument? Folded(Expression initializer, KurzType type, IReadOnlyDictionary<string, ConstantArgument> bound, int line)
+    {
+        var around = frame;
+        frame = new Frame { ReturnType = Types.Void, Line = line, Reserved = reservedTopLevel, Folding = bound };
+        Push();
+        Typed typed;
+        try
+        {
+            PushScope();
+            typed = CheckExpression(SyntaxCopy.Copy(initializer, (_, _) => null), type);
+            PopScope();
+        }
+        finally
+        {
+            frame = around;
+        }
+
+        var clean = !Pop(commit: false).Any(d => d.IsError || d.IsNotSupported);
+        return clean && typed.Constant is { } constant ? new ConstantArgument(typed.IsError ? type : typed.Type, constant) : null;
     }
 
     /// <summary>
@@ -2554,7 +2810,7 @@ public sealed partial class Checker
     /// <summary>V5: a variable never read, at its declaration; a parameter, a loop variable and a binding are exempt (V13).</summary>
     private void ReportUnused(Scope scope)
     {
-        foreach (var v in scope.Variables.Values.Where(v => v.Kind == VariableKind.Local && !v.Read && !Types.IsError(v.Type)).OrderBy(v => v.Line))
+        foreach (var v in scope.Variables.Values.Where(v => v.Kind == VariableKind.Local && !v.Read && !Types.IsError(v.Type) && !(readByUse?.Contains(v.Name) ?? false)).OrderBy(v => v.Line))
         {
             Report(ErrorIds.UnusedVariable, v.Line, $"`{v.Name}` is never read (V5)");
         }
@@ -2643,7 +2899,10 @@ public sealed partial class Checker
         expressionDepth = 0; // a statement in a lambda's block or in an arm has expressions of its own (M7)
         var flow = CheckStatementCore(statement);
         expressionDepth = depth;
-        return flow;
+
+        // J11, F3: a statement that runs a use as an expression whose statements end, on every path through it, ends there too, as a
+        // block statement that ends does, so that what follows it is never reached
+        return flow == Flow.Completes && usesThatEnd.Count > 0 && Runs(statement).Any(EndsAlways) ? Flow.Ends : flow;
     }
 
     private Flow CheckStatementCore(Statement statement)
@@ -3520,7 +3779,7 @@ public sealed partial class Checker
                 element = t.Type switch
                 {
                     ListType l => Types.Read(l.Element), // R3
-                    ParallelViewType v => v.Element, // Z9: a loop reads the view
+                    ParallelViewType v => Types.Read(v.Element), // Z9, R3: a loop reads the view as a list's loop reads its list
                     ErrorType or VoidType => Types.Error,
                     MapType m when f.Second is null => new DataType(dataTypes["Entry"], [m.Key, m.Value]), // C6: a value of `Entry<K, V>`
                     MapType m => m.Key,

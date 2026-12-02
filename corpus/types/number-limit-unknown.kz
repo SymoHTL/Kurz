@@ -1,0 +1,4 @@
+// expect: error unknown-name at 4
+// rules: T2
+
+print(bool.MaxValue)

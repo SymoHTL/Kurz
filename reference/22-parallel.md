@@ -13,14 +13,14 @@ block, whose statements run at once (§6, "Forms", Q1). Anywhere else `parallel`
 of section 6 are (§6, 2026-11-13, issue 519, Q10); a keyword named `parallel` is `keyword-redefined`
 (J9). Any statement may stand in the block, a loop, a block and a `parallel` block among them, and the
 block stands wherever a statement does *(assumed: the record's "its statements", read in the product
-pass of issue 525, comment 7249734733)*. Each statement of a block of two or more runs as the block
-of an `attempt` runs (U46), on the scheduler's threads, with a heap of its own into which what it takes
+pass of issue 525, comment 7249734733)*. Each statement of the block, the one statement of a block of
+one among them, runs as the block of an `attempt` runs (U46), on the scheduler's threads, with a heap of its own into which what it takes
 is deep-copied at its start, and the caller's heap takes over that heap at the block's end, so that
 the values the statements declare stand after it with no copy (§6, "Reads and memory", the owner,
 2026-11-29, issue 525, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)");
-the caller waits on the statements in the order they are written, and a block of one statement runs
-it in place. An actor a statement spawns is the statement's child and ends with it, so that a call of
-it after the block is `actor-gone` (§6, "Reads and memory", the owner, 2026-11-29, issue 525, comment
+the caller waits on the statements in the order they are written. An actor a statement spawns is the
+statement's child and ends with it, in a block of one statement too, so that a call of it after the
+block is `actor-gone` (§6, "Reads and memory", the owner, 2026-11-29, issue 525, comment
 7254363008, "Ends with it (Recommended)"). This build says `not supported` to a `return`, `break` or
 `continue` that would leave a statement, a jump inside a lambda or a loop of the statement staying that
 lambda's or loop's (issue 525, comment 7253279135, Q14, "not supported (Recommended)").
@@ -62,7 +62,7 @@ List<int> Doubled(List<int> items) {
     return ys
 }
 
-// the lists the statements make stand after the block with no copy, and the list one takes is copied into its heap
+// the lists the statements make stand after the block with no copy
 xs = [1, 2, 3]
 parallel {
     a = Doubled(xs)
@@ -113,6 +113,19 @@ parallel {
     b = 2
 }
 print(w.Get() + b)
+```
+
+Case: [parallel/spawn-ends-one.kz](../corpus/parallel/spawn-ends-one.kz)
+```kurz
+actor Worker {
+    pub int Get() => 7
+}
+
+// the one statement of a block of one runs as a child too, and an actor it spawns ends with it
+parallel {
+    w = spawn Worker()
+}
+print(w.Get())
 ```
 
 Case: [parallel/fall-unhooks.kz](../corpus/parallel/fall-unhooks.kz)
@@ -176,11 +189,26 @@ declare stand after it, to the end of the block around it (§6, "Forms", Q1). A 
 level, a `parallel` block at that level among it; a variable declared in a block inside the statement
 is that block's alone *(assumed: what section 8's `name = expression` gives a statement of the block,
 which no answer named, §6, "Forms")*. In the top-level code the names the block declares are
-variables of its outermost level, which a top-level function does not declare (F16).
+variables of its outermost level, which a top-level function does not declare (F16). Where two
+statements declare one name at their own level, the first written declares it and the second's
+`name = value` assigns the first's variable, which is `capture-assign` at the second (Z4) *(assumed:
+the build's reading, which section 8's `name = expression` and Z4 give and a test of its checker
+holds)*; a name a statement declares in a block or a lambda inside it is that statement's own, beside a
+statement written after it that declares the same name at its own level.
 
 Case: [parallel/two-statements.kz](../corpus/parallel/two-statements.kz)
 
 Case: [parallel/values-cross.kz](../corpus/parallel/values-cross.kz)
+
+Case: [parallel/same-name.kz](../corpus/parallel/same-name.kz)
+```kurz
+// of two statements that declare one name, the first declares it and the second assigns the first's variable
+parallel {
+    mut a = 1
+    a = 2
+}
+print(a)
+```
 
 ### Z3 (decided, §6) `sibling-read`
 
@@ -220,18 +248,23 @@ parallel {
 print(total + a)
 ```
 
+Case: [parallel/same-name.kz](../corpus/parallel/same-name.kz)
+
 ### Z5 (decided, §6) What a statement takes
 
 A statement takes values, immutable class instances and actors' references freely, and a mutable
 class instance from before the block only after `copy` at its use, the argument of a call, which makes
-a deep copy where the statement runs; a read with no word is `capture-needs-word`, at the first such
-read, by section 6's rule of what crosses between actors (U12) (§6, "What a body may change", the
-owner, 2026-11-13, issue 525, comment 6850177383, Q4, "Actor crossing rule (Recommended)", and comment
-6850539472, "At the use in the body (Recommended)"). Section 6 lets one statement take such an instance
-after `move`. This build says `not supported` to `move` of a variable declared before the block, to a
-statement that names `this`, a field, a method or a property of the type around it, to a value that
-reaches a pointer or a view, and to a value no word makes cross or that the build does not copy, as it
-does for the block of an `attempt` (U47).
+a deep copy where the statement runs, or, in one statement, after `move`; a read with neither word is
+`capture-needs-word`, at the first such read, by section 6's rule of what crosses between actors (U12)
+(§6, "What a body may change", the owner, 2026-11-13, issue 525, comment 6850177383, Q4, "Actor crossing
+rule (Recommended)", and comment 6850539472, "At the use in the body (Recommended)"). Beside the deep
+copy each statement takes at its start (Z1), `copy` copies the statement's copy again where it stands,
+as before an argument of any call *(assumed, §6: the reading of Q4 beside Q13 asked again)*, and what
+`move` means in a statement is open (§14). Apart from the rule stand the limits of this build: it says
+`not supported` to `move` of a variable declared before the block, to a statement that names `this`, a
+field, a method or a property of the type around it, to a value that reaches a pointer or a view, and to
+a value no word makes cross or that the build does not copy, as it does for the block of an `attempt`
+(U47).
 
 Case: [parallel/needs-copy.kz](../corpus/parallel/needs-copy.kz)
 ```kurz
@@ -270,7 +303,25 @@ print(n + m)
 print(cart.Items)
 ```
 
-Case: [parallel/values-cross.kz](../corpus/parallel/values-cross.kz)
+Case: [parallel/list-copied.kz](../corpus/parallel/list-copied.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(List<Cart> items) {
+    c = items[0]
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// a list of mutable instances crosses into a statement only after `copy`, and the change the statement makes stays in its copy
+carts = [Cart(1)]
+parallel {
+    n = Grow(copy carts)
+    m = 0
+}
+print(n + m)
+print(carts[0].Items)
+```
 
 Case: [parallel/actor-before.kz](../corpus/parallel/actor-before.kz)
 
@@ -285,7 +336,8 @@ comment 6850539472, "Keep both (Recommended)") *(assumed: that the earliest stat
 written first, a reading the record marks as not put to the owner)*. The block starts every statement
 where it starts, so that none stays unstarted, and the values of the other statements are let go of
 before the case leaves *(assumed: that statements which run at once (Z1) all start with the block, as
-the tasks of `Task.WhenAll` are started together, a reading of the build not put to the owner)*.
+the tasks of `Task.WhenAll` are started together, a reading of the build not put to the owner)*. On a
+target with one thread every statement runs too (Z8).
 
 Case: [parallel/earliest-case.kz](../corpus/parallel/earliest-case.kz)
 ```kurz
@@ -364,7 +416,14 @@ the exception of the one written first is raised *(assumed: as `await Task.WhenA
 task's, a reading of the build not put to the owner)*. In the top-level code the
 program ends with the exception at the statement's line, as a crash of the top-level code does
 *(assumed: the record's "as if the body's code were its own", read in the product pass of issue 525,
-comment 7249734733)*. A caller that has to live writes the block inside `attempt` (U46).
+comment 7249734733)*. "Once the other statements stopped" is a wait, not a cancel: the block waits for
+every other statement to end, as rayon's `join` waits for its other closure before it raises a panic
+again, and each runs to its end, since every statement starts with the block (Z6) and section 6 runs a
+started body to its end ("Stopping, and the deadline"); what they did stays done, a line they printed, a
+call they made and a `send` among it, and the values they declared die with the caller's crash
+*(assumed: the build's reading, which waits on every statement in the order they are written before it
+raises, and takes over the heap of each statement that ended before the crash)*. A caller that has to
+live writes the block inside `attempt` (U46).
 
 Case: [parallel/crash.kz](../corpus/parallel/crash.kz)
 ```kurz
@@ -428,40 +487,54 @@ match Both([1]) {
 
 On a target with one thread, AVR, an ESP32 with one core and WebAssembly, the block runs its statements
 one after another on the caller's thread, with no speed and no error (§6, "A target with one thread",
-the owner, 2026-11-13, issue 525, comment 6850177383, Q10, "Run one by one (Recommended)").
+the owner, 2026-11-13, issue 525, comment 6850177383, Q10, "Run one by one (Recommended)"). There every
+statement runs, one written after a statement whose error case leaves among them, and then the case of
+the earliest leaves (Z6), as on many threads (§6, "A target with one thread", the owner, 2026-12-01,
+issue 39, comment 7316469315, "All still run (Recommended)", against statements after a failed one never starting, at the cost of a
+program that prints one thing on one thread and another on many).
 
 No case: a case is built for the machine the runner runs on, which has more than one thread.
 
 ### Z9 (decided, §6) `xs.Parallel()` and its members
 
 `xs.Parallel()`, on a list, is its parallel view: `Select`, `Where` and `OrderBy` give a view, and
-`ToList()`, `ForEach`, `Sum`, `Any`, `All`, `Aggregate` and a `for` loop read it, as rayon's
+`ToList()`, `ForEach`, `Sum`, `Min`, `Max`, `Any`, `All`, `Aggregate` and a `for` loop read it, as rayon's
 `par_iter()` and PLINQ's `AsParallel()` read theirs (§6, "Forms" and "What a view gives", the owner,
 2026-11-13, issue 525, comment 6850177383, Q1 and Q2, and comment 6850539472, "Keep both
 (Recommended)"). A member keeps the meaning of section 4's member of its name, and where section 4
 has none, LINQ's *(assumed: the readings of the product pass of issue 525, comment 7250308116)*:
 `Select(selector)` gives each item's result, `Where(test)` the items the test passes, `ToList()` a
 `List<T>`, `ForEach(action)` runs the action for each item, `Sum()` adds the items and
-`Sum(selector)` each item's result, of an integer type of 32 bits or more or a floating-point type,
-0 for a view with no items and overflowing as `+` does (T4, T5), `Any(test)` is `false` and
-`All(test)` `true` for a view with no items, and `Aggregate` takes C#'s two forms, as a list's does
-(X12): `Aggregate(func)` folds the items from the first, a `T?`, `null` for a view with no items,
+`Sum(selector)` each item's result, of a number type, as a list's `Sum` adds them (X12), 0 for a
+view with no items and overflowing as `+` does (T4, T5), `Any(test)` is `false` and
+`All(test)` `true` for a view with no items, and `Aggregate` takes two of C#'s three forms, as a list's
+does (X12), and not the one with a result selector: `Aggregate(func)` folds the items from the first, a `T?`, `null` for a view with no items,
 and `Aggregate(seed, func)` folds them from the seed, whose type the result takes (§6, "Forms", the
-owner, 2026-11-29, issue 626, comment 7258003647, Q-D, "C#'s two forms"); this build folds them in
-the items' order on the caller's thread (Z10). `Min()` and `Max()` give the least and the greatest item, and `Min(selector)`
+owner, 2026-11-29, issue 626, comment 7258003647, Q-D, "C#'s two forms"). This build adds the items
+of `Sum` and folds those of `Aggregate` in the items' order on the caller's thread (Z10), so that a
+floating-point sum, and a fold whose function is not associative, give what a list's give; in what
+order a view on the scheduler's threads adds and folds them is open (§14) *(assumed: what Z10's order
+gives `Sum` and `Aggregate`, not put to the owner)*. `Min()` and `Max()` give the least and the greatest item, and `Min(selector)`
 and `Max(selector)` the least and the greatest of the items' results, of a type a sort orders and
-ordered as a sort orders it (X8), as a `T?`, `null` for a view with no items, as Rust's
+ordered as a sort orders it (X8), as a `T?`, and with a selector as the nullable type of the
+selector's result, `null` for a view with no items, as Rust's
 `Iterator::min` gives an `Option<T>` (§6, "What a view gives", the owner, 2026-11-29, issue 525,
 comment 7253279135, Q16) *(assumed: the two forms, as `Sum` has them and as LINQ's `Min` has them, the reading of the product pass of issue 525, comment 7250308116)*.
-A member the view does not have is `unknown-name` (V10). This build says `not supported` to `Min`
-and `Max` of a nullable type, to `Aggregate(func)` of a nullable type, and to `Sum` of a type
+`Sum` of a type that is no number, and `Min` or `Max` of a type no sort orders, is `type-mismatch`,
+as a list's is (X12) *(assumed: X12's reading for a list, not put to the owner)*.
+A member the view does not have is `unknown-name` (V10). A read holds the list the view was opened
+on, through each `Select`, `Where` and `OrderBy` between, while its arguments run, as a call of a
+list's member holds the list (M7), so an argument that changes that list, a seed of `Aggregate` that
+passes it as `mut` among them, is `changed-while-held` *(assumed: M7's reading of a view's read,
+which no answer named)*. This build says `not supported` to `Min`, `Max` and `Aggregate(func)` of a
+nullable item type, where a selector whose result is nullable is Z13's, and to `Sum` of a type
 narrower than 32 bits or of `decimal` *(assumed: limits of this build, not put to the owner)*.
 
 Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
 ```kurz
 xs = [1, 2, 3, 4]
 
-// a view's members read its items where the view is written, and a sum is the same whatever order the bodies finish in
+// a view's bodies run where it is read, at `Sum` here, and a sum is the same whatever order the bodies finish in
 print(xs.Parallel().Where(x => x % 2 == 0).Select(x => x * 2).Sum())
 print(xs.Parallel().Sum(x => x - 1))
 ```
@@ -471,20 +544,32 @@ Case: [parallel/view-any-all.kz](../corpus/parallel/view-any-all.kz)
 xs = [3, 5, 8]
 none = List<int>()
 
-// `Any` and `All` test the items, and `Aggregate` folds them in their order, from its seed or from the first item, as a list's does (X12)
+// `Any` and `All` test the items, and `Aggregate` folds them from its seed or from the first item, as a list's does (X12), here a sum and a product, which no order of the items changes
 print(xs.Parallel().Any(x => x > 7))
 print(xs.Parallel().All(x => x > 3))
 print(xs.Parallel().Aggregate(0, (a, b) => a + b))
-print(xs.Parallel().Aggregate("", (acc, x) => "{acc}{x}"))
 print(xs.Parallel().Aggregate((a, b) => a * b) ?? -1)
 print(none.Parallel().Aggregate((a, b) => a + b) ?? -1)
+```
 
-// this build runs the bodies one after another on the caller's thread, in the items' order, and `Any` ends at the first item its test passes
-xs.Parallel().ForEach(x => print(x))
-print(xs.Parallel().Any(x => {
-    print(x)
-    return x > 4
-}))
+Case: [parallel/view-order.kz](../corpus/parallel/view-order.kz)
+```kurz
+xs = [3, 1, 2]
+
+// a read gives the results in the order the bodies finish, and `OrderBy` sorts them by a key
+for n in xs.Parallel().Select(x => x * x).OrderBy(y => y) {
+    print(n)
+}
+
+ys = xs.Parallel().OrderBy(x => -x).ToList()
+print(ys[0])
+
+// `OrderBy` sorts stably: items of equal keys keep the order the sort before it gave them
+zs = [41, 12, 31, 22].Parallel().OrderBy(x => x).OrderBy(x => x % 10).ToList()
+print(zs[0])
+print(zs[1])
+print(zs[2])
+print(zs[3])
 ```
 
 Case: [parallel/view-min-max.kz](../corpus/parallel/view-min-max.kz)
@@ -519,17 +604,40 @@ print(xs.Parallel().Aggregate(start: 0, func: (a, b) => a + b))
 Case: [parallel/view-aggregate-type.kz](../corpus/parallel/view-aggregate-type.kz)
 ```kurz
 xs = [1, 2]
-fold = (int a, int b) => a + b
 
-// from a seed, the function takes the seed's type and an item and gives the seed's type, and `fold` takes two `int`s
-print(xs.Parallel().Aggregate("", fold))
+// from a seed, the function takes the seed's type and an item and gives the seed's type, and this lambda takes two `int`s
+print(xs.Parallel().Aggregate("", (int a, int b) => a + b))
+```
+
+Case: [parallel/view-seed-changes-list.kz](../corpus/parallel/view-seed-changes-list.kz)
+```kurz
+int Reset(mut List<int> ys) {
+    ys = [100, 200]
+    return 0
+}
+
+mut xs = [1, 2, 3]
+// the read holds `xs` while its seed runs, as `xs.Aggregate` holds it, and the seed gives `xs` another list
+print(xs.Parallel().Where(x => x > 1).Aggregate(Reset(mut xs), (a, b) => a + b))
+```
+
+Case: [parallel/view-sum-overflow.kz](../corpus/parallel/view-sum-overflow.kz)
+```kurz
+xs = [2147483647, 1]
+// a view's sum keeps the item type and overflows as `+` does
+print(xs.Parallel().Sum())
 ```
 
 ### Z10 (decided, §6) Where a view is read
 
 A view's bodies run where it is read, as a PLINQ query runs where it is enumerated, and a second
 read of one view is a compile error, section 12's check of single use (§6, "What a view gives", the
-owner, 2026-11-13, issue 525, comment 6850177383, Q2, "Lazy, run at read"). This build reads a view
+owner, 2026-11-13, issue 525, comment 6850177383, Q2, "Lazy, run at read"), whose id stays the
+proposed `chain-read-twice` of the product pass of issue 525, comment 7250308116: no case raises it,
+since this build reads no view twice. A read's own arguments,
+the seed of `Aggregate` among them, run before it, as a call's arguments do (D11), and so before any
+body of the view runs, while each body is made where it stands, in the order written *(assumed: what
+"run at read" gives a read's arguments, which no answer named; §6)*. This build reads a view
 in the expression that makes it, before one of its members or as the collection of a `for` loop, and
 says `not supported` to a view that stands anywhere else, a variable's value, an argument or a result
 among them, so that no view is read twice *(assumed: how this build reads the rule, as Z1 reads the
@@ -542,9 +650,36 @@ prints is one of the orders a run at once can give and the view gives no speed (
 list's do in X12's case `strings/list-query-calls.kz`, and run no body past it *(assumed: how this
 build reads Q15 (a), not put to the owner)*.
 
-Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
+Case: [parallel/view-run-order.kz](../corpus/parallel/view-run-order.kz)
+```kurz
+xs = [3, 5, 8]
 
-Case: [parallel/view-any-all.kz](../corpus/parallel/view-any-all.kz)
+// this build runs the bodies one after another on the caller's thread, in the items' order, so that a fold that joins strings gives them in that order, and `Any` ends at the first item its test passes
+print(xs.Parallel().Aggregate("", (acc, x) => "{acc}{x}"))
+xs.Parallel().ForEach(x => print(x))
+print(xs.Parallel().Any(x => {
+    print(x)
+    return x > 4
+}))
+```
+
+Case: [parallel/view-order.kz](../corpus/parallel/view-order.kz)
+
+Case: [parallel/view-seed-first.kz](../corpus/parallel/view-seed-first.kz)
+```kurz
+int Seed() {
+    print("seed")
+    return 0
+}
+
+xs = [1, 2]
+
+// the seed is an argument of the read, so it runs before the read, and the body of `Where` runs where the view is read
+print(xs.Parallel().Where(x => {
+    print("where {x}")
+    return x > 0
+}).Aggregate(Seed(), (a, b) => a + b))
+```
 
 ### Z11 (decided, §6) The order of the results
 
@@ -554,39 +689,27 @@ comment 6850539472, "Finish order"). A program that needs an order sorts the res
 `OrderBy(keySelector)`, as LINQ's `OrderBy` sorts a PLINQ query's, by the key the function gives for
 each item, stably, as `SortBy` sorts a list (X8) *(assumed: the reading of the owner's words "but it
 supports .ORderBy or smth", §6, and its stable sort, a reading of the product pass of issue 525,
-comment 7250308116)*, and a key of a type that has no order is refused as `SortBy`'s is.
+comment 7250308116)*, and a key of a type that has no order is `type-mismatch`, as `SortBy`'s is. A member
+after `OrderBy` keeps its order: `Select` and `Where` give their results in it, and `ToList`,
+`ForEach` and a `for` loop read them in it, as a PLINQ query keeps the order of its `OrderBy`
+*(assumed: not put to the owner)*.
 
 Case: [parallel/view-order.kz](../corpus/parallel/view-order.kz)
-```kurz
-xs = [3, 1, 2]
-
-// a read gives the results in the order the bodies finish, and `OrderBy` sorts them by a key
-for n in xs.Parallel().Select(x => x * x).OrderBy(y => y) {
-    print(n)
-}
-
-ys = xs.Parallel().OrderBy(x => -x).ToList()
-print(ys[0])
-
-// `OrderBy` sorts stably: items of equal keys keep the order the sort before it gave them
-zs = [41, 12, 31, 22].Parallel().OrderBy(x => x).OrderBy(x => x % 10).ToList()
-print(zs[0])
-print(zs[1])
-print(zs[2])
-print(zs[3])
-```
 
 ### Z12 (decided, §6) What a body takes
 
-A body takes values, immutable class instances and actors' references freely, and a mutable class
-instance, captured or as its item, only after `copy` at its use, which makes a deep copy each time
+A body takes values that reach no mutable class instance, immutable class instances and actors'
+references freely, and a mutable class instance, or a value that reaches one, captured or as its
+item, only after `copy` at its use, which makes a deep copy each time
 the body runs, so that no change a body makes to its copy reaches another item; a read with no word
-is `capture-needs-word`, at the first such read, by section 6's rule of what crosses between actors
+is `capture-needs-word`, once for each variable, at its first such read, by section 6's rule of what crosses between actors
 (U12), and an item is held to the rule too, since a list may hold one instance twice (§6, "What a
 body may change", the owner, 2026-11-13, issue 525, comment 6850177383, Q4, "Actor crossing rule
 (Recommended)", comment 6850539472, "At the use in the body (Recommended)", and comment 6850649852,
 "Per item, always") *(assumed: that the word for an item stands at its use too, §6)*. A body is a
-lambda, so that an assignment of a variable it captured is `capture-assign` (F11). This build says
+lambda, so that an assignment of a variable it captured is `capture-assign` (F11), and a `move` of its
+item or of a variable it captured, which every item's body would take, is `move-reachable` (U12; §6,
+"Ids"). This build says
 `not supported` to a body that names `this`, a field, a method or a property of
 the type around it, to a body that is no lambda written at the call, and to a value that reaches a
 pointer or a view, that no word makes cross or that the build does not copy, as it does for a
@@ -596,6 +719,7 @@ Case: [parallel/view-copy.kz](../corpus/parallel/view-copy.kz)
 ```kurz
 class Cart(mut int Items)
 
+// a parameter not marked `mut` keeps the `mut` fields of the class instance it holds assignable, as through every reference (section 4)
 int Grow(Cart c) {
     c.Items = c.Items + 1
     return c.Items
@@ -618,6 +742,18 @@ carts = [Cart(1), Cart(2)]
 print(carts.Parallel().Sum(c => c.Items))
 ```
 
+Case: [parallel/view-capture-assign.kz](../corpus/parallel/view-capture-assign.kz)
+```kurz
+mut n = 0
+
+// a body is a lambda, so that it assigns no variable it captured
+print([1, 2].Parallel().Sum(x => {
+    n = x
+    return x
+}))
+print(n)
+```
+
 ### Z13 (decided, §6) A body's error case
 
 Section 5's unwrap rule holds at the read as at one call: where a body gives a case of its error side
@@ -625,7 +761,12 @@ that the read does not keep, the case of the earliest item in the input's order 
 and the items after it that have not started stay unstarted (§6, "A body's error case", the owner,
 2026-11-13, issue 525, comment 6850177383, Q6, "Unwrap, earliest item (Recommended)"). This build
 says `not supported` to a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union, whose cases it
-does not take out at the read *(assumed: a limit of this build, not put to the owner)*.
+does not take out at the read *(assumed: a limit of this build, not put to the owner)*, at the
+member, so that such a body raises no `unlisted-case` (O3) at the read, which takes no case out. The
+other members take no such limit: `Where`, `Any` and `All` take a test that gives a `bool` and
+`ForEach` an action that gives none, and the result of `Aggregate`, of its seed's type or of the
+items', is the read's own, whose error cases leave as a call's do, so that top-level code that keeps
+none of them is `unlisted-case` (O9) *(assumed: this build's reading, not put to the owner)*.
 
 No case: this build gives no body an error case to take out.
 
@@ -636,7 +777,10 @@ actor crashes with it, its supervisor handles it, the log line names the body's 
 exception is dropped (§6, "A body that crashes", the owner, 2026-11-13, issue 525, comment
 6850177383, Q7, "Caller's actor crashes (Recommended)"). In the top-level code the program ends with
 the exception at the body's line, as a crash of the top-level code does *(assumed: as Z7 reads the
-record's "as if the body's code were its own" for the block)*. A caller that has to live writes the
+record's "as if the body's code were its own" for the block)*. On the caller's thread (Z10) the
+exception is the earliest crashing item's, since the read ends at it and no body after it runs; which
+exception a view on the scheduler's threads keeps is open (§14) *(assumed: what Z10's order gives a
+crash, not put to the owner)*. A caller that has to live writes the
 form and its read inside `attempt` (U46).
 
 Case: [parallel/view-crash.kz](../corpus/parallel/view-crash.kz)
@@ -644,6 +788,8 @@ Case: [parallel/view-crash.kz](../corpus/parallel/view-crash.kz)
 xs = [0, 1]
 ys = [10]
 
-// a body's exception is the caller's own, at the body's line
-print(xs.Parallel().Sum(i => ys[i]))
+// a body's exception is the caller's own, at the body's line, which is not the line that reads the view
+print(xs.Parallel().Sum(i => {
+    return ys[i]
+}))
 ```

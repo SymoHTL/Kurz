@@ -103,6 +103,17 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
     }
 
     [Fact]
+    public void A_guarded_side_of_a_conditional_is_named_at_the_line_of_the_statement_that_holds_it()
+    {
+        // T40, R18: a side the condition guards is a guarded block's function, which carries the line of the statement that queued it,
+        // line 2 here, and not line 3, where the side stands after the `?` (L4)
+        var functions = Functions(Ir("v = Vector128.Create(1, 2, 3, 4)\nx = X86.Sse41.IsSupported ?\n    X86.Sse41.Extract(v, 2) :\n    0\nprint(x)\n"));
+        var side = Assert.Single(functions, f => f.Key.StartsWith("f.main.guarded.", StringComparison.Ordinal));
+        Assert.StartsWith("f.main.guarded.2.", side.Key, StringComparison.Ordinal);
+        Assert.Contains("extractelement <4 x i32>", side.Value.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_guarded_blocks_function_is_named_after_the_function_it_stands_in_in_the_trace_and_in_the_line_tables()
     {
         // section 13, the owner, 2026-11-02: `<function>.guarded`, in the pattern of a lambda's `main.lambda`, in the trace and in the
@@ -447,6 +458,20 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
         Assert.Null(arm.Program);
         var d = Assert.Single(arm.Diagnostics.Items);
         Assert.Equal((DiagnosticKind.NotSupported, 3, "`X86.Sse41.Extract` outside a test of `X86.Sse41.IsSupported`, which the target does not have (R18)"), (d.Kind, d.Line, d.Message));
+    }
+
+    [Fact]
+    public void A_break_with_a_value_out_of_a_guarded_block_is_not_supported_at_the_break()
+    {
+        // C11: the value of `break v` goes into a slot of the function the `loop` stands in, which the function of a guarded block does
+        // not hold, so the build says `not supported` at the `break`, a form it does not lower (compiler/README.md); the same `loop` whose
+        // `break v` stands outside the guarded block builds
+        const string text = "x = loop {\n    if X86.Sse41.IsSupported {\n        break 1\n    }\n    break 2\n}\nprint(x)\n";
+        var refused = Compile(text, toolchain.For(Cpu.Baseline), Cpu.Baseline);
+        Assert.Null(refused.Program);
+        var d = Assert.Single(refused.Diagnostics.Items);
+        Assert.Equal((DiagnosticKind.NotSupported, 3, "a `break` with a value out of a guarded block (C11)"), (d.Kind, d.Line, d.Message));
+        Assert.NotNull(Compile(text.Replace("break 1", "print(1)", StringComparison.Ordinal), toolchain.For(Cpu.Baseline), Cpu.Baseline).Program); // the positive control
     }
 
     [Fact]

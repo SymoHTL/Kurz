@@ -1,7 +1,9 @@
-// expect: error type-mismatch at 6
+// expect: error type-mismatch at 8
 // rules: T40
 
-// neither side widens to the other's type: an `int` and a `string`
+// neither side widens to the other's type, an `int` and a `string`: the error stands at the line where the side after the `:` starts
 n = 7
-x = n > 5 ? 1 : "one"
+x = n > 5 ?
+    1 :
+    "one"
 print(x)

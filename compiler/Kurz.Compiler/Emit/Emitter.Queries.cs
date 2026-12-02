@@ -15,7 +15,14 @@ namespace Kurz.Compiler.Emit;
 /// </summary>
 public sealed partial class Emitter
 {
-    /// <summary>The list a query is called on, as the checker typed it, and its value, read before the arguments, as <c>Where</c> reads it.</summary>
+    /// <summary>
+    /// The list a query is called on, as the checker typed it, and its value, read before the arguments, as <c>Where</c> reads it, with no
+    /// count of its own before the query's helper takes one. What keeps the list while the arguments run: the checker's refusal of an
+    /// argument that changes a variable or a path of data fields the read holds, <c>changed-while-held</c> (M7); the count a read of a
+    /// field of an instance holds to the statement's end (<see cref="InstanceField"/>); and the count a read of a <c>mut</c> parameter
+    /// takes where an argument after it runs a call (<c>Calls</c> of the checker, <see cref="HeldCopy"/>). The checker's query cases and the
+    /// line <c>query-change-fenced</c> of the fenced program hold them (knowledge/a-borrow-outlives-its-source.md).
+    /// </summary>
     private (ListType List, string Value) QuerySource(CallExpression c)
     {
         var target = ((MemberAccess)Unwrap(c.Callee)).Target;
@@ -250,14 +257,15 @@ public sealed partial class Emitter
     private string EmitListAggregate(CallExpression c, CallInfo info)
     {
         var (list, source) = QuerySource(c);
-        return EmitAggregate(c, info, list, source);
+        return EmitAggregate(c, info, list, () => source);
     }
 
     /// <summary>
-    /// X12, Z9: the fold of <c>Aggregate</c> in either form over the items of <paramref name="source"/>, a list of type
-    /// <paramref name="list"/>, a list's own or the one a parallel view read (Z9: the view's <c>Aggregate</c> takes a list's two forms).
+    /// X12, Z9: the fold of <c>Aggregate</c> in either form over the items <paramref name="source"/> gives after the arguments ran, a
+    /// list of type <paramref name="list"/>, a list's own, read before them as a receiver is (D11), or the one a parallel view's bodies
+    /// make where the view is read, after them (Z10; Z9: the view's <c>Aggregate</c> takes a list's two forms).
     /// </summary>
-    private string EmitAggregate(CallExpression c, CallInfo info, ListType list, string source)
+    private string EmitAggregate(CallExpression c, CallInfo info, ListType list, Func<string> source)
     {
         if (c.Arguments.Count == 2)
         {
@@ -288,7 +296,8 @@ public sealed partial class Emitter
                 Release("%a0", list);
                 fn.Return($"{Ir(accumulator)} {fn.Value($"load {Ir(accumulator)}, ptr {so}")}");
             });
-            return fn.Value($"call {Ir(accumulator)} {seeded}(ptr {source}, {values[0]}, {values[1]})");
+            var items = source();
+            return fn.Value($"call {Ir(accumulator)} {seeded}(ptr {items}, {values[0]}, {values[1]})");
         }
 
         var result = (UnionType)Sub(info.Result);
@@ -336,7 +345,8 @@ public sealed partial class Emitter
             fn.Block(none);
             fn.Return($"{Ir(result)} {MakeUnion(result, Types.Null, "zeroinitializer")}");
         });
-        return fn.Value($"call {Ir(result)} {name}(ptr {source}, %kz.fn {func})");
+        var all = source();
+        return fn.Value($"call {Ir(result)} {name}(ptr {all}, %kz.fn {func})");
     }
 
     /// <summary>

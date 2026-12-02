@@ -1107,7 +1107,22 @@ it (§6); and `xs.OrderBy(keySelector)`, a new list of the items sorted by the k
 `xs.Aggregate(func)` folds the items from the first one and gives `T?`, `null` for an empty list, and
 `xs.Aggregate(seed, func)` folds them from `seed` and gives the seed's type, `func` taking the value so far
 and the item, as C#'s two forms (§12, the owner, 2026-11-29, issue 626, comment 7258003647, Q-D, "C#'s two
-forms").
+forms"). `func` gives the type of the value so far, the item type `T` without a seed and the seed's type
+with one; the seed is read with no type expected, so that a literal takes its own type, `0` an `int` and
+`0L` a `long`, as C#'s inference takes `TAccumulate` from the seed, and a function of another type is
+`type-mismatch` *(assumed, §12: the build's reading)*. `xs.Aggregate(func)` on a list whose item type is
+nullable is `type-mismatch`, as `Min` and `Max` of that list are: its `null` would not say whether the
+list was empty or the fold gave `null`, and `xs.Aggregate(seed, func)` folds such a list (§12, the
+owner, 2026-12-01, issue 39, comment 7316469315, "Refuse, as Min/Max (Recommended)", against a `null` that
+cannot tell an empty list from a fold that gave `null`, and against `not supported` in this build with
+the question left open).
+
+Case: [strings/list-aggregate-of-nullables.kz](../corpus/strings/list-aggregate-of-nullables.kz)
+```kurz
+List<int?> xs = [1, null]
+// a null result would not say whether the list was empty or the fold gave null
+print(xs.Aggregate((a, b) => b))
+```
 
 Case: [strings/list-queries.kz](../corpus/strings/list-queries.kz)
 ```kurz
@@ -1133,9 +1148,13 @@ of a number type of T2 alone, and the sum keeps that type, with no widening, as 
 `Min` and `Max`, with a selector and without one, order the types `Sort` orders, a `double` as X8 orders
 it; and `OrderBy` sorts as `SortBy` does (X8), stable, a nullable key with `null` before every value,
 the key called once for each item, into a new list, the list it is called on left as it was. A list these
-members make stands in the build report as an allocation, not as a copy (§3) *(assumed, §12: the
-defaults of the build's product pass, issue 626, comment 7256204901, Q-D2, Q-D3, Q-D4 and Q-F, not put
-to the owner)*.
+members make, the list of `OrderBy` aside, stands in the build report as an allocation, not as a copy (§3)
+*(assumed, §12: the defaults of the build's product pass, issue 626, comment 7256204901, Q-D2, Q-D3, Q-D4
+and Q-F, proposed in the pass the owner answered, comment 7258003647, and not objected to)*. The list
+`OrderBy` makes stands there as a copy, as the build makes it: a copy of the block of the list it is
+called on, sorted in place (M3) (§12, the owner, 2026-12-01, issue 39, comment 7316469315, "Report says
+copy (Recommended)", against a sort into a block the build allocates, at the cost of a change to the
+emitter).
 
 Case: [strings/list-queries-empty.kz](../corpus/strings/list-queries-empty.kz)
 ```kurz
@@ -1237,11 +1256,13 @@ print(xs.Aggregate(seed: 100L, func: (acc, x) => acc - long(x)))
 print(["b", "c"].Aggregate("a", (acc, x) => "{acc}{x}"))
 ```
 
-A sum of an integer type that leaves its type raises `overflow` in a test build and wraps in any other,
+`Sum` starts at 0 of its type and adds the items, or the values its selector gives, one at a time in the
+order of the list, so that where an `overflow` stands and how a sum rounds follow that order *(assumed,
+§12: the build's reading)*. A sum of an integer type that leaves its type raises `overflow` in a test build and wraps in any other,
 as `+` does (T4, T5), and a `decimal` sum raises it in every build, as `+` on two `decimal` values does
 (T30) *(assumed, §12: the product pass's reading, issue 626, comment 7256204901, item 2)*. A `float`
-list is added in a `double` and the sum made a `float`, as .NET's `Sum` adds `float` values *(assumed,
-§12)*.
+sum, of a `float` list or of a selector that gives a `float`, is added in a `double` and made a `float`,
+as .NET's `Sum` adds `float` values *(assumed, §12)*.
 
 Case: [strings/list-sum-float.kz](../corpus/strings/list-sum-float.kz)
 ```kurz
@@ -1254,6 +1275,8 @@ for x in xs {
     total = total + x
 }
 print(total)
+// a selector that gives a `float` is added in a `double` too
+print([16777216, 1, 1].Sum(x => float(x)))
 ```
 
 Case: [strings/list-sum-overflow.kz](../corpus/strings/list-sum-overflow.kz)
@@ -1278,11 +1301,20 @@ xs = [79228162514264337593543950335m, 1m]
 print(xs.Sum())
 ```
 
-`Sum` of a type that is no number is `type-mismatch`, as is `Min` or `Max` of a type `Sort` does not
-order, and of a nullable type, items or values of the selector: its `null` would not say whether the list
-was empty, where C#'s `Min` of a nullable type skips the nulls *(assumed, §12: the reading of Q-D2 and
-Q-D4 of comment 7256204901, whose types are the number types and the types `<` orders, and `<` takes no
-nullable operand)*.
+`Sum` of a type that is no number is `type-mismatch`, a nullable number among them, items or values of
+the selector, since the sum adds the number types of T2 alone, where C#'s `Sum` of a nullable type skips
+the nulls; and so is `Min` or `Max` of a type `Sort` does not order, and of a nullable type, items or
+values of the selector: its `null` would not say whether the list was empty, where C#'s `Min` of a
+nullable type skips the nulls *(assumed, §12: the reading of Q-D2 and Q-D4 of comment 7256204901, whose
+types are the number types and the types `<` orders, and `<` takes no nullable operand)*. An `enum` that
+numbers none is `enum-number` for `Min`, `Max` and a key of `OrderBy`, as a sort of its values is (X8).
+
+Case: [strings/list-min-of-enums-without-numbers.kz](../corpus/strings/list-min-of-enums-without-numbers.kz)
+```kurz
+enum Plan { Free, Pro }
+plans = [Plan.Pro, Plan.Free]
+print(plans.Min())
+```
 
 Case: [strings/list-sum-of-strings.kz](../corpus/strings/list-sum-of-strings.kz)
 ```kurz
@@ -1297,12 +1329,23 @@ List<int?> xs = [1, null]
 print(xs.Min())
 ```
 
+Case: [strings/list-sum-of-nullables.kz](../corpus/strings/list-sum-of-nullables.kz)
+```kurz
+List<int?> xs = [1, null]
+// a nullable number is no number the sum adds
+print(xs.Sum())
+```
+
 The parameters take C#'s names, `selector`, `action`, `keySelector`, `seed` and `func`, and `test` for
 `Any` and `All`, as `Where` names its test (M9), where C# names it `predicate`; the two arguments of
 `Aggregate` may be named in either order, as C#'s named arguments may (F12). A call that fits none of a
 member's forms, a lambda of another count of parameters than one among them, or two for `Aggregate`'s
 function, is `argument-mismatch`, and a function of another type `type-mismatch`, as for the key of
-`SortBy` (X8) *(assumed, §12)*.
+`SortBy` (X8) *(assumed, §12)*. A selector gives a value of any type, which `Select` makes the item type
+of its list, and one that gives nothing is `type-mismatch`; `ForEach`'s action gives nothing, as a
+parameter of a function type whose result is `void` takes it: a lambda whose body is a call leaves what
+the call gives, one whose body is another expression that gives a value is `syntax` (F11, E4), and a
+function value whose result is not `void` is `type-mismatch` (T1) *(assumed, §12: the build's reading)*.
 
 Case: [strings/list-select-two-parameters.kz](../corpus/strings/list-select-two-parameters.kz)
 ```kurz
@@ -1314,7 +1357,9 @@ A function that changes the list through an instance whose field holds it (K2) l
 standing, and the query reads the list as it was read, which it holds with a count of its own across the
 calls, as `SortBy` reads it (X8), so that a `ForEach` that adds to the list calls its action for the items
 it read *(assumed, §12: the default of Q-C of comment 7256204901, a change held as one made by `SortBy`'s
-key is)*.
+key is)*. The query reads the storage of the list it read, which its count shares with the list, so that a
+write in place or a `RemoveAt` in such a function copies the list first, as any write to shared storage
+does (M3), and reaches the list and not the walk *(assumed, §12: the build's reading)*.
 
 Case: [strings/list-foreach-change.kz](../corpus/strings/list-foreach-change.kz)
 ```kurz
@@ -1330,21 +1375,50 @@ b.Items.ForEach(x => b.Push(x))
 print(b.Items)
 ```
 
+Case: [strings/list-query-write-remove.kz](../corpus/strings/list-query-write-remove.kz)
+```kurz
+class Bag(mut List<int> Items) {
+    pub int Write(int x) {
+        Items[0] = 9
+        return x
+    }
+
+    pub int Drop(int x) {
+        Items.RemoveAt(0)
+        return x
+    }
+}
+
+// a write in place and a removal in the function copy the list first, which the walk shares, and reach the list alone
+a = Bag([1, 2, 3])
+print(a.Items.Select(x => a.Write(x)))
+print(a.Items)
+b = Bag([1, 2, 3])
+print(b.Items.Select(x => b.Drop(x)))
+print(b.Items)
+```
+
 ### X13 (decided, §12) A format in a hole
 
 A hole of an interpolated string takes a format after a colon, `{x:F2}`, `{n:D3}`, `{n:N0}`, `{n:X}`,
 as C# writes one (§12, the owner, 2026-11-29, issue 626, comment 7253279344, Q4). A format is one of the
-letters `D`, `E`, `F`, `G`, `N`, `P` and `X`, with a precision of 0 to 99 digits after it or none (§12,
-comment 7258003647, Q-G, and comment 7307110030, Q4-B), in either case, `x` and `e` writing lower-case
-digits and exponent *(assumed, §12)*. It writes what .NET writes for that format with its invariant
-culture, the digits grouped by three with `,` and `.` before the decimals (§12, comment 7253279344)
-*(assumed, §12: `P` as that culture writes it, `12.50 %`)*: a `double` or a `float` is formatted from its
-exact value, a tie at the cut going to the even digit, and a `decimal` or an integer takes a tie away
-from zero (§12); `X` writes the bits of the value's own type; and where `G` with no precision would
-write a text that does not read back as the value, it writes the shortest digits that do, as the text
-of a `double` does (A14) *(assumed, §12)*. A format of a `decimal` keeps the sign of a result whose
+letters `D`, `E`, `F`, `G`, `N`, `P` and `X`, the seven that the option the owner chose lists, so that
+.NET's `R` and `B` stand outside them, as `C` does (§12, comment 7258003647, Q-G of comment 7256204901),
+with a precision of 0 to 99 digits after it or none (§12, comment 7307110030, Q4-B), in either case, `x`
+and `e` writing lower-case digits and exponent *(assumed, §12)*. It writes what .NET 10 writes for that
+format with its invariant culture, the digits grouped by three with `,` and `.` before the decimals
+(§12, comment 7253279344, measured on 2026-11-29, comment 7260178559, and on .NET 10.0.15, comment
+7313909004) *(assumed, §12: `P` as that culture writes it, `12.50 %`)*: a `double` or a `float` is
+formatted from its exact value, a tie at the cut going to the even digit, and a `decimal` or an integer
+takes a tie away from zero (§12); `X` writes the bits of the value's own type; and `G` with no precision
+writes .NET 10's text, its exponent among it, and where that text does not read back as the value, as
+.NET 10.0.13 and 10.0.14 wrote 2^-958 and 2^-25, the shortest digits that do, as the text of a `double`
+does (A14) *(assumed, §12)*. A format of a `decimal` keeps the sign of a result whose
 digits are all zero, `-0.001m` with `F2` as `-0.00`, as a `double`'s format does (§12, comment
-7307110030, Q4-A).
+7307110030, Q4-A). The build says `not supported` to a format in a hole of a `const assert`'s text
+(T37), which it makes while the program compiles, "a format in a hole of the text of a `const assert`,
+`D3`, which the build writes when the program runs (X13, T37)", as `compiler/README.md` lists among its
+limits *(assumed, §12: a limit of the build)*.
 
 Case: [strings/format-numbers.kz](../corpus/strings/format-numbers.kz)
 ```kurz
@@ -1366,11 +1440,14 @@ print("{m:F0}|{k:F2}|{z:G}|{z:G0}|{m:N3}")
 small = -0.001m
 tiny = -0.001
 print("{small:F2}|{tiny:F2}")
-// `G` without a count writes the fewest digits that read back, with an exponent past 17 digits
+// `G` without a count writes .NET 10's text, a `double` in full up to 17 places before the point and with an exponent past them,
+// and where that text does not read back as the value, the shortest digits that do
 big = 1e16
 bigger = 123456789012345678.0
+print("{big:G}|{bigger:G}")
+// `G` with a count writes at most that many digits, and `g` as `G` with a lower-case exponent
 third = 1.0 / 3.0
-print("{big:G}|{bigger:G}|{third:G5}|{third:g3}")
+print("{third:G5}|{third:g3}")
 float h = 2.5
 print("{h:F0}|{h:E1}")
 // `X` writes the bits of the type's own width
@@ -1392,15 +1469,20 @@ double? d = null
 print("{a:D3}|{b:D3}|{c:F2}|{d:E1}")
 ```
 
-The format of a hole runs from its first `:` outside the hole's brackets and parentheses to the hole's
-end, so that `{xs[i]:D3}` and `{F(a: 1):X}` take a format, and a conditional in a hole stands in
-parentheses (T40) *(assumed, §12)*. In a hole of a log call's template (P2) the message takes the
+The format of a hole runs from its first `:` token outside the hole's parentheses, brackets and braces to
+the hole's end, so that `{xs[i]:D3}` and `{F(a: 1):X}` take a format, a `:` in a string or a char
+literal, `{c == ':'}`, is a part of the literal's token and starts none, and a conditional in a hole
+stands in parentheses (T40) *(assumed, §12)*. In a hole of a log call's template (P2) the message takes the
 format and the field the value's own text (§12, comment 7307110030, Q4-C).
 
 A text after the colon that is no format is the compile error `unknown-format`, and a format on a value
-that is no number, or `D` or `X` on a number that is no integer, is the compile error
-`format-mismatch`, each at the line of the hole (§12, comment 7258003647, Q-E and Q-I) *(assumed, §12:
-the two ids and what each covers)*.
+that is no number, or `D` or `X` on a number or a nullable number whose number is no integer, is the
+compile error `format-mismatch` (§12, comment 7258003647, Q-E and Q-I) *(assumed, §12: the two ids and
+what each covers)*. A hole whose format is none and whose value takes no format is `unknown-format`
+alone, as E1 puts an unknown name before the fit of an argument (§12, the owner, 2026-12-02, issue 39,
+comment 7338240726, on comment 7328722017, "unknown-format alone"). Each stands at the line of the hole, which closes on its
+line (E4): `unknown-format` at the line of its format, and `format-mismatch` at the line of its value as
+the value's node carries it *(assumed: E1's smallest part that is wrong, the build's reading)*.
 
 Case: [strings/format-precision-too-large.kz](../corpus/strings/format-precision-too-large.kz)
 ```kurz
@@ -1426,4 +1508,11 @@ Case: [strings/format-d-on-double.kz](../corpus/strings/format-d-on-double.kz)
 ```kurz
 d = 2.5
 print("{d:D}")
+```
+
+Case: [strings/format-unknown-on-text.kz](../corpus/strings/format-unknown-on-text.kz)
+```kurz
+name = "Ann"
+// `Q` is no format, and a text takes none: the format is the one error
+print("{name:Q}")
 ```

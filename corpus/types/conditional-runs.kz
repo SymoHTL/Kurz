@@ -1,0 +1,13 @@
+// expect: output
+// | ran 1
+// | 1
+// rules: T40
+
+// each side runs on its branch alone: `Loud(2)` does not run
+int Loud(int v) {
+    print("ran {v}")
+    return v
+}
+
+n = 7
+print(n > 5 ? Loud(1) : Loud(2))
