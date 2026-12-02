@@ -184,7 +184,9 @@ public sealed partial class Checker
     /// <summary>
     /// X12: C#'s two forms of <c>Aggregate</c> (section 12, the owner, 2026-11-29, issue 626, comment 7258003647, Q-D):
     /// <c>Aggregate(func)</c>, the items folded from the first, a <c>T?</c> that is null for an empty list, and <c>Aggregate(seed, func)</c>,
-    /// folded from the seed, whose type the accumulator and the result take, as C#'s <c>TAccumulate</c> is the seed's.
+    /// folded from the seed, whose type the accumulator and the result take, as C#'s <c>TAccumulate</c> is the seed's. The form with no
+    /// seed on a list of a nullable item type is <c>type-mismatch</c>, as <see cref="Ranked"/> refuses that list for <c>Min</c> and
+    /// <c>Max</c> (the owner, 2026-12-01, issue 39, comment 7316469315, "Refuse, as Min/Max (Recommended)").
     /// A parallel view's <c>Aggregate</c> takes the same two forms (Z9), recorded as <paramref name="kind"/> and naming
     /// <paramref name="rule"/> in its errors.
     /// </summary>
@@ -196,7 +198,14 @@ public sealed partial class Checker
             var folded = Types.Nullable(element);
             var func = new FunctionType([element, element], element);
             var candidate = new Candidate { Slots = [new Slot("func", func, false, false, false)], Result = folded };
-            return Record(c, kind, Call([candidate], c, null, out var picked), picked);
+            var called = Call([candidate], c, null, out var picked);
+            if (!called.IsError && Types.NonNull(element) is not null)
+            {
+                Report(ErrorIds.TypeMismatch, c.Line, $"`Aggregate` with no seed folds the items of {Types.A(list)}: the result is null for an empty list, so an item that may be null is none it folds, as for `Min` and `Max`, and `Aggregate(seed, func)` folds one (X12, N1)");
+                return Typed.Error;
+            }
+
+            return Record(c, kind, called, picked);
         }
 
         // by place, `seed` and then `func`, or by name in either order, as C#'s named arguments (F12)

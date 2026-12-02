@@ -563,7 +563,8 @@ public sealed class ParseTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// X7, at the bounds of the parse's two faster paths: <c>double.Parse</c> and <c>float.Parse</c> give what .NET's <c>Parse</c> of the
     /// type gives (<see cref="Floating"/>) for every count of digits from 1 to 24 with the point at every place and with none, and with 19
     /// zeros before them, which the standard library reads 8 at a time and past 19 digits reads the first 19 of again; for a byte that is
-    /// no digit, one below <c>0</c>, one above <c>9</c>, a letter, a separator, a point, a byte past ASCII and a NUL, at every place of a run
+    /// no digit, one below <c>0</c>, one above <c>9</c>, a letter, a separator, a point, a character past ASCII, a no-break space, the
+    /// exponent's <c>e</c>, a space and a NUL, at every place of a run
     /// of 17 digits, before the point and after it; for the forms that hold no digit, or <c>,</c> among more than 19 digits or next to
     /// the point; and for the numbers of 19 digits a unit below, at and a unit above the halfway point between 2^63 and the next
     /// <c>double</c>, where the low 64 bits of Eisel-Lemire's product alone tell the tie from a number above it. The <c>Parse</c> of each of
@@ -571,7 +572,8 @@ public sealed class ParseTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// unit past them, for the numbers of 19 and 20 digits about 2^64, each as it is and with zeros before it to 19 and to 20 digits, where
     /// the standard library adds the first 19 digits with no check and checks each one past them, with whitespace
     /// around it, a letter after it and a sign before it; and for a byte that is no digit, one below <c>0</c>, one above <c>9</c>, a letter,
-    /// a separator, a point, a byte past ASCII and a space, at every place of a run of 8 digits and of 20. Each kind of result is taken at
+    /// a separator, a point, a character past ASCII, a no-break space, the exponent's <c>e</c> and a space, at every place of a run of 8
+    /// digits and of 20. Each kind of result is taken at
     /// least 100 times, and the program runs again under the allocator that makes every block it frees inaccessible.
     /// </summary>
     [Fact]
@@ -606,7 +608,7 @@ public sealed class ParseTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
         }
 
-        foreach (var other in (string[])["/", ":", "a", ",", ".", "é", " ", "e", " ", "\0"])
+        foreach (var other in (string[])["/", ":", "a", ",", ".", "\u00E9", "\u00A0", "e", " ", "\0"])
         {
             for (var at = 0; at < 17; at++)
             {

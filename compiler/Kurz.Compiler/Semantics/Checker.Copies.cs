@@ -112,6 +112,11 @@ public sealed partial class Checker
             {
                 return bound;
             }
+
+            if (f.Folding?.GetValueOrDefault(name) is { } folded)
+            {
+                return folded; // J12, D16: a field's constant, as a copy binds a constant parameter's (T35)
+            }
         }
 
         return null;

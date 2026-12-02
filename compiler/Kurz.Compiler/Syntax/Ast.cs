@@ -514,6 +514,15 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
 {
     /// <summary>J7: each name the template reads and does not declare, at the line where the template first writes it.</summary>
     public IReadOnlyDictionary<string, int> Free { get; init; } = new Dictionary<string, int>();
+
+    /// <summary>J12: whether the keyword names a list after its pattern, <c>into routes</c>, so that its template's value is each use's entry.</summary>
+    public bool Fills { get; init; }
+
+    /// <summary>
+    /// J2: the template read with each set of its groups left out, the parts that set leaves out named as an error names them, for each set
+    /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)).
+    /// </summary>
+    public IReadOnlyList<(string LeftOut, Block Template)> Omissions { get; init; } = [];
 }
 
 /// <summary>One file: its statements and declarations in source order (F5), and the keywords it declares (J1).</summary>

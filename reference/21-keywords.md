@@ -73,20 +73,37 @@ an optional part inside another and an expression slot inside an optional part a
 
 A template writes the code of an optional part between `[` and `]`, a group, which a use that wrote that
 part fills and a use that left it out does not, as Rust's `$( ... )?` in a macro's transcriber (§9, the
-owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)). The group's code runs from its first word, the
-part's first fixed word, to its `]`, so that `} [else { ... }]` after the block of an `if` is that `if`'s
-`else` where the use wrote the part, as `retry`'s template in §9 writes `[else { Crashed => fallback }]`.
+owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)), as `retry`'s template in §9 writes
+`[else { Crashed => fallback }]`. The group's code runs from its first word, the part's first fixed word,
+to the `]` that closes its `[`, each `[` and `]` of a list or an index inside it skipped as a pair, so that
+`} [else { ... }]` after the block of an `if` is that `if`'s `else` where the use wrote the part.
 A `[` whose first word is the first fixed word of an optional part of the pattern starts a group, which
-names that part, one level, and any other `[` is a list or an index, as anywhere *(assumed: the product
-pass's defaults, comment 7258061080, Q7 and Q8)*. A group that names no optional part of the pattern is
+names that part, one level, but for a `[` right after an expression, a name, a literal, `)`, `]`, `this`,
+`true`, `false` or `null`, or a `?` after one, which is an index, as the parser reads one (§9, the owner,
+2026-12-02, issue 39, comment 7338240726, Q-G1 (a), "An index stays an index"); any other `[` whose first
+word starts an expression is a list or an index, as anywhere *(assumed: the product pass's defaults,
+comment 7258061080, Q7 and Q8, for where a group starts and ends, the `]` of a pair inside it the build's
+reading)*. A slot of one part read inside the group of another keeps the reading it has outside a group
+(J7), at a use that wrote the group's part and left the slot's out among them (§9, the owner, 2026-12-02,
+the same comment, Q-G2 (a), "J7's reading"). A group that names no optional part of the pattern is
 `syntax` at its line, and a group inside a group is `not supported`, as an optional part inside another
 *(assumed: the product pass's default, comment 7258061080, item 5)*. A slot of the part keeps its reading
 outside a group, an empty block for a block slot and the template's own variable for a name slot where the
-part is left out (J7); a `[` whose first word is a core word that starts no expression, `else` among them,
-names no part where no part starts with that word, a word that two parts start with names no one part,
+part is left out (J7); a `[` whose first word is a core word that starts no expression, one of `if`,
+`while`, `for`, `else`, `return`, `throw`, `break`, `continue`, `data`, `class`, `interface`, `enum`,
+`flags`, `raw`, `use`, `with` and `in` (L12, L18), names no part where no part starts with that word,
 and a group that no `]` closes is `syntax` at its line; and the template is read at its declaration with
 the code of every group in it (J8), so that an error of that code is the declaration's *(assumed: the
-build's readings; the word that two parts start with put to the owner on issue 667, comment 7329081882)*.
+build's readings)*. A word that two parts start with names no one part, `syntax` at the group (§9, the
+owner, 2026-12-02, issue 667, comment 7338241330, "`syntax` at the group"). The template is also read and
+checked at its declaration with each set of its groups left out, as a use that leaves out their parts fills
+it, each of the 2^n - 1 nonempty sets of the n parts that groups name: an error such code has and the code
+with every group has not is the declaration's, at its line in the template, once, its text naming the
+parts of the smallest set that has it, and each use of the keyword reports nothing more (E1) (§9, the
+owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination"). The check reads each
+expression slot as a variable of its type and each block slot as an empty block, a name slot's variable
+is no `unused-variable` there, and an error the code with every group has too stays each use's
+*(assumed: the build's readings)*.
 
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz
@@ -147,13 +164,84 @@ print("end")
 
 Case: [keywords/group-names-no-part.kz](../corpus/keywords/group-names-no-part.kz)
 ```kurz
-// no optional part of the pattern starts with `else`, so the group `[else` of the template names none
+// no optional part of the pattern starts with `else`, so the group `[else` of the template names none; a list that starts with
+// `else` is `syntax` at the same line, so this case pins J2's id and line, and KeywordTests tells the two apart by the text
 keyword unless <bool ok> <block body> {
     if !ok {
         body
     } [else {
         print("else")
     }]
+}
+```
+
+Case: [keywords/group-two-parts.kz](../corpus/keywords/group-two-parts.kz)
+```kurz
+// two optional parts of the pattern start with `else`, so the group `[else` of the template names no one part
+keyword pick <bool ok> <block body> [else <block a>] [else <block b>] {
+    if ok {
+        body
+    } [else {
+        a
+        b
+    }]
+}
+```
+
+Case: [keywords/group-left-out.kz](../corpus/keywords/group-left-out.kz)
+```kurz
+// the group declares `total`, which the code after it reads, so a use that leaves out the part `note` fills code that reads a name
+// it never declares: the declaration's error, at its line in the template, and the use reports nothing more
+void note(string s) {
+    print(s)
+}
+
+keyword act <block body> [note <block extra>] {
+    [note("a")
+    total = 2]
+    print(total)
+    body
+    extra
+}
+
+act {
+    print(1)
+}
+```
+
+Case: [keywords/group-not-closed.kz](../corpus/keywords/group-not-closed.kz)
+```kurz
+// no `]` closes the group `[else` of the template
+keyword unless <bool ok> <block body> [else <block other>] {
+    if !ok {
+        body
+    } [else {
+        other
+    }
+}
+```
+
+Case: [keywords/group-holds-brackets.kz](../corpus/keywords/group-holds-brackets.kz)
+```kurz
+// the group's code holds a list and an index, each `[` and `]` of them skipped as a pair, so the group ends at the `]` after its block
+keyword unless <bool ok> <block body> [else <block other>] {
+    if !ok {
+        body
+    } [else {
+        xs = [3, 4]
+        print("else {xs[0]}")
+        other
+    }]
+}
+
+unless false {
+    print(1)
+}
+
+unless true {
+    print(2)
+} else {
+    print("c")
 }
 ```
 
@@ -613,10 +701,16 @@ issue 667, comment 7240123573, Q25 (a)), are other keywords, which no file decla
 declared once in a file. Each of these is `keyword-redefined` at the word. The words `retry` and `every`
 are no names in any file (§9, Q25 (a)), and a keyword's word is no name in its file, in the same places
 (§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)): before `=`, where an expression
-stands, `retry(3)` among it, and as the name a declaration, a parameter or a lambda's parameter gives,
+stands, `retry(3)` among it, which starts no use, since a parenthesis follows the word, and no number, name or
+`{` (J14) *(assumed in §9: the build's reading; `ParserTests.The_word_of_a_keyword_of_std_is_no_name` holds
+it)*, and as the name a declaration, a parameter or a lambda's parameter gives,
 each is `reserved-word` at its line (L12); so is either word, and a keyword in its file, as the name of
 a member after `.` or `?.` and of a field after `with` or `equal by`, `s.retry` among it (§9, the owner,
-2026-11-29, issue 39, comment 7253278867, Q1). A use of `every` is no such name: it is `not supported` (J14).
+2026-11-29, issue 39, comment 7253278867, Q1); where an expression stands, a file's keyword is so only
+where no use of it as an expression starts (J11) *(assumed, §9: Q30 (a) and Q2 of 2026-11-29 read
+together)*. A use of `every`, where a number, with a unit or none, or a name follows the word on its line
+(J14), is no such name: it is `not supported` (J14); in every place of a name, after `.` or `?.` among
+them, the word stays `reserved-word`.
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -678,48 +772,78 @@ A keyword can stand as an expression, whose value is its expansion's (§9, Q4, "
 stand is read from its template's shape (§9, Q11 (a)): a template of declarations stands where declarations
 do, a template whose last statement is an expression may also stand as an expression, with that
 expression's value, and any other template stands as a statement (§9, Q11 (a) of issue 667, comment
-7229158580). A use as an expression whose template ends in no expression, a declaration, a loop or a
-block slot, is `keyword-place` at the use (§9, Q16 (a)). The use's type is that expression's, read at
-each use as the rest of its expansion is (J4). A use as an expression starts where a `{`, or an
-expression on the word's line, follows the word, and at the word alone where the pattern is empty (J2),
-and it ends where its pattern ends, so that an operator after a use that ends in a block goes on from its
-value, while an expression slot at the pattern's end takes the whole expression after it (J3), and a
-template whose last statement is a use of another keyword ends in an expression where that keyword's
-template does, with the value of that use, as an arm takes the value of a block at its end (O5)
-*(assumed: the build's reading)*. The expansion runs where the use is evaluated, after the operands on
-its left, where `&&` or `||` reaches it, and at each round of a loop; a use stands wherever an expression
-stands that starts no statement, and a place that takes no such expression, a parameter's default, refuses
-it with that place's own error, as it refuses a `match`; and a template that ends in a call with no value
-gives a use with no value, which a place of a value refuses as it refuses such a call (§9, the owner,
-2026-11-29, issue 667, comment 7253278614, Q1, Q2 and Q4 of comment 7248104738).
+7229158580). A template whose last statement is a use of another keyword, written there as a statement,
+ends in an expression where that keyword's template does, and a use as an expression of it has the value
+of that use, as a block's last expression gives its value (§9, the owner, 2026-12-01, issue 39, comment
+7306828735, point 1, "Its value, as built (Recommended)"). A use as an expression whose template ends in
+no expression is `keyword-place` at the use (§9, Q16 (a)); a use inside a template is so at the line
+where the template writes it, once, since each template is read once at its declaration, whether or not
+the file uses its keyword, and each use of that keyword reports nothing more (§9, Q20 (a); E1). The use's
+type is that expression's, read at each use as the rest of its expansion is (J4). *(assumed, §9: the
+build's reading: a template ends in an expression where its last statement is an expression alone, with
+no `=` after it, a value, a name, a call, an operator or a `loop` (C11) among them, or such a use of
+another keyword; every other last statement, a declaration, an assignment, a `return`, a `break`, a
+`continue`, a `throw`, an `if`, a `match` that starts its statement, a `while` or a `for` loop or a block
+slot among them, ends it in no expression)* *(assumed, §9: the build's reading: a use as an expression
+starts where a `{`, or an expression on the word's line, follows the word, and it ends where its pattern
+ends, so that an expression slot at the pattern's end takes the whole expression after it (J3); where no use starts, the word alone of a keyword
+whose pattern is not empty among them, `x = twice`, the word is `reserved-word` (J9))* A use of a keyword
+whose pattern is empty starts and ends at its word alone (J2), and an operator after a use that ends in
+a block goes on from its value, `timed { ... } + 1` (§9, the owner, 2026-12-01, issue 39, comment
+7313102556, Q-A, "Keep as built (Recommended)" for each). The expansion runs
+where the use is evaluated, after the operands on its left, where `&&` or `||` reaches it, and at each
+round of a loop; a use stands wherever an expression stands that starts no statement, and a place that
+takes no such expression, a parameter's default or a `const`, refuses it with that place's own error, as
+it refuses a `match`, a parameter's default with `default-not-constant` (F12) and the condition of a `const assert`
+with `not supported` at the `const assert`'s line, as a condition beyond what the build evaluates while the
+program compiles (T37) *(assumed, §9: the build's reading for the `const`)*; and a template that ends in
+a call with no value gives a use with no value, which a place of a value refuses as it refuses such a
+call, with `syntax` (O10) (§9, the owner, 2026-11-29, issue 667, comment 7253278614, Q1, Q2 and Q4 of
+comment 7248104738).
 
 Case: [keywords/expression-value.kz](../corpus/keywords/expression-value.kz)
 ```kurz
+// the use's value is the template's last statement, an expression, after the statements before it
 keyword twice <int n> {
     m = n * 2
     m
 }
 
+print(twice 3)
+```
+
+Case: [keywords/expression-string.kz](../corpus/keywords/expression-string.kz)
+```kurz
+// a `string` the template makes is the use's value after the block of the expansion ends
 keyword greet <string who> {
     s = "hi {who}"
     s
 }
 
+print(greet "ann")
+```
+
+Case: [keywords/expression-after-block.kz](../corpus/keywords/expression-after-block.kz)
+```kurz
+// a use ends where its pattern ends, at the `}` of its block, so `+ 1` goes on from its value
 keyword timed <block body> {
     body
     1
 }
 
-keyword seven {
-    7
-}
-
-print(twice 3)
-print(greet "ann")
 v = timed {
     print("in")
 } + 1
 print(v)
+```
+
+Case: [keywords/expression-word-alone.kz](../corpus/keywords/expression-word-alone.kz)
+```kurz
+// the build's reading: a keyword whose pattern is empty starts a use at its word alone
+keyword seven {
+    7
+}
+
 print(seven + 1)
 ```
 
@@ -749,17 +873,52 @@ fills it from the uses it reads (§9, the owner, 2026-11-28, issue 667, comment 
 While the build reads one file, the file is the keyword's package (§9, the owner, 2026-11-29, issue 667,
 comment 7253278614, Q32 (a)). The author declares the list at the top level with its type and no value,
 `List<Route> routes`, and it is read-only, so that a change of it is the error a change of a variable
-without `mut` is (§9, Q33 (a), Q39 (a), and Q40 of comment 7255855111). Each entry is a value the build
-computes: what a parameter's default holds (F12), and a lambda that captures nothing; any other entry is
-`keyword-entry-value` at its use (§9, Q34 (a), and Q41 of comment 7255907243). A use anywhere but the top
-level of the file, in a function, a block, a loop or another keyword's template, and a use as an
-expression, which has no value, are `keyword-entry` at the use (§9, Q35 (a), Q36 (a)); two keywords may
-add to one list, each entry held to its type (§9, Q37 (a)); and a template with `into` that ends in no
-expression, or in a call with no value, is `keyword-place` at its declaration, once, with J11's text (§9,
-Q38 (a)). The list is made where it is declared, from the uses' values in their order, and an entry's
-names are read there; an entry computed from a name, `n * 2` of a slot `n`, needs code at run time; and a
-list declared with `mut`, as another type than a `List`, with a value or not at all is `keyword-entry`
-*(assumed: the build's reading)*.
+without `mut` is (§9, Q33 (a), Q39 (a), and Q40 of comment 7255855111). That form declares a list only
+where an `into` names it, and elsewhere it is an error (§9, Q40, "else an error"): `List<int> xs` that no
+`into` names is `syntax` at its line, as a declaration with a type and no value is wherever no rule gives
+it a meaning *(assumed: the build's reading, the id and the line)*. A list declared with `mut` or as
+another type than a `List` is `keyword-entry` at the declaration, and a list an `into` names that the file
+declares with a value, or does not declare at all, is `keyword-entry` at the `into` *(assumed: the build's
+reading, its id that of the list J12 names)*.
+
+Each entry is a value the build computes: what a parameter's default holds (F12), and a lambda that
+captures nothing (§9, Q34 (a), and Q41 of comment 7255907243). An entry takes one of these forms and no
+other: a constant, a literal or literals T6 folds, `-1` and `2 * 3` among them; a `data` value made of
+such values, `Route("/a", x => x)`, whose fields of its primary constructor take each argument or default;
+a name the use's expansion bound to such a value, a slot's value among them; and a lambda that captures
+nothing, one that reads no variable outside its parameters, since a lambda captures every variable around
+it that it reads, a top-level variable of the file among them (F11). Any other entry is
+`keyword-entry-value` at its use: a call of a function, a lambda that captures a variable, an operator on
+a name, `n * 2` and `-n` of a slot `n`, a string with a hole, `"/{p}"`, and a member read, `r.Path`
+*(assumed: the build's reading of where a value the build computes ends)*. An entry of another type than
+the list's items is `type-mismatch` at its use, as a value of one type where another is required is (T1;
+§9, Q37 (a), each entry held to the list's type; assumed: the id and the line). The build lays the list
+out as constant data, as `linkme` lays out its static array: one block that is never freed, its count
+marked as D8's constant is, its entries' `data` values constants beside it and a lambda's entry the
+address of its code with no environment, so that nothing runs at the program's start and the list costs
+nothing at run time but its bytes (§9, Q27 (a); the owner, 2026-12-01, issue 39, comment 7326739204, "Build
+it as data now"). A copy of the list that code changes is the program's, made where the change copies the
+list, as for any list other values hold (M3), and a loop that takes the list (U12) empties the places of
+such a copy *(assumed: the build's reading)*. A value of a case of a union that keeps its tag, `"a"` where
+the item is a `string?`, is laid out as the case's number and the value at the room's offset, and a `data`
+value whose type has fields in its body (D16) with each field the constant its initializer folds to, read
+with the fields before it bound to their constants, as a copy binds a constant parameter (T35) (§9, the
+owner, 2026-12-02, issue 39, comment 7338240726, on comment 7328350851, "Lay out both as data"). An
+initializer that folds to no constant, one that calls a function among them, makes its entry
+`keyword-entry-value` at its use, as a call is (Q34 (a)), and this build says `not supported` to a value
+of a union where another union is required, at its use *(assumed: the build's readings)*.
+
+A use anywhere but the top level of the file, in a function, a block, a loop or another keyword's
+template, and a use as an expression, which has no value, are `keyword-entry` at the use, never J11's
+`keyword-place` there (§9, Q35 (a), Q36 (a), "J11 does not apply"); two keywords may add to one list, each
+entry held to its type (§9, Q37 (a)). A template with `into` that ends in no expression, a declaration or
+a loop, or in a call with no value is `keyword-place` at its declaration, with J11's text (§9, Q38 (a) of
+comment 7249420175, which names the call with no value), once for each keyword, whether or not the file
+uses the keyword, as J8 reads a template at its declaration *(assumed: the build's reading of "once" and of
+a keyword with no use)*. Where the template ends in a declaration or a loop, each use of the keyword, as an
+expression or not, then reports nothing more (E1); where it ends in a call with no value, a use as an
+expression is `keyword-entry` at the use, which the build reports before it reads the call's type, and
+the declaration's `keyword-place` stands in a file without that use *(assumed: the build's reading)*.
 
 Case: [keywords/into-list.kz](../corpus/keywords/into-list.kz)
 ```kurz
@@ -782,6 +941,35 @@ for r in routes {
 }
 
 print(routes.Count)
+```
+
+Case: [keywords/into-rooms.kz](../corpus/keywords/into-rooms.kz)
+```kurz
+// `"a"` and `3` stand in the rooms of a `string?` and an `int?`, and `Twice` is the constant its initializer folds to
+data Tag(string? Text, int? Count, int Base) {
+    pub int Twice = Base * 2
+}
+
+keyword tag <string t> count <int n> into tags {
+    Tag(t, n, n)
+}
+
+keyword bare <int n> into tags {
+    Tag(null, null, n)
+}
+
+List<Tag> tags
+
+tag "a" count 3
+bare 5
+
+for t in tags {
+    text = t.Text ?? "-"
+    count = t.Count ?? -1
+    print("{text} {count} {t.Twice}")
+}
+
+print(tags.Count)
 ```
 
 Case: [keywords/into-away-from-top-level.kz](../corpus/keywords/into-away-from-top-level.kz)
@@ -817,6 +1005,23 @@ route "/times" to x => x * factor
 print(routes.Count)
 ```
 
+Case: [keywords/into-entry-type.kz](../corpus/keywords/into-entry-type.kz)
+```kurz
+keyword name <string n> into names {
+    n
+}
+
+keyword num <int n> into names {
+    n
+}
+
+List<string> names
+
+num 3
+
+print(names.Count)
+```
+
 Case: [keywords/into-read-only.kz](../corpus/keywords/into-read-only.kz)
 ```kurz
 data Route(string Path, (int) => int Handler)
@@ -849,8 +1054,8 @@ A command shows what each use expands to (§9, rule 4, "kurz expand + editor"): 
 the file with each use replaced by its expansion, each expansion under a comment that names the use's line,
 and exits with 1 and the errors where the file does not check (§9, Q17 (a)). A use inside an expansion is
 printed expanded, and the printed file holds the fresh names J7 takes, so that it checks as it stands (§9,
-the owner, 2026-11-28, issue 667, comment 7240123573, Q28 (a) and (a)). The printed file holds no group of a
-template (J2), only the code of the parts the use wrote (§9, rule 4) *(assumed: the product pass's default,
+the owner, 2026-11-28, issue 667, comment 7240123573, Q28 (a) and (a)). No expansion it prints holds a group of a
+template (J2), only the code of the parts the use wrote, while a declaration it prints keeps its template as written (§9, rule 4) *(assumed: the product pass's default,
 comment 7258061080, Q11)*. The command `kurz` has no `expand` in this build.
 
 No case: no command of the build prints an expansion.

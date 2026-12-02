@@ -189,6 +189,14 @@ public sealed class DataSymbol(string name, TypeDeclaration declaration)
     /// </summary>
     public List<FieldSymbol> ConstructorFields => Fields.Where(f => f.Body is null).ToList();
 
+    /// <summary>D7, D11: the default written for the field of a construction's slot, null where none is, and the type whose declaration writes it, a base's for an inherited field.</summary>
+    public (Expression? Value, DataSymbol Declaring) DefaultOf(int slot)
+    {
+        var own = Declaration.PrimaryConstructor ?? [];
+        var inherited = ConstructorFields.Count - own.Count; // D16: the fields of the body follow, and no slot gives them
+        return slot < inherited ? Base?.DefaultOf(slot) ?? throw new InvalidOperationException($"`{Name}` has inherited fields and no base") : (own[slot - inherited].Default, this);
+    }
+
     /// <summary>D16: the function that computes each field of the body from the value being made, by the field's name (<see cref="FunctionSymbol.DataField"/>).</summary>
     public Dictionary<string, FunctionSymbol> Initializers { get; } = [];
 

@@ -1980,6 +1980,15 @@ public sealed class CheckerTests
         Clean("print(loop {\n    break 4\n})");
         Clean("loop {\n    break 4\n}"); // a statement drops the value
         Clean("loop = 2\nprint(loop)"); // a name where no `{` follows
+
+        // a name before the block of an `if` and of a `while`, as `attempt` is (U28; assumed, the build's reading), so that no loop is read
+        // there; a `{` on the line after it follows `loop` inside brackets alone, where the line break ends no statement, while a statement ends
+        // at the line break after `loop`, a name there, and its `{` stands where no statement starts
+        Clean("loop = true\nif loop {\n    print(\"if\")\n}\nwhile loop {\n    print(\"while\")\n    break\n}");
+        Clean("print(loop\n{\n    break 4\n})");
+        var parsed = new DiagnosticBag();
+        Parser.Parse(SourceText.FromString("test.kz", "loop = 2\nx = loop\n{\n    print(\"block\")\n}\nprint(x)"), parsed);
+        Assert.Equal([(ErrorIds.Syntax, 3)], parsed.Sorted.Select(d => (d.Id, d.Line)).ToList());
         Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break \"two\"\n    }\n    break n\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("int x = loop {\n    break \"a\"\n}\nprint(x)"));
 
@@ -1993,6 +2002,37 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("x = loop {\n    f = () => { break 1 }\n    f()\n    break 2\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nx = loop {\n    break Note()\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = loop {\n    break\n}\nprint(x)"));
+    }
+
+    [Fact]
+    public void A_move_of_the_value_of_a_loop_ends_what_its_breaks_gave()
+    {
+        // U12, C11: a `loop` joins the regions of its breaks' values, as a `match` joins its arms', so that a `move` of its value ends the
+        // variable a `break` gave, at the read after the `move`
+        Assert.Equal([(ErrorIds.UsedAfterMove, 65)], Errors(MoveShop + "kept = Cart(5)\ngot = loop {\n    break kept\n}\nshop.Add(move got)\nprint(kept.Items)\n"));
+        Clean(MoveShop + "kept = Cart(5)\ngot = loop {\n    break kept\n}\nshop.Add(move got)\n");
+    }
+
+    [Fact]
+    public void A_change_in_a_loop_used_as_a_value_meets_what_the_expression_around_it_holds()
+    {
+        // M7, C11: the statements of a `loop` used as a value and the value of its `break` run while the expression around it holds what
+        // it read, so a call among them that takes `mut numbers` is `changed-while-held`, at that call, as in a keyword's use (J11); the
+        // same `loop` that reads `numbers` reports nothing
+        const string grow = "int Grow(mut List<int> xs) {\n    xs.Add(5)\n    return xs.Count\n}\n\nint Sum(List<int> xs, int n) => xs.Count + n\n\nmut numbers = List<int>()\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(grow + "print(Sum(numbers, loop {\n    Grow(mut numbers)\n    break 0\n}))"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(grow + "print(Sum(numbers, loop {\n    break Grow(mut numbers)\n}))"));
+        Assert.Empty(Errors(grow + "print(Sum(numbers, loop {\n    print(numbers.Count)\n    break numbers.Count\n}))"));
+    }
+
+    [Fact]
+    public void A_copy_of_a_function_that_reads_its_type_reads_the_value_of_a_loop_through_its_breaks()
+    {
+        // T19, C11: in a copy for `Square`, a `loop` whose `break` gives a parameter of `T` gives a value read through `T`'s limits, as
+        // an arm's value is, so that it reaches `Area` and not `Perimeter`, which `Square` alone declares, at the line of the copy's text
+        const string square = "interface Shape {\n    int Area()\n}\n\nclass Square(int Side) : Shape {\n    pub int Area() => Side * Side\n    pub int Perimeter() => 4 * Side\n}\n\nint Measure<T: Shape>(T item) {\n    print(T.Kind)\n    x = loop {\n        break item\n    }\n";
+        Assert.Equal([(ErrorIds.UnknownName, 15)], Errors(square + "    return x.Perimeter()\n}\n\nprint(Measure(Square(3)))"));
+        Clean(square + "    return x.Area()\n}\n\nprint(Measure(Square(3)))");
     }
 
     [Theory]
@@ -3632,7 +3672,8 @@ public sealed class CheckerTests
         Clean("n = 1\nprint(n > 0 ? \"a\" : n < 0 ? \"b\" : \"c\")");
         Clean("n = 1\nprint(\"{(n > 0 ? 1 : 2)}\")");
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nx = n > 0 ? 1 : \"a\"\nprint(x)"));
-        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("n = 1\nx = n > 0 ?\n    \"a\" : 2\nprint(x)")); // at the side after the `:`
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("n = 1\nx = n > 0 ? \"a\" :\n    2\nprint(x)")); // at the side after the `:`
+        Assert.Equal([(ErrorIds.TypeMismatch, 4)], Errors("n = 1\ns = \"a\"\nx = n > 0 ? s :\n    n +\n    1 +\n    2\nprint(x)")); // at its first line (E1)
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nint x = n > 0 ? 1 : 2.5\nprint(x)"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nprint(n ? 1 : 2)")); // C3
 
@@ -3670,6 +3711,10 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("m = 2.5m\nprint(\"{m:x2}\")"));
         Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("double? d = null\nprint(\"{d:X}\")"));
         Assert.Equal([(ErrorIds.FormatMismatch, 3)], Errors("s = \"a\"\nprint(\n    \"{s:F2}\")")); // at the hole's line
+        // in a `"""` block across lines, at the hole's line and not the block's first: a hole closes on its line (E4), which holds its
+        // format, the line of `unknown-format`, and its value's node, the line of `format-mismatch` (E1's smallest part that is wrong)
+        Assert.Equal([(ErrorIds.UnknownFormat, 3)], Errors("n = 5\nprint(\"\"\"\n    {n:Q}\n    \"\"\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 3)], Errors("s = \"a\"\nprint(\"\"\"\n    {s:F2}\n    \"\"\")"));
         Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("s = \"a\"\nLog.Information(\"s {s:F2}\")")); // in a log call's template
     }
 
@@ -6964,6 +7009,12 @@ public sealed class CheckerTests
         Assert.Empty(Errors("f = (int x) => x * 2\nxs = [1]\nprint(xs.Select(f))\nprint(xs.Select(x => xs.Count + x))"));
         Assert.Empty(Errors("mut xs = [1]\nprint(xs.Select(x => xs.Count + x))"));
 
+        // M7: an argument that changes the list a query is called on, read before the argument runs, is `changed-while-held`, as for a
+        // search; the function it gives taken on a line before reports nothing (issue 39, comment 7310839439)
+        const string picked = "(int) => int Pick(mut List<int> ys) {\n    ys = [0]\n    return x => x + 1\n}\n\nmut xs = [1]\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 7)], Errors(picked + "print(xs.Select(Pick(mut xs)))"));
+        Assert.Empty(Errors(picked + "f = Pick(mut xs)\nprint(xs.Select(f))"));
+
         // the result types: a list of what the selector gives, the item type's sum, `T?` for `Min`, `Max` and the fold with no seed, the
         // seed's type for the fold from it, and the list's own type for `OrderBy`
         Assert.Empty(Errors("List<string> a = [1].Select(x => \"{x}\")\nint? b = [1].Min()\nlong c = [1L].Sum()\nList<int> d = [2, 1].OrderBy(x => x)\nstring e = [1].Aggregate(\"\", (acc, x) => \"{acc}{x}\")\nint? f = [1].Aggregate((p, q) => p + q)\nbool g = [1].Any()\nprint(a)\nprint(b)\nprint(c)\nprint(d)\nprint(e)\nprint(f)\nprint(g)"));
@@ -7004,6 +7055,20 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [[1]]\nprint(xs.Min())"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.OrderBy(x => [x]))"));
         Assert.Empty(Errors("int? Pick(int x) {\n    return null\n}\n\nprint([1].OrderBy(x => Pick(x)))"));
+    }
+
+    [Fact]
+    public void A_fold_with_no_seed_refuses_a_list_of_a_nullable_item_type()
+    {
+        // X12: `Aggregate(func)` on a list of a nullable item type is `type-mismatch`, by place and by name, as `Min` and `Max` refuse that
+        // list, since its null would not say whether the list was empty or the fold gave null (the owner, 2026-12-01, issue 39, comment
+        // 7316469315, "Refuse, as Min/Max (Recommended)")
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1, null]\nprint(xs.Aggregate((a, b) => b))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1, null]\nprint(xs.Aggregate(func: (a, b) => b))"));
+
+        // the controls: the fold from a seed takes such a list, and the fold with no seed takes a list of a type that is not nullable
+        Assert.Empty(Errors("List<int?> xs = [1, null]\nprint(xs.Aggregate(0, (acc, x) => acc + (x ?? 0)))"));
+        Assert.Empty(Errors("List<int> xs = [1, 2]\nprint(xs.Aggregate((a, b) => a + b))"));
     }
 
     [Fact]
@@ -9545,6 +9610,16 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("n = 3\nparallel {\n    a = 1\n    if n > 1 {\n        print(a)\n    }\n}\nprint(a)\n"));
         Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("int Apply(() => int f) => f()\n\nparallel {\n    a = 1\n    b = Apply(() => a)\n}\nprint(a + b)\n"));
         Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("parallel {\n    a = 1\n    parallel {\n        b = 2\n        c = a\n    }\n}\nprint(b + c)\n"));
+
+        // a name a statement declares in a block of its own is the statement's, beside a statement after it that declares the same name
+        Assert.Empty(Errors("n = 3\nparallel {\n    if n > 1 {\n        a = 1\n        print(a)\n    }\n    a = 2\n}\nprint(a)\n"));
+    }
+
+    [Fact]
+    public void Every_statement_of_a_parallel_block_starts_with_it_so_that_one_that_ends_leaves_the_others_reached()
+    {
+        // F3, N3 with Z1: the statement after a `throw` is reached, so what holds at its loop's `break` holds after the loop
+        Clean(Email + "data Stop(int N)\n\nparallel {\n    throw Stop(1)\n    for i in [1] {\n        mut e = Email(i)\n        while true {\n            if e != null {\n                break\n            }\n            e = Email(1)\n        }\n        print(e.Bytes.Count)\n    }\n}\n");
     }
 
     [Fact]
@@ -9575,7 +9650,7 @@ public sealed class CheckerTests
     [Fact]
     public void What_this_build_does_not_read_in_a_parallel_block_is_not_supported()
     {
-        // Z1 (#525, Q14 (a), the default while the question is open): a `return` or a `break` that leaves a statement, where one of a loop
+        // Z1 (the owner, #525, comment 7253279135, Q14, "not supported (Recommended)"): a `return` or a `break` that leaves a statement, where one of a loop
         // inside the statement stays the loop's; Z5: `move` of a variable from before the block, and a method of the actor around it
         NotSupportedAt(4, "Z1", "int F(int n) {\n    parallel {\n        if n > 1 {\n            return n\n        }\n        m = 1\n    }\n\n    return m\n}\n\nprint(F(1))\n");
         NotSupportedAt(4, "Z1", "for i in [1, 2] {\n    parallel {\n        if i > 1 {\n            break\n        }\n        m = i\n    }\n    print(m)\n}\n");
@@ -9607,7 +9682,8 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate())\n"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (acc, x) => x))\n"));
         Assert.EndsWith("(Z9, D11)", ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(start: 0, func: (a, b) => a + b))\n"));
-        Assert.EndsWith("(Z9, F11)", ErrorText("xs = [1]\nfold = (int a, int b) => a + b\nprint(xs.Parallel().Aggregate(\"\", fold))\n"));
+        Assert.Equal("the parameter `a` is an `int` where `(string, int) => string` passes a `string` (F11)",
+            ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (int a, int b) => a + b))\n"));
         Assert.Equal("bool", TypeOf("b = [1, 2].Parallel().OrderBy(x => -x).All(x => x > 0)\nprint(b)\n", "b"));
         Assert.Empty(Errors("xs = [1, 2]\nxs.Parallel().ForEach(x => print(x))\n"));
         Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print([1].Parallel().Count())\n"));
@@ -9642,24 +9718,47 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_change_of_the_list_a_parallel_view_reads_in_an_argument_of_its_read_is_changed_while_held()
+    {
+        // M7, Z9: a view reads the list it was opened on at the read that ends it, so a seed of `Aggregate` that changes that list, through a
+        // `Where` or `Select` between, is `changed-while-held` at the read, as the list's own `Aggregate` is; a seed that changes another
+        // list is clean. Without the refusal the fold read the list's freed block (21 for [1, 2, 3] from a seed of 0)
+        const string reset = "int Reset(mut List<int> ys, mut List<int> k) {\n    ys = [100, 200]\n    k = [7, 7, 7]\n    return 0\n}\n\n"
+            + "mut keep = List<int>()\nmut xs = [1, 2, 3]\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Parallel().Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Parallel().Where(x => x > 1).Select(x => x * 2).Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
+        Assert.Empty(Errors(reset + "mut other = [4]\nprint(xs.Parallel().Aggregate(Reset(mut other, mut keep), (a, b) => a + b))\nprint(other.Count)\n"));
+
+        // Z10: a body runs where the view is read, after the seed, and reads what it captured in place, so a seed that changes a list a
+        // body reads is `changed-while-held` too; a list the bodies read and the seed leaves is clean
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(reset + "mut zs = [5]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut zs, mut keep), (a, b) => a + b))\n"));
+        Assert.Contains("a lambda that reads `zs`", ErrorText(reset + "mut zs = [5]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut zs, mut keep), (a, b) => a + b))\n"), StringComparison.Ordinal);
+        Assert.Empty(Errors(reset + "zs = [5]\nmut other = [4]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut other, mut keep), (a, b) => a + b))\nprint(other.Count)\n"));
+    }
+
+    [Fact]
     public void What_this_build_does_not_read_of_a_parallel_view_is_not_supported()
     {
-        // Z10 (Q15 (a), which the owner chose in issue 525, comment 7253279135): a view stands only before a member and as the collection of a `for`
-        // loop; Z9: `Min`, `Max` and `Aggregate` with no seed of a nullable type, and `Sum` of a narrow integer and of a `decimal`; Z12: a body that is a variable, a body
-        // that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
-        // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union
+        // Z10: a view stands only before a member and as the collection of a `for` loop, this build's own reading, marked assumed in Z10,
+        // while its bodies run one after another on the caller's thread (Q15 (a), which the owner chose in issue 525, comment 7253279135);
+        // Z9: `Min`, `Max` and `Aggregate` with no seed of a nullable item type, and `Sum` of a narrow integer and of a `decimal`; Z12: a body
+        // that is a variable, a body that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
+        // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union, a nullable type among
+        // them, so that `Max` of a selector that gives an `int?` is Z13's
         NotSupportedAt(1, "Z10", "v = [1, 2].Parallel()\nprint(1)\n");
         NotSupportedAt(1, "Z10", "print([1, 2].Parallel())\n");
         NotSupportedAt(3, "Z10", "int Count(List<int> xs) => xs.Count\n\nprint(Count([1].Parallel()))\n");
         Assert.Empty(Errors("for x in [1, 2].Parallel() {\n    print(x)\n}\nprint(([1, 2].Parallel()).Sum())\n"));
         NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Min() == null)\n");
+        NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Max() == null)\n");
         NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate((a, b) => a) == null)\n");
         Assert.Empty(Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate(0, (acc, y) => acc + (y ?? 0)))\n"));
-        NotSupportedAt(3, "Z13", "int? Maybe(int x) => x\n\nprint([1, 2].Parallel().Max(x => Maybe(x)) == null)\n");
         NotSupportedAt(2, "Z9", "byte a = 1\nprint([a].Parallel().Sum())\n");
         NotSupportedAt(2, "Z9", "decimal d = 1.5\nprint([d].Parallel().Sum())\n");
         Assert.Empty(Errors("long a = 1\nprint([a].Parallel().Sum())\nprint([1.5].Parallel().Sum(x => x * 2.0))\n"));
         NotSupportedAt(2, "Z12", "f = (int x) => x * 2\nprint([1, 2].Parallel().Sum(f))\n");
+        NotSupportedAt(3, "Z12", "xs = [1]\nfold = (string a, int b) => \"{a}{b}\"\nprint(xs.Parallel().Aggregate(\"\", fold))\n");
         NotSupportedSeeingStdAt(4, "Z12", "actor A {\n    pub int Get() => 1\n\n    pub int Go() => [1, 2].Parallel().Sum(x => x + Get())\n}\n\na = spawn A()\nprint(a.Go())\n");
         NotSupportedSeeingStdAt(4, "Z12", "actor B {\n    int n = 1\n\n    pub int Go() => [1, 2].Parallel().Sum(x => x + n)\n}\n\nb = spawn B()\nprint(b.Go())\n");
         var pointer = Assert.Single(NotSupported(PointerAttempt + "mut long word = 5\nptr = &word\nprint([1].Parallel().Sum(x => Look(ptr)))\n", "raw"));
@@ -9673,5 +9772,6 @@ public sealed class CheckerTests
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().OrderBy(x => r).ToList().Count)\n");
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().Sum(x => r))\n");
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().Min(x => r) == null)\n");
+        NotSupportedAt(3, "Z13", "int? Maybe(int x) => x\n\nprint([1, 2].Parallel().Max(x => Maybe(x)) == null)\n");
     }
 }

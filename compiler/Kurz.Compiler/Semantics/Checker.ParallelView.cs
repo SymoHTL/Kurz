@@ -4,7 +4,7 @@ namespace Kurz.Compiler.Semantics;
 
 /// <summary>
 /// Chapter 22: the parallel view <c>xs.Parallel()</c> of a list (Z9). <c>Select</c>, <c>Where</c> and <c>OrderBy</c> give a view, and
-/// <c>ToList</c>, <c>ForEach</c>, <c>Sum</c>, <c>Any</c>, <c>All</c>, <c>Aggregate</c> and a <c>for</c> loop read it. A view stands
+/// <c>ToList</c>, <c>ForEach</c>, <c>Sum</c>, <c>Min</c>, <c>Max</c>, <c>Any</c>, <c>All</c>, <c>Aggregate</c> and a <c>for</c> loop read it. A view stands
 /// only before one of its members and as the collection of a <c>for</c> loop, so that it is read where it is written and once (Z10).
 /// A body takes a mutable class instance, captured or as its item, only after <c>copy</c>, by the crossing rule of a message's
 /// arguments (Z12, U12), and a body whose result is a union, whose error case the read would take out, is <c>not supported</c> (Z13).

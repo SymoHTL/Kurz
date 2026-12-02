@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: X12
+
+List<int?> xs = [1, null]
+// a nullable number is no number the sum adds
+print(xs.Sum())

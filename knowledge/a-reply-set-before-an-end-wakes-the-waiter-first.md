@@ -8,7 +8,7 @@ metadata:
 ## What happened
 
 The child of an `attempt` ends after its one message (`AttemptNew` sets its ENDING bit), and so does
-the child of a statement of a `parallel` block, which is an `attempt`'s child (`ParallelNew`). Its end
+the child of a statement of a `parallel` block, which `ParallelNew` builds with the same bit. Its end
 ends its children (U13): `Run` reads the bit once the activation returned and calls `EndActor`, which
 calls `EndChildren`. The message's function, emitted by `AttemptRun` and `ParallelRun`, sets the
 reply (`Replied`) before it returns, and the reply wakes the code that waits. On one thread the woken
@@ -23,8 +23,8 @@ but 2 runs of that case, and in all but 5 runs of
 `w = attempt { spawn Worker() } else { Crashed c => spawn Worker() }` followed by `print(w.Get())`.
 Each of the other runs ended with exit 0 and the actor's answer.
 
-The message functions now end the child's children before they take the reply off the message
-(`ChildrenEnded`), and the child's end finds none left.
+Since pull request 701 the message functions end the child's children before they take the reply off
+the message (`ChildrenEnded`), and the child's end finds none left.
 `ThreadsTests.An_actor_a_statement_of_a_parallel_block_spawns_has_ended_when_the_code_after_the_block_calls_it_on_worker_threads`
 and `ThreadsTests.An_actor_the_block_of_an_attempt_spawns_has_ended_when_the_code_after_the_attempt_calls_it_on_worker_threads`
 make the old order in every run: their edit of the runtime has the child's thread wait 50 ms between
@@ -47,8 +47,9 @@ answer.
 ## How to apply
 
 - Before a reply, a signal or a store wakes a waiter, read what the waiter's first act reads, and make
-  each end, free or count it reads before the wake. An end that the woken actor's own thread makes
-  after the wake is a race on worker threads, however short the gap.
+  each end, free or count it reads before the wake. An end that the thread of the replying actor, the
+  child whose reply wakes the waiter, makes after the wake is a race on worker threads, however short
+  the gap.
 - Hold the order with a test whose edit of the runtime widens the gap in every run, as
   [a free a parked thread holds is made by no thread](a-free-a-parked-thread-holds-is-made-by-no-thread.md)
   does, and prove the test red by taking the fix out.
@@ -57,5 +58,7 @@ answer.
 
 `compiler-tests`, the gate of the `gates` job on Linux, through the three tests named in "What
 happened", for the child of an `attempt` and of a statement, and for a crash. `ThreadsTests` runs no
-program on Windows, so `compiler-windows` runs none of them. Another reply set before an end that its
-waiter reads is a `judgment step` of the review.
+program on Windows, where its `Ran` gives null (read on 2026-12-02), so `compiler-windows` runs none of
+them, and `compiler-arm` runs none either: the filter of `tools/compiler_gate.py --arm` (`ARM_FILTER`)
+names no test of `ThreadsTests`. Another reply set before an end that its waiter reads is a
+`judgment step` of the review.

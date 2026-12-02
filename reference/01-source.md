@@ -487,6 +487,22 @@ List<long> big = [2147483647 + 1]
 print(big)
 ```
 
+Case: [types/conditional-literal-reach.kz](../corpus/types/conditional-literal-reach.kz)
+```kurz
+// an integer literal beside a `uint` side takes `uint`, as a literal operand does, so the conditional is a `uint`
+uint u = 7
+x = u > 1 ? 1 : u
+uint y = x
+print(y)
+```
+
+Case: [types/conditional-byte-reach.kz](../corpus/types/conditional-byte-reach.kz)
+```kurz
+// an integer literal beside a `byte` side takes the `byte`'s type, as a literal operand does, and 300 does not fit it
+byte b = 2
+print(b > 1 ? 300 : b)
+```
+
 ### L11 (decided, §4) Number literals
 
 Number literals take every form C# gives them: decimal digits; hexadecimal digits after `0x` or `0X` and

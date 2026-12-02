@@ -1,0 +1,27 @@
+// expect: output
+// | 1
+// | else 3
+// | c
+// allow: keywords
+// rules: J2
+
+// the group's code holds a list and an index, each `[` and `]` of them skipped as a pair, so the group ends at the `]` after its block
+keyword unless <bool ok> <block body> [else <block other>] {
+    if !ok {
+        body
+    } [else {
+        xs = [3, 4]
+        print("else {xs[0]}")
+        other
+    }]
+}
+
+unless false {
+    print(1)
+}
+
+unless true {
+    print(2)
+} else {
+    print("c")
+}

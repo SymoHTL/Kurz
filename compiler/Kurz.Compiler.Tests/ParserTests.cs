@@ -1671,9 +1671,13 @@ public sealed class ParserTests
     [Fact]
     public void A_conditional_in_a_hole_stands_in_parentheses()
     {
-        // T40 (assumed: Q-A of issue 626, comment 7256204901, at its default): a `:` in a hole starts its format, as in C#
+        // T40 (assumed: Q-A of issue 626, comment 7256204901, at its default): a `:` in a hole starts its format, as in C#; the `?` the
+        // error names is a conditional's, where the parse of the expression before the `:` meets one, so that N5's `?[` and a nullable
+        // type argument before a format are no conditional's
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(\"{n > 0 ? 1 : 2}\")"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(\"{xs?[0] > 0 ? 1 : 2}\")"));
         Assert.Empty(Errors("print(\"{(n > 0 ? 1 : 2)}\")"));
+        Assert.Empty(Errors("print(\"{xs?[0]:D3}{List<int?>().Count:D3}\")"));
     }
 
     /// <summary>The expression's text and the format of each hole of the string the first statement's call takes.</summary>
@@ -1688,9 +1692,11 @@ public sealed class ParserTests
     public void A_hole_s_format_runs_from_its_first_colon_outside_brackets_to_its_end()
     {
         // X13 (issue 626, Q4): the expression ends at the first `:` that stands outside its parentheses, brackets and braces, as C#'s
-        // interpolation reads it, and the rest of the hole is its format, which the checker reads; a `:` inside them is the expression's
+        // interpolation reads it, and the rest of the hole is its format, which the checker reads; a `:` inside them is the expression's,
+        // and so is a `:` in a char literal, a part of the literal's token
         Assert.Equal([("n", "F2"), ("n", null)], Holes("print(\"{n:F2} {n}\")"));
         Assert.Equal([("xs[i]", "D3"), ("F(a: 1)", "X"), ("(c ? 1 : 2)", "D2")], Holes("print(\"{xs[i]:D3}{F(a: 1):X}{(c ? 1 : 2):D2}\")"));
+        Assert.Equal([("c == ':'", null), ("xs?[0]", "D3"), ("List<int?>().Count", "D3")], Holes("print(\"{c == ':'}{xs?[0]:D3}{List<int?>().Count:D3}\")"));
         Assert.Equal([(" n ", "D2"), ("n", "F2:G"), ("n", "")], Holes("print(\"{ n :D2}{n:F2:G}{n:}\")"));
         Assert.Empty(Errors("print(\"{n:F2:G}\")")); // the checker refuses the format
     }
@@ -1742,6 +1748,33 @@ public sealed class ParserTests
         Assert.Equal([(ErrorIds.BracesRequired, 1)], diagnostics.Items.Select(d => (d.Id, d.Line)));
         Assert.Equal("(call print (int 9))", SyntaxPrinter.Print(tree));
         Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("if x = 1 {\n}"));
+    }
+
+    [Fact]
+    public void A_contract_or_a_test_s_parameters_over_two_lines_are_braces_required_at_the_first_line()
+    {
+        // C1: `requires` after a function's parameters is `braces-required` at the first line of its signature, as for its body
+        // (proposed: a reading of the build), and a test's parameters after its name at the line of its name, as for its block
+        // (assumed in record section 11: a reading of the build), where the parameters run over two lines; for the test the line of
+        // the name is the error's, and the recovery passes over the second line inside the parentheses, so that the error stays the
+        // construct's one (E1, issue 702)
+        Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("int Half(int n,\n    int m) requires n >= 0 {\n    return n / 2\n}"));
+        Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("test \"halves\" (int n,\n    int m) {\n    check n / 2 <= n\n}"));
+    }
+
+    [Fact]
+    public void A_closer_missing_on_a_line_whose_parenthesis_runs_on_is_one_error_and_the_statement_after_it_parses()
+    {
+        // E1 with L4 (issue 702): a `)` or `]` expected on a line whose parenthesis or bracket closes on a line after it is the
+        // statement's one error; the recovery reads the line break inside them as L4 does, and the statement after the closer parses
+        var (tree, diagnostics) = Parse("(int n,\n    int m)\nprint(1)");
+        Assert.Equal([(ErrorIds.Syntax, 1)], diagnostics.Items.Select(d => (d.Id, d.Line)));
+        Assert.Equal("(call print (int 1))", SyntaxPrinter.Print(tree));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(1 2,\n    3)\nprint(4)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("xs = [1 2,\n    3]\nprint(4)"));
+        // a `)` that stands on no line after the error leaves the recovery at the end of the error's line, so that the statements
+        // after it parse and the mistake of the third line is its own error
+        Assert.Equal([(ErrorIds.Syntax, 1), (ErrorIds.Syntax, 3)], Errors("print(1 2\nprint(3)\nprint(4 5)"));
     }
 
     [Fact]

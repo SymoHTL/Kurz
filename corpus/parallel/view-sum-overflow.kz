@@ -1,0 +1,7 @@
+// expect: throws overflow at 7
+// build: test
+// rules: Z9
+
+xs = [2147483647, 1]
+// a view's sum keeps the item type and overflows as `+` does
+print(xs.Parallel().Sum())

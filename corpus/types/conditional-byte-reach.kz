@@ -1,0 +1,6 @@
+// expect: error constant-overflow at 6
+// rules: T40, L17
+
+// an integer literal beside a `byte` side takes the `byte`'s type, as a literal operand does, and 300 does not fit it
+byte b = 2
+print(b > 1 ? 300 : b)

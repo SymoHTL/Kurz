@@ -6,7 +6,7 @@ using UnionType = Kurz.Compiler.Semantics.UnionType;
 namespace Kurz.Compiler.Emit;
 
 /// <summary>
-/// Chapter 22: the block <c>parallel { ... }</c> of two or more statements, each run as the block of an <c>attempt</c> runs (section 6,
+/// Chapter 22: the block <c>parallel { ... }</c>, each of its statements run as the block of an <c>attempt</c> runs (section 6,
 /// "Copy in, take over out": the owner, 2026-11-29, issue 525, comment 7253577417), as rayon's <c>join</c> runs its closures on the
 /// threads of its pool: a child of its own (the runtime's <c>ParallelNew</c>), a heap of its own (<c>ParallelHeapNew</c>), and a
 /// function of its own, whose environment holds what it takes from before the block (<see cref="Enclosed"/>), copied deep into that
@@ -14,7 +14,9 @@ namespace Kurz.Compiler.Emit;
 /// waits for every statement in the order they are written (<c>ParallelWaited</c>); where one did not end, the first in that order
 /// raises its crash (Z7; <c>ParallelCrashed</c>), else the heap of the code takes over each statement's heap with no copy
 /// (<c>std.HeapTake</c>), the error case of the first statement that gave one leaves the function (Z6), and the values each declared
-/// stand in variables of the code (Z2). A one-statement block runs where it stands.
+/// stand in variables of the code (Z2). The one statement of a block of one runs so too, as a child that an actor it spawns ends with
+/// (Z1; section 6, "Reads and memory", comment 7254363008), while such a block splits no work, so that it alone makes a program read no
+/// <c>KURZ_THREADS</c> (U35).
 /// </summary>
 public sealed partial class Emitter
 {
@@ -51,10 +53,9 @@ public sealed partial class Emitter
     /// </summary>
     private void EmitParallel(Block p)
     {
-        if (p.Statements.Count < 2)
+        if (p.Statements.Count == 0)
         {
-            EmitStatements(p.Statements);
-            return;
+            return; // a block of one statement runs it as a child too, so that an actor it spawns ends with it (Z1)
         }
 
         var read = Model.ParallelOf(p);
@@ -404,7 +405,8 @@ public sealed partial class Emitter
     });
 
     /// <summary>
-    /// U37, Z1: the function that drops the message of a statement unrun, the third of its table: the message's block freed, and nothing of
+    /// U37, Z1: the function that drops the message of a statement unrun, the third of its table: the message's block freed, which
+    /// <c>std.Free</c> gives back to the heap it came from, the child's, and not to the heap of the thread that drops it, and nothing of
     /// the statement's heap, which holds the function value's environment and which the code around the block frees whole as it reads the
     /// drop (<c>ParallelWaited</c>), so that no thread writes it after that code read the reply.
     /// </summary>

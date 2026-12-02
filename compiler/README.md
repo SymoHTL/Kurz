@@ -804,8 +804,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   take before the range, as C#'s `Parse` does, and whose case `ParseError` writes the words of its kind (X7); `double.Parse(s)` and `float.Parse(s)`,
   which the standard library's `ParseDouble` and `ParseFloat` read as Rust's `parse` reads an `f64` and an `f32`, the
   digits read 8 at a time, as Rust's `try_parse_digits` reads them, with .NET's `,` among those before the point, and
-  past 19 digits the first 19 read again, as Rust's `parse_partial_number` reads them, 8 at a time, where fewer than 19
-  stand before the point only the fraction's digits that make up the 19, added to the sum the first read made of those
+  past 19 significant digits, counted from the first digit that is not 0, the first 19 read again, as Rust's
+  `parse_partial_number` reads them again, but 8 at a time where Rust reads one at a time, where fewer than 19
+  significant digits stand before the point only the fraction's digits that make up the 19, added to the sum the first read made of those
   before it, and where a `,` stands among 19 or more before the point one at a time, then Clinger's fast path, Eisel-Lemire's with the 128-bit powers of five the emitter computes
   as fast_float's table holds them and writes into the program once, `parse.fives`, and the slow path over at most 768
   digits in a buffer the emitter's helper `parse.double` or `parse.float` takes on the stack, the result the nearest
@@ -2292,7 +2293,7 @@ choice Rust refuses raises `invalid-ordering-at-run-time` at the call's line (`E
 `EmitterTests` pins the instructions and the choice). A view crossing into an actor, or out of one as
 a waiting call's result, is the checker's `pointer-crosses`, as a pointer's crossing is (U12, R19).
 
-A `parallel` block (Z1) of two or more statements is emitted as one child for each statement, made as
+A `parallel` block (Z1) is emitted as one child for each statement, made as
 an `attempt`'s child is (`ParallelNew`, U46), in `Emit/Emitter.Parallel.cs`: each statement is a function
 of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out)`, which gives the result of the function
 around the block where that is a union, so that a case the statement does not keep leaves through it,
@@ -2309,8 +2310,9 @@ ended or was dropped at its deadline, it takes over the heaps of those that ran,
 raises, at that statement's line, the crash of the earliest such statement (`ParallelCrashed`),
 `actor-gone` or `call-timeout` (Z7). A fall of the code while it waits on a statement, a crash of a
 call of its chain, takes the replies of the statements after it off their messages
-(`ParallelUnhooked`), since their replies stand in the frame the fall gives back. A block of one
-statement is emitted as that statement in place. What this build leaves: a statement's heap that the
+(`ParallelUnhooked`), since their replies stand in the frame the fall gives back. The one statement
+of a block of one is emitted as a child too, so that an actor it spawns ends with it (Z1), and such a
+block splits no work: alone, it makes a program read no `KURZ_THREADS` (U35). What this build leaves: a statement's heap that the
 fall finds unstarted, or answered and not taken, is not freed; and the trace of a statement's crash
 names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
 2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").
@@ -2321,7 +2323,10 @@ a sorted copy, through the helpers of the list's own `Where` and `SortBy` (X8), 
 its selector's results; `ToList` gives the last such list, or the view's list with a count of its own
 where no member made one, a `for` loop reads that list as a list's loop does, `ForEach`, `Sum`, `Any`
 and `All` call their body on each item in the input's order, `Any` and `All` ending at the first item
-that settles them, and `Aggregate` folds the list through the list's own fold, in both its forms (X12). Each list a member made is released once the member after it has read it.
+that settles them, `Min` and `Max` give the least or the greatest value as a sort orders it, or `null` for
+no items (Z9, X8), and `Aggregate` folds the list through the list's own fold, in both its forms (X12). Each list a member made is released once the member after it has read it.
+Each member's body is made where it stands, in the order written, and the bodies run where the view is
+read, after the read's own arguments, so that the seed of `Aggregate` runs before them (D11, Z10).
 No thread, split or heap is made for the view (issue 525, comment 7250308116, Q15 (a), which the owner
 chose in comment 7253279135; the record's section 6, "Threads").
 
@@ -2365,7 +2370,8 @@ command line, the environment or the clock, and a log call, in a build for Windo
 map, a field or a union and a lambda that reads a variable of a vector's type, whose places are not
 aligned to it, and on a 64-bit Arm machine a test of a class under `Arm`, whose intrinsics are not
 built (R18), and an `asm`, whose operands the checker reads for x86-64 alone (R11), where a `naked` function, whose
-operands are `sym` and `const` alone, builds (R12), and a construct of the other chapters the
+operands are `sym` and `const` alone, builds (R12), a `break` with a value out of a guarded block, whose
+function holds no slot of the `loop` its caller runs (C11), and a construct of the other chapters the
 checker does not read. The line
 is the one where code first needs the construct or the type, in the words of the part the emitter
 does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a call on a socket or a file that a
@@ -3046,8 +3052,9 @@ the checker and the emitter read as code written by hand (J3, J4):
 - each template is read at its declaration as the first level, each use inside an expansion is one more
   level, and a use past 64 levels is `keyword-depth`; a keyword whose template reaches a use of itself is
   `keyword-depth` at that use (J8, Q20 (a));
-- a use of a keyword whose pattern was not read is passed over to the end of its statement and stands as
-  an empty block (E1).
+- a use of a keyword whose pattern was not read is passed over to the end of its statement, or, where an
+  expression stands, to a `,` or a closing bracket of the expression around it, and stands as an empty
+  block (E1).
 
 A use where an expression stands (J11) is matched against its pattern to the pattern's end, with no end of
 its line after it, and stands in the tree as a `KeywordExpression`, which holds the block it fills, made
@@ -3060,7 +3067,10 @@ is `reserved-word` (J9). The checker reads the block in a scope of its own, the 
 last as statements and the last against what the place around the use expects, its type the use's and
 no constant, and the walk of `changed-while-held` counts the changes of every statement of the block, as
 of an arm of `else` (M7); it reads the file's keywords before any expression, so that a use in a default
-meets the default's own error. The emitter runs the statements where the use is evaluated, after the
+meets the default's own error. A use whose statements end, a `return` among them, ends the statement that
+holds it where that statement runs it on every path, as a block statement that ends does (F3): through
+operands, a call's arguments, a member's target and an index, and never through the right side of `&&`,
+`||` and `??`, a conditional's sides, what a chain of `?.` or `?[` skips or a lambda's body. The emitter runs the statements where the use is evaluated, after the
 operands on its left, holds the block's variables to its end and stores the value in a slot that the code
 after the block reads, as an arm's value of a `match` is.
 
@@ -3077,10 +3087,27 @@ of a type that is no `List` of one item type, and at the `into` for a list the f
 or not at all. The checker reads each entry as a use where an expression stands, against the list's item
 type, and holds it to a value the build computes (`CheckEntries`, `BuildKnown`): a constant, a `data` value
 of such values, a lambda that captures nothing, and a name the block binds to such a value before its last
-statement; a call, a lambda that captures a variable and arithmetic on a slot's value are
-`keyword-entry-value` at the use (Q34 (a), Q41). A change of the list is `mut-required`, as of any variable
-declared without `mut` (Q39 (a)). The emitter makes the list where it is declared, as it makes a list
-literal.
+statement; a call of a function, a lambda that captures a variable, an operator on a name, a string with a
+hole and a member read are `keyword-entry-value` at the use (Q34 (a), Q41). Before any entry, the checker
+reads the value of each template with `into` once, its expression slots variables of their types, and one
+that ends in a call with no value is `keyword-place` at the declaration, whether or not the file uses the
+keyword (`RefuseEntriesWithoutValue`). A change of the list is `mut-required`, as of any variable declared
+without `mut` (Q39 (a)). The emitter lays the list out as constant data (`EntryList`, the owner,
+2026-12-01, issue 39, comment 7326739204, "Build it as data now"): one block of the module whose count
+is `long.MinValue`, the mark of D8's constant, its items each entry's value as a constant, a `data` block an
+entry holds a constant of its own with the same mark and a lambda's entry its code with no environment, so
+that nothing runs at the program's start. The standard library's `ListRetain`, `ListRelease`, `ListCopy`,
+`ListReserve` and `BytesReserve` change no marked count, `ListShared` reads a marked block as held by others,
+so that a write copies it first, `CopyList` gives it to an actor's heap as it is, the retain and release of a
+`data` family test the mark where a list keywords fill can hold one of its blocks (`HoldsConstants`), and a
+loop that takes such a list empties the places of a copy of it (`Unmarked`). A value of a case of a union
+that keeps its tag, `"a"` where a `string?` is required, is a structure of the union's size and alignment
+with the case's number as its tag and the value at the room's offset (`Layout.Fill`), and a list or a block
+that holds one is a structure of those types, of the same layout. A `data` value with fields in its body
+holds the constant each initializer folds to, which the checker reads again with the fields before it bound
+as constants (`Checker.FoldBody`); an initializer that folds to none makes the entry `keyword-entry-value`.
+An entry that converts into the item type, or a field's, other than as a constant converts, a union into
+another among them, is `not supported` at the entry.
 
 The parser says `not supported` to a repeated part of a
 pattern, an optional part inside another, a group inside a group and an expression slot inside an optional part (J2), and to a
@@ -3244,7 +3271,8 @@ that sit under a rule by its id. Every one is pinned by a test.
   `SemanticModelTests.The_copy_of_a_body_that_reads_its_type_keeps_the_word_before_an_argument`.
 - Recovery (no rule id): after an error the parser skips the rest of the statement, which is the
   rest of its line once every parenthesis, bracket and brace the statement opened is closed again,
-  and a block the statement opened, with an `else` clause after it, so that the next statement
+  one whose `)` or `]` the parser expected where it was not among them when that `)` or `]` stands
+  after the error, before the end of the block around the statement (issue 702), and a block the statement opened, with an `else` clause after it, so that the next statement
   parses on its own; a statement in place of a block (C1) is read as the block's one statement
   after the error; a line the lexer already flagged gets no second `syntax` from the parser,
   inside an interpolation too. After a stray `"""` in a block, or text beside an opening `"""`
@@ -3433,7 +3461,8 @@ each typed as its body and its slots give, `Min` and `Max` as a `T?` that is `nu
 `unknown-name` at another member (Z9); and what each body takes, its item and what it captures, by the
 block's crossing rule, `capture-needs-word` at a mutable instance read without `copy` (Z12, U12). It
 says `not supported` to a view that stands anywhere but before a member and as the collection of a `for`
-loop (Z10), to `Min` and `Max` of a nullable type and to `Sum` of a narrow integer or a `decimal` (Z9),
+loop (Z10), to `Min`, `Max` and `Aggregate(func)` of a nullable item type and to `Sum` of a narrow integer
+or a `decimal` (Z9),
 to a body that is no lambda written at the call (Z12), and to a body of `Select`, `OrderBy`, `Sum`,
 `Min` or `Max` whose result is a union (Z13).
 
