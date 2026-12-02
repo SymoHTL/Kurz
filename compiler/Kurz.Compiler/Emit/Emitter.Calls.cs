@@ -76,6 +76,7 @@ public sealed partial class Emitter
             CallKind.DataMethod => EmitDataMethodCall(c, info),
             CallKind.ListClear => EmitListClear(c),
             CallKind.ListIndexOf or CallKind.ListIndexOfRun => EmitListIndexOf(c, info.Kind == CallKind.ListIndexOfRun),
+            CallKind.ListContains => fn.Value($"icmp sge i32 {EmitListFind(c, run: false)}, 0"), // X14: found where `IndexOf` finds it (X9)
             CallKind.ListAddRange => EmitListAddRange(c),
             CallKind.ListReverse => EmitListReverse(c),
             CallKind.ListInsert => EmitListInsert(c, info),
@@ -105,6 +106,7 @@ public sealed partial class Emitter
                 or CallKind.FileSize or CallKind.FileExists or CallKind.FileModified or CallKind.DirectoryCreate or CallKind.DirectoryList or CallKind.DirectoryDelete
                 or CallKind.FileRead or CallKind.FileFill or CallKind.FileConsume or CallKind.FileSeek or CallKind.FileWrite or CallKind.FileClose or CallKind.TcpBind or CallKind.TcpConnect or CallKind.TcpAccept or CallKind.TcpSetReadTimeout or CallKind.TcpSetWriteTimeout or CallKind.TcpSetAcceptTimeout
                 or CallKind.TcpShutdownWrite or CallKind.TcpSetNoDelay or CallKind.TcpWriteWithin => EmitFileCall(c, info),
+            CallKind.FileReadAllLines => EmitReadAllLines(c, info),
             CallKind.StdinRead or CallKind.StdinReadLine or CallKind.StdinReadAll => EmitStdinCall(c, info),
             CallKind.CommandNew or CallKind.CommandAdd or CallKind.CommandArgs or CallKind.CommandStream or CallKind.CommandInput or CallKind.CommandTimeout or CallKind.CommandOutput or CallKind.CommandStatus or CallKind.CommandSpawn => EmitCommandCall(c, info),
             CallKind.ChildWait or CallKind.ChildWaitWithOutput or CallKind.ChildKill => EmitChildCall(c, info),

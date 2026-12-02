@@ -1312,7 +1312,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   items of a list, a list of one-byte items through the standard library's `Find`, as a string, a list
   of 64 bytes or more of an integer type of 2, 4 or 8 bytes or of `char`s through its `FindShort`,
   `FindInt` and `FindLong`, 16 bytes at a time where the CPU has SSE2 (R18), and a run of other items at
-  each position in turn, as Rust's `windows`; `AddRange(collection)`, which
+  each position in turn, as Rust's `windows`; `Contains(item)`, a `bool`, whether `IndexOf(item)`'s
+  search finds a position (X14); `AddRange(collection)`, which
   reads its argument first and holds it with a count of its own while the list makes room for all of its
   items at once, as Rust's `extend_from_slice`, so that `xs.AddRange(xs)` appends in the block's room, or
   grows the block, where only the list and the argument hold it, as Rust's `extend_from_within`, else
@@ -1544,7 +1545,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   room the list has, else 8192 bytes more, no more than the largest `int` of items leaves, while a read
   gives bytes; a list full at that size, or that holds the largest `int` of items, reads one byte more,
   none being the end of the file, and one added after room for it, which past the limit raises
-  `allocation-failed` (S6). `FileTests` pins what no case can: 200 opens of a
+  `allocation-failed` (S6); `File.ReadAllLines` is `std/`'s `FileReadAllLines`, which reads the file with
+  `File.ReadAll`, makes its bytes a string by `string.FromUtf8`, steps over a byte order mark at the start and
+  cuts a new string for each line at `\r\n`, `\n` and a lone `\r` (S29), and the emitter calls it with the
+  path, as it calls `RegexNew`. `FileTests` pins what no case can: 200 opens of a
   file, and the files and directories the calls on a path open for themselves, under a limit of 32
   descriptors, and the same files all held, which reach the limit; a close through a copy; a read,
   a pull, a write, an `Accept` and each setter that a close through another holder meets in flight, which the IR of the program
