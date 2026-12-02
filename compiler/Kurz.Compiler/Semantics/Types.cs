@@ -242,6 +242,16 @@ public sealed record ChildProcessType : KurzType
 }
 
 /// <summary>
+/// Z9: the parallel view <c>xs.Parallel()</c> of a list of <paramref name="Element"/>, and what its <c>Select</c>, <c>Where</c> and
+/// <c>OrderBy</c> give: a chain consumed by its read (section 6, "What a view gives"). It stands only before a member of the view and as
+/// the collection of a <c>for</c> loop (Z10), so that no variable, field, argument or result holds one.
+/// </summary>
+public sealed record ParallelViewType(KurzType Element) : KurzType
+{
+    public override string Text => $"parallel view of {Element.Text}";
+}
+
+/// <summary>
 /// A union (D9). The cases are flat and distinct, in the order written; the first is the success
 /// case of a result (O1). Two unions are one type when they have the same first case and the same
 /// other cases, in whatever order (D9, the owner, 2026-10-21): <c>List&lt;A | B | C&gt;</c> and
