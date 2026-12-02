@@ -393,6 +393,13 @@ public sealed partial class Checker
                 {
                     Report(ErrorIds.Syntax, hole.Expression.Line, "a call with a `void` success used as a value (O10)");
                 }
+                else if (hole.Format is { } format)
+                {
+                    if (!t.IsError)
+                    {
+                        CheckFormat(format, t.Type, hole.Expression.Line);
+                    }
+                }
                 else if (HoldsVector(t.Type))
                 {
                     NotSupported(hole.Expression.Line, VectorText);
