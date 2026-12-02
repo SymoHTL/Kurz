@@ -797,11 +797,16 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `index-out-of-range` where it reaches outside the string, read first, and else `not-char-boundary` where its start or
   then its end falls on a byte of the form 10xxxxxx, the runtime's `NotCharBoundary` writing the position on the line
   below the error line, as Rust's `&s[a..b]` reads a cut (X2, X10); an integer type's `Parse(s)`, which the standard
-  library's `ParseInteger` reads in C#'s Integer style, checking each digit against the type's range before it adds it,
-  as Rust's `from_str_radix` checks its multiplication, and reading a byte the form does not take before the range, as
-  C#'s `Parse` does, and whose case `ParseError` writes the words of its kind (X7); `double.Parse(s)` and `float.Parse(s)`,
+  library's `ParseInteger` reads in C#'s Integer style, adding the first 19 digits with no check, which a `ulong`
+  holds, as Rust's `from_str_radix` adds unchecked where the count of the digits proves that the type holds them, and
+  holding the number to the type's range once after them, then checking each digit past them against the range before
+  it adds it, as Rust checks its multiplication where the count does not prove it, and reading a byte the form does not
+  take before the range, as C#'s `Parse` does, and whose case `ParseError` writes the words of its kind (X7); `double.Parse(s)` and `float.Parse(s)`,
   which the standard library's `ParseDouble` and `ParseFloat` read as Rust's `parse` reads an `f64` and an `f32`, the
-  digits scanned once, then Clinger's fast path, Eisel-Lemire's with the 128-bit powers of five the emitter computes
+  digits read 8 at a time, as Rust's `try_parse_digits` reads them, with .NET's `,` among those before the point, and
+  past 19 digits the first 19 read again, as Rust's `parse_partial_number` reads them, 8 at a time, where fewer than 19
+  stand before the point only the fraction's digits that make up the 19, added to the sum the first read made of those
+  before it, and where a `,` stands among 19 or more before the point one at a time, then Clinger's fast path, Eisel-Lemire's with the 128-bit powers of five the emitter computes
   as fast_float's table holds them and writes into the program once, `parse.fives`, and the slow path over at most 768
   digits in a buffer the emitter's helper `parse.double` or `parse.float` takes on the stack, the result the nearest
   value, ties to the even one, with .NET's forms but a NUL after the number, which is `invalid digit`, as Rust reads
@@ -2024,7 +2029,7 @@ interpolation of one hole of a string takes a count of the string, a new value a
 makes one (the owner, 2026-10-29, "New value, as format!"), an interpolation of more pieces, or of one integer, writes
 them into one block of their bytes together, as Rust's `format!` writes into one `String`, an
 integer's digits in place, counted first, with no text of their own, and pieces of no bytes
-together are the empty string with no block; the text of a `data` value, of a map's entry and of
+together are the empty string with no block; a hole with a format (X13) is the string the runtime's `FormatLong`, `FormatULong`, `FormatHex`, `FormatDouble`, `FormatFloat` or `FormatDecimal` makes from the value's exact digits, rounded at the cut as .NET rounds them, a temporary of its statement, after a test of null for a nullable number; the text of a `data` value, of a map's entry and of
 an `IoError`, an `EnvError` and a `HexError` is written into one block the same way, as Rust's
 `Debug` writes a value's parts into one `String`, and the helper that makes the text of a
 list or of a `data` value lets go of each text it joined after its block is written. The runtime
@@ -2051,7 +2056,23 @@ works the lists off before it returns, so that a chain of any length is freed wi
 the nesting of the types in it and nothing allocated (the owner, 2026-11-01, "Iterative, never
 crashes"); the lists and the flag of a release under way are the thread's own, since an instance is
 reached from its actor's thread alone (section 3). So the fields of one instance are let go of in their
-order, and an instance one of them held last is freed after it, not in the middle of it. No count of an
+order, and an instance one of them held last is freed after it, not in the middle of it. The fields
+that put a value on a work list are let go of after the others and in the reverse order, a plain data
+value's parts split the same way, and a list's items, a map's entries and a closure's captures that
+do are walked back to front, so that the lists, last in first out, end the values of one type in the
+fields' order, depth-first (section 3: the owner, 2026-11-05, issue 39, comment 6659239659); a release
+that may run outside one under way, of a list, a map, a closure or a plain value, holds the lists
+while it walks and works them off after, so that its items end in that order too, not each one at its
+last count. A list or a map whose items may hold both a handle and a value that a work list ends, and
+every closure, is split across the walks (section 3: the owner, 2026-11-05, pull request 332, comment
+6664352637): the first lowers its count and, at the last holder, closes its items' handles in order,
+leaving the count at 0; the second, back to front, puts what its items hold on the work lists where
+the count is 0 and lowers the count below 0 each time it meets the block; and a third walk, in the
+fields' order, raises it again and frees the block when it is back at 0, after that walk of the
+items where they hold such containers themselves. One value may hold one block in two fields, so a
+walk that freed the block the first time it met it would read it again; the count below 0 counts
+those meetings, and no memory is taken. A closure's environment takes the walk as an argument of the
+function that lets go of it, 0 for all three. No count of an
 instance is elided. Pinned by `ListTests`: the classes' program under the allocator that makes every
 freed block inaccessible, twenty rounds of instances through every way out of a block there and 3000
 within the sixteen pieces, the same instances all kept not, the same for instances of derived classes
@@ -2059,14 +2080,21 @@ held as their base, which the table of the instance's class lets go of, a chain 
 where a function that walks it by calling itself overflows the stack, and a program whose first
 released class holds a field of another class, built and run: the flag of a release under way is
 declared once, with the function that works the lists off, since the first class release builds
-the releases of its fields' classes before its class is among the released. A `throw`, which no `else` catches, since an `else` takes the cases a call returns (O5),
+the releases of its fields' classes before its class is among the released. Pinned by `FileTests`: the
+order, with a runtime that writes the descriptor of each file it closes, of an instance's fields, a
+block's, a list's items in a field and in an argument, a closure's captures in a block, a map's entries
+in an instance, in the order a `for` over the map gives, two plain values' handles before the instances
+they hold, fields `(a: A, h: File)`, whose `h` closes first, two lists, two maps and two closures in
+two fields whose items each hold a handle and an instance, the first one's handles, then the second's,
+then the first one's instances, then the second's, and one list in two fields, ended once, each also
+under the allocator that makes every freed block inaccessible. A `throw`, which no `else` catches, since an `else` takes the cases a call returns (O5),
 and a raise end the process with their error line, and no count is lowered there.
 A value of a block type is counted as an instance is, by the count in front of its type's number, as
 Rust's `Rc` holds its count in front of its value *(assumed, section 4: the counting of section 3 for
 immutable data, as the owner's answer of 2026-11-01, "Implements section 3", issue 180, comment
 6561898721, marks it)*. Its last count lets go of the counted values in its fields in their order, as
 Rust drops a value's fields (section 4: the owner, 2026-11-04, as an instance's), by the number of the type the block holds, so that a derived value lets go of its own
-fields too, after its base's (section 4: the owner, 2026-11-05, as a reading of D7), and gives the block back to `Free` with that type's size. A block whose last count another
+fields too, after its base's *(assumed, section 4: a reading of the owner's answer of 2026-11-05 from D7)*, and gives the block back to `Free` with that type's size. A block whose last count another
 release lets go of waits on the work list of its family, the type at the top of its relation of
 inheritance, as an instance waits on its class's, and the same release works it off, so that a chain
 of any length is freed with no stack deeper than the nesting of the types in it (a reading of the
@@ -3245,7 +3273,7 @@ flow), 11's raw forms (R7, R10 to R17, R19), `weak` (R3, R5), its cycle rule jud
 the lane operations the emitter emits, `IsSupported` of every class of C#'s under `X86` and `Arm`, the
 functions of the classes the emitter emits, `X86.Sha`'s named as the owner chose (2026-11-01, #39),
 and the tests that guard an intrinsic, as N3 reads a test that narrows) and 13 (files, sockets and the process: S1 to S11, S13 to S22 and S25; S12's grants, `env`'s
-among them, are a package's, and the checker reads a program), 14 (hashes: H1 to H7, the lint of H5 among them), 15 (strings and lists: X1 to X12), 16 (HTTP: W1 for the
+among them, are a package's, and the checker reads a program), 14 (hashes: H1 to H7, the lint of H5 among them), 15 (strings and lists: X1 to X12 and X13), 16 (HTTP: W1 for the
 types of `std/` that the list `Checker.Prelude` names, `HttpKind`, `HttpError`, `HttpHeaders`, `HttpRate`, `HttpLimits`, `HttpRequest`,
 `HttpBody`, `HttpResponse`, `HttpWriter`, `HttpServer`, `Uri`, `UriError`, `UriKind`, `Url`, `HttpDate`, `HttpQuery`, `HttpClientOptions`, `HttpResponseMessage` and `HttpClient`, which a program checked with `std/`'s checker, as every build checks it, sees as `std/` declares them, W2, the text of an
 `HttpError` by the body `std/` declares, its `Text()` `virtual`, and a `data` type of the file derived from it, as from a `data` type of the file (D6, D16), whose text is the nearest `override` of `Text()` along the type and its chain of bases, its own among them, else `HttpError`'s, its `Detail`, W4, W5 to W7, the reader of a request and its body in `std/`, W8, the writer of a response in `std/`, W9, the server's loop in `std/`, W10, its bounds of time, W12, a `Uri`'s parse, W13 to W16, the client, its pool, its reader of a response, its redirects and the call's time, W17, the escapes `Url` reads and writes, W18, the dates `HttpDate` writes and reads, and W19, the parameters of a query `HttpQuery` holds; the other names of W1 are no types of `std/`, and a
@@ -3481,7 +3509,7 @@ with no error of its own, and overloads that hold a type and a constant, or cons
 types, at the place of a type argument a call writes,
 which is read before the overload is picked (T35, F12); a call in a `const assert`, which the build does not evaluate while the
 program compiles, and in its condition or a hole any other value that the checker does not fold, a `float`'s and a `decimal`'s
-text among them (T37); and `use` (F10) of any folder but the runtime's `sys`;
+text among them, and a format in a hole of its text, which the build writes when the program runs (T37, X13); and `use` (F10) of any folder but the runtime's `sys`;
 a second file of a program and what F9 makes visible across files, since the checker reads one
 file; a map's key of a `decimal` or a pointer, which `==` takes and the compiler does not hash, and of
 a type parameter, and a key that holds one of them as the value of its nullable type, as a list's item
