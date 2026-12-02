@@ -845,7 +845,11 @@ public sealed partial class Emitter
                 EmitForIn(f);
                 break;
             case BreakStatement b:
-                if (b.Value is { } given)
+                if (b.Value is { } dropped && Types.IsVoid(TypeOf(dropped)))
+                {
+                    EmitEffect(dropped, b.Line); // C11: a call with a `void` success in a `loop` used as a statement, which gives it no value (J14)
+                }
+                else if (b.Value is { } given)
                 {
                     // C11: the value goes into the slot of the `loop` before the jump lets go of the temporaries and the variables of its
                     // body, which the value may have been read from; a guarded block's function holds no slot of its caller's

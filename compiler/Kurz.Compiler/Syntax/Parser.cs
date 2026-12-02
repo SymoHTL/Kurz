@@ -42,14 +42,20 @@ public sealed partial class Parser
     }
 
     /// <summary>Lexes and parses a whole file.</summary>
-    public static ProgramSyntax Parse(SourceText source, DiagnosticBag diagnostics)
+    public static ProgramSyntax Parse(SourceText source, DiagnosticBag diagnostics) => Parse(source, diagnostics, std: false);
+
+    /// <summary>
+    /// Lexes and parses a whole file, where the file of <c>std/</c>, <paramref name="std"/>, declares the keywords of <c>std/</c>, which
+    /// every other file uses (J14).
+    /// </summary>
+    internal static ProgramSyntax Parse(SourceText source, DiagnosticBag diagnostics, bool std)
     {
         var tokens = new Lexer(source, diagnostics).Lex();
-        var parser = new Parser(source, tokens, diagnostics);
+        var parser = new Parser(source, tokens, diagnostics) { stdFile = std };
         var keywords = parser.ReadKeywords(); // J1: before the statements, so that a use may stand before its declaration and in a template
         var statements = parser.FillLists(parser.ParseStatementsUntil(TokenKind.EndOfFile)); // J12: after every use, wherever it stands
         parser.HandTaken(); // J7, rule 4: the diagnostics name what a template wrote, not the names its expansions took
-        return new ProgramSyntax(statements) { Keywords = keywords };
+        return new ProgramSyntax(statements) { Keywords = keywords, StdKeywords = std ? [] : StdDeclarations.Value };
     }
 
     private sealed class ParseError(int line, string message) : Exception(message)
@@ -2894,37 +2900,12 @@ public sealed partial class Parser
                     return ParseLambdaBody(token.Line, [new Parameter(token.Line, false, null, token.Text, null)]);
                 }
 
-                if (token.Text == "retry" && headers == 0 && Current.Line == token.Line && Current.Kind is TokenKind.IntegerLiteral or TokenKind.Name)
+                if (token.Text == "attempt" && At(TokenKind.LeftBrace) && headers == 0)
                 {
-                    // section 9: a use of `std/`'s keyword `retry` with its count, `retry 3 { ... }`, with `as n` and its `else` block where
-                    // it writes them, the one `retry` (the owner, 2026-11-28, #667, comment 7236862510, Q19 (a), and comment 7240123573, Q23
-                    // (a)), read for the checker to say `not supported` to, since this build's `std/` declares no keyword (J14); that a use
-                    // starts where a number or a name follows the word on its line is the build's own reading (assumed: no comment of #667
-                    // said it back)
-                    Header();
-                    if (Current.Kind == TokenKind.Name && Current.Text == "as" && Peek().Kind == TokenKind.Name)
-                    {
-                        Advance();
-                        Advance();
-                    }
-
-                    var tried = ParseBlock();
-                    if (AtKeyword("else") && Peek().Kind == TokenKind.LeftBrace)
-                    {
-                        Advance();
-                        ParseBlock();
-                    }
-
-                    return new AttemptExpression(token.Line, token.Text, tried);
-                }
-
-                if (token.Text is "attempt" or "retry" && At(TokenKind.LeftBrace) && headers == 0)
-                {
-                    // section 6: `attempt { ... }`, its block, which the checker reads (U46), and `retry { ... }`, a use of `std/`'s `retry`
-                    // with no count, section 6's form retired (Q19 (a)), which the checker says `not supported` to; `attempt` stays a
-                    // name elsewhere, and before the block of an `if`, a `while`, a `for` or a `match` outside brackets and braces, so that a
-                    // variable of that name stands in a condition (U28; assumed: section 6, comment 6847932993, Q10, as Rust reads a struct
-                    // literal in a condition), while `retry` is no name (J9, Q25 (a))
+                    // section 6: `attempt { ... }`, its block, which the checker reads (U46); `attempt` stays a name elsewhere, and before the
+                    // block of an `if`, a `while`, a `for` or a `match` outside brackets and braces, so that a variable of that name stands in
+                    // a condition (U28; assumed: section 6, comment 6847932993, Q10, as Rust reads a struct literal in a condition); a use of
+                    // `retry` is a use of the keyword of `std/` (J14), which `KeywordInExpression` reads
                     return new AttemptExpression(token.Line, token.Text, ParseBlock());
                 }
 
@@ -2942,10 +2923,10 @@ public sealed partial class Parser
                 if (token.Text == "every" && headers == 0 && Current.Line == token.Line
                     && Current.Kind is TokenKind.IntegerLiteral or TokenKind.UnitLiteral or TokenKind.Name)
                 {
-                    // section 9: a use of `std/`'s keyword `every`, `every 5min { ... }`, is `not supported` at the use, as a use of `retry`
-                    // is, since this build's `std/` declares no keyword (J14; the owner, 2026-11-28, issue 667, comment 7243136952, Q29
-                    // (a)), and the rest of the use is passed over with its block (E1); that a use starts where a number, with a unit or
-                    // none, or a name follows the word on its line is the build's own reading, as `retry`'s is (assumed)
+                    // section 9: a use of `std/`'s keyword `every`, `every 5min { ... }`, is `not supported` at the use, since this build's
+                    // `std/` declares no keyword `every` (J14; the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)), and the rest of
+                    // the use is passed over with its block (E1); that a use starts where a number, with a unit or none, or a name follows
+                    // the word on its line is the build's own reading (assumed)
                     Keep(Diagnostic.NotSupported(token.Line, "`every`, the keyword of `std/` that runs a block on a schedule (section 9, J14)"));
                     throw new ParseError(token.Line, string.Empty) { Reported = true };
                 }

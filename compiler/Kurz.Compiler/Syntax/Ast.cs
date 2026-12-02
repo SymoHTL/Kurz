@@ -165,8 +165,7 @@ public sealed record ParenthesizedExpression(int Line, Expression Inner) : Expre
 public sealed record SpawnExpression(int Line, CallExpression Call, CrashPolicy? Policy = null) : Expression(Line);
 
 /// <summary>
-/// <c>attempt { ... }</c> or <c>retry { ... }</c> (<see cref="Word"/>), the block that runs a piece of code with its crash kept to it (section 6);
-/// the checker says <c>not supported</c> to it.
+/// <c>attempt { ... }</c> (<see cref="Word"/>), the block that runs a piece of code with its crash kept to it (section 6, U46).
 /// </summary>
 public sealed record AttemptExpression(int Line, string Word, Block Body) : Expression(Line);
 
@@ -537,10 +536,22 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
 
     /// <summary>E1: an error of the declaration was reported, so that the checker reads its template no further and a use stands as an empty block.</summary>
     public bool Broken { get; init; }
+
+    /// <summary>
+    /// J14: a keyword of <c>std/</c>, whose template the check at the declaration (J2) leaves to its uses, since the check of <c>std/</c>
+    /// itself and of the runtime's files reads no <c>Crashed</c> (U46), which the template's <c>attempt</c> needs.
+    /// </summary>
+    public bool Std { get; init; }
 }
 
 /// <summary>One file: its statements and declarations in source order (F5), and the keywords it declares (J1).</summary>
 public sealed record ProgramSyntax(IReadOnlyList<Statement> Statements)
 {
     public IReadOnlyList<KeywordDeclaration> Keywords { get; init; } = [];
+
+    /// <summary>
+    /// J14: the keywords of <c>std/</c>, which the file uses as its own and does not declare; empty for the file of <c>std/</c>. Their
+    /// templates are no nodes of the file, so the property is internal, out of a walk over the file's public properties.
+    /// </summary>
+    internal IReadOnlyList<KeywordDeclaration> StdKeywords { get; init; } = [];
 }

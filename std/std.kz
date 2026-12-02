@@ -15109,7 +15109,7 @@ long RegexTimes(long a, long b) {
 pub enum RuntimeKind {
     Overflow, DivideByZero, IndexOutOfRange, ReversedRangeAtRunTime, InvalidOrderingAtRunTime, StackOverflow, PrintFailed, AllocationFailed, NotCharBoundary,
     RandomFailed, Deadlock, CalleeCrashed, ActorGone, RestartLimit, CallTimeout, CpuLacksSet, SettingsUnpublished, CheckFailed, InvalidInput,
-    AdvanceNegative, InvalidArgument
+    AdvanceNegative, RetryCount, InvalidArgument
 }
 
 // The runtime's own error, the one `data` type of the runtime's errors that is a member of every `Reason` (design record, section 5):
@@ -15159,9 +15159,46 @@ pub RuntimeError RuntimeErrorOf(string id, string detail) {
         "check-failed" => RuntimeKind.CheckFailed
         "invalid-input" => RuntimeKind.InvalidInput
         "advance-negative" => RuntimeKind.AdvanceNegative
+        "retry-count" => RuntimeKind.RetryCount
         "invalid-argument" => RuntimeKind.InvalidArgument
         else => throw "the runtime raised `{word}`, which no row of the run-time table names"
     }
 
     return RuntimeError(kind, detail)
+}
+
+// ---- retry (section 9) ----------------------------------------------------------------------------------------------------
+
+// `retry 3 { ... }`: the body run in an `attempt` at most `times` times, a run that gives no `Crashed` the last, with no pause
+// between the runs; `as n` names the run's number, from 1, and `else` the block whose value stands where the last run crashed too,
+// which reads nothing of the crash (design record, section 9, the owner, 2026-11-29, issue 667, comment 7247937713); the part
+// `else` is required (the owner, 2026-12-02, issue 667, comment 7349234951). A count under 1 is `retry-count` at the use (rule 7
+// of comment 7247937713). A run that crashes writes the `Error` log line of an `attempt`'s crash (rule 8 there).
+keyword retry <int times> [as <name n>] <detached block body> else <block fallback> {
+    RetryCount(times)
+    mut int n = 1
+    loop {
+        if n >= times {
+            break attempt {
+                body
+            } else {
+                Crashed => fallback
+            }
+        }
+
+        break attempt {
+            body
+        } else {
+            Crashed => {
+                n = n + 1
+                continue
+            }
+        }
+    }
+}
+
+// The count check of `retry`, which its template calls and no file names, since it has no `pub` (design record, section 9, the
+// owner, issue 667, comment 7338241330, Q9, "No `pub`"): the build lowers each call to the check at the use's file and line,
+// `retry-count` where `times` is under 1, so this body never runs.
+void RetryCount(int times) {
 }

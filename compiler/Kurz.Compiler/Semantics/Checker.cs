@@ -49,6 +49,8 @@ public sealed partial class Checker
     private readonly Dictionary<string, VariableSymbol> statics = new(StringComparer.Ordinal); // R13: that state, which every function reaches, at the error type while its declaration is not checked
     private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
     private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a)); J2: or whose check at the declaration found an error (Q-G3 (a), comment 7352165437)
+    private readonly HashSet<KeywordDeclaration> stdKeywords = new(ReferenceEqualityComparer.Instance); // J14: the keywords of `std/` the file uses
+    private readonly HashSet<Block> stdUses = new(ReferenceEqualityComparer.Instance); // J14: the blocks the uses of those keywords fill, which RefuseRetryMessages reads
     private HashSet<string>? readByUse; // J2: the name slots of the template a stand-in check reads, whose variables V5 leaves to the block of a use (Q-G3 (a), "Every combination"; assumed: the build's reading)
     private readonly HashSet<KeywordExpression> usesThatEnd = new(ReferenceEqualityComparer.Instance); // J11, F3: the uses as an expression whose statements end before the value
     private readonly HashSet<KeywordExpression> entries = new(ReferenceEqualityComparer.Instance); // J12: the uses' values that fill a list a keyword names
@@ -410,7 +412,8 @@ public sealed partial class Checker
             Report(ErrorIds.KeywordGrant, keyword.Line, $"a `keyword` needs the grant `keywords`, which a case's header line `// allow: keywords` gives while the build reads no `project.kz` (J10)");
         }
 
-        DeclareKeywords(program.Keywords); // J11: before every expression, a use as an expression among them
+        stdKeywords.UnionWith(program.StdKeywords);
+        DeclareKeywords(program.StdKeywords.Concat(program.Keywords)); // J11: before every expression, a use as an expression among them; J14: `std/`'s first
 
         // T15, D18, S1, C6, X7, H7: the data types of the case `string.FromUtf8` returns besides its string, of the case an enum's `From`
         // returns besides its value, of the case a call on a file returns where it failed, of the entry of a loop over a map and of the cases
@@ -560,6 +563,7 @@ public sealed partial class Checker
         ReportUnused(frame.Scope);
         MakeCopies();
         CheckReferenceCycles(); // R2, R4, R9: after every body, the copies' among them, when the lambdas of the file are known
+        RefuseRetryMessages(); // J14: after every body, whose calls it reads
     }
 
     /// <summary>
@@ -746,7 +750,8 @@ public sealed partial class Checker
     /// </summary>
     private void CheckTemplates()
     {
-        foreach (var keyword in keywordsByWord.Values.Where(k => !k.Broken && !keywordsRefused.Contains(k.Word)))
+        // J14: a template of `std/` is checked at its uses alone, since `std/` and the runtime are checked with no `Crashed` (U46)
+        foreach (var keyword in keywordsByWord.Values.Where(k => !k.Broken && !k.Std && !keywordsRefused.Contains(k.Word)))
         {
             var reported = new HashSet<Diagnostic>();
             foreach (var d in StandIn(keyword, keyword.Template).Where(reported.Add))
@@ -844,7 +849,119 @@ public sealed partial class Checker
         }
 
         ReadsNoVariable(b, keyword);
-        return CheckBlock(b);
+        if (!StdUse(b, keyword))
+        {
+            return CheckBlock(b);
+        }
+
+        var flow = CheckBlock(b);
+        Once();
+        return flow;
+    }
+
+    /// <summary>
+    /// J14: a use of a keyword of <c>std/</c>, whose block <see cref="RefuseRetryMessages"/> reads once every body is checked, and whose
+    /// diagnostics go into a list of their own until <see cref="Once"/>. False for a keyword of the file.
+    /// </summary>
+    private bool StdUse(Block b, KeywordDeclaration keyword)
+    {
+        if (!stdKeywords.Contains(keyword))
+        {
+            return false;
+        }
+
+        stdUses.Add(b);
+        Push();
+        return true;
+    }
+
+    /// <summary>
+    /// J4, J14: the diagnostics of a use of a keyword of <c>std/</c>, each kept once: the template of <c>retry</c> puts the body in two
+    /// <c>attempt</c>s, the second a copy of the first (J4), and an error of the body is one error at its line (E1; assumed: the build's
+    /// reading).
+    /// </summary>
+    private void Once()
+    {
+        foreach (var d in Pop(commit: false).Distinct())
+        {
+            Add(d);
+        }
+    }
+
+    /// <summary>
+    /// J14: a message to an actor that the block of a use of <c>retry</c> sends, a call that waits or a <c>send</c>, of its own or of a
+    /// function or a method of the file that it calls, at any depth, is <c>not supported</c> at the line of the block's call, since how the
+    /// calls of its attempts are told apart is open (record section 9, the owner, issue 667, comment 7247937713, "No actor messages in
+    /// body"; section 14). The body of a lambda value that the block calls, which no call names, and of a function of <c>std/</c> are not
+    /// read (assumed: the build's reading). The first <c>attempt</c> of the expansion holds the block; the second holds a copy of it.
+    /// </summary>
+    private void RefuseRetryMessages()
+    {
+        foreach (var use in stdUses)
+        {
+            AttemptExpression? first = null;
+            SyntaxCopy.Walk(use, e => first ??= e as AttemptExpression);
+            if (first is null)
+            {
+                continue;
+            }
+
+            foreach (var call in CallsIn(first.Body))
+            {
+                if (Message(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is { } through)
+                {
+                    NotSupported(call.Line, through.Length == 0
+                        ? "a message to an actor in the block of `retry`, whose attempts' calls no rule tells apart (J14, section 14)"
+                        : $"a message to an actor in the block of `retry`, through `{through}`, whose attempts' calls no rule tells apart (J14, section 14)");
+                }
+            }
+        }
+
+        static List<CallExpression> CallsIn(Statement s)
+        {
+            var calls = new List<CallExpression>();
+            SyntaxCopy.Walk(s, e =>
+            {
+                if (e is CallExpression c)
+                {
+                    calls.Add(c);
+                }
+            });
+            return calls;
+        }
+
+        // the empty text for a message the call sends itself, the name of the function it calls that sends one, null for none
+        string? Message(CallExpression call, HashSet<FunctionSymbol> seen)
+        {
+            if (!model.HasCall(call))
+            {
+                return null;
+            }
+
+            var info = model.CallOf(call);
+            if (info.Kind is CallKind.ActorCall or CallKind.ActorSend)
+            {
+                return string.Empty;
+            }
+
+            if (info.Kind is CallKind.Function or CallKind.Method or CallKind.DataMethod && info.Function is { Declaration: { } d } f && seen.Add(f))
+            {
+                var calls = new List<CallExpression>();
+                SyntaxCopy.Walk(d, e =>
+                {
+                    if (e is CallExpression c)
+                    {
+                        calls.Add(c);
+                    }
+                });
+                if (calls.Any(c => Message(c, seen) is not null))
+                {
+                    return f.Name; // `seen` keeps a call of itself, at any depth, from walking it again
+                }
+            }
+
+            return null;
+        }
     }
 
     /// <summary>J7: a free name of the template that a variable or a member around the use takes is <c>unknown-name</c> at the use (rule 6, Q26 (a)).</summary>
@@ -886,6 +1003,7 @@ public sealed partial class Checker
             : throw new InvalidOperationException($"the use as an expression at line {k.Line} fills no keyword the checker read");
 
         var refused = keywordsRefused.Contains(keyword.Word);
+        var std = false;
         if (refused)
         {
             Push();
@@ -893,6 +1011,7 @@ public sealed partial class Checker
         else
         {
             ReadsNoVariable(b, keyword);
+            std = StdUse(b, keyword);
         }
 
         PushScope();
@@ -919,6 +1038,11 @@ public sealed partial class Checker
         blockDepth--;
         PopNested();
         PopScope();
+        if (std)
+        {
+            Once();
+        }
+
         if (refused)
         {
             Pop(commit: false);

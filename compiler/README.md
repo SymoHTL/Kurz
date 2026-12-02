@@ -2585,7 +2585,7 @@ reply only where the child's fall took it by its swap (`FallAnswering`; issue 68
 the waiter, whose code builds `Crashed` as a block's function does and frees the copy
 (`PendingLeft`); an arm of its `else` lets go of the case it takes. A pointer or a view of an atomic type
 that the block takes, or that its value reaches, is `pointer-crosses`, as at a message (U47, U12). What stays `not supported` of
-section 6's supervision: a use of `retry`, the keyword of `std/` (section 9, J14), which this build's `std/` does not declare; of `attempt { ... }`, a block that names `this`, a method or
+section 6's supervision: a message to an actor in the body of `retry`, the keyword of `std/` (section 9, J14), sent there or by a function or a method of the file that the body calls; of `attempt { ... }`, a block that names `this`, a method or
 a property of the class whose method runs it, a `move` in the block of a variable or a field around
 it, a block whose value is a union, a nullable value among them, or a value the crossing copy does not
 bring back, a block that takes a value no word makes cross or that the crossing copy does not copy, a
@@ -3043,7 +3043,9 @@ the checker and the emitter read as code written by hand (J3, J4):
   closes are `syntax` at the line of the `[` (J2); the checker checks the template at its declaration
   with every set of its groups, 2^n sets, the set with every group among them, and a template with no
   group with its one set, and an error such a check finds is the declaration's, once, and no use reports
-  more (`CheckTemplates`, J2);
+  more (`CheckTemplates`, J2); a template of `std/` is checked at its uses alone, since the check of
+  `std/` itself and of the runtime's files reads no `Crashed` (U46), which the `attempt` of `retry`'s
+  template needs (`KeywordDeclaration.Std`, J14);
 - each name the template declares takes a fresh name, unique against every name of the file, but for
   a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
   of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use
@@ -3128,7 +3130,17 @@ each of these shapes in a program of its own, with a chain of 65 keywords and no
 the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
 keywords of `std/`, `retry` and `every`, and the word of a keyword the file declares, are
 `reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), and
-the parser says `not supported` to a use of `every` (J14, Q29 (a)).
+the parser says `not supported` to a use of `every` (J14, Q29 (a)). The parser reads the keyword
+`retry` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
+table holds it beside the file's own keywords, so that a use expands where a use of a file's keyword
+does, its template read in the text of `std/`; a name its template reads and does not declare, the
+hidden function `RetryCount`, stands at the use as `std/RetryCount`, a name no file's token holds,
+which the checker finds among the functions of `std/` with or without `pub` and the emitter lowers to
+the count check, `retry-count` at the use's line (J14). The checker keeps each diagnostic of a use of
+`retry` once, since the template puts the body in two `attempt`s, and after every body is checked it
+walks the first of them for a message to an actor, through the functions and methods of the file the
+body calls (J14). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+`else` after one, with a `void` success, is emitted as that statement before the jump (C11).
 
 ## Readings the reference leaves open to the front end
 
@@ -3258,12 +3270,12 @@ that sit under a rule by its id. Every one is pinned by a test.
   one parameter, a name with no type, its block opened on that line, in which `restart`, `stop` and
   `escalate` before anything but `=` are statements, and `return` is `syntax`, the words names in a
   lambda inside it; no name, a second one or a type in the parentheses, a block on a line of its own,
-  a knob after `restart` and a word after a decision are `syntax` (U28, U29). `attempt` and `retry`
-  before a block are an expression of that block, which the checker reads for `attempt`, with a postfix
-  `else` after it as after a call (U46), and says `not supported` to for `retry`, which a count, an `as` name and an
-  `else` block may follow too, `std/`'s keyword, which this build's `std/` does not declare (section 9, J14),
+  a knob after `restart` and a word after a decision are `syntax` (U28, U29). `attempt` before a block
+  is an expression of that block, which the checker reads, with a postfix `else` after it as after a
+  call (U46), and a block of it that holds one block alone is read as that block (J14), while `retry` is
+  a use of `std/`'s keyword (section 9, J14),
   but in the condition, the collection or the subject before the block of an `if`, a `while`, a `for`
-  or a `match` `attempt` is a name, as a struct literal is no condition in Rust, and `retry` is
+  or a `match` `attempt` is a name, as a struct literal is no condition in Rust, and `retry` alone is
   `reserved-word` (J9, Q25 (a)), and inside that header's parentheses,
   brackets, arms and blocks the expression again, as Rust reads a struct literal there (U28; assumed: section 6, comment
   6847932993, Q10). The checker says
@@ -3617,7 +3629,7 @@ may take as a class's does (U1, U9), each of which leaves the
 actor and every use of its name unread, besides what a class's body does not read, as the checker's `syntax` for a base after
 an actor's name, arguments after an interface there (U1, K10), `equal by` and a constructor in its body (U1, U2), and its `static-state` for a `static mut` field and one
 whose type is or holds a class (U1), leave it too, while an actor after a class's `:` is `syntax` and the class is read without
-that base (U1); a use of `retry`, `std/`'s keyword (section 9, J14), and of `attempt { ... }` what the build does not bring into its child or
+that base (U1); a message to an actor in the body of `retry`, `std/`'s keyword (section 9, J14), and of `attempt { ... }` what the build does not bring into its child or
 out of it, one in a file read without `std/` and one whose `Reason` still grows at the fifth reading (U46, U47); a block of `on crash` whose child can throw a type the
 crossing copy does not copy, one in a file read without `std/` and one whose child's `Reason` still grows at the fifth reading
 (U30); `move` before a field of a primary

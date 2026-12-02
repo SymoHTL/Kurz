@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using Kurz.Compiler.Build;
+using Kurz.Compiler.Text;
 
 namespace Kurz.Compiler.Syntax;
 
@@ -34,6 +36,30 @@ public sealed partial class Parser
     private static readonly HashSet<string> StdKeywordWords = new(StringComparer.Ordinal) { "retry", "every" };
 
     /// <summary>
+    /// J14: what a name that the template of a keyword of <c>std/</c> reads and does not declare stands as at a use, a function of
+    /// <c>std/</c> that no file names and that needs no <c>pub</c> (record section 9, the owner, issue 667, comment 7338241330, Q9,
+    /// "No `pub`"): a spelling no token of a file has, so that no name of the file takes it.
+    /// </summary>
+    internal const string StdName = "std/";
+
+    /// <summary>J14: the keywords the file of <c>std/</c> declares, read once from it, which every other file uses as its own.</summary>
+    private static readonly Lazy<IReadOnlyList<Keyword>> StdKeywords = new(ReadStdKeywords);
+
+    /// <summary>J14: the declarations of <see cref="StdKeywords"/>, whose free names are <c>std/</c>'s and no file's (<see cref="StdName"/>).</summary>
+    private static readonly Lazy<IReadOnlyList<KeywordDeclaration>> StdDeclarations =
+        new(() => [.. StdKeywords.Value.Select(k => k.Declaration with { Free = new Dictionary<string, int>() })]);
+
+    private static IReadOnlyList<Keyword> ReadStdKeywords()
+    {
+        var file = Runtime.Files.Single(f => f.Path == "std/std.kz");
+        var bag = new DiagnosticBag();
+        var source = SourceText.FromBytes(file.Path, file.Bytes, out var invalid) ?? throw new InvalidOperationException($"std/std.kz: {invalid}");
+        var parser = new Parser(source, new Lexer(source, bag).Lex(), bag) { stdFile = true };
+        parser.ReadKeywords(); // an error of a declaration is the runtime's check's to report, with the file's other errors
+        return [.. parser.table.ByWord.Values];
+    }
+
+    /// <summary>
     /// J9: a word of a keyword of <c>std/</c>, or of a keyword this file declares, where a name stands is <c>reserved-word</c>, the two in
     /// the same places (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)), and the word stands as the name,
     /// so that the rest is read (E1).
@@ -59,6 +85,7 @@ public sealed partial class Parser
     private Func<IReadOnlyList<Token>, IReadOnlyList<Token>>? expansion; // J4: how the tokens of a hole of the template being read stand at the use
     private int expansionDepth; // J8: the templates being read around the cursor
     private bool file; // the parser of the file's own tokens, whose indexes the table's declarations name
+    private bool stdFile; // J14: the parser of the file of `std/`, which declares the keywords of `std/`
 
     [GeneratedRegex(@"[\p{L}_][\p{L}\p{N}_]*")]
     private static partial Regex Identifier();
@@ -121,6 +148,10 @@ public sealed partial class Parser
     {
         public required Token Word { get; init; }
 
+        public required SourceText Source { get; init; } // the text its tokens stand in, `std/`'s for a keyword of `std/` (J14)
+
+        public bool Std { get; init; } // J14: a keyword of `std/`, whose template's free names are `std/`'s (StdName)
+
         public required int Start { get; init; } // the index of `keyword` among the file's tokens
 
         public required int Close { get; init; } // the index of the template's `}`
@@ -157,7 +188,7 @@ public sealed partial class Parser
 
         public List<(string LeftOut, Block Template)> Omissions { get; } = []; // J2: the template read with each set of groups left out (Q-G3 (a))
 
-        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions, Broken = Broken || Unread };
+        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions, Broken = Broken || Unread, Std = Std };
     }
 
     internal static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
@@ -176,6 +207,14 @@ public sealed partial class Parser
     {
         file = true;
         table = new KeywordTable(source.Text);
+        if (!stdFile)
+        {
+            foreach (var keyword in StdKeywords.Value)
+            {
+                table.ByWord[keyword.Word.Text] = keyword; // J14: a keyword of `std/` reaches every file, as the types of the prelude do (W1)
+            }
+        }
+
         var found = new List<Keyword>();
         var depth = 0;
         for (var i = 0; i < tokens.Count; i++)
@@ -228,6 +267,8 @@ public sealed partial class Parser
             found.Add(new Keyword
             {
                 Word = tokens[i + 1],
+                Source = source,
+                Std = stdFile,
                 Start = i,
                 Close = close,
                 Open = tokens[open],
@@ -247,12 +288,12 @@ public sealed partial class Parser
         {
             table.ByStart[keyword.Start] = keyword;
             var word = keyword.Word.Text;
-            if (StdKeywordWords.Contains(word))
+            if (StdKeywordWords.Contains(word) && !stdFile)
             {
                 Report(ErrorIds.KeywordRedefined, keyword.Word.Line, $"`{word}` is the word of a keyword of `std/`, and no file declares it again (J9, J14)");
                 keyword.Broken = true;
             }
-            else if (keyword.Word.Kind == TokenKind.Keyword || CoreWords.IsReserved(word) || StatementWords.Contains(word))
+            else if (!StdKeywordWords.Contains(word) && (keyword.Word.Kind == TokenKind.Keyword || CoreWords.IsReserved(word) || StatementWords.Contains(word)))
             {
                 Report(ErrorIds.KeywordRedefined, keyword.Word.Line, $"`{word}` is a word of the language, and no keyword can be declared as it (J9)");
                 keyword.Broken = true;
@@ -1163,8 +1204,16 @@ public sealed partial class Parser
             }
         }
 
+        if (keyword.Std)
+        {
+            foreach (var free in keyword.Free.Keys)
+            {
+                renames[free] = StdName + free; // J14: a function of `std/` that the template calls, which no name of the file takes (Q9)
+            }
+        }
+
         IReadOnlyList<Token> Stand(IReadOnlyList<Token> written) => Renamed(written, renames, line);
-        var reader = new Parser(source, [.. Stand(Grouped(keyword, written.Contains)), new Token(TokenKind.EndOfFile, string.Empty, line, keyword.CloseToken.Offset)], diagnostics)
+        var reader = new Parser(keyword.Source, [.. Stand(Grouped(keyword, written.Contains)), new Token(TokenKind.EndOfFile, string.Empty, line, keyword.CloseToken.Offset)], diagnostics)
         {
             table = table, expansion = Stand, expansionDepth = expansionDepth + 1, statementDepth = statementDepth, deciding = deciding,
             speculating = speculating, pending = pending,

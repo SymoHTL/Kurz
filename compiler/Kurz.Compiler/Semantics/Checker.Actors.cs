@@ -1326,18 +1326,11 @@ public sealed partial class Checker
     /// child as a message's arguments do (U12): a value whose type needs a word only after <c>copy</c>, as the argument of a call, else
     /// <c>capture-needs-word</c> at the name (<see cref="AttemptCaptures"/>); a pointer or a view of an atomic type that it takes, or that
     /// its value reaches, is <c>pointer-crosses</c>, as for a message (U12; the owner, 2026-11-21, #582, comment 7062996932, Q25 1).
-    /// A use of <c>retry</c>, the keyword of <c>std/</c> that section 9 writes, is <c>not supported</c>, since this build's <c>std/</c>
-    /// declares no keyword (J14) and how its attempts' calls are told apart is open (section 14), section 6's <c>retry { ... }</c> with no
-    /// count retired (the owner, 2026-11-28, #667, comment 7236862510, Q19 (a)).
+    /// A block that holds one block alone, the block a keyword's use fills into its template's <c>attempt</c>, <c>retry</c>'s body among
+    /// them, is read as that block, so that a body of one expression gives its value (J4, J14; assumed: the build's reading).
     /// </summary>
     private Typed AttemptResult(AttemptExpression a, KurzType? expected)
     {
-        if (a.Word != "attempt")
-        {
-            NotSupported(a.Line, $"`{a.Word}`, the keyword of `std/` that loops over `attempt` (section 9, J14)");
-            return Typed.Error;
-        }
-
         var crashed = std?.Model.DataTypes.FirstOrDefault(d => d.Name == "Crashed");
         var error = std?.Model.DataTypes.FirstOrDefault(d => d.Name == "RuntimeError");
         if (crashed is null || error is null)
@@ -1363,7 +1356,13 @@ public sealed partial class Checker
 
         if (!attemptBlocks.TryGetValue(a, out var block))
         {
-            attemptBlocks[a] = block = a.Body.Statements is [ExpressionStatement only]
+            var body = a.Body;
+            while (body.Statements is [Block { Parallel: false, Expands: null } inner])
+            {
+                body = inner; // J4, J14: the block a use fills, alone in the block of its template's `attempt`
+            }
+
+            attemptBlocks[a] = block = body.Statements is [ExpressionStatement only]
                 ? new LambdaExpression(a.Line, [], only.Expression, null)
                 : new LambdaExpression(a.Line, [], null, a.Body);
         }
