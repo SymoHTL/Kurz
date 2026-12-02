@@ -284,7 +284,7 @@ public static class Runtime
     {
         var (path, tree) = Read(files, directory, errors);
         var diagnostics = new DiagnosticBag();
-        var checker = Checker.Check(tree, diagnostics, ["raw", "native"], reaches);
+        var checker = Checker.Check(tree, diagnostics, directory == StdDirectory ? ["raw", "native", "keywords"] : ["raw", "native"], reaches); // J14: `std/` declares keywords
         errors.AddRange(diagnostics.Sorted.Select(d => Line(path, d)));
         return (path, tree, checker);
     }
@@ -310,7 +310,7 @@ public static class Runtime
             return (file.Path, new ProgramSyntax([]));
         }
 
-        var tree = Parser.Parse(source, diagnostics);
+        var tree = Parser.Parse(source, diagnostics, std: directory == StdDirectory);
         errors.AddRange(diagnostics.Sorted.Select(d => Line(file.Path, d)));
         return (file.Path, diagnostics.HasErrors ? new ProgramSyntax([]) : tree);
     }

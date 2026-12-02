@@ -430,7 +430,7 @@ public sealed partial class Checker
     /// </summary>
     private (Typed Type, bool Ends) CheckLoopExpression(LoopExpression l, KurzType? expected, bool statement)
     {
-        var ends = CheckLoop(null, l.Body, round: null, endless: true, expected: statement ? null : expected, out var exits);
+        var ends = CheckLoop(null, l.Body, round: null, endless: true, expected: statement ? null : expected, out var exits, dropped: statement);
         loopExits[l] = exits;
         if (exits.Reported)
         {
@@ -460,7 +460,10 @@ public sealed partial class Checker
     /// <summary>
     /// C11: the value of <c>break v</c>, checked against what is written or expected around the <c>loop</c> it leaves, <paramref name="loop"/>;
     /// a <c>break v</c> that leaves a <c>while</c> or a <c>for</c> is <c>break-value</c>, as Rust's E0571 is, and a value of no type, a call
-    /// with a <c>void</c> success, is O10's error. A <c>break</c> with no value in a <c>loop</c> is kept for the loop to read.
+    /// with a <c>void</c> success, is O10's error where the <c>loop</c> stands as a value; where it stands as a statement, which drops its
+    /// value, such a call, an <c>attempt</c> or an <c>else</c> after one is read as a statement and gives the loop no value, as an arm of
+    /// <c>else</c> with a <c>void</c> success is a statement (O10), so that <c>retry</c>'s template takes a body with no value (J14; assumed:
+    /// the build's reading of section 8's loop that drops its value). A <c>break</c> with no value in a <c>loop</c> is kept for the loop to read.
     /// </summary>
     private void CheckBreakValue(BreakStatement b, LoopExits loop)
     {
@@ -478,6 +481,29 @@ public sealed partial class Checker
         {
             Report(ErrorIds.BreakValue, b.Line, "`break` with a value leaves a `loop` alone: a `while` or a `for` gives no value (C11)");
             CheckExpression(b.Value, null); // its names are read all the same (E1)
+            return;
+        }
+
+        if (loop.Dropped && Unwrap(b.Value) is CallExpression or AttemptExpression or ElseExpression)
+        {
+            var whole = CheckWhole(b.Value, () => Unwrap(b.Value) switch
+            {
+                CallExpression c => CheckCall(c, null, keepCases: false),
+                AttemptExpression a => CheckAttempt(a, null, keepCases: false),
+                _ => CheckElse((ElseExpression)Unwrap(b.Value), isStatement: true, expected: null),
+            });
+            RecordThrough(b.Value, whole);
+            if (whole.IsError)
+            {
+                loop.Reported = true;
+            }
+            else if (!Types.IsVoid(whole.Type))
+            {
+                loop.Values.Add((whole.Type, b.Line));
+                loop.Given.Add(b.Value);
+                loop.Regions = loop.Regions.Union(RegionOf(b.Value));
+            }
+
             return;
         }
 

@@ -75,7 +75,7 @@ public sealed class RuntimeTests
         // W1: the list the checker reads names `pub` types of std/, as Rust's prelude names public items of its std
         var file = Runtime.Files.Single(f => f.Path == "std/std.kz");
         var diagnostics = new DiagnosticBag();
-        var tree = Parser.Parse(SourceText.FromBytes(file.Path, file.Bytes, out _)!, diagnostics);
+        var tree = Parser.Parse(SourceText.FromBytes(file.Path, file.Bytes, out _)!, diagnostics, std: true); // J14: the file that declares `retry`
         Assert.Empty(diagnostics.Items);
         var pub = tree.Statements.OfType<TypeDeclaration>().Where(t => (t.Modifiers & Modifiers.Pub) != 0).Select(t => t.Name).ToList();
         Assert.NotEmpty(Checker.Prelude);

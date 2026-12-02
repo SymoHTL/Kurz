@@ -278,6 +278,11 @@ public sealed partial class Checker
                         return Typed.Error;
                     }
 
+                    if (n.Name.StartsWith(Parser.StdName, StringComparison.Ordinal))
+                    {
+                        return CheckRetryCount(c, n.Name[Parser.StdName.Length..]); // J14: a function of `std/` that its keyword's template calls
+                    }
+
                     if (n.Name is "print" or "eprint")
                     {
                         return CheckPrint(c, n.Name);
@@ -567,6 +572,31 @@ public sealed partial class Checker
         }
 
         model.RecordCall(c, new CallInfo(name == "print" ? CallKind.Print : CallKind.ErrorPrint, null, null, null, NoMap, [0], 1, Types.Void));
+        return new Typed(Types.Void);
+    }
+
+    /// <summary>
+    /// J14: the call of <c>RetryCount(times)</c> that the template of <c>retry</c> makes, a function of <c>std/</c> with no <c>pub</c>, which
+    /// no file names and which its keyword's template reaches all the same (record section 9, the owner, issue 667, comment 7338241330,
+    /// Q9, "No `pub`"), lowered where it stands, so that a count under 1 is <c>retry-count</c> at the use's file and line (section 9, the
+    /// owner, 2026-11-29, issue 667, comment 7247937713, rule 7; assumed: R1 and R2 of the product pass, comment 7342498754). A name of
+    /// <c>std/</c>'s templates that names no such function is the parser's defect.
+    /// </summary>
+    private Typed CheckRetryCount(CallExpression c, string name)
+    {
+        if (name != "RetryCount" || std is null || !std.functions.TryGetValue(name, out var declared) || declared is not [{ Parameters: [{ Type: var count }] } function]
+            || !Types.Same(count, Types.Int) || c.Arguments is not [{ Name: null, Word: ArgumentWord.None } argument])
+        {
+            throw new InvalidOperationException($"the template of a keyword of `std/` calls `{name}` at line {c.Line}, which `std/` declares as no `void RetryCount(int times)`");
+        }
+
+        var t = CheckExpression(argument.Value, Types.Int);
+        if (!t.IsError && !Types.Assignable(t.Type, Types.Int))
+        {
+            throw new InvalidOperationException($"the count of `retry` at line {c.Line} is {Types.A(t.Type)}, which its template binds to an `int` (J5)");
+        }
+
+        model.RecordCall(c, new CallInfo(CallKind.RetryCount, function, null, null, NoMap, [0], 1, Types.Void));
         return new Typed(Types.Void);
     }
 

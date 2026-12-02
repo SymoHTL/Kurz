@@ -165,8 +165,7 @@ public sealed record ParenthesizedExpression(int Line, Expression Inner) : Expre
 public sealed record SpawnExpression(int Line, CallExpression Call, CrashPolicy? Policy = null) : Expression(Line);
 
 /// <summary>
-/// <c>attempt { ... }</c> or <c>retry { ... }</c> (<see cref="Word"/>), the block that runs a piece of code with its crash kept to it (section 6);
-/// the checker says <c>not supported</c> to it.
+/// <c>attempt { ... }</c> (<see cref="Word"/>), the block that runs a piece of code with its crash kept to it (section 6, U46).
 /// </summary>
 public sealed record AttemptExpression(int Line, string Word, Block Body) : Expression(Line);
 
@@ -530,4 +529,10 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
 public sealed record ProgramSyntax(IReadOnlyList<Statement> Statements)
 {
     public IReadOnlyList<KeywordDeclaration> Keywords { get; init; } = [];
+
+    /// <summary>
+    /// J14: the keywords of <c>std/</c>, which the file uses as its own and does not declare; empty for the file of <c>std/</c>. Their
+    /// templates are no nodes of the file, so the property is internal, out of a walk over the file's public properties.
+    /// </summary>
+    internal IReadOnlyList<KeywordDeclaration> StdKeywords { get; init; } = [];
 }
