@@ -1207,20 +1207,24 @@ print(First())
 
 ### J15 (decided, §10) `every`
 
-`std/` declares `every`, `keyword every <duration interval> [per node] <detached block body>` (J14), whose `per node`
+`std/` declares `every`, `keyword every <duration interval> [per node] <detached block body>` (J14), whose interval
+is any `duration` expression, a literal or a variable *(assumed, §10: E9 of comment 7350230053)*, and whose `per node`
 is fixed words of its pattern, so that another word after `per`, `per cluster` among them, is `keyword-no-match`
 (§10, the owner, 2026-12-02, issue 667, comment 7350292767, E11). A use spawns a job, an actor of its own, which runs
 the body at each tick: the first tick one interval after the use, each tick after it a whole number of intervals
-after the use, a tick skipped while the run before it goes, and no run beside another (§10; the owner, 2026-12-02,
+after the use, a tick skipped while the run before it goes, with no sign of it *(assumed, §10: E6 of comment
+7350230053)*, and no run beside another (§10; the owner, 2026-12-02,
 issue 667, comment 7350253807, E2). A crash of a run is the job's crash, with its log line (U24), which names the job
 `EveryJob` and the line of the body that crashed *(assumed: the build's reading)*, and the restart the root makes with the type's default policy (U22, U27), its ticks counted again from the restart (§10, E3), and the job
-ends with the top-level code, as every actor does (U13; §10, E1). `per node` runs the job on this machine, as a use
-without it does, one process being the whole cluster while the build has no cluster (§10, E4). A use inside an
+ends with the top-level code, as every actor does (U13; §10, E1), and no handle stops it, since the template ends in no
+value *(assumed, §10: E8 of comment 7350230053)*. `per node` runs the job on this machine, as a use
+without it does, one process being the whole cluster while the build has no cluster (§10, E4). A use inside a
+function of the file runs as one at the top level does *(assumed: the build's reading of E4's top level)*. A use inside an
 actor, whose job belongs to each instance, and `after done`, `overlap queue`, `catchup` or `on split run` after the
 interval, are `not supported` at the use (§10, E4). The body is a block the template runs apart (J6), so that a
-`return`, `break` or `continue` that leaves it is `keyword-jump`, and what it captures crosses into the job as a
-message's argument does (U12), so that a mutable class instance among it is `send-needs-word` *(assumed: what the job's
-actor reads of U12, and E10 of comment 7350230053)*. An interval of zero or less, a literal among them, is
+`return`, `break` or `continue` that leaves it is `keyword-jump` *(assumed for `break` and `continue`, §10: E10 of
+comment 7350230053)*, and what it captures crosses into the job as a message's argument does (U12), so that a mutable
+class instance among it is `send-needs-word` *(assumed: what the job's actor reads of U12)*. An interval of zero or less, a literal among them, is
 `every-interval` at the use, before the job starts *(assumed, §10: E5 of comment 7350230053, as `retry-count` is
 raised (J14))*.
 

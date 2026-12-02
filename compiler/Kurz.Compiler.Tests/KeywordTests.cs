@@ -418,6 +418,16 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
+    [InlineData("for x in [1] {\n    every 10ms {\n        break\n    }\n}\n", 3)]
+    [InlineData("for x in [1] {\n    every 10ms {\n        continue\n    }\n}\n", 3)]
+    public void A_break_or_continue_in_the_body_of_every_is_keyword_jump(string program, int line)
+    {
+        // J15: the body is a block the job runs apart (J6), so a `break` or a `continue` that leaves it is `keyword-jump` at its line, as a
+        // `return` is (corpus/keywords/every-jump.kz) (assumed: E10 of issue 667, comment 7350230053)
+        Assert.Equal(("keyword-jump", line), Error(program));
+    }
+
+    [Theory]
     [InlineData("every 0ms {\n    print(1)\n}\n", 2)]
     [InlineData("d = -1s\nevery d {\n    print(1)\n}\n", 3)]
     public void An_interval_of_every_of_zero_or_less_is_every_interval_at_the_use(string program, int line)
