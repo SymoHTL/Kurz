@@ -1,0 +1,8 @@
+// expect: throws index-out-of-range at 8
+// rules: Z14
+
+xs = [0, 1]
+ys = [10]
+
+// a body's exception is the caller's own, at the body's line
+print(xs.Parallel().Sum(i => ys[i]))

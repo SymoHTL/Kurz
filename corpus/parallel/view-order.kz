@@ -1,0 +1,27 @@
+// expect: output
+// | 1
+// | 4
+// | 9
+// | 3
+// | 31
+// | 41
+// | 12
+// | 22
+// rules: Z11
+
+xs = [3, 1, 2]
+
+// a read gives the results in the order the bodies finish, and `OrderBy` sorts them by a key
+for n in xs.Parallel().Select(x => x * x).OrderBy(y => y) {
+    print(n)
+}
+
+ys = xs.Parallel().OrderBy(x => -x).ToList()
+print(ys[0])
+
+// `OrderBy` sorts stably: items of equal keys keep the order the sort before it gave them
+zs = [41, 12, 31, 22].Parallel().OrderBy(x => x).OrderBy(x => x % 10).ToList()
+print(zs[0])
+print(zs[1])
+print(zs[2])
+print(zs[3])

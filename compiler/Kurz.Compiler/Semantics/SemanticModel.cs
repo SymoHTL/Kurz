@@ -146,6 +146,42 @@ public enum CallKind
     /// <summary>A list's <c>SortBy(keySelector)</c>, by a key made once for each item (X8).</summary>
     ListSortBy,
 
+    /// <summary>A list's <c>Parallel()</c>, its parallel view (Z9).</summary>
+    ViewOpen,
+
+    /// <summary>A parallel view's <c>Select(selector)</c>, a view of each item's result (Z9).</summary>
+    ViewSelect,
+
+    /// <summary>A parallel view's <c>Where(test)</c>, a view of the items the test passes (Z9).</summary>
+    ViewWhere,
+
+    /// <summary>A parallel view's <c>OrderBy(keySelector)</c>, a view of its items in the order of their keys (Z11).</summary>
+    ViewOrderBy,
+
+    /// <summary>A parallel view's <c>ToList()</c>, which reads it into a list (Z9).</summary>
+    ViewToList,
+
+    /// <summary>A parallel view's <c>ForEach(body)</c>, which runs the body for each item (Z9).</summary>
+    ViewForEach,
+
+    /// <summary>A parallel view's <c>Sum()</c> or <c>Sum(selector)</c> (Z9).</summary>
+    ViewSum,
+
+    /// <summary>A parallel view's <c>Any(test)</c> (Z9).</summary>
+    ViewAny,
+
+    /// <summary>A parallel view's <c>All(test)</c> (Z9).</summary>
+    ViewAll,
+
+    /// <summary>A parallel view's <c>Aggregate</c>, in a list's two forms (Z9, X12).</summary>
+    ViewAggregate,
+
+    /// <summary>A parallel view's <c>Min()</c> or <c>Min(selector)</c>, a <c>T?</c>, <c>null</c> for a view with no items (Z9).</summary>
+    ViewMin,
+
+    /// <summary>A parallel view's <c>Max()</c> or <c>Max(selector)</c>, a <c>T?</c>, <c>null</c> for a view with no items (Z9).</summary>
+    ViewMax,
+
     /// <summary>A string's <c>Contains</c>, <c>StartsWith</c>, <c>EndsWith</c> or <c>IndexOf</c>, of a <c>string</c> or of a <c>char</c>, which the argument's type names (X1).</summary>
     StringSearch,
 

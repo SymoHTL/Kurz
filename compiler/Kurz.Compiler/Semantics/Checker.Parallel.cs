@@ -175,13 +175,25 @@ public sealed partial class Checker
     /// type around it are <c>not supported</c>. The variables it takes, in the order of their first read, which the emitter copies into
     /// the statement's heap.
     /// </summary>
-    private List<VariableSymbol> Crossings(Statement statement, ParallelRead read)
+    private List<VariableSymbol> Crossings(Statement statement, ParallelRead read) => Crossings(visit => SyntaxCopy.Walk(statement, visit), read.Around.Contains, BlockWords);
+
+    /// <summary>The words a refusal of <see cref="Crossings(Action{Action{Expression}}, Func{VariableSymbol, bool}, CrossingWords)"/> names its taker with: who takes, what it takes into, the rule, and why <c>move</c> is <c>not supported</c>.</summary>
+    private sealed record CrossingWords(string Taker, string Into, string Rule, string Moved);
+
+    /// <summary>Z5: the words of a statement of a <c>parallel</c> block.</summary>
+    private static readonly CrossingWords BlockWords = new("a statement of a `parallel` block", "statement", "Z5", "of a variable declared before the block, which this build does not end where the block starts");
+
+    /// <summary>
+    /// Z5, Z12, U12: what the code <paramref name="walk"/> visits takes of the variables <paramref name="takes"/> names crosses as a
+    /// message's arguments do, the refusals named by <paramref name="words"/>.
+    /// </summary>
+    private List<VariableSymbol> Crossings(Action<Action<Expression>> walk, Func<VariableSymbol, bool> takes, CrossingWords words)
     {
         var names = new List<NameExpression>();
         var worded = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance);
         var moved = new List<NameExpression>();
         ThisExpression? self = null;
-        SyntaxCopy.Walk(statement, e =>
+        walk(e =>
         {
             switch (e)
             {
@@ -213,16 +225,16 @@ public sealed partial class Checker
         var member = names.FirstOrDefault(n => !model.IsVariable(n) && IsMemberName(n.Name));
         if ((self ?? (Node?)member) is { } named && parallelReported.Add(named))
         {
-            NotSupported(named.Line, "a statement of a `parallel` block that names `this`, a field, a method or a property of the type around it, which this build does not take into the statement (Z5)");
+            NotSupported(named.Line, $"{words.Taker} that names `this`, a field, a method or a property of the type around it, which this build does not take into the {words.Into} ({words.Rule})");
         }
 
-        foreach (var n in moved.Where(n => model.IsVariable(n) && read.Around.Contains(model.VariableOf(n)) && parallelReported.Add(n)))
+        foreach (var n in moved.Where(n => model.IsVariable(n) && takes(model.VariableOf(n)) && parallelReported.Add(n)))
         {
-            NotSupported(n.Line, $"`move {n.Name}` in a statement of a `parallel` block, of a variable declared before the block, which this build does not end where the block starts (Z5, U12)");
+            NotSupported(n.Line, $"`move {n.Name}` in {words.Taker}, {words.Moved} ({words.Rule}, U12)");
         }
 
         var taken = new List<VariableSymbol>();
-        foreach (var group in names.Where(n => model.IsVariable(n) && read.Around.Contains(model.VariableOf(n))).GroupBy(model.VariableOf))
+        foreach (var group in names.Where(n => model.IsVariable(n) && takes(model.VariableOf(n))).GroupBy(model.VariableOf))
         {
             var v = group.Key;
             taken.Add(v);
@@ -235,15 +247,15 @@ public sealed partial class Checker
             var (kind, why, limited, raw) = CrossingOf(v.Type);
             if (raw is not null)
             {
-                Once(reads[0], () => NotSupported(reads[0].Line, $"a statement of a `parallel` block that takes `{v.Name}`, which reaches {raw} (Z5, U12)"));
+                Once(reads[0], () => NotSupported(reads[0].Line, $"{words.Taker} that takes `{v.Name}`, which reaches {raw} ({words.Rule}, U12)"));
             }
             else if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n)) is { } bare)
             {
-                Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"a statement of a `parallel` block takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy (Z5, U12)"));
+                Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"{words.Taker} takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy ({words.Rule}, U12)"));
             }
             else if (kind == ActorCrossing.Never || limited is not null)
             {
-                Once(reads[0], () => NotSupported(reads[0].Line, $"{limited ?? why}, taken by a statement of a `parallel` block (Z5, U12)"));
+                Once(reads[0], () => NotSupported(reads[0].Line, $"{limited ?? why}, taken by {words.Taker} ({words.Rule}, U12)"));
             }
         }
 

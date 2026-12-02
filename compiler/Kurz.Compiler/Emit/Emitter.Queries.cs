@@ -257,6 +257,15 @@ public sealed partial class Emitter
     private string EmitListAggregate(CallExpression c, CallInfo info)
     {
         var (list, source) = QuerySource(c);
+        return EmitAggregate(c, info, list, source);
+    }
+
+    /// <summary>
+    /// X12, Z9: the fold of <c>Aggregate</c> in either form over the items of <paramref name="source"/>, a list of type
+    /// <paramref name="list"/>, a list's own or the one a parallel view read (Z9: the view's <c>Aggregate</c> takes a list's two forms).
+    /// </summary>
+    private string EmitAggregate(CallExpression c, CallInfo info, ListType list, string source)
+    {
         if (c.Arguments.Count == 2)
         {
             var accumulator = Sub(info.Result);

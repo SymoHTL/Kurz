@@ -9,7 +9,7 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
   statement and expression form the reference shows; and chapter 21's keywords, each use where a
   statement stands filled from its template, the section "What the parser fills of a keyword", and chapter 22's `parallel` block), `Semantics/` checks a tree the parser read
   without an error against the rules of chapters 1 to 3, 5, 6, 8 to 10, the raw forms of 11 and
-  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10), and 22's `parallel` block (the section "What the checker reads" below) and says `not supported` to a construct of the
+  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10), and 22's `parallel` block and parallel view (the section "What the checker reads" below) and says `not supported` to a construct of the
   other chapters, and keeps what it found out, node by node, for a code generator
   (`Semantics/SemanticModel.cs`: the type and constant of every expression, the variable or
   function every name means, the variable every declaration makes, the function every call picks
@@ -2313,6 +2313,16 @@ fall finds unstarted, or answered and not taken, is not freed; and the trace of 
 names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
 2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").
 
+A parallel view (Z9) is emitted where it is read (Z10), as its members one after another on the caller's
+thread (`Emit/Emitter.ParallelView.cs`): `Where` makes the list of the items its test keeps and `OrderBy`
+a sorted copy, through the helpers of the list's own `Where` and `SortBy` (X8), and `Select` the list of
+its selector's results; `ToList` gives the last such list, or the view's list with a count of its own
+where no member made one, a `for` loop reads that list as a list's loop does, `ForEach`, `Sum`, `Any`
+and `All` call their body on each item in the input's order, `Any` and `All` ending at the first item
+that settles them, and `Aggregate` folds the list through the list's own fold, in both its forms (X12). Each list a member made is released once the member after it has read it.
+No thread, split or heap is made for the view (issue 525, comment 7250308116, Q15 (a), which the owner
+chose in comment 7253279135; the record's section 6, "Threads").
+
 ### The tests and `check`
 
 `check condition` (Y6) is emitted in every build: its condition, and where it is one of the six
@@ -3433,6 +3443,16 @@ block by U12's crossing, `capture-needs-word` at a mutable instance read without
 `not supported` to a `return`, `break` or `continue` that would leave a statement, to `move` of a
 variable from before the block, to a statement that names `this` or a member of the type around it, and
 to a value that reaches a pointer or a view, that no word makes cross or that the build does not copy.
+
+It reads the parallel view `xs.Parallel()` of a list (`Semantics/Checker.ParallelView.cs`): its members,
+`Select`, `Where`, `OrderBy`, `ToList`, `ForEach`, `Sum`, `Min`, `Max`, `Any`, `All` and `Aggregate`,
+each typed as its body and its slots give, `Min` and `Max` as a `T?` that is `null` for no items, with
+`unknown-name` at another member (Z9); and what each body takes, its item and what it captures, by the
+block's crossing rule, `capture-needs-word` at a mutable instance read without `copy` (Z12, U12). It
+says `not supported` to a view that stands anywhere but before a member and as the collection of a `for`
+loop (Z10), to `Min` and `Max` of a nullable type and to `Sum` of a narrow integer or a `decimal` (Z9),
+to a body that is no lambda written at the call (Z12), and to a body of `Select`, `OrderBy`, `Sum`,
+`Min` or `Max` whose result is a union (Z13).
 
 ### What the checker does not read
 
