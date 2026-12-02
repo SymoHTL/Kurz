@@ -552,12 +552,14 @@ public sealed partial class Parser
     /// <summary>
     /// J2: the groups of a template, each a <c>[</c> whose first word is the first fixed word of an optional part of the pattern, to the
     /// <c>]</c> that closes it: the code of that part, which a use that wrote the part fills and any other use leaves out, as Rust's
-    /// <c>$( ... )?</c> in a macro's transcriber (record section 9, the owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)). Any
+    /// <c>$( ... )?</c> in a macro's transcriber (record section 9, the owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)), but for
+    /// a <c>[</c> right after an expression, which is an index (<see cref="IndexAt"/>; the owner, 2026-12-02, Q-G1 (a)). Any
     /// other <c>[</c> is a list or an index, as anywhere, and a group names that one part, one level (assumed: the product pass's defaults,
     /// comment 7258061080, Q7 and Q8). A group that names no optional part is <c>syntax</c>, and a group inside a group is <c>not
     /// supported</c>, as an optional part inside another (item 5); that a <c>[</c> whose first word is a core word no expression starts
-    /// with names no part, that a word two parts start with names none, and that a group no <c>]</c> closes is <c>syntax</c> too, are the
-    /// build's readings (assumed). False where the template has such an error, reported at the line of its <c>[</c>.
+    /// with names no part, and that a group no <c>]</c> closes is <c>syntax</c> too, are the build's readings (assumed); a word two parts
+    /// start with names none, <c>syntax</c> at the group (the owner, 2026-12-02, issue 667, comment 7338241330). False where the template
+    /// has such an error, reported at the line of its <c>[</c>.
     /// </summary>
     private bool ReadGroups(Keyword keyword)
     {
@@ -576,7 +578,7 @@ public sealed partial class Parser
         {
             var open = tokens[i];
             var word = tokens[i + 1];
-            if (open.Kind != TokenKind.LeftBracket || word.Kind is not (TokenKind.Name or TokenKind.Keyword))
+            if (open.Kind != TokenKind.LeftBracket || word.Kind is not (TokenKind.Name or TokenKind.Keyword) || IndexAt(tokens, i))
             {
                 continue;
             }
@@ -615,6 +617,25 @@ public sealed partial class Parser
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// J2: whether the <c>[</c> at <paramref name="open"/> stands right after an expression, as the parser reads an index (M9, N5): after a
+    /// name, a literal, <c>)</c>, <c>]</c> or one of the words <c>this</c>, <c>true</c>, <c>false</c> and <c>null</c>, or after a <c>?</c>
+    /// that follows one. Such a <c>[</c> is an index, as anywhere, and starts no group (record section 9, the owner, 2026-12-02, issue 39,
+    /// comment 7338240726, Q-G1 (a), "An index stays an index").
+    /// </summary>
+    private static bool IndexAt(List<Token> tokens, int open)
+    {
+        var before = open - 1;
+        if (before >= 1 && tokens[before].Kind == TokenKind.Question)
+        {
+            before--;
+        }
+
+        return before >= 0 && tokens[before] is var t && (t.Kind is TokenKind.Name or TokenKind.IntegerLiteral or TokenKind.RealLiteral
+            or TokenKind.UnitLiteral or TokenKind.StringLiteral or TokenKind.CharLiteral or TokenKind.RightParen or TokenKind.RightBracket
+            || (t.Kind == TokenKind.Keyword && t.Text is "this" or "true" or "false" or "null"));
     }
 
     /// <summary>The index of the <c>]</c> that closes the <c>[</c> at <paramref name="open"/>, past the brackets and braces inside; -1 where another token closes it or none does.</summary>

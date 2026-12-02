@@ -78,18 +78,24 @@ owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)), as `retry`'s templat
 to the `]` that closes its `[`, each `[` and `]` of a list or an index inside it skipped as a pair, so that
 `} [else { ... }]` after the block of an `if` is that `if`'s `else` where the use wrote the part.
 A `[` whose first word is the first fixed word of an optional part of the pattern starts a group, which
-names that part, one level, and any other `[` whose first word starts an expression is a list or an index,
-as anywhere *(assumed: the product pass's defaults, comment 7258061080, Q7 and Q8, for where a group starts
-and ends, the `]` of a pair inside it the build's reading)*. A group that names no optional part of the pattern is
+names that part, one level, but for a `[` right after an expression, a name, a literal, `)`, `]`, `this`,
+`true`, `false` or `null`, or a `?` after one, which is an index, as the parser reads one (§9, the owner,
+2026-12-02, issue 39, comment 7338240726, Q-G1 (a), "An index stays an index"); any other `[` whose first
+word starts an expression is a list or an index, as anywhere *(assumed: the product pass's defaults,
+comment 7258061080, Q7 and Q8, for where a group starts and ends, the `]` of a pair inside it the build's
+reading)*. A slot of one part read inside the group of another keeps the reading it has outside a group
+(J7), at a use that wrote the group's part and left the slot's out among them (§9, the owner, 2026-12-02,
+the same comment, Q-G2 (a), "J7's reading"). A group that names no optional part of the pattern is
 `syntax` at its line, and a group inside a group is `not supported`, as an optional part inside another
 *(assumed: the product pass's default, comment 7258061080, item 5)*. A slot of the part keeps its reading
 outside a group, an empty block for a block slot and the template's own variable for a name slot where the
 part is left out (J7); a `[` whose first word is a core word that starts no expression, one of `if`,
 `while`, `for`, `else`, `return`, `throw`, `break`, `continue`, `data`, `class`, `interface`, `enum`,
-`flags`, `raw`, `use`, `with` and `in` (L12, L18), names no part where no part starts with that word, a word that two parts start with names no one part,
+`flags`, `raw`, `use`, `with` and `in` (L12, L18), names no part where no part starts with that word,
 and a group that no `]` closes is `syntax` at its line; and the template is read at its declaration with
 the code of every group in it (J8), so that an error of that code is the declaration's *(assumed: the
-build's readings; the word that two parts start with put to the owner on issue 667, comment 7329081882)*.
+build's readings)*. A word that two parts start with names no one part, `syntax` at the group (§9, the
+owner, 2026-12-02, issue 667, comment 7338241330, "`syntax` at the group").
 
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz

@@ -121,6 +121,13 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
             + "unless 1 > 2 {\n    print(\"a\")\n} else {\n    print(\"b\")\n}\n\nunless 2 > 1 {\n    print(\"c\")\n} else {\n    print(\"d\")\n}\n\n"
             + "unless 2 > 1 {\n    print(\"e\")\n}\n\nprint(\"end\")\n";
         Assert.Equal(["a", "b", "d", "d", "end"], Printed(program, "keyword-group-slot"));
+
+        // a slot of one part inside the group of another keeps that reading: the template's own `n` where the use left `as` out, and the
+        // use's `i` where it wrote it (record section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G2 (a), "J7's reading")
+        var other = "void then(int n) {\n    print(\"then {n}\")\n}\n\nkeyword each <int count> [as <name n>] <block body> [then <block more>] {\n"
+            + "    mut n = 0\n    while n < count {\n        body\n        n = n + 1\n    }\n\n    [then(n)\n    more]\n}\n\n"
+            + "each 2 {\n    print(\"x\")\n} then {\n    print(\"more\")\n}\n\neach 1 as i {\n    print(i)\n} then {\n    print(\"m\")\n}\n";
+        Assert.Equal(["x", "x", "then 2", "more", "0", "then 1", "m"], Printed(other, "keyword-group-other-slot"));
     }
 
     [Fact]
@@ -132,6 +139,13 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var program = "keyword sum <int n> <block body> [else <block other>] {\n    xs = [n, 2]\n    ys = [1, 2, 3]\n    bs = [true, n > 3]\n"
             + "    print(xs[0] + ys[2])\n    print(bs.Count)\n    body\n    other\n}\n\nsum 4 {\n    print(\"b\")\n} else {\n    print(\"c\")\n}\n";
         Assert.Equal(["7", "2", "b", "c"], Printed(program, "keyword-group-list"));
+
+        // a `[` right after an expression, a name, a `)` or a `]`, is an index though its first word starts the optional part `note`, at
+        // a use that writes the part and at one that does not, where a group would take `note]` out of the code (record section 9, the
+        // owner, 2026-12-02, issue 39, comment 7338240726, Q-G1 (a))
+        var index = "keyword act <block body> [note <block extra>] {\n    note = 1\n    xs = [5, 6]\n    print(xs[note])\n"
+            + "    print((xs)[note] + [7, 8][note])\n    body\n    extra\n}\n\nact {\n    print(3)\n}\n\nact {\n    print(3)\n} note {\n    print(4)\n}\n";
+        Assert.Equal(["6", "14", "3", "6", "14", "3", "4"], Printed(index, "keyword-group-index"));
     }
 
     [Theory]

@@ -1414,8 +1414,8 @@ A text after the colon that is no format is the compile error `unknown-format`, 
 that is no number, or `D` or `X` on a number or a nullable number whose number is no integer, is the
 compile error `format-mismatch` (§12, comment 7258003647, Q-E and Q-I) *(assumed, §12: the two ids and
 what each covers)*. A hole whose format is none and whose value takes no format is `unknown-format`
-alone, as E1 puts an unknown name before the fit of an argument *(assumed: the build's reading, put to
-the owner on issue 39, comment 7328722017)*. Each stands at the line of the hole, which closes on its
+alone, as E1 puts an unknown name before the fit of an argument (§12, the owner, 2026-12-02, issue 39,
+comment 7338240726, on comment 7328722017, "unknown-format alone"). Each stands at the line of the hole, which closes on its
 line (E4): `unknown-format` at the line of its format, and `format-mismatch` at the line of its value as
 the value's node carries it *(assumed: E1's smallest part that is wrong, the build's reading)*.
 
