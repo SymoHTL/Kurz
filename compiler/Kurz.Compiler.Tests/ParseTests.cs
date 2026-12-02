@@ -712,6 +712,30 @@ public sealed class ParseTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>
+    /// X7, issue 694: <c>ScanFloatingFloat</c>, the scan of <c>float.Parse</c>, is the text of <c>ScanFloating</c>, the scan of
+    /// <c>double.Parse</c>, under its own name, so that a change of one is a change of both. Each parse has a scan of its own because
+    /// LLVM puts a function in line at its sole caller, and one scan of two callers stays a call with its results in memory.
+    /// </summary>
+    [Fact]
+    public void The_scan_of_a_float_is_the_scan_of_a_double_under_its_own_name()
+    {
+        var text = Encoding.UTF8.GetString(Runtime.Files.Single(f => f.Path == "std/std.kz").Bytes);
+        string Body(string name)
+        {
+            var head = $"\nint {name}(";
+            var start = text.IndexOf(head, StringComparison.Ordinal);
+            Assert.True(start >= 0, $"no function {name}");
+            var end = text.IndexOf("\n}\n", start, StringComparison.Ordinal);
+            Assert.True(end > start, $"no end of {name}");
+            return text[(start + head.Length)..(end + 3)];
+        }
+
+        var scan = Body("ScanFloating");
+        Assert.True(scan.Length > 4000, $"the scan's text is {scan.Length} characters"); // the floor: the whole function, not its first line
+        Assert.Equal(scan, Body("ScanFloatingFloat"));
+    }
+
+    /// <summary>
     /// X7: a program that declares functions of the names of the parse's helpers in the standard library, <c>Product</c>, <c>Slow</c> and
     /// <c>Shift</c>, calls its own, in a test build and in a release build, while its parse of the halfway point 1 + 2^-53, which
     /// Eisel-Lemire leaves to the slow path, calls the library's and ties to the even <c>double</c>.
