@@ -3112,7 +3112,7 @@ another among them, is `not supported` at the entry.
 The parser says `not supported` to a repeated part of a
 pattern, an optional part inside another, a group inside a group and an expression slot inside an optional part (J2), and to a
 `break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). The
-command has no `expand` (J13), `std/` declares no keyword and the build reads no package (J14), so the
+command has no `expand` (J13), `std/` declares no keyword with `into` and the build reads no package (J14), so the
 entries of a list are the uses of the one file the build reads (J12, Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to
 an error is not written: an error inside an expansion names the use's line alone. `KeywordTests` holds
 each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
@@ -3123,19 +3123,21 @@ for `retry` and a file's keyword where a use of it starts there, before a `{` or
 word's line, `while retry {` among them, a use that lacks its parts being `keyword-no-match` (J3, J11,
 J14). The parser reads the keywords
 `retry` and `every` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
-table holds it beside the file's own keywords, so that a use expands where a use of a file's keyword
+table holds them beside the file's own keywords, so that a use expands where a use of a file's keyword
 does, its template read in the text of `std/`; a name its template reads and does not declare, the
 hidden function `RetryCount`, stands at the use as `std/RetryCount`, a name no file's token holds,
 which the checker finds among the functions of `std/` with or without `pub` and the emitter lowers to
 the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` is lowered to the interval check of `every`,
 `every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
-the use's body, is constructed as an actor of the file is, `not supported` inside an actor (J15). The parser says `not supported`
-to `after done`, `overlap queue`, `catchup` and `on split run` after the interval of `every`, where its pattern's block stands
-(J15). The template of `retry` puts the body in two `attempt`s,
+the use's body, is constructed as an actor of the file is, `not supported` outside the top-level code, in a function, a method,
+a lambda or a block that runs apart, an `attempt`'s among them (J15). The parser says `not supported`
+to `after done`, `overlap queue`, `catchup` and `on split run` on the line of the interval of `every` or of its `per node`, where
+its pattern's block stands (J15). The template of `retry` puts the body in two `attempt`s,
 which the checker finds by their place in the template's `loop`, and it drops from what the second
 reports what the first reported, so that a diagnostic of the body stands as often as the body has it,
 and what the template reports of itself, at the use's line, once.
-After every body is checked it walks the first `attempt` of each use whose check it kept, through the
+After every body is checked it walks the first `attempt` of each use whose check it kept, a use read only
+where its reader dropped what the read reported, before the read or after it, being none (E1), through the
 functions and methods of the file the body calls, for a message to an actor and a call of a lambda
 value, each `not supported` at the body's call, a use nested in the body or in the copy read once; a
 lambda literal the body defines and does not call is not read, one passed to a call of `std/` or of

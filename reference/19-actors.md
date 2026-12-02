@@ -5554,7 +5554,7 @@ Case: [actors/crash-log-line.kz](../corpus/actors/crash-log-line.kz)
 Case: [keywords/every-crash.kz](../corpus/keywords/every-crash.kz)
 ```kurz
 // a crash of a run is the crash of the job's actor, which its supervisor restarts, and the ticks go on: the first run throws after
-// `Count` printed it, and the runs after the restart print theirs; `per node` runs the job on this machine, as a use without it does
+// `Count` printed it, and the runs after the restart print theirs
 actor Count {
     mut int n = 0
 
@@ -5571,7 +5571,7 @@ actor Count {
 }
 
 c = spawn Count()
-every 10ms per node {
+every 10ms {
     k = c.Next()
     if k == 1 {
         throw "first run"
