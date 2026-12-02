@@ -548,6 +548,40 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>
+    /// U13, U20, U46, U35: the crash of the child of an <c>attempt</c> on a worker thread ends the actor its block spawned before the
+    /// answer <c>callee crashed</c> wakes the code that waits (the runtime's <c>Fall</c>, which ends the children before its second loop
+    /// answers the calls the activations run), so that <c>Keeper</c>, which the block handed that actor, finds it ended: its call of
+    /// <c>Get</c> raises <c>actor-gone</c>, <c>Keeper</c> crashes, and the top-level code's call of <c>Use</c> raises
+    /// <c>callee-crashed</c>. The runtime is edited so that the thread of a fall waits 50 ms after each such answer
+    /// (<see cref="AnswerWaits"/>): the order in which 2 of 3000 runs of this program on four worker threads printed 7 on 2026-12-02,
+    /// where the answer came before the end of the children, made in every run.
+    /// </summary>
+    [Fact]
+    public void A_caller_a_crash_s_answer_wakes_on_worker_threads_finds_the_children_of_the_crashed_actor_ended()
+    {
+        const string text = "actor Worker {\n    pub int Get() => 7\n}\n\nactor Keeper {\n    mut Worker? kept = null\n\n"
+            + "    pub void Keep(Worker w) {\n        kept = w\n    }\n\n    pub int Use() {\n        held = kept\n        if held != null {\n"
+            + "            return held.Get()\n        }\n\n        return -1\n    }\n}\n\nkeeper = spawn Keeper()\nattempt {\n    w = spawn Worker()\n"
+            + "    keeper.Keep(w)\n    throw \"fails\"\n} else {\n    Crashed c => print(\"crashed\")\n}\nprint(keeper.Use())\n";
+        if (Ran(text, "threads-crash-children", "export KURZ_THREADS=4; ", AnswerWaits()) is { } run)
+        {
+            Assert.Equal(1, run.Code);
+            Assert.Equal(["crashed"], run.Output);
+            Assert.Contains("crashed: actor-gone at program.kz:15\n", run.Error, StringComparison.Ordinal);
+            Assert.EndsWith("error: callee-crashed at program.kz:30\n", run.Error, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The runtime edited so that, on worker threads, the thread of a fall waits 50 ms after each answer <c>callee crashed</c> it gives the
+    /// call an activation of the falling actor runs (the runtime's <c>Fall</c>), in which the code that answer woke runs on another thread.
+    /// </summary>
+    private static CheckedRuntime AnswerWaits() => ListTests.Edited(("runtime/common/runtime.kz",
+        "                Signal(reply, 2)\n",
+        "                Signal(reply, 2)\n                if Threaded() {\n                    long due = PauseClock() + 50000000\n"
+        + "                    while PauseClock() < due {\n                    }\n                }\n"));
+
+    /// <summary>
     /// U19, U35: the crash of <c>Flaky</c> and its restart hold <c>Flaky</c> alone, while <c>Busy</c> runs a message of three seconds on
     /// another worker thread with no call and no wait in it (section 6, the owner, 2026-11-26, #519, comment 7194874125, "Per-actor holds
     /// (Recommended)"), so that the top-level code's call of <c>Ping</c>, which waits in the inbox for the restart, returns well within
