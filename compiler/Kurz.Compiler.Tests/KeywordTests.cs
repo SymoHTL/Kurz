@@ -433,8 +433,19 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void An_interval_of_every_of_zero_or_less_is_every_interval_at_the_use(string program, int line)
     {
         // J15: an interval of zero or less, a literal among them, is `every-interval` at the use's file and line, before the job starts,
-        // as `retry-count` is raised (assumed: E5 of issue 667, comment 7350230053)
-        var compilation = Compile("print(\"before\")\n" + program);
+        // as `retry-count` is raised (assumed: E5 of issue 667, comment 7350230053); a build for Windows says `not supported` to the reads
+        // of the clock the job makes, at the use (S11), so the program runs where the build is Linux's
+        var text = "print(\"before\")\n" + program;
+        var windows = Builder.Compile(SourceText.FromString("program.kz", text), Granted, Builder.CheckRuntime(Target.Windows), testBuild: true);
+        Assert.Null(windows.Program);
+        var refused = Assert.Single(windows.Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((DiagnosticKind.NotSupported, line), (refused.Kind, refused.Line));
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var compilation = Compile(text);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var run = Toolchain.Run(toolchain.Build(compilation.Program, $"keyword-every-interval-{line}"), "0", "1");
         Assert.Equal(1, run.Code);
