@@ -804,8 +804,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   take before the range, as C#'s `Parse` does, and whose case `ParseError` writes the words of its kind (X7); `double.Parse(s)` and `float.Parse(s)`,
   which the standard library's `ParseDouble` and `ParseFloat` read as Rust's `parse` reads an `f64` and an `f32`, the
   digits read 8 at a time, as Rust's `try_parse_digits` reads them, with .NET's `,` among those before the point, and
-  past 19 digits the first 19 read again, as Rust's `parse_partial_number` reads them, 8 at a time, where fewer than 19
-  stand before the point only the fraction's digits that make up the 19, added to the sum the first read made of those
+  past 19 significant digits, counted from the first digit that is not 0, the first 19 read again, as Rust's
+  `parse_partial_number` reads them again, but 8 at a time where Rust reads one at a time, where fewer than 19
+  significant digits stand before the point only the fraction's digits that make up the 19, added to the sum the first read made of those
   before it, and where a `,` stands among 19 or more before the point one at a time, then Clinger's fast path, Eisel-Lemire's with the 128-bit powers of five the emitter computes
   as fast_float's table holds them and writes into the program once, `parse.fives`, and the slow path over at most 768
   digits in a buffer the emitter's helper `parse.double` or `parse.float` takes on the stack, the result the nearest

@@ -3477,8 +3477,9 @@ bool NumberWhite(int b) {
 // digits proves that its type holds them (`can_not_overflow`). Each digit past them is checked against the
 // range before it is added, as Rust's `from_str_radix` checks its multiplication where the count does not
 // prove it, so that no arithmetic leaves the range of a `ulong`. The 19 digits are not Rust's bound, which
-// is the type's: a test of the count alone, all unchecked up to 19 bytes and all checked past them, took
-// 105.43 ms, and the check of every digit 100.31, for 5 million parses of 20 digits (#157).
+// is the type's: they are the `ulong`'s, so that one test serves every type. This split took 57.84 ms for 5
+// million parses of 20 digits, against 100.31 for the check of every digit and 105.43 for a test of the
+// count alone, all unchecked up to 19 bytes and all checked past them (#157).
 pub int ParseInteger(byte* text, long count, ulong most, ulong least, mut ulong magnitude) {
     magnitude = 0
     mut long at = 0
@@ -3579,8 +3580,8 @@ bool Spells(byte* p, ulong word, int length) {
 // The digits from `at` on, up to `count`, added to `value`, and the index after the last: 8 at a time while 8
 // bytes stand, as Rust's `try_parse_digits` reads them, the 8 bytes as one word, the first lowest (`WordAt`),
 // digits where adding 0x46 to each byte and taking 0x30 from it carries into no top bit (`is_8digits`),
-// joined into their number by three multiplications (`parse_8digits`); then one at a time. The sum wraps past
-// 2^64, as Rust's does, where more than 19 digits stand, and the caller reads it for 19 at most.
+// joined into their number by three multiplications (`parse_8digits`); then one at a time. The sum may wrap
+// past 2^64, as Rust's does, where more than 19 digits stand, and the caller reads it for 19 at most.
 long DigitsAt(byte* text, long at, long count, mut ulong value) {
     mut long i = at
     mut ulong sum = value
@@ -3703,27 +3704,18 @@ int ScanFloating(byte* text, long count, mut bool negative, mut ulong mantissa, 
                         p = p + 1
                     }
 
-                    if m >= 1000000000000000000UL {
-                        mut long beyond = 0
-                        while p < dot {
-                            if text[p] != 44 {
-                                beyond = beyond + 1
-                            }
-
-                            p = p + 1
+                    // 19 or more significant digits stand before the point here, so the loop ends on the 19th of
+                    // them, the sum at 10^18 or more, and the digits left before the point are the power of ten
+                    mut long beyond = 0
+                    while p < dot {
+                        if text[p] != 44 {
+                            beyond = beyond + 1
                         }
 
-                        exponent = beyond
-                    } else {
-                        p = dot + 1
-                        while p < end && m < 1000000000000000000UL {
-                            m = m * 10UL + ulong(int(text[p]) - 48)
-                            p = p + 1
-                        }
-
-                        exponent = dot + 1 - p
+                        p = p + 1
                     }
 
+                    exponent = beyond
                     mantissa = m
                 }
             }
