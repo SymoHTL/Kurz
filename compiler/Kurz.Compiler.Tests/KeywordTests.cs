@@ -83,7 +83,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(["0", "1", "x", "x"], Printed(Each + "each 2 as n {\n    print(n)\n}\neach 2 {\n    print(\"x\")\n}\n", "keyword-name"));
     }
 
-    /// <summary>J2: a keyword whose template holds a group of its optional part <c>else</c>, on lines 1 to 8, the program's own lines from 10.</summary>
+    /// <summary>J2: a keyword whose template holds a group of its optional part <c>else</c>, on lines 1 to 8, the program's own lines from 9.</summary>
     private const string Unless = """
         keyword unless <bool ok> <block body> [else <block other>] {
             if !ok {
@@ -100,8 +100,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_group_of_the_template_is_filled_only_at_a_use_that_wrote_its_part()
     {
         // J2: the group's code, its first word `else` among it, stands where the use wrote `else` and nothing of it where the use did not,
-        // so the third use prints no "else", as an empty block in the group's place would (record section 9, the owner, 2026-11-29, issue
-        // 667, comment 7253278614, Q31 (a))
+        // so the third use prints no "else", where an empty block in the group's place would print it, which tells the two apart (record
+        // section 9, the owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a))
         var program = Unless + "unless 1 > 2 {\n    print(\"a\")\n} else {\n    print(\"b\")\n}\n\nunless 2 > 1 {\n    print(\"c\")\n} else {\n    print(\"d\")\n}\n\n"
             + "unless 2 > 1 {\n    print(\"e\")\n}\n\nprint(\"end\")\n";
         Assert.Equal(["a", "else", "d", "end"], Printed(program, "keyword-group"));
@@ -147,7 +147,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // group inside a group is `not supported`, as an optional part inside another (assumed: the product pass's default, comment
         // 7258061080, item 5); a word that two parts start with names no one part, and a group that no `]` closes is `syntax` too, and the
         // template is read at its declaration with every group's code in it, so that an error of that code is the declaration's, with no
-        // use (assumed: the build's readings). The text tells the group's errors from the `syntax` a list that starts with `else` gets
+        // use (assumed: the build's readings). A corpus case pins an error's id and line alone (E2), and each refusal of a group shares
+        // both with the `syntax` a list that starts with `else` gets, at the group's line, so a piece of the text is what tells them apart
         var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal((id, line), (error.IsNotSupported ? "not supported" : error.Id, error.Line));
         Assert.Contains(text, error.Message, StringComparison.Ordinal);

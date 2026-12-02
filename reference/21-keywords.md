@@ -73,17 +73,20 @@ an optional part inside another and an expression slot inside an optional part a
 
 A template writes the code of an optional part between `[` and `]`, a group, which a use that wrote that
 part fills and a use that left it out does not, as Rust's `$( ... )?` in a macro's transcriber (§9, the
-owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)). The group's code runs from its first word, the
-part's first fixed word, to its `]`, so that `} [else { ... }]` after the block of an `if` is that `if`'s
-`else` where the use wrote the part, as `retry`'s template in §9 writes `[else { Crashed => fallback }]`.
+owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)), as `retry`'s template in §9 writes
+`[else { Crashed => fallback }]`. The group's code runs from its first word, the part's first fixed word,
+to the `]` that closes its `[`, each `[` and `]` of a list or an index inside it skipped as a pair, so that
+`} [else { ... }]` after the block of an `if` is that `if`'s `else` where the use wrote the part.
 A `[` whose first word is the first fixed word of an optional part of the pattern starts a group, which
-names that part, one level, and any other `[` is a list or an index, as anywhere *(assumed: the product
-pass's defaults, comment 7258061080, Q7 and Q8)*. A group that names no optional part of the pattern is
+names that part, one level, and any other `[` whose first word starts an expression is a list or an index,
+as anywhere *(assumed: the product pass's defaults, comment 7258061080, Q7 and Q8, for where a group starts
+and ends, the `]` of a pair inside it the build's reading)*. A group that names no optional part of the pattern is
 `syntax` at its line, and a group inside a group is `not supported`, as an optional part inside another
 *(assumed: the product pass's default, comment 7258061080, item 5)*. A slot of the part keeps its reading
 outside a group, an empty block for a block slot and the template's own variable for a name slot where the
-part is left out (J7); a `[` whose first word is a core word that starts no expression, `else` among them,
-names no part where no part starts with that word, a word that two parts start with names no one part,
+part is left out (J7); a `[` whose first word is a core word that starts no expression, one of `if`,
+`while`, `for`, `else`, `return`, `throw`, `break`, `continue`, `data`, `class`, `interface`, `enum`,
+`flags`, `raw`, `use`, `with` and `in` (L12, L18), names no part where no part starts with that word, a word that two parts start with names no one part,
 and a group that no `]` closes is `syntax` at its line; and the template is read at its declaration with
 the code of every group in it (J8), so that an error of that code is the declaration's *(assumed: the
 build's readings; the word that two parts start with put to the owner on issue 667, comment 7329081882)*.
@@ -147,13 +150,63 @@ print("end")
 
 Case: [keywords/group-names-no-part.kz](../corpus/keywords/group-names-no-part.kz)
 ```kurz
-// no optional part of the pattern starts with `else`, so the group `[else` of the template names none
+// no optional part of the pattern starts with `else`, so the group `[else` of the template names none; a list that starts with
+// `else` is `syntax` at the same line, so this case pins J2's id and line, and KeywordTests tells the two apart by the text
 keyword unless <bool ok> <block body> {
     if !ok {
         body
     } [else {
         print("else")
     }]
+}
+```
+
+Case: [keywords/group-two-parts.kz](../corpus/keywords/group-two-parts.kz)
+```kurz
+// two optional parts of the pattern start with `else`, so the group `[else` of the template names no one part
+keyword pick <bool ok> <block body> [else <block a>] [else <block b>] {
+    if ok {
+        body
+    } [else {
+        a
+        b
+    }]
+}
+```
+
+Case: [keywords/group-not-closed.kz](../corpus/keywords/group-not-closed.kz)
+```kurz
+// no `]` closes the group `[else` of the template
+keyword unless <bool ok> <block body> [else <block other>] {
+    if !ok {
+        body
+    } [else {
+        other
+    }
+}
+```
+
+Case: [keywords/group-holds-brackets.kz](../corpus/keywords/group-holds-brackets.kz)
+```kurz
+// the group's code holds a list and an index, each `[` and `]` of them skipped as a pair, so the group ends at the `]` after its block
+keyword unless <bool ok> <block body> [else <block other>] {
+    if !ok {
+        body
+    } [else {
+        xs = [3, 4]
+        print("else {xs[0]}")
+        other
+    }]
+}
+
+unless false {
+    print(1)
+}
+
+unless true {
+    print(2)
+} else {
+    print("c")
 }
 ```
 
@@ -932,8 +985,8 @@ A command shows what each use expands to (§9, rule 4, "kurz expand + editor"): 
 the file with each use replaced by its expansion, each expansion under a comment that names the use's line,
 and exits with 1 and the errors where the file does not check (§9, Q17 (a)). A use inside an expansion is
 printed expanded, and the printed file holds the fresh names J7 takes, so that it checks as it stands (§9,
-the owner, 2026-11-28, issue 667, comment 7240123573, Q28 (a) and (a)). The printed file holds no group of a
-template (J2), only the code of the parts the use wrote (§9, rule 4) *(assumed: the product pass's default,
+the owner, 2026-11-28, issue 667, comment 7240123573, Q28 (a) and (a)). No expansion it prints holds a group of a
+template (J2), only the code of the parts the use wrote, while a declaration it prints keeps its template as written (§9, rule 4) *(assumed: the product pass's default,
 comment 7258061080, Q11)*. The command `kurz` has no `expand` in this build.
 
 No case: no command of the build prints an expansion.

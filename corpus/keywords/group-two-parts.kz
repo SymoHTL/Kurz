@@ -1,0 +1,13 @@
+// expect: error syntax at 9
+// allow: keywords
+// rules: J2
+
+// two optional parts of the pattern start with `else`, so the group `[else` of the template names no one part
+keyword pick <bool ok> <block body> [else <block a>] [else <block b>] {
+    if ok {
+        body
+    } [else {
+        a
+        b
+    }]
+}

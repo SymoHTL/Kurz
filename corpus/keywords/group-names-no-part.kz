@@ -1,8 +1,9 @@
-// expect: error syntax at 9
+// expect: error syntax at 10
 // allow: keywords
 // rules: J2
 
-// no optional part of the pattern starts with `else`, so the group `[else` of the template names none
+// no optional part of the pattern starts with `else`, so the group `[else` of the template names none; a list that starts with
+// `else` is `syntax` at the same line, so this case pins J2's id and line, and KeywordTests tells the two apart by the text
 keyword unless <bool ok> <block body> {
     if !ok {
         body
