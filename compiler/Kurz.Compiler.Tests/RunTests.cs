@@ -227,6 +227,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "actors/waitline-sleeper.kz", "actors/interface-within.kz", "parallel/fall-unhooks.kz",
         "tests/advance-sleep.kz", "tests/advance-call-timeout.kz", "tests/advance-clock.kz", "tests/advance-negative.kz", "tests/advance-overflow.kz",
         "tests/advance-within.kz",
+        "keywords/every-ticks.kz", "keywords/every-crash.kz", "keywords/every-interval.kz", "keywords/every-ends.kz", "keywords/every-skips.kz",
     ];
 
     /// <summary>The cases of log calls that expect a run, which a build for Windows says <c>not supported</c> to (S11, P6).</summary>
