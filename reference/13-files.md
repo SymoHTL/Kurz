@@ -1286,9 +1286,10 @@ count of the bytes in front of the first such sequence (T15), as a loop over a f
 where .NET reads them as U+FFFD (§12, the owner, 2026-12-02, comment 7339062104, Q2, "InvalidUtf8"); a
 byte order mark of UTF-8 at the start of the file is dropped, as .NET drops it, where `string.FromUtf8`
 and a loop over a file's lines keep it (the same comment, Q3, "Drop it, as C#"). A file of more bytes
-than a list holds raises `allocation-failed` (M9), as `File.ReadAll` does *(assumed, §12: the defaults of
-the product pass, issue 695, comment 7338480829: the `List<string>` for .NET's `string[]`, Q1; an empty
-file gives no line, Q8; and S16 as it stands, Q9)*.
+than a list holds raises `allocation-failed` (M9), as `File.ReadAll` does, and the list it gives stands in the
+build report as an allocation, not as a copy (§3), as a list X12's members make does *(assumed, §12: the
+defaults of the product pass, issue 695, comment 7338480829: the `List<string>` for .NET's `string[]`,
+Q1; an empty file gives no line, Q8; S16 as it stands, Q9; and the allocation line, Q10)*.
 
 Case: [system/read-all-lines.kz](../corpus/system/read-all-lines.kz)
 ```kurz
