@@ -1,0 +1,9 @@
+// expect: throws retry-count at 5
+// rules: J14
+
+// a count under 1, a literal among them, is `retry-count` at the use, before the body runs
+retry 0 {
+    print("never")
+} else {
+    print("never either")
+}
