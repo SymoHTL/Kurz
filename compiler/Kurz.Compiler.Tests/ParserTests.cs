@@ -1756,9 +1756,25 @@ public sealed class ParserTests
         // C1: `requires` after a function's parameters is `braces-required` at the first line of its signature, as for its body
         // (proposed: a reading of the build), and a test's parameters after its name at the line of its name, as for its block
         // (assumed in record section 11: a reading of the build), where the parameters run over two lines; for the test the line of
-        // the name is the error's, and what the recovery reports after it, a `syntax` at the second line, is not held here
+        // the name is the error's, and the recovery passes over the second line inside the parentheses, so that the error stays the
+        // construct's one (E1, issue 702)
         Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("int Half(int n,\n    int m) requires n >= 0 {\n    return n / 2\n}"));
-        Assert.Equal((ErrorIds.BracesRequired, 1), Errors("test \"halves\" (int n,\n    int m) {\n    check n / 2 <= n\n}")[0]);
+        Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("test \"halves\" (int n,\n    int m) {\n    check n / 2 <= n\n}"));
+    }
+
+    [Fact]
+    public void A_closer_missing_on_a_line_whose_parenthesis_runs_on_is_one_error_and_the_statement_after_it_parses()
+    {
+        // E1 with L4 (issue 702): a `)` or `]` expected on a line whose parenthesis or bracket closes on a line after it is the
+        // statement's one error; the recovery reads the line break inside them as L4 does, and the statement after the closer parses
+        var (tree, diagnostics) = Parse("(int n,\n    int m)\nprint(1)");
+        Assert.Equal([(ErrorIds.Syntax, 1)], diagnostics.Items.Select(d => (d.Id, d.Line)));
+        Assert.Equal("(call print (int 1))", SyntaxPrinter.Print(tree));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(1 2,\n    3)\nprint(4)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("xs = [1 2,\n    3]\nprint(4)"));
+        // a `)` that stands on no line after the error leaves the recovery at the end of the error's line, so that the statements
+        // after it parse and the mistake of the third line is its own error
+        Assert.Equal([(ErrorIds.Syntax, 1), (ErrorIds.Syntax, 3)], Errors("print(1 2\nprint(3)\nprint(4 5)"));
     }
 
     [Fact]

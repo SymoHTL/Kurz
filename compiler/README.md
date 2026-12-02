@@ -3250,7 +3250,8 @@ that sit under a rule by its id. Every one is pinned by a test.
   `SemanticModelTests.The_copy_of_a_body_that_reads_its_type_keeps_the_word_before_an_argument`.
 - Recovery (no rule id): after an error the parser skips the rest of the statement, which is the
   rest of its line once every parenthesis, bracket and brace the statement opened is closed again,
-  and a block the statement opened, with an `else` clause after it, so that the next statement
+  one whose `)` or `]` the parser expected where it was not among them when that `)` or `]` stands
+  after the error, before the end of the block around the statement (issue 702), and a block the statement opened, with an `else` clause after it, so that the next statement
   parses on its own; a statement in place of a block (C1) is read as the block's one statement
   after the error; a line the lexer already flagged gets no second `syntax` from the parser,
   inside an interpolation too. After a stray `"""` in a block, or text beside an opening `"""`

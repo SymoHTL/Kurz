@@ -347,7 +347,13 @@ public sealed partial class Parser
     /// </summary>
     private void FailStatement(ParseError error, int startIndex, int suppression)
     {
-        var open = suppressNewlines - suppression; // the parentheses, brackets and braces the failing construct left open
+        // the parentheses, brackets and braces the failing construct left open; a construct gives its count back before it expects
+        // its `)` or `]`, so the tokens it read are counted too where their closers stand after the cursor, or a `)` missing on the
+        // line before its closer draws a second error on the closer's line (E1, issue 702); a closer that stands nowhere leaves the
+        // count as it was, so that the rest of the file is not passed over with it
+        var counted = suppressNewlines - suppression;
+        var read = OpenedSince(startIndex);
+        var open = read > counted && ClosedAhead(read) ? read : counted;
         var braces = openBraces;
         suppressNewlines = suppression;
         openBraces = 0;
@@ -435,6 +441,74 @@ public sealed partial class Parser
         {
             Advance();
         }
+    }
+
+    /// <summary>
+    /// The parentheses and brackets the tokens from <paramref name="start"/> to the cursor opened and did not close; one opened
+    /// inside a block those tokens hold counts in that block alone, whose statements recover on their own.
+    /// </summary>
+    private int OpenedSince(int start)
+    {
+        var open = 0;
+        var outside = new Stack<int>();
+        for (var i = start; i < index; i++)
+        {
+            switch (tokens[i].Kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket:
+                    open++;
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket:
+                    open = Math.Max(0, open - 1);
+                    break;
+                case TokenKind.LeftBrace:
+                    outside.Push(open);
+                    open = 0;
+                    break;
+                case TokenKind.RightBrace when outside.Count > 0:
+                    open = outside.Pop();
+                    break;
+            }
+        }
+
+        return open;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="open"/> parentheses and brackets close after the cursor, before the block around them ends; a block
+    /// opened after the cursor is passed over.
+    /// </summary>
+    private bool ClosedAhead(int open)
+    {
+        var depth = 0;
+        for (var i = index; i < tokens.Count && tokens[i].Kind != TokenKind.EndOfFile; i++)
+        {
+            switch (tokens[i].Kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket:
+                    open++;
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket:
+                    if (--open == 0)
+                    {
+                        return true;
+                    }
+
+                    break;
+                case TokenKind.LeftBrace:
+                    depth++;
+                    break;
+                case TokenKind.RightBrace:
+                    if (depth-- == 0)
+                    {
+                        return false; // the closing brace of the block around the statement
+                    }
+
+                    break;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
