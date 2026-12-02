@@ -553,12 +553,16 @@ issue 667, comment 7240123573, Q25 (a)), are other keywords, which no file decla
 declared once in a file. Each of these is `keyword-redefined` at the word. The words `retry` and `every`
 are no names in any file (§9, Q25 (a)), and a keyword's word is no name in its file, in the same places
 (§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)): before `=`, where an expression
-stands, `retry(3)` among it, and as the name a declaration, a parameter or a lambda's parameter gives,
+stands, `retry(3)` among it, which starts no use, since a parenthesis follows the word, and no number, name or
+`{` (J14) *(assumed in §9: the build's reading; `ParserTests.The_word_of_a_keyword_of_std_is_no_name` holds
+it)*, and as the name a declaration, a parameter or a lambda's parameter gives,
 each is `reserved-word` at its line (L12); so is either word, and a keyword in its file, as the name of
 a member after `.` or `?.` and of a field after `with` or `equal by`, `s.retry` among it (§9, the owner,
 2026-11-29, issue 39, comment 7253278867, Q1); where an expression stands, a file's keyword is so only
 where no use of it as an expression starts (J11) *(assumed, §9: Q30 (a) and Q2 of 2026-11-29 read
-together)*. A use of `every` is no such name: it is `not supported` (J14).
+together)*. A use of `every`, where a number, with a unit or none, or a name follows the word on its line
+(J14), is no such name: it is `not supported` (J14); in every place of a name, after `.` or `?.` among
+them, the word stays `reserved-word`.
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz

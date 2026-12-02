@@ -7,13 +7,17 @@
 
 // `Reader`'s opening of a FIFO runs on the pool of threads for blocking calls (S10) and waits for a writer, and `Forker`, whose
 // message runs while that opening waits, holds the thread that runs every actor, which the header's `// threads: 1` makes one, from
-// its start to its `fork`. It opens the FIFO to write with a call of the C library, which returns once the pool's thread has opened
-// it to read, writes two bytes into it and closes it, and reads the job's end with no wait of the scheduler, then forks. The
-// opening's job cannot end before `Forker`'s message starts, since no other writer opens the FIFO, and no turn of the scheduler runs
-// while `Forker` holds the thread, so that the job has ended and the scheduler has not taken its end at the `fork`, an order the
-// FIFO's opening holds. It reads the end from the descriptors the process opened since the top-level code read the open ones before
-// its `send`, so that no descriptor the process held at its start counts: in the build these are the pool's `eventfd`, the poller
-// where no earlier call made it, and the FIFO's, which the opening makes, a detail of the build that no rule fixes. The pool's thread
+// its start to its `fork`. The top-level code sends `Read` before it calls `Fork`, and one thread runs the ready actors first in,
+// first out (U35), so that `Reader`'s message hands its opening to the pool before `Forker`'s message starts. `Forker` opens the
+// FIFO to write with a call of the C library that does not block, which fails with `ENXIO` while no reader holds the FIFO open and
+// is retried every 1 ms to a bound of 10 seconds that no run meets, so that it opens once the pool's thread has opened the FIFO to
+// read; it writes two bytes into it and closes it, and reads the job's end with no wait of the scheduler, then forks. The opening's
+// job cannot end before `Forker`'s message starts, since no other writer opens the FIFO, and no turn of the scheduler runs while
+// `Forker` holds the thread, so that the job has ended and the scheduler has not taken its end at the `fork`, an order the FIFO's
+// opening holds. It reads the end from the descriptors the process opened since the top-level code read the open ones before its
+// `send`, so that no descriptor the process held at its start counts: in the build these are the pool's `eventfd` and the poller,
+// which the hand of the job makes and arms, since the top-level code makes the FIFO with the C library's `mkfifo` and no call before
+// that read makes either, and the FIFO's, which the opening makes, a detail of the build that no rule fixes. The pool's thread
 // signals the `eventfd` once it has put the opening's result in the job and the job among the jobs done, so that the `eventfd` and
 // the poller turn readable then and stay so while no turn of the scheduler reads them, and the FIFO holds the two bytes; every new
 // descriptor readable is the job's end, read and not waited for. The child of a `fork` drops the pool and ends the waits on it, and
@@ -22,7 +26,7 @@
 // would print `child open Other 125`. The child's descriptor is the parent's, and the child's read of one byte fills the read buffer
 // of its `File` with one read of the system, which takes the FIFO's two bytes (S3), so that it gives `f`, and the parent, which waits
 // for the child, reads the end of the FIFO, which no writer holds open. S10 alone is the subject, the waits on the pool in the child
-// of a `fork` whose jobs the parent's threads ended; R7, S3 and U17 it passes through
+// of a `fork` whose jobs the parent's threads ended; R7, S3, U17 and U35 it passes through
 extern "C" {
     int fork()
     int waitpid(int pid, int* status, int options)
@@ -32,6 +36,8 @@ extern "C" {
     int open(byte* path, int mode, ...)
     long write(int fd, byte* bytes, long count)
     int close(int fd)
+    int mkfifo(byte* path, int mode)
+    int* __errno_location()
     void _exit(int code)
 }
 
@@ -96,16 +102,26 @@ actor Forker {
         mut int child = 0
         mut int ended = 0
         raw {
-            // the FIFO opened to write (`O_WRONLY`), a call that holds the thread and returns once the pool's thread has opened it
-            // to read; the two bytes written and the descriptor closed, so that the FIFO holds them and no writer holds it open
-            w = open(path.Pointer, 1)
+            // the FIFO opened to write and not to block (`O_WRONLY | O_NONBLOCK`, 2049), which fails with `ENXIO`, 6, while no
+            // reader holds it open: retried every 1 ms, to the bound of 10 seconds of the loop on the descriptors, so that it opens
+            // once the pool's thread has opened the FIFO to read; the two bytes written and the descriptor closed, so that the FIFO
+            // holds them and no writer holds it open
+            mut int w = open(path.Pointer, 2049)
+            mut int waits = 0
+            while w < 0 && *__errno_location() == 6 && waits < 10000 {
+                usleep(1000)
+                waits = waits + 1
+                w = open(path.Pointer, 2049)
+            }
+
             if w >= 0 {
                 written = write(w, bytes.Pointer, 2)
                 close(w)
             }
         }
 
-        // an opening or a write that failed ends the case before the `fork`
+        // an opening or a write that failed ends the case before the `fork`, an opening of `Reader`'s that still waits on the FIFO
+        // dropped with the process at the end of the top-level code (U13)
         if written != 2 {
             return "no write to the FIFO"
         }
@@ -168,8 +184,20 @@ actor Forker {
     }
 }
 
-void | IoError | ExitError Main() {
-    Command.New("mkfifo").Arg("park-file-fork-done").Status()
+void | IoError Main() {
+    name = "park-file-fork-done\0"
+    mut int made = -1
+    raw {
+        // the FIFO made by the C library (`mkfifo`, the mode 0644, 420), a call that makes neither the pool nor the poller
+        made = mkfifo(name.Pointer, 420)
+    }
+
+    // a FIFO the system did not make ends the case before the `send`, its line naming the setup that failed
+    if made != 0 {
+        print("no FIFO made")
+        return
+    }
+
     r = spawn Reader()
     f = spawn Forker()
     before = Held()
@@ -180,5 +208,4 @@ void | IoError | ExitError Main() {
 
 Main() else {
     IoError e => print(e)
-    ExitError e => print(e)
 }
