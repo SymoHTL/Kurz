@@ -569,8 +569,9 @@ public sealed partial class Emitter
     {
         switch (body)
         {
-            case ExpressionStatement es when success is not VoidType:
+            case ExpressionStatement es when success is not VoidType && es.Expression is not MatchExpression { GivesValue: false }:
                 {
+                    // issue 709: a `match` that gives no value is a statement, as the checker read it (Checker.CheckElseArmBody)
                     var value = Convert(Owned(es.Expression), TypeOf(es.Expression), success, es.Line);
                     if (slot is not null)
                     {
