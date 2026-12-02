@@ -7674,7 +7674,9 @@ or a view of an atomic type (R19) that the block takes, or a value that reaches 
 at its first read in the block, and so is a value of the block that reaches one, at the `attempt`, as for a message's
 argument and result (U12; §6, the owner, 2026-11-21, #582, comment 7062996932, Q25 1). A field of
 an instance of a class that is no actor, whose method runs the `attempt`, is taken so too *(assumed: a reading of the
-build, proposed with this record and not put to the owner)*.
+build, proposed with this record and not put to the owner)*. This build says `not supported` to `move` of a variable or a
+field around the block, which it does not end where the block starts, as at a statement of a `parallel` block (Z5), and
+the text of `capture-needs-word` names `copy` alone.
 
 Case: [actors/attempt-capture-needs-word.kz](../corpus/actors/attempt-capture-needs-word.kz)
 ```kurz

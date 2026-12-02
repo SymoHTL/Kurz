@@ -321,7 +321,9 @@ exponent, L13 text after an opening `"""` or before a closing one or `""""` at t
 comma in the braces of `with`, L14 a hexadecimal, binary or suffixed
 literal or one with an exponent before a unit, T21 anything but one code point in a `char` literal,
 `''` and `'''` included, K5 an operator declaration, L5 a `;` where no statement ends, L12 a core word
-where an expression, an untyped lambda parameter or the name of a named argument stands. Each is the compile error `syntax`, one id for every text
+where an expression, an untyped lambda parameter or the name of a named argument stands, and section 8 a declaration with its
+type and no value that no keyword's `into` names (J12; the owner, 2026-12-02, issue 696, comment 7342054272), whose text names
+that list and `Type name = value`. Each is the compile error `syntax`, one id for every text
 that no rule of this reference gives a meaning, reported on the line where the text stops making
 sense, the line of the first token no rule accepts, except for the three unclosed shapes below, whose
 lines are named with them. Where the construct's rule names an id of its
@@ -353,6 +355,14 @@ Case: [values/list-literal-spread.kz](../corpus/values/list-literal-spread.kz)
 xs = [1, 2]
 ys = [..xs, 3]
 print(ys.Count)
+```
+
+Case: [variables/typed-no-value.kz](../corpus/variables/typed-no-value.kz)
+```kurz
+// a type and a name with no value, a list that no keyword's `into` names, is one `syntax` at its line, naming J12
+List<int> xs
+
+print(1)
 ```
 
 Case: [null/conditional-call-void-value.kz](../corpus/null/conditional-call-void-value.kz)

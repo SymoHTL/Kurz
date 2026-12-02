@@ -9471,6 +9471,11 @@ public sealed class CheckerTests
 
         // a read inside an `attempt` in the block is the inner block's, which reports it once
         Assert.Equal([(ErrorIds.CaptureNeedsWord, 8)], ErrorsSeeingStd(box + "b = Box(1)\nv = attempt {\n    w = attempt { b.N } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"));
+
+        // the text names `copy` alone, as a statement of a `parallel` block's does, since the build says `not supported` to `move` of a
+        // variable around the block (U47, issue 683; `What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported`)
+        var error = Assert.Single(CheckSeeingStd(box + "b = Box(1)\nv = attempt { b.N } else {\n    Crashed c => 0\n}\nprint(v)\n").Diagnostics.Items);
+        Assert.Equal("the block of `attempt` takes `b`, which reaches an instance of `Box`, whose field `N` is `mut`, only with `copy` before it, for a deep copy (U47, U12)", error.Message);
     }
 
     /// <summary>The functions of a pointer, of a view and of a value that holds a pointer; the program's next line is 11.</summary>
