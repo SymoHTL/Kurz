@@ -18,9 +18,11 @@ cancelled to spare the runners, as it read the same head as the first. The dry r
 then read the head's checks red, naming the cancelled runs of `gates` and `compiler-windows` beside
 the runs of the first set that had passed. The two runs of the checks the ruleset requires, `gates`
 46977352638 and `compiler-windows` 46977352747, were started again with `gh run rerun <id>`, one
-call each, as a second attempt of each at 22:18:27 and 22:18:28, and the merge waited for them;
-`compiler-arm` 46977352583 stayed cancelled at its first attempt, since the ruleset does not require
-it and the merge tool did not read it.
+call each, as a second attempt of each at 22:18:27 and 22:18:28; both ended cancelled at 22:39:24
+and 22:39:29, after pull request 712 merged at 22:38:45, and 711 took `main` again as `6d4b8876`,
+whose runs started at 22:40:16, and merged at 23:18:30 at that head. `compiler-arm` 46977352583
+stayed cancelled at its first attempt, since the ruleset does not require it and the merge tool did
+not read it.
 
 A Ready event after the edit starts a set of its own, the last on the head: on pull request 712,
 whose edits' sets, started at 21:41:59 and 22:12:00, were cancelled while it was a Draft, the Ready
