@@ -580,12 +580,19 @@ public sealed partial class Checker
     /// no file names and which its keyword's template reaches all the same (record section 9, the owner, issue 667, comment 7338241330,
     /// Q9, "No `pub`"), lowered where it stands, so that a count under 1 is <c>retry-count</c> at the use's file and line (section 9, the
     /// owner, 2026-11-29, issue 667, comment 7247937713, rule 7; assumed: R1 and R2 of the product pass, comment 7342498754). A name of
-    /// <c>std/</c>'s templates that names no such function is the parser's defect.
+    /// <c>std/</c>'s templates that names no such function is the parser's defect; in a file read without <c>std/</c> the use is
+    /// <c>not supported</c>, and its block is read with what it reports dropped (<see cref="WithoutStd"/>).
     /// </summary>
     private Typed CheckRetryCount(CallExpression c, string name)
     {
-        if (name != "RetryCount" || std is null || !std.functions.TryGetValue(name, out var declared) || declared is not [{ Parameters: [{ Type: var count }] } function]
-            || !Types.Same(count, Types.Int) || c.Arguments is not [{ Name: null, Word: ArgumentWord.None } argument])
+        if (std is null)
+        {
+            NotSupported(c.Line, "`retry`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls (J14)");
+            return Typed.Error;
+        }
+
+        if (name != "RetryCount" || !std.functions.TryGetValue(name, out var declared) || declared is not [{ Parameters: [{ Type: var count }] } function]
+            || !Types.Same(count, Types.Int) || !Types.IsVoid(function.ReturnType) || c.Arguments is not [{ Name: null, Word: ArgumentWord.None } argument])
         {
             throw new InvalidOperationException($"the template of a keyword of `std/` calls `{name}` at line {c.Line}, which `std/` declares as no `void RetryCount(int times)`");
         }

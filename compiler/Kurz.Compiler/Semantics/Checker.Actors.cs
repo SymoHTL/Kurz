@@ -1331,6 +1331,39 @@ public sealed partial class Checker
     /// </summary>
     private Typed AttemptResult(AttemptExpression a, KurzType? expected)
     {
+        if (!retryFirsts.TryGetValue(a, out var first))
+        {
+            return AttemptRead(a, expected);
+        }
+
+        // J4, J14: the `loop` of a use of `retry` runs the body in its first `attempt` and a copy of it in the second, so that what the
+        // second reports again of the first is dropped, each error of the body one error at its line (E1; assumed: the build's reading),
+        // while two errors of the body that are alike stay two
+        Push();
+        var result = AttemptRead(a, expected);
+        var found = Pop(commit: false);
+        if (ReferenceEquals(first, a))
+        {
+            retryFound[a] = found;
+        }
+        else if (retryFound.TryGetValue(first, out var reported))
+        {
+            var again = new List<Diagnostic>(reported);
+            found = [.. found.Where(d => !again.Remove(d))];
+        }
+
+        foreach (var d in found)
+        {
+            retryBody.Add(d);
+            Add(d);
+        }
+
+        return result;
+    }
+
+    /// <summary>The whole value of <c>attempt { ... }</c>, as <see cref="AttemptResult"/> gives it.</summary>
+    private Typed AttemptRead(AttemptExpression a, KurzType? expected)
+    {
         var crashed = std?.Model.DataTypes.FirstOrDefault(d => d.Name == "Crashed");
         var error = std?.Model.DataTypes.FirstOrDefault(d => d.Name == "RuntimeError");
         if (crashed is null || error is null)

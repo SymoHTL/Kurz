@@ -1993,7 +1993,9 @@ public sealed class ParserTests
     {
         // J9, J14: `retry` and `every` are no names in any file, where a variable, a parameter or a name of an expression stands (record
         // section 9, the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)), and the word stands as the name, so the line reports
-        // nothing more (E1)
+        // nothing more (E1); `x = retry` is no use, since a use of `retry` starts where a use of a file's keyword starts, where a `{` or an
+        // expression on the word's line follows it, and the word is `reserved-word` where no use starts (record section 9, issue 667, Q2 of
+        // comment 7248104738, the owner, comment 7253278614, as `x = twice` there; assumed: R3 of comment 7342498754)
         Assert.Equal([(ErrorIds.ReservedWord, 1)], Errors(program));
     }
 

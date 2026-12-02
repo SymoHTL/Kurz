@@ -32,7 +32,10 @@ internal sealed class LoopExits
     /// <summary>C11: the type written or expected around a <c>loop</c> used as a value, which each <c>break</c>'s value fits.</summary>
     public KurzType? Expected { get; init; }
 
-    /// <summary>C11: a <c>loop</c> used as a statement, which drops its value, so that a <c>break</c>'s call with a <c>void</c> success gives none.</summary>
+    /// <summary>
+    /// C11: a <c>loop</c> used as a statement, which drops its value, so that a <c>break</c> whose value is a call, an <c>attempt</c> or an
+    /// <c>else</c> after one, with a <c>void</c> success, gives none.
+    /// </summary>
     public bool Dropped { get; init; }
 
     /// <summary>C11: the type and the line of each <c>break v</c> of a <c>loop</c>, in their order.</summary>

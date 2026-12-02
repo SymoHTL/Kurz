@@ -2003,8 +2003,8 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nx = loop {\n    break Note()\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = loop {\n    break\n}\nprint(x)"));
 
-        // a `loop` used as a statement drops its value, so that a `break` of a call with no value runs the call and gives none, beside a
-        // `break` of a value (J14: `retry`'s template; assumed: the build's reading of section 8)
+        // C11: a `loop` used as a statement drops its value, so that a `break` of a call with no value runs the call and gives none, beside
+        // a `break` of a value (J14: `retry`'s template; assumed: the build's reading, record section 9)
         Clean("void Note() {\n}\nloop {\n    break Note()\n}");
         Clean("void Note() {\n}\nmut n = 0\nloop {\n    n = n + 1\n    if n == 2 {\n        break Note()\n    }\n    break n\n}");
     }
@@ -9112,11 +9112,14 @@ public sealed class CheckerTests
 
     [Theory]
     [InlineData(13, "U46", "x = attempt {\n    print(1)\n}\n")]
+    [InlineData(13, "J14", "x = retry 2 {\n    1\n} else {\n    0\n}\nprint(x)\n")]
+    [InlineData(13, "J14", "retry 2 {\n    print(1)\n} else {\n    print(0)\n}\n")]
     [InlineData(13, "U30", "c = spawn Counter() on crash (c) {\n    stop\n}\nprint(c.Get())\n")]
     [InlineData(14, "U4, F11", "c = spawn Counter()\nf = c.Get\nprint(f())\n")]
     public void A_message_or_a_spawn_where_the_build_makes_none_is_not_supported(int line, string rule, string program)
     {
-        // U46: `attempt { ... }` in a file read without `std/`, which declares `Crashed`;
+        // U46: `attempt { ... }` in a file read without `std/`, which declares `Crashed`; J14: a use of `retry`, as a value and as a
+        // statement, there, its block read with what it reports dropped (assumed: Q7 of the product pass, issue 39, comment 7355629429);
         // U30: the block of `on crash` in a file read without `std/`, which declares `Crashed`; U4 with F11: a method of an actor named without a call
         NotSupportedAt(line, rule, ActorCounter + program);
     }
@@ -9588,7 +9591,7 @@ public sealed class CheckerTests
     [Fact]
     public void A_block_of_an_attempt_that_holds_one_block_alone_gives_that_block_s_value()
     {
-        // U48 with J4, J14: the block a keyword's use fills, `retry`'s body, stands alone in its template's `attempt`, and a block of one
+        // U46 with J4, J14: the block a keyword's use fills, `retry`'s body, stands alone in its template's `attempt`, and a block of one
         // expression inside gives that expression's value (assumed: the build's reading); a block of more statements gives none. A file
         // writes no block alone as a statement, so the use of `std/`'s `retry` is what makes one
         Assert.Empty(ErrorsSeeingStd("v = retry 2 {\n    1\n} else {\n    0\n}\nprint(v)\n"));

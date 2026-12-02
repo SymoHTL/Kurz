@@ -1,8 +1,8 @@
 // expect: error keyword-no-match at 7
 // rules: J14, J3
 
-// the part `else` is required, so that a use with no `else` matches no pattern
+// a use with no `else` leaves the pattern where the word `else` was expected, after the body's `}`, at that line (J3, E1)
 x = retry 2 {
-    print(1)
+    1
 }
 print(x)

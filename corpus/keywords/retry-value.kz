@@ -3,7 +3,6 @@
 // | work 2
 // | work 3
 // | 30
-// | try 1
 // rules: J14, U46
 
 // a run that throws is a failed run, and the body runs again with the run's number, at most three times in all
@@ -22,10 +21,3 @@ x = retry 3 as k {
     0
 }
 print(x)
-
-// `as attempt` names the number too, and a body with no value stands as a statement
-retry 2 as attempt {
-    print("try {attempt}")
-} else {
-    print("no")
-}

@@ -418,7 +418,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(("not supported", line), Error(program));
     }
 
-    /// <summary>A function whose first two calls throw, the line the program after it starts at, 9.</summary>
+    /// <summary>A function that throws for an argument under 3, the line the program after it starts at, 10.</summary>
     private const string Flaky = "int Work(int w) {\n    print(\"work {w}\")\n    if w < 3 {\n        throw \"fail {w}\"\n    }\n\n    return w * 10\n}\n\n";
 
     [Fact]
@@ -431,6 +431,16 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var program = Flaky + "x = retry 3 as k {\n    Work(k)\n} else {\n    0\n}\nprint(x)\ny = retry 2 as k {\n    Work(k)\n} else {\n    -1\n}\nprint(y)\n"
             + "retry 2 as attempt {\n    print(\"try {attempt}\")\n} else {\n    print(\"no\")\n}\n";
         Assert.Equal(["work 1", "work 2", "work 3", "30", "work 1", "work 2", "-1", "try 1"], Printed(program, "keyword-retry"));
+    }
+
+    [Fact]
+    public void The_count_of_retry_is_an_int_read_once_before_the_first_run()
+    {
+        // J5, J14: the count is bound once, where the use stands, before the template's code, as C# reads a loop's bound held in a local
+        // (assumed: Q1 of the product pass, issue 39, comment 7355629429), so that a call in it runs once; a count that is no `int` is
+        // `type-mismatch` at the use, as a value of another type in an expression slot is (J5; Q6 there)
+        Assert.Equal(["counted", "work 1", "work 2", "0"], Printed("int Count() {\n    print(\"counted\")\n    return 2\n}\n\n" + Flaky + "x = retry Count() as k {\n    Work(k)\n} else {\n    0\n}\nprint(x)\n", "keyword-retry-once"));
+        Assert.Equal(("type-mismatch", 2), Error("s = \"a\"\nretry s {\n    print(1)\n} else {\n    print(2)\n}\n"));
     }
 
     [Fact]
@@ -461,21 +471,59 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.StartsWith($"error: retry-count at program.kz:{line}\n", run.Error.ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
+    /// <summary>An actor, functions that call it and one that does not, and the actor spawned as <c>c</c>; the program after it starts at line 19.</summary>
+    private const string Counter = "actor Counter {\n    mut int count = 0\n\n    pub int Add(int n) {\n        count = count + n\n        return count\n    }\n\n    pub void Note(int n) {\n        count = count + n\n    }\n}\n\n"
+        + "int Bump(Counter other) => other.Add(1)\nint Twice(Counter other) => Bump(other) + 1\nint Plain(int n) => n + 1\n\nc = spawn Counter()\n";
+
     [Theory]
     [InlineData("x = retry 2 {\n    c.Add(1)\n} else {\n    0\n}\nprint(x)\n")]
     [InlineData("retry 2 {\n    send c.Note(1)\n} else {\n    print(0)\n}\n")]
     [InlineData("x = retry 2 {\n    Bump(c)\n} else {\n    0\n}\nprint(x)\n")]
     [InlineData("x = retry 2 {\n    Twice(c)\n} else {\n    0\n}\nprint(x)\n")]
+    [InlineData("retry (attempt { 2 } else { Crashed => 1 }) {\n    print(c.Add(1))\n} else {\n    print(0)\n}\n")]
+    [InlineData("retry 2 {\n    print([1, 2].Select(x => c.Add(x)).Count)\n} else {\n    print(0)\n}\n")]
     public void A_message_to_an_actor_in_the_body_of_retry_is_not_supported(string use)
     {
-        // J14: a call that waits or a `send` in the body, of its own or of a function it calls at any depth, is `not supported` at the
-        // body's call, line 20 (record section 9, the owner, 2026-11-29, issue 667, comment 7247937713, "No actor messages in body")
-        const string actor = "actor Counter {\n    mut int count = 0\n\n    pub int Add(int n) {\n        count = count + n\n        return count\n    }\n\n    pub void Note(int n) {\n        count = count + n\n    }\n}\n\n";
-        const string functions = "int Bump(Counter other) => other.Add(1)\nint Twice(Counter other) => Bump(other) + 1\nint Plain(int n) => n + 1\n\nc = spawn Counter()\n";
-        Assert.Equal(("not supported", 20), Error(actor + functions + use));
+        // J14: a call that waits or a `send` in the body, of its own or of a function of the file it calls at any depth, or of a lambda
+        // literal passed to a call of `std/` or of the build, which runs it, is `not supported` at the body's call, line 20 (record section
+        // 9, the owner, 2026-11-29, issue 667, comment 7247937713, "No actor messages in body"; assumed: the build's reading of the
+        // literal), where the body is the one in the template's `loop`, not an `attempt` of the count
+        Assert.Equal(("not supported", 20), Error(Counter + use));
 
         // the positive control: a body that calls a function that sends nothing, the actor's call outside it
-        Assert.DoesNotContain(Compile(actor + functions + "x = retry 2 {\n    Plain(1)\n} else {\n    0\n}\nprint(x + c.Add(1))\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.DoesNotContain(Compile(Counter + "x = retry 2 {\n    Plain(1)\n} else {\n    0\n}\nprint(x + c.Add(1))\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+    }
+
+    [Fact]
+    public void A_message_in_a_use_of_retry_inside_a_body_or_a_template_is_refused_once_at_the_use()
+    {
+        // J4, J14: the outer body and its copy hold the inner use, whose message is one `not supported` at its call, line 21
+        Assert.Equal(("not supported", 21), Error(Counter + "retry 2 {\n    retry 2 {\n        print(c.Add(1))\n    } else {\n        print(0)\n    }\n} else {\n    print(0)\n}\n"));
+
+        // a template of the file that uses `retry` is checked where it is declared with what that check reports dropped (J2), so that the
+        // message its body sends through `Ping` is refused at each use of the keyword, line 28, and nowhere where no use stands
+        const string twice = "keyword twice <detached block job> {\n    retry 2 {\n        print(Ping())\n        job\n    } else {\n        print(0)\n    }\n}\n\n";
+        const string ping = "\nint Ping() {\n    d = spawn Counter()\n    return d.Add(1)\n}\n\nprint(c.Add(1))\n";
+        Assert.Equal(("not supported", 28), Error(Counter + twice + "twice {\n    print(1)\n}\n" + ping));
+        Assert.DoesNotContain(Compile(Counter + twice + "print(1)\n" + ping).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+    }
+
+    [Fact]
+    public void A_call_of_a_lambda_value_in_the_body_of_retry_is_not_supported()
+    {
+        // J14: the walk for messages reads no lambda value, so that a call of one in the body is `not supported` at the call, line 21, and
+        // so is one in a function of the file the body calls (`Run`, line 20), and a lambda value that is no literal passed to a call of
+        // `std/` or of the build, which calls it (the owner, 2026-12-02, issue 39, comment 7355261565, "Refuse the call"; assumed: the
+        // build's reading of the call of `std/` or of the build)
+        const string functions = "\nint Run(() => int f) => f()\n\nvoid Keep(() => int f) {\n}\n\nprint(c.Add(1))\n";
+        Assert.Equal(("not supported", 21), Error(Counter + "retry 2 {\n    f = () => 1\n    print(f())\n} else {\n    print(0)\n}\n" + functions));
+        Assert.Equal(("not supported", 20), Error(Counter + "retry 2 {\n    print(Run(() => 1))\n} else {\n    print(0)\n}\n" + functions));
+        Assert.Equal(("not supported", 21), Error(Counter + "retry 2 {\n    f = (int x) => x + 1\n    print([1, 2].Select(f).Count)\n} else {\n    print(0)\n}\n" + functions));
+
+        // the positive controls: a lambda literal that sends, only defined and passed to a function that does not call it, and a literal
+        // that sends nothing, passed to a call of the build
+        Assert.DoesNotContain(Compile(Counter + "retry 2 {\n    f = () => c.Add(1)\n    Keep(f)\n    print(1)\n} else {\n    print(0)\n}\n" + functions).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.DoesNotContain(Compile(Counter + "retry 2 {\n    print([1, 2].Select(x => x + 1).Count)\n} else {\n    print(0)\n}\n" + functions).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
     }
 
     [Fact]
@@ -485,6 +533,33 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // block, whose `return` is `keyword-jump` (J6; Q24 (a) of comment 7240123573)
         Assert.Equal(("unknown-name", 2), Error("retry 2 {\n    print(nope)\n} else {\n    print(0)\n}\n"));
         Assert.Equal(("keyword-jump", 3), Error("int F() {\n    x = retry 2 {\n        return 5\n    } else {\n        6\n    }\n\n    return x\n}\n\nprint(F())\n"));
+
+        // what the copy reports again is dropped, and no more: two errors of one line of the body stay two, as outside a use
+        static int Errors(Compilation c) => c.Diagnostics.Items.Count(d => d.IsError);
+        var alone = Errors(Compile("x = 1\nprint(nope + nope)\nprint(x)\n"));
+        Assert.True(alone > 1, $"{alone} error");
+        Assert.Equal(alone, Errors(Compile("retry 2 {\n    print(nope + nope)\n} else {\n    print(0)\n}\n")));
+
+        // a syntax error in the body or the fallback is the developer's file's, at its line (E1), and names nothing of `std/`
+        foreach (var (program, line) in new[] { ("print(0)\nretry 2 {\n    print(1 +)\n} else {\n    print(2)\n}\n", 3), ("print(0)\nretry 2 {\n    print(1)\n} else {\n    print(2 +)\n}\n", 5) })
+        {
+            var syntax = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError);
+            Assert.Equal((ErrorIds.Syntax, line), (syntax.Id, syntax.Line));
+            Assert.DoesNotContain("std", syntax.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void A_jump_out_of_the_fallback_of_retry_is_keyword_jump()
+    {
+        // J6, J14: the fallback is a detached block too, so that a `return`, `break` or `continue` that would leave it is `keyword-jump` at
+        // the jump, as one in the body is (the owner, 2026-12-02, issue 39, comment 7355261565, Q24 (a) of comment 7240123573)
+        Assert.Equal(("keyword-jump", 5), Error("int F() {\n    x = retry 2 {\n        1\n    } else {\n        return 6\n    }\n\n    return x\n}\n\nprint(F())\n"));
+        Assert.Equal(("keyword-jump", 5), Error("for i in [1, 2] {\n    retry 2 {\n        print(i)\n    } else {\n        break\n    }\n}\n"));
+        Assert.Equal(("keyword-jump", 5), Error("for i in [1, 2] {\n    retry 2 {\n        print(i)\n    } else {\n        continue\n    }\n}\n"));
+
+        // the positive control: a `break` of a loop inside the fallback leaves no block
+        Assert.Equal(["1"], Printed("retry 2 {\n    print(1)\n} else {\n    for i in [1, 2] {\n        break\n    }\n}\n", "keyword-retry-fallback-loop"));
     }
 
     [Theory]
