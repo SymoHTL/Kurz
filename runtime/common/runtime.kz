@@ -10902,6 +10902,15 @@ void EndChildren(byte* state) {
     }
 }
 
+// The children of the child of an `attempt` or of a statement of a `parallel` block whose state is `state` ended where the block's
+// function returned, before the reply of the child's one message is set (`Replied`), each as the child's own end ends it (`EndChildren`;
+// U13): the reply wakes the code that waits on it, which on worker threads runs while the child's thread reaches that end (`Run`,
+// `EndActor`), so that a call it makes of an actor the child spawned finds that actor ended, or ending after its current message
+// (U46, Z1), and the child's end finds no child left.
+pub void ChildrenEnded(byte* state) {
+    EndChildren(state)
+}
+
 // The pause before the restart of the actor whose state is `state` (U23), as the record has it: 100 ms,
 // or the first pause its `after` sets, which the block of its knobs holds (U26), and which holds 100 ms where
 // `max N in` alone is written (the emitter's `Knobs`), at its first crash, and at each crash after it twice
