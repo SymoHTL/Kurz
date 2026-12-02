@@ -280,7 +280,7 @@ public sealed partial class Checker
 
                     if (n.Name.StartsWith(Parser.StdName, StringComparison.Ordinal))
                     {
-                        return CheckRetryCount(c, n.Name[Parser.StdName.Length..]); // J14: a function of `std/` that its keyword's template calls
+                        return CheckStdName(c, n.Name[Parser.StdName.Length..], expected); // J14: a function or an actor of `std/` that its keyword's template names
                     }
 
                     if (n.Name is "print" or "eprint")
@@ -580,23 +580,47 @@ public sealed partial class Checker
     /// no file names and which its keyword's template reaches all the same (record section 9, the owner, issue 667, comment 7338241330,
     /// Q9, "No `pub`"), lowered where it stands, so that a count under 1 is <c>retry-count</c> at the use's file and line (section 9, the
     /// owner, 2026-11-29, issue 667, comment 7247937713, rule 7; assumed: R1 and R2 of the product pass, comment 7342498754). A name of
-    /// <c>std/</c>'s templates that names no such function is the parser's defect.
+    /// <c>std/</c>'s templates that names no such function is the parser's defect. The call of <c>EveryInterval(interval)</c> that the
+    /// template of <c>every</c> makes is lowered so too, an interval of zero or less <c>every-interval</c> at the use's file and line (record
+    /// section 10, assumed: E5 of issue 667, comment 7350230053), and <c>EveryJob(...)</c>, the actor of <c>std/</c> that the template
+    /// spawns, is constructed as an actor of the file is (E3 of comment 7350253807).
     /// </summary>
-    private Typed CheckRetryCount(CallExpression c, string name)
+    private Typed CheckStdName(CallExpression c, string name, KurzType? expected)
     {
-        if (name != "RetryCount" || std is null || !std.functions.TryGetValue(name, out var declared) || declared is not [{ Parameters: [{ Type: var count }] } function]
-            || !Types.Same(count, Types.Int) || c.Arguments is not [{ Name: null, Word: ArgumentWord.None } argument])
+        if (std is not null && std.classes.TryGetValue(name, out var actor) && actor.IsActor)
         {
-            throw new InvalidOperationException($"the template of a keyword of `std/` calls `{name}` at line {c.Line}, which `std/` declares as no `void RetryCount(int times)`");
+            if (CurrentClass() is { IsActor: true })
+            {
+                // section 10: a use inside an actor, whose job belongs to each instance, is not read by this build (the owner, 2026-12-02,
+                // issue 667, comment 7350253807, E4)
+                NotSupported(c.Line, "`every` inside an actor, a job for each instance (section 10, J15)");
+                CheckArgumentsLoosely(c);
+                return Typed.Error;
+            }
+
+            return SpawnRequired(actor, c) ? Typed.Error : CheckClassConstruction(actor, c, expected); // U2: the job of `every`
         }
 
-        var t = CheckExpression(argument.Value, Types.Int);
-        if (!t.IsError && !Types.Assignable(t.Type, Types.Int))
+        var (kind, type, what) = name switch
         {
-            throw new InvalidOperationException($"the count of `retry` at line {c.Line} is {Types.A(t.Type)}, which its template binds to an `int` (J5)");
+            "RetryCount" => (CallKind.RetryCount, (KurzType)Types.Int, "the count of `retry`"),
+            "EveryInterval" => (CallKind.EveryInterval, Types.Duration, "the interval of `every`"),
+            _ => throw new InvalidOperationException($"the template of a keyword of `std/` names `{name}` at line {c.Line}, which `std/` declares as no check of a keyword and no actor"),
+        };
+
+        if (std is null || !std.functions.TryGetValue(name, out var declared) || declared is not [{ Parameters: [{ Type: var parameter }] } function]
+            || !Types.Same(parameter, type) || c.Arguments is not [{ Name: null, Word: ArgumentWord.None } argument])
+        {
+            throw new InvalidOperationException($"the template of a keyword of `std/` calls `{name}` at line {c.Line}, which `std/` declares as no `void {name}({type} ...)`");
         }
 
-        model.RecordCall(c, new CallInfo(CallKind.RetryCount, function, null, null, NoMap, [0], 1, Types.Void));
+        var t = CheckExpression(argument.Value, type);
+        if (!t.IsError && !Types.Assignable(t.Type, type))
+        {
+            throw new InvalidOperationException($"{what} at line {c.Line} is {Types.A(t.Type)}, which its template binds to {Types.A(type)} (J5)");
+        }
+
+        model.RecordCall(c, new CallInfo(kind, function, null, null, NoMap, [0], 1, Types.Void));
         return new Typed(Types.Void);
     }
 

@@ -643,7 +643,7 @@ public sealed partial class Checker
     /// does not make cross (<see cref="CrossingOf"/>; after <c>move</c>, <see cref="SharedByCount"/>), so that the build's limit hides no error
     /// of the language (E1); then each <c>move</c> ends what it sends. Whether it reported one.
     /// </summary>
-    private bool CrossingErrors(CallExpression c, CallInfo info, Func<int, KurzType> slotType, Func<int, bool> slotMut, Func<int, bool> slotMove, string callee, Action<int> mutInMessage)
+    private bool CrossingErrors(CallExpression c, CallInfo info, Func<int, KurzType> slotType, Func<int, bool> slotMut, Func<int, bool> slotMove, string callee, Action<int> mutInMessage, string? subject = null)
     {
         for (var i = 0; i < c.Arguments.Count; i++)
         {
@@ -667,15 +667,15 @@ public sealed partial class Checker
             limits[i] = a.Word == ArgumentWord.Move ? shared : limit;
             if (raw is not null)
             {
-                Report(ErrorIds.PointerCrosses, a.Line, $"{ArgumentText(a, i)} of `{callee}` reaches {raw}, which crosses into no actor, with a word or with none: a pointer and a view stand on memory the language does not follow (U12, R19)");
+                Report(ErrorIds.PointerCrosses, a.Line, $"{subject ?? $"{ArgumentText(a, i)} of `{callee}`"} reaches {raw}, which crosses into no actor, with a word or with none: a pointer and a view stand on memory the language does not follow (U12, R19)");
                 return true;
             }
 
             if (kind == ActorCrossing.Never || (kind == ActorCrossing.NeedsWord && a.Word is not (ArgumentWord.Copy or ArgumentWord.Move)))
             {
                 Report(ErrorIds.SendNeedsWord, a.Line, kind == ActorCrossing.NeedsWord
-                    ? $"{ArgumentText(a, i)} of `{callee}` reaches {why}, and crosses into an actor only with `copy` before it, for a deep copy, or `move` (U12)"
-                    : $"{ArgumentText(a, i)} of `{callee}` reaches {why}, and no word makes it cross into an actor: pass a value, a `data` value or an immutable class instance in its place, or a lambda that captures only such values (U12)");
+                    ? $"{subject ?? $"{ArgumentText(a, i)} of `{callee}`"} reaches {why}, and crosses into an actor only with `copy` before it, for a deep copy, or `move` (U12)"
+                    : $"{subject ?? $"{ArgumentText(a, i)} of `{callee}`"} reaches {why}, and no word makes it cross into an actor: pass a value, a `data` value or an immutable class instance in its place, or a lambda that captures only such values (U12)");
                 return true;
             }
         }
@@ -733,7 +733,17 @@ public sealed partial class Checker
     private Typed CheckSpawn(SpawnExpression s)
     {
         var name = ((NameExpression)s.Call.Callee).Name;
-        if (!classes.TryGetValue(name, out var symbol) || !symbol.IsActor)
+        ClassSymbol? symbol;
+        if (std is not null && name.StartsWith(Parser.StdName, StringComparison.Ordinal))
+        {
+            std.classes.TryGetValue(name[Parser.StdName.Length..], out symbol); // J14: the job of `every`, an actor of `std/` that its template spawns
+        }
+        else
+        {
+            classes.TryGetValue(name, out symbol);
+        }
+
+        if (symbol is null || !symbol.IsActor)
         {
             if (IsUnreadName(name))
             {
@@ -767,7 +777,9 @@ public sealed partial class Checker
         var state = CheckExpression(s.Call, null);
         var reported = Pop(commit: true).Count > 0;
         spawning = outer;
-        if (state.IsError || CrossingErrors(s.Call, model.CallOf(s.Call), j => symbol.Constructor[j].Field.Type, _ => false, _ => false, name, _ => { }))
+        // J15: the job of `every` takes the use's body as a lambda, so that an error of its crossing names the body, not the job's argument
+        var subject = name.StartsWith(Parser.StdName, StringComparison.Ordinal) ? "the body of `every`, which its job runs," : null;
+        if (state.IsError || CrossingErrors(s.Call, model.CallOf(s.Call), j => symbol.Constructor[j].Field.Type, _ => false, _ => false, name, _ => { }, subject))
         {
             return Typed.Error; // U12: the constructor's arguments cross as a call's do (Q13 of comment 6847932993)
         }
