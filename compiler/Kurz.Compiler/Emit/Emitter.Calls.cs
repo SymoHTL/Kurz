@@ -73,6 +73,7 @@ public sealed partial class Emitter
             CallKind.ClassNew => EmitClassNew(c, info),
             CallKind.Method => EmitMethodCall(c, info),
             CallKind.ActorCall or CallKind.ActorSend => EmitMessage(c, info), // U4, U6
+            CallKind.RetryCount => EmitRetryCount(c), // J14
             CallKind.DataMethod => EmitDataMethodCall(c, info),
             CallKind.ListClear => EmitListClear(c),
             CallKind.ListIndexOf or CallKind.ListIndexOfRun => EmitListIndexOf(c, info.Kind == CallKind.ListIndexOfRun),
@@ -129,6 +130,23 @@ public sealed partial class Emitter
     private string? EmitListAddCall(CallExpression c)
     {
         EmitListAdd(c);
+        return null;
+    }
+
+    /// <summary>
+    /// J14: the count check of <c>retry</c>, the call its template makes of <c>RetryCount</c> of <c>std/</c>, lowered where it stands: a count
+    /// under 1 is <c>retry-count</c> at the use's file and line, which the expansion's line is (record section 9, the owner, 2026-11-29,
+    /// issue 667, comment 7247937713, rule 7; assumed: R1 and R2 of comment 7342498754). Gives no value.
+    /// </summary>
+    private string? EmitRetryCount(CallExpression c)
+    {
+        var count = EmitExpression(c.Arguments[0].Value);
+        var under = fn.Label("retry.count");
+        var counted = fn.Label("retry.counted");
+        fn.CondBranch(fn.Value($"icmp sge i32 {count}, 1"), counted, under);
+        fn.Block(under);
+        Raise(ErrorIds.RetryCount, c.Line);
+        fn.Block(counted);
         return null;
     }
 
