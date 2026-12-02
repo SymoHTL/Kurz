@@ -1197,7 +1197,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// U46, U47: the function of the message of an <c>attempt</c> whose block has the function type <paramref name="block"/>, which the
-    /// runtime calls in the child with its state and the message: the block's function value called, then, as a method's message
+    /// runtime calls in the child with its state and the message: the block's function value called, the children of the child ended
+    /// (the runtime's <c>ChildrenEnded</c>; U13), so that the code the reply wakes reaches none of them, then, as a method's message
     /// (<see cref="MessageRun"/>), the reply taken off the message by the runtime's <c>ReplyTaken</c>, the value moved beside it, a copy of
     /// its own in the heap of the code that waits where it holds a block (U12), and the reply set (<c>Replied</c>); a value whose waiter
     /// crashed meanwhile is let go of; then the function value and the message's block freed.
@@ -1209,6 +1210,7 @@ public sealed partial class Emitter
         var made = fn.Value($"load %kz.fn, ptr {MessageField(message, "%a1", MessageArguments)}");
         var call = $"call {Ir(result)} {fn.Value($"extractvalue %kz.fn {made}, 0")}(ptr {fn.Value($"extractvalue %kz.fn {made}, 1")})";
         var value = Types.IsVoid(result) ? Emitted(call) : fn.Value(call);
+        fn.Emit($"call void {RuntimeFunction("ChildrenEnded")}(ptr %a0)");
         var reply = fn.Value($"call ptr {RuntimeFunction("ReplyTaken")}(ptr %a1)");
         var answered = fn.Label("answered");
         var dropped = fn.Label("dropped");

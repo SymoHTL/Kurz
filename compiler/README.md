@@ -2294,7 +2294,8 @@ of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out)`, which gives th
 around the block where that is a union, so that a case the statement does not keep leaves through it,
 and else nothing, and which writes the values the statement declares into `%out`. Its message runs it
 on the child's stack in a heap of its own (`ParallelHeapNew`), into which what the statement takes is
-copied at its start as a lambda's environment crosses (`CopyEnvironmentInto`). The code around the
+copied at its start as a lambda's environment crosses (`CopyEnvironmentInto`), and ends the child's
+children before it sets the reply, as an `attempt`'s message does (`ChildrenEnded`). The code around the
 block queues every statement with one clock (`ParallelNow`, `ParallelQueued`) and waits on each in the
 order they are written (`ParallelWaited`), and then, where every statement ran to its end, takes over
 each statement's heap (`std.HeapTake`) and declares the values in the scope around the block, so that
@@ -2436,7 +2437,8 @@ and sends that cross strings and lists between heaps, the order of one sender's 
 start whose `eventfd` the system refuses. A crash, its escalation and its restart, the end of an actor and of its children
 and the decision of a block of `on crash` hold only the actors they touch (section 6, comment 7194874125, 1): the thread
 that runs an actor's crash holds that actor, and the end of its children holds each child before it ends it, a child that
-runs waiting for its holder to let go of it (`HeldAlone`, `EndChildren`). A crash that passes up, an escalation or the
+runs waiting for its holder to let go of it (`HeldAlone`, `EndChildren`); a fall ends the children before it answers the calls
+its activations run `callee crashed`, so that a caller the answer wakes finds each child ended or ending (`Fall`, U13). A crash that passes up, an escalation or the
 `restart-limit` of a `max N in`, goes to the supervisor as a signal, a block in a heap of its own pushed on the
 supervisor's queue of blocks before the fall of the actor that sends it, moved to the front of its inbox before its blocks
 and taken before its messages, as a BEAM process handles its signals before its messages and Akka keeps its system
@@ -2563,7 +2565,9 @@ and its `Reason` as a block's child's is read, again at each reading; the emitte
 actor (the runtime's `AttemptNew`) with a heap of its own and a pooled stack, whose policy word names
 its own state, puts one message in its heap that holds a copy of the block's function value, made as a
 message's argument crosses (U12), queues it with the chain's deadline and no bound of its own, and
-waits for its reply as a call waits (`Attempted`), with no deadline of its own; the reply holds the
+waits for its reply as a call waits (`Attempted`), with no deadline of its own; the message ends the
+child's children before it sets the reply (`ChildrenEnded`, U13), so that the code the reply wakes finds
+an actor the block spawned ended on worker threads too; the reply holds the
 block's value, copied into the heap of the code that waits, and the child's crash, taken in `Fell` as
 a block's is, puts the copy of the crash in that heap, writes the log line, ends the child and wakes
 the waiter, whose code builds `Crashed` as a block's function does and frees the copy
