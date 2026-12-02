@@ -3118,14 +3118,17 @@ an error is not written: an error inside an expansion names the use's line alone
 each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
 the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
 keywords of `std/`, `retry` and `every`, and the word of a keyword the file declares, are
-`reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), and
-the parser says `not supported` to a use of `every` (J14, Q29 (a)). The parser reads the keyword
-`retry` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
+`reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)). The parser reads the keywords
+`retry` and `every` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
 table holds it beside the file's own keywords, so that a use expands where a use of a file's keyword
 does, its template read in the text of `std/`; a name its template reads and does not declare, the
 hidden function `RetryCount`, stands at the use as `std/RetryCount`, a name no file's token holds,
 which the checker finds among the functions of `std/` with or without `pub` and the emitter lowers to
-the count check, `retry-count` at the use's line (J14). The checker keeps each diagnostic of a use of
+the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` is lowered to the interval check of `every`,
+`every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
+the use's body, is constructed as an actor of the file is, `not supported` inside an actor (J15). The parser says `not supported`
+to `after done`, `overlap queue`, `catchup` and `on split run` after the interval of `every`, where its pattern's block stands
+(J15). The checker keeps each diagnostic of a use of
 `retry` once, since the template puts the body in two `attempt`s, and after every body is checked it
 walks the first of them for a message to an actor, through the functions and methods of the file the
 body calls (J14). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an

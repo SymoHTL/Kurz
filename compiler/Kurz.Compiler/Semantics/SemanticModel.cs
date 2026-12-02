@@ -429,6 +429,12 @@ public enum CallKind
     /// stands: a count under 1 is <c>retry-count</c> at the use's line; <see cref="CallInfo.Function"/> is that function.
     /// </summary>
     RetryCount,
+
+    /// <summary>
+    /// J14: the call the template of <c>every</c> makes of <c>EveryInterval</c>, a function of <c>std/</c> with no <c>pub</c>, lowered where
+    /// it stands: an interval of zero or less is <c>every-interval</c> at the use's line; <see cref="CallInfo.Function"/> is that function.
+    /// </summary>
+    EveryInterval,
 }
 
 /// <summary>

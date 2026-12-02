@@ -2937,17 +2937,6 @@ public sealed partial class Parser
                     return new LoopExpression(token.Line, ParseBlock());
                 }
 
-                if (token.Text == "every" && headers == 0 && Current.Line == token.Line
-                    && Current.Kind is TokenKind.IntegerLiteral or TokenKind.UnitLiteral or TokenKind.Name)
-                {
-                    // section 9: a use of `std/`'s keyword `every`, `every 5min { ... }`, is `not supported` at the use, since this build's
-                    // `std/` declares no keyword `every` (J14; the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)), and the rest of
-                    // the use is passed over with its block (E1); that a use starts where a number, with a unit or none, or a name follows
-                    // the word on its line is the build's own reading (assumed)
-                    Keep(Diagnostic.NotSupported(token.Line, "`every`, the keyword of `std/` that runs a block on a schedule (section 9, J14)"));
-                    throw new ParseError(token.Line, string.Empty) { Reported = true };
-                }
-
                 NoKeywordName(token, "a name"); // J9: `retry(3)`, `while every {` (Q25 (a)) and a file's keyword alone (Q30 (a))
                 return new NameExpression(token.Line, token.Text);
             case TokenKind.Keyword:
