@@ -62,13 +62,19 @@ public sealed partial class Checker
             var (coveredBefore, literalsBefore) = (covered.Count, literals.Count);
             switch (arm.Pattern)
             {
-                case ElsePattern:
+                case ElsePattern ep:
                     if (known && Covers(cases, covered, literals))
                     {
                         Report(ErrorIds.UnreachableArm, arm.Line, covered.Count == 0 && literals.Count == 0 ? $"`else` where `{subjectType}` has no values to reach it: a `match` with no arms covers it (C4, D12)" : "`else` after arms that cover every case (C4, C9)");
                     }
 
                     hasElse = true;
+                    if (ep.Binding is not null)
+                    {
+                        DeclareElseName(ep, known ? cases.Where(c => !CaseCovered(c, covered, literals)).ToList() : [Types.Error], arm.Line);
+                        BindRegion(model.DeclarationOf(ep), subject, ep); // U12: a binding joins its subject's region, as an arm's type's does
+                    }
+
                     break;
                 case TypePattern tp:
                     {
@@ -368,8 +374,12 @@ public sealed partial class Checker
 
     /// <summary>O8, C9: every case is covered by an arm of its type or a base's, for <c>bool</c> by the arms of both its literals, for an enum by the arms of all its values (D12), and for <c>null</c> by its arm (N1).</summary>
     private static bool Covers(List<KurzType> cases, List<KurzType> covered, List<(KurzType Type, Constant Value)> literals) =>
-        cases.Count > 0 && cases.All(c => covered.Any(t => IsCaseOf(c, t)) || (c is PrimitiveType { Kind: Primitive.Bool } && literals.Count(l => l.Value is BoolConstant) == 2) || (c is EnumType e && EveryValueNamed(e, literals))
-            || (c is NullType && literals.Any(l => l.Value is NullConstant)));
+        cases.Count > 0 && cases.All(c => CaseCovered(c, covered, literals));
+
+    /// <summary>O8, C9: whether the arms cover the one case <paramref name="c"/>, as <see cref="Covers"/> reads every case.</summary>
+    private static bool CaseCovered(KurzType c, List<KurzType> covered, List<(KurzType Type, Constant Value)> literals) =>
+        covered.Any(t => IsCaseOf(c, t)) || (c is PrimitiveType { Kind: Primitive.Bool } && literals.Count(l => l.Value is BoolConstant) == 2) || (c is EnumType e && EveryValueNamed(e, literals))
+            || (c is NullType && literals.Any(l => l.Value is NullConstant));
 
     /// <summary>
     /// C9: the type the arms of a <c>match</c> expression share, or the one written or expected around it; an arm of another type is
@@ -631,7 +641,7 @@ public sealed partial class Checker
             var reached = reaching.Count;
             switch (arm.Pattern)
             {
-                case ElsePattern:
+                case ElsePattern ep:
                     if (rest.All(c => handled.Any(h => IsCaseOf(c, h))))
                     {
                         Report(ErrorIds.UnreachableArm, arm.Line, "`else` after arms that handle every case (O5, C4)"); // a call with no case beside its success among them
@@ -639,6 +649,16 @@ public sealed partial class Checker
 
                     hasElse = true;
                     elseTakesVoid = rest.Any(c => Types.IsVoid(c) && !handled.Any(h => IsCaseOf(c, h)));
+                    if (ep.Binding is not null)
+                    {
+                        // read as an arm of `match` (O5): `else v` binds the cases no arm before it handled (issue 706, comment 7353285204, Q2)
+                        DeclareElseName(ep, rest.Where(c => !handled.Any(h => IsCaseOf(c, h))).ToList(), arm.Line);
+                        if (subject is not null)
+                        {
+                            BindRegion(model.DeclarationOf(ep), subject, ep); // U12 (assumed): as the name of an arm's type joins the call's region
+                        }
+                    }
+
                     break;
                 case TypePattern tp:
                     {
@@ -727,6 +747,29 @@ public sealed partial class Checker
         DeclareChecked(tp.Binding!, type, false, VariableKind.Binding, line, tp);
     }
 
+    /// <summary>
+    /// C9 and O5: the name of <c>else v</c>, of the cases <paramref name="left"/> that no arm before it took, one case being that case, as an
+    /// arm's <c>int i</c> binds its case, in a <c>match</c> and in a postfix <c>else</c> (section 5, the owner, 2026-12-02, issue 706, comment
+    /// 7353285204, Q1 and Q2). A <c>void</c> among them, which no name holds, is <c>syntax</c> at the arm, as a call with a <c>void</c> success
+    /// used as a value is (O10; Q7 of that comment); where no case is left, the arm is <c>unreachable-arm</c> already. In both the name is
+    /// declared as an error, so that a read of it carries no second one (E1).
+    /// </summary>
+    private void DeclareElseName(ElsePattern ep, List<KurzType> left, int line)
+    {
+        KurzType type;
+        if (left.Any(Types.IsVoid))
+        {
+            Report(ErrorIds.Syntax, line, "`else` here takes the `void` case, which holds no value for a name: write `else =>` (O10, C9)");
+            type = Types.Error;
+        }
+        else
+        {
+            type = left.Count == 0 || left.Any(Types.IsError) ? Types.Error : left.Count == 1 ? left[0] : new UnionType(left);
+        }
+
+        DeclareChecked(ep.Binding!, type, false, VariableKind.Binding, line, ep);
+    }
+
     /// <summary>The arms of an <c>else</c> after a call that did not type: what does not depend on the call's cases is still checked, with the success unknown (E1); after an <c>attempt</c>, <paramref name="afterAttempt"/>, an arm's <c>Crashed</c> with no type arguments names the case unknown too (U46).</summary>
     private void CheckArmsLoosely(IReadOnlyList<MatchArm> arms, bool afterAttempt = false)
     {
@@ -750,6 +793,9 @@ public sealed partial class Checker
                     Report(ErrorIds.Syntax, arm.Line, "an arm of `else` names a case type (O5)");
                     CheckExpression(vp.Value, null);
                     break;
+                case ElsePattern { Binding: not null } ep:
+                    DeclareElseName(ep, [Types.Error], arm.Line); // the cases left are unknown with the call's (E1)
+                    break;
                 default:
                     break;
             }
@@ -764,7 +810,12 @@ public sealed partial class Checker
     private Flow CheckElseArm(MatchArm arm, KurzType success, bool takesVoid = false)
     {
         var (outer, outerVoid, outerElse) = (elseArmName, elseArmVoid, elseArmTakesVoid);
-        elseArmName = arm.Pattern is TypePattern { Binding: not null } named ? model.DeclarationOf(named) : null;
+        elseArmName = arm.Pattern switch
+        {
+            TypePattern { Binding: not null } named => model.DeclarationOf(named),
+            ElsePattern { Binding: not null } named => model.DeclarationOf(named), // issue 706: the name of `else v`, as an arm's type's name
+            _ => null,
+        };
         elseArmVoid = arm.Pattern is TypePattern { Type: Syntax.VoidType }; // the arm of a `void` case, whose bare `throw` has no value (O7)
         elseArmTakesVoid = takesVoid;
         var flow = CheckElseArmBody(arm.Body, success);
