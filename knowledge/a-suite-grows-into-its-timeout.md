@@ -33,6 +33,15 @@ too:
 - The limit went to 1800 seconds, and the jobs' limits to 40 minutes for `compiler-windows` and
   `compiler-arm` and 50 for `gates`, so that the budget with each job's share still ends before its
   job's limit.
+- On 2026-12-02 the Windows job's run of the gate took 1073 to 1746 s on the heads of pull requests
+  705, 710 and 711 and on `main`: 1416 s and more than 1800 s on the same head `fd7306ca` (runs
+  46961874081 and 46966783186), 1566 s on `main` at `e0a1eb3` (run 46956035481). Two runs met the
+  1800 with no test named, on the heads `0adad2c2` (run 46937105718) and `fd7306ca` (run 46966783186,
+  whose head passed in run 46961874081). The `gates` job took up to 38 minutes of its 50 (run
+  46953607720).
+- The limit went to 2700 seconds, and the jobs' limits to 50 minutes for `compiler-windows` and
+  `compiler-arm` and 65 for `gates`, so that the budget with each job's share again ends before its
+  job's limit.
 
 Each change that adds tests moves every job that runs the gate closer to its limit, and each that
 adds red proofs moves the `gates` job, the one that replays them; so the failure comes back more
