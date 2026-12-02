@@ -118,7 +118,9 @@ template's own code, is the declaration's too, once, at its line in the template
 keyword or not, and each use reports nothing more (E1): the check takes all 2^n sets of the parts, the set
 with every group among them (§9, the owner, 2026-12-02, issue 39, comment 7352165437, "The declaration's,
 once (Recommended)"), and a template with no group its one set *(assumed: the build's reading of 2^n with
-n = 0)*.
+n = 0)*. A template of `std/` is checked at its uses alone, not at its declaration, since `std/` itself and
+the runtime's files are checked as files read without `std/`, which declares `Crashed`, where the `attempt`
+of `retry`'s template (J14) is `not supported` (U46), so that an error of such a template is each use's *(assumed: a limit of this build)*.
 
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz
