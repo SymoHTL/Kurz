@@ -1289,7 +1289,12 @@ and a loop over a file's lines keep it (the same comment, Q3, "Drop it, as C#").
 than a list holds raises `allocation-failed` (M9), as `File.ReadAll` does, and the list it gives stands in the
 build report as an allocation, not as a copy (§3), as a list X12's members make does *(assumed, §12: the
 defaults of the product pass, issue 695, comment 7338480829: the `List<string>` for .NET's `string[]`,
-Q1; an empty file gives no line, Q8; S16 as it stands, Q9; and the allocation line, Q10)*.
+Q1; an empty file gives no line, Q8; S16 as it stands, Q9; and the allocation line, Q10)*. The whole
+file is checked as UTF-8 before its mark is dropped, so that the count of `InvalidUtf8` is over the
+file's bytes, the mark's 3 among them, and a file that starts with the mark of UTF-16 or of UTF-32,
+which .NET reads in that encoding, is read as UTF-8 too, `InvalidUtf8` at the first byte of the mark
+that is not UTF-8, 0 for UTF-16's *(assumed, §12: the readings of the build, which the answers did not
+name)*.
 
 Case: [system/read-all-lines.kz](../corpus/system/read-all-lines.kz)
 ```kurz
@@ -1355,6 +1360,10 @@ Show([239, 187, 191])
 Show([97, 10, 239, 187, 191, 98])
 // bytes that are not UTF-8: the count of the bytes in front of the first such sequence (T15)
 Show([97, 10, 255, 10])
+// the whole file is checked before its mark is dropped, so that the count holds the mark's 3 bytes
+Show([239, 187, 191, 255])
+// UTF-8 alone is read: a file that starts with the mark of UTF-16, which .NET reads in that encoding, is not UTF-8 at its first byte
+Show([255, 254, 97, 0])
 
 void | IoError | InvalidUtf8 Missing() {
     print(File.ReadAllLines("read-all-lines-missing.txt"))

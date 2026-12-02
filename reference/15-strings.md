@@ -904,13 +904,18 @@ print(xs)
 (§12, the owner, 2026-12-02, issue 695, comment 7338241614, "Both, as in C#"), by the `==` that `IndexOf`
 compares by (X9): a `data` value by its content (D3), a nullable item as N10 lifts `==`, so that `null`
 is found in a list of a nullable type that holds a null item, and a `double` or a `float` by IEEE's `==`,
-so that NaN is in no list, as Rust's `contains` finds it, where C#'s `Contains` finds NaN by `Equals`.
-`Contains` has one form, so that a literal argument takes the item's type (F14), `b.Contains(13)` on a
-`Bytes` among them; `null` beside a list of a type that is not nullable is `type-mismatch`, as
-`s == null` beside a `string` is (N6), and items of a type `==` does not take give `type-mismatch`, as
-`IndexOf`'s do (X9) *(assumed, §12: the defaults of the product pass, issue 695, comment 7338480829, the
-`type-mismatch` of Q4 and the `null` of Q5; one form, as C#'s; and NaN by `==`, which the option the
-owner took names, "by `==` of the item type")*.
+so that `Contains` finds no NaN, whatever the list holds, as Rust's `contains` finds none, where C#'s
+`Contains` finds NaN by `Equals`. `Contains` has one form, so that a literal argument takes the item's
+type (F14), `b.Contains(13)` on a `Bytes` among them; `null` beside a list of a type that is not
+nullable is `type-mismatch`, as `s == null` beside a `string` is (N6), and items of a type `==` does
+not take give `type-mismatch`, as `IndexOf`'s do (X9) *(assumed, §12: the defaults of the product pass,
+issue 695, comment 7338480829, the `type-mismatch` of Q4 and the `null` of Q5; one form, as C#'s; and
+NaN by `==`, which the option the owner took names, "by `==` of the item type")*. Items whose `==` the
+build does not read, of a type parameter among them, are `not supported`, as `==` on two of them is,
+and an argument of another type than the item's converts as an argument to a parameter of the item's
+type does, so that a `string?` beside a `List<string>` is `nullable-unchecked` (N2) and a `long`
+beside a `List<int>` `narrowing-conversion` (T7) *(assumed, §12: the readings of the build, which the
+product pass did not name)*.
 
 Case: [strings/list-contains.kz](../corpus/strings/list-contains.kz)
 ```kurz
@@ -932,7 +937,7 @@ ps = [P(1, "a")]
 print(ps.Contains(P(1, "a")))
 grid = [[1], [2]]
 print(grid.Contains([2]))
-// NaN is unequal to itself, so no list holds it, and `-0.0 == 0.0`
+// NaN is unequal to itself, so `Contains` finds none, though the list holds one, and `-0.0 == 0.0`
 double z = 0.0
 nan = z / z
 ds = [nan, -z]
@@ -961,6 +966,16 @@ Case: [strings/contains-null.kz](../corpus/strings/contains-null.kz)
 // `null` beside a list of a type that is not nullable, as `s == null` beside a `string` (N6)
 xs = ["a"]
 print(xs.Contains(null))
+```
+
+Case: [strings/contains-nullable-argument.kz](../corpus/strings/contains-nullable-argument.kz)
+```kurz
+string? Find(bool b) => b ? "a" : null
+
+// the argument converts as an argument to a parameter of the item's type does, and a `string?` is no `string` (N2)
+xs = ["a", "b"]
+s = Find(true)
+print(xs.Contains(s))
 ```
 
 ### X10 (decided, §12) Where the error line of `not-char-boundary` names the position

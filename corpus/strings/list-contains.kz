@@ -32,7 +32,7 @@ ps = [P(1, "a")]
 print(ps.Contains(P(1, "a")))
 grid = [[1], [2]]
 print(grid.Contains([2]))
-// NaN is unequal to itself, so no list holds it, and `-0.0 == 0.0`
+// NaN is unequal to itself, so `Contains` finds none, though the list holds one, and `-0.0 == 0.0`
 double z = 0.0
 nan = z / z
 ds = [nan, -z]
