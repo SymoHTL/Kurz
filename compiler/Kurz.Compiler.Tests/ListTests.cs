@@ -5295,7 +5295,9 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // X12: a function a query of a list calls that changes the list through the instance whose field holds it, by a replacement, by an
         // `Add`, of ints and of strings, whose items the replaced block lets go of: the query reads the list as it was read, which it holds
         // with a count of its own across the calls, and the change stands; and an argument that replaces the list before the call, which
-        // gives the function, while the list read before it is the one the query reads
+        // gives the function, while the list read before it is the one the query reads, read from the field, which the statement holds to
+        // its end (InstanceField), and from a `mut` parameter that names the field, which no field read of the statement holds and whose
+        // read takes a count of its own where an argument after it calls (`Calls` of the checker; issue 39, comment 7310839439)
         const string queryChange = """
             class Bag(mut List<int> Items) {
                 pub int Reset(int x) {
@@ -5316,6 +5318,10 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
                     Items = [0]
                     return x => x + 1
                 }
+
+                pub List<int> Through() => Selected(mut Items)
+
+                List<int> Selected(mut List<int> xs) => xs.Select(Selector())
             }
 
             class Names(mut List<string> Items) {
@@ -5359,9 +5365,12 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(k.Items.Select(x => k.Reset(x)))
             m = Bag([3, 1, 2])
             print(m.Items.Select(m.Selector()))
+            n = Bag([3, 1, 2])
+            print(n.Through())
+            print(n.Items)
 
             """;
-        Ran(BuildAndRun(queryChange, fenced, "query-change-fenced"), 0, ["[3, 1, 2]", "[0]", "[3, 1, 2, 30, 10, 20]", "true", "false", "6", "c", "[z]", "cab", "cab", "[1, 2, 3]", "[0]", "[a, b, c]", "[z]", "[c, a, b]", "[4, 2, 3]"], "");
+        Ran(BuildAndRun(queryChange, fenced, "query-change-fenced"), 0, ["[3, 1, 2]", "[0]", "[3, 1, 2, 30, 10, 20]", "true", "false", "6", "c", "[z]", "cab", "cab", "[1, 2, 3]", "[0]", "[a, b, c]", "[z]", "[c, a, b]", "[4, 2, 3]", "[4, 2, 3]", "[0]"], "");
 
         // Y6: the failure of a `check` shows each side after its text, and the `Text()` of the left side replaces the field the right
         // side was read through, a `mut` parameter, the place of its caller's, whose read takes no count of its own where nothing after it

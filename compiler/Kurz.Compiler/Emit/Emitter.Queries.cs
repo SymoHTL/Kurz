@@ -15,7 +15,14 @@ namespace Kurz.Compiler.Emit;
 /// </summary>
 public sealed partial class Emitter
 {
-    /// <summary>The list a query is called on, as the checker typed it, and its value, read before the arguments, as <c>Where</c> reads it.</summary>
+    /// <summary>
+    /// The list a query is called on, as the checker typed it, and its value, read before the arguments, as <c>Where</c> reads it, with no
+    /// count of its own before the query's helper takes one. What keeps the list while the arguments run: the checker's refusal of an
+    /// argument that changes a variable or a path of data fields the read holds, <c>changed-while-held</c> (M7); the count a read of a
+    /// field of an instance holds to the statement's end (<see cref="InstanceField"/>); and the count a read of a <c>mut</c> parameter
+    /// takes where an argument after it runs a call (<c>Calls</c> of the checker, <see cref="HeldCopy"/>). The checker's query cases and the
+    /// line <c>query-change-fenced</c> of the fenced program hold them (knowledge/a-borrow-outlives-its-source.md).
+    /// </summary>
     private (ListType List, string Value) QuerySource(CallExpression c)
     {
         var target = ((MemberAccess)Unwrap(c.Callee)).Target;
