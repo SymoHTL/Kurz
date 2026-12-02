@@ -44,11 +44,11 @@ without it in a message `send-needs-word` at the definition, at the line of the 
 result whose type is that parameter, with a word or none, since such a parameter may stand for a type
 that never crosses, as Rust sends no `T` without `Send`, moved or not (U12), so that the error stands
 with `move` written too, the word it names being the limit `Crosses` and not a word at the call, and
-outside the order of the line that names an interface, a generic actor that names an interface with its
-own type parameter standing open with T19's question (§14), the place of its `send-needs-word` part of
-that question, and a `spawn` whose type argument
-does not cross `type-mismatch` there, as an argument that does not meet its limit is (T19))*; the
-build says `not supported` to a generic actor.
+outside the order of the line that names an interface, and a `spawn` whose type argument
+does not cross `type-mismatch` there, as an argument that does not meet its limit is (T19))*. A generic
+actor that names an interface with its own type parameter stands open with T19's question (§14), whether a
+generic class may implement a generic interface with its own type parameter, and the place of its
+`send-needs-word` is part of that question; the build says `not supported` to a generic actor.
 
 An actor's reference is a value of every interface the actor names, and a call through the
 interface on such a value is a message the actor runs in turn, a call that waits, with the bound
@@ -3298,7 +3298,7 @@ Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 // constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
 // the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
 // is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
-// U18 alone is the subject, the end of the top-level code's wait once nothing is registered; S10, U20, U22, U42 and U64 it passes through
+// U18 and U64's branch of a call kept out are the subjects, the end of the top-level code's wait once nothing is registered; S10, U20, U22 and U42 it passes through
 actor Helper {
     pub void Poke(Napper n) {
         print(n.Boom())
@@ -4121,108 +4121,6 @@ void | IoError | ExitError Main() {
     print(Directory.List("/proc/self/fd").Count - before)
     File.Delete("park-command-pipes")
     File.Delete("park-command-pipes.txt")
-}
-
-Main() else {
-    IoError e => print(e)
-    ExitError e => print(e)
-}
-```
-
-Case: [system/park-file-drained.kz](../corpus/system/park-file-drained.kz)
-```kurz
-// `Outer` opens a FIFO, a call on the pool of threads for blocking calls (S10) that ends once a writer opens it, and `Boom`, a call
-// `Helper` makes in the chain of `Outer`'s message (U17), is let in over that wait and sleeps 0.4 seconds before it throws. The
-// top-level code opens the FIFO to write 0.1 seconds in, so that the opening's job ends while `Boom` sleeps and the scheduler takes
-// its end before the crash: the fall gives that job back and closes the descriptor the opening gave, as it closes one whose job
-// ends after the fall (issue 661, the product pass, comment 7182792402, Q3), so that the count of the process's open descriptors,
-// which the system lists in `/proc/self/fd`, is the same once the crash is over as before it. A fall that left the job would leave
-// one more. `Reader`'s read of a file makes the pool before the first count. An opening that ended after the fall, its descriptor
-// closed as that one's is, would give the same count, and the test of the suite
-// `FileTests.A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall` runs this file on a runtime whose fall
-// over a job whose end it did not take ends the program, so that the output stands only where the fall met a taken end. The case and
-// its test rest on a margin of time that no rule fixes: the opening ends and the scheduler takes its end within the 0.3 seconds
-// between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in; an end after the throw passes the case unseen and
-// ends the test's run with 71. S10 alone is the subject, the fall over a job whose end the scheduler took; U17, U20 and U25 it passes
-// through
-string Text(Bytes bytes) {
-    text = string.FromUtf8(bytes) else {
-        InvalidUtf8 => "?"
-    }
-
-    return text
-}
-
-actor Helper {
-    pub void Poke(Napper n) {
-        print(n.Boom())
-    }
-}
-
-actor Napper {
-    pub int Outer(Helper helper) {
-        send helper.Poke(this)
-        f = File.Open("park-file-drained") else {
-            IoError e => return -1
-        }
-
-        f.Close() else {
-            IoError e => return -2
-        }
-
-        return 1
-    }
-
-    pub int Boom() {
-        Environment.Sleep(400ms)
-        throw "boom"
-    }
-}
-
-actor Caller(Napper N, Helper H) {
-    pub void Go() {
-        print(N.Outer(H))
-    }
-
-    pub string Done() => "done"
-}
-
-actor Reader {
-    pub string Read() {
-        bytes = File.ReadAll("park-file-drained.txt") else {
-            IoError e => return "read {e.Kind}"
-        }
-
-        return Text(bytes)
-    }
-}
-
-void | IoError | ExitError Main() {
-    k = File.Create("park-file-drained.txt")
-    k.Write("k".Bytes)
-    k.Close()
-    Command.New("mkfifo").Arg("park-file-drained").Status()
-    reader = spawn Reader()
-    print(reader.Read())
-    before = Directory.List("/proc/self/fd").Count
-    poker = spawn Helper() on crash stop
-    napper = spawn Napper()
-    c = spawn Caller(napper, poker) on crash (e) {
-        match e.Reason {
-            RuntimeError r => print(r.Kind)
-        }
-
-        restart
-    }
-
-    send c.Go()
-    Environment.Sleep(100ms)
-    w = File.Create("park-file-drained")
-    w.Close()
-    print(c.Done())
-    print(Directory.List("/proc/self/fd").Count - before)
-    File.Delete("park-file-drained")
-    File.Delete("park-file-drained.txt")
 }
 
 Main() else {
@@ -6341,14 +6239,14 @@ type's default (U27), the braces after it the actor's body; no parentheses after
 name in them, a second one, and a block that does not open on the line of its parameter are `syntax` (E4)
 *(assumed: as §6 marks it)*. The block `attempt { ... }` of §6 and a use of `retry`, the keyword of `std/` that loops over
 it (J14; §9, Q19 (a)), which keep a crash to a piece of
-code, have no rule here but where each word is a name, and where, inside a header's brackets, arms, blocks and
-parentheses, each is the block's word again, but for `attempt`'s block, whose rules are U46 to U50, and
+code, have no rule here but where `attempt` is a name, and where, inside a header's brackets, arms, blocks and
+parentheses, it is the block's word again, but for `attempt`'s block, whose rules are U46 to U50, and
 `compiler/README.md` says what the build does with `retry`'s, while `retry` is a name nowhere, `reserved-word`
 where a name stands (J9; §9, the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)); in
 the condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a `match` `attempt` is a
 name, so that a variable of that name stands there, as a struct literal is no condition in Rust *(assumed: §6, the
-owner, 2026-11-13, #519, comment 6847932993, Q10, which makes the words words only where they stand, so that a variable
-may be named as one)*, and inside that header's brackets, arms and blocks it is the block's word again, as Rust
+owner, 2026-11-13, #519, comment 6847932993, Q10, which makes `attempt` a word only where it stands, so that a variable
+may be named so)*, and inside that header's brackets, arms and blocks it is the block's word again, as Rust
 reads a struct literal there (§6, the owner, 2026-11-17, #570, comment 6961064167, Q3, "Block's words
 (Recommended)"), and inside its parentheses too *(assumed, §6: the parentheses, which the answer did not name, read as its
 brackets)*.
@@ -9415,8 +9313,9 @@ comment 7236862307, Q3, and comment 7237520177, "Walk everywhere, retire T63 2 p
 marks the reply of that wait and wakes the supervisor, and the wait raises `deadlock` where the supervisor's activation runs
 again, at its turn, its own walk confirming the loop; where the call's bound passes before that turn, the wait raises
 `call-timeout` (U36) and no `deadlock` *(assumed in §6, the mechanism)*. The top-level code as the supervisor runs the block
-in its wait (U33), so that no wait of it closes such a loop, and a test's own actor as the supervisor is an actor as any other,
-whose `deadlock` fails the test (Y5) *(assumed: a reading of the build)*.
+in its wait (U33), so that no wait of it closes such a loop *(assumed in §6: T64 1, under which the top-level code's waits walk
+nothing, read for the walk at a crash)*, and a test's own actor as the supervisor is an actor as any other,
+whose `deadlock` fails the test (Y5; §11, the owner, 2026-11-28, issue 673, comment 7237520177).
 
 Case: [actors/deadlock.kz](../corpus/actors/deadlock.kz)
 
@@ -9498,6 +9397,8 @@ what layer 3 does not see: "and a loop that a crash closes, where a child crashe
 in its inbox and the child's block of `on crash` waits behind that call's message (U34), so that no wait closes the loop and
 the top-level code's wait on that message finds nothing left to run, its deadline standing (U42)", with T63 2 of comment
 7051071630 for it.
+
+The case `system/park-crash-deadlock.kz` holds the branch of a loop that a call an actor's start keeps out closes, alone.
 
 Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 
