@@ -332,6 +332,23 @@ public sealed partial class Emitter
     }
 
     /// <summary>
+    /// S29: <c>File.ReadAllLines(path)</c>, the standard library's <c>FileReadAllLines</c>, given the path, borrowed for the call, whose
+    /// result is the call's, <c>List&lt;string&gt; | IoError | InvalidUtf8</c>; a build for Windows says <c>not supported</c> at the
+    /// call, as at every call on a file (S11).
+    /// </summary>
+    private string EmitReadAllLines(CallExpression c, CallInfo info)
+    {
+        if (target != Target.Linux)
+        {
+            throw Unsupported(c.Line, NotOnWindows);
+        }
+
+        var path = Arguments(c, info, _ => Types.String, _ => false, _ => null, cConvention: false, owned: false).Single();
+        var result = Sub(info.Result);
+        return fn.Value($"call {Ir(result)} {StdFunction("FileReadAllLines")}({path})");
+    }
+
+    /// <summary>
     /// S3: <c>f.Read(mut into, max)</c>: a <c>max</c> below 0 raises <c>index-out-of-range</c>; then the room for <c>max</c> more bytes
     /// is made in <c>into</c>, as <c>Add</c> grows a list, before any byte is read, and the bytes read are added at its end; the kind of a
     /// failure is the one the runtime's function <paramref name="kinds"/> gives (<see cref="FailBelowZero"/>).
