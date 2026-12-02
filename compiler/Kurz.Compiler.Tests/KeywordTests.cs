@@ -325,11 +325,13 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("void Run((int) => int f) {\n}\n\nRun((int repeat) => 1)\n", 11)]
     [InlineData("x = repeat\n", 8)]
     [InlineData("print(repeat)\n", 8)]
+    [InlineData("string s = \"a\"\nprint(s.repeat)\n", 9)]
     public void A_keyword_the_file_declares_is_no_name_where_a_word_of_std_is_none(string use, int line)
     {
         // J9: the name of a declaration, a parameter and a lambda's parameter, before `=` (`A_use_is_held_to_its_pattern_and_its_errors_point_at_the_use`) and where an
         // expression stands, as the words of `std/` are no names (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952,
-        // Q30 (a)), and the word stands as the name, so the program reports nothing more (E1)
+        // Q30 (a)), and a member's name after `.` (the owner, 2026-11-29, issue 39, comment 7253278867, Q1), and the word stands as the
+        // name, so the program reports nothing more (E1)
         Assert.Equal(("reserved-word", line), Error(Repeat + use));
     }
 
@@ -347,6 +349,18 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // over with its block, so the program reports nothing more (E1); `every` with no number or name after it stays no name
         // (`ParserTests.The_word_of_a_keyword_of_std_is_no_name`)
         Assert.Equal(("not supported", line), Error(program));
+    }
+
+    [Theory]
+    [InlineData("string s = \"a\"\nprint(s.retry)\n", 2)]
+    [InlineData("string? s = null\nprint(s?.every)\n", 2)]
+    [InlineData("data P(int n)\n\np = P(1)\nq = p with { retry = 2 }\n", 4)]
+    [InlineData("class K(int Id) equal by retry\n", 1)]
+    public void A_word_of_std_is_no_member_s_name_nor_a_field_s_after_with_or_equal_by(string program, int line)
+    {
+        // J9: after `.` or `?.`, and after `with` or `equal by`, a word of `std/` is `reserved-word` at its line, as where a name is
+        // declared (record section 9, the owner, 2026-11-29, issue 39, comment 7253278867, Q1 of comment 7249113869, "Stays reserved-word")
+        Assert.Equal(("reserved-word", line), Error(program));
     }
 
     [Theory]
@@ -372,8 +386,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J9: no core word, no word of a form or of a keyword of `std/` (Q25 (a)), no keyword twice; J2: every slot named in the template,
         // a block slot alone on its line, an end for each expression slot, an optional part that starts with a word, and a use of a
-        // keyword whose pattern was not read passed over (E1); J6: a plain block slot in a function or an `attempt` of the template, as in
-        // a lambda (Q24 (a)); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
+        // keyword whose pattern was not read passed over (E1); J6: a plain block slot in an `attempt` of the template (Q24 (a)), and in a
+        // function, as in a lambda (assumed in record section 9: the build's reading of Q3); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
         // and an expression slot in an optional part are not supported by this build; J5: an expression slot's variable is declared
         // without `mut`, so the template cannot assign it (V7), at the use's line
         Assert.Equal((id, line), Error(program));
@@ -387,9 +401,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var diagnostics = Compile(program).Diagnostics;
         var error = Assert.Single(diagnostics.Items, d => d.IsError);
         Assert.Equal((ErrorIds.AssignImmutable, 7), (error.Id, error.Line));
-        Assert.Contains("`n`", error.Message, StringComparison.Ordinal);
-        Assert.NotEmpty(diagnostics.Taken);
-        Assert.All(diagnostics.Taken, fresh => Assert.DoesNotContain(fresh, error.Message, StringComparison.Ordinal));
+        Assert.Contains("`n` was declared without `mut`", error.Message, StringComparison.Ordinal);
+        Assert.Contains("n_1", diagnostics.Taken); // the fresh name of the slot's variable, the first the file's expansions take
+        Assert.DoesNotContain("n_1", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

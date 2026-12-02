@@ -614,7 +614,9 @@ declared once in a file. Each of these is `keyword-redefined` at the word. The w
 are no names in any file (§9, Q25 (a)), and a keyword's word is no name in its file, in the same places
 (§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)): before `=`, where an expression
 stands, `retry(3)` among it, and as the name a declaration, a parameter or a lambda's parameter gives,
-each is `reserved-word` at its line (L12). A use of `every` is no such name: it is `not supported` (J14).
+each is `reserved-word` at its line (L12); so is either word, and a keyword in its file, as the name of
+a member after `.` or `?.` and of a field after `with` or `equal by`, `s.retry` among it (§9, the owner,
+2026-11-29, issue 39, comment 7253278867, Q1). A use of `every` is no such name: it is `not supported` (J14).
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -641,7 +643,13 @@ keyword every <block body> {
 
 Case: [keywords/std-word-is-no-name.kz](../corpus/keywords/std-word-is-no-name.kz)
 ```kurz
-retry(3)
+long retry = 3
+```
+
+Case: [keywords/std-word-is-no-member.kz](../corpus/keywords/std-word-is-no-member.kz)
+```kurz
+string s = "a"
+print(s.retry)
 ```
 
 ### J10 (decided, §9) The grant
