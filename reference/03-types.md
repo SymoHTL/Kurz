@@ -32,7 +32,8 @@ between machines without naming a width; the cost is that ported interop code wr
 Each number type has C#'s `MaxValue` and `MinValue`, its largest and its smallest value: the ends of
 an integer type's range (T3), an unsigned type's `MinValue` 0, the largest finite `float` or `double`
 and its negation, and `decimal`'s (§4, the owner, 2026-11-29, issue 626, comments 7253279344, Q3, and
-7258003647, Q-M). *(assumed, §4: that each is a constant, which folds as a literal does (T6), and
+7258003647, Q-M). *(assumed, §4: that each is a constant of the type whose member it is, `int.MaxValue` an `int`
+and `ulong.MaxValue` a `ulong`, which folds as a literal does (T6), and
 stands where a constant does, a parameter's default (F12) among them)* Another type has neither: a
 member of a type's name that it does not have is `unknown-name`, as any such member is.
 
@@ -49,6 +50,27 @@ print(long.MinValue)
 print(float.MaxValue)
 print(double.MinValue)
 print(decimal.MaxValue)
+```
+
+Case: [types/number-limit-default.kz](../corpus/types/number-limit-default.kz)
+```kurz
+void Show(int n = int.MaxValue) {
+    print(n)
+}
+
+Show()
+Show(5)
+```
+
+Case: [types/number-limit-infinity.kz](../corpus/types/number-limit-infinity.kz)
+```kurz
+print(double.MaxValue * 2)
+print(double.MinValue * 2)
+```
+
+Case: [types/number-limit-unknown.kz](../corpus/types/number-limit-unknown.kz)
+```kurz
+print(bool.MaxValue)
 ```
 
 Case: [types/long.kz](../corpus/types/long.kz)

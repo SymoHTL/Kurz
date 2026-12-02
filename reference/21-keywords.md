@@ -740,7 +740,7 @@ it as data now"). A copy of the list that code changes is the program's, made wh
 list, as for any list other values hold (M3), and a loop that takes the list (U12) empties the places of
 such a copy *(assumed: the build's reading)*. This build says `not supported` to an entry it does not lay
 out so, a string in the room of a `string?` and a `data` value with fields in its body among them, at its
-use.
+use *(assumed: (b) of the question on issue 39, comment 7328350851, its default while it is open)*.
 
 A use anywhere but the top level of the file, in a function, a block, a loop or another keyword's
 template, and a use as an expression, which has no value, are `keyword-entry` at the use, never J11's

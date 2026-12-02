@@ -1,0 +1,11 @@
+// expect: output
+// | 2147483647
+// | 5
+// rules: T2
+
+void Show(int n = int.MaxValue) {
+    print(n)
+}
+
+Show()
+Show(5)
