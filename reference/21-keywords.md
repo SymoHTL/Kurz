@@ -276,9 +276,9 @@ repeat {
 
 Case: [keywords/retry-no-else.kz](../corpus/keywords/retry-no-else.kz)
 ```kurz
-// the part `else` is required, so that a use with no `else` matches no pattern
+// a use with no `else` leaves the pattern where the word `else` was expected, after the body's `}`, at that line (J3, E1)
 x = retry 2 {
-    print(1)
+    1
 }
 print(x)
 ```
@@ -720,8 +720,11 @@ together)*. A use of `every`, where a number, with a unit or none, or a name fol
 (J14), is no such name: it is `not supported` (J14); in every place of a name, after `.` or `?.` among
 them, the word stays `reserved-word`.
 Since `std/` declares `retry` (J14), the word starts a use where a use of a file's keyword starts (J3,
-J11), so that `retry(3)` at the start of a statement is a use that lacks its block, `keyword-no-match`,
-as a use of a file's keyword is *(assumed: §9, R3 of the product pass, issue 667, comment 7342498754)*.
+J11), so that where an expression stands it is `reserved-word` only where no use of it starts, as a
+file's keyword is: `retry(3)` at the start of a statement, and `while retry {`, where a `{` follows the
+word in the condition before the block of an `if`, a `while`, a `for` or a `match`, are uses that lack
+their parts, `keyword-no-match` (J3), as a use of a file's keyword is, and the word stays `reserved-word`
+where a name is declared *(assumed: §9, R3 of the product pass, issue 667, comment 7342498754)*.
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -1077,11 +1080,12 @@ No case: no command of the build prints an expansion.
 The keywords of `std/` come with the prelude, and a package's keywords are named in the file's `use`
 line (§9, Q8, "In the prelude"); `pub keyword` makes a keyword visible outside its package (§9
 *(assumed: said back on issue 667, not objected to in comment 7215318330)*). `retry` is one of them,
-`keyword retry <int times> [as <name n>] <detached block body> else <block fallback>`, its template a
+`keyword retry <int times> [as <name n>] <detached block body> else <detached block fallback>`, its template a
 loop over `attempt`, and the one `retry`, §6's form with no count retired (§9, the owner, 2026-11-28, issue
 667, comment 7236862510, Q19 (a) of comment 7229762585; its name slot and its detached body, the owner,
 2026-11-28, comment 7240123573, Q23 (a) and Q24 (a); its part `else` required, the owner, 2026-12-02,
-comment 7349234951). The build's `std/` declares `retry`, which every file
+comment 7349234951; its detached fallback, the owner, 2026-12-02, issue 39, comment 7355261565, so that a
+`break`, `continue` or `return` in the fallback is `keyword-jump` at its line (J6), as one in the body is). The build's `std/` declares `retry`, which every file
 uses with no grant and no `use` line, as it sees the types of the prelude (W1); it reads no package, and
 `std/` declares no `every`, so that a use of `every`, `every 5min { ... }`, is `not supported` at the use
 (§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)), a use starting where a number, with a
@@ -1096,20 +1100,35 @@ fallback reads nothing of the crash; a count under 1, a literal among them, is `
 before the body runs; and each failed run writes its own `Error` log line, as an `attempt` does (U50) (§9,
 the owner, 2026-11-29, issue 667, comment 7247937713, rules 1 to 5, 7 and 8). Its rule 6, a use with no
 `else` giving the last run's union, is retired: the part `else` is required, and a use with no `else`
-matches no pattern, `keyword-no-match` (J9) (§9, the owner, 2026-12-02, issue 667, comment 7349234951,
+matches no pattern, `keyword-no-match` (J3) (§9, the owner, 2026-12-02, issue 667, comment 7349234951,
 "Strict check; `else` required", since the check of the template with its groups left out (J2) refused
-the declaration of `std/` with no `else`, `unlisted-case`). A body
+the declaration of `std/` with no `else`, `unlisted-case`), at the line where the word `else` was
+expected, the line of the body's `}` (J3, E1) (§9, the owner, 2026-12-02, Q5 of the product pass of
+issue 39, comment 7355629429, "Where else is missing"). The value has the body's type: the fallback is
+the arm of the `else` of the template's `attempt`, and a fallback whose value that type does not take is
+`type-mismatch` at the fallback's value (O5, T1), while an `int` fallback after a `double` body stands
+as a `double` (T1) *(assumed: §9, Q2 of the product pass, comment 7355629429)*. The count is read once, before its check and the first run, as an expression slot
+is (J5), and a count that is no `int` is `type-mismatch` at the use (J5, T1). A body
 that calls an actor or sends to one, in the body or through a function or a method of the file that it
-calls, at any depth, is `not supported` at the body's call (§9, same comment, "No actor messages in
-body"). The count is checked by a function of `std/` with no `pub`, which no file names and the
+calls, at any depth, is `not supported` at the body's call (§9, the owner, 2026-11-29, issue 667, comment
+7247937713, "No actor messages in body"), and so is a call of a lambda value there, in the body or in
+such a function (§9, the owner, 2026-12-02, issue 39, comment 7355261565, "Refuse the call"), so that of
+the crashes rule 1 names, `callee-crashed`, `actor-gone` and the `call-timeout` of a call that waits
+reach no run in this build. A lambda literal that the body defines and does not call is not read; a
+literal passed to a call of `std/` or of the build is read as the body is, and a lambda value passed to
+such a call, which calls it, is `not supported` at the body's call, as a call of it is *(assumed: §9,
+the build's readings)*. The count is checked by a function of `std/` with no `pub`, which no file names and the
 expansion reaches (§9, the owner, 2026-12-02, issue 667, comment 7338241330, Q9). The error line of
 `retry-count` names the use's file and line, with no text after it, a crash inside that function names
 the use's line, and a run past the chain's deadline is dropped by its `attempt`'s own check, `call-timeout`
-at the use (U49) *(assumed: §9, R1, R2 and R4 of the product pass, comment 7342498754)*. The template
+at the use (U49), which is no `Crashed` that the `else` takes, so that the fallback does not run
+*(assumed: §9, R1, R2 and R4 of the product pass, comment 7342498754)*. A file the build checks without
+`std/` reads no template of `std/`, and a use of `retry` there is `not supported` at the use, as an
+`attempt` is there *(assumed: §9, Q7 of the product pass, comment 7355629429)*. The template
 breaks out of a `loop` (C11) with the `attempt` of the last run and, at every other run, with an
-`attempt` whose `else` takes the next run, so that the body stands in two `attempt`s, the second a copy
-(J4), whose error is reported once; a body of one expression gives its value, a body of more statements
-none (U48); and the body of a lambda value that the body calls, and of a function of `std/`,
+`attempt` whose `else` starts another run, so that the body stands in two `attempt`s, the second a copy
+(J4), whose error is reported once, as often as the body has it; a body of one expression gives its
+value, a body of more statements none (U46); and the body of a function of `std/` that the body calls
 is not walked for messages *(assumed: §9, the build's readings)*.
 
 Case: [keywords/retry-value.kz](../corpus/keywords/retry-value.kz)
@@ -1130,13 +1149,6 @@ x = retry 3 as k {
     0
 }
 print(x)
-
-// `as attempt` names the number too, and a body with no value stands as a statement
-retry 2 as attempt {
-    print("try {attempt}")
-} else {
-    print("no")
-}
 ```
 
 Case: [keywords/retry-else.kz](../corpus/keywords/retry-else.kz)
@@ -1157,6 +1169,67 @@ y = retry 2 as k {
     -1
 }
 print(y)
+```
+
+Case: [keywords/retry-as-attempt.kz](../corpus/keywords/retry-as-attempt.kz)
+```kurz
+// `as attempt` names the run's number too, and a body with no value stands as a statement
+retry 2 as attempt {
+    print("try {attempt}")
+} else {
+    print("no")
+}
+```
+
+Case: [keywords/retry-one-crash.kz](../corpus/keywords/retry-one-crash.kz)
+```kurz
+// a count of 1 runs the body once, and where that run crashes the value of `else` stands
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 1 {
+    Work(1)
+} else {
+    -1
+}
+print(x)
+```
+
+Case: [keywords/retry-one-run.kz](../corpus/keywords/retry-one-run.kz)
+```kurz
+// a count of 1 runs the body once, and where that run gives no `Crashed` its value stands
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 1 {
+    Work(3)
+} else {
+    -1
+}
+print(x)
+```
+
+Case: [keywords/retry-else-type.kz](../corpus/keywords/retry-else-type.kz)
+```kurz
+// the fallback is the arm of the `else` of the template's `attempt`, whose value has the type of the body's
+x = retry 2 {
+    5
+} else {
+    "five"
+}
+print(x)
 ```
 
 Case: [keywords/retry-no-else.kz](../corpus/keywords/retry-no-else.kz)

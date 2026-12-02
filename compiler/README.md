@@ -3118,17 +3118,25 @@ an error is not written: an error inside an expansion names the use's line alone
 each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
 the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
 keywords of `std/`, `retry` and `every`, and the word of a keyword the file declares, are
-`reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), and
-the parser says `not supported` to a use of `every` (J14, Q29 (a)). The parser reads the keyword
+`reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), but
+for `retry` and a file's keyword where a use of it starts there, before a `{` or an expression on the
+word's line, `while retry {` among them, a use that lacks its parts being `keyword-no-match` (J3, J11,
+J14), and the parser says `not supported` to a use of `every` (J14, Q29 (a)). The parser reads the keyword
 `retry` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
 table holds it beside the file's own keywords, so that a use expands where a use of a file's keyword
 does, its template read in the text of `std/`; a name its template reads and does not declare, the
 hidden function `RetryCount`, stands at the use as `std/RetryCount`, a name no file's token holds,
 which the checker finds among the functions of `std/` with or without `pub` and the emitter lowers to
-the count check, `retry-count` at the use's line (J14). The checker keeps each diagnostic of a use of
-`retry` once, since the template puts the body in two `attempt`s, and after every body is checked it
-walks the first of them for a message to an actor, through the functions and methods of the file the
-body calls (J14). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+the count check, `retry-count` at the use's line (J14). The template puts the body in two `attempt`s,
+which the checker finds by their place in the template's `loop`, and it drops from what the second
+reports what the first reported, so that a diagnostic of the body stands as often as the body has it,
+and what the template reports of itself, at the use's line, once.
+After every body is checked it walks the first `attempt` of each use whose check it kept, through the
+functions and methods of the file the body calls, for a message to an actor and a call of a lambda
+value, each `not supported` at the body's call, a use nested in the body or in the copy read once; a
+lambda literal the body defines and does not call is not read, one passed to a call of `std/` or of
+the build is read as the body is, and a lambda value passed to such a call is refused as a call of it
+is (J14). In a file checked without `std/`, a use of `retry` is `not supported` at the use (J14). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
 `else` after one, with a `void` success, is emitted as that statement before the jump (C11).
 
 ## Readings the reference leaves open to the front end
@@ -3264,8 +3272,9 @@ that sit under a rule by its id. Every one is pinned by a test.
   call (U46), and a block of it that holds one block alone is read as that block (J14), while `retry` is
   a use of `std/`'s keyword (section 9, J14),
   but in the condition, the collection or the subject before the block of an `if`, a `while`, a `for`
-  or a `match` `attempt` is a name, as a struct literal is no condition in Rust, and `retry` alone is
-  `reserved-word` (J9, Q25 (a)), and inside that header's parentheses,
+  or a `match` `attempt` is a name, as a struct literal is no condition in Rust, while `retry` there
+  starts a use too, `while retry {` a use that lacks its parts, `keyword-no-match` (J3, J14), and stays
+  `reserved-word` where a name is declared (J9, Q25 (a)), and inside that header's parentheses,
   brackets, arms and blocks the expression again, as Rust reads a struct literal there (U28; assumed: section 6, comment
   6847932993, Q10). The checker says
   `not supported` to the clauses but `stack` and a policy, and reads a policy's

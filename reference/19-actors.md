@@ -7686,13 +7686,6 @@ x = retry 3 as k {
     0
 }
 print(x)
-
-// `as attempt` names the number too, and a body with no value stands as a statement
-retry 2 as attempt {
-    print("try {attempt}")
-} else {
-    print("no")
-}
 ```
 
 Case: [keywords/retry-else.kz](../corpus/keywords/retry-else.kz)
@@ -7713,6 +7706,46 @@ y = retry 2 as k {
     -1
 }
 print(y)
+```
+
+Case: [keywords/retry-one-crash.kz](../corpus/keywords/retry-one-crash.kz)
+```kurz
+// a count of 1 runs the body once, and where that run crashes the value of `else` stands
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 1 {
+    Work(1)
+} else {
+    -1
+}
+print(x)
+```
+
+Case: [control/loop-break-attempt.kz](../corpus/control/loop-break-attempt.kz)
+```kurz
+// a `loop` used as a statement drops its value, so that a `break` of an `attempt` with a `void` success, and of the `else` after it,
+// runs them as a statement
+void Boom() {
+    throw "boom"
+}
+
+mut i = 0
+loop {
+    i = i + 1
+    if i == 2 {
+        break attempt { Boom() } else {
+            Crashed => print("crashed")
+        }
+    }
+}
+print("after {i}")
 ```
 
 ### U47 (assumed, §6) What the block of an `attempt` takes

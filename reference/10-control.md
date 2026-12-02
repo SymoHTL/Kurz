@@ -928,11 +928,15 @@ condition, the collection or the subject before the block of an `if`, a `while`,
 `break-outside-loop` in a lambda (C7); that a `break` with no value in a `loop` whose other breaks
 give values is `break-value` too; that a `loop` used as a statement drops its value; and that a
 `loop` with none of these ways out never ends)* A `loop` none of whose breaks gives a value, where a value
-stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there.
-*(proposed)* A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there
+*(proposed)*. A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
 `else` after one, with a `void` success, runs it as a statement and gives the loop no value, as an arm
 of `else` with a `void` success is a statement (O10), so that `retry`'s template takes a body with no
-value (J14) *(assumed, §8: the build's reading of the loop that drops its value)*.
+value (J14), and such a `break` stands beside breaks that give values, while a `break` with no value
+beside them stays `break-value`; a `Crashed` that such a `break` of an `attempt` leaves, with no `else`
+that takes it, stays a case no arm lists, `unlisted-case` at the `break`, at the top level (O9) and in
+a `void` function (O3, O1) *(assumed, §9: the build's reading of the loop that drops its value, stated beside
+`retry`'s template)*.
 
 Case: [control/loop-value.kz](../corpus/control/loop-value.kz)
 ```kurz
@@ -1047,4 +1051,42 @@ string? s = loop {
     break "one"
 }
 print(s ?? "none")
+```
+
+Case: [control/loop-break-attempt.kz](../corpus/control/loop-break-attempt.kz)
+```kurz
+// a `loop` used as a statement drops its value, so that a `break` of an `attempt` with a `void` success, and of the `else` after it,
+// runs them as a statement
+void Boom() {
+    throw "boom"
+}
+
+mut i = 0
+loop {
+    i = i + 1
+    if i == 2 {
+        break attempt { Boom() } else {
+            Crashed => print("crashed")
+        }
+    }
+}
+print("after {i}")
+```
+
+Case: [control/loop-break-attempt-crash.kz](../corpus/control/loop-break-attempt-crash.kz)
+```kurz
+// the `Crashed` of an `attempt` that a `break` of a `loop` used as a statement runs, with no `else` to take it, is a case that the
+// top-level code does not list
+void Boom() {
+    throw "boom"
+}
+
+mut i = 0
+loop {
+    i = i + 1
+    if i == 2 {
+        break attempt { Boom() }
+    }
+}
+print("after {i}")
 ```
