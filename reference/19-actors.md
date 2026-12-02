@@ -7715,27 +7715,6 @@ y = retry 2 as k {
 print(y)
 ```
 
-Case: [keywords/retry-crash.kz](../corpus/keywords/retry-crash.kz)
-```kurz
-int Work(int k) {
-    print("work {k}")
-    if k < 3 {
-        throw "fail {k}"
-    }
-
-    return k * 10
-}
-
-// with no `else` the value is the last run's union, whose `Crashed` a written union type keeps
-int | Crashed<string | RuntimeError> r = retry 2 {
-    Work(1)
-}
-match r {
-    int v => print(v)
-    Crashed<string | RuntimeError> c => print("crashed")
-}
-```
-
 ### U47 (assumed, §6) What the block of an `attempt` takes
 
 The block gets values only and cannot touch the parent's `mut` state, so that nothing half-changed survives (§6). It takes

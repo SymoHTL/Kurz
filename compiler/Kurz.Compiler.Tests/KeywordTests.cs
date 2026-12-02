@@ -434,13 +434,16 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void A_use_of_retry_with_no_else_gives_the_last_run_s_crash_as_an_attempt_does()
+    public void A_use_of_retry_with_no_else_matches_no_pattern()
     {
-        // J14: with no `else`, the value is the last run's union, whose `Crashed` a written union keeps and which goes on to the function's
-        // caller where none is written, as an `attempt`'s does (rule 6 of comment 7247937713); at the top level it has no caller (O9)
-        var kept = Flaky + "int | Crashed<string | RuntimeError> r = retry 2 {\n    Work(1)\n}\nmatch r {\n    int v => print(v)\n    Crashed<string | RuntimeError> c => print(\"crashed\")\n}\n";
-        Assert.Equal(["work 1", "work 1", "crashed"], Printed(kept, "keyword-retry-crash"));
-        Assert.Equal(("unlisted-case", 10), Error(Flaky + "x = retry 2 {\n    Work(1)\n}\nprint(x)\n"));
+        // J14: the part `else` is required, so that a use with no `else` is `keyword-no-match` where the use leaves the pattern (J3),
+        // and the check of the template with its groups left out finds nothing in `std/` (record section 9, the owner, 2026-12-02,
+        // issue 667, comment 7349234951, "Strict check; `else` required", which retired rule 6 of comment 7247937713)
+        Assert.Equal(("keyword-no-match", 12), Error(Flaky + "x = retry 2 {\n    Work(1)\n}\nprint(x)\n"));
+        Assert.Equal(("keyword-no-match", 12), Error(Flaky + "int | Crashed<string | RuntimeError> r = retry 2 {\n    Work(1)\n}\nprint(1)\n"));
+
+        // the positive control: the same use with its `else`
+        Assert.Equal(["work 1", "work 1", "0"], Printed(Flaky + "x = retry 2 {\n    Work(1)\n} else {\n    0\n}\nprint(x)\n", "keyword-retry-no-else"));
     }
 
     [Theory]
