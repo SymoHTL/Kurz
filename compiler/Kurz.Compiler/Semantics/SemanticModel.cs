@@ -125,6 +125,9 @@ public enum CallKind
     /// <summary>A list's <c>IndexOf(value)</c> of a run of items, a list of its own type (X9).</summary>
     ListIndexOfRun,
 
+    /// <summary>A list's <c>Contains(item)</c> (X14).</summary>
+    ListContains,
+
     /// <summary>A list's <c>AddRange(collection)</c> (X9).</summary>
     ListAddRange,
 
@@ -193,6 +196,9 @@ public enum CallKind
 
     /// <summary><c>File.ReadAll(path)</c> (S6).</summary>
     FileReadAll,
+
+    /// <summary><c>File.ReadAllLines(path)</c> (S29), the standard library's <c>FileReadAllLines</c>.</summary>
+    FileReadAllLines,
 
     /// <summary><c>File.WriteAll(path, bytes)</c> (S6).</summary>
     FileWriteAll,

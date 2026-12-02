@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: X14
+
+// `null` beside a list of a type that is not nullable, as `s == null` beside a `string` (N6)
+xs = ["a"]
+print(xs.Contains(null))
