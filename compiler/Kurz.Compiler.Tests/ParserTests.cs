@@ -1789,7 +1789,8 @@ public sealed class ParserTests
         Assert.Equal("(call print (int 1))", SyntaxPrinter.Print(tree));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(1 2,\n    3)\nprint(4)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("xs = [1 2,\n    3]\nprint(4)"));
-        // a `)` that stands on no line after the error leaves the recovery at the end of the error's line, so that the statements
+        // where no closer of the parenthesis left open on the first line stands after the error, the `)` of the second and the third line
+        // closing their own, the recovery stops at the end of the error's line, so that the statements
         // after it parse and the mistake of the third line is its own error
         Assert.Equal([(ErrorIds.Syntax, 1), (ErrorIds.Syntax, 3)], Errors("print(1 2\nprint(3)\nprint(4 5)"));
     }

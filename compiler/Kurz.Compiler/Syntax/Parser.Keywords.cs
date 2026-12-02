@@ -143,6 +143,8 @@ public sealed partial class Parser
 
         public bool Unread { get; set; } // its pattern was not read: a use is passed over to the end of its statement and stands as an empty block (E1)
 
+        public bool EndsInNoExpression { get; set; } // J12: broken as its template with `into` ends in no expression, which leaves a use as an expression its own `keyword-entry`
+
         public Dictionary<string, int> Free { get; } = new(StringComparer.Ordinal); // J7: the names the template reads and does not declare, each at its first line
 
         public int State { get; set; } // 0: the template is unread, 1: being read, 2: read
@@ -275,11 +277,14 @@ public sealed partial class Parser
         foreach (var keyword in found.Where(k => k is { Into: not null, Broken: false }))
         {
             // J12: the template's value is the entry, so a template with `into` ends in an expression, `keyword-place` at the declaration
-            // with J11's text where it ends in a declaration, a loop or a block slot (record section 9, Q38 (a))
+            // with J11's text where it ends in a declaration, a loop or a block slot (record section 9, Q38 (a)); a use of it as an
+            // expression reports its own `keyword-entry` beside it (the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at
+            // its line")
             if (EndingInValue(keyword.Template!).Statements is not [.., ExpressionStatement])
             {
                 Declared(ErrorIds.KeywordPlace, keyword.Word.Line, $"`{keyword.Word.Text}` cannot stand as an expression: its template ends in no expression (Q11)");
                 keyword.Broken = true;
+                keyword.EndsInNoExpression = true;
             }
         }
 
@@ -558,10 +563,20 @@ public sealed partial class Parser
     /// "Every combination"): 2^n - 1 reads for n parts that groups name, the smallest sets first. An error that a read finds is the
     /// declaration's, at its line in the template, once, naming the parts of the first set that found it, and the template is broken (E1);
     /// each read that finds none is kept for the checker, which reads it as it reads the template (<see cref="KeywordDeclaration.Omissions"/>).
+    /// The language sets no bound on the parts; this build says <c>not supported</c> at the declaration where groups name more than
+    /// <see cref="OmittedPartsLimit"/> of them, at most 255 reads, a limit of this build (the owner, 2026-12-02, issue 39, comment
+    /// 7348389166, "Build limit at 8"), and the template is broken (E1).
     /// </summary>
     private void ReadOmissions(Keyword keyword)
     {
         var parts = keyword.Groups.Select(g => g.Part).Distinct<KeywordOptional>(ReferenceEqualityComparer.Instance).ToList();
+        if (parts.Count > OmittedPartsLimit)
+        {
+            diagnostics.Add(Diagnostic.NotSupported(keyword.Word.Line, $"a template whose groups name {parts.Count} optional parts, where this build checks every set of at most {OmittedPartsLimit} (J2)"));
+            keyword.Broken = true;
+            return;
+        }
+
         var reported = new HashSet<Diagnostic>();
         foreach (var set in Enumerable.Range(1, (1 << parts.Count) - 1).OrderBy(s => System.Numerics.BitOperations.PopCount((uint)s)))
         {
@@ -587,6 +602,9 @@ public sealed partial class Parser
             }
         }
     }
+
+    /// <summary>J2: the most optional parts a template's groups name whose sets this build checks (the owner, 2026-12-02, "Build limit at 8").</summary>
+    internal const int OmittedPartsLimit = 8;
 
     /// <summary>J2: the optional parts a set of groups leaves out, by their first words: <c>the part `else`</c>, <c>the parts `as` and `then`</c>.</summary>
     internal static string LeftOut(IReadOnlyList<KeywordOptional> parts)
@@ -669,7 +687,7 @@ public sealed partial class Parser
     /// J2: whether the <c>[</c> at <paramref name="open"/> stands right after an expression, as the parser reads an index (M9, N5): after a
     /// name, a literal, <c>)</c>, <c>]</c> or one of the words <c>this</c>, <c>true</c>, <c>false</c> and <c>null</c>, or after a <c>?</c>
     /// that follows one. Such a <c>[</c> is an index, as anywhere, and starts no group (record section 9, the owner, 2026-12-02, issue 39,
-    /// comment 7338240726, Q-G1 (a), "An index stays an index").
+    /// comment 7338240726, Q-G1 (a), "An index stays an index"); a line break is a token, so the token before stands on the <c>[</c>'s line.
     /// </summary>
     private static bool IndexAt(List<Token> tokens, int open)
     {
@@ -873,6 +891,9 @@ public sealed partial class Parser
     /// <summary>An error of a declaration, which reaches the bag whatever becomes of a speculative parse around the use that read its template.</summary>
     private void Declared(string id, int line, string message) => diagnostics.Add(Diagnostic.Error(id, line, message));
 
+    /// <summary>J12: the text of <c>keyword-entry</c> at a use of a keyword with <c>into</c> as an expression (Q13, Q36), the parser's and the checker's.</summary>
+    internal static string EntryAsExpression(string word) => $"a use of `{word}` adds to a list and has no value: it stands as a statement at the top level of a file (Q13, Q36)";
+
     /// <summary>
     /// J1, J3, J9 where a statement starts with a name: the declaration the file's first read took, which the statements skip; a use of a
     /// keyword the file declares; or <c>keyword</c> and a word that start no declaration there. False where the word is none of these.
@@ -937,14 +958,18 @@ public sealed partial class Parser
         var deep = expansionDepth >= KeywordDepthLimit;
         if (keyword.Into is not null)
         {
-            // J12: a use of a keyword with `into` adds an entry and has no value (record section 9, Q36 (a))
+            // J12: a use of a keyword with `into` adds an entry and has no value (record section 9, Q36 (a)), `keyword-entry` at the use
+            // beside the declaration's `keyword-place` where the template ends in no value (the owner, 2026-12-02, issue 39, comment
+            // 7348389166, "Both, each at its line"): here where it ends in no expression, which the declaration reported, and in the
+            // checker where it ends in an expression, whose type says whether it is a call with no value
             var use = ParseKeywordUse(keyword, asExpression: true);
-            if (!keyword.Broken && !keyword.Unread)
+            var empty = new Block(use.Line, [], use.EndLine);
+            if (keyword.EndsInNoExpression)
             {
-                Report(ErrorIds.KeywordEntry, token.Line, $"a use of `{token.Text}` adds to a list and has no value: it stands as a statement at the top level of a file (Q13, Q36)");
+                Report(ErrorIds.KeywordEntry, token.Line, EntryAsExpression(token.Text));
             }
 
-            return new KeywordExpression(token.Line, new Block(use.Line, [], use.EndLine));
+            return keyword.Broken || keyword.Unread ? new KeywordExpression(token.Line, empty) : new KeywordExpression(token.Line, empty) { Entry = token.Text };
         }
 
         var expansion = EndingInValue(ParseKeywordUse(keyword, asExpression: true));

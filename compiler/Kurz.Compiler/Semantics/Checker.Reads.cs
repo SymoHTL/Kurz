@@ -322,7 +322,8 @@ public sealed partial class Checker
             case CallExpression { Callee: MemberAccess { Conditional: false } v } c when model.HasCall(c)
                 && model.CallOf(c).Kind is CallKind.ViewOpen or CallKind.ViewSelect or CallKind.ViewWhere or CallKind.ViewOrderBy:
                 // Z9, Z10, M7: a parallel view reads the list it was opened on, and its bodies what they captured, where the read that ends
-                // it runs, after the read's own arguments, as the list's own member reads its list
+                // it runs, after the read's own arguments, as the list's own member reads its list; a view made or read through `?.` is
+                // `not supported` where it stands (Z10, `ViewPlace`), so the plain member access is the one form a hold meets
                 return [.. HeldBy(v.Target), .. c.Arguments.SelectMany(a => HeldBy(a.Value))];
             default:
                 return [];

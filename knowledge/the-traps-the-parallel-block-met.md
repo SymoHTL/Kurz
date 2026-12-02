@@ -13,7 +13,7 @@ what the block did.
 the block's `parallelReported` in `Checker.Parallel.cs`, so that a `parallel` block inside a statement
 of another reports its jump once, still held the jump of the first reading of a function's body when
 a second reading of that body came to it, and the first run of the checker's test of the jump failed
-(the description of pull request 682). The set now starts empty at each outermost block
+(the description of pull request 682). Since pull request 682 the set starts empty at each outermost block
 (`CheckParallel`). A set that reports once is emptied where a reading of the body starts, never kept
 across the readings of one body.
 
@@ -21,14 +21,14 @@ across the readings of one body.
 `Environment.Sleep` (S11). The corpus runner leaves out of the Windows run the cases its list
 `ProcessCases` names (`RunTests`), the reads of the command line, the environment and the clock, and
 a case that sleeps and is not on that list is built there and refused. `compiler-windows` failed the
-two runs of `parallel/fall-unhooks.kz` so on the head `991d48bc`, which then joined the list, and the
+two runs of `parallel/fall-unhooks.kz` so on the head `991d48bc` (2026-11-29, run 46254515988), which then joined the list, and the
 Windows floor counted nine new cases, not ten. A new case that sleeps, or that reads the clock in any
 other way, joins `ProcessCases` in the same change.
 
 **A test that reads the runtime's text names where that text stands.** The block's queueing reads the
 block's one clock, so the queueing of a message moved out of `Enqueue` into `Queued`, which `Enqueue`
 calls, and four tests that read or edit the runtime's text, the moves of `ModelTests` and two edits of
-`ActorTests`, named the text where it stood before and failed on the first whole run on threads. They
-now name `Queued`. `Queued` reads the clock after its entry into the scheduler where `Enqueue` calls
+`ActorTests`, named the text where it stood before and failed on the first whole run on threads.
+Pull request 682 changed them to name `Queued`. `Queued` reads the clock after its entry into the scheduler where `Enqueue` calls
 it, as `Enqueue` read it, so that a fault in that read still counts as one inside the scheduler. A
 change that moves runtime text searches the tests for that text before its first run.

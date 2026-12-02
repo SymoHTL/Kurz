@@ -55,7 +55,7 @@ public sealed partial class Emitter
     {
         if (p.Statements.Count == 0)
         {
-            return; // a block of one statement runs it as a child too, so that an actor it spawns ends with it (Z1)
+            return; // an empty block emits nothing
         }
 
         var read = Model.ParallelOf(p);

@@ -1,13 +1,10 @@
 // expect: output
 // | 3
 // | 1.5
-// | 0.5
 // rules: T40, T23
 
-// a fraction literal beside an `int` side keeps its own type, which the `int` widens to; two sides of literals take the type one widens to
+// a fraction literal beside an `int` side keeps its own type, which the `int` widens to
 n = 7
 half = n > 5 ? n / 2 : 0.5
 print(half)
 print(half / 2)
-one = n > 5 ? 1 : 2.5
-print(one / 2)

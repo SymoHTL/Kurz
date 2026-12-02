@@ -1,0 +1,11 @@
+// expect: output
+// | 2
+// | 4
+// rules: Z10
+
+xs = [1, 2]
+
+// a `for` loop reads a view, and the bodies run where the loop reads it, here one after another in the items' order
+for n in xs.Parallel().Select(x => x * 2) {
+    print(n)
+}

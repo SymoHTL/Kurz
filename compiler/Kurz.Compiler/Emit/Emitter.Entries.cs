@@ -24,6 +24,9 @@ public sealed partial class Emitter
     private HashSet<string>? constantItems;
     private int constantCount;
 
+    // J12: the line of the use whose entry is laid out, which a function its entry makes is queued with and a refusal of its entry names
+    private int entryLine;
+
     /// <summary>
     /// An entry's value as constant data: its IR text, written as an operand is, without its type, its type, the constant it holds, if any,
     /// and the IR type of the text where it is not the type's own but a structure of the same layout (<see cref="Layout.Fill"/>).
@@ -43,7 +46,11 @@ public sealed partial class Emitter
 
         var names = new Dictionary<string, Fixed>(StringComparer.Ordinal);
         var element = Ir(list.Element);
-        var items = entries.Items.Select(e => FixedAs(FixedValue(e, names), list.Element, e.Line)).ToList();
+        var items = entries.Items.Select(e =>
+        {
+            entryLine = e.Line;
+            return FixedAs(FixedValue(e, names), list.Element, e.Line);
+        }).ToList();
         var count = Number(items.Count);
         var name = $"@\"{unit.Prefix}.entries.{Number(++constantCount)}\"";
 
@@ -90,7 +97,20 @@ public sealed partial class Emitter
             case NameExpression n when names.TryGetValue(n.Name, out var named):
                 return named;
             case LambdaExpression l when Model.LambdaOf(l).Captures.Count == 0:
-                return new Fixed(EmitLambda(l, (FunctionType)type), type, null); // its code's address and no environment, which allocates nothing
+                {
+                    // its code's address and no environment, which allocates nothing; the function is queued with the line of the use whose
+                    // entry made it, which a refusal of its code names (S11), not the line of the list's declaration
+                    var outer = origin;
+                    origin = entryLine;
+                    try
+                    {
+                        return new Fixed(EmitLambda(l, (FunctionType)type), type, null);
+                    }
+                    finally
+                    {
+                        origin = outer;
+                    }
+                }
             case CallExpression c when Model.CallOf(c) is { Kind: CallKind.DataNew } info:
                 return FixedData(c, info, names);
             default:
@@ -125,7 +145,7 @@ public sealed partial class Emitter
                 unit = file;
                 try
                 {
-                    values[slots[slot]] = FixedAs(FixedValue(written, new Dictionary<string, Fixed>(StringComparer.Ordinal)), fields[slots[slot]], c.Line);
+                    values[slots[slot]] = FixedAs(FixedValue(written, new Dictionary<string, Fixed>(StringComparer.Ordinal)), fields[slots[slot]], written.Line);
                 }
                 finally
                 {
@@ -139,8 +159,9 @@ public sealed partial class Emitter
         {
             if (values[i] is null)
             {
-                // a default of another file that makes a value with a body: the checker of the entry's file folds the bodies its calls make alone
-                var (value, read) = folded.TryGetValue(type.Symbol.Fields[i].Name, out var f) ? f : throw Unsupported(c.Line, $"an entry of a list keywords fill of `{type}`, whose fields of its body are computed at run time (J12, D16)");
+                // a default of another file that makes a value with a body: the checker of the entry's file folds the bodies its calls make
+                // alone, so the build says `not supported` at the use, a limit of the build (J12; assumed: the build's reading)
+                var (value, read) = folded.TryGetValue(type.Symbol.Fields[i].Name, out var f) ? f : throw Unsupported(entryLine, $"an entry of a list keywords fill of `{type}`, whose fields of its body are computed at run time (J12, D16)");
                 values[i] = FixedAs(new Fixed(Constant(value, Sub(read), c.Line), Sub(read), value), fields[i], c.Line);
             }
         }

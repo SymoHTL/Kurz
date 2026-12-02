@@ -1121,11 +1121,13 @@ it (§6); and `xs.OrderBy(keySelector)`, a new list of the items sorted by the k
 (§12, the owner, 2026-11-29, issue 626, comment 7253279344, Q2, "The view's names, eager").
 `xs.Aggregate(func)` folds the items from the first one and gives `T?`, `null` for an empty list, and
 `xs.Aggregate(seed, func)` folds them from `seed` and gives the seed's type, `func` taking the value so far
-and the item, as C#'s two forms (§12, the owner, 2026-11-29, issue 626, comment 7258003647, Q-D, "C#'s two
-forms"). `func` gives the type of the value so far, the item type `T` without a seed and the seed's type
+and the item, the two of C#'s three forms that have no result selector (§12, the owner, 2026-11-29, issue
+626, comment 7258003647, Q-D, "C#'s two forms"). `func` gives the type of the value so far, the item type `T` without a seed and the seed's type
 with one; the seed is read with no type expected, so that a literal takes its own type, `0` an `int` and
-`0L` a `long`, as C#'s inference takes `TAccumulate` from the seed, and a function of another type is
-`type-mismatch` *(assumed, §12: the build's reading)*. `xs.Aggregate(func)` on a list whose item type is
+`0L` a `long`, as C#'s inference takes `TAccumulate` from the seed, and a seed of `null`, which has no
+type of its own, is `type-mismatch`, as a `null` that no nullable type takes is (N6), where the
+function's parameters are written with their types too; a function of another type is `type-mismatch`
+*(assumed, §12: the build's reading)*. `xs.Aggregate(func)` on a list whose item type is
 nullable is `type-mismatch`, as `Min` and `Max` of that list are: its `null` would not say whether the
 list was empty or the fold gave `null`, and `xs.Aggregate(seed, func)` folds such a list (§12, the
 owner, 2026-12-01, issue 39, comment 7316469315, "Refuse, as Min/Max (Recommended)", against a `null` that
@@ -1290,7 +1292,11 @@ for x in xs {
     total = total + x
 }
 print(total)
-// a selector that gives a `float` is added in a `double` too
+```
+
+Case: [strings/list-sum-float-selector.kz](../corpus/strings/list-sum-float-selector.kz)
+```kurz
+// a selector that gives a `float` is added in a `double`, as a `float` list is
 print([16777216, 1, 1].Sum(x => float(x)))
 ```
 
@@ -1318,11 +1324,13 @@ print(xs.Sum())
 
 `Sum` of a type that is no number is `type-mismatch`, a nullable number among them, items or values of
 the selector, since the sum adds the number types of T2 alone, where C#'s `Sum` of a nullable type skips
-the nulls; and so is `Min` or `Max` of a type `Sort` does not order, and of a nullable type, items or
+the nulls; and so is `Min` or `Max` of a type `Sort` does not order, an `enum` that numbers none aside,
+and of a nullable type, items or
 values of the selector: its `null` would not say whether the list was empty, where C#'s `Min` of a
 nullable type skips the nulls *(assumed, §12: the reading of Q-D2 and Q-D4 of comment 7256204901, whose
 types are the number types and the types `<` orders, and `<` takes no nullable operand)*. An `enum` that
-numbers none is `enum-number` for `Min`, `Max` and a key of `OrderBy`, as a sort of its values is (X8).
+numbers none is `enum-number` for `Min`, `Max` and a key of `OrderBy`, and so is its nullable form as a
+key of `OrderBy`, as a sort of its values is (X8) *(assumed, §12: the build's reading)*.
 
 Case: [strings/list-min-of-enums-without-numbers.kz](../corpus/strings/list-min-of-enums-without-numbers.kz)
 ```kurz
@@ -1394,7 +1402,7 @@ Case: [strings/list-query-write-remove.kz](../corpus/strings/list-query-write-re
 ```kurz
 class Bag(mut List<int> Items) {
     pub int Write(int x) {
-        Items[0] = 9
+        Items[2] = 9
         return x
     }
 
@@ -1417,8 +1425,9 @@ print(b.Items)
 
 A hole of an interpolated string takes a format after a colon, `{x:F2}`, `{n:D3}`, `{n:N0}`, `{n:X}`,
 as C# writes one (§12, the owner, 2026-11-29, issue 626, comment 7253279344, Q4). A format is one of the
-letters `D`, `E`, `F`, `G`, `N`, `P` and `X`, the seven that the option the owner chose lists, so that
-.NET's `R` and `B` stand outside them, as `C` does (§12, comment 7258003647, Q-G of comment 7256204901),
+letters `D`, `E`, `F`, `G`, `N`, `P` and `X`, the seven that the option the owner chose lists, ".NET's set
+without C": "D, E, F, G, N, P and X: .NET's standard numeric formats, without C, which needs a culture",
+so that .NET's `R` and `B` stand outside them, as `C` does (§12, comment 7258003647, Q-G of comment 7256204901),
 with a precision of 0 to 99 digits after it or none (§12, comment 7307110030, Q4-B), in either case, `x`
 and `e` writing lower-case digits and exponent *(assumed, §12)*. It writes what .NET 10 writes for that
 format with its invariant culture, the digits grouped by three with `,` and `.` before the decimals
@@ -1426,9 +1435,14 @@ format with its invariant culture, the digits grouped by three with `,` and `.` 
 7313909004) *(assumed, §12: `P` as that culture writes it, `12.50 %`)*: a `double` or a `float` is
 formatted from its exact value, a tie at the cut going to the even digit, and a `decimal` or an integer
 takes a tie away from zero (§12); `X` writes the bits of the value's own type; and `G` with no precision
-writes .NET 10's text, its exponent among it, and where that text does not read back as the value, as
-.NET 10.0.13 and 10.0.14 wrote 2^-958 and 2^-25, the shortest digits that do, as the text of a `double`
-does (A14) *(assumed, §12)*. A format of a `decimal` keeps the sign of a result whose
+writes .NET 10's text, as .NET 10.0.15 writes it (§12, comment 7313909004; measured again on 2026-12-02
+with .NET 10.0.15 and with this build, identical for every value): for a `double`, the shortest digits
+that read back as the value, in full where the decimal exponent of its first digit is from -4 to 16,
+`0.0001`, `10000000000000000` for `1e16` and `12345678901234568`, and otherwise one digit, a point and
+the rest of the digits where there are more, then `E`, the exponent's sign, `+` or `-`, and at least two
+digits of the exponent, `1E+17`, `1.2345678901234568E+17`, `1E-05`, `1.234E-05`, `1E+100` and `-2E+20`;
+and where a patch's text does not read back as the value, as .NET 10.0.13 and 10.0.14 wrote 2^-958 and
+2^-25, the shortest digits that do, as the text of a `double` does (A14) *(assumed, §12)*. A format of a `decimal` keeps the sign of a result whose
 digits are all zero, `-0.001m` with `F2` as `-0.00`, as a `double`'s format does (§12, comment
 7307110030, Q4-A). The build says `not supported` to a format in a hole of a `const assert`'s text
 (T37), which it makes while the program compiles, "a format in a hole of the text of a `const assert`,
@@ -1487,17 +1501,18 @@ print("{a:D3}|{b:D3}|{c:F2}|{d:E1}")
 The format of a hole runs from its first `:` token outside the hole's parentheses, brackets and braces to
 the hole's end, so that `{xs[i]:D3}` and `{F(a: 1):X}` take a format, a `:` in a string or a char
 literal, `{c == ':'}`, is a part of the literal's token and starts none, and a conditional in a hole
-stands in parentheses (T40) *(assumed, §12)*. In a hole of a log call's template (P2) the message takes the
+stands in parentheses, `{(c ? a : b)}`, or inside a call's, an index's or a list's brackets,
+`{f(c ? a : b)}`, one that is the hole's whole expression being `syntax` (T40) *(assumed, §12)*. In a hole of a log call's template (P2) the message takes the
 format and the field the value's own text (§12, comment 7307110030, Q4-C).
 
 A text after the colon that is no format is the compile error `unknown-format`, and a format on a value
-that is no number, or `D` or `X` on a number or a nullable number whose number is no integer, is the
+that is neither a number nor a nullable number, or `D` or `X` on a number or a nullable number whose number is no integer, is the
 compile error `format-mismatch` (§12, comment 7258003647, Q-E and Q-I) *(assumed, §12: the two ids and
 what each covers)*. A hole whose format is none and whose value takes no format is `unknown-format`
 alone, as E1 puts an unknown name before the fit of an argument (§12, the owner, 2026-12-02, issue 39,
-comment 7338240726, on comment 7328722017, "unknown-format alone"). Each stands at the line of the hole, which closes on its
-line (E4): `unknown-format` at the line of its format, and `format-mismatch` at the line of its value as
-the value's node carries it *(assumed: E1's smallest part that is wrong, the build's reading)*.
+comment 7338240726, on comment 7328722017, "unknown-format alone"). Each stands at the line of the hole, which closes on the
+line it opens on (E4), so that its format and its value stand on that line too *(assumed, §12: E1's
+smallest part that is wrong, the build's reading)*.
 
 Case: [strings/format-precision-too-large.kz](../corpus/strings/format-precision-too-large.kz)
 ```kurz

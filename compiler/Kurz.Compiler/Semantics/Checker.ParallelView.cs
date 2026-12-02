@@ -125,18 +125,12 @@ public sealed partial class Checker
 
     /// <summary>
     /// Z9: <c>Aggregate</c> in C#'s two forms, read as a list's are (X12; section 6, "Forms", the owner, 2026-11-29, issue 626, comment
-    /// 7258003647, Q-D), its function a body (Z12); <c>Aggregate(func)</c> of a nullable item type is <c>not supported</c>, as <c>Min</c>
-    /// and <c>Max</c> of one are, since its <c>null</c> would not tell a view with no items.
+    /// 7258003647, Q-D), its function a body (Z12); <c>Aggregate(func)</c> of a nullable item type is <c>type-mismatch</c>, as a list's
+    /// is and as <c>Min</c> and <c>Max</c> of one are, since its <c>null</c> would not tell a view with no items (assumed: X12's reading
+    /// for a view, from the reason of the owner's answer of issue 39, comment 7316469315, "Refuse, as Min/Max").
     /// </summary>
     private Typed ViewAggregate(KurzType item, CallExpression c)
     {
-        if (c.Arguments.Count == 1 && Types.NonNull(item) is not null)
-        {
-            NotSupported(c.Line, $"`Aggregate` with no seed of {Types.A(item)} on a parallel view, whose `null` this build neither gives nor passes over (Z9)");
-            CheckArgumentsLoosely(c);
-            return Typed.Error;
-        }
-
         var folded = CheckAggregate(c, new ListType(item), CallKind.ViewAggregate, "Z9");
         if (!folded.IsError)
         {
@@ -237,15 +231,15 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// Z9: what <c>Min</c> and <c>Max</c> compare, a type a sort orders (X8), of which a nullable one is <c>not supported</c>, as whether
-    /// its <c>null</c> is a value they give or one they pass over is no answer's (issue 525, comment 7253279135, Q16, answers the empty view
-    /// alone).
+    /// Z9: what <c>Min</c> and <c>Max</c> compare, a type a sort orders (X8), but no nullable one, <c>type-mismatch</c> as a list's
+    /// (X12), since the result is null for a view with no items alone (assumed: X12's reading for a view, from the reason of the owner's
+    /// answer of issue 39, comment 7316469315, "Refuse, as Min/Max").
     /// </summary>
     private bool Least(KurzType type, CallExpression c, string member)
     {
         if (Types.NonNull(type) is not null)
         {
-            NotSupported(c.Line, $"`{member}` of {Types.A(type)} on a parallel view, whose `null` this build neither gives nor passes over (Z9)");
+            Report(ErrorIds.TypeMismatch, c.Line, $"`{member}` compares the values of {Types.A(type)}: the result is null for a view with no items, so a value that may be null is none it orders, as for a list (Z9, X12, N1)");
             return false;
         }
 

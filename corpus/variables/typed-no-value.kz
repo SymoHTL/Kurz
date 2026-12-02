@@ -1,5 +1,5 @@
 // expect: error syntax at 5
-// rules: E4
+// rules: E4, J12
 
 // a type and a name with no value, a list that no keyword's `into` names, is one `syntax` at its line, naming J12
 List<int> xs
