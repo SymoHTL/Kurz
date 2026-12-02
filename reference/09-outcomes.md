@@ -932,7 +932,11 @@ return beside its success is `type-mismatch` (T1), as such an arm of `match` is.
 over a call whose success is another case takes the call's `void` case, which has no payload and
 gives the arm nothing to hold, as the `void` arm of `match` does (O10) *(assumed: §5's `void` case
 read with C4)*. An arm `else v` binds the cases no arm before it handled, as it binds them in `match`
-(C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q2).
+(C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q2). An arm that opens with `match` has
+that `match` as its value, as an arm of a `match` used as a value has (C9; §5, the owner, 2026-12-02,
+issue 709, comment 7354292191, Q2); where the arm gives no value, the call's success being `void`
+(O10) or no arm of that `match` giving one, the `match` is a `match` used as a statement *(assumed, §5:
+the build's reading, which keeps the shapes that build on `main`, issue 709)*.
 
 Case: [outcomes/else-binds.kz](../corpus/outcomes/else-binds.kz)
 ```kurz
@@ -1040,6 +1044,88 @@ int Look(int id, int mode) {
 print(Look(3, 2))
 print(Look(3, 5))
 print(Look(1, 2))
+```
+
+Case: [outcomes/else-arm-match-nested.kz](../corpus/outcomes/else-arm-match-nested.kz)
+```kurz
+// a `match` that opens an arm of `else` and gives no arm a value, each arm a `return` or such a `match` in turn, is a statement
+data NotFound
+
+int | NotFound Find(int n) {
+    if n == 0 {
+        return 7
+    }
+
+    return NotFound
+}
+
+int Get(int n, int k, int j) {
+    v = Find(n) else {
+        NotFound => match k {
+            1 => match j {
+                1 => return 0
+                else => return 1
+            }
+            else => return -1
+        }
+    }
+
+    return v
+}
+
+print(Get(1, 1, 1))
+print(Get(1, 1, 2))
+print(Get(1, 2, 1))
+print(Get(0, 1, 1))
+```
+
+Case: [outcomes/else-arm-match-leaves.kz](../corpus/outcomes/else-arm-match-leaves.kz)
+```kurz
+// a `match` that opens an arm of `else` and gives no arm a value, each arm a `return`, is a `match` used as a statement
+data NotFound
+
+int | NotFound Find(int n) {
+    if n == 0 {
+        return 7
+    }
+
+    return NotFound
+}
+
+int Get(int n, int k) {
+    v = Find(n) else {
+        NotFound => match k {
+            1 => return 0
+            else => return -1
+        }
+    }
+
+    return v
+}
+
+print(Get(1, 1))
+print(Get(0, 1))
+```
+
+Case: [outcomes/else-arm-match-void.kz](../corpus/outcomes/else-arm-match-void.kz)
+```kurz
+// where the call's success is `void`, a `match` that opens an arm of `else` is a `match` used as a statement
+data NotFound
+
+void | NotFound Save(int n) {
+    if n == 0 {
+        return
+    }
+
+    return NotFound
+}
+
+Save(1) else {
+    NotFound => match 1 {
+        1 => print("one")
+        else => print("other")
+    }
+}
 ```
 
 Case: [outcomes/else-partial.kz](../corpus/outcomes/else-partial.kz)

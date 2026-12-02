@@ -1064,6 +1064,13 @@ print(Name(1))
 print(Name(7))
 ```
 
+An arm of a `match` used as a value, or of a postfix `else` (O5), that opens with `match` has that
+`match` as its value, a `match` used as a value whose arms are values in turn (§5, the owner,
+2026-12-02, issue 709, comment 7354292191, Q2). Where the arm of a postfix `else` gives no value, the
+call's success being `void` (O10) or no arm of that `match` giving one, each arm a statement, a block
+or such a `match`, the `match` is a `match` used as a statement *(assumed, §5: the build's reading,
+which keeps the shapes that build on `main`, issue 709)*.
+
 Case: [control/match-arm-match.kz](../corpus/control/match-arm-match.kz)
 ```kurz
 int | string Pick(int n) {
@@ -1085,6 +1092,76 @@ int Size(int | string p) => match p {
 print(Size(Pick(1)))
 print(Size(Pick(0)))
 print(Size(Pick(2)))
+```
+
+Case: [control/match-arm-match-nested.kz](../corpus/control/match-arm-match-nested.kz)
+```kurz
+// a `match` that opens an arm of a `match` that opens an arm is a `match` used as a value in turn
+int | string Pick(int n) {
+    if n == 2 {
+        return "two"
+    }
+
+    return n
+}
+
+int Size(int | string p, int k) => match p {
+    int i => match i {
+        1 => match k {
+            1 => 1
+            else => 3
+        }
+        else => 0
+    }
+    string => 2
+}
+
+print(Size(Pick(1), 1))
+print(Size(Pick(1), 2))
+print(Size(Pick(0), 1))
+print(Size(Pick(2), 1))
+```
+
+Case: [control/match-arm-match-mismatch.kz](../corpus/control/match-arm-match-mismatch.kz)
+```kurz
+// the arms of a `match` that opens an arm share one type, as the arms of every `match` used as a value do
+int | string Pick(int n) {
+    if n == 2 {
+        return "two"
+    }
+
+    return n
+}
+
+x = match Pick(1) {
+    int i => match i {
+        1 => 1
+        else => "zero"
+    }
+    string => 2
+}
+print(x)
+```
+
+Case: [control/match-arm-match-no-value.kz](../corpus/control/match-arm-match-no-value.kz)
+```kurz
+// an arm of a `match` that opens an arm of a `match` used as a value is a value, which a call with a `void` success is not
+int | string Pick(int n) {
+    if n == 2 {
+        return "two"
+    }
+
+    return n
+}
+
+x = match Pick(1) {
+    int i => match i {
+        1 => print(1)
+        else => 0
+    }
+    string => 2
+}
+print(x)
 ```
 
 Case: [control/match-literal-no-else.kz](../corpus/control/match-literal-no-else.kz)

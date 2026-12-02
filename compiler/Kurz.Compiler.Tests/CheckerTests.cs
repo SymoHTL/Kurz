@@ -2142,6 +2142,9 @@ public sealed class CheckerTests
         // a `match` that gives no arm a value, every arm leaving, and one in an arm of an `else` whose success is `void`, stay the statements a
         // build of `main` read them as; so does a `match` at the start of an arm of a `match` used as a statement
         Clean(find + "int Get(int n, int k) {\n    v = Find(n) else {\n        NotFound => match k {\n            1 => return 0\n            else => return -1\n        }\n    }\n\n    return v\n}\n\nprint(Get(1, 1))");
+
+        // so does one whose arm opens with a `match` that gives no arm a value in turn, at any depth (MatchExpression.GivesValue)
+        Clean(find + "int Get(int n, int k, int j) {\n    v = Find(n) else {\n        NotFound => match k {\n            1 => match j {\n                1 => return 0\n                else => return 1\n            }\n            else => return -1\n        }\n    }\n\n    return v\n}\n\nprint(Get(1, 1, 1))");
         Clean("data NotFound\n\nvoid | NotFound Save(int n) {\n    if n == 0 {\n        return\n    }\n\n    return NotFound\n}\n\nSave(1) else {\n    NotFound => match 1 {\n        1 => print(\"one\")\n        else => print(\"other\")\n    }\n}");
         Clean(pick + "match Pick(1) {\n    int i => match i {\n        1 => print(1)\n        else => print(0)\n    }\n    string => print(2)\n}");
     }

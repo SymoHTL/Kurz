@@ -3087,9 +3087,9 @@ public sealed partial class Checker
 
             case ExpressionStatement { Expression: MatchExpression m } e:
                 {
-                    // issue 709: a `match` that opens an arm of a postfix `else` and gives the arm no value, its success `void` or its every arm
-                    // leaving, is a `match` used as a statement, as a build of `main` read it (the parser, ParseValuedArmBody), and ends where
-                    // a `match` statement does
+                    // issue 709: a `match` that opens an arm of a postfix `else` and gives the arm no value, its success `void` or no arm of it
+                    // giving one (MatchExpression.GivesValue), is a `match` used as a statement, as a build of `main` read it (the parser,
+                    // ParseValuedArmBody), and ends where a `match` statement does
                     var result = CheckMatch(m.Subject, m.Arms, isExpression: false, expected: null, m.Line);
                     RecordThrough(e.Expression, new Typed(result.Type));
                     return result.Exhaustive && result.AllArmsEnd ? Flow.Ends : Flow.Completes;
