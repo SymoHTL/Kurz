@@ -583,7 +583,7 @@ public sealed partial class Checker
     /// <c>std/</c>'s templates that names no such function is the parser's defect. The call of <c>EveryInterval(interval)</c> that the
     /// template of <c>every</c> makes is lowered so too, an interval of zero or less <c>every-interval</c> at the use's file and line (record
     /// section 10, assumed: E5 of issue 667, comment 7350230053), and <c>EveryJob(...)</c>, the actor of <c>std/</c> that the template
-    /// spawns, is constructed as an actor of the file is (E3 of comment 7350253807). In a file read without <c>std/</c> the use is
+    /// spawns, is constructed as an actor of the file is (E3 of comment 7350253807), in the top-level code alone (J15). In a file read without <c>std/</c> the use is
     /// <c>not supported</c>, and its block is read with what it reports dropped (<see cref="WithoutStd"/>).
     /// </summary>
     private Typed CheckStdName(CallExpression c, string name, KurzType? expected)
@@ -596,11 +596,13 @@ public sealed partial class Checker
 
         if (std.classes.TryGetValue(name, out var actor) && actor.IsActor)
         {
-            if (CurrentClass() is { IsActor: true })
+            if (frame is not { IsTopLevel: true, Class: null })
             {
-                // section 10: a use inside an actor, whose job belongs to each instance, is not read by this build (the owner, 2026-12-02,
-                // issue 667, comment 7350253807, E4)
-                NotSupported(c.Line, "`every` inside an actor, a job for each instance (section 10, J15)");
+                // section 10: a use stands in the top-level code alone, so that one in a function, a method, a lambda or a block that runs
+                // apart, the body of another `every` or of `retry` among them, is not read (the owner, 2026-12-02, issue 39, comment
+                // 7356547731, "Top level only"), and one inside an actor, whose job belongs to each instance, with it (E4 of issue 667,
+                // comment 7350253807)
+                NotSupported(c.Line, "`every` outside the top-level code, which alone starts a job of `every` (section 10, J15)");
                 CheckArgumentsLoosely(c);
                 return Typed.Error;
             }
@@ -2698,7 +2700,7 @@ public sealed partial class Checker
             if (a.Mut && IsElementPath(a.Value))
             {
                 NotSupported(a.Line, "an item of a list or an entry of a map, or a path through one, passed as `mut` (M7, M9)"); // before the pick, so that no misfit of its type is reported beside it (E1)
-                Push();
+                Push(drops: true);
                 CheckExpression(a.Value, null);
                 Pop(commit: false);
                 pres.Add(new Pre { Argument = a, Typed = Typed.Error, Unread = true });

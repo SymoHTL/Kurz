@@ -408,13 +408,33 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("every 30s catchup {\n}\n", 1)]
     [InlineData("print(1)\n\nevery 5min on split run {\n    print(2)\n}\n", 3)]
     [InlineData("every 5min per node after done {\n}\n", 1)]
-    [InlineData("actor Pinger {\n    pub void Start() {\n        every 30s {\n            print(1)\n        }\n    }\n}\n", 3)]
-    public void A_form_of_section_10_beside_the_pattern_of_every_and_a_use_inside_an_actor_are_not_supported(string program, int line)
+    public void A_form_of_section_10_beside_the_pattern_of_every_is_not_supported(string program, int line)
     {
-        // J15: `after done`, `overlap queue`, `catchup` and `on split run` after the interval, and a use inside an actor, whose job
-        // belongs to each instance, are `not supported` at the use (record section 10, the owner, 2026-12-02, issue 667, comment
-        // 7350253807, E4); the use is passed over with its block, so the program reports nothing more (E1)
+        // J15: `after done`, `overlap queue`, `catchup` and `on split run` where the block was expected, after the interval or after
+        // `per node`, are `not supported` at the use (record section 10, the owner, 2026-12-02, issue 667, comment 7350253807, E4); the use
+        // is passed over with its block, so the program reports nothing more (E1)
         Assert.Equal(("not supported", line), Error(program));
+    }
+
+    [Theory]
+    [InlineData("void Start() {\n    every 30s {\n        print(1)\n    }\n}\n\nStart()\n", 2)]
+    [InlineData("class Pinger(int Id) {\n    pub void Start() {\n        every 30s {\n            print(Id)\n        }\n    }\n}\n\nPinger(1).Start()\n", 3)]
+    [InlineData("actor Pinger {\n    pub void Start() {\n        every 30s {\n            print(1)\n        }\n    }\n}\n", 3)]
+    [InlineData("f = () => {\n    every 30s {\n        print(1)\n    }\n}\n\nf()\n", 2)]
+    [InlineData("every 1h {\n    every 30s {\n        print(1)\n    }\n}\n", 2)]
+    [InlineData("retry 2 {\n    every 30s {\n        print(1)\n    }\n} else {\n    print(0)\n}\n", 2)]
+    public void A_use_of_every_outside_the_top_level_code_is_not_supported(string program, int line)
+    {
+        // J15: a use stands in the top-level code alone; in a function, a method, an actor's among them, a lambda, the body of another
+        // `every` or of `retry` it is `not supported` at the use, its text naming the top level (record section 10, the owner,
+        // 2026-12-02, issue 39, comment 7356547731, "Top level only"; E4 of issue 667, comment 7350253807, for the actor)
+        var diagnostics = Compile(program).Diagnostics;
+        var refused = Assert.Single(diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((DiagnosticKind.NotSupported, line), (refused.Kind, refused.Line));
+        Assert.Contains("outside the top-level code", refused.Message, StringComparison.Ordinal);
+
+        // the positive control: a use in a block of the top-level code
+        Assert.DoesNotContain(Compile("if true {\n    every 1h {\n        print(1)\n    }\n}\n\nprint(2)\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
     }
 
     [Theory]
@@ -543,6 +563,34 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.DoesNotContain(Compile(Counter + twice + "print(1)\n" + ping).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
     }
 
+    [Theory]
+    [InlineData("(retry 2 { Bump(c) } else { 0 })[0] = 1\n", "not supported", 19)]
+    [InlineData("mut xs = [1, 2]\nSet(mut xs[retry 2 { Bump(c) } else { 0 }])\nprint(xs[0])\n\nvoid Set(mut int x) {\n    x = 1\n}\n", "not supported", 20)]
+    [InlineData("print(c.Add(1))\n\nnaked void F() {\n    print(retry 2 { Bump(spawn Counter()) } else { 0 })\n}\n", "naked-body", 22)]
+    [InlineData("raw {\n    asm(\"mov {x}, {x}\", x = bad(reg) retry 2 { Bump(c) } else { 0 })\n}\n", "asm-operand", 20)]
+    [InlineData("print(c.Add(1))\n\nstatic mut int s = 1\nstatic mut int s = retry 2 { Bump(spawn Counter()) } else { 0 }\n", "redeclared", 22)]
+    [InlineData("print(c.Add(1))\n\nstatic mut int s = 1\nstatic mut int t = retry 2 { s + Bump(spawn Counter()) } else { 0 }\n", "static-state", 22)]
+    [InlineData("mut int v = 1\nraw {\n    int* q = &v\n    int* r = &(q + retry 2 { Bump(c) } else { 0 })[0]\n    print(*r)\n}\n", "not supported", 22)]
+    public void A_use_of_retry_read_where_what_it_reports_is_dropped_is_no_use_the_walk_for_messages_reads(string use, string id, int line)
+    {
+        // E1, J14: a use read where its reader drops what the read reports, the reader deciding it before the read or after it, reports
+        // nothing of itself, so that the walk for messages reads no body of it and the reader's own error stands alone
+        var diagnostics = Compile(Counter + use, ["keywords", "raw"]).Diagnostics;
+        var errors = diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).ToList();
+        Assert.True(errors.Count == 1, string.Join("; ", diagnostics.Sorted));
+        Assert.Equal((id, line), (errors[0].IsNotSupported ? "not supported" : errors[0].Id, errors[0].Line));
+    }
+
+    [Fact]
+    public void A_use_of_retry_in_a_function_that_reads_its_type_is_refused_in_its_copies_alone()
+    {
+        // E1, J14 with T33, T34: the text of a function that reads `T.Fields` is read for its loops with what that reports dropped, so
+        // that a function no call copies reports nothing, and a copy's use is refused at its body's call, line 26
+        const string show = "print(c.Add(1))\n\nint Show<T>(T value) {\n    for f in T.Fields {\n        print(f.Name)\n    }\n\n    return retry 2 { Bump(spawn Counter()) } else { 0 }\n}\n";
+        Assert.DoesNotContain(Compile(Counter + show).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("not supported", 26), Error(Counter + show + "\ndata P(int X)\n\nprint(Show(P(1)))\n"));
+    }
+
     [Fact]
     public void A_call_of_a_lambda_value_in_the_body_of_retry_is_not_supported()
     {
@@ -601,13 +649,23 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("retry(3)", 1)]
     [InlineData("while retry {\n    f()\n}", 1)]
     [InlineData("retry 3\n", 1)]
-    [InlineData("every(3)", 1)]
-    [InlineData("every 5min\n", 1)]
-    [InlineData("every 5min per {\n}\n", 1)]
     public void A_use_of_retry_without_its_block_matches_no_pattern(string program, int line)
     {
-        // J9, J14, J15: where `std/` declares `retry` and `every`, the word where a use starts starts one, and a use that lacks its block,
-        // or `per` with no `node`, is `keyword-no-match`, as a use of a file's keyword is (assumed: R3 of comment 7342498754)
+        // J9, J14: where `std/` declares `retry`, the word where a use starts starts one, and a use that lacks its block is
+        // `keyword-no-match`, as a use of a file's keyword is (assumed: R3 of comment 7342498754)
+        Assert.Equal(("keyword-no-match", line), Error(program));
+    }
+
+    [Theory]
+    [InlineData("every(3)", 1)]
+    [InlineData("every 5min\n", 1)]
+    [InlineData("every 5min\ncatchup = 1\nprint(catchup)\n", 1)]
+    [InlineData("every 5min per {\n}\n", 1)]
+    public void A_use_of_every_without_its_block_or_with_another_word_after_per_matches_no_pattern(string program, int line)
+    {
+        // J9, J15: a use of `every` that lacks its block is `keyword-no-match`, as a use of `retry` is (assumed: R3 of comment 7342498754,
+        // read for `every` as for `retry`), a word of a form of section 10 on a line of its own among it; and `per` with no `node` is, since
+        // `per node` is fixed words of the pattern (record section 10, the owner, 2026-12-02, issue 667, comment 7350292767, E11)
         Assert.Equal(("keyword-no-match", line), Error(program));
     }
 

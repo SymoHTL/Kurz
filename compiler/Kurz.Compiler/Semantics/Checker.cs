@@ -50,7 +50,9 @@ public sealed partial class Checker
     private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
     private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a)); J2: or whose check with groups left out found an error (Q-G3 (a))
     private readonly HashSet<KeywordDeclaration> stdKeywords = new(ReferenceEqualityComparer.Instance); // J14: the keywords `std/` declares, which every file reaches
-    private readonly Dictionary<Block, (AttemptExpression First, AttemptExpression Second)> retryUses = new(ReferenceEqualityComparer.Instance); // J14: each use of `retry` whose check is kept, by the block it fills, with the two `attempt`s of its template's `loop`, which RefuseRetryMessages reads
+    private readonly Dictionary<Block, (AttemptExpression First, AttemptExpression Second)> retryUses = new(ReferenceEqualityComparer.Instance); // J14: each use of `retry`, by the block it fills, with the two `attempt`s of its template's `loop`, which RefuseRetryMessages reads where a read of the use is kept (retryReads)
+    private readonly Dictionary<Block, List<List<Diagnostic>[]>> retryReads = new(ReferenceEqualityComparer.Instance); // E1, J14: for each use of `retry`, the lists of diagnostics open around each read of it; a read is dropped where one of its lists is (droppedLists)
+    private readonly HashSet<List<Diagnostic>> droppedLists = new(ReferenceEqualityComparer.Instance); // E1: each list of diagnostics its caller dropped whole (Pop, Dropped)
     private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
     private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
     private readonly HashSet<Diagnostic> retryBody = new(ReferenceEqualityComparer.Instance); // J4, J14: what the body of a use of `retry` reported, which Once keeps as it stands
@@ -400,8 +402,12 @@ public sealed partial class Checker
     /// <summary>Ends the capture; the diagnostics are kept when <paramref name="commit"/>, dropped otherwise.</summary>
     private List<Diagnostic> Pop(bool commit)
     {
-        dropped.Pop();
         var list = sinks.Pop();
+        if (dropped.Pop())
+        {
+            droppedLists.Add(list);
+        }
+
         if (commit)
         {
             foreach (var d in list)
@@ -412,6 +418,13 @@ public sealed partial class Checker
 
         return list;
     }
+
+    /// <summary>
+    /// E1: <paramref name="list"/>, which <see cref="Pop"/> gave back, dropped whole by a caller that decides it after the read, as the
+    /// <c>drops</c> of <see cref="Push"/> marks a list its caller drops whatever the read finds, so that a use of <c>retry</c> read into it
+    /// is no use whose block the walk for messages reads (J14).
+    /// </summary>
+    private void Dropped(List<Diagnostic> list) => droppedLists.Add(list);
 
     // ---- the passes ------------------------------------------------------------------------------
 
@@ -898,11 +911,13 @@ public sealed partial class Checker
 
         retryFirsts[first] = first;
         retryFirsts[second] = first;
-        if (!dropped.Contains(true))
+        retryUses[b] = (first, second);
+        if (!retryReads.TryGetValue(b, out var reads))
         {
-            retryUses[b] = (first, second);
+            retryReads[b] = reads = [];
         }
 
+        reads.Add([.. sinks]);
         Push();
         return true;
     }
@@ -965,9 +980,9 @@ public sealed partial class Checker
 
         foreach (var (use, (first, _)) in retryUses)
         {
-            if (copies.Contains(use))
+            if (copies.Contains(use) || retryReads[use].All(lists => lists.Any(droppedLists.Contains)))
             {
-                continue;
+                continue; // E1: a use whose every read was dropped reports nothing
             }
 
             foreach (var call in Runs(first.Body))
