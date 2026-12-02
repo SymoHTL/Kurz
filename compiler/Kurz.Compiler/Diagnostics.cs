@@ -259,6 +259,7 @@ public static class ErrorIds
     public const string InvalidInput = "invalid-input";
     public const string AdvanceNegative = "advance-negative";
     public const string RetryCount = "retry-count";
+    public const string EveryInterval = "every-interval";
 }
 
 /// <summary>The ids of the lints, which warn and build the program (H5): no case expects one, and the error table keeps them out.</summary>

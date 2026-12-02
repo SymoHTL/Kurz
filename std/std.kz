@@ -15107,7 +15107,7 @@ long RegexTimes(long a, long b) {
 pub enum RuntimeKind {
     Overflow, DivideByZero, IndexOutOfRange, ReversedRangeAtRunTime, InvalidOrderingAtRunTime, StackOverflow, PrintFailed, AllocationFailed, NotCharBoundary,
     RandomFailed, Deadlock, CalleeCrashed, ActorGone, RestartLimit, CallTimeout, CpuLacksSet, SettingsUnpublished, CheckFailed, InvalidInput,
-    AdvanceNegative, RetryCount, InvalidArgument
+    AdvanceNegative, RetryCount, EveryInterval, InvalidArgument
 }
 
 // The runtime's own error, the one `data` type of the runtime's errors that is a member of every `Reason` (design record, section 5):
@@ -15158,6 +15158,7 @@ pub RuntimeError RuntimeErrorOf(string id, string detail) {
         "invalid-input" => RuntimeKind.InvalidInput
         "advance-negative" => RuntimeKind.AdvanceNegative
         "retry-count" => RuntimeKind.RetryCount
+        "every-interval" => RuntimeKind.EveryInterval
         "invalid-argument" => RuntimeKind.InvalidArgument
         else => throw "the runtime raised `{word}`, which no row of the run-time table names"
     }
@@ -15199,4 +15200,46 @@ keyword retry <int times> [as <name n>] <detached block body> else <block fallba
 // owner, issue 667, comment 7338241330, Q9, "No `pub`"): the build lowers each call to the check at the use's file and line,
 // `retry-count` where `times` is under 1, so this body never runs.
 void RetryCount(int times) {
+}
+
+// ---- every (section 10) ----------------------------------------------------------------------------------------------------
+
+// `every 5min { ... }`: the body run by a job, an actor of its own that the use spawns, whose crash in a run is its crash, with its log
+// line and the restart its supervisor, the root, makes with the type's default policy (design record, section 10, the owner, 2026-12-02,
+// issue 667, comment 7350253807, E3); its first tick one interval after the use (E2), each tick after it a whole number of intervals
+// after the use, a tick skipped while the run before it goes, and no run beside another (section 10). `per node` runs it on this
+// machine, as a use with no `per` does, one process being the whole cluster while the build has no cluster (E4, and E11 of comment
+// 7350292767). An interval of zero or less is `every-interval` at the use (E5 of comment 7350230053, assumed). The job ends with the
+// top-level code, as every actor does (E1, U13).
+keyword every <duration interval> [per node] <detached block body> {
+    EveryInterval(interval)
+    job = spawn EveryJob(interval, () => {
+        body
+    })
+    send job.Tick()
+}
+
+// The interval check of `every`, which its template calls and no file names, as `RetryCount` is: the build lowers each call to the
+// check at the use's file and line, `every-interval` where `interval` is zero or less, so this body never runs.
+void EveryInterval(duration interval) {
+}
+
+// The job of a use of `every`, which its template spawns and no file names: each `Tick` sleeps to its tick, queues the tick after it
+// and runs the body, then sets that tick to the first whole number of intervals after the use that lies past the run's end, so that
+// a tick the run outlasted is skipped. A restart after a crash makes the fields again, its ticks counted from the restart, and runs
+// the `Tick` the crashed run had queued (U21, U22).
+actor EveryJob(duration Interval, () => void Body) {
+    instant start = instant.Now
+    mut duration due = Interval
+
+    pub void Tick() {
+        Environment.Sleep(due - start.Elapsed)
+        send Tick()
+        Body()
+        ran = start.Elapsed
+        due = due + Interval
+        while due <= ran {
+            due = due + Interval
+        }
+    }
 }

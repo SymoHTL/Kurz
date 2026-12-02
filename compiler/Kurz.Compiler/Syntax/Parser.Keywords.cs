@@ -1113,6 +1113,15 @@ public sealed partial class Parser
                     values[slot.Name] = Advance();
                     break;
                 case KeywordSlot slot:
+                    if (keyword.Std && keyword.Word.Text == "every" && Current is { Kind: TokenKind.Name or TokenKind.Keyword, Text: "after" or "overlap" or "catchup" or "on" } form)
+                    {
+                        // section 10: `after done`, `overlap queue`, `catchup` and `on split run`, the forms of section 10 beside the pattern
+                        // of `every`, are `not supported` at the use, as a use of `every` was while `std/` declared it not, and the rest of
+                        // the use is passed over with its block (E1) (the owner, 2026-12-02, issue 667, comment 7350253807, E4)
+                        Keep(Diagnostic.NotSupported(form.Line, $"the form `{form.Text}` of `every`, which its pattern does not hold (section 10, J15)"));
+                        throw new ParseError(form.Line, string.Empty) { Reported = true };
+                    }
+
                     if (!At(TokenKind.LeftBrace) && !BraceOnNextLine())
                     {
                         throw NoMatch(keyword, $"the block `{slot.Name}` was expected, and {Current} stands there");

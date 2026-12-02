@@ -403,19 +403,54 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
-    [InlineData("every 5min {\n    print(1)\n}\n", 1)]
-    [InlineData("every interval {\n}\n", 1)]
-    [InlineData("every 5min per node {\n}\n", 1)]
     [InlineData("every 30s after done {\n}\n", 1)]
-    [InlineData("x = every 30s {\n}\n", 1)]
-    [InlineData("print(1)\n\nevery 5 {\n    print(2)\n}\n", 3)]
-    public void A_use_of_every_is_not_supported_at_the_use(string program, int line)
+    [InlineData("every 30s overlap queue {\n}\n", 1)]
+    [InlineData("every 30s catchup {\n}\n", 1)]
+    [InlineData("print(1)\n\nevery 5min on split run {\n    print(2)\n}\n", 3)]
+    [InlineData("every 5min per node after done {\n}\n", 1)]
+    [InlineData("actor Pinger {\n    pub void Start() {\n        every 30s {\n            print(1)\n        }\n    }\n}\n", 3)]
+    public void A_form_of_section_10_beside_the_pattern_of_every_and_a_use_inside_an_actor_are_not_supported(string program, int line)
     {
-        // J14: this build's `std/` declares no keyword `every`, so that a use of it is `not supported` at the use, and no `reserved-word`
-        // (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)); the use is passed over with its block, so
-        // the program reports nothing more (E1); `every` with no number or name after it stays no name
-        // (`ParserTests.The_word_of_a_keyword_of_std_is_no_name`)
+        // J15: `after done`, `overlap queue`, `catchup` and `on split run` after the interval, and a use inside an actor, whose job
+        // belongs to each instance, are `not supported` at the use (record section 10, the owner, 2026-12-02, issue 667, comment
+        // 7350253807, E4); the use is passed over with its block, so the program reports nothing more (E1)
         Assert.Equal(("not supported", line), Error(program));
+    }
+
+    [Theory]
+    [InlineData("for x in [1] {\n    every 10ms {\n        break\n    }\n}\n", 3)]
+    [InlineData("for x in [1] {\n    every 10ms {\n        continue\n    }\n}\n", 3)]
+    public void A_break_or_continue_in_the_body_of_every_is_keyword_jump(string program, int line)
+    {
+        // J15: the body is a block the job runs apart (J6), so a `break` or a `continue` that leaves it is `keyword-jump` at its line, as a
+        // `return` is (corpus/keywords/every-jump.kz) (assumed: E10 of issue 667, comment 7350230053)
+        Assert.Equal(("keyword-jump", line), Error(program));
+    }
+
+    [Theory]
+    [InlineData("every 0ms {\n    print(1)\n}\n", 2)]
+    [InlineData("d = -1s\nevery d {\n    print(1)\n}\n", 3)]
+    public void An_interval_of_every_of_zero_or_less_is_every_interval_at_the_use(string program, int line)
+    {
+        // J15: an interval of zero or less, a literal among them, is `every-interval` at the use's file and line, before the job starts,
+        // as `retry-count` is raised (assumed: E5 of issue 667, comment 7350230053); a build for Windows says `not supported` to the reads
+        // of the clock the job makes, at the use (S11), so the program runs where the build is Linux's
+        var text = "print(\"before\")\n" + program;
+        var windows = Builder.Compile(SourceText.FromString("program.kz", text), Granted, Builder.CheckRuntime(Target.Windows), testBuild: true);
+        Assert.Null(windows.Program);
+        var refused = Assert.Single(windows.Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((DiagnosticKind.NotSupported, line), (refused.Kind, refused.Line));
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var compilation = Compile(text);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var run = Toolchain.Run(toolchain.Build(compilation.Program, $"keyword-every-interval-{line}"), "0", "1");
+        Assert.Equal(1, run.Code);
+        Assert.Equal(["before"], run.Output);
+        Assert.StartsWith($"error: every-interval at program.kz:{line}\n", run.Error.ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
     /// <summary>A function whose first two calls throw, the line the program after it starts at, 9.</summary>
@@ -491,10 +526,13 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("retry(3)", 1)]
     [InlineData("while retry {\n    f()\n}", 1)]
     [InlineData("retry 3\n", 1)]
+    [InlineData("every(3)", 1)]
+    [InlineData("every 5min\n", 1)]
+    [InlineData("every 5min per {\n}\n", 1)]
     public void A_use_of_retry_without_its_block_matches_no_pattern(string program, int line)
     {
-        // J9, J14: where `std/` declares `retry`, the word where a use starts starts one, and a use that lacks its block is
-        // `keyword-no-match`, as a use of a file's keyword is (assumed: R3 of comment 7342498754)
+        // J9, J14, J15: where `std/` declares `retry` and `every`, the word where a use starts starts one, and a use that lacks its block,
+        // or `per` with no `node`, is `keyword-no-match`, as a use of a file's keyword is (assumed: R3 of comment 7342498754)
         Assert.Equal(("keyword-no-match", line), Error(program));
     }
 
