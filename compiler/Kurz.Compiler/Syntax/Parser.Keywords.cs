@@ -151,6 +151,8 @@ public sealed partial class Parser
 
         public HashSet<string> InLoop { get; } = new(StringComparer.Ordinal); // the block slots the template puts inside a loop of its own (J6)
 
+        public List<(int Open, int Close, KeywordOptional Part)> Groups { get; } = []; // J2: the template's groups, by the indexes of their `[` and `]`
+
         public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null };
     }
 
@@ -522,8 +524,15 @@ public sealed partial class Parser
         }
 
         keyword.State = 1;
+        if (!ReadGroups(keyword))
+        {
+            keyword.Broken = true;
+            keyword.State = 2;
+            return;
+        }
+
         var before = diagnostics.Items.Count;
-        var reader = new Parser(source, [.. keyword.TemplateTokens, new Token(TokenKind.EndOfFile, string.Empty, keyword.CloseToken.Line, keyword.CloseToken.Offset)], diagnostics)
+        var reader = new Parser(source, [.. Grouped(keyword, _ => true), new Token(TokenKind.EndOfFile, string.Empty, keyword.CloseToken.Line, keyword.CloseToken.Offset)], diagnostics)
         {
             table = table, expansionDepth = 1, statementDepth = 1,
         };
@@ -538,6 +547,130 @@ public sealed partial class Parser
         }
 
         keyword.State = 2;
+    }
+
+    /// <summary>
+    /// J2: the groups of a template, each a <c>[</c> whose first word is the first fixed word of an optional part of the pattern, to the
+    /// <c>]</c> that closes it: the code of that part, which a use that wrote the part fills and any other use leaves out, as Rust's
+    /// <c>$( ... )?</c> in a macro's transcriber (record section 9, the owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)). Any
+    /// other <c>[</c> is a list or an index, as anywhere, and a group names that one part, one level (assumed: the product pass's defaults,
+    /// comment 7258061080, Q7 and Q8). A group that names no optional part is <c>syntax</c>, and a group inside a group is <c>not
+    /// supported</c>, as an optional part inside another (item 5); that a <c>[</c> whose first word is a core word no expression starts
+    /// with names no part, that a word two parts start with names none, and that a group no <c>]</c> closes is <c>syntax</c> too, are the
+    /// build's readings (assumed). False where the template has such an error, reported at the line of its <c>[</c>.
+    /// </summary>
+    private bool ReadGroups(Keyword keyword)
+    {
+        var parts = new Dictionary<string, KeywordOptional?>(StringComparer.Ordinal); // null where two parts start with the word
+        foreach (var optional in keyword.Pattern.OfType<KeywordOptional>())
+        {
+            if (optional.Elements is [KeywordWord first, ..])
+            {
+                parts[first.Word] = parts.ContainsKey(first.Word) ? null : optional;
+            }
+        }
+
+        var tokens = keyword.TemplateTokens;
+        var end = -1; // the `]` of the group the walk stands in
+        for (var i = 0; i + 1 < tokens.Count; i++)
+        {
+            var open = tokens[i];
+            var word = tokens[i + 1];
+            if (open.Kind != TokenKind.LeftBracket || word.Kind is not (TokenKind.Name or TokenKind.Keyword))
+            {
+                continue;
+            }
+
+            if (!parts.TryGetValue(word.Text, out var part))
+            {
+                if (word.Kind == TokenKind.Keyword && NoExpressionWords.Contains(word.Text))
+                {
+                    Declared(ErrorIds.Syntax, open.Line, $"the group `[{word.Text}` of the template of `{keyword.Word.Text}` names no optional part of its pattern: a group starts with the first fixed word of one (J2)");
+                    return false;
+                }
+
+                continue; // a list or an index
+            }
+
+            if (part is null)
+            {
+                Declared(ErrorIds.Syntax, open.Line, $"the group `[{word.Text}` of the template of `{keyword.Word.Text}` names no one optional part of its pattern: two of them start with `{word.Text}` (J2)");
+                return false;
+            }
+
+            if (i < end)
+            {
+                diagnostics.Add(Diagnostic.NotSupported(open.Line, "a group inside a group of a keyword's template (J2)"));
+                return false;
+            }
+
+            end = Closing(tokens, i);
+            if (end < 0)
+            {
+                Declared(ErrorIds.Syntax, open.Line, $"the group `[{word.Text}` of the template of `{keyword.Word.Text}` is closed by no `]` (J2)");
+                return false;
+            }
+
+            keyword.Groups.Add((i, end, part));
+        }
+
+        return true;
+    }
+
+    /// <summary>The index of the <c>]</c> that closes the <c>[</c> at <paramref name="open"/>, past the brackets and braces inside; -1 where another token closes it or none does.</summary>
+    private static int Closing(List<Token> tokens, int open)
+    {
+        var depth = 0;
+        for (var i = open; i < tokens.Count; i++)
+        {
+            if (tokens[i].Kind is TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace)
+            {
+                depth++;
+            }
+            else if (tokens[i].Kind is TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace)
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return tokens[i].Kind == TokenKind.RightBracket ? i : -1;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// J2: the template's tokens with each group's <c>[</c> and <c>]</c> taken out, its code kept where <paramref name="written"/> holds its
+    /// part and left out where it does not: at the declaration every group's code, at a use the code of the parts the use wrote.
+    /// </summary>
+    private static List<Token> Grouped(Keyword keyword, Func<KeywordOptional, bool> written)
+    {
+        var kept = new List<Token>(keyword.TemplateTokens.Count);
+        var group = 0;
+        for (var i = 0; i < keyword.TemplateTokens.Count; i++)
+        {
+            if (group < keyword.Groups.Count && i == keyword.Groups[group].Open)
+            {
+                if (!written(keyword.Groups[group].Part))
+                {
+                    i = keyword.Groups[group].Close;
+                    group++;
+                }
+
+                continue;
+            }
+
+            if (group < keyword.Groups.Count && i == keyword.Groups[group].Close)
+            {
+                group++;
+                continue;
+            }
+
+            kept.Add(keyword.TemplateTokens[i]);
+        }
+
+        return kept;
     }
 
     /// <summary>
@@ -813,7 +946,8 @@ public sealed partial class Parser
         }
 
         var values = new Dictionary<string, object>(StringComparer.Ordinal);
-        MatchPattern(keyword, keyword.Pattern, values);
+        var written = new HashSet<KeywordOptional>(ReferenceEqualityComparer.Instance); // J2: the optional parts the use wrote, whose groups it fills
+        MatchPattern(keyword, keyword.Pattern, values, written);
         if (!asExpression && !EndsStatement())
         {
             throw NoMatch(keyword, $"the line goes on after its pattern, with {Current}");
@@ -829,10 +963,10 @@ public sealed partial class Parser
         }
 
         ReadTemplate(keyword); // a keyword whose declaration's turn has not come, used in another's template
-        return keyword.Broken ? new Block(word.Line, [], last) : Expand(keyword, word.Line, values, last);
+        return keyword.Broken ? new Block(word.Line, [], last) : Expand(keyword, word.Line, values, written, last);
     }
 
-    private void MatchPattern(Keyword keyword, IReadOnlyList<KeywordElement> elements, Dictionary<string, object> values)
+    private void MatchPattern(Keyword keyword, IReadOnlyList<KeywordElement> elements, Dictionary<string, object> values, HashSet<KeywordOptional> written)
     {
         foreach (var element in elements)
         {
@@ -849,7 +983,8 @@ public sealed partial class Parser
                 case KeywordOptional optional:
                     if (AtWord(((KeywordWord)optional.Elements[0]).Word))
                     {
-                        MatchPattern(keyword, optional.Elements, values);
+                        written.Add(optional);
+                        MatchPattern(keyword, optional.Elements, values, written);
                     }
 
                     break;
@@ -892,10 +1027,11 @@ public sealed partial class Parser
 
     /// <summary>
     /// J4 to J7: the block of one use. The expression slots are bound in the pattern's order to variables of their types in front, the
-    /// template is read again from its tokens, each on the use's line, with the names it declares and its slots renamed, and each block
-    /// slot, alone on its line of the template, is replaced by the use's block, a copy of it where it stands a second time.
+    /// template is read again from its tokens, each on the use's line, with the code of the groups whose parts the use wrote and of no
+    /// other group (J2), the names it declares and its slots renamed, and each block slot, alone on its line of the template, is replaced
+    /// by the use's block, a copy of it where it stands a second time.
     /// </summary>
-    private Block Expand(Keyword keyword, int line, Dictionary<string, object> values, int last)
+    private Block Expand(Keyword keyword, int line, Dictionary<string, object> values, HashSet<KeywordOptional> written, int last)
     {
         if (expansionDepth >= KeywordDepthLimit)
         {
@@ -936,7 +1072,7 @@ public sealed partial class Parser
         }
 
         IReadOnlyList<Token> Stand(IReadOnlyList<Token> written) => Renamed(written, renames, line);
-        var reader = new Parser(source, [.. Stand(keyword.TemplateTokens), new Token(TokenKind.EndOfFile, string.Empty, line, keyword.CloseToken.Offset)], diagnostics)
+        var reader = new Parser(source, [.. Stand(Grouped(keyword, written.Contains)), new Token(TokenKind.EndOfFile, string.Empty, line, keyword.CloseToken.Offset)], diagnostics)
         {
             table = table, expansion = Stand, expansionDepth = expansionDepth + 1, statementDepth = statementDepth, deciding = deciding,
             speculating = speculating, pending = pending,

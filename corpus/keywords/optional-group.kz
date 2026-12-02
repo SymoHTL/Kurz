@@ -1,0 +1,35 @@
+// expect: output
+// | a
+// | else
+// | d
+// | end
+// allow: keywords
+// rules: J2
+
+keyword unless <bool ok> <block body> [else <block other>] {
+    if !ok {
+        body
+    } [else {
+        print("else")
+        other
+    }]
+}
+
+unless 1 > 2 {
+    print("a")
+} else {
+    print("b")
+}
+
+unless 2 > 1 {
+    print("c")
+} else {
+    print("d")
+}
+
+// this use writes no `else`, so its expansion holds nothing of the group, and prints nothing
+unless 2 > 1 {
+    print("e")
+}
+
+print("end")
