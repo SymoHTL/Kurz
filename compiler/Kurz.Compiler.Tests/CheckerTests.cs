@@ -2126,6 +2126,26 @@ public sealed class CheckerTests
         Clean("data User(string Name)\ndata Admin(int Level) : User\ndata NotFound\n\nvoid Show(User | NotFound u) {\n    match u {\n        Admin a => print(\"admin {a.Level}\")\n        User x => print(\"user {x.Name}\")\n        NotFound => print(\"none\")\n    }\n}\n\nShow(Admin(\"Ann\", 2))");
     }
 
+    [Fact]
+    public void A_match_that_opens_an_arm_that_gives_a_value_is_that_arm_s_value()
+    {
+        // C9, O5, issue 709 (comment 7354292191): a `match` at the start of an arm of a `match` used as a value, or of an arm of a postfix
+        // `else`, is a `match` used as a value, its arms values in turn; a build of `main` read both as statements, `syntax` there
+        var pick = "int | string Pick(int n) {\n    if n == 2 {\n        return \"two\"\n    }\n\n    return n\n}\n\n";
+        Assert.Equal("int", TypeOf(pick + "x = match Pick(1) {\n    int i => match i {\n        1 => 1\n        else => 0\n    }\n    string => 2\n}\nprint(x)", "x"));
+        Assert.Equal("int", TypeOf(pick + "x = match Pick(1) {\n    int i => match i {\n        1 => match i {\n            1 => 1\n            else => 3\n        }\n        else => 0\n    }\n    string => 2\n}\nprint(x)", "x"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 12)], Errors(pick + "x = match Pick(1) {\n    int i => match i {\n        1 => 1\n        else => \"zero\"\n    }\n    string => 2\n}\nprint(x)")); // its arms share one type, as any `match` used as a value's
+        Assert.Equal([(ErrorIds.Syntax, 11)], Errors(pick + "x = match Pick(1) {\n    int i => match i {\n        1 => print(1)\n        else => 0\n    }\n    string => 2\n}\nprint(x)")); // an arm of it is a value, O10
+        var find = "data NotFound\n\nint | NotFound Find(int id) {\n    if id == 1 {\n        return 10\n    }\n    return NotFound\n}\n\n";
+        Assert.Equal("int", TypeOf(find + "k = 2\nx = Find(3) else {\n    NotFound => match k {\n        2 => 1\n        else => 0\n    }\n}\nprint(x)", "x"));
+
+        // a `match` that gives no arm a value, every arm leaving, and one in an arm of an `else` whose success is `void`, stay the statements a
+        // build of `main` read them as; so does a `match` at the start of an arm of a `match` used as a statement
+        Clean(find + "int Get(int n, int k) {\n    v = Find(n) else {\n        NotFound => match k {\n            1 => return 0\n            else => return -1\n        }\n    }\n\n    return v\n}\n\nprint(Get(1, 1))");
+        Clean("data NotFound\n\nvoid | NotFound Save(int n) {\n    if n == 0 {\n        return\n    }\n\n    return NotFound\n}\n\nSave(1) else {\n    NotFound => match 1 {\n        1 => print(\"one\")\n        else => print(\"other\")\n    }\n}");
+        Clean(pick + "match Pick(1) {\n    int i => match i {\n        1 => print(1)\n        else => print(0)\n    }\n    string => print(2)\n}");
+    }
+
     // ---- outcomes (chapter 9) ---------------------------------------------------------------------------
 
     [Fact]

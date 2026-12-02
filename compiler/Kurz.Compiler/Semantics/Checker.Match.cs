@@ -837,8 +837,9 @@ public sealed partial class Checker
         inElseArm = true;
         switch (body)
         {
-            case ExpressionStatement es when !Types.IsVoid(success):
+            case ExpressionStatement es when !Types.IsVoid(success) && es.Expression is not MatchExpression { GivesValue: false }:
                 {
+                    // issue 709: a `match` that opens the arm and gives a value is the arm's value, as in an arm of a `match` used as a value
                     var t = CheckExpression(es.Expression, success, keepCases: Types.KeepsCases(success));
                     if (Types.IsVoid(t.Type) && !Types.IsError(success)) // after a call that did not type, the success may be `void`, and the arm a statement (O10, E1)
                     {

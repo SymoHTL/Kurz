@@ -3729,7 +3729,10 @@ round can ask about it by the rule's id.
   D12), where C9 has a literal; an enum's name where a value stands (`print(Plan)`), a call of it
   (`Plan(2)`, the C# form section 4 rejects for `Plan.From(2)`), `Plan.From` without its call, and
   `extern "C"` before an `enum`, which no rule gives a layout of C; a `match` used as a value whose every arm throws, or whose arm is a statement or a
-  block, where C9 has an arm with a value; an arm of a postfix `else` whose last statement neither
+  block, where C9 has an arm with a value, a `match` that opens such an arm being no statement but a `match` used as a value, its
+  arms values in turn, and so in an arm of a postfix `else` (issue 709, comment 7354292191), but where that arm's success is `void` or
+  the `match` gives no arm a value, every arm of it returning, throwing or a block, where it is a `match` used as a statement, of
+  which no value is asked; an arm of a postfix `else` whose last statement neither
   recovers, returns nor throws, the three things O5 lets it do, or that names a literal where O5
   has a case type; an `else` that follows no call, which the parser reports, since it reads the
   postfix `else` after a call only (O5); `data E()`, a declaration with an empty field list, which

@@ -3085,6 +3085,16 @@ public sealed partial class Checker
                     return ends ? Flow.Completes : Flow.Ends;
                 }
 
+            case ExpressionStatement { Expression: MatchExpression m } e:
+                {
+                    // issue 709: a `match` that opens an arm of a postfix `else` and gives the arm no value, its success `void` or its every arm
+                    // leaving, is a `match` used as a statement, as a build of `main` read it (the parser, ParseValuedArmBody), and ends where
+                    // a `match` statement does
+                    var result = CheckMatch(m.Subject, m.Arms, isExpression: false, expected: null, m.Line);
+                    RecordThrough(e.Expression, new Typed(result.Type));
+                    return result.Exhaustive && result.AllArmsEnd ? Flow.Ends : Flow.Completes;
+                }
+
             case ExpressionStatement e:
                 CheckExpressionStatement(e);
                 return IsExit(e.Expression) ? Flow.Ends : Flow.Completes; // S23: no path goes on after `Environment.Exit`, as after a `throw`

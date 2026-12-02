@@ -1016,6 +1016,32 @@ match Need(2) {
 }
 ```
 
+Case: [outcomes/else-arm-match.kz](../corpus/outcomes/else-arm-match.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+
+    return NotFound
+}
+
+int Look(int id, int mode) {
+    return Find(id) else {
+        NotFound => match mode {
+            2 => 1
+            else => 0
+        }
+    }
+}
+
+print(Look(3, 2))
+print(Look(3, 5))
+print(Look(1, 2))
+```
+
 Case: [outcomes/else-partial.kz](../corpus/outcomes/else-partial.kz)
 ```kurz
 data NotFound
