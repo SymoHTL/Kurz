@@ -7009,6 +7009,12 @@ public sealed class CheckerTests
         Assert.Empty(Errors("f = (int x) => x * 2\nxs = [1]\nprint(xs.Select(f))\nprint(xs.Select(x => xs.Count + x))"));
         Assert.Empty(Errors("mut xs = [1]\nprint(xs.Select(x => xs.Count + x))"));
 
+        // M7: an argument that changes the list a query is called on, read before the argument runs, is `changed-while-held`, as for a
+        // search; the function it gives taken on a line before reports nothing (issue 39, comment 7310839439)
+        const string picked = "(int) => int Pick(mut List<int> ys) {\n    ys = [0]\n    return x => x + 1\n}\n\nmut xs = [1]\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 7)], Errors(picked + "print(xs.Select(Pick(mut xs)))"));
+        Assert.Empty(Errors(picked + "f = Pick(mut xs)\nprint(xs.Select(f))"));
+
         // the result types: a list of what the selector gives, the item type's sum, `T?` for `Min`, `Max` and the fold with no seed, the
         // seed's type for the fold from it, and the list's own type for `OrderBy`
         Assert.Empty(Errors("List<string> a = [1].Select(x => \"{x}\")\nint? b = [1].Min()\nlong c = [1L].Sum()\nList<int> d = [2, 1].OrderBy(x => x)\nstring e = [1].Aggregate(\"\", (acc, x) => \"{acc}{x}\")\nint? f = [1].Aggregate((p, q) => p + q)\nbool g = [1].Any()\nprint(a)\nprint(b)\nprint(c)\nprint(d)\nprint(e)\nprint(f)\nprint(g)"));
