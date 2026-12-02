@@ -10658,6 +10658,42 @@ IoError HttpCallFailed(IoError e, HttpCall? call) {
     return e
 }
 
+// ---- the lines of a whole file (S29) --------------------------------------------------------------------------------------
+
+// `File.ReadAllLines(path)`, which the compiler calls with the path (S29), as .NET's `File.ReadAllLines` reads a file: the file read
+// whole (S6), its bytes checked as UTF-8 (T15), a byte order mark of UTF-8 at its start dropped, and the text cut at each `\r\n`, `\n`
+// and lone `\r`, which no line holds; the bytes after the last line break are the last line, so that a final line break gives no
+// empty line after it and an empty file gives no line. Each line is a string of its own.
+pub List<string> | IoError | InvalidUtf8 FileReadAllLines(string path) {
+    bytes = File.ReadAll(path)
+    text = string.FromUtf8(bytes)
+    mut lines = List<string>()
+    mut start = 0
+    if bytes.Count >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 {
+        start = 3
+    }
+
+    mut i = start
+    while i < bytes.Count {
+        c = bytes[i]
+        i = i + 1
+        if c == 10 || c == 13 {
+            lines.Add(text.Substring(start, i - 1 - start))
+            if c == 13 && i < bytes.Count && bytes[i] == 10 {
+                i = i + 1
+            }
+
+            start = i
+        }
+    }
+
+    if start < bytes.Count {
+        lines.Add(text.Substring(start, bytes.Count - start))
+    }
+
+    return lines
+}
+
 // ---- regular expressions (G1 to G4) ---------------------------------------------------------------------------------------
 
 // The kinds of a pattern's error (G3): one that does not parse, a construct the linear engine does not take, and an automaton

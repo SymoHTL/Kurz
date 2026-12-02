@@ -898,6 +898,71 @@ xs.AddRange([2])
 print(xs)
 ```
 
+### X14 (decided, §12) Whether a list holds an item
+
+`xs.Contains(item)` is whether an item of `xs` equals `item`, a `bool`, as C#'s `List<T>.Contains(T item)`
+(§12, the owner, 2026-12-02, issue 695, comment 7338241614, "Both, as in C#"), by the `==` that `IndexOf`
+compares by (X9): a `data` value by its content (D3), a nullable item as N10 lifts `==`, so that `null`
+is found in a list of a nullable type that holds a null item, and a `double` or a `float` by IEEE's `==`,
+so that NaN is in no list, as Rust's `contains` finds it, where C#'s `Contains` finds NaN by `Equals`.
+`Contains` has one form, so that a literal argument takes the item's type (F14), `b.Contains(13)` on a
+`Bytes` among them; `null` beside a list of a type that is not nullable is `type-mismatch`, as
+`s == null` beside a `string` is (N6), and items of a type `==` does not take give `type-mismatch`, as
+`IndexOf`'s do (X9) *(assumed, §12: the defaults of the product pass, issue 695, comment 7338480829, the
+`type-mismatch` of Q4 and the `null` of Q5; one form, as C#'s; and NaN by `==`, which the option the
+owner took names, "by `==` of the item type")*.
+
+Case: [strings/list-contains.kz](../corpus/strings/list-contains.kz)
+```kurz
+data P(int X, string Y)
+
+xs = ["a", "b"]
+print(xs.Contains("a"))
+print(xs.Contains(item: "c"))
+// a null item is found by `null`, a value by its own (N10)
+List<string?> ys = ["a", null]
+print(ys.Contains(null))
+print(ys.Contains("b"))
+// one form, so the literal takes the item's type, `byte` (F14)
+b = "ab\r".Bytes
+print(b.Contains(13))
+print(b.Contains(10))
+// a `data` value by its content (D3), and a list of lists by its items
+ps = [P(1, "a")]
+print(ps.Contains(P(1, "a")))
+grid = [[1], [2]]
+print(grid.Contains([2]))
+// NaN is unequal to itself, so no list holds it, and `-0.0 == 0.0`
+double z = 0.0
+nan = z / z
+ds = [nan, -z]
+print(ds.Contains(nan))
+print(ds.Contains(z))
+// 100 items of `int`, which the standard library's search of their width searches
+mut many = List<int>()
+for i in 0..<100 {
+    many.Add(i)
+}
+
+print(many.Contains(99))
+print(many.Contains(100))
+print(List<int>().Contains(0))
+```
+
+Case: [strings/contains-functions.kz](../corpus/strings/contains-functions.kz)
+```kurz
+mut fs = List<() => int>()
+fs.Add(() => 1)
+print(fs.Contains(() => 1))
+```
+
+Case: [strings/contains-null.kz](../corpus/strings/contains-null.kz)
+```kurz
+// `null` beside a list of a type that is not nullable, as `s == null` beside a `string` (N6)
+xs = ["a"]
+print(xs.Contains(null))
+```
+
 ### X10 (decided, §12) Where the error line of `not-char-boundary` names the position
 
 The position of the cut stands on the line below the error line, where the text of a `throw` stands

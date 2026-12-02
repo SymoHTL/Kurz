@@ -23,6 +23,7 @@ public sealed partial class Checker
             ("File", "Open") => (CallKind.FileOpen, [Path("path")], Types.File),
             ("File", "Create") => (CallKind.FileCreate, [Path("path")], Types.File),
             ("File", "ReadAll") => (CallKind.FileReadAll, [Path("path")], bytes),
+            ("File", "ReadAllLines") => (CallKind.FileReadAllLines, [Path("path")], new ListType(Types.String)),
             ("File", "WriteAll") => (CallKind.FileWriteAll, [Path("path"), new Slot("bytes", bytes, false, false, false)], Types.Void),
             ("File", "Delete") => (CallKind.FileDelete, [Path("path")], Types.Void),
             ("File", "Rename") => (CallKind.FileRename, [Path("from"), Path("to")], Types.Void),
@@ -48,7 +49,11 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        var result = Types.Union([f.Success, IoError]);
+        // S29: the lines of a whole file are text, so bytes that are not UTF-8 are the case `InvalidUtf8`, as a loop over a file's lines
+        // gives it (S16; section 12, the owner, 2026-12-02, issue 695, comment 7339062104, Q2)
+        var result = f.Kind == CallKind.FileReadAllLines
+            ? Types.Union([f.Success, IoError, new DataType(dataTypes["InvalidUtf8"], [])])
+            : Types.Union([f.Success, IoError]);
         List<Candidate> candidates = [new Candidate { Slots = f.Slots, Result = result }];
         if (f.Kind == CallKind.TcpConnect)
         {

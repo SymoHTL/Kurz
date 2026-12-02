@@ -3013,7 +3013,13 @@ public sealed partial class Emitter
     /// type of 2, 4 or 8 bytes, or a <c>char</c>, is searched for by the standard library's search of its width (<see cref="ItemSearch"/>)
     /// in a list of at least the 64 bytes of a step of its four vectors, and in a shorter list as an item of another type is.
     /// </summary>
-    private string EmitListIndexOf(CallExpression c, bool run)
+    private string EmitListIndexOf(CallExpression c, bool run) => Position(EmitListFind(c, run));
+
+    /// <summary>
+    /// The search of <see cref="EmitListIndexOf"/>, which <c>list.Contains(item)</c> takes too (X14): the position of the first item, or
+    /// run, equal to the argument, an <c>i32</c> that is -1 where there is none.
+    /// </summary>
+    private string EmitListFind(CallExpression c, bool run)
     {
         var member = (MemberAccess)Unwrap(c.Callee);
         var list = (ListType)TypeOf(member.Target);
@@ -3039,7 +3045,7 @@ public sealed partial class Emitter
             }
 
             var found = fn.Value($"call i64 {StdFunction("Find")}(ptr {items}, i64 {count}, ptr {needle}, i64 {length})");
-            return Position(fn.Value($"trunc i64 {found} to i32"));
+            return fn.Value($"trunc i64 {found} to i32");
         }
 
         if (!run && ItemSearch(list.Element) is var (search, width))
@@ -3061,7 +3067,7 @@ public sealed partial class Emitter
             fn.Emit($"store i32 {fn.Value($"trunc i64 {found} to i32")}, ptr {result}");
             fn.Branch(searched);
             fn.Block(searched);
-            return Position(fn.Value($"load i32, ptr {result}"));
+            return fn.Value($"load i32, ptr {result}");
         }
 
         var parameter = run ? "ptr" : Ir(list.Element);
@@ -3076,7 +3082,7 @@ public sealed partial class Emitter
                 IndexOfBody(list, c.Line);
             }
         });
-        return Position(fn.Value($"call i32 {name}(ptr {source}, {parameter} {value})"));
+        return fn.Value($"call i32 {name}(ptr {source}, {parameter} {value})");
     }
 
     /// <summary>

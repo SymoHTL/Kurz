@@ -1273,6 +1273,99 @@ Whole() else {
 }
 ```
 
+### S29 (decided, §12) The lines of a whole file
+
+`File.ReadAllLines(path)` reads the whole file at `path`, as `File.ReadAll` reads it (S6), and gives its
+lines, each a string of its own, as .NET's `File.ReadAllLines` gives them, `List<string> | IoError |
+InvalidUtf8` (§12, the owner, 2026-12-02, issue 695, comment 7338241614, "Both, as in C#"). `\r\n`, `\n`
+and a lone `\r` end a line and are not part of it, as .NET's rule has it, where a loop over a file's
+lines keeps a lone `\r` in its line (S16); the bytes after the last line break are the last line, so
+that a final line break gives no empty line after it (the same answer, whose option named the three
+line breaks and no last empty item). Bytes that are not UTF-8 are the case `InvalidUtf8`, with the
+count of the bytes in front of the first such sequence (T15), as a loop over a file's lines gives it,
+where .NET reads them as U+FFFD (§12, the owner, 2026-12-02, comment 7339062104, Q2, "InvalidUtf8"); a
+byte order mark of UTF-8 at the start of the file is dropped, as .NET drops it, where `string.FromUtf8`
+and a loop over a file's lines keep it (the same comment, Q3, "Drop it, as C#"). A file of more bytes
+than a list holds raises `allocation-failed` (M9), as `File.ReadAll` does, and the list it gives stands in the
+build report as an allocation, not as a copy (§3), as a list X12's members make does *(assumed, §12: the
+defaults of the product pass, issue 695, comment 7338480829: the `List<string>` for .NET's `string[]`,
+Q1; an empty file gives no line, Q8; S16 as it stands, Q9; and the allocation line, Q10)*.
+
+Case: [system/read-all-lines.kz](../corpus/system/read-all-lines.kz)
+```kurz
+// each line between angle brackets, so that an empty one shows
+void | IoError | InvalidUtf8 Show(string text) {
+    File.WriteAll("read-all-lines.txt", text.Bytes)
+    lines = File.ReadAllLines("read-all-lines.txt")
+    File.Delete("read-all-lines.txt")
+    mut shown = "{lines.Count}:"
+    for line in lines {
+        shown = "{shown} <{line}>"
+    }
+
+    print(shown)
+}
+
+void Lines(string text) {
+    Show(text) else {
+        IoError e => print(e)
+        InvalidUtf8 u => print(u)
+    }
+}
+
+// `\n`, `\r\n` and a lone `\r` end a line, and the last line needs no line break
+Lines("a\nb\r\n\r\nc")
+Lines("x\ry\n")
+// an empty file has no line, one line break alone one empty line, and a final line break no empty line after it
+Lines("")
+Lines("\n")
+Lines("a\n\n")
+// `\r\r\n` is a lone `\r` and a `\r\n`
+Lines("\r\r\n")
+```
+
+Case: [system/read-all-lines-bom.kz](../corpus/system/read-all-lines-bom.kz)
+```kurz
+// the count of the lines, then the bytes of each
+List<string> | IoError | InvalidUtf8 Read(List<byte> bytes) {
+    File.WriteAll("read-all-lines-bom.txt", bytes)
+    return File.ReadAllLines("read-all-lines-bom.txt")
+}
+
+void Show(List<byte> bytes) {
+    match Read(bytes) {
+        List<string> lines => {
+            print(lines.Count)
+            for line in lines {
+                print(line.Bytes.Count)
+            }
+        }
+        IoError e => print(e)
+        InvalidUtf8 u => print(u)
+    }
+
+    File.Delete("read-all-lines-bom.txt") else {
+        IoError e => print(e)
+    }
+}
+
+// a byte order mark of UTF-8 at the start is dropped, a file of the mark alone has no line, and one after the start stays
+Show([239, 187, 191, 97, 10, 98])
+Show([239, 187, 191])
+Show([97, 10, 239, 187, 191, 98])
+// bytes that are not UTF-8: the count of the bytes in front of the first such sequence (T15)
+Show([97, 10, 255, 10])
+
+void | IoError | InvalidUtf8 Missing() {
+    print(File.ReadAllLines("read-all-lines-missing.txt"))
+}
+
+Missing() else {
+    IoError e => print(e)
+    InvalidUtf8 u => print(u)
+}
+```
+
 ### S7 (decided, §12) Deleting, renaming and asking about a file
 
 `File.Delete(path)` deletes the file at `path`, `void | IoError`; `File.Rename(from, to)` moves the

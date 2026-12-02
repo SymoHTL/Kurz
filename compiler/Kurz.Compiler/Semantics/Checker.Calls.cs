@@ -1803,6 +1803,33 @@ public sealed partial class Checker
                         return Record(c, ReferenceEquals(picked, run) ? CallKind.ListIndexOfRun : CallKind.ListIndexOf, typed, picked);
                     }
 
+                case "Contains":
+                    {
+                        // X14: whether an item is in the list, C#'s `List<T>.Contains(T item)`, by the `==` `IndexOf` compares by (X9)
+                        if (RefusesTypeArguments(c, "`Contains`"))
+                        {
+                            return Typed.Error;
+                        }
+
+                        if (ItemEquality(list.Element) is { } refused)
+                        {
+                            if (refused.Mismatch)
+                            {
+                                Report(ErrorIds.TypeMismatch, c.Line, $"`Contains` compares the items of {Types.A(list)} by `==`: {refused.Why} (X14, X9, M9)");
+                            }
+                            else
+                            {
+                                NotSupported(c.Line, $"`Contains` on {Types.A(list)}: {refused.Why} (X14, X9, M9)");
+                            }
+
+                            CheckArgumentsLoosely(c);
+                            return Typed.Error;
+                        }
+
+                        var item = new Candidate { Slots = [new Slot("item", list.Element, false, false, false)], Result = Types.Bool, Form = $"bool Contains({list.Element} item)" };
+                        return Record(c, CallKind.ListContains, Call([item], c, null, out var picked), picked);
+                    }
+
                 case "AddRange":
                     {
                         if (RefusesTypeArguments(c, "`AddRange`"))
