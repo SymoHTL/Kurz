@@ -342,7 +342,8 @@ public sealed partial class Emitter
     /// <summary>
     /// Z1: the function of the message of a statement, which the runtime calls in the child with its state and the message: the statement's
     /// function called with the statement's heap the one the allocation entry serves, the function value let go of, then, as an
-    /// <c>attempt</c>'s message (<see cref="AttemptRun"/>), the reply taken off the message by the runtime's <c>ReplyTaken</c>, the case the
+    /// <c>attempt</c>'s message (<see cref="AttemptRun"/>), the children of the child ended (the runtime's <c>ChildrenEnded</c>; U13), the
+    /// reply taken off the message by the runtime's <c>ReplyTaken</c>, the case the
     /// function left with and the values moved beside it, with no copy, since the code around the block takes over the heap they stand in,
     /// and the reply set (<c>Replied</c>); where the code that waits fell meanwhile, which took the reply off the message, the heap freed.
     /// The message's block stays in the child's heap, which the child's end frees, so that the swap of that fall finds it.
@@ -368,6 +369,7 @@ public sealed partial class Emitter
 
         Release(made, new FunctionType([], Types.Void));
         fn.Emit($"call ptr {StdFunction("HeapUse")}(ptr {before})");
+        fn.Emit($"call void {RuntimeFunction("ChildrenEnded")}(ptr %a0)");
         var reply = fn.Value($"call ptr {RuntimeFunction("ReplyTaken")}(ptr %a1)");
         var answered = fn.Label("answered");
         var dropped = fn.Label("dropped");

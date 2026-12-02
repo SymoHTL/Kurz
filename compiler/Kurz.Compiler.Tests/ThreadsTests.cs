@@ -548,6 +548,90 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>
+    /// Z1, U13, U35: an actor that a statement of a <c>parallel</c> block spawns is the statement's child and ends with it, so that the
+    /// call of the code after the block raises <c>actor-gone</c> on worker threads, as <c>parallel/spawn-ends.kz</c> shows: the message of
+    /// the statement ends the children of its child before it sets the reply that wakes that code (the runtime's <c>ChildrenEnded</c>,
+    /// <c>Replied</c>). The runtime is edited so that the child's thread waits 50 ms between the message and the child's end
+    /// (<see cref="EndWaits"/>): the order that 2 of 3000 runs of the case on four worker threads took on 2026-12-02, where the children
+    /// ended at the child's end alone, made in every run.
+    /// </summary>
+    [Fact]
+    public void An_actor_a_statement_of_a_parallel_block_spawns_has_ended_when_the_code_after_the_block_calls_it_on_worker_threads()
+    {
+        const string text = "actor Worker {\n    pub int Get() => 7\n}\n\nparallel {\n    w = spawn Worker()\n    b = 2\n}\nprint(w.Get() + b)\n";
+        if (Ran(text, "threads-statement-ends", "export KURZ_THREADS=4; ", EndWaits()) is { } run)
+        {
+            Assert.Equal(1, run.Code);
+            Assert.Empty(run.Output);
+            Assert.EndsWith("error: actor-gone at program.kz:9\n", run.Error, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// U46, U13, U35: an actor that the block of an <c>attempt</c> spawns is the child's child and ends with it, so that a call of the
+    /// value the block gives raises <c>actor-gone</c> on worker threads: the message of the block ends the children of its child before it
+    /// sets the reply that wakes the code that waits (the runtime's <c>ChildrenEnded</c>, <c>Replied</c>), under the runtime of
+    /// <see cref="EndWaits"/>; 5 of 3000 runs of this program on four worker threads gave 7 on 2026-12-02, where the children ended at
+    /// the child's end alone.
+    /// </summary>
+    [Fact]
+    public void An_actor_the_block_of_an_attempt_spawns_has_ended_when_the_code_after_the_attempt_calls_it_on_worker_threads()
+    {
+        const string text = "actor Worker {\n    pub int Get() => 7\n}\n\nw = attempt { spawn Worker() } else {\n    Crashed c => spawn Worker()\n}\n"
+            + "print(w.Get())\n";
+        if (Ran(text, "threads-attempt-ends", "export KURZ_THREADS=4; ", EndWaits()) is { } run)
+        {
+            Assert.Equal(1, run.Code);
+            Assert.Empty(run.Output);
+            Assert.EndsWith("error: actor-gone at program.kz:8\n", run.Error, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The runtime edited so that, on worker threads, the thread of an actor that ends after its message, the child of an <c>attempt</c>
+    /// or of a statement of a <c>parallel</c> block among them, waits 50 ms between the end of that message and the actor's end (the
+    /// runtime's <c>Run</c>), in which the code the message's reply woke runs on another thread.
+    /// </summary>
+    private static CheckedRuntime EndWaits() => ListTests.Edited(("runtime/common/runtime.kz",
+        "            if below == null && Ending(state) {\n                EndActor(state)\n",
+        "            if below == null && Ending(state) {\n                if Threaded() {\n                    long due = PauseClock() + 50000000\n"
+        + "                    while PauseClock() < due {\n                    }\n                }\n\n                EndActor(state)\n"));
+
+    /// <summary>
+    /// U13, U20, U46, U35: the crash of the child of an <c>attempt</c> on a worker thread ends the actor its block spawned before the
+    /// answer <c>callee crashed</c> wakes the code that waits (the runtime's <c>Fall</c>, which ends the children before its second loop
+    /// answers the calls the activations run), so that <c>Keeper</c>, which the block handed that actor, finds it ended: its call of
+    /// <c>Get</c> raises <c>actor-gone</c>, <c>Keeper</c> crashes, and the top-level code's call of <c>Use</c> raises
+    /// <c>callee-crashed</c>. The runtime is edited so that the thread of a fall waits 50 ms after each such answer
+    /// (<see cref="AnswerWaits"/>): the order in which 2 of 3000 runs of this program on four worker threads printed 7 on 2026-12-02,
+    /// where the answer came before the end of the children, made in every run.
+    /// </summary>
+    [Fact]
+    public void A_caller_a_crash_s_answer_wakes_on_worker_threads_finds_the_children_of_the_crashed_actor_ended()
+    {
+        const string text = "actor Worker {\n    pub int Get() => 7\n}\n\nactor Keeper {\n    mut Worker? kept = null\n\n"
+            + "    pub void Keep(Worker w) {\n        kept = w\n    }\n\n    pub int Use() {\n        held = kept\n        if held != null {\n"
+            + "            return held.Get()\n        }\n\n        return -1\n    }\n}\n\nkeeper = spawn Keeper()\nattempt {\n    w = spawn Worker()\n"
+            + "    keeper.Keep(w)\n    throw \"fails\"\n} else {\n    Crashed c => print(\"crashed\")\n}\nprint(keeper.Use())\n";
+        if (Ran(text, "threads-crash-children", "export KURZ_THREADS=4; ", AnswerWaits()) is { } run)
+        {
+            Assert.Equal(1, run.Code);
+            Assert.Equal(["crashed"], run.Output);
+            Assert.Contains("crashed: actor-gone at program.kz:15\n", run.Error, StringComparison.Ordinal);
+            Assert.EndsWith("error: callee-crashed at program.kz:30\n", run.Error, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The runtime edited so that, on worker threads, the thread of a fall waits 50 ms after each answer <c>callee crashed</c> it gives the
+    /// call an activation of the falling actor runs (the runtime's <c>Fall</c>), in which the code that answer woke runs on another thread.
+    /// </summary>
+    private static CheckedRuntime AnswerWaits() => ListTests.Edited(("runtime/common/runtime.kz",
+        "                Signal(reply, 2)\n",
+        "                Signal(reply, 2)\n                if Threaded() {\n                    long due = PauseClock() + 50000000\n"
+        + "                    while PauseClock() < due {\n                    }\n                }\n"));
+
+    /// <summary>
     /// U19, U35: the crash of <c>Flaky</c> and its restart hold <c>Flaky</c> alone, while <c>Busy</c> runs a message of three seconds on
     /// another worker thread with no call and no wait in it (section 6, the owner, 2026-11-26, #519, comment 7194874125, "Per-actor holds
     /// (Recommended)"), so that the top-level code's call of <c>Ping</c>, which waits in the inbox for the restart, returns well within
