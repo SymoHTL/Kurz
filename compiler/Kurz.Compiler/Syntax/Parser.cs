@@ -1435,10 +1435,36 @@ public sealed partial class Parser
         return new MatchStatement(keyword.Line, subject, ParseArms(keyword.Line, "`match`"));
     }
 
-    /// <summary>The arms of a <c>match</c> or of a postfix <c>else</c>, one per line between braces, which a header's reading does not reach (<see cref="Unheaded"/>).</summary>
-    private List<MatchArm> ParseArms(int line, string what) => Unheaded(() => ParseArmsBetweenBraces(line, what));
+    /// <summary>The arms of a <c>match</c> or of a postfix <c>else</c>, one per line between braces, which a header's reading does not reach (<see cref="Unheaded"/>);
+    /// <paramref name="valued"/> arms are those of a <c>match</c> used as a value and of a postfix <c>else</c>, whose bodies can give a value (C9, O5).</summary>
+    private List<MatchArm> ParseArms(int line, string what, bool valued = false) => Unheaded(() => ParseArmsBetweenBraces(line, what, valued));
 
-    private List<MatchArm> ParseArmsBetweenBraces(int line, string what)
+    /// <summary>
+    /// C9, O5: the body of an arm that can give a value. One that opens with <c>match</c> is a <c>match</c> used as a value, with what follows it,
+    /// as the value of a declaration reads it, where a statement's reading takes it as a <c>match</c> used as a statement (issue 709, comment
+    /// 7354292191: the arms of a <c>match</c> used as a value and of a postfix <c>else</c>). Where the arm of a postfix <c>else</c> gives no value,
+    /// its success being <c>void</c>, the checker and the emitter read such a <c>match</c> as a statement (<c>Checker.CheckStatement</c>).
+    /// </summary>
+    private Statement ParseValuedArmBody()
+    {
+        if (!AtKeyword("match") || !CanStartExpression(Peek().Kind))
+        {
+            return ParseStatement();
+        }
+
+        statementDepth++;
+        try
+        {
+            var line = Current.Line;
+            return new ExpressionStatement(line, ParseExpression());
+        }
+        finally
+        {
+            statementDepth--;
+        }
+    }
+
+    private List<MatchArm> ParseArmsBetweenBraces(int line, string what, bool valued)
     {
         if (At(TokenKind.LeftBrace) && index > 0 && tokens[index - 1].Kind == TokenKind.Newline)
         {
@@ -1481,7 +1507,7 @@ public sealed partial class Parser
                 var pattern = ParsePattern();
                 Expect(TokenKind.Arrow, "`=>`");
                 SkipNewlines();
-                var body = At(TokenKind.LeftBrace) ? ParseBlock() : ParseStatement();
+                var body = At(TokenKind.LeftBrace) ? ParseBlock() : valued ? ParseValuedArmBody() : ParseStatement();
                 if (sawElse)
                 {
                     ReportSyntax(armLine, "no arm follows `else`, which matches whatever the arms before it did not (C9); an arm after it is `syntax` (E4)");
@@ -2769,7 +2795,7 @@ public sealed partial class Parser
             if (AtKeyword("else") && expression is CallExpression or AttemptExpression)
             {
                 var elseKeyword = Advance(); // O5: `call else { Case => ... }` handles the listed cases at the call, so only a call takes the postfix `else`, and an `attempt`, whose value is a union as a call's (U46)
-                expression = new ElseExpression(elseKeyword.Line, expression, ParseArms(elseKeyword.Line, "`else`"));
+                expression = new ElseExpression(elseKeyword.Line, expression, ParseArms(elseKeyword.Line, "`else`", valued: true));
                 continue;
             }
 
@@ -2957,7 +2983,7 @@ public sealed partial class Parser
                     case "match":
                         Advance();
                         var subject = Header();
-                        return new MatchExpression(token.Line, subject, ParseArms(token.Line, "`match`"));
+                        return new MatchExpression(token.Line, subject, ParseArms(token.Line, "`match`", valued: true));
                     case "asm" when Peek().Kind == TokenKind.LeftParen:
                         throw new ParseError(token.Line, "`asm` is a statement of its own (R11)");
                     case "spawn" when Peek().Kind == TokenKind.Name:

@@ -879,6 +879,29 @@ print(Name(1))
 print(Name(7))
 ```
 
+Case: [control/match-arm-match.kz](../corpus/control/match-arm-match.kz)
+```kurz
+int | string Pick(int n) {
+    if n == 2 {
+        return "two"
+    }
+
+    return n
+}
+
+int Size(int | string p) => match p {
+    int i => match i {
+        1 => 1
+        else => 0
+    }
+    string => 2
+}
+
+print(Size(Pick(1)))
+print(Size(Pick(0)))
+print(Size(Pick(2)))
+```
+
 Case: [control/match-literal-no-else.kz](../corpus/control/match-literal-no-else.kz)
 ```kurz
 n = 3
