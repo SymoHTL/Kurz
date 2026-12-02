@@ -547,6 +547,11 @@ public sealed class ParserTests
         Assert.Equal(
             "(match x [((int 1) => (if y {(call print (int 1))})) (else => (call print (int 2)))])",
             Tree("match x {\n    1 => if y {\n        print(1)\n    }\n    else => print(2)\n}"));
+
+        // so is `else v`, the arm that binds what no arm before it matched (issue 706)
+        Assert.Equal(
+            "(match x [((int 1) => (if y {(call print (int 1))})) (else v => (call print v))])",
+            Tree("match x {\n    1 => if y {\n        print(1)\n    }\n    else v => print(v)\n}"));
     }
 
     [Theory]
@@ -888,8 +893,26 @@ public sealed class ParserTests
     [Fact]
     public void An_arm_after_else_is_syntax_at_its_line()
     {
-        // C9: `else` is the last arm, so an arm after it is text no rule gives a meaning (E4) at its line
+        // C9: `else` is the last arm, so an arm after it is text no rule gives a meaning (E4) at its line, after `else v` too (issue 706)
         Assert.Equal([(ErrorIds.Syntax, 3)], Errors("match n {\n    else => print(1)\n    0 => print(0)\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("match n {\n    else v => print(v)\n    0 => print(0)\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("match n {\n    else v => print(v)\n    else => print(0)\n}"));
+    }
+
+    [Fact]
+    public void The_arm_else_may_bind_a_name_in_a_match_and_in_a_postfix_else()
+    {
+        // C9 and O5: `else v` binds what no arm before it matched, as Rust's `v =>` (section 5, the owner, 2026-12-02, issue 706, comment
+        // 7353285204), and `else` alone binds nothing, as it did
+        Assert.Equal(
+            "(match n [((int 0) => (call print (int 0))) (else v => (call print v))])",
+            Tree("match n {\n    0 => print(0)\n    else v => print(v)\n}"));
+        Assert.Equal(
+            "(assign-or-declare x (else (call F) [((type NotFound) => (int 0)) (else v => (int 1))]))",
+            Tree("x = F() else {\n    NotFound => 0\n    else v => 1\n}"));
+        Assert.Equal(
+            "(match n [((int 0) => (call print (int 0))) (else => (call print (int 1)))])",
+            Tree("match n {\n    0 => print(0)\n    else => print(1)\n}"));
     }
 
     [Theory]

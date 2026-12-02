@@ -129,8 +129,9 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     ];
 
     // a `mut` parameter beside a parameter given a copy of the same list, a loop over a list that the loop adds to, the name an arm
-    // binds while the arm changes the subject's variable, many short lists, a function value and a data value that holds one read
-    // beside a call that changes their variables, a lambda's list whose variable changed, and the items `Where` keeps
+    // binds while the arm changes the subject's variable, an arm's type's and that of `else v`, many short lists, a function value and
+    // a data value that holds one read beside a call that changes their variables, a lambda's list whose variable changed, and the
+    // items `Where` keeps
     private const string Sharing = """
         data Empty
         data Row(List<int> Cells)
@@ -188,6 +189,17 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 print(l)
             }
             Empty => print(0)
+        }
+        mut List<int> | Empty w = Pair()
+        match w {
+            Empty => print(0)
+            else v => {
+                w = Empty
+                mut zs = List<int>()
+                zs.Add(9)
+                zs.Add(10)
+                print(v)
+            }
         }
         mut i = 0
         while i < 1000 {
@@ -255,6 +267,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         "[1, 7]",
         "[1, 7, 1, 7]", // the loop walks the list as it was when it started (C6)
         "[1, 2]", // the name keeps the value it was bound to (M3), and the freed block the next lists take is not its own
+        "[1, 2]", // the name of `else v` too, which holds the case left with a count of its own (C9, issue 706)
         "1000",
         "[3]", // an item read for its own list's `Add` across two growths, held by the list's slot alone (M7)
         "[4]", // the same for an item that holds a list

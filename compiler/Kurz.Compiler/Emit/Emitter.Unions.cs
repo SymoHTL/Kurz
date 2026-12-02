@@ -145,6 +145,10 @@ public sealed partial class Emitter
                     // the name holds the value as a variable does, so that the arm can change the subject's variable (M3)
                     HeldByArm(bound!, Sub(Model.PatternTypeOf(tp)), counted: true);
                 }
+                else if (arm.Pattern is ElsePattern { Binding: not null } ep)
+                {
+                    HeldByArm(bound!, Sub(Model.DeclarationOf(ep).Type), counted: true); // the name of `else v` too (issue 706)
+                }
 
                 if (slot is null)
                 {
@@ -219,6 +223,18 @@ public sealed partial class Emitter
     {
         switch (pattern)
         {
+            case ElsePattern { Binding: not null } ep:
+                {
+                    // C9: `else v` binds the cases no arm before it took, which only the values of those cases reach (issue 706)
+                    var variable = Model.DeclarationOf(ep);
+                    var bound = Sub(variable.Type);
+                    var slot = fn.Alloca(Ir(bound), ep.Binding);
+                    slots[variable] = slot;
+                    fn.Emit($"store {Ir(bound)} {Left(value, type, tag, bound)}, ptr {slot}");
+                    fn.Branch(body);
+                    return slot;
+                }
+
             case ElsePattern:
                 fn.Branch(body);
                 return null;
@@ -450,6 +466,15 @@ public sealed partial class Emitter
                     held = (caseSlot!, armType);
                 }
             }
+            else if (arm.Pattern is ElsePattern { Binding: not null } ep)
+            {
+                // issue 706: `Test` put the cases no arm before it took into the name's slot, which takes over the count of what reached the
+                // arm, as an arm's type's name does, and a bare `throw` there throws them; the checker refuses a `void` among them (O10)
+                hasElse = true;
+                var bound = Sub(Model.DeclarationOf(ep).Type);
+                elseCase = (fn.Value($"load {Ir(bound)}, ptr {caseSlot}"), bound);
+                held = Counted(bound) ? (caseSlot!, bound) : null;
+            }
             else if (arm.Pattern is ElsePattern)
             {
                 hasElse = true;
@@ -495,6 +520,14 @@ public sealed partial class Emitter
             Leave(value, union, left, line);
         }
     }
+
+    /// <summary>
+    /// C9, O5: the value of <c>else v</c> over <paramref name="value"/> of <paramref name="type"/>, of <paramref name="bound"/>, the cases no
+    /// arm before it took (issue 706): the value itself where the arms before it took no case, the payload of the one case left, or a union
+    /// of the cases left, by the tag, as <see cref="Reached"/> makes it. Only a value of those cases reaches the arm.
+    /// </summary>
+    private string Left(string value, KurzType type, string? tag, KurzType bound) =>
+        Types.Same(bound, type) || type is not UnionType union ? value : Reached(value, union, tag!, bound is UnionType left ? [.. left.Cases] : [bound]).Value;
 
     /// <summary>
     /// O7 with A7: the case value that reached the arm <c>else</c> over a union whose success is <c>void</c>, which has no text, as a value

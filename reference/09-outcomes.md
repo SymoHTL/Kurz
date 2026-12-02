@@ -931,7 +931,42 @@ catches the exceptions derived from its type (§5, the owner, 2026-11-09, #408, 
 return beside its success is `type-mismatch` (T1), as such an arm of `match` is. An arm `void =>`
 over a call whose success is another case takes the call's `void` case, which has no payload and
 gives the arm nothing to hold, as the `void` arm of `match` does (O10) *(assumed: §5's `void` case
-read with C4)*.
+read with C4)*. An arm `else v` binds the cases no arm before it handled, as it binds them in `match`
+(C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q2).
+
+Case: [outcomes/else-binds.kz](../corpus/outcomes/else-binds.kz)
+```kurz
+// in a postfix `else`, `else v` binds the cases no arm before it handled, here the one case `Denied`
+data NotFound
+data Denied(string Who)
+
+int | NotFound | Denied Find(int id) {
+    if id == 1 {
+        return 10
+    }
+
+    if id == 2 {
+        return NotFound
+    }
+
+    return Denied("Ann")
+}
+
+int OrZero(int id) {
+    value = Find(id) else {
+        NotFound => 0
+        else v => {
+            print("denied to {v.Who}")
+            return -1
+        }
+    }
+    return value
+}
+
+print(OrZero(1))
+print(OrZero(2))
+print(OrZero(3))
+```
 
 Case: [outcomes/else-recover.kz](../corpus/outcomes/else-recover.kz)
 ```kurz

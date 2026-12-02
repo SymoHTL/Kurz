@@ -131,7 +131,7 @@ internal static class SyntaxPrinter
 
     private static string Pattern(Pattern pattern) => pattern switch
     {
-        ElsePattern => "else",
+        ElsePattern e => e.Binding is null ? "else" : "else " + e.Binding,
         ValuePattern v => Print(v.Value),
         // a type pattern without a binding is marked, so that it never prints as the value pattern of a name
         TypePattern t => t.Binding is null ? "(type " + Type(t.Type).TrimEnd() + ")" : Type(t.Type).TrimEnd() + " " + t.Binding,
