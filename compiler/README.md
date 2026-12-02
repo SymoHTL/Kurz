@@ -1259,7 +1259,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   (A4), `==` on a field of one, by the case and its value (D3), a call whose result is one, kept
   whole (O4) or used where its success is required, with its other cases passed on to the caller
   (O1, O2), a success case without a value (O10), `match` with arms of a type, of a value and
-  `else` (C4, C9, O8), postfix `else` after a call (O5) and after a loop over a file's lines (S16), and `throw` of a data value and the bare
+  `else` (C4, C9, O8), `else v` among them, whose name holds the cases no arm before it took, the payload of the one case left or a
+  union of the cases left made by the tag, with a count of its own in a `match` and the count of the call's result in a postfix `else`
+  (C9, O5; issue 706), postfix `else` after a call (O5) and after a loop over a file's lines (S16), and `throw` of a data value and the bare
   `throw` of an arm of `else`, which throws the case that reached it (O7);
 - nullable types (N1): `T?` is the union `T | null`, laid out as every union is, its `null` a case
   of no size, `{}` in the IR, whose value is `zeroinitializer` and whose text is `null` (A4), and a
@@ -3801,6 +3803,10 @@ round can ask about it by the rule's id.
   type (assumed, #156, comment 6659124253).
 - C9 with O8: the arms `true` and `false` together cover a `bool`, bare or as a case of a union,
   so a `match` with both is exhaustive and an `else` after them is `unreachable-arm` (C4).
+- C9 with O5 and O10: the name of `else v` has the cases that no arm before it covers whole, a case of which an arm of a class takes
+  some instances staying, in a `match` and in a postfix `else`, and is declared as an error, with no second diagnostic, where those
+  cases hold `void`, its `syntax` at the arm, where none is left, beside the arm's `unreachable-arm`, and where the call did not type
+  (issue 706).
 - E1 with D20: an enum whose declaration was reported, a name written twice or a
   number that breaks D20, gives `.Number`, `From` and an order of its values without a second
   error, and keeps every value but the one the defect named.

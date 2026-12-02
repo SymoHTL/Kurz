@@ -1,0 +1,21 @@
+// expect: output
+// | 2
+// | 0
+// rules: C9
+
+// `else v` binds what no arm before it matched, the case left, an `int`, which `v + 1` reads
+int | string Pick(int n) {
+    if n > 0 {
+        return n
+    }
+
+    return "none"
+}
+
+int Plus(int n) => match Pick(n) {
+    string => 0
+    else v => v + 1
+}
+
+print(Plus(1))
+print(Plus(0))

@@ -122,7 +122,8 @@ public sealed partial class Parser
         return tokens[i];
     }
 
-    /// <summary><c>else =></c> after the line breaks is the default arm of an enclosing <c>match</c> (C9), not an <c>else</c> clause.</summary>
+    /// <summary><c>else =></c> or <c>else v =></c> after the line breaks is the default arm of an enclosing <c>match</c> (C9), not an
+    /// <c>else</c> clause.</summary>
     private bool ElseStartsAnArm()
     {
         var i = index;
@@ -131,7 +132,8 @@ public sealed partial class Parser
             i++;
         }
 
-        return i + 1 < tokens.Count && tokens[i + 1].Kind == TokenKind.Arrow;
+        return (i + 1 < tokens.Count && tokens[i + 1].Kind == TokenKind.Arrow)
+            || (i + 2 < tokens.Count && tokens[i + 1].Kind is TokenKind.Name or TokenKind.Keyword && tokens[i + 2].Kind == TokenKind.Arrow);
     }
 
     private bool At(TokenKind kind) => Current.Kind == kind;
@@ -1540,7 +1542,16 @@ public sealed partial class Parser
         if (token.IsKeyword("else"))
         {
             Advance();
-            return new ElsePattern(token.Line);
+
+            // C9: `else v` binds what no arm before it matched, as Rust's `v =>` (section 5, the owner, 2026-12-02, issue 706, comment
+            // 7353285204); a word that is no name there is refused as one after an arm's type is
+            string? name = null;
+            if (At(TokenKind.Name) || (At(TokenKind.Keyword) && Peek().Kind == TokenKind.Arrow))
+            {
+                name = ExpectName("the name of the value").Text;
+            }
+
+            return new ElsePattern(token.Line, name);
         }
 
         // C9: an arm names a literal, `true`, `false` or `null`; D12: a value by its path, `Plan.Free`. The front end takes a `-`
