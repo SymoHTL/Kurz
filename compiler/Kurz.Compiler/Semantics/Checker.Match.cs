@@ -655,7 +655,7 @@ public sealed partial class Checker
                         DeclareElseName(ep, rest.Where(c => !handled.Any(h => IsCaseOf(c, h))).ToList(), arm.Line);
                         if (subject is not null)
                         {
-                            BindRegion(model.DeclarationOf(ep), subject, ep); // U12 (assumed): as the name of an arm's type joins the call's region
+                            BindRegion(model.DeclarationOf(ep), subject, ep); // U12, section 6: "An `else` binding joins the region of the call it takes a case of" (assumed: the checker's readings), as the name of an arm's type joins it
                         }
                     }
 

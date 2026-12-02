@@ -3212,7 +3212,7 @@ public sealed class CheckerTests
         // 7353272790), and before it the name is the nullable type
         const string say = "void Say(string t) {\n    print(t)\n}\n\n";
         Clean(say + "void Show(string? s) {\n    match s {\n        null => print(0)\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")");
-        Assert.Equal(7, Assert.Single(Errors(say + "void Show(string? s) {\n    match s {\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")")).Line);
+        Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(say + "void Show(string? s) {\n    match s {\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")"));
 
         // in a postfix `else`, the cases no arm before it handled (Q2)
         const string find = "data NotFound\ndata Denied(string Who)\n\nint Len(Denied d) => 1\n\nint | NotFound | Denied Find(int id) {\n    if id == 1 {\n        return NotFound\n    }\n\n    return Denied(\"Ann\")\n}\n\n";

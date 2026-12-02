@@ -237,6 +237,23 @@ void Show(Yes | No v) {
 Show(Yes(1))
 ```
 
+Case: [control/match-else-binds-none.kz](../corpus/control/match-else-binds-none.kz)
+```kurz
+// arms that take every case leave none for `else v`, as they leave none for a bare `else`
+data Yes(int Count)
+data No(string Why)
+
+void Show(Yes | No r) {
+    match r {
+        Yes y => print(y.Count)
+        No n => print(n.Why)
+        else v => print("other")
+    }
+}
+
+Show(Yes(1))
+```
+
 Case: [data/union.kz](../corpus/data/union.kz)
 ```kurz
 data Circle(int Radius)
@@ -862,10 +879,18 @@ have one type, or the `match` is the compile error `type-mismatch`, as a C# swit
 without a natural type is. *(proposed: against a union of the arms' types, which no other
 expression forms on its own)* An arm has no patterns over fields and no conditions.
 
-The last arm can also bind what no arm before it matched, `else v`, as Rust's `v =>` binds it: `v` has
-the cases no arm before it took, one case being that case, as an arm's `int i` has its case (§5, the
-owner, 2026-12-02, issue 706, comment 7353285204, Q1), and in a postfix `else` the cases no arm before
-it handled (O5; Q2 of that comment). Where the cases it takes hold `void` (O10), which no name holds,
+Case: [control/match-unreachable-literal.kz](../corpus/control/match-unreachable-literal.kz)
+
+Case: [control/match-unreachable-else.kz](../corpus/control/match-unreachable-else.kz)
+
+The last arm can also bind what no arm before it matched, `else v`, written as Rust's `v =>` is, whose
+name has the subject's whole type: `v` here has the cases no arm before it took, one case being that
+case, as an arm's `int i` has its case (§5, the owner, 2026-12-02, issue 706, comment 7353285204, Q1),
+and in a postfix `else` the cases no arm before it handled (O5; Q2 of that comment). A case stays among
+the cases left unless an arm before `else v` covers it whole: an arm of a class derived from a case
+(`Admin a` over a case `User`), an arm of a class over a case that is an interface and a literal arm
+(`0 =>` over `int`) leave the case to `v` *(assumed, §5: the build's reading, since a case an arm takes
+in part still has values the name holds)*. Where the cases it takes hold `void` (O10), which no name holds,
 the arm is `syntax`, and a bare `else` takes them (§5, Q7 of that comment). An `else v` where no case
 is left is `unreachable-arm` (C4), after the arm of `null` the name is known not null (N3), and the
 name is read as an arm's name `int i` is, by every rule of a name *(assumed, §5: the product pass's
@@ -956,13 +981,75 @@ void | NotFound Remove(int id) {
 
 match Remove(1) {
     NotFound => print("not found")
-    else v => print(v)
+    else v => print("removed")
 }
 ```
 
-Case: [control/match-unreachable-literal.kz](../corpus/control/match-unreachable-literal.kz)
+Case: [control/match-else-binds-derived.kz](../corpus/control/match-else-binds-derived.kz)
+```kurz
+// an arm of a class derived from a case takes the case in part, so `else v` still holds the case whole
+class User(string Name)
 
-Case: [control/match-unreachable-else.kz](../corpus/control/match-unreachable-else.kz)
+class Admin(int Level) : User
+
+int | User Pick(int n) {
+    if n == 1 {
+        return 1
+    }
+
+    if n == 2 {
+        return User("Cy")
+    }
+
+    return Admin("Al", 4)
+}
+
+void Show(int n) {
+    match Pick(n) {
+        Admin a => print("admin {a.Level}")
+        else v => {
+            match v {
+                int i => print(i)
+                User u => print("user {u.Name}")
+            }
+        }
+    }
+}
+
+Show(1)
+Show(2)
+Show(3)
+```
+
+Case: [control/match-else-binds-literal.kz](../corpus/control/match-else-binds-literal.kz)
+```kurz
+// a literal arm takes one value of its case, so `else v` still holds the case whole
+int | string Pick(int n) {
+    if n == 9 {
+        return "five"
+    }
+
+    return n
+}
+
+void Show(int n) {
+    match Pick(n) {
+        0 => print("zero")
+        else v => {
+            match v {
+                int i => print(i)
+                string s => print(s)
+            }
+        }
+    }
+}
+
+Show(0)
+Show(5)
+Show(9)
+```
+
+Case: [control/match-else-binds-none.kz](../corpus/control/match-else-binds-none.kz)
 
 Case: [control/match-literal.kz](../corpus/control/match-literal.kz)
 ```kurz

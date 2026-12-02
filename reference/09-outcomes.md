@@ -1845,6 +1845,28 @@ void | NotFound lost = Remove(-1)
 Show(lost)
 ```
 
+The name of an arm `else v` whose cases hold `void` is `syntax` as well, since no name holds a `void`
+case (C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q7).
+
+Case: [control/match-else-binds-void.kz](../corpus/control/match-else-binds-void.kz)
+```kurz
+// the case `else v` takes is `void`, which holds no value for a name: a bare `else` takes it
+data NotFound
+
+void | NotFound Remove(int id) {
+    if id == 1 {
+        return
+    }
+
+    return NotFound
+}
+
+match Remove(1) {
+    NotFound => print("not found")
+    else v => print("removed")
+}
+```
+
 ### O11 (decided, §2, §6) A child's stack and the process's heap
 
 An actor that exhausts its stack on Linux or on Windows dies as it does for any exception (O6), with a
