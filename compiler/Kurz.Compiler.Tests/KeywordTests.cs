@@ -615,6 +615,16 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // tag, is a value the build does not lay out as data; `null` there, the tag of `null` and an empty room, builds (the test of the
         // list read after calls and loops)
         Assert.Equal(("not supported", 9), Error("data N(string? Text)\n\nkeyword note <string t> into notes {\n    N(t)\n}\n\nList<N> notes\n\nnote \"a\"\n\nprint(notes.Count)\n"));
+
+        // a `data` value whose type has a field of its body (D16), which its initializer computes when the value is made, is the other;
+        // the same program with the type's body taken away builds as data
+        const string uses = "\n\nkeyword note <int x> into notes {\n    N(x)\n}\n\nList<N> notes\n\nnote 3\n\nprint(notes.Count)\n";
+        var body = Compile("data N(int X) {\n    int Twice = X * 2\n}" + uses);
+        var error = Assert.Single(body.Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((true, 11), (error.IsNotSupported, error.Line));
+        Assert.Contains("whose fields of its body are computed at run time (J12, D16)", error.Message, StringComparison.Ordinal);
+        var plain = Compile("data N(int X)" + uses);
+        Assert.True(plain.Program is not null, string.Join("; ", plain.Diagnostics.Sorted));
     }
 
     [Fact]
