@@ -5551,6 +5551,40 @@ by `ActorTests.The_log_line_carries_the_actor_the_id_the_place_and_the_thrown_te
 
 Case: [actors/crash-log-line.kz](../corpus/actors/crash-log-line.kz)
 
+Case: [keywords/every-crash.kz](../corpus/keywords/every-crash.kz)
+```kurz
+// a crash of a run is the crash of the job's actor, which its supervisor restarts, and the ticks go on: the first run throws after
+// `Count` printed it, and the runs after the restart print theirs; `per node` runs the job on this machine, as a use without it does
+actor Count {
+    mut int n = 0
+
+    pub int Next() {
+        n = n + 1
+        if n <= 3 {
+            print("run {n}")
+        }
+
+        return n
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+every 10ms per node {
+    k = c.Next()
+    if k == 1 {
+        throw "first run"
+    }
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("done")
+```
+
 ### U25 (decided, §6) The policy at `spawn`
 
 The words after `spawn`'s argument list say what the supervisor does at the actor's crash:

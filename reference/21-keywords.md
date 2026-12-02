@@ -754,12 +754,10 @@ each is `reserved-word` at its line (L12); so is either word, and a keyword in i
 a member after `.` or `?.` and of a field after `with` or `equal by`, `s.retry` among it (§9, the owner,
 2026-11-29, issue 39, comment 7253278867, Q1); where an expression stands, a file's keyword is so only
 where no use of it as an expression starts (J11), so that `twice(3)` of a keyword `twice <int n>` is a use
-*(assumed, §9: Q30 (a) and Q2 of 2026-11-29 read together)*. A use of `every`, where a number, with a unit
-or none, or a name follows the word on its line (J14), is no such name: it is `not supported` (J14); in
-every other place of a name, after `.` or `?.` among them, the word stays `reserved-word`.
-Since `std/` declares `retry` (J14), the word starts a use where a use of a file's keyword starts (J3,
-J11), so that `retry(3)` at the start of a statement is a use that lacks its block, `keyword-no-match`,
-as a use of a file's keyword is *(assumed: §9, R3 of the product pass, issue 667, comment 7342498754)*.
+*(assumed, §9: Q30 (a) and Q2 of 2026-11-29 read together)*.
+Since `std/` declares `retry` (J14) and `every` (J15), each word starts a use where a use of a file's keyword starts (J3,
+J11), so that `retry(3)` and `every(3)` at the start of a statement are uses that lack their parts, `keyword-no-match`,
+as a use of a file's keyword is *(assumed: §9, R3 of the product pass, issue 667, comment 7342498754, read for `every` as for `retry`)*.
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -1172,11 +1170,9 @@ loop over `attempt`, and the one `retry`, §6's form with no count retired (§9,
 667, comment 7236862510, Q19 (a) of comment 7229762585; its name slot and its detached body, the owner,
 2026-11-28, comment 7240123573, Q23 (a) and Q24 (a); its part `else` required, the owner, 2026-12-02,
 comment 7349234951). The build's `std/` declares `retry`, which every file
-uses with no grant and no `use` line, as it sees the types of the prelude (W1); it reads no package, and
-`std/` declares no `every`, so that a use of `every`, `every 5min { ... }`, is `not supported` at the use
-(§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)), a use starting where a number, with a
-unit or none, or a name follows the word on its line, and the word standing where a name of an expression
-does, `reserved-word` (J9), elsewhere *(assumed: the build's reading)*.
+uses with no grant and no `use` line, as it sees the types of the prelude (W1), and `every` (J15), which retired the
+`not supported` that a use of `every` was while `std/` declared it not (§9, the owner, 2026-11-28, issue 667, comment
+7243136952, Q29 (a)); it reads no package.
 
 A use of `retry` runs its body in an `attempt` (U46) at most `times` times in all, with no pause between
 the runs; a run fails where its `attempt` gives `Crashed`, a throw of the body, `callee-crashed`,
@@ -1297,4 +1293,187 @@ int First() {
 }
 
 print(First())
+```
+
+### J15 (decided, §10) `every`
+
+`std/` declares `every`, `keyword every <duration interval> [per node] <detached block body>` (J14), whose interval
+is any `duration` expression, a literal or a variable *(assumed, §10: E9 of comment 7350230053)*, and whose `per node`
+is fixed words of its pattern, so that another word after `per`, `per cluster` among them, is `keyword-no-match`
+(§10, the owner, 2026-12-02, issue 667, comment 7350292767, E11). A use spawns a job, an actor of its own, which runs
+the body at each tick: the first tick one interval after the use, each tick after it a whole number of intervals
+after the use, a tick skipped while the run before it goes, with no sign of it *(assumed, §10: E6 of comment
+7350230053)*, and no run beside another (§10; the owner, 2026-12-02,
+issue 667, comment 7350253807, E2). A crash of a run is the job's crash, with its log line (U24), which names the job
+`EveryJob` and the line of the body that crashed *(assumed: the build's reading)*, and the restart the root makes with the type's default policy (U22, U27), its ticks counted again from the restart (§10, E3), and the job
+ends with the top-level code, as every actor does (U13; §10, E1), and no handle stops it, since the template ends in no
+value *(assumed, §10: E8 of comment 7350230053)*. `per node` runs the job on this machine, as a use
+without it does, one process being the whole cluster while the build has no cluster (§10, E4). A use inside a
+function of the file runs as one at the top level does *(assumed: the build's reading of E4's top level)*. A use inside an
+actor, whose job belongs to each instance, and `after done`, `overlap queue`, `catchup` or `on split run` after the
+interval, are `not supported` at the use (§10, E4). The body is a block the template runs apart (J6), so that a
+`return`, `break` or `continue` that leaves it is `keyword-jump` *(assumed for `break` and `continue`, §10: E10 of
+comment 7350230053)*, and what it captures crosses into the job as a message's argument does (U12), so that a mutable
+class instance among it is `send-needs-word` *(assumed: what the job's actor reads of U12)*. An interval of zero or less, a literal among them, is
+`every-interval` at the use, before the job starts *(assumed, §10: E5 of comment 7350230053, as `retry-count` is
+raised (J14))*.
+
+Case: [keywords/every-ticks.kz](../corpus/keywords/every-ticks.kz)
+```kurz
+// the body runs by a job at every tick, its calls reaching another actor; `Count` prints the first three ticks, so that the
+// output holds whatever ticks come before the top-level code reads the third, and the program ends with the job still standing
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+        if n <= 3 {
+            print("tick {n}")
+        }
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+every 10ms {
+    c.Add()
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("done")
+```
+
+Case: [keywords/every-skips.kz](../corpus/keywords/every-skips.kz)
+```kurz
+// the first tick comes one interval after the use, and a run that outlasts its ticks skips them: the first run, at 30 ms or later,
+// sleeps 100 ms, so that the ticks at 60, 90 and 120 ms pass while it runs, and the second run starts at 150 ms or later, never at
+// the end of the first; each bound counts from before the use, which the job's own clock starts after
+actor Runs {
+    mut int n = 0
+    mut int shown = 0
+
+    pub int Next() {
+        n = n + 1
+        return n
+    }
+
+    pub void Show(bool held) {
+        shown = shown + 1
+        print(held)
+    }
+
+    pub int Shown() => shown
+}
+
+r = spawn Runs()
+start = instant.Now
+every 30ms {
+    at = start.Elapsed
+    k = r.Next()
+    if k == 1 {
+        r.Show(at >= 30ms)
+        Environment.Sleep(100ms)
+    } else if k == 2 {
+        r.Show(at >= 150ms)
+    }
+}
+
+while r.Shown() < 2 {
+    Environment.Sleep(5ms)
+}
+```
+
+Case: [keywords/every-crash.kz](../corpus/keywords/every-crash.kz)
+```kurz
+// a crash of a run is the crash of the job's actor, which its supervisor restarts, and the ticks go on: the first run throws after
+// `Count` printed it, and the runs after the restart print theirs; `per node` runs the job on this machine, as a use without it does
+actor Count {
+    mut int n = 0
+
+    pub int Next() {
+        n = n + 1
+        if n <= 3 {
+            print("run {n}")
+        }
+
+        return n
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+every 10ms per node {
+    k = c.Next()
+    if k == 1 {
+        throw "first run"
+    }
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("done")
+```
+
+Case: [keywords/every-ends.kz](../corpus/keywords/every-ends.kz)
+```kurz
+// a job ends with the top-level code, as every actor does (U13): the program ends at its last statement, an hour before the first tick
+every 1h {
+    print("never")
+}
+
+print("ended")
+```
+
+Case: [keywords/every-interval.kz](../corpus/keywords/every-interval.kz)
+```kurz
+// an interval of zero or less is `every-interval` at the use, before the job starts: the body never runs, and the top-level code
+// ends there
+print("start")
+d = 0ms
+every d {
+    print("never")
+}
+
+print("not reached")
+```
+
+Case: [keywords/every-jump.kz](../corpus/keywords/every-jump.kz)
+```kurz
+// the body is a block the job runs apart from the use's function, so that a `return` in it cannot leave that function
+int Start() {
+    every 10ms {
+        return 1
+    }
+
+    return 0
+}
+
+print(Start())
+```
+
+Case: [keywords/every-per-cluster.kz](../corpus/keywords/every-per-cluster.kz)
+```kurz
+// `per node` is fixed words of the pattern, so that another word after `per` matches no pattern of `every`
+every 5min per cluster {
+    print(1)
+}
+```
+
+Case: [keywords/every-crosses.kz](../corpus/keywords/every-crosses.kz)
+```kurz
+// the body runs in the job's actor, so that what it captures crosses into it as a message's argument does: a mutable class instance
+// does not
+class Tally(mut int Count)
+
+t = Tally(1)
+every 10ms {
+    t.Count = t.Count + 1
+}
 ```

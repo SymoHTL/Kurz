@@ -2000,7 +2000,6 @@ public sealed class ParserTests
 
     [Theory]
     [InlineData("x = retry")]
-    [InlineData("every(3)")]
     [InlineData("every = 1")]
     [InlineData("x = every")]
     [InlineData("int every = 1")]
