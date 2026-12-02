@@ -333,7 +333,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // J9: no core word, no word of a form or of a keyword of `std/` (Q25 (a)), no keyword twice; J2: every slot named in the template,
         // a block slot alone on its line, an end for each expression slot, an optional part that starts with a word, and a use of a
         // keyword whose pattern was not read passed over (E1); J6: a plain block slot in an `attempt` of the template (Q24 (a)), and in a
-        // function, as in a lambda (assumed in record section 9: the build's reading of Q3); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
+        // lambda or a function of the template (assumed in record section 9 for both: the build's reading of Q3, comment 7229762585); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
         // and an expression slot in an optional part are not supported by this build; J5: an expression slot's variable is declared
         // without `mut`, so the template cannot assign it (V7), at the use's line
         Assert.Equal((id, line), Error(program));
@@ -342,13 +342,16 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void An_error_inside_an_expansion_names_the_template_s_name_as_the_template_wrote_it()
     {
-        // J7, record section 9, rule 4: the error points at what the developer wrote, `n`, and not at the name the expansion took for it
+        // J7, record section 9, rule 4: the error points at what the developer wrote, `n`, and not at the name the expansion took for it.
+        // The words are the checker's text of V7, `assign-immutable` in `Checker.cs`, which the summary of `Diagnostics.Items` gives as
+        // rule 4's example; `n_1` is written out, the name that summary gives and the one fresh name the template's one name `n` takes,
+        // so that the expectation is no name the code under test builds (issue 39, comment 7247942978)
         const string program = "keyword twice <int n> <block body> {\n    n = 2\n    print(n)\n    body\n}\n\ntwice 1 {\n}\n";
         var diagnostics = Compile(program).Diagnostics;
         var error = Assert.Single(diagnostics.Items, d => d.IsError);
         Assert.Equal((ErrorIds.AssignImmutable, 7), (error.Id, error.Line));
         Assert.Contains("`n` was declared without `mut`", error.Message, StringComparison.Ordinal);
-        Assert.Contains("n_1", diagnostics.Taken); // the fresh name of the slot's variable, the first the file's expansions take
+        Assert.Contains("n_1", diagnostics.Taken); // the fresh name of the slot's variable, written out and not read from the expansion
         Assert.DoesNotContain("n_1", error.Message, StringComparison.Ordinal);
     }
 

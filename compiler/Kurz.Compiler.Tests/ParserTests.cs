@@ -1751,6 +1751,17 @@ public sealed class ParserTests
     }
 
     [Fact]
+    public void A_contract_or_a_test_s_parameters_over_two_lines_are_braces_required_at_the_first_line()
+    {
+        // C1: `requires` after a function's parameters is `braces-required` at the first line of its signature, as for its body
+        // (proposed: a reading of the build), and a test's parameters after its name at the line of its name, as for its block
+        // (assumed in record section 11: a reading of the build), where the parameters run over two lines; for the test the line of
+        // the name is the error's, and what the recovery reports after it, a `syntax` at the second line, is not held here
+        Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("int Half(int n,\n    int m) requires n >= 0 {\n    return n / 2\n}"));
+        Assert.Equal((ErrorIds.BracesRequired, 1), Errors("test \"halves\" (int n,\n    int m) {\n    check n / 2 <= n\n}")[0]);
+    }
+
+    [Fact]
     public void An_if_with_every_brace_on_its_own_line_is_one_braces_required_and_its_else_parses()
     {
         // C1 and C2 with E1: the C# brace style is one error per `if`, at the line of its condition; the `else` on its own line adds
