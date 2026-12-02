@@ -3121,13 +3121,17 @@ keywords of `std/`, `retry` and `every`, and the word of a keyword the file decl
 `reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), but
 for `retry` and a file's keyword where a use of it starts there, before a `{` or an expression on the
 word's line, `while retry {` among them, a use that lacks its parts being `keyword-no-match` (J3, J11,
-J14), and the parser says `not supported` to a use of `every` (J14, Q29 (a)). The parser reads the keyword
-`retry` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
+J14). The parser reads the keywords
+`retry` and `every` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
 table holds it beside the file's own keywords, so that a use expands where a use of a file's keyword
 does, its template read in the text of `std/`; a name its template reads and does not declare, the
 hidden function `RetryCount`, stands at the use as `std/RetryCount`, a name no file's token holds,
 which the checker finds among the functions of `std/` with or without `pub` and the emitter lowers to
-the count check, `retry-count` at the use's line (J14). The template puts the body in two `attempt`s,
+the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` is lowered to the interval check of `every`,
+`every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
+the use's body, is constructed as an actor of the file is, `not supported` inside an actor (J15). The parser says `not supported`
+to `after done`, `overlap queue`, `catchup` and `on split run` after the interval of `every`, where its pattern's block stands
+(J15). The template of `retry` puts the body in two `attempt`s,
 which the checker finds by their place in the template's `loop`, and it drops from what the second
 reports what the first reported, so that a diagnostic of the body stands as often as the body has it,
 and what the template reports of itself, at the use's line, once.

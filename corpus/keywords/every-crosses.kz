@@ -1,0 +1,11 @@
+// expect: error send-needs-word at 9
+// rules: J15
+
+// the body runs in the job's actor, so that what it captures crosses into it as a message's argument does: a mutable class instance
+// does not
+class Tally(mut int Count)
+
+t = Tally(1)
+every 10ms {
+    t.Count = t.Count + 1
+}

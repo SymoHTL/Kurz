@@ -1,0 +1,41 @@
+// expect: output
+// | true
+// | true
+// rules: J15
+
+// the first tick comes one interval after the use, and a run that outlasts its ticks skips them: the first run, at 30 ms or later,
+// sleeps 100 ms, so that the ticks at 60, 90 and 120 ms pass while it runs, and the second run starts at 150 ms or later, never at
+// the end of the first; each bound counts from before the use, which the job's own clock starts after
+actor Runs {
+    mut int n = 0
+    mut int shown = 0
+
+    pub int Next() {
+        n = n + 1
+        return n
+    }
+
+    pub void Show(bool held) {
+        shown = shown + 1
+        print(held)
+    }
+
+    pub int Shown() => shown
+}
+
+r = spawn Runs()
+start = instant.Now
+every 30ms {
+    at = start.Elapsed
+    k = r.Next()
+    if k == 1 {
+        r.Show(at >= 30ms)
+        Environment.Sleep(100ms)
+    } else if k == 2 {
+        r.Show(at >= 150ms)
+    }
+}
+
+while r.Shown() < 2 {
+    Environment.Sleep(5ms)
+}
