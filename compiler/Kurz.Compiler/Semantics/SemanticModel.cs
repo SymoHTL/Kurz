@@ -161,7 +161,7 @@ public enum CallKind
     /// <summary>A parallel view's <c>ToList()</c>, which reads it into a list (Z9).</summary>
     ViewToList,
 
-    /// <summary>A parallel view's <c>ForEach(body)</c>, which runs the body for each item (Z9).</summary>
+    /// <summary>A parallel view's <c>ForEach(action)</c>, which runs the action for each item (Z9).</summary>
     ViewForEach,
 
     /// <summary>A parallel view's <c>Sum()</c> or <c>Sum(selector)</c> (Z9).</summary>

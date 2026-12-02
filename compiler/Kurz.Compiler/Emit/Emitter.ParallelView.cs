@@ -132,7 +132,7 @@ public sealed partial class Emitter
     private (string Code, string Environment) Parts(string function) =>
         (fn.Value($"extractvalue {function}, 0"), fn.Value($"extractvalue {function}, 1"));
 
-    /// <summary>Z9: <c>ForEach</c>, <c>Sum</c>, <c>Any</c>, <c>All</c> and <c>Aggregate</c>, each over the items of the view, after which the list this code made is let go of.</summary>
+    /// <summary>Z9: <c>ForEach</c>, <c>Sum</c>, <c>Min</c>, <c>Max</c>, <c>Any</c>, <c>All</c> and <c>Aggregate</c>, each over the items of the view, after which the list this code made is let go of.</summary>
     private string? EmitViewRead(CallExpression c, CallInfo info)
     {
         var receiver = ViewReceiver(c);

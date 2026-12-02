@@ -1,10 +1,10 @@
 // expect: output
 // | 12
 // | 6
-// rules: Z9, Z10
+// rules: Z9
 
 xs = [1, 2, 3, 4]
 
-// a view's members read its items where the view is written, and a sum is the same whatever order the bodies finish in
+// a view's bodies run where it is read, at `Sum` here, and a sum is the same whatever order the bodies finish in
 print(xs.Parallel().Where(x => x % 2 == 0).Select(x => x * 2).Sum())
 print(xs.Parallel().Sum(x => x - 1))

@@ -2319,7 +2319,8 @@ a sorted copy, through the helpers of the list's own `Where` and `SortBy` (X8), 
 its selector's results; `ToList` gives the last such list, or the view's list with a count of its own
 where no member made one, a `for` loop reads that list as a list's loop does, `ForEach`, `Sum`, `Any`
 and `All` call their body on each item in the input's order, `Any` and `All` ending at the first item
-that settles them, and `Aggregate` folds the list through the list's own fold, in both its forms (X12). Each list a member made is released once the member after it has read it.
+that settles them, `Min` and `Max` give the least or the greatest value as a sort orders it, or `null` for
+no items (Z9, X8), and `Aggregate` folds the list through the list's own fold, in both its forms (X12). Each list a member made is released once the member after it has read it.
 Each member's body is made where it stands, in the order written, and the bodies run where the view is
 read, after the read's own arguments, so that the seed of `Aggregate` runs before them (D11, Z10).
 No thread, split or heap is made for the view (issue 525, comment 7250308116, Q15 (a), which the owner
@@ -3452,7 +3453,8 @@ each typed as its body and its slots give, `Min` and `Max` as a `T?` that is `nu
 `unknown-name` at another member (Z9); and what each body takes, its item and what it captures, by the
 block's crossing rule, `capture-needs-word` at a mutable instance read without `copy` (Z12, U12). It
 says `not supported` to a view that stands anywhere but before a member and as the collection of a `for`
-loop (Z10), to `Min` and `Max` of a nullable type and to `Sum` of a narrow integer or a `decimal` (Z9),
+loop (Z10), to `Min`, `Max` and `Aggregate(func)` of a nullable item type and to `Sum` of a narrow integer
+or a `decimal` (Z9),
 to a body that is no lambda written at the call (Z12), and to a body of `Select`, `OrderBy`, `Sum`,
 `Min` or `Max` whose result is a union (Z13).
 

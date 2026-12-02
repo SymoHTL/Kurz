@@ -9682,7 +9682,8 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate())\n"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (acc, x) => x))\n"));
         Assert.EndsWith("(Z9, D11)", ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(start: 0, func: (a, b) => a + b))\n"));
-        Assert.EndsWith("(Z9, F11)", ErrorText("xs = [1]\nfold = (int a, int b) => a + b\nprint(xs.Parallel().Aggregate(\"\", fold))\n"));
+        Assert.Equal("the parameter `a` is an `int` where `(string, int) => string` passes a `string` (F11)",
+            ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (int a, int b) => a + b))\n"));
         Assert.Equal("bool", TypeOf("b = [1, 2].Parallel().OrderBy(x => -x).All(x => x > 0)\nprint(b)\n", "b"));
         Assert.Empty(Errors("xs = [1, 2]\nxs.Parallel().ForEach(x => print(x))\n"));
         Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print([1].Parallel().Count())\n"));
@@ -9739,22 +9740,25 @@ public sealed class CheckerTests
     [Fact]
     public void What_this_build_does_not_read_of_a_parallel_view_is_not_supported()
     {
-        // Z10 (Q15 (a), which the owner chose in issue 525, comment 7253279135): a view stands only before a member and as the collection of a `for`
-        // loop; Z9: `Min`, `Max` and `Aggregate` with no seed of a nullable type, and `Sum` of a narrow integer and of a `decimal`; Z12: a body that is a variable, a body
-        // that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
-        // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union
+        // Z10: a view stands only before a member and as the collection of a `for` loop, this build's own reading, marked assumed in Z10,
+        // while its bodies run one after another on the caller's thread (Q15 (a), which the owner chose in issue 525, comment 7253279135);
+        // Z9: `Min`, `Max` and `Aggregate` with no seed of a nullable item type, and `Sum` of a narrow integer and of a `decimal`; Z12: a body
+        // that is a variable, a body that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
+        // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union, a nullable type among
+        // them, so that `Max` of a selector that gives an `int?` is Z13's
         NotSupportedAt(1, "Z10", "v = [1, 2].Parallel()\nprint(1)\n");
         NotSupportedAt(1, "Z10", "print([1, 2].Parallel())\n");
         NotSupportedAt(3, "Z10", "int Count(List<int> xs) => xs.Count\n\nprint(Count([1].Parallel()))\n");
         Assert.Empty(Errors("for x in [1, 2].Parallel() {\n    print(x)\n}\nprint(([1, 2].Parallel()).Sum())\n"));
         NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Min() == null)\n");
+        NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Max() == null)\n");
         NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate((a, b) => a) == null)\n");
         Assert.Empty(Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate(0, (acc, y) => acc + (y ?? 0)))\n"));
-        NotSupportedAt(3, "Z13", "int? Maybe(int x) => x\n\nprint([1, 2].Parallel().Max(x => Maybe(x)) == null)\n");
         NotSupportedAt(2, "Z9", "byte a = 1\nprint([a].Parallel().Sum())\n");
         NotSupportedAt(2, "Z9", "decimal d = 1.5\nprint([d].Parallel().Sum())\n");
         Assert.Empty(Errors("long a = 1\nprint([a].Parallel().Sum())\nprint([1.5].Parallel().Sum(x => x * 2.0))\n"));
         NotSupportedAt(2, "Z12", "f = (int x) => x * 2\nprint([1, 2].Parallel().Sum(f))\n");
+        NotSupportedAt(3, "Z12", "xs = [1]\nfold = (string a, int b) => \"{a}{b}\"\nprint(xs.Parallel().Aggregate(\"\", fold))\n");
         NotSupportedSeeingStdAt(4, "Z12", "actor A {\n    pub int Get() => 1\n\n    pub int Go() => [1, 2].Parallel().Sum(x => x + Get())\n}\n\na = spawn A()\nprint(a.Go())\n");
         NotSupportedSeeingStdAt(4, "Z12", "actor B {\n    int n = 1\n\n    pub int Go() => [1, 2].Parallel().Sum(x => x + n)\n}\n\nb = spawn B()\nprint(b.Go())\n");
         var pointer = Assert.Single(NotSupported(PointerAttempt + "mut long word = 5\nptr = &word\nprint([1].Parallel().Sum(x => Look(ptr)))\n", "raw"));
@@ -9768,5 +9772,6 @@ public sealed class CheckerTests
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().OrderBy(x => r).ToList().Count)\n");
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().Sum(x => r))\n");
         NotSupportedAt(4, "Z13", union + "print([1].Parallel().Min(x => r) == null)\n");
+        NotSupportedAt(3, "Z13", "int? Maybe(int x) => x\n\nprint([1, 2].Parallel().Max(x => Maybe(x)) == null)\n");
     }
 }

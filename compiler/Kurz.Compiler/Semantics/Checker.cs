@@ -3505,7 +3505,7 @@ public sealed partial class Checker
                 element = t.Type switch
                 {
                     ListType l => Types.Read(l.Element), // R3
-                    ParallelViewType v => v.Element, // Z9: a loop reads the view
+                    ParallelViewType v => Types.Read(v.Element), // Z9, R3: a loop reads the view as a list's loop reads its list
                     ErrorType or VoidType => Types.Error,
                     MapType m when f.Second is null => new DataType(dataTypes["Entry"], [m.Key, m.Value]), // C6: a value of `Entry<K, V>`
                     MapType m => m.Key,

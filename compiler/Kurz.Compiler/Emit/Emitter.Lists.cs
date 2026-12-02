@@ -800,7 +800,7 @@ public sealed partial class Emitter
 
     /// <summary>
     /// <paramref name="each"/> for every item of the list, in order or <paramref name="backward"/>, read as the type of its items, until it
-    /// branches to the label it is given, where the loop ends (Z9's <c>Any</c> and <c>All</c>).
+    /// branches to the label it is given, where the loop ends (the end of <c>Any</c> and <c>All</c> at the first item that decides, Z10).
     /// </summary>
     private void EachItemUntil(string list, KurzType element, Action<string, string> each, bool backward = false)
     {
