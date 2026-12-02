@@ -602,10 +602,20 @@ public sealed partial class Emitter
         fn.Return(null);
     });
 
-    /// <summary>M3 with U12: the copy of a list's block, held by one list, with room for its items alone, which the work list fills.</summary>
+    /// <summary>
+    /// M3 with U12: the copy of a list's block, held by one list, with room for its items alone, which the work list fills; a constant
+    /// held for ever, the list a keyword's uses fill (J12), stays as it is, since no count of it changes and every write copies it first.
+    /// </summary>
     private string CopyList(ListType type) => Helper($"copy.list.{Lower.Mangle(type)}", "ptr", ["ptr"], () =>
     {
-        var shared = fn.Value($"icmp sgt i64 {fn.Value("load i64, ptr %a0")}, 1");
+        var count = fn.Value("load i64, ptr %a0");
+        var constant = fn.Label("constant");
+        var counted = fn.Label("counted");
+        fn.CondBranch(fn.Value($"icmp slt i64 {count}, 0"), constant, counted);
+        fn.Block(constant);
+        fn.Return("ptr %a0");
+        fn.Block(counted);
+        var shared = fn.Value($"icmp sgt i64 {count}, 1");
         Memo(type, shared, hit => fn.Emit($"call void {StdFunction("ListRetain")}(ptr {hit})"), () =>
         {
             var count = fn.Value($"load i32, ptr {fn.Value("getelementptr i8, ptr %a0, i64 8")}");
@@ -704,14 +714,15 @@ public sealed partial class Emitter
 
     /// <summary>
     /// D7 with U12: the copy of a block of the family, by the number of the type it holds, with one count, which the work list fills;
-    /// the constant of a type without fields stays as it is (<see cref="HeldForEver"/>). The family and its types take no type arguments,
+    /// a constant held for ever, the one value of a type without fields and a block a list keywords fill holds, stays as it is
+    /// (<see cref="HeldForEver"/>). The family and its types take no type arguments,
     /// since a generic data type in a relation of inheritance or that holds its own type is <c>not supported</c> where it is laid out
     /// (<c>Layout.Refusal</c>) and <c>Layout.Derived</c> leaves a generic one out.
     /// </summary>
     private string CopyDataBlock(DataSymbol family) => Helper($"copy.block.{Lower.Mangle(new DataType(family, []))}", "ptr", ["ptr"], () =>
     {
         var count = fn.Value("load i64, ptr %a0");
-        if (layout.Derived(family).Any(d => Layout.Fields(new DataType(d, [])).Count == 0))
+        if (HoldsConstants(family))
         {
             var constant = fn.Label("constant");
             var counted = fn.Label("counted");

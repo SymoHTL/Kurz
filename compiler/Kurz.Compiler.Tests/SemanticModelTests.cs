@@ -212,6 +212,20 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void A_loop_over_a_parallel_view_reads_a_weak_item_as_a_list_s_loop_reads_it()
+    {
+        // Z9, R3: a `for` loop reads a `weak` item as the nullable type of its target, over a view as over its list, so that the loop's
+        // variable holds no `weak` reference in either
+        foreach (var collection in new[] { "ws", "ws.Parallel()" })
+        {
+            var (tree, model) = Clean("class Person(string Name)\n\np = Person(\"Ann\")\nmut ws = List<weak Person?>()\nws.Add(p)\nfor w in " + collection
+                + " {\n    print(w?.Name ?? \"gone\")\n}\n");
+            var loop = Assert.Single(tree.Statements.OfType<ForInStatement>());
+            Assert.Equal("Person?", model.DeclarationOf(loop).Type.Text);
+        }
+    }
+
+    [Fact]
     public void The_copy_of_a_body_that_reads_its_type_keeps_the_word_before_an_argument()
     {
         // U12 with T33: the copy of a body that reads its type, made for its type arguments, carries each argument's word (SyntaxCopy), so

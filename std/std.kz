@@ -927,7 +927,9 @@ pub byte* Reallocate(byte* p, long size, long grown) {
 // each, and from its 16th byte the items, each `item` bytes, as the item's type is laid out. A list
 // value is copied without its items, and a write into a block that other values hold first copies
 // the block (M3: storage is shared until one side writes; section 3: the counting is inserted by the
-// compiler). The emitted code holds the counts of the items' own blocks.
+// compiler). The emitted code holds the counts of the items' own blocks. A block whose count carries
+// the highest bit is a constant of the program, the list a keyword's uses fill (J12), held for ever:
+// no count of it changes, and a write to it copies it first, as to a block other values hold.
 
 // The count of the list's items.
 pub int ListCount(byte* block) {
@@ -951,21 +953,21 @@ pub byte* ListItems(byte* block) {
     return items
 }
 
-// One more list value holds the block.
+// One more list value holds the block; a constant's count stays as it is.
 pub void ListRetain(byte* block) {
     raw {
-        if block != null {
+        if block != null && *Ptr<long>(block) > 0 {
             *Ptr<long>(block) = *Ptr<long>(block) + 1
         }
     }
 }
 
 // One list value less holds the block: whether it was the last, after which the caller lets go of
-// the items' own blocks and frees the block with `ListFree`.
+// the items' own blocks and frees the block with `ListFree`; a constant's count stays as it is.
 pub bool ListRelease(byte* block) {
     mut bool last = false
     raw {
-        if block != null {
+        if block != null && *Ptr<long>(block) > 0 {
             long count = *Ptr<long>(block) - 1
             *Ptr<long>(block) = count
             last = count == 0
@@ -1003,12 +1005,12 @@ pub bool ListHasRoomFor(byte* block, long more) {
     return room
 }
 
-// Whether another list value holds the block too.
+// Whether another list value holds the block too, as every value holds a constant.
 pub bool ListShared(byte* block) {
     mut bool shared = false
     raw {
         if block != null {
-            shared = *Ptr<long>(block) > 1
+            shared = *Ptr<long>(block) != 1
         }
     }
 
@@ -1112,8 +1114,8 @@ pub byte* ListGrow(byte* block, long item, mut long asked) {
 }
 
 // For a write to a block other list values hold (M3): a copy of its items' bytes with room for one
-// more, the old block held by one value less, which never frees it. The caller counts the copied
-// items' own blocks. Null, with `asked` set, as `Moved` gives it.
+// more, the old block held by one value less, which never frees it, a constant as it is. The caller
+// counts the copied items' own blocks. Null, with `asked` set, as `Moved` gives it.
 pub byte* ListCopy(byte* block, long item, mut long asked) {
     mut long count = 0
     mut long room = 0
@@ -1125,7 +1127,9 @@ pub byte* ListCopy(byte* block, long item, mut long asked) {
     byte* p = Moved(block, count, room, item, mut asked)
     if p != null {
         raw {
-            *Ptr<long>(block) = *Ptr<long>(block) - 1
+            if *Ptr<long>(block) > 0 {
+                *Ptr<long>(block) = *Ptr<long>(block) - 1
+            }
         }
     }
 
@@ -1171,7 +1175,7 @@ pub byte* BytesReserve(byte* block, long more, mut long asked) {
         if block != null {
             count = long(*Ptr<int>(block + 8))
             room = long(*Ptr<int>(block + 12))
-            shared = *Ptr<long>(block) > 1
+            shared = *Ptr<long>(block) != 1
         }
     }
 
@@ -1213,7 +1217,9 @@ pub byte* BytesReserve(byte* block, long more, mut long asked) {
     if p != null && block != null {
         if shared {
             raw {
-                *Ptr<long>(block) = *Ptr<long>(block) - 1
+                if *Ptr<long>(block) > 0 {
+                    *Ptr<long>(block) = *Ptr<long>(block) - 1
+                }
             }
         } else {
             Free(block, 16 + room)
@@ -1316,7 +1322,7 @@ pub byte* ListReserve(byte* block, long more, long item, mut long asked) {
         if block != null {
             count = long(*Ptr<int>(block + 8))
             room = long(*Ptr<int>(block + 12))
-            shared = *Ptr<long>(block) > 1
+            shared = *Ptr<long>(block) != 1
         }
     }
 
@@ -1371,7 +1377,9 @@ pub byte* ListReserve(byte* block, long more, long item, mut long asked) {
 
     if p != null && shared {
         raw {
-            *Ptr<long>(block) = *Ptr<long>(block) - 1
+            if *Ptr<long>(block) > 0 {
+                *Ptr<long>(block) = *Ptr<long>(block) - 1
+            }
         }
     }
 
@@ -3469,8 +3477,9 @@ bool NumberWhite(int b) {
 // digits proves that its type holds them (`can_not_overflow`). Each digit past them is checked against the
 // range before it is added, as Rust's `from_str_radix` checks its multiplication where the count does not
 // prove it, so that no arithmetic leaves the range of a `ulong`. The 19 digits are not Rust's bound, which
-// is the type's: a test of the count alone, all unchecked up to 19 bytes and all checked past them, took
-// 105.43 ms, and the check of every digit 100.31, for 5 million parses of 20 digits (#157).
+// is the type's: they are the `ulong`'s, so that one test serves every type. This split took 57.84 ms for 5
+// million parses of 20 digits, against 100.31 for the check of every digit and 105.43 for a test of the
+// count alone, all unchecked up to 19 bytes and all checked past them (#157).
 pub int ParseInteger(byte* text, long count, ulong most, ulong least, mut ulong magnitude) {
     magnitude = 0
     mut long at = 0
@@ -3571,8 +3580,8 @@ bool Spells(byte* p, ulong word, int length) {
 // The digits from `at` on, up to `count`, added to `value`, and the index after the last: 8 at a time while 8
 // bytes stand, as Rust's `try_parse_digits` reads them, the 8 bytes as one word, the first lowest (`WordAt`),
 // digits where adding 0x46 to each byte and taking 0x30 from it carries into no top bit (`is_8digits`),
-// joined into their number by three multiplications (`parse_8digits`); then one at a time. The sum wraps past
-// 2^64, as Rust's does, where more than 19 digits stand, and the caller reads it for 19 at most.
+// joined into their number by three multiplications (`parse_8digits`); then one at a time. The sum may wrap
+// past 2^64, as Rust's does, where more than 19 digits stand, and the caller reads it for 19 at most.
 long DigitsAt(byte* text, long at, long count, mut ulong value) {
     mut long i = at
     mut ulong sum = value
@@ -3695,27 +3704,18 @@ int ScanFloating(byte* text, long count, mut bool negative, mut ulong mantissa, 
                         p = p + 1
                     }
 
-                    if m >= 1000000000000000000UL {
-                        mut long beyond = 0
-                        while p < dot {
-                            if text[p] != 44 {
-                                beyond = beyond + 1
-                            }
-
-                            p = p + 1
+                    // 19 or more significant digits stand before the point here, so the loop ends on the 19th of
+                    // them, the sum at 10^18 or more, and the digits left before the point are the power of ten
+                    mut long beyond = 0
+                    while p < dot {
+                        if text[p] != 44 {
+                            beyond = beyond + 1
                         }
 
-                        exponent = beyond
-                    } else {
-                        p = dot + 1
-                        while p < end && m < 1000000000000000000UL {
-                            m = m * 10UL + ulong(int(text[p]) - 48)
-                            p = p + 1
-                        }
-
-                        exponent = dot + 1 - p
+                        p = p + 1
                     }
 
+                    exponent = beyond
                     mantissa = m
                 }
             }

@@ -47,8 +47,9 @@ with `move` written too, the word it names being the limit `Crosses` and not a w
 outside the order of the line that names an interface, and a `spawn` whose type argument
 does not cross `type-mismatch` there, as an argument that does not meet its limit is (T19))*. A generic
 actor that names an interface with its own type parameter stands open with T19's question (§14), whether a
-generic class may implement a generic interface with its own type parameter, and the place of its
-`send-needs-word` is part of that question; the build says `not supported` to a generic actor.
+generic class may implement a generic interface with its own type parameter, a fork with no lean: that
+implementation allowed, the actor's `send-needs-word` standing at its definition or at its `spawn`, or
+refused with an error of its own; the build says `not supported` to a generic actor.
 
 An actor's reference is a value of every interface the actor names, and a call through the
 interface on such a value is a message the actor runs in turn, a call that waits, with the bound
@@ -3298,7 +3299,7 @@ Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 // constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
 // the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
 // is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
-// U18 and U64's branch of a call kept out are the subjects, the end of the top-level code's wait once nothing is registered; S10, U20, U22 and U42 it passes through
+// U64's branch of a call kept out alone is the subject, U18's end of the top-level code's wait at that call; S10, U18, U20, U22 and U42 it passes through
 actor Helper {
     pub void Poke(Napper n) {
         print(n.Boom())
@@ -4128,6 +4129,11 @@ Main() else {
     ExitError e => print(e)
 }
 ```
+
+No case: for a fall over a job whose end the scheduler took, which gives the job back and closes the
+descriptor its opening gave (S10), since such a case rests on a margin of time that no rule fixes, the
+job's end taken between a writer's opening of the file and the crash; the program stands in
+`FileTests.A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall`.
 
 Case: [actors/interface-crash.kz](../corpus/actors/interface-crash.kz)
 
@@ -6237,19 +6243,18 @@ supervisor msg"); at a `spawn` of the top-level code it runs in that code's wait
 ends the expression at `spawn`, as the words of a policy do (U2), and after an actor's name it is the
 type's default (U27), the braces after it the actor's body; no parentheses after `on crash` before a block, no
 name in them, a second one, and a block that does not open on the line of its parameter are `syntax` (E4)
-*(assumed: as §6 marks it)*. The block `attempt { ... }` of §6 and a use of `retry`, the keyword of `std/` that loops over
-it (J14; §9, Q19 (a)), which keep a crash to a piece of
-code, have no rule here but where `attempt` is a name, and where, inside a header's brackets, arms, blocks and
-parentheses, it is the block's word again, but for `attempt`'s block, whose rules are U46 to U50, and
-`compiler/README.md` says what the build does with `retry`'s, while `retry` is a name nowhere, `reserved-word`
-where a name stands (J9; §9, the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)); in
+*(assumed: as §6 marks it)*. The block `attempt { ... }` of §6, which keeps a crash to a piece of
+code and whose rules are U46 to U50, has no rule here but where `attempt` is a name, and where, inside a
+header's brackets, arms, blocks and parentheses, it is the block's word again: in
 the condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a `match` `attempt` is a
 name, so that a variable of that name stands there, as a struct literal is no condition in Rust *(assumed: §6, the
 owner, 2026-11-13, #519, comment 6847932993, Q10, which makes `attempt` a word only where it stands, so that a variable
 may be named so)*, and inside that header's brackets, arms and blocks it is the block's word again, as Rust
 reads a struct literal there (§6, the owner, 2026-11-17, #570, comment 6961064167, Q3, "Block's words
 (Recommended)"), and inside its parentheses too *(assumed, §6: the parentheses, which the answer did not name, read as its
-brackets)*.
+brackets)*. A use of `retry`, the keyword of `std/` that loops over `attempt` (J14; §9, Q19 (a)), has no rule here:
+`retry` is a name nowhere, `reserved-word` where a name stands (J9; §9, the owner, 2026-11-28, issue 667, comment
+7240123573, Q25 (a)), and `compiler/README.md` says what the build does with its use.
 
 Case: [actors/block-sample.kz](../corpus/actors/block-sample.kz)
 ```kurz
@@ -9315,8 +9320,8 @@ comment 7236862307, Q3, and comment 7237520177, "Walk everywhere, retire T63 2 p
 marks the reply of that wait and wakes the supervisor, and the wait raises `deadlock` where the supervisor's activation runs
 again, at its turn, its own walk confirming the loop; where the call's bound passes before that turn, the wait raises
 `call-timeout` (U36) and no `deadlock` *(assumed in §6, the mechanism)*. The top-level code as the supervisor runs the block
-in its wait (U33), so that no wait of it closes such a loop *(assumed in §6: T64 1, under which the top-level code's waits walk
-nothing, read for the walk at a crash)*, and a test's own actor as the supervisor is an actor as any other,
+in its wait (U33), so that no wait of it closes such a loop *(assumed in §6: "Walk everywhere" carries the walk to one
+thread and leaves T64 1 standing for the top-level code, under which its waits walk nothing, read for the walk at a crash)*, and a test's own actor as the supervisor is an actor as any other,
 whose `deadlock` fails the test (Y5; §11, the owner, 2026-11-28, issue 673, comment 7237520177).
 
 Case: [actors/deadlock.kz](../corpus/actors/deadlock.kz)
@@ -9400,7 +9405,8 @@ in its inbox and the child's block of `on crash` waits behind that call's messag
 the top-level code's wait on that message finds nothing left to run, its deadline standing (U42)", with T63 2 of comment
 7051071630 for it.
 
-The case `system/park-crash-deadlock.kz` holds the branch of a loop that a call an actor's start keeps out closes, alone.
+The case `system/park-crash-deadlock.kz` has one subject, this rule's branch of a loop that a call an actor's start keeps
+out closes, and holds no walk at U18's end.
 
 Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 

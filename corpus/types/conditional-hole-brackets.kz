@@ -1,0 +1,13 @@
+// expect: output
+// | half: 3
+// | twice: 14
+// rules: T40
+
+// a conditional stands in a hole inside parentheses or a call's brackets, where its `:` starts no format
+int Twice(int v) {
+    return v * 2
+}
+
+n = 7
+print("half: {(n > 5 ? n / 2 : 0)}")
+print("twice: {Twice(n > 5 ? n : 0)}")

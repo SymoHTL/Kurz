@@ -347,7 +347,13 @@ public sealed partial class Parser
     /// </summary>
     private void FailStatement(ParseError error, int startIndex, int suppression)
     {
-        var open = suppressNewlines - suppression; // the parentheses, brackets and braces the failing construct left open
+        // the parentheses, brackets and braces the failing construct left open; a construct gives its count back before it expects
+        // its `)` or `]`, so the tokens it read are counted too where their closers stand after the cursor, or a `)` missing on the
+        // line before its closer draws a second error on the closer's line (E1, issue 702); a closer that stands nowhere leaves the
+        // count as it was, so that the rest of the file is not passed over with it
+        var counted = suppressNewlines - suppression;
+        var read = OpenedSince(startIndex);
+        var open = read > counted && ClosedAhead(read) ? read : counted;
         var braces = openBraces;
         suppressNewlines = suppression;
         openBraces = 0;
@@ -435,6 +441,74 @@ public sealed partial class Parser
         {
             Advance();
         }
+    }
+
+    /// <summary>
+    /// The parentheses and brackets the tokens from <paramref name="start"/> to the cursor opened and did not close; one opened
+    /// inside a block those tokens hold counts in that block alone, whose statements recover on their own.
+    /// </summary>
+    private int OpenedSince(int start)
+    {
+        var open = 0;
+        var outside = new Stack<int>();
+        for (var i = start; i < index; i++)
+        {
+            switch (tokens[i].Kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket:
+                    open++;
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket:
+                    open = Math.Max(0, open - 1);
+                    break;
+                case TokenKind.LeftBrace:
+                    outside.Push(open);
+                    open = 0;
+                    break;
+                case TokenKind.RightBrace when outside.Count > 0:
+                    open = outside.Pop();
+                    break;
+            }
+        }
+
+        return open;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="open"/> parentheses and brackets close after the cursor, before the block around them ends; a block
+    /// opened after the cursor is passed over.
+    /// </summary>
+    private bool ClosedAhead(int open)
+    {
+        var depth = 0;
+        for (var i = index; i < tokens.Count && tokens[i].Kind != TokenKind.EndOfFile; i++)
+        {
+            switch (tokens[i].Kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket:
+                    open++;
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket:
+                    if (--open == 0)
+                    {
+                        return true;
+                    }
+
+                    break;
+                case TokenKind.LeftBrace:
+                    depth++;
+                    break;
+                case TokenKind.RightBrace:
+                    if (depth-- == 0)
+                    {
+                        return false; // the closing brace of the block around the statement
+                    }
+
+                    break;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -2514,8 +2588,8 @@ public sealed partial class Parser
         or TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.Minus or TokenKind.Bang or TokenKind.Tilde or TokenKind.Star or TokenKind.Ampersand;
 
     /// <summary>
-    /// L12: the core words that start no expression, each a <c>syntax</c> error where an expression stands, and the words by which a
-    /// <c>[</c> of a keyword's template that starts no list is a group (J2).
+    /// L12: the core words that start no expression, each a <c>syntax</c> error where an expression stands, and the words for which a
+    /// <c>[</c> of a keyword's template that names no optional part is refused as <c>syntax</c> at the group's line (J2).
     /// </summary>
     private static readonly HashSet<string> NoExpressionWords = new(StringComparer.Ordinal)
     {
@@ -2857,9 +2931,11 @@ public sealed partial class Parser
                 if (token.Text == "loop" && At(TokenKind.LeftBrace) && headers == 0)
                 {
                     // C11: `loop { ... }`, Rust's loop, which stands as a statement and where a value does (section 8, the owner, 2026-11-29,
-                    // issue 667, comment 7258771307, Q1 of comment 7258061080); `loop` is a word only where a `{` follows it on its line,
-                    // and a name elsewhere and before the block of an `if`, a `while`, a `for` or a `match`, as `attempt` is (assumed: the
-                    // reading of the answer)
+                    // through the session's question form at about 15:30Z, recorded in issue 667, comment 7258771307, Q1 of comment
+                    // 7258061080); `loop` is a word only where a `{` follows it, which a `{` on the line after it does inside brackets alone,
+                    // where the line break ends no statement, while a statement ends at the line break before it, and a name elsewhere
+                    // and before the block of an `if`, a `while`, a `for` or a `match`, as `attempt` is (assumed: the reading of the
+                    // answer, and the build's reading before such a block)
                     return new LoopExpression(token.Line, ParseBlock());
                 }
 
@@ -3006,19 +3082,13 @@ public sealed partial class Parser
             }
 
             var hole = (HolePart)part;
-            // X13: a `:` outside parentheses, brackets and braces starts the hole's format, as in C#; the format is no Kurz text, so the
-            // hole is lexed once into a bag nobody reads to find that `:`, and the expression before it is lexed again below
+            // X13: a `:` token outside parentheses, brackets and braces starts the hole's format, as in C#, so that a `:` in a string or a
+            // char literal, a part of the literal's token, starts none; the format is no Kurz text, so the hole is lexed once into a bag
+            // nobody reads to find that `:`, and the expression before it is lexed again for its parse
             var end = hole.Offset + hole.Source.Length;
             string? format = null;
-            if (FormatColon(new Lexer(source, new DiagnosticBag(), hole.Offset, end).Lex()) is ({ } colon, var question))
+            if (FormatColon(new Lexer(source, new DiagnosticBag(), hole.Offset, end).Lex()) is { } colon)
             {
-                if (question is not null)
-                {
-                    // T40: a `:` outside parentheses in a hole starts its format in C#, so a conditional stands there in parentheses, `{(c ? a : b)}`
-                    // *(assumed: Q-A of issue 626, comment 7256204901, at its default)*
-                    throw new ParseError(question.Line, "a conditional in an interpolation stands in parentheses, `{(c ? a : b)}`, as in C#, where a `:` in a hole starts its format (T40)");
-                }
-
                 format = hole.Source[(colon.Offset - hole.Offset + 1)..];
                 end = colon.Offset;
             }
@@ -3045,7 +3115,15 @@ public sealed partial class Parser
             };
             badLines.UnionWith(inner.badLines);
             inner.suppressNewlines = 1;
-            var expression = inner.ParseExpression();
+            var expression = format is null ? inner.ParseExpression() : inner.ParseCoalesce();
+            if (format is not null && inner.At(TokenKind.Question))
+            {
+                // T40: the expression before the format's `:` is read up to where `ParseConditional` meets a conditional's `?`, past N5's
+                // `?.` and `?[` and a nullable type's `?`, which it reads as theirs; that `:` starts the format in C#, so a conditional
+                // stands there in parentheses, `{(c ? a : b)}` *(assumed: Q-A of issue 626, comment 7256204901, at its default)*
+                throw new ParseError(inner.Current.Line, "a conditional in an interpolation stands in parentheses, `{(c ? a : b)}`, as in C#, where a `:` in a hole starts its format (T40)");
+            }
+
             if (!inner.At(TokenKind.EndOfFile))
             {
                 throw new ParseError(inner.Current.Line, $"an interpolation holds one expression; found {inner.Current}"); // E1: the line of that token
@@ -3058,13 +3136,12 @@ public sealed partial class Parser
     }
 
     /// <summary>
-    /// X13: the first `:` of a hole's tokens outside parentheses, brackets and braces, which starts the hole's format, with the first `?`
-    /// before it at that depth, the conditional of T40 that stands in parentheses; null for a hole with no such `:`.
+    /// X13: the first `:` of a hole's tokens outside parentheses, brackets and braces, which starts the hole's format; null for a hole
+    /// with no such `:`.
     /// </summary>
-    private static (Token Colon, Token? Question)? FormatColon(IReadOnlyList<Token> tokens)
+    private static Token? FormatColon(IReadOnlyList<Token> tokens)
     {
         var depth = 0;
-        Token? question = null;
         foreach (var token in tokens)
         {
             switch (token.Kind)
@@ -3075,11 +3152,8 @@ public sealed partial class Parser
                 case TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace:
                     depth--;
                     break;
-                case TokenKind.Question when depth == 0:
-                    question ??= token;
-                    break;
                 case TokenKind.Colon when depth == 0:
-                    return (token, question);
+                    return token;
             }
         }
 

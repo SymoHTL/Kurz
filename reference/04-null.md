@@ -177,6 +177,18 @@ if f != null {
 print(ops["none"] == null)
 ```
 
+Case: [types/conditional-null.kz](../corpus/types/conditional-null.kz)
+```kurz
+// `null` beside a side of a type is that type's `null`, after the `:` or after the `?`
+n = 7
+found = n > 5 ? n : null
+print(found ?? -1)
+missing = n > 10 ? n : null
+print(missing ?? -1)
+first = n > 5 ? null : n
+print(first ?? -1)
+```
+
 ### N2 (decided, §4) No use without a check
 
 Using a value of type `T?` where a `T` is needed, or reaching a member through it, without a
@@ -696,6 +708,15 @@ if cfg != null {
 }
 ```
 
+Case: [types/conditional-narrowing.kz](../corpus/types/conditional-narrowing.kz)
+```kurz
+// each side is read with what the condition shows on its branch: `name` is not null after the `?`
+mut string? name = null
+print(name != null ? name.Bytes.Count : 0)
+name = "kurz"
+print(name != null ? name.Bytes.Count : 0)
+```
+
 ### N4 (decided, §4) `??`
 
 `a ?? b` is `a` when `a` is not null, and `b` otherwise, as in C#. `??` on a value whose type is
@@ -1155,6 +1176,16 @@ Case: [values/list-literal-nullable-items.kz](../corpus/values/list-literal-null
 List<int?> maybe = [1, null]
 print(maybe.Count)
 print(maybe)
+```
+
+Case: [types/conditional-two-nulls.kz](../corpus/types/conditional-two-nulls.kz)
+```kurz
+// two sides of `null` with no type around them: the `null` after the `?` has no nullable type to take
+n = 7
+x = n > 5 ?
+    null :
+    null
+print(x)
 ```
 
 ### N7 (decided, §4) An assignment to a narrowed variable

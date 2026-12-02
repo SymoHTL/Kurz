@@ -609,7 +609,12 @@ public sealed partial class Emitter
                 {
                     // R1: the items' parts that end at once in their order, then, back to front, the parts that put a value on a work
                     // list, then the split containers, freed; U12: a loop that takes such a list empties the place of each item it
-                    // moved, which each walk passes by
+                    // moved, which each walk passes by: it tests the item for `null`, which the loop leaves in the place of each item
+                    // it moved, before it releases the item's part. Without the test the case `actors/move-loop-takes-list.kz` and
+                    // the programs of `ActorTests.Every_block_a_move_hands_on_is_let_go_of_once`,
+                    // `ActorTests.A_function_value_whose_type_writes_move_takes_the_argument_there_and_every_block_is_let_go_of_once`
+                    // and `KeywordTests.A_loop_that_takes_a_list_keywords_fill_empties_a_copy_of_it` end with exit code 139, and the
+                    // fenced program of `ListTests.No_block_is_read_or_written_after_it_is_freed` prints none of its lines
                     var taken = TakenItems(list.Element) && Ir(list.Element) == "ptr";
                     Hold(() =>
                     {
@@ -795,7 +800,7 @@ public sealed partial class Emitter
 
     /// <summary>
     /// <paramref name="each"/> for every item of the list, in order or <paramref name="backward"/>, read as the type of its items, until it
-    /// branches to the label it is given, where the loop ends (Z9's <c>Any</c> and <c>All</c>).
+    /// branches to the label it is given, where the loop ends (the end of <c>Any</c> and <c>All</c> at the first item that decides, Z10).
     /// </summary>
     private void EachItemUntil(string list, KurzType element, Action<string, string> each, bool backward = false)
     {
@@ -3753,6 +3758,11 @@ public sealed partial class Emitter
     private void EmitForInList(ForInStatement f, ListType type, string? made = null)
     {
         var list = made ?? Owned(f.Collection); // Z9: a parallel view's list, which the loop holds already
+        if (Model.TakesItsList(f) && EmptyValue(type.Element) is not null)
+        {
+            list = Unmarked(list, type); // J12: a list keywords fill is constant data, whose places no loop empties
+        }
+
         regions[^1].Add((list, type)); // the statement's end, a `return` or a `break` lets go of it
         var variable = Model.DeclarationOf(f);
         var slot = fn.Alloca(Ir(type.Element), f.Variable);

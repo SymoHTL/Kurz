@@ -1,0 +1,11 @@
+// expect: output
+// | 8
+// allow: keywords
+// rules: J11
+
+// the build's reading: a keyword whose pattern is empty starts a use at its word alone
+keyword seven {
+    7
+}
+
+print(seven + 1)

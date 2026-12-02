@@ -17,14 +17,16 @@ the owner confirmed, the construct's first line and the line where its header en
 replaced by a statement, at the line where the block should have opened: the last line of the header
 of a `while` or a `for`, the line of the `match` or of the call an `else` follows, the line of the
 word `else` or `raw`, the line of the name or the word for the body of a `class`, `data`, `interface`,
-`enum` or `flags` or the braces of `with`, and the first line of the signature for the body of a
-function outside a type body or of a constructor. The list names the constructs this reference has
+`enum` or `flags` or the braces of `with`, the first line of the signature for the body of a
+function outside a type body or of a constructor, and the line of its name for the block of a test
+*(assumed in §11: a reading of the build)*. The list names the constructs this reference has
 cases or rules for; the rule holds for every other block of the record, an `attempt` or `retry` block,
 an actor body and the block of `every ... run` among them, at the line where the words before the
 block end. It is raised too wherever other text stands where a block's `{` opens, at the line where
 the block should have opened, in the place of `syntax` *(proposed: a reading of the build)*, a test's
-parameters in parentheses after its name among it, at the line of the test *(assumed in §11: a reading
-of the build)*, and `requires` or `ensures` after a function's parameters, at the line of the function. A method signature inside a type body that ends its
+parameters in parentheses after its name among it, at the line of its name, as for its block *(assumed in §11: a reading
+of the build)*, and `requires` or `ensures` after a function's parameters, at the first line of its signature, as for
+its body *(proposed: a reading of the build)*. A method signature inside a type body that ends its
 line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)
 (the owner, 2026-10-10).
 
@@ -904,18 +906,28 @@ holds the compiler to its header.
 
 ### C11 (decided, §8) `loop` and `break` with a value
 
-`loop { }` runs its block again from its end and from a `continue`, and only a `break` leaves it,
-as Rust's `loop` does. It is the one loop whose `break` takes a value: `break v` leaves it with `v`,
+`loop { }` runs its block again from its end and from a `continue`, and it ends through a `break`, a
+`return`, a `throw` or an error case that a call in it passes on (O2), as Rust's `loop` ends through
+`break`, `return` and `?`. It is the one loop whose `break` takes a value: `break v` leaves it with `v`,
 which is the loop's value, so that a `loop` stands where a value does. Its type is the one type of
 its breaks' values, as the arms of a `match` used as a value have one (C9): where a type is written
 or expected, each value has to fit it (T1), and where none is, the values have one type, or the
 `loop` is the compile error `type-mismatch`. A `break v` in a `while` or a `for` (C5, C6) is the
-compile error `break-value`, as Rust's E0571 is (§8, the owner, 2026-11-29, issue 667, comment
-7258771307, Q1 of comment 7258061080). *(assumed, §8: that `loop` is a word only where a `{` follows it and a statement or
-an expression stands, and a name elsewhere; that a `break v` leaves the innermost loop and is
+compile error `break-value`, as Rust's E0571 is (§8, the owner, 2026-11-29, through the session's
+question form at about 15:30Z, recorded in issue 667, comment 7258771307, Q1 of comment 7258061080).
+The breaks' types join as the arms of a `match` do (C9): where no type is written or expected, no
+widening and no `null` joins them, so that `break 1` beside `break 2.5` is `type-mismatch`, while
+`double x = loop { ... }` takes both and `string? s = loop { ... }` takes `break null` beside
+`break "one"`. *(assumed, §8: the build's lines, `type-mismatch` at the first `break` whose type is not
+the type of the first `break`, and a `break null` where no type is written or expected N6's
+`type-mismatch` at that `break`, whichever `break` comes first)* *(assumed, §8: that `loop` is a word
+only where a `{` follows it and a statement or an expression stands, a `{` on the line after it following it
+only inside brackets, where the line break ends no statement (§8), and a name elsewhere and in the
+condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a
+`match`, as `attempt` is (U28); that a `break v` leaves the innermost loop and is
 `break-outside-loop` in a lambda (C7); that a `break` with no value in a `loop` whose other breaks
 give values is `break-value` too; that a `loop` used as a statement drops its value; and that a
-`loop` with no `break` never ends)* A `loop` none of whose breaks gives a value, where a value
+`loop` with none of these ways out never ends)* A `loop` none of whose breaks gives a value, where a value
 stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there.
 *(proposed)*
 
@@ -983,4 +995,53 @@ x = loop {
     break n
 }
 print(x)
+```
+
+Case: [control/loop-break-widening.kz](../corpus/control/loop-break-widening.kz)
+```kurz
+mut n = 0
+x = loop {
+    n = n + 1
+    if n == 2 {
+        break 2.5
+    }
+    break 1
+}
+print(x)
+```
+
+Case: [control/loop-break-null.kz](../corpus/control/loop-break-null.kz)
+```kurz
+mut n = 0
+x = loop {
+    n = n + 1
+    if n == 2 {
+        break null
+    }
+    break n
+}
+print(x)
+```
+
+Case: [control/loop-break-written.kz](../corpus/control/loop-break-written.kz)
+```kurz
+mut n = 0
+double x = loop {
+    n = n + 1
+    if n == 2 {
+        break 2.5
+    }
+    if n == 5 {
+        break 1
+    }
+}
+print(x)
+
+string? s = loop {
+    if n > 1 {
+        break null
+    }
+    break "one"
+}
+print(s ?? "none")
 ```

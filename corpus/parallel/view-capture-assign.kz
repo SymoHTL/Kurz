@@ -1,0 +1,11 @@
+// expect: error capture-assign at 8
+// rules: Z12
+
+mut n = 0
+
+// a body is a lambda, so that it assigns no variable it captured
+print([1, 2].Parallel().Sum(x => {
+    n = x
+    return x
+}))
+print(n)

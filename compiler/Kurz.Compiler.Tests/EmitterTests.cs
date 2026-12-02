@@ -203,6 +203,22 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_lambda_and_a_parallel_block_in_a_statement_of_a_parallel_block_are_named_after_the_statement()
+    {
+        // design record, section 6: a statement of a `parallel` block is `<function>.parallel` in the line tables, and a lambda or a
+        // `parallel` block written in it is named after it, as a lambda is after its function, whatever function was emitted before
+        // the statement's: `Apply` and `Twice`, which the first statement calls, come before the lambda and the second statement
+        // (issue 39, comment 7307020242)
+        const string text = "int Twice(int n) => n * 2\n\nint Apply((int) => int f, int n) => f(n)\n\nparallel {\n    a = Apply(x => x + 1, Twice(1))\n"
+            + "    if Twice(2) > 0 {\n        parallel {\n            p = 1\n            q = 2\n        }\n\n        print(p + q)\n    }\n}\n\nprint(a)\n";
+        var ir = Emit(text).Ir;
+        foreach (var name in new[] { "main.parallel", "main.parallel.lambda", "main.parallel.parallel" })
+        {
+            Assert.Contains($"!DISubprogram(name: \"{name}\",", ir, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void An_instruction_after_a_nested_statement_carries_the_line_of_the_statement_around_it()
     {
         // compiler/README.md: the line of each statement on the instructions emitted for it, so that the back edge of a loop, emitted
