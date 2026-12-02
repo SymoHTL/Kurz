@@ -95,7 +95,15 @@ part is left out (J7); a `[` whose first word is a core word that starts no expr
 and a group that no `]` closes is `syntax` at its line; and the template is read at its declaration with
 the code of every group in it (J8), so that an error of that code is the declaration's *(assumed: the
 build's readings)*. A word that two parts start with names no one part, `syntax` at the group (§9, the
-owner, 2026-12-02, issue 667, comment 7338241330, "`syntax` at the group").
+owner, 2026-12-02, issue 667, comment 7338241330, "`syntax` at the group"). The template is also read and
+checked at its declaration with each set of its groups left out, as a use that leaves out their parts fills
+it, each of the 2^n - 1 nonempty sets of the n parts that groups name: an error such code has and the code
+with every group has not is the declaration's, at its line in the template, once, its text naming the
+parts of the smallest set that has it, and each use of the keyword reports nothing more (E1) (§9, the
+owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination"). The check reads each
+expression slot as a variable of its type and each block slot as an empty block, a name slot's variable
+is no `unused-variable` there, and an error the code with every group has too stays each use's
+*(assumed: the build's readings)*.
 
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz
@@ -177,6 +185,27 @@ keyword pick <bool ok> <block body> [else <block a>] [else <block b>] {
         a
         b
     }]
+}
+```
+
+Case: [keywords/group-left-out.kz](../corpus/keywords/group-left-out.kz)
+```kurz
+// the group declares `total`, which the code after it reads, so a use that leaves out the part `note` fills code that reads a name
+// it never declares: the declaration's error, at its line in the template, and the use reports nothing more
+void note(string s) {
+    print(s)
+}
+
+keyword act <block body> [note <block extra>] {
+    [note("a")
+    total = 2]
+    print(total)
+    body
+    extra
+}
+
+act {
+    print(1)
 }
 ```
 

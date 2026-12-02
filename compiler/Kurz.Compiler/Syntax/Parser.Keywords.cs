@@ -153,10 +153,12 @@ public sealed partial class Parser
 
         public List<(int Open, int Close, KeywordOptional Part)> Groups { get; } = []; // J2: the template's groups, by the indexes of their `[` and `]`
 
-        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null };
+        public List<(string LeftOut, Block Template)> Omissions { get; } = []; // J2: the template read with each set of groups left out (Q-G3 (a))
+
+        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions };
     }
 
-    private static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
+    internal static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
         pattern.SelectMany(e => e switch
         {
             KeywordSlot slot => [slot],
@@ -544,9 +546,53 @@ public sealed partial class Parser
         else
         {
             Learn(keyword);
+            ReadOmissions(keyword);
         }
 
         keyword.State = 2;
+    }
+
+    /// <summary>
+    /// J2: the template read again with each set of its groups left out, as a use that leaves out their parts fills it, so that the code
+    /// of such a use is read where the keyword is declared (record section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a),
+    /// "Every combination"): 2^n - 1 reads for n parts that groups name, the smallest sets first. An error that a read finds is the
+    /// declaration's, at its line in the template, once, naming the parts of the first set that found it, and the template is broken (E1);
+    /// each read that finds none is kept for the checker, which reads it as it reads the template (<see cref="KeywordDeclaration.Omissions"/>).
+    /// </summary>
+    private void ReadOmissions(Keyword keyword)
+    {
+        var parts = keyword.Groups.Select(g => g.Part).Distinct<KeywordOptional>(ReferenceEqualityComparer.Instance).ToList();
+        var reported = new HashSet<Diagnostic>();
+        foreach (var set in Enumerable.Range(1, (1 << parts.Count) - 1).OrderBy(s => System.Numerics.BitOperations.PopCount((uint)s)))
+        {
+            var left = parts.Where((_, i) => (set & (1 << i)) != 0).ToList();
+            var leftOut = LeftOut(left);
+            var bag = new DiagnosticBag();
+            var reader = new Parser(source, [.. Grouped(keyword, p => !left.Any(l => ReferenceEquals(l, p))), new Token(TokenKind.EndOfFile, string.Empty, keyword.CloseToken.Line, keyword.CloseToken.Offset)], bag)
+            {
+                table = table, expansionDepth = 1, statementDepth = 1,
+            };
+            var template = new Block(keyword.Open.Line, reader.ParseStatementsUntil(TokenKind.EndOfFile), keyword.CloseToken.Line);
+            var errors = bag.Items.Where(d => d.IsError || d.IsNotSupported).ToList();
+            if (errors.Count == 0)
+            {
+                keyword.Omissions.Add((leftOut, template));
+                continue;
+            }
+
+            keyword.Broken = true;
+            foreach (var d in errors.Where(reported.Add))
+            {
+                diagnostics.Add(d with { Message = $"{d.Message}, where a use leaves out {leftOut} (J2)" });
+            }
+        }
+    }
+
+    /// <summary>J2: the optional parts a set of groups leaves out, by their first words: <c>the part `else`</c>, <c>the parts `as` and `then`</c>.</summary>
+    internal static string LeftOut(IReadOnlyList<KeywordOptional> parts)
+    {
+        var words = parts.Select(p => $"`{((KeywordWord)p.Elements[0]).Word}`").ToList();
+        return words.Count == 1 ? $"the part {words[0]}" : $"the parts {string.Join(", ", words.SkipLast(1))} and {words[^1]}";
     }
 
     /// <summary>

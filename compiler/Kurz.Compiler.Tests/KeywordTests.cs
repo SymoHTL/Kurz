@@ -159,13 +159,49 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J2: a group that names no optional part of the pattern, `[else` where no part starts with `else`, is `syntax` at its line, and a
         // group inside a group is `not supported`, as an optional part inside another (assumed: the product pass's default, comment
-        // 7258061080, item 5); a word that two parts start with names no one part, and a group that no `]` closes is `syntax` too, and the
-        // template is read at its declaration with every group's code in it, so that an error of that code is the declaration's, with no
-        // use (assumed: the build's readings). A corpus case pins an error's id and line alone (E2), and each refusal of a group shares
+        // 7258061080, item 5); a word that two parts start with names no one part, `syntax` at the group (the owner, 2026-12-02, issue 667,
+        // comment 7338241330), and a group that no `]` closes is `syntax` too, and the template is read at its declaration with every group's
+        // code in it, so that an error of that code is the declaration's, with no use (assumed: the build's readings). A corpus case pins an
+        // error's id and line alone (E2), and each refusal of a group shares
         // both with the `syntax` a list that starts with `else` gets, at the group's line, so a piece of the text is what tells them apart
         var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal((id, line), (error.IsNotSupported ? "not supported" : error.Id, error.Line));
         Assert.Contains(text, error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // read: the group is the right operand of `+`, so the code without it is `print(1 + )`
+    [InlineData("int note(int n) {\n    return n\n}\n\nkeyword act <block body> [note <block extra>] {\n    print(1 + [note(1)])\n    body\n    extra\n}\n\n"
+        + "act {\n    print(2)\n}\n", "syntax", 6, "the part `note`")]
+    // checked: the group declares `y`, which the code after it reads; the error is found by the set {note} and by {note, then}, and named
+    // once, with the smaller set, and the use that leaves `note` out reports nothing more
+    [InlineData("void note(string s) {\n    print(s)\n}\n\nvoid then(int n) {\n    print(n)\n}\n\nkeyword act <block body> [note <block extra>] [then <block more>] {\n"
+        + "    [note(\"a\")\n    y = 2]\n    print(y)\n    body\n    extra\n    [then(1)\n    more]\n}\n\nact {\n    print(1)\n}\n", "unknown-name", 12, "the part `note`")]
+    // checked: a variable of the template's own that only the group reads is never read without it (V5)
+    [InlineData("void note(int n) {\n    print(n)\n}\n\nkeyword act <block body> [note <block extra>] {\n    y = 2\n    body\n    [note(y)\n    extra]\n}\n",
+        "unused-variable", 6, "the part `note`")]
+    // checked: the group's arm is what makes the `match` complete
+    [InlineData("keyword pick <int n> <block body> [else <block rest>] {\n    match n {\n        1 => print(\"one\")\n        [else => print(\"other\")]\n    }\n\n"
+        + "    body\n    rest\n}\n", "match-not-exhaustive", 2, "the part `else`")]
+    public void A_template_is_read_and_checked_at_its_declaration_with_each_set_of_its_groups_left_out(string program, string id, int line, string part)
+    {
+        // J2: the code a use expands with a part left out is read and checked where the keyword is declared, with each set of the groups left
+        // out, and an error such code has and the code with every group has not is the declaration's, at its line in the template (record
+        // section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination"); the control is
+        // A_template_whose_groups_each_leave_code_that_checks_builds_and_its_name_slot_is_the_use_s
+        var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((id, line), (error.Id, error.Line));
+        Assert.EndsWith($", where a use leaves out {part} (J2)", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_template_whose_groups_each_leave_code_that_checks_builds_and_its_name_slot_is_the_use_s()
+    {
+        // J2, the control of the check with groups left out: the variable of the name slot `v`, which only a group reads, is no
+        // `unused-variable` at the declaration, since a use's block may read it, and each use, with `then` and without it, runs (Q-G3 (a))
+        var program = "void then(int x) {\n    print(\"then {x}\")\n}\n\nkeyword hold <int n> [as <name v>] <block body> [then <block more>] {\n    v = n\n    body\n"
+            + "    [then(v)\n    more]\n}\n\nhold 5 as w {\n    print(w)\n} then {\n    print(\"m\")\n}\n\nhold 5 as w {\n    print(w)\n}\n";
+        Assert.Equal(["5", "then 5", "m", "5"], Printed(program, "keyword-group-left-out"));
     }
 
     [Fact]
