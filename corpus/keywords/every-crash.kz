@@ -3,7 +3,7 @@
 // | run 2
 // | run 3
 // | done
-// rules: J15
+// rules: J15, U24
 
 // a crash of a run is the crash of the job's actor, which its supervisor restarts, and the ticks go on: the first run throws after
 // `Count` printed it, and the runs after the restart print theirs; `per node` runs the job on this machine, as a use without it does
