@@ -896,6 +896,19 @@ public sealed class ParserTests
     }
 
     [Fact]
+    public void A_match_that_opens_an_arm_of_a_match_expression_is_a_match_expression()
+    {
+        // C9, issue 709: the arms of a `match` used as a value read a `match` at their start as a `match` used as a value; the arms of a `match`
+        // used as a statement read it as a statement
+        Assert.Equal(
+            "(function int Size(int n) => (match-expression n [((int 1) => (match-expression n [((int 1) => (int 1)) (else => (int 0))])) (else => (int 2))]))",
+            Tree("int Size(int n) => match n {\n    1 => match n {\n        1 => 1\n        else => 0\n    }\n    else => 2\n}"));
+        Assert.Equal(
+            "(match n [((int 1) => (match n [((int 1) => (call print (int 1))) (else => (call print (int 0)))])) (else => (call print (int 2)))])",
+            Tree("match n {\n    1 => match n {\n        1 => print(1)\n        else => print(0)\n    }\n    else => print(2)\n}"));
+    }
+
+    [Fact]
     public void A_match_arm_can_name_an_enum_value_or_break()
     {
         // D12 with C9: an arm names an enum value by its path; C7: `break` as an arm's body inside a loop

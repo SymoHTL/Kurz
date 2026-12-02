@@ -144,7 +144,15 @@ public sealed record RangeExpression(int Line, Expression Start, Expression End,
 public sealed record LambdaExpression(int Line, IReadOnlyList<Parameter> Parameters, Expression? ExpressionBody, Block? BlockBody) : Expression(Line);
 
 /// <summary><c>match</c> used as an expression (C9).</summary>
-public sealed record MatchExpression(int Line, Expression Subject, IReadOnlyList<MatchArm> Arms) : Expression(Line);
+public sealed record MatchExpression(int Line, Expression Subject, IReadOnlyList<MatchArm> Arms) : Expression(Line)
+{
+    /// <summary>
+    /// Issue 709: whether an arm gives a value. A <c>match</c> that opens an arm of a postfix <c>else</c> is the arm's value where one does; where
+    /// every arm leaves, by <c>return</c>, <c>throw</c> or a block, it stays the statement a build of <c>main</c> read it as, so that a program that
+    /// built before builds as it did.
+    /// </summary>
+    public bool GivesValue => Arms.Any(a => a.Body is ExpressionStatement);
+}
 
 public sealed record FieldAssignment(int Line, string Field, Expression Value);
 
