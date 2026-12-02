@@ -2427,7 +2427,8 @@ and sends that cross strings and lists between heaps, the order of one sender's 
 start whose `eventfd` the system refuses. A crash, its escalation and its restart, the end of an actor and of its children
 and the decision of a block of `on crash` hold only the actors they touch (section 6, comment 7194874125, 1): the thread
 that runs an actor's crash holds that actor, and the end of its children holds each child before it ends it, a child that
-runs waiting for its holder to let go of it (`HeldAlone`, `EndChildren`). A crash that passes up, an escalation or the
+runs waiting for its holder to let go of it (`HeldAlone`, `EndChildren`); a fall ends the children before it answers the calls
+its activations run `callee crashed`, so that a caller the answer wakes finds each child ended or ending (`Fall`, U13). A crash that passes up, an escalation or the
 `restart-limit` of a `max N in`, goes to the supervisor as a signal, a block in a heap of its own pushed on the
 supervisor's queue of blocks before the fall of the actor that sends it, moved to the front of its inbox before its blocks
 and taken before its messages, as a BEAM process handles its signals before its messages and Akka keeps its system

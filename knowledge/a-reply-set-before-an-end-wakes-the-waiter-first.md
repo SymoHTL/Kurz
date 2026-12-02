@@ -30,11 +30,19 @@ and `ThreadsTests.An_actor_the_block_of_an_attempt_spawns_has_ended_when_the_cod
 make the old order in every run: their edit of the runtime has the child's thread wait 50 ms between
 the message and the end.
 
-The crash path of an `attempt`'s child sets its reply (`Fall`) before `EndActor` too. There, a
-reference to an actor the block spawned reaches the code that waits only through another actor: a
-probe whose block hands such an actor to another actor and then throws ended with exit 0 in 2 of 3000
-runs on four worker threads. Issue 700 holds it: the order is `Fall`'s, which answers the call each
-activation runs in its loop and ends the children after that loop, for the crash of any actor.
+The crash path set its reply before the end of the children too, for the crash of any actor: `Fall`
+answered the call each activation runs, `callee crashed`, in its loop over the activations, and ended
+the children after that loop (issue 700). For the child of an `attempt`, a reference to an actor the
+block spawned reaches the code that waits only through another actor: a probe whose block hands such an
+actor to another actor and then throws, on four worker threads, ended with exit 0 in 2 of 3000 runs on
+2026-12-02, built by a compiler whose runtime was `main`'s at 52e0c864. `Fall` ends the children
+between two loops: the first does what each activation needs before that end, and the second answers
+the calls. The swap of a reply goes with its answer: a child that waits on a call to the falling actor
+and falls at the same moment waits in its own fall for the answer of a reply its callee swapped first,
+while the end of the children waits for that child's hold.
+`ThreadsTests.A_caller_a_crash_s_answer_wakes_on_worker_threads_finds_the_children_of_the_crashed_actor_ended`
+makes the old order in every run: its edit of the runtime has the falling thread wait 50 ms after each
+answer.
 
 ## How to apply
 
@@ -47,5 +55,7 @@ activation runs in its loop and ends the children after that loop, for the crash
 
 ## What catches it
 
-`compiler-tests`, through the two tests named in "What happened", for the child of an `attempt` and of
-a statement. Another reply set before an end that its waiter reads is a `judgment step` of the review.
+`compiler-tests`, the gate of the `gates` job on Linux, through the three tests named in "What
+happened", for the child of an `attempt` and of a statement, and for a crash. `ThreadsTests` runs no
+program on Windows, so `compiler-windows` runs none of them. Another reply set before an end that its
+waiter reads is a `judgment step` of the review.
