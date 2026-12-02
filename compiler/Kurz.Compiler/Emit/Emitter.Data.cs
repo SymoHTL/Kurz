@@ -63,14 +63,8 @@ public sealed partial class Emitter
     /// <summary>The default written for the field in the slot, in the declaration of the type that declares the field, and the file of that declaration (D7, D11).</summary>
     private (Expression Value, Unit File) FieldDefault(DataSymbol symbol, int slot)
     {
-        var own = symbol.Declaration.PrimaryConstructor ?? [];
-        var inherited = symbol.ConstructorFields.Count - own.Count; // D16: the fields of the body follow, and no slot gives them
-        if (slot < inherited)
-        {
-            return FieldDefault(symbol.Base ?? throw new InvalidOperationException($"`{symbol.Name}` has inherited fields and no base"), slot);
-        }
-
-        return (own[slot - inherited].Default ?? throw new InvalidOperationException($"the field {slot} of `{symbol.Name}` has no argument and no default"), dataOwners[symbol]);
+        var (value, declaring) = symbol.DefaultOf(slot);
+        return (value ?? throw new InvalidOperationException($"the field {slot} of `{declaring.Name}` has no argument and no default"), dataOwners[declaring]);
     }
 
     /// <summary>A data value of these field values: a plain value built in registers, or a block from the allocator that starts with its one count, then the number of its type.</summary>

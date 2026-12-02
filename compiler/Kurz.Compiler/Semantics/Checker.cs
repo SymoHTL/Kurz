@@ -312,6 +312,9 @@ public sealed partial class Checker
         /// <summary>T33: the copy whose body this is, which binds the names of its function's type parameters to its type arguments.</summary>
         public Copy? Copy { get; init; }
 
+        /// <summary>J12, D16: the constants of the fields a body field's initializer reads by name, where the checker folds it for an entry (<see cref="FoldBody"/>).</summary>
+        public IReadOnlyDictionary<string, ConstantArgument>? Folding { get; init; }
+
         /// <summary>F16: the names of the top-level variables, which a top-level function neither reads nor declares.</summary>
         public HashSet<string>? Reserved { get; init; }
 
@@ -941,13 +944,14 @@ public sealed partial class Checker
     /// J12: each entry of a list keywords fill is a value the build computes (record section 9, Q34 (a)): what a parameter's default holds,
     /// a literal, literals that T6 folds and a <c>data</c> value of such values (F12), and a lambda that captures nothing (the owner,
     /// 2026-11-29, issue 667, Q41 asked again, "Capture-free lambda (Recommended)"); a use's expansion may name such a value first, as a
-    /// slot's binding does (J5; assumed: the build's reading). Any other entry is <c>keyword-entry-value</c> at its use.
+    /// slot's binding does (J5; assumed: the build's reading). A <c>data</c> value whose type has fields of its body (D16) is such a value
+    /// where each initializer folds to a constant (<see cref="FoldBody"/>). Any other entry is <c>keyword-entry-value</c> at its use.
     /// </summary>
     private void CheckEntries(ListLiteral list)
     {
         foreach (var entry in list.Items.OfType<KeywordExpression>())
         {
-            if (model.TryTypeOf(entry) is not { IsError: false } || BuildKnown(entry, new HashSet<string>(StringComparer.Ordinal)))
+            if (model.TryTypeOf(entry) is not { IsError: false } || BuildKnown(entry, new Dictionary<string, Constant?>(StringComparer.Ordinal)))
             {
                 continue;
             }
@@ -956,8 +960,11 @@ public sealed partial class Checker
         }
     }
 
-    /// <summary>J12: whether the build computes the value, with <paramref name="known"/> the names an expansion bound to such values before it.</summary>
-    private bool BuildKnown(Expression value, HashSet<string> known)
+    /// <summary>
+    /// J12: whether the build computes the value, with <paramref name="known"/> the names an expansion bound to such values before it, each
+    /// with its constant, or null for a value that is no constant of T6, a <c>data</c> value or a lambda.
+    /// </summary>
+    private bool BuildKnown(Expression value, Dictionary<string, Constant?> known)
     {
         if (model.TryTypeOf(value) is { Constant: not null })
         {
@@ -980,19 +987,100 @@ public sealed partial class Checker
                         return false;
                     }
 
-                    known.Add(name);
+                    known[name] = ConstantOf(bound!, known);
                 }
 
                 return BuildKnown(last.Expression, known);
             case NameExpression n:
-                return known.Contains(n.Name);
+                return known.ContainsKey(n.Name);
             case LambdaExpression l:
                 return model.LambdaOf(l).Captures.Count == 0;
             case CallExpression c:
-                return model.TryCallOf(c) is { Kind: CallKind.DataNew } && c.Arguments.All(a => BuildKnown(a.Value, known));
+                return model.TryCallOf(c) is { Kind: CallKind.DataNew } info && c.Arguments.All(a => BuildKnown(a.Value, known)) && FoldBody(c, info, known);
             default:
                 return false;
         }
+    }
+
+    /// <summary>J12: the constant of T6 a value the build computes holds, through a name an expansion bound to one, or null.</summary>
+    private Constant? ConstantOf(Expression value, IReadOnlyDictionary<string, Constant?> known) =>
+        model.TryTypeOf(value)?.Constant ?? (value is NameExpression n ? known.GetValueOrDefault(n.Name) : null);
+
+    /// <summary>
+    /// J12, D16: whether the build computes the fields of the body of the <c>data</c> value <paramref name="c"/> makes, each initializer read
+    /// again with the constant of each field before it bound to the field's name, as a copy binds a constant parameter's name (T35), so that
+    /// T6 folds it as it folds literals, in the order the value computes them (§4, H4), and the constants recorded for the emitter (the
+    /// owner, 2026-12-02, issue 39, comment 7328350851, "Lay out both as data"); a default its arguments leave to a slot is read as an
+    /// argument is (D11). An initializer that reads a field which holds no such constant, or that folds to none, needs code at run time,
+    /// and so does a body of a generic type *(assumed: the build's readings, as Q34 (a) reads a call's value)*.
+    /// </summary>
+    private bool FoldBody(CallExpression c, CallInfo info, IReadOnlyDictionary<string, Constant?> known)
+    {
+        if (model.HasFoldedBody(c) || info.Result is not DataType type)
+        {
+            return true;
+        }
+
+        var symbol = type.Symbol;
+        var given = symbol.ConstructorFields;
+        var bound = new Dictionary<string, ConstantArgument>(StringComparer.Ordinal);
+        for (var slot = 0; slot < given.Count; slot++)
+        {
+            var argument = info.Binding.Select((s, i) => (s, i)).Where(p => p.s == slot).Select(p => c.Arguments[p.i].Value).FirstOrDefault();
+            var value = argument ?? symbol.DefaultOf(slot).Value;
+            if (argument is null && value is CallExpression made && model.TryCallOf(made) is not null && !BuildKnown(made, new Dictionary<string, Constant?>(StringComparer.Ordinal)))
+            {
+                return false; // D11: a default of the file that makes a `data` value whose body the build does not compute
+            }
+
+            if (value is not null && (argument is null ? model.TryTypeOf(value)?.Constant : ConstantOf(value, known)) is { } constant)
+            {
+                bound[given[slot].Name] = new ConstantArgument(given[slot].Type, AsField(constant, given[slot].Type));
+            }
+        }
+
+        var folded = new Dictionary<string, (Constant Value, KurzType Type)>(StringComparer.Ordinal);
+        foreach (var field in symbol.Chain.SelectMany(owner => symbol.Fields.Where(f => f.Body is not null && ReferenceEquals(symbol.Declaring(f), owner))))
+        {
+            if (symbol.IsGeneric || field.Body!.Value is not { } initializer || Folded(initializer, field.Type, bound, c.Line) is not { } constant)
+            {
+                return false;
+            }
+
+            folded[field.Name] = (constant.Value, constant.Of);
+            bound[field.Name] = new ConstantArgument(field.Type, AsField(constant.Value, field.Type));
+        }
+
+        model.RecordFoldedBody(c, folded);
+        return true;
+    }
+
+    /// <summary>J12: a constant given to a field, written again as a floating-point number where the field holds one, as an integer constant converts (T6).</summary>
+    private static Constant AsField(Constant constant, KurzType field) => constant is IntegerConstant i && Types.IsFloating(field) ? new RealConstant((double)i.Value) : constant;
+
+    /// <summary>
+    /// J12, D16: the constant of T6 a copy of the initializer folds to, read in a frame of its own whose names are the constants of
+    /// <paramref name="bound"/> alone, with what that reading reports dropped; null where it reports an error or folds to no constant.
+    /// </summary>
+    private ConstantArgument? Folded(Expression initializer, KurzType type, IReadOnlyDictionary<string, ConstantArgument> bound, int line)
+    {
+        var around = frame;
+        frame = new Frame { ReturnType = Types.Void, Line = line, Reserved = reservedTopLevel, Folding = bound };
+        Push();
+        Typed typed;
+        try
+        {
+            PushScope();
+            typed = CheckExpression(SyntaxCopy.Copy(initializer, (_, _) => null), type);
+            PopScope();
+        }
+        finally
+        {
+            frame = around;
+        }
+
+        var clean = !Pop(commit: false).Any(d => d.IsError || d.IsNotSupported);
+        return clean && typed.Constant is { } constant ? new ConstantArgument(typed.IsError ? type : typed.Type, constant) : null;
     }
 
     /// <summary>

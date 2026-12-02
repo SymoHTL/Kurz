@@ -899,9 +899,14 @@ address of its code with no environment, so that nothing runs at the program's s
 nothing at run time but its bytes (§9, Q27 (a); the owner, 2026-12-01, issue 39, comment 7326739204, "Build
 it as data now"). A copy of the list that code changes is the program's, made where the change copies the
 list, as for any list other values hold (M3), and a loop that takes the list (U12) empties the places of
-such a copy *(assumed: the build's reading)*. This build says `not supported` to an entry it does not lay
-out so, a string in the room of a `string?` and a `data` value with fields in its body among them, at its
-use *(assumed: (b) of the question on issue 39, comment 7328350851, its default while it is open)*.
+such a copy *(assumed: the build's reading)*. A value of a case of a union that keeps its tag, `"a"` where
+the item is a `string?`, is laid out as the case's number and the value at the room's offset, and a `data`
+value whose type has fields in its body (D16) with each field the constant its initializer folds to, read
+with the fields before it bound to their constants, as a copy binds a constant parameter (T35) (§9, the
+owner, 2026-12-02, issue 39, comment 7338240726, on comment 7328350851, "Lay out both as data"). An
+initializer that folds to no constant, one that calls a function among them, makes its entry
+`keyword-entry-value` at its use, as a call is (Q34 (a)), and this build says `not supported` to a value
+of a union where another union is required, at its use *(assumed: the build's readings)*.
 
 A use anywhere but the top level of the file, in a function, a block, a loop or another keyword's
 template, and a use as an expression, which has no value, are `keyword-entry` at the use, never J11's
@@ -936,6 +941,35 @@ for r in routes {
 }
 
 print(routes.Count)
+```
+
+Case: [keywords/into-rooms.kz](../corpus/keywords/into-rooms.kz)
+```kurz
+// `"a"` and `3` stand in the rooms of a `string?` and an `int?`, and `Twice` is the constant its initializer folds to
+data Tag(string? Text, int? Count, int Base) {
+    pub int Twice = Base * 2
+}
+
+keyword tag <string t> count <int n> into tags {
+    Tag(t, n, n)
+}
+
+keyword bare <int n> into tags {
+    Tag(null, null, n)
+}
+
+List<Tag> tags
+
+tag "a" count 3
+bare 5
+
+for t in tags {
+    text = t.Text ?? "-"
+    count = t.Count ?? -1
+    print("{text} {count} {t.Twice}")
+}
+
+print(tags.Count)
 ```
 
 Case: [keywords/into-away-from-top-level.kz](../corpus/keywords/into-away-from-top-level.kz)

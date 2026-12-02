@@ -621,6 +621,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword neg <int n> into nums {\n    -n\n}\n\nList<int> nums\n\nneg 3\n\nprint(nums.Count)\n", "keyword-entry-value", 7)]
     [InlineData("keyword page <string p> into paths {\n    \"/{p}\"\n}\n\nList<string> paths\n\npage \"a\"\n\nprint(paths.Count)\n", "keyword-entry-value", 7)]
     [InlineData("data P(int X)\n\nkeyword px <P p> into xs {\n    p.X\n}\n\nList<int> xs\n\npx P(1)\n\nprint(xs.Count)\n", "keyword-entry-value", 9)]
+    [InlineData("int Double(int k) => k * 2\n\ndata N(int X) {\n    int Twice = Double(X)\n}\n\nkeyword num <int n> into nums {\n    N(n)\n}\n\nList<N> nums\n\nnum 3\n\nprint(nums.Count)\n", "keyword-entry-value", 13)]
     public void A_template_with_into_ends_in_a_value_the_build_computes(string program, string id, int line)
     {
         // J12: a template with `into` that ends in a declaration, a loop or a call with no value is `keyword-place` at its declaration,
@@ -628,7 +629,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // of "once" and of a keyword with no use); a use of it as an expression reports nothing more where the template ends in a
         // declaration (E1), and is `keyword-entry` at the use where it ends in a call with no value, before the call's type is read (Q36
         // (a); assumed: the build's reading); an entry that is a call of a function, an operator on a name, a string with a hole or a
-        // member read is `keyword-entry-value` at its use, as the build reads no value through a name (assumed: the build's reading of Q34 (a))
+        // member read is `keyword-entry-value` at its use, as the build reads no value through a name (assumed: the build's reading of Q34 (a)),
+        // and so is a `data` value whose body computes a field with a call, which folds to no constant (D16, J12; assumed: the build's reading)
         Assert.Equal((id, line), Error(program));
     }
 
@@ -659,22 +661,42 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void An_entry_the_build_does_not_lay_out_as_data_is_not_supported_at_its_use()
+    public void An_entry_in_a_union_s_room_and_the_fields_of_a_body_are_laid_out_as_data_that_calls_and_loops_read()
     {
-        // J12: an entry converts into its type as a constant converts, and a string in the room of a `string?`, a union that keeps its
-        // tag, is a value the build does not lay out as data; `null` there, the tag of `null` and an empty room, builds (the test of the
-        // list read after calls and loops)
-        Assert.Equal(("not supported", 9), Error("data N(string? Text)\n\nkeyword note <string t> into notes {\n    N(t)\n}\n\nList<N> notes\n\nnote \"a\"\n\nprint(notes.Count)\n"));
+        // J12: a value of a case of a union that keeps its tag is laid out as the case's number and the value at the room's offset, in a
+        // structure of the union's layout, and each field of a body (D16) as the constant its initializer folds to with the fields before
+        // it bound, as T35 binds a constant parameter (the owner, 2026-12-02, issue 39, comment 7328350851, "Lay out both as data"); a
+        // value whose field is such a structure stands in a structure of the same layout, a list's items and a block's fields alike, and
+        // the reads after calls and loops print every entry
+        const string program = "data Tag(string? Text, int? Count, int Base) {\n    pub int Twice = Base * 2\n    pub long Big = Twice + 1\n}\n\n"
+            + "data Shape(int? Side)\ndata Square(string? Name) : Shape\n\n"
+            + "keyword tag <string t> count <int n> into tags {\n    Tag(t, n, n)\n}\n\n"
+            + "keyword bare <int n> into tags {\n    Tag(null, null, n)\n}\n\n"
+            + "keyword square <int s> named <string n> into shapes {\n    Square(s, n)\n}\n\n"
+            + "List<Tag> tags\nList<Shape> shapes\n\ntag \"a\" count 3\nbare 5\ntag \"b\" count 4\nsquare 2 named \"sq\"\n\n"
+            + "int Sum(List<Tag> ts) {\n    mut s = 0\n    for t in ts {\n        s = s + t.Twice + (t.Count ?? 0)\n    }\n\n    return s\n}\n\n"
+            + "for round in [1, 2] {\n    print(Sum(tags))\n}\n\n"
+            + "for t in tags {\n    text = t.Text ?? \"-\"\n    count = t.Count ?? -1\n    print(\"{text} {count} {t.Base} {t.Twice} {t.Big}\")\n}\n\n"
+            + "for sh in shapes {\n    side = sh.Side ?? 0\n    print(side)\n}\n";
+        var compilation = Compile(program);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var data = string.Join("\n", compilation.Program.Ir.Split('\n').Where(l => l.Contains(".entries.", StringComparison.Ordinal) || l.Contains(".entry.", StringComparison.Ordinal)));
+        Assert.True(Regex.IsMatch(data, @"= private unnamed_addr constant \{ i64, i32, i32, \{ \{ "), data); // the items of `tags`, a structure of their types
+        Assert.True(Regex.IsMatch(data, @"\{ i8 [0-9]+, \[0 x i32\] zeroinitializer, i32 3, \[0 x i8\] zeroinitializer \}"), data); // `3` in the room of an `int?`
+        Assert.True(Regex.IsMatch(data, @"= private unnamed_addr constant \{ i64, i32, \{ i8, \[0 x i32\], i32, \[0 x i8\] \}, "), data); // the block of `Square`
+        Assert.Equal(["31", "31", "a 3 3 6 7", "- -1 5 10 11", "b 4 4 8 9", "2"], Printed(program, "keyword-into-rooms"));
+    }
 
-        // a `data` value whose type has a field of its body (D16), which its initializer computes when the value is made, is the other;
-        // the same program with the type's body taken away builds as data
-        const string uses = "\n\nkeyword note <int x> into notes {\n    N(x)\n}\n\nList<N> notes\n\nnote 3\n\nprint(notes.Count)\n";
-        var body = Compile("data N(int X) {\n    int Twice = X * 2\n}" + uses);
-        var error = Assert.Single(body.Diagnostics.Items, d => d.IsError || d.IsNotSupported);
-        Assert.Equal((true, 11), (error.IsNotSupported, error.Line));
-        Assert.Contains("whose fields of its body are computed at run time (J12, D16)", error.Message, StringComparison.Ordinal);
-        var plain = Compile("data N(int X)" + uses);
-        Assert.True(plain.Program is not null, string.Join("; ", plain.Diagnostics.Sorted));
+    [Fact]
+    public void An_entry_of_a_union_where_another_union_is_required_is_not_supported_at_its_use()
+    {
+        // J12: an entry converts into its type as a constant converts, and a value of a union where another union is required is the one
+        // conversion the build does not lay out as data; the same entry where the field is the union the name holds builds
+        const string uses = "\n\nkeyword note <int n> into notes {\n    int | string y = n\n    M(y)\n}\n\nList<M> notes\n\nnote 3\n\nprint(notes.Count)\n";
+        var error = Assert.Single(Compile("data M(int | string | bool V)" + uses).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((true, 10), (error.IsNotSupported, error.Line));
+        Assert.Contains("which the build does not lay out as data (J12)", error.Message, StringComparison.Ordinal);
+        Assert.Equal(["1"], Printed("data M(int | string V)" + uses, "keyword-into-union"));
     }
 
     [Fact]

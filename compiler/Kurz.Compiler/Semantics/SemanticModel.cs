@@ -517,6 +517,7 @@ public sealed class SemanticModel
     private readonly Dictionary<object, VariableSymbol> declarations = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<VariableSymbol, object> declaringNodes = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<CallExpression, CallInfo> calls = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<CallExpression, IReadOnlyDictionary<string, (Constant Value, KurzType Type)>> foldedBodies = new(ReferenceEqualityComparer.Instance);
     private readonly List<FunctionSymbol> copies = [];
     private readonly Dictionary<FunctionSymbol, List<FunctionSymbol>> copiesOf = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<FunctionSymbol> readers = new(ReferenceEqualityComparer.Instance);
@@ -615,6 +616,16 @@ public sealed class SemanticModel
 
     /// <summary>The call's record, null where the checker kept none.</summary>
     internal CallInfo? TryCallOf(CallExpression call) => calls.GetValueOrDefault(call);
+
+    /// <summary>
+    /// J12, D16: the constant each field of the body of the <c>data</c> value the call makes folds to, by the field's name, with the type
+    /// its initializer reads it in, for a value a list keywords fill lays out as data; empty for a call the checker folded no body of.
+    /// </summary>
+    public IReadOnlyDictionary<string, (Constant Value, KurzType Type)> FoldedBodyOf(CallExpression call) => foldedBodies.GetValueOrDefault(call) ?? new Dictionary<string, (Constant, KurzType)>();
+
+    internal bool HasFoldedBody(CallExpression call) => foldedBodies.ContainsKey(call);
+
+    internal void RecordFoldedBody(CallExpression call, IReadOnlyDictionary<string, (Constant Value, KurzType Type)> fields) => foldedBodies[call] = fields;
 
     /// <summary>Every call the checker read in the file, with its record, in no order: R9 reads a type parameter a lambda captures through their type arguments, and reports a ring at the call that gives one.</summary>
     internal IEnumerable<(CallExpression Call, CallInfo Info)> Calls => calls.Select(p => (p.Key, p.Value));

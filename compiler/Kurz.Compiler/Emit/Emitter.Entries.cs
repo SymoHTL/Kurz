@@ -24,8 +24,14 @@ public sealed partial class Emitter
     private HashSet<string>? constantItems;
     private int constantCount;
 
-    /// <summary>An entry's value as constant data: its IR text, written as an operand is, without its type, its type, and the constant it holds, if any.</summary>
-    private sealed record Fixed(string Text, KurzType Type, Constant? Value);
+    /// <summary>
+    /// An entry's value as constant data: its IR text, written as an operand is, without its type, its type, the constant it holds, if any,
+    /// and the IR type of the text where it is not the type's own but a structure of the same layout (<see cref="Layout.Fill"/>).
+    /// </summary>
+    private sealed record Fixed(string Text, KurzType Type, Constant? Value, string? Shape = null);
+
+    /// <summary>J12: a constant as an operand is written, its IR type and its text.</summary>
+    private readonly record struct Laid(string Ir, string Text);
 
     /// <summary>J12: the address of the list's block laid out as constant data, or null for a list no use fills, as <c>[]</c> takes no block.</summary>
     private string EntryList(ListLiteral entries, ListType list)
@@ -37,12 +43,21 @@ public sealed partial class Emitter
 
         var names = new Dictionary<string, Fixed>(StringComparer.Ordinal);
         var element = Ir(list.Element);
-        var items = entries.Items.Select(e => $"{element} {FixedAs(FixedValue(e, names), list.Element, e.Line)}").ToList();
+        var items = entries.Items.Select(e => FixedAs(FixedValue(e, names), list.Element, e.Line)).ToList();
         var count = Number(items.Count);
         var name = $"@\"{unit.Prefix}.entries.{Number(++constantCount)}\"";
-        module.Global($"{name} = private unnamed_addr constant {{ i64, i32, i32, [{count} x {element}] }} {{ i64 {Number(long.MinValue)}, i32 {count}, i32 {count}, [{count} x {element}] [{string.Join(", ", items)}] }}");
+
+        // an item laid out as a structure of the item's layout and another IR type makes the items a structure of their types, which LLVM
+        // lays out as the array of items, each item as large and as aligned as the item type
+        var (type, text) = items.All(i => i.Ir == element)
+            ? ($"[{count} x {element}]", $"[{string.Join(", ", items.Select(i => $"{element} {i.Text}"))}]")
+            : ($"{{ {string.Join(", ", items.Select(i => i.Ir))} }}", $"{{ {string.Join(", ", items.Select(i => $"{i.Ir} {i.Text}"))} }}");
+        module.Global($"{name} = private unnamed_addr constant {{ i64, i32, i32, {type} }} {{ i64 {Number(long.MinValue)}, i32 {count}, i32 {count}, {type} {text} }}");
         return name;
     }
+
+    /// <summary>J12: the IR type of a constant laid out for a <paramref name="type"/>, where it is not the type's own.</summary>
+    private string? Shape(Laid laid, KurzType type) => laid.Ir == Ir(type) ? null : laid.Ir;
 
     /// <summary>J12: the value of an entry, or of a part of one, as constant data, with the names its expansion bound before it.</summary>
     private Fixed FixedValue(Expression e, Dictionary<string, Fixed> names)
@@ -67,7 +82,8 @@ public sealed partial class Emitter
                     };
                     var bound = FixedValue(value, names);
                     var declared = Sub(Model.DeclarationOf(node).Type);
-                    names[name] = new Fixed(FixedAs(bound, declared, value.Line), declared, bound.Value);
+                    var laid = FixedAs(bound, declared, value.Line);
+                    names[name] = new Fixed(laid.Text, declared, bound.Value, Shape(laid, declared));
                 }
 
                 return FixedValue(last.Expression, names);
@@ -83,28 +99,25 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// J12: a <c>data</c> value of constant fields, each the argument bound to its slot or its default (D11): a plain value written in
-    /// place, a block a constant of the module whose count carries the mark, then the number of its type and its fields.
+    /// J12: a <c>data</c> value of constant fields, each the argument bound to its slot or its default (D11), and each field of its body
+    /// the constant its initializer folds to, which the checker read (D16, <c>Checker.FoldBody</c>): a plain value written in place, a
+    /// block a constant of the module whose count carries the mark, then the number of its type and its fields.
     /// </summary>
     private Fixed FixedData(CallExpression c, CallInfo info, Dictionary<string, Fixed> names)
     {
         var type = (DataType)Sub(info.Result);
-        if (type.Symbol.Fields.Any(f => f.Body is not null))
-        {
-            throw Unsupported(c.Line, $"an entry of a list keywords fill of `{type}`, whose fields of its body are computed at run time (J12, D16)");
-        }
-
         var fields = Layout.Fields(type);
-        var values = new string?[fields.Count];
+        var slots = Enumerable.Range(0, fields.Count).Where(i => type.Symbol.Fields[i].Body is null).ToList(); // D16: no slot gives a field of the body
+        var values = new Laid?[fields.Count];
         for (var i = 0; i < c.Arguments.Count; i++)
         {
-            var slot = info.Binding[i];
-            values[slot] = FixedAs(FixedValue(c.Arguments[i].Value, names), fields[slot], c.Arguments[i].Value.Line);
+            var field = slots[info.Binding[i]];
+            values[field] = FixedAs(FixedValue(c.Arguments[i].Value, names), fields[field], c.Arguments[i].Value.Line);
         }
 
-        for (var slot = 0; slot < fields.Count; slot++)
+        for (var slot = 0; slot < slots.Count; slot++)
         {
-            if (values[slot] is null)
+            if (values[slots[slot]] is null)
             {
                 // D11: the default, read in the file that declares the field, a constant or a `data` value of such values (F12)
                 var (written, file) = FieldDefault(type.Symbol, slot);
@@ -112,7 +125,7 @@ public sealed partial class Emitter
                 unit = file;
                 try
                 {
-                    values[slot] = FixedAs(FixedValue(written, new Dictionary<string, Fixed>(StringComparer.Ordinal)), fields[slot], c.Line);
+                    values[slots[slot]] = FixedAs(FixedValue(written, new Dictionary<string, Fixed>(StringComparer.Ordinal)), fields[slots[slot]], c.Line);
                 }
                 finally
                 {
@@ -121,14 +134,29 @@ public sealed partial class Emitter
             }
         }
 
-        var parts = string.Join(", ", fields.Select((f, i) => $"{Ir(f)} {values[i]}"));
-        if (!layout.IsBlock(type))
+        var folded = Model.FoldedBodyOf(c);
+        for (var i = 0; i < fields.Count; i++)
         {
-            return new Fixed(fields.Count == 0 ? "zeroinitializer" : $"{{ {parts} }}", type, null);
+            if (values[i] is null)
+            {
+                // a default of another file that makes a value with a body: the checker of the entry's file folds the bodies its calls make alone
+                var (value, read) = folded.TryGetValue(type.Symbol.Fields[i].Name, out var f) ? f : throw Unsupported(c.Line, $"an entry of a list keywords fill of `{type}`, whose fields of its body are computed at run time (J12, D16)");
+                values[i] = FixedAs(new Fixed(Constant(value, Sub(read), c.Line), Sub(read), value), fields[i], c.Line);
+            }
         }
 
+        var laid = values.Select(v => v!.Value).ToList();
+        var parts = string.Join(", ", laid.Select(v => $"{v.Ir} {v.Text}"));
+        var shaped = laid.Where((v, i) => v.Ir != Ir(fields[i])).Any();
+        if (!layout.IsBlock(type))
+        {
+            return new Fixed(fields.Count == 0 ? "zeroinitializer" : $"{{ {parts} }}", type, null, shaped ? $"{{ {string.Join(", ", laid.Select(v => v.Ir))} }}" : null);
+        }
+
+        // a field laid out as a structure of its layout and another IR type makes the block a structure of the same layout (Layout.Block)
+        var block = shaped ? $"{{ i64, i32{string.Concat(laid.Select(v => ", " + v.Ir))} }}" : layout.Block(type.Symbol);
         var name = $"@\"{unit.Prefix}.entry.{Number(++constantCount)}\"";
-        module.Global($"{name} = private unnamed_addr constant {layout.Block(type.Symbol)} {{ i64 {Number(long.MinValue)}, i32 {Number(layout.Number(type))}{(parts.Length == 0 ? "" : ", " + parts)} }}");
+        module.Global($"{name} = private unnamed_addr constant {block} {{ i64 {Number(long.MinValue)}, i32 {Number(layout.Number(type))}{(parts.Length == 0 ? "" : ", " + parts)} }}");
         return new Fixed(name, type, null);
     }
 
@@ -136,37 +164,47 @@ public sealed partial class Emitter
     /// J12: the constant <paramref name="value"/> where a <paramref name="to"/> is required, as <see cref="Convert"/> converts a value: the
     /// same text for the same type, a function value of the same moves, a derived block as its base and a <c>T?</c> held through an address;
     /// an integer constant written again in a wider integer or a floating-point type; <c>null</c> as the address no value has, or as the
-    /// tag of <c>null</c> with an empty room. Any other conversion, a value into a union's room among them, is <c>not supported</c>.
+    /// tag of <c>null</c> with an empty room; a value of a case of a union that keeps its tag as the case's number and the value in the
+    /// room (<see cref="Layout.Fill"/>; the owner, 2026-12-02, issue 39, comment 7328350851, "Lay out both as data"). Any other
+    /// conversion, a union into another, is <c>not supported</c>.
     /// </summary>
-    private string FixedAs(Fixed value, KurzType to, int line)
+    private Laid FixedAs(Fixed value, KurzType to, int line)
     {
         var from = value.Type;
         if (Types.Same(from, to) || (from is FunctionType ff && to is FunctionType tf && Types.SameMoves(ff, tf))
             || (from is DataType && to is DataType && Types.Assignable(from, to)))
         {
-            return value.Text;
+            return new Laid(value.Shape ?? Ir(to), value.Text);
         }
 
         if (value.Value is IntegerConstant i && (Types.IsInteger(to) || Types.IsFloating(to)))
         {
-            return Constant(Types.IsFloating(to) ? new RealConstant((double)i.Value) : i, to, line);
+            return new Laid(Ir(to), Constant(Types.IsFloating(to) ? new RealConstant((double)i.Value) : i, to, line));
         }
 
         if (value.Value is RealConstant r && Types.IsFloating(to))
         {
-            return Constant(r, to, line);
+            return new Laid(Ir(to), Constant(r, to, line));
         }
 
         if (to is UnionType union && layout.Niche(union) is { } niche)
         {
-            return value.Value is NullConstant ? niche : FixedAs(value, Types.NonNull(union)!, line);
+            return new Laid(Ir(union), value.Value is NullConstant ? niche : FixedAs(value, Types.NonNull(union)!, line).Text);
         }
 
         if (to is UnionType tagged && value.Value is NullConstant && tagged.Cases.Any(c => c is NullType))
         {
             // D9: the number of `null` as the tag and an empty room, as MakeUnion stores them
             var ir = Ir(tagged);
-            return $"{{ i{Number(layout.TagBits(tagged))} {Number(layout.Number(Types.Null))}, {ir[(ir.IndexOf(", ", StringComparison.Ordinal) + 2)..^2]} zeroinitializer }}";
+            return new Laid(ir, $"{{ i{Number(layout.TagBits(tagged))} {Number(layout.Number(Types.Null))}, {ir[(ir.IndexOf(", ", StringComparison.Ordinal) + 2)..^2]} zeroinitializer }}");
+        }
+
+        if (to is UnionType cases && from is not UnionType && Types.CasesFor(from, cases.Cases).SingleOrDefault() is { } held and not NullType and not Semantics.VoidType)
+        {
+            // D9: the number of the case as the tag and the value in the room, as MakeUnion stores them, the case read as Convert reads it
+            var laid = FixedAs(value, held, line);
+            var (ir, text) = layout.Fill(cases, held, laid.Ir, laid.Text);
+            return new Laid(ir, text);
         }
 
         throw Unsupported(line, $"an entry of a list keywords fill, {Types.A(from)} where {Types.A(to)} is required, which the build does not lay out as data (J12)");

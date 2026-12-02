@@ -3096,10 +3096,14 @@ that nothing runs at the program's start. The standard library's `ListRetain`, `
 `ListReserve` and `BytesReserve` change no marked count, `ListShared` reads a marked block as held by others,
 so that a write copies it first, `CopyList` gives it to an actor's heap as it is, the retain and release of a
 `data` family test the mark where a list keywords fill can hold one of its blocks (`HoldsConstants`), and a
-loop that takes such a list empties the places of a copy of it (`Unmarked`). An entry that converts into
-the item type, or a field's, other than as a constant converts, a value other than `null` into the room of a
-union that keeps its tag among them, `"a"` where a `string?` is required, and a `data` value with fields in
-its body are `not supported` at the entry.
+loop that takes such a list empties the places of a copy of it (`Unmarked`). A value of a case of a union
+that keeps its tag, `"a"` where a `string?` is required, is a structure of the union's size and alignment
+with the case's number as its tag and the value at the room's offset (`Layout.Fill`), and a list or a block
+that holds one is a structure of those types, of the same layout. A `data` value with fields in its body
+holds the constant each initializer folds to, which the checker reads again with the fields before it bound
+as constants (`Checker.FoldBody`); an initializer that folds to none makes the entry `keyword-entry-value`.
+An entry that converts into the item type, or a field's, other than as a constant converts, a union into
+another among them, is `not supported` at the entry.
 
 The parser says `not supported` to a repeated part of a
 pattern, an optional part inside another, a group inside a group and an expression slot inside an optional part (J2), and to a
