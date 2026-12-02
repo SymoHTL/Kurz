@@ -392,6 +392,18 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(["1"], Printed(chain64, "keyword-chain-64"));
     }
 
+    [Fact]
+    public void A_use_as_an_expression_past_64_levels_leaves_the_call_around_it_the_arguments_after_its_comma()
+    {
+        // J8, J11, E1: a use as an expression past the depth, in a call's parentheses, ends where its pattern does and stands as an empty
+        // expansion, which reports nothing more, so that the arguments after its `,` stay the call's, as they stay for a use whose pattern
+        // was not read (issue 39, comment 7306859015, "in the `deep` case too"): one error, `keyword-depth` at the use in the first template
+        var program = Chain(64).Replace("keyword k63 {\n    print(1)\n}", "keyword k63 {\n    print(Sum(k64 1, 2))\n}", StringComparison.Ordinal)
+            + "keyword k64 <int n> {\n    n\n}\n\nint Sum(int a, int b) => a + b\n";
+        Assert.DoesNotContain("print(1)", program, StringComparison.Ordinal);
+        Assert.Equal(("keyword-depth", 2), Error(program));
+    }
+
     /// <summary>J12: a keyword whose uses add a route to <c>routes</c>, on lines 1 to 5, the program's own lines from 6.</summary>
     private const string Routes = """
         data Route(string Path, (int) => int Handler)
