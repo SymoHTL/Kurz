@@ -3187,6 +3187,51 @@ public sealed class CheckerTests
         Assert.Contains("after arms that cover every case", Assert.Single(Check("enum Plan { Free }\n\nmatch Plan.Free {\n    Plan.Free => print(1)\n    else => print(2)\n}").Diagnostics.Items).Message);
     }
 
+    private const string PickOfTwo = "int | string Pick(int n) {\n    if n > 0 {\n        return n\n    }\n\n    return \"none\"\n}\n\n";
+
+    private const string PickOfThree = "int | string | bool Pick(int n) {\n    if n > 0 {\n        return n\n    }\n\n    if n < 0 {\n        return true\n    }\n\n    return \"none\"\n}\n\n";
+
+    [Fact]
+    public void The_name_of_else_has_the_cases_no_arm_before_it_took()
+    {
+        // C9 and O5: `else v` binds the cases no arm before it took, one case being that case, as an arm's `int i` binds its case (section 5,
+        // the owner, 2026-12-02, issue 706, comment 7353285204, Q1 and Q2): `v + 1` reads an `int`, and a `match` over `v` lists its cases
+        // alone; with no arm before it, the subject's whole type, whose `v + 1` is an error
+        Assert.Equal("int", TypeOf(PickOfTwo + "x = match Pick(1) {\n    string => 0\n    else v => v + 1\n}\nprint(x)", "x"));
+        Clean(PickOfThree + "mut x = 0\nmatch Pick(1) {\n    bool => print(0)\n    else v => {\n        x = match v {\n            int i => i\n            string => 1\n        }\n    }\n}\nprint(x)");
+        Assert.Equal("int | string", TypeOf(PickOfTwo + "x = match Pick(1) {\n    else v => v\n}\nprint(x)", "x"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(PickOfTwo + "x = match Pick(1) {\n    else v => v + 1\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 17)], Errors(PickOfThree + "mut x = 0\nmatch Pick(1) {\n    string => print(0)\n    else v => {\n        x = match v {\n            int i => i\n        }\n    }\n}\nprint(x)"));
+
+        // over a `T?`, after the `null` arm the name is not null, as every arm after it knows (N3; assumed: Q8 of the product pass, comment
+        // 7353272790), and before it the name is the nullable type
+        const string say = "void Say(string t) {\n    print(t)\n}\n\n";
+        Clean(say + "void Show(string? s) {\n    match s {\n        null => print(0)\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")");
+        Assert.Equal(7, Assert.Single(Errors(say + "void Show(string? s) {\n    match s {\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")")).Line);
+
+        // in a postfix `else`, the cases no arm before it handled (Q2)
+        const string find = "data NotFound\ndata Denied(string Who)\n\nint Len(Denied d) => 1\n\nint | NotFound | Denied Find(int id) {\n    if id == 1 {\n        return NotFound\n    }\n\n    return Denied(\"Ann\")\n}\n\n";
+        Assert.Equal("int", TypeOf(find + "x = Find(1) else {\n    NotFound => 0\n    else v => Len(v)\n}\nprint(x)", "x"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 15)], Errors(find + "x = Find(1) else {\n    else v => Len(v)\n}\nprint(x)"));
+    }
+
+    [Fact]
+    public void The_name_of_else_is_refused_where_it_takes_void_and_no_case_is_left()
+    {
+        // C9 with O10: a `void` among the cases left holds no value for a name, `syntax` at the arm, as a call with a `void` success used as
+        // a value is (section 5, the owner, 2026-12-02, issue 706, comment 7353285204, Q7), the name an error that a read of it does not
+        // report again (E1); a bare `else` takes such cases
+        const string remove = "data NotFound\n\nvoid | NotFound Remove(int id) {\n    if id == 1 {\n        return\n    }\n\n    return NotFound\n}\n\n";
+        Assert.Equal([(ErrorIds.Syntax, 13)], Errors(remove + "match Remove(1) {\n    NotFound => print(0)\n    else v => print(v)\n}"));
+        Assert.Contains("`void` case", ErrorText(remove + "match Remove(1) {\n    NotFound => print(0)\n    else v => print(v)\n}"));
+        Clean(remove + "match Remove(1) {\n    NotFound => print(0)\n    else => print(1)\n}");
+
+        // no case left: the arm is `unreachable-arm`, as a bare `else` there is (C4; assumed: Q5 of comment 7353272790), and the name reports
+        // nothing more; a call that does not type leaves the name unknown, with the call's one error (E1)
+        Assert.Equal([(ErrorIds.UnreachableArm, 12)], Errors(PickOfTwo + "match Pick(1) {\n    int i => print(i)\n    string s => print(s)\n    else v => print(v)\n}"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("x = Nope() else {\n    else v => v\n}"));
+    }
+
     [Fact]
     public void A_declaration_of_a_built_in_data_type_names_the_rule_that_declares_it()
     {

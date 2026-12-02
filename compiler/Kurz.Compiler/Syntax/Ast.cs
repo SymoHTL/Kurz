@@ -201,8 +201,9 @@ public sealed record TypePattern(int Line, TypeSyntax Type, string? Binding) : P
 /// <summary>An arm that names a value (C9, D12): a literal, or a value such as <c>Plan.Free</c>.</summary>
 public sealed record ValuePattern(int Line, Expression Value) : Pattern(Line);
 
-/// <summary>The <c>else</c> arm, which matches whatever no arm before it matched (C9).</summary>
-public sealed record ElsePattern(int Line) : Pattern(Line);
+/// <summary>The <c>else</c> arm, which matches whatever no arm before it matched (C9), optionally binding it as the cases no arm before it
+/// took: <c>else v</c> (issue 706).</summary>
+public sealed record ElsePattern(int Line, string? Binding = null) : Pattern(Line);
 
 /// <summary>One arm. Its body is a statement: an expression, a block, <c>break</c>, <c>return</c> or <c>throw</c>.</summary>
 public sealed record MatchArm(int Line, Pattern Pattern, Statement Body);

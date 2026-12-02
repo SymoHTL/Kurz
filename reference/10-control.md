@@ -862,6 +862,104 @@ have one type, or the `match` is the compile error `type-mismatch`, as a C# swit
 without a natural type is. *(proposed: against a union of the arms' types, which no other
 expression forms on its own)* An arm has no patterns over fields and no conditions.
 
+The last arm can also bind what no arm before it matched, `else v`, as Rust's `v =>` binds it: `v` has
+the cases no arm before it took, one case being that case, as an arm's `int i` has its case (§5, the
+owner, 2026-12-02, issue 706, comment 7353285204, Q1), and in a postfix `else` the cases no arm before
+it handled (O5; Q2 of that comment). Where the cases it takes hold `void` (O10), which no name holds,
+the arm is `syntax`, and a bare `else` takes them (§5, Q7 of that comment). An `else v` where no case
+is left is `unreachable-arm` (C4), after the arm of `null` the name is known not null (N3), and the
+name is read as an arm's name `int i` is, by every rule of a name *(assumed, §5: the product pass's
+defaults Q5, Q8 and Q6, comment 7353272790)*.
+
+Case: [control/match-else-binds.kz](../corpus/control/match-else-binds.kz)
+```kurz
+// `else v` binds what no arm before it matched, the case left, an `int`, which `v + 1` reads
+int | string Pick(int n) {
+    if n > 0 {
+        return n
+    }
+
+    return "none"
+}
+
+int Plus(int n) => match Pick(n) {
+    string => 0
+    else v => v + 1
+}
+
+print(Plus(1))
+print(Plus(0))
+```
+
+Case: [control/match-else-binds-cases.kz](../corpus/control/match-else-binds-cases.kz)
+```kurz
+// the cases no arm before `else v` took are a union of their own, which a `match` lists case by case without `else`
+int | string | bool Pick(int n) {
+    if n > 0 {
+        return n
+    }
+
+    if n < 0 {
+        return true
+    }
+
+    return "none"
+}
+
+void Show(int n) {
+    match Pick(n) {
+        bool => print("flag")
+        else v => {
+            match v {
+                int i => print(i)
+                string s => print(s)
+            }
+        }
+    }
+}
+
+Show(3)
+Show(0)
+Show(-1)
+```
+
+Case: [control/match-else-binds-null.kz](../corpus/control/match-else-binds-null.kz)
+```kurz
+// after the arm of `null`, the name of `else v` is not null, as every arm after it knows
+void Say(string t) {
+    print(t)
+}
+
+void Show(string? s) {
+    match s {
+        null => print("none")
+        else v => Say(v)
+    }
+}
+
+Show(null)
+Show("hello")
+```
+
+Case: [control/match-else-binds-void.kz](../corpus/control/match-else-binds-void.kz)
+```kurz
+// the case `else v` takes is `void`, which holds no value for a name: a bare `else` takes it
+data NotFound
+
+void | NotFound Remove(int id) {
+    if id == 1 {
+        return
+    }
+
+    return NotFound
+}
+
+match Remove(1) {
+    NotFound => print("not found")
+    else v => print(v)
+}
+```
+
 Case: [control/match-unreachable-literal.kz](../corpus/control/match-unreachable-literal.kz)
 
 Case: [control/match-unreachable-else.kz](../corpus/control/match-unreachable-else.kz)

@@ -1,0 +1,18 @@
+// expect: error syntax at 17
+// rules: C9
+
+// the case `else v` takes is `void`, which holds no value for a name: a bare `else` takes it
+data NotFound
+
+void | NotFound Remove(int id) {
+    if id == 1 {
+        return
+    }
+
+    return NotFound
+}
+
+match Remove(1) {
+    NotFound => print("not found")
+    else v => print(v)
+}

@@ -832,7 +832,7 @@ public sealed partial class Parser
             },
             p =>
             {
-                if (p is TypePattern { Binding: { } binding })
+                if (((p as TypePattern)?.Binding ?? (p as ElsePattern)?.Binding) is { } binding)
                 {
                     Declare(binding);
                 }
