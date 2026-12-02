@@ -10490,7 +10490,10 @@ void RootEnded() {
 // activation runs, whose reply it takes the same way, answered `callee crashed`, which wakes its caller (U20), and its stack
 // given back to the pool, so that a caller the answer wakes finds each child of the actor ended or ending; the swap of the reply
 // goes with its answer, since a child that waits on such a call and falls at the same moment waits in its own fall for the answer
-// of a reply the callee swapped first, while the end of the children waits for that child's hold. The inbox's messages are
+// of a reply the callee swapped first, while the end of the children waits for that child's hold. The message each activation
+// runs stands until then: it was copied into the actor's heap at its queueing, and a block's message was made there (`Pending`),
+// holds no reply and stays when `BlockLeft` gives back its child's stack; the heaps freed before the end of the children are those
+// of the messages the actor was building, which no activation runs. The inbox's messages are
 // copied into a new heap, each by the function its call site's table names, and the actor's heap is freed
 // whole but for its first block (`Emptied`). The stack of the activation `kept`, the one that raised, stays
 // out of the pool while a block decides (U29, U25). A block that runs in an activation of the actor, whose throw
