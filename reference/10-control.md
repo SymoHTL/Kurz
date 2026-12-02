@@ -21,9 +21,10 @@ word `else` or `raw`, the line of the name or the word for the body of a `class`
 function outside a type body or of a constructor. The list names the constructs this reference has
 cases or rules for; the rule holds for every other block of the record, an `attempt` or `retry` block,
 an actor body and the block of `every ... run` among them, at the line where the words before the
-block end. It is raised too wherever other text stands where a block's `{` opens, `requires` or
-`ensures` after a function's parameters and the parameters of a test among them, at the line where
-the block should have opened, in the place of `syntax` *(assumed: a reading of the build)*. A method signature inside a type body that ends its
+block end. It is raised too wherever other text stands where a block's `{` opens, at the line where
+the block should have opened, in the place of `syntax` *(proposed: a reading of the build)*, a test's
+parameters in parentheses after its name among it, at the line of the test *(assumed in §11: a reading
+of the build)*, and `requires` or `ensures` after a function's parameters, at the line of the function. A method signature inside a type body that ends its
 line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)
 (the owner, 2026-10-10).
 
