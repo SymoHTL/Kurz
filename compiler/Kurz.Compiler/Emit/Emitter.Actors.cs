@@ -799,21 +799,31 @@ public sealed partial class Emitter
             return answer;
         }
 
-        // U35: on worker threads a result that holds a block crossed into a heap of its own, which the caller copies it out of into its
-        // own heap as its wait returns, and frees (the runtime's `ResultHeap` and `ResultOwn`; section 6, T17 1)
+        return CopiedOut(answer, result, Reply(result), reply);
+    }
+
+    /// <summary>
+    /// U35: the value <paramref name="answer"/> of the type <paramref name="type"/>, which holds a block, read from the reply
+    /// <paramref name="reply"/> of the IR type <paramref name="replyType"/>, a call's or an <c>attempt</c>'s: on worker threads it crossed
+    /// into a heap of its own (the runtime's <c>ResultHeap</c>), which the code that waits copies it out of into its own heap, the reply's
+    /// <see cref="ReplyHeap"/>, as its wait returns, on its own thread, and frees (<c>ResultOwn</c>; section 6, T17 1); on one thread it
+    /// crossed into that heap and stands as it is.
+    /// </summary>
+    private string CopiedOut(string answer, KurzType type, string replyType, string reply)
+    {
         var resultHeap = fn.Value($"call ptr {RuntimeFunction("ResultOwn")}(ptr {reply})");
-        var slot = fn.Alloca(Ir(result), "result");
-        fn.Emit($"store {Ir(result)} {answer}, ptr {slot}");
+        var slot = fn.Alloca(Ir(type), "result");
+        fn.Emit($"store {Ir(type)} {answer}, ptr {slot}");
         var copied = fn.Label("result.copied");
         var kept = fn.Label("result.kept");
         fn.CondBranch(fn.Value($"icmp ne ptr {resultHeap}, null"), copied, kept);
         fn.Block(copied);
-        var callerHeap = fn.Value($"load ptr, ptr {fn.Value($"getelementptr {Reply(result)}, ptr {reply}, i32 0, i32 {Number(ReplyHeap)}")}");
-        fn.Emit($"store {Ir(result)} {Crossed(answer, result, callerHeap)}, ptr {slot}");
+        var callerHeap = fn.Value($"load ptr, ptr {fn.Value($"getelementptr {replyType}, ptr {reply}, i32 0, i32 {Number(ReplyHeap)}")}");
+        fn.Emit($"store {Ir(type)} {Crossed(answer, type, callerHeap)}, ptr {slot}");
         fn.Emit($"call void {StdFunction("HeapFree")}(ptr {resultHeap})");
         fn.Branch(kept);
         fn.Block(kept);
-        return fn.Value($"load {Ir(result)}, ptr {slot}");
+        return fn.Value($"load {Ir(type)}, ptr {slot}");
     }
 
     /// <summary>
@@ -1111,7 +1121,8 @@ public sealed partial class Emitter
     /// value, made as a message's argument crosses (U12), and whose function calls it (<see cref="AttemptRun"/>); a reply in the frame as
     /// a call's, the heap its value crosses back into and the slot of the crash's message beside it (<see cref="AttemptReply"/>); the
     /// message queued with the chain's deadline and no bound of its own (the runtime's <c>Enqueue</c>), and the wait for it
-    /// (<c>Attempted</c>; U49): the block's value as the union's success where the reply holds it, else <c>Crashed</c>, built from the
+    /// (<c>Attempted</c>; U49): the block's value as the union's success where the reply holds it, copied out of its heap of its own on
+    /// worker threads where it holds a block (<see cref="CopiedOut"/>), else <c>Crashed</c>, built from the
     /// crash's message (<see cref="CrashedOf"/>), which is then freed (<c>PendingLeft</c>).
     /// </summary>
     private string EmitAttemptValue(AttemptExpression a)
@@ -1169,6 +1180,11 @@ public sealed partial class Emitter
         fn.CondBranch(fn.Value($"icmp eq ptr {crash}, null"), held, fell);
         fn.Block(held);
         var value = success is Semantics.VoidType ? null : fn.Value($"load {Ir(success)}, ptr {fn.Value($"getelementptr {replyType}, ptr {reply}, i32 0, i32 {Number(ReplyHeap + 2)}")}");
+        if (value is not null && Counted(success))
+        {
+            value = CopiedOut(value, success, replyType, reply);
+        }
+
         fn.Emit($"store {Ir(union)} {MakeUnion(union, success, value)}, ptr {result}");
         fn.Branch(done);
         fn.Block(fell);
@@ -1189,7 +1205,7 @@ public sealed partial class Emitter
     /// <summary>
     /// U46, U50: the IR type of the reply of an <c>attempt</c>, a call's (<see cref="Reply"/>) with the caller's heap at
     /// <see cref="ReplyHeap"/> whatever the block gives, then the slot of the crash's message, at byte 88, where the runtime's
-    /// <c>Fell</c> stores it, then the block's value, where it gives one.
+    /// <c>Fell</c>, or on worker threads <c>FallAnswering</c>, stores it, then the block's value, where it gives one.
     /// </summary>
     private string AttemptReply(KurzType success) => success is Semantics.VoidType
         ? "{ i32, ptr, i64, ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr }"
@@ -1200,7 +1216,8 @@ public sealed partial class Emitter
     /// runtime calls in the child with its state and the message: the block's function value called, the children of the child ended
     /// (the runtime's <c>ChildrenEnded</c>; U13), so that the code the reply wakes reaches none of them, then, as a method's message
     /// (<see cref="MessageRun"/>), the reply taken off the message by the runtime's <c>ReplyTaken</c>, the value moved beside it, a copy of
-    /// its own in the heap of the code that waits where it holds a block (U12), and the reply set (<c>Replied</c>); a value whose waiter
+    /// its own where it holds a block, in the heap of the code that waits on one thread and on worker threads in a heap of its own that
+    /// code copies it out of (<c>ResultHeap</c>; U12, U35), and the reply set (<c>Replied</c>); a value whose waiter
     /// crashed meanwhile is let go of; then the function value and the message's block freed.
     /// </summary>
     private string AttemptRun(Semantics.FunctionType block) => Helper($"attempt.run.{Lower.Mangle(block.Result)}", "void", ["ptr", "ptr"], () =>
@@ -1229,7 +1246,11 @@ public sealed partial class Emitter
             var replyType = AttemptReply(result);
             if (Counted(result))
             {
-                var crossed = Crossed(value, result, fn.Value($"load ptr, ptr {fn.Value($"getelementptr {replyType}, ptr {reply}, i32 0, i32 {Number(ReplyHeap)}")}"));
+                // U12: on one thread the heap of the code that waits; on worker threads a heap of its own, which that code copies the
+                // value out of on its own thread, as a call's result (the runtime's `ResultHeap`; U35, T17 1), since a call of its
+                // chain can allocate in its heap on its actor's thread meanwhile (issue 684)
+                var heap = fn.Value($"call ptr {RuntimeFunction("ResultHeap")}(ptr {reply}, ptr {fn.Value($"getelementptr {replyType}, ptr {reply}, i32 0, i32 {Number(ReplyHeap)}")})");
+                var crossed = Crossed(value, result, heap);
                 Release(value, result);
                 value = crossed;
             }

@@ -2415,8 +2415,8 @@ pause again, since the decision of a block that the top-level code runs makes it
 `NotifyOne`, `WorkerPark`); the last worker to park with nothing pending, no activation asleep, no registration of its poller and no
 restart's pause, wakes the main thread, whose wait then raises `deadlock` (`WorkerPark`, `RootSlept`), a worker counting itself so
 only after its last look at its queues found nothing, so that the main thread counts no worker that goes on with an actor. A message's
-arguments are copied into the receiver's heap at its turn, and a result into the waiter's heap as its wait returns (T17 1:
-`MessageQueued`, `Adopted`, `ResultHeap`, `ResultOwn`); an ended actor's first page is freed once every thread passed a turn since
+arguments are copied into the receiver's heap at its turn, and a result, the value of an `attempt`'s block among them (issue 684),
+into the waiter's heap as its wait returns (T17 1: `MessageQueued`, `Adopted`, `ResultHeap`, `ResultOwn`); an ended actor's first page is freed once every thread passed a turn since
 (T16 2), and a message's heap of its own when the message ends, its memory taken back the same way, once every thread
 passed a turn since (issue 519, comment 7192965131: `Deferred`, `Reclaimed`, `Reclaims`), a worker storing the epoch at its
 turn with a fence of sequential consistency after it (`WorkerTurn`), as the main thread's pin does; a worker that parks puts its
@@ -2568,8 +2568,10 @@ message's argument crosses (U12), queues it with the chain's deadline and no bou
 waits for its reply as a call waits (`Attempted`), with no deadline of its own; the message ends the
 child's children before it sets the reply (`ChildrenEnded`, U13), so that the code the reply wakes finds
 an actor the block spawned ended on worker threads too; the reply holds the
-block's value, copied into the heap of the code that waits, and the child's crash, taken in `Fell` as
-a block's is, puts the copy of the crash in that heap, writes the log line, ends the child and wakes
+block's value, copied into the heap of the code that waits, on worker threads through a heap of its own
+that the code that waits copies it out of on its own thread, as a call's result (`ResultHeap`, `ResultOwn`;
+issue 684), and the child's crash, taken in `Fell` as a block's is, on worker threads written into the
+reply only where the child's fall took it by its swap (`FallAnswering`; issue 685), puts the copy of the crash in that heap, writes the log line, ends the child and wakes
 the waiter, whose code builds `Crashed` as a block's function does and frees the copy
 (`PendingLeft`); an arm of its `else` lets go of the case it takes. A pointer or a view of an atomic type
 that the block takes, or that its value reaches, is `pointer-crosses`, as at a message (U47, U12). What stays `not supported` of
