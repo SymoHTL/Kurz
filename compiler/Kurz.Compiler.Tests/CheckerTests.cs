@@ -9728,6 +9728,12 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Parallel().Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
         Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Parallel().Where(x => x > 1).Select(x => x * 2).Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
         Assert.Empty(Errors(reset + "mut other = [4]\nprint(xs.Parallel().Aggregate(Reset(mut other, mut keep), (a, b) => a + b))\nprint(other.Count)\n"));
+
+        // Z10: a body runs where the view is read, after the seed, and reads what it captured in place, so a seed that changes a list a
+        // body reads is `changed-while-held` too; a list the bodies read and the seed leaves is clean
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(reset + "mut zs = [5]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut zs, mut keep), (a, b) => a + b))\n"));
+        Assert.Contains("a lambda that reads `zs`", ErrorText(reset + "mut zs = [5]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut zs, mut keep), (a, b) => a + b))\n"), StringComparison.Ordinal);
+        Assert.Empty(Errors(reset + "zs = [5]\nmut other = [4]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut other, mut keep), (a, b) => a + b))\nprint(other.Count)\n"));
     }
 
     [Fact]

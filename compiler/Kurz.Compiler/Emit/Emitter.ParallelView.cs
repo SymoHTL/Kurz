@@ -37,61 +37,79 @@ public sealed partial class Emitter
     /// </summary>
     private (string List, bool Owned) ViewItems(Expression view)
     {
+        var (source, stages) = ViewParts(view);
+        return RunView(source, stages);
+    }
+
+    /// <summary>A member of a view's chain that gives a view: its call, the type of the items it reads and the function value its argument made.</summary>
+    private sealed record ViewStage(CallExpression Call, CallInfo Info, KurzType Element, string Function);
+
+    /// <summary>
+    /// D11, Z10: what a view's chain gives before the read runs, in the order written: the list the view is made of, read as any
+    /// expression is, borrowed, and the function value of each <c>Select</c>, <c>Where</c> and <c>OrderBy</c>, whose bodies run only
+    /// where the view is read (<see cref="RunView"/>), after the read's own arguments.
+    /// </summary>
+    private (string Source, List<ViewStage> Stages) ViewParts(Expression view)
+    {
         var c = (CallExpression)Unwrap(view);
         var info = Model.CallOf(c);
         var receiver = ViewReceiver(c);
         if (info.Kind == CallKind.ViewOpen)
         {
-            return (EmitExpression(receiver), false);
+            return (EmitExpression(receiver), []);
         }
 
-        var (source, owned) = ViewItems(receiver);
+        var (source, stages) = ViewParts(receiver);
         var element = ((ParallelViewType)TypeOf(receiver)).Element;
-        var input = new ListType(element);
-        string made;
-        switch (info.Kind)
+        KurzType result = info.Kind switch
         {
-            case CallKind.ViewWhere:
+            CallKind.ViewWhere => Types.Bool,
+            CallKind.ViewSelect => ((ParallelViewType)TypeOf(c)).Element,
+            CallKind.ViewOrderBy => ((FunctionType)TypeOf(c.Arguments[0].Value)).Result,
+            _ => throw new InvalidOperationException($"{info.Kind} gives no parallel view at line {c.Line}"),
+        };
+        var function = Arguments(c, info, _ => new FunctionType([element], result), _ => false, _ => null, cConvention: false, owned: false).Single();
+        stages.Add(new ViewStage(c, info, element, function));
+        return (source, stages);
+    }
+
+    /// <summary>Z10: the bodies of a view's chain over its items, one member's after another, each over the list the member before it gave.</summary>
+    private (string List, bool Owned) RunView(string source, List<ViewStage> stages)
+    {
+        var owned = false;
+        foreach (var stage in stages)
+        {
+            var input = new ListType(stage.Element);
+            if (stage.Info.Kind == CallKind.ViewOrderBy)
+            {
+                // X8, Z11: the sort's own list, a block it copies where another value holds it (M3)
+                var key = ((FunctionType)TypeOf(stage.Call.Arguments[0].Value)).Result;
+                if (!owned)
                 {
-                    var test = Arguments(c, info, _ => new FunctionType([element], Types.Bool), _ => false, _ => null, cConvention: false, owned: false).Single();
-                    made = fn.Value($"call ptr {WhereHelper(input)}(ptr {source}, {test})");
-                    break;
+                    Retain(source, input);
                 }
 
-            case CallKind.ViewSelect:
-                {
-                    var result = ((ParallelViewType)TypeOf(c)).Element;
-                    var selector = Arguments(c, info, _ => new FunctionType([element], result), _ => false, _ => null, cConvention: false, owned: false).Single();
-                    made = Selected(source, element, result, selector);
-                    break;
-                }
+                var place = fn.Alloca("ptr", "ordered");
+                fn.Emit($"store ptr {source}, ptr {place}");
+                fn.Emit($"call void {SortByHelper(input, key, stage.Call.Line)}(ptr {place}, {stage.Function})");
+                source = fn.Value($"load ptr, ptr {place}");
+                owned = true;
+                continue;
+            }
 
-            case CallKind.ViewOrderBy:
-                {
-                    // X8, Z11: the sort's own list, a block it copies where another value holds it (M3)
-                    var key = ((FunctionType)TypeOf(c.Arguments[0].Value)).Result;
-                    var keySelector = Arguments(c, info, _ => new FunctionType([element], key), _ => false, _ => null, cConvention: false, owned: false).Single();
-                    if (!owned)
-                    {
-                        Retain(source, input);
-                    }
+            var made = stage.Info.Kind == CallKind.ViewWhere
+                ? fn.Value($"call ptr {WhereHelper(input)}(ptr {source}, {stage.Function})")
+                : Selected(source, stage.Element, ((ParallelViewType)TypeOf(stage.Call)).Element, stage.Function);
+            if (owned)
+            {
+                Release(source, input);
+            }
 
-                    var place = fn.Alloca("ptr", "ordered");
-                    fn.Emit($"store ptr {source}, ptr {place}");
-                    fn.Emit($"call void {SortByHelper(input, key, c.Line)}(ptr {place}, {keySelector})");
-                    return (fn.Value($"load ptr, ptr {place}"), true);
-                }
-
-            default:
-                throw new InvalidOperationException($"{info.Kind} gives no parallel view at line {c.Line}");
+            source = made;
+            owned = true;
         }
 
-        if (owned)
-        {
-            Release(source, input);
-        }
-
-        return (made, true);
+        return (source, owned);
     }
 
     /// <summary>Z9: <c>Select</c>, a new list of the result the body makes for each item, in the items' order, each held by the list as the body gave it.</summary>
@@ -118,8 +136,23 @@ public sealed partial class Emitter
     private string? EmitViewRead(CallExpression c, CallInfo info)
     {
         var receiver = ViewReceiver(c);
-        var (list, owned) = ViewItems(receiver);
+        var (source, stages) = ViewParts(receiver);
         var element = ((ParallelViewType)TypeOf(receiver)).Element;
+        if (info.Kind == CallKind.ViewAggregate)
+        {
+            // D11, Z10: the read's own arguments run before it, so the seed runs before any body of the view, which runs where the read
+            // does; C#'s two forms, folded in the items' order through the list's own fold (X12), from the seed or from the first item
+            var read = (List: "", Owned: false);
+            var folded = EmitAggregate(c, info, new ListType(element), () => (read = RunView(source, stages)).List);
+            if (read.Owned)
+            {
+                Release(read.List, new ListType(element));
+            }
+
+            return folded;
+        }
+
+        var (list, owned) = RunView(source, stages);
         var item = Ir(element);
         string? value = null;
         switch (info.Kind)
@@ -173,11 +206,6 @@ public sealed partial class Emitter
                     value = fn.Value($"load i1, ptr {answer}");
                     break;
                 }
-
-            case CallKind.ViewAggregate:
-                // C#'s two forms, folded in the items' order through the list's own fold (X12), from the seed or from the first item
-                value = EmitAggregate(c, info, new ListType(element), list);
-                break;
 
             case CallKind.ViewMin or CallKind.ViewMax:
                 {

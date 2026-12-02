@@ -288,8 +288,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// The values of variables the expression's value is: a variable, a path of fields from one, an item of a list it holds, either
-    /// side of <c>??</c>, the value of an arm, the variables a lambda reads (F15) and the list a parallel view reads (Z9); any other
-    /// expression makes a new value.
+    /// side of <c>??</c>, the value of an arm, the variables a lambda reads (F15), and the list a parallel view reads with the variables
+    /// its bodies read (Z9, Z10); any other expression makes a new value.
     /// </summary>
     private IReadOnlyList<Held> HeldBy(Expression e)
     {
@@ -321,7 +321,9 @@ public sealed partial class Checker
                 return Captured(l);
             case CallExpression { Callee: MemberAccess { Conditional: false } v } c when model.HasCall(c)
                 && model.CallOf(c).Kind is CallKind.ViewOpen or CallKind.ViewSelect or CallKind.ViewWhere or CallKind.ViewOrderBy:
-                return HeldBy(v.Target); // Z9, M7: a parallel view reads the list it was opened on at the read that ends it, as the list's member would
+                // Z9, Z10, M7: a parallel view reads the list it was opened on, and its bodies what they captured, where the read that ends
+                // it runs, after the read's own arguments, as the list's own member reads its list
+                return [.. HeldBy(v.Target), .. c.Arguments.SelectMany(a => HeldBy(a.Value))];
             default:
                 return [];
         }

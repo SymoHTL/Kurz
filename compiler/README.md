@@ -2320,6 +2320,8 @@ its selector's results; `ToList` gives the last such list, or the view's list wi
 where no member made one, a `for` loop reads that list as a list's loop does, `ForEach`, `Sum`, `Any`
 and `All` call their body on each item in the input's order, `Any` and `All` ending at the first item
 that settles them, and `Aggregate` folds the list through the list's own fold, in both its forms (X12). Each list a member made is released once the member after it has read it.
+Each member's body is made where it stands, in the order written, and the bodies run where the view is
+read, after the read's own arguments, so that the seed of `Aggregate` runs before them (D11, Z10).
 No thread, split or heap is made for the view (issue 525, comment 7250308116, Q15 (a), which the owner
 chose in comment 7253279135; the record's section 6, "Threads").
 

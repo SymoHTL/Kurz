@@ -608,7 +608,10 @@ print(xs.Parallel().Where(x => x > 1).Aggregate(Reset(mut xs), (a, b) => a + b))
 
 A view's bodies run where it is read, as a PLINQ query runs where it is enumerated, and a second
 read of one view is a compile error, section 12's check of single use (§6, "What a view gives", the
-owner, 2026-11-13, issue 525, comment 6850177383, Q2, "Lazy, run at read"). This build reads a view
+owner, 2026-11-13, issue 525, comment 6850177383, Q2, "Lazy, run at read"). A read's own arguments,
+the seed of `Aggregate` among them, run before it, as a call's arguments do (D11), and so before any
+body of the view runs, while each body is made where it stands, in the order written *(assumed: what
+"run at read" gives a read's arguments, which no answer named; §6)*. This build reads a view
 in the expression that makes it, before one of its members or as the collection of a `for` loop, and
 says `not supported` to a view that stands anywhere else, a variable's value, an argument or a result
 among them, so that no view is read twice *(assumed: how this build reads the rule, as Z1 reads the
@@ -624,6 +627,22 @@ build reads Q15 (a), not put to the owner)*.
 Case: [parallel/view-sum.kz](../corpus/parallel/view-sum.kz)
 
 Case: [parallel/view-any-all.kz](../corpus/parallel/view-any-all.kz)
+
+Case: [parallel/view-seed-first.kz](../corpus/parallel/view-seed-first.kz)
+```kurz
+int Seed() {
+    print("seed")
+    return 0
+}
+
+xs = [1, 2]
+
+// the seed is an argument of the read, so it runs before the read, and the body of `Where` runs where the view is read
+print(xs.Parallel().Where(x => {
+    print("where {x}")
+    return x > 0
+}).Aggregate(Seed(), (a, b) => a + b))
+```
 
 ### Z11 (decided, §6) The order of the results
 
