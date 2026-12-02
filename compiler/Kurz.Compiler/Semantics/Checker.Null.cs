@@ -32,6 +32,9 @@ internal sealed class LoopExits
     /// <summary>C11: the type written or expected around a <c>loop</c> used as a value, which each <c>break</c>'s value fits.</summary>
     public KurzType? Expected { get; init; }
 
+    /// <summary>C11: a <c>loop</c> used as a statement, which drops its value, so that a <c>break</c>'s call with a <c>void</c> success gives none.</summary>
+    public bool Dropped { get; init; }
+
     /// <summary>C11: the type and the line of each <c>break v</c> of a <c>loop</c>, in their order.</summary>
     public List<(KurzType Type, int Line)> Values { get; } = [];
 
@@ -340,7 +343,7 @@ public sealed partial class Checker
     /// condition and ends only through a <c>break</c> of its own that can be reached, as a <c>while true</c> does; <paramref name="final"/>
     /// is what the reading that stands found at its <c>break</c>s, their values among them.
     /// </summary>
-    private bool CheckLoop(Expression? condition, Block body, Action? round, bool endless, KurzType? expected, out LoopExits final)
+    private bool CheckLoop(Expression? condition, Block body, Action? round, bool endless, KurzType? expected, out LoopExits final, bool dropped = false)
     {
         var head = frame.Known;
         var before = frame.Moves; // U12: a round starts with what the rounds before it may have moved, which a read meets as moved in an earlier round
@@ -366,7 +369,7 @@ public sealed partial class Checker
                 (whenTrue, whenFalse) = ConditionTests(condition, calls);
             }
 
-            var exits = new LoopExits { Valued = endless, Expected = expected };
+            var exits = new LoopExits { Valued = endless, Expected = expected, Dropped = dropped };
             frame.Loops.Add(exits);
             frame.Known = tested.Union(whenTrue);
             frame.LoopDepth++;

@@ -613,10 +613,13 @@ issue 667, comment 7240123573, Q25 (a)), are other keywords, which no file decla
 declared once in a file. Each of these is `keyword-redefined` at the word. The words `retry` and `every`
 are no names in any file (§9, Q25 (a)), and a keyword's word is no name in its file, in the same places
 (§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)): before `=`, where an expression
-stands, `retry(3)` among it, and as the name a declaration, a parameter or a lambda's parameter gives,
+stands, and as the name a declaration, a parameter or a lambda's parameter gives,
 each is `reserved-word` at its line (L12); so is either word, and a keyword in its file, as the name of
 a member after `.` or `?.` and of a field after `with` or `equal by`, `s.retry` among it (§9, the owner,
 2026-11-29, issue 39, comment 7253278867, Q1). A use of `every` is no such name: it is `not supported` (J14).
+Since `std/` declares `retry` (J14), the word starts a use where a use of a file's keyword starts (J3,
+J11), so that `retry(3)` at the start of a statement is a use that lacks its block, `keyword-no-match`,
+as a use of a file's keyword is *(assumed: §9, R3 of the product pass, issue 667, comment 7342498754)*.
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -657,8 +660,9 @@ print(s.retry)
 A keyword is declared by a package that has the grant `keywords`, and a package that uses its keywords
 needs nothing (§9, the owner, 2026-10-30, "Definer, `allow keywords`"). While the build reads no
 `project.kz`, only `std/` and a case whose header grants `keywords`, `// allow: keywords` as `raw`'s is
-(R7), may declare a keyword (§9, Q15 (a)); this build's `std/` declares no keyword (J14), so that a case's
-header line is the one grant it reads. A declaration without the grant is `keyword-grant` at its line.
+(R7), may declare a keyword (§9, Q15 (a)); the build grants it to `std/`, which declares `retry` (J14),
+and a case's header line is the one grant it reads for a program. A declaration without the grant is
+`keyword-grant` at its line.
 
 Case: [keywords/no-grant.kz](../corpus/keywords/no-grant.kz)
 ```kurz
@@ -863,12 +867,148 @@ line (§9, Q8, "In the prelude"); `pub keyword` makes a keyword visible outside 
 `keyword retry <int times> [as <name n>] <detached block body> [else <block fallback>]`, its template a
 loop over `attempt`, and the one `retry`, §6's form with no count retired (§9, the owner, 2026-11-28, issue
 667, comment 7236862510, Q19 (a) of comment 7229762585; its name slot and its detached body, the owner,
-2026-11-28, comment 7240123573, Q23 (a) and Q24 (a)). `std/` declares no keyword, and the build reads no package,
-so that a use of `retry`, `retry 3 { ... }` or the retired `retry { ... }`, is `not supported`, and so is a
-use of `every`, `every 5min { ... }`, at the use (§9, the owner, 2026-11-28, issue 667, comment 7243136952,
-Q29 (a)). While `std/` declares no keyword, `retry` starts a use where a number or a name follows it on
-its line, and `every` where a number, with a unit or none, or a name does; where none of these follows,
-nor a `{` after `retry`, the word stands where a name of an expression does, `reserved-word` (J9),
-`retry(3)` and `retry (n) { ... }` among it *(assumed: the build's reading)*.
+2026-11-28, comment 7240123573, Q23 (a) and Q24 (a)). The build's `std/` declares `retry`, which every file
+uses with no grant and no `use` line, as it sees the types of the prelude (W1); it reads no package, and
+`std/` declares no `every`, so that a use of `every`, `every 5min { ... }`, is `not supported` at the use
+(§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)), a use starting where a number, with a
+unit or none, or a name follows the word on its line, and the word standing where a name of an expression
+does, `reserved-word` (J9), elsewhere *(assumed: the build's reading)*.
 
-No case: `std/` declares no keyword, and the build reads no package.
+A use of `retry` runs its body in an `attempt` (U46) at most `times` times in all, with no pause between
+the runs; a run fails where its `attempt` gives `Crashed`, a throw of the body, `callee-crashed`,
+`actor-gone` and `call-timeout` among them, and once the chain's deadline passed a further run is
+dropped at once; `as n` counts the runs from 1; with `else`, the value is the body's or the fallback's,
+and the fallback reads nothing of the crash; with no `else`, the value is the last run's union, its
+`Crashed` going on as an `attempt`'s does (O2, O3); a count under 1, a literal among them, is
+`retry-count` at the use, before the body runs; and each failed run writes its own `Error` log line, as
+an `attempt` does (U50) (§9, the owner, 2026-11-29, issue 667, comment 7247937713, rules 1 to 8). A body
+that calls an actor or sends to one, in the body or through a function or a method of the file that it
+calls, at any depth, is `not supported` at the body's call (§9, same comment, "No actor messages in
+body"). The count is checked by a function of `std/` with no `pub`, which no file names and the
+expansion reaches (§9, the owner, 2026-12-02, issue 667, comment 7338241330, Q9). The error line of
+`retry-count` names the use's file and line, with no text after it, a crash inside that function names
+the use's line, and a run past the chain's deadline is dropped by its `attempt`'s own check, `call-timeout`
+at the use (U49) *(assumed: §9, R1, R2 and R4 of the product pass, comment 7342498754)*. The template
+breaks out of a `loop` (C11) with the `attempt` of the last run and, at every other run, with an
+`attempt` whose `else` takes the next run, so that the body stands in two `attempt`s, the second a copy
+(J4), whose error is reported once; a body of one expression gives its value, a body of more statements
+none (U48); where no union type is written or expected, the last run's `Crashed` goes on from the use,
+as a `loop`'s breaks give their cases (C11), a `match` that reads the use among such places, and a
+written union keeps it; and the body of a lambda value that the body calls, and of a function of `std/`,
+is not walked for messages *(assumed: §9, the build's readings)*.
+
+Case: [keywords/retry-value.kz](../corpus/keywords/retry-value.kz)
+```kurz
+// a run that throws is a failed run, and the body runs again with the run's number, at most three times in all
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 3 as k {
+    Work(k)
+} else {
+    0
+}
+print(x)
+
+// `as attempt` names the number too, and a body with no value stands as a statement
+retry 2 as attempt {
+    print("try {attempt}")
+} else {
+    print("no")
+}
+```
+
+Case: [keywords/retry-else.kz](../corpus/keywords/retry-else.kz)
+```kurz
+// the last run crashed too, and the value of `else` stands, which reads nothing of the crash
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+y = retry 2 as k {
+    Work(k)
+} else {
+    -1
+}
+print(y)
+```
+
+Case: [keywords/retry-crash.kz](../corpus/keywords/retry-crash.kz)
+```kurz
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+// with no `else` the value is the last run's union, whose `Crashed` a written union type keeps
+int | Crashed<string | RuntimeError> r = retry 2 {
+    Work(1)
+}
+match r {
+    int v => print(v)
+    Crashed<string | RuntimeError> c => print("crashed")
+}
+```
+
+Case: [keywords/retry-count.kz](../corpus/keywords/retry-count.kz)
+```kurz
+// a count under 1, a literal among them, is `retry-count` at the use, before the body runs
+retry 0 {
+    print("never")
+} else {
+    print("never either")
+}
+```
+
+Case: [keywords/retry-deadline.kz](../corpus/keywords/retry-deadline.kz)
+```kurz
+// the thread held for `d`, with no call and no wait
+void Hold(duration d) {
+    instant start = instant.Now
+    while start.Elapsed < d {
+    }
+}
+
+// the chain's deadline passed before the first run, whose `attempt` drops it by its own check and raises `call-timeout` at the use
+within 100ms {
+    Hold(150ms)
+    v = retry 3 {
+        1
+    } else {
+        0
+    }
+
+    print(v)
+}
+```
+
+Case: [keywords/retry-jump.kz](../corpus/keywords/retry-jump.kz)
+```kurz
+// the body is a detached block, run inside `attempt`, whose `return` would end the attempt's block
+int First() {
+    x = retry 2 {
+        return 1
+    } else {
+        0
+    }
+
+    return x
+}
+
+print(First())
+```

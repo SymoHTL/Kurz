@@ -6241,7 +6241,7 @@ name in them, a second one, and a block that does not open on the line of its pa
 it (J14; §9, Q19 (a)), which keep a crash to a piece of
 code, have no rule here but where `attempt` is a name, and where, inside a header's brackets, arms, blocks and
 parentheses, it is the block's word again, but for `attempt`'s block, whose rules are U46 to U50, and
-`compiler/README.md` says what the build does with `retry`'s, while `retry` is a name nowhere, `reserved-word`
+`retry`'s, whose rules are J14's, while `retry` is a name nowhere, `reserved-word`
 where a name stands (J9; §9, the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)); in
 the condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a `match` `attempt` is a
 name, so that a variable of that name stands there, as a struct literal is no condition in Rust *(assumed: §6, the
@@ -7545,8 +7545,10 @@ function around the `attempt` nor the `Reason` of the actor whose code runs it *
 case, and a file's own type of that name is `redeclared` (V9); in the arms of an `attempt`'s `else`, `Crashed` written
 with no type arguments names that case, as the record's sample in §6 writes `Crashed c` *(assumed: a reading of the
 build, proposed with this record and not put to the owner)*. `retry`, a loop over `attempt` and the keyword of `std/`
-(J14; §9, the owner, 2026-11-28, issue 667, comment 7236862510, Q19 (a)), is `not supported`: this build's `std/`
-declares no keyword, and how its attempts' calls are told apart is open (§14).
+(J14; §9, the owner, 2026-11-28, issue 667, comment 7236862510, Q19 (a)), runs its body in an `attempt` for each
+run, and a body that sends a message to an actor is `not supported`, since how its attempts' calls are told apart is
+open (§14; §9, the owner, 2026-11-29, issue 667, comment 7247937713). A block of an `attempt` that holds one block
+alone is read as that block, the body of `retry` among such blocks (J14) *(assumed: §9, the build's reading)*.
 
 Case: [actors/attempt-crash.kz](../corpus/actors/attempt-crash.kz)
 ```kurz
@@ -7659,6 +7661,74 @@ void Read(int n) {
 
 Read(1)
 Read(2)
+```
+
+Case: [keywords/retry-value.kz](../corpus/keywords/retry-value.kz)
+```kurz
+// a run that throws is a failed run, and the body runs again with the run's number, at most three times in all
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 3 as k {
+    Work(k)
+} else {
+    0
+}
+print(x)
+
+// `as attempt` names the number too, and a body with no value stands as a statement
+retry 2 as attempt {
+    print("try {attempt}")
+} else {
+    print("no")
+}
+```
+
+Case: [keywords/retry-else.kz](../corpus/keywords/retry-else.kz)
+```kurz
+// the last run crashed too, and the value of `else` stands, which reads nothing of the crash
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+y = retry 2 as k {
+    Work(k)
+} else {
+    -1
+}
+print(y)
+```
+
+Case: [keywords/retry-crash.kz](../corpus/keywords/retry-crash.kz)
+```kurz
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+// with no `else` the value is the last run's union, whose `Crashed` a written union type keeps
+int | Crashed<string | RuntimeError> r = retry 2 {
+    Work(1)
+}
+match r {
+    int v => print(v)
+    Crashed<string | RuntimeError> c => print("crashed")
+}
 ```
 
 ### U47 (assumed, §6) What the block of an `attempt` takes

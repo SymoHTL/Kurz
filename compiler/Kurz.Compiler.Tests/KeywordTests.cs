@@ -344,11 +344,88 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("print(1)\n\nevery 5 {\n    print(2)\n}\n", 3)]
     public void A_use_of_every_is_not_supported_at_the_use(string program, int line)
     {
-        // J14: this build's `std/` declares no keyword `every`, so that a use of it is `not supported` at the use, as a use of `retry` is,
-        // and no `reserved-word` (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)); the use is passed
-        // over with its block, so the program reports nothing more (E1); `every` with no number or name after it stays no name
+        // J14: this build's `std/` declares no keyword `every`, so that a use of it is `not supported` at the use, and no `reserved-word`
+        // (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952, Q29 (a)); the use is passed over with its block, so
+        // the program reports nothing more (E1); `every` with no number or name after it stays no name
         // (`ParserTests.The_word_of_a_keyword_of_std_is_no_name`)
         Assert.Equal(("not supported", line), Error(program));
+    }
+
+    /// <summary>A function whose first two calls throw, the line the program after it starts at, 9.</summary>
+    private const string Flaky = "int Work(int w) {\n    print(\"work {w}\")\n    if w < 3 {\n        throw \"fail {w}\"\n    }\n\n    return w * 10\n}\n\n";
+
+    [Fact]
+    public void A_use_of_retry_runs_its_body_in_an_attempt_at_most_its_count_of_times()
+    {
+        // J14: `std/`'s `retry`, which every file uses with no grant: the body runs until a run gives no `Crashed`, at most `times` times,
+        // `as` naming the run's number from 1, `as attempt` among the names (Q6, Q23 (a)), and `else` gives the value where the last run
+        // crashed too (record section 9, the owner, 2026-11-29, issue 667, comment 7247937713, rules 1 to 5); a body of no value stands
+        // as a statement
+        var program = Flaky + "x = retry 3 as k {\n    Work(k)\n} else {\n    0\n}\nprint(x)\ny = retry 2 as k {\n    Work(k)\n} else {\n    -1\n}\nprint(y)\n"
+            + "retry 2 as attempt {\n    print(\"try {attempt}\")\n} else {\n    print(\"no\")\n}\n";
+        Assert.Equal(["work 1", "work 2", "work 3", "30", "work 1", "work 2", "-1", "try 1"], Printed(program, "keyword-retry"));
+    }
+
+    [Fact]
+    public void A_use_of_retry_with_no_else_gives_the_last_run_s_crash_as_an_attempt_does()
+    {
+        // J14: with no `else`, the value is the last run's union, whose `Crashed` a written union keeps and which goes on to the function's
+        // caller where none is written, as an `attempt`'s does (rule 6 of comment 7247937713); at the top level it has no caller (O9)
+        var kept = Flaky + "int | Crashed<string | RuntimeError> r = retry 2 {\n    Work(1)\n}\nmatch r {\n    int v => print(v)\n    Crashed<string | RuntimeError> c => print(\"crashed\")\n}\n";
+        Assert.Equal(["work 1", "work 1", "crashed"], Printed(kept, "keyword-retry-crash"));
+        Assert.Equal(("unlisted-case", 10), Error(Flaky + "x = retry 2 {\n    Work(1)\n}\nprint(x)\n"));
+    }
+
+    [Theory]
+    [InlineData("retry 0 {\n    print(1)\n} else {\n    print(2)\n}\n", 2)]
+    [InlineData("n = -1\nretry n {\n    print(1)\n} else {\n    print(2)\n}\n", 3)]
+    public void A_count_of_retry_under_1_is_retry_count_at_the_use(string program, int line)
+    {
+        // J14: a count under 1, a literal among them, is `retry-count` at the use's file and line, before the body runs (rule 7 of comment
+        // 7247937713; assumed: R1 of comment 7342498754, the error line with no text after it)
+        var compilation = Compile("print(\"before\")\n" + program);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var run = Toolchain.Run(toolchain.Build(compilation.Program, $"keyword-retry-count-{line}"), "0", "1");
+        Assert.Equal(1, run.Code);
+        Assert.Equal(["before"], run.Output);
+        Assert.StartsWith($"error: retry-count at program.kz:{line}\n", run.Error.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("x = retry 2 {\n    c.Add(1)\n} else {\n    0\n}\nprint(x)\n")]
+    [InlineData("retry 2 {\n    send c.Note(1)\n} else {\n    print(0)\n}\n")]
+    [InlineData("x = retry 2 {\n    Bump(c)\n} else {\n    0\n}\nprint(x)\n")]
+    [InlineData("x = retry 2 {\n    Twice(c)\n} else {\n    0\n}\nprint(x)\n")]
+    public void A_message_to_an_actor_in_the_body_of_retry_is_not_supported(string use)
+    {
+        // J14: a call that waits or a `send` in the body, of its own or of a function it calls at any depth, is `not supported` at the
+        // body's call, line 20 (record section 9, the owner, 2026-11-29, issue 667, comment 7247937713, "No actor messages in body")
+        const string actor = "actor Counter {\n    mut int count = 0\n\n    pub int Add(int n) {\n        count = count + n\n        return count\n    }\n\n    pub void Note(int n) {\n        count = count + n\n    }\n}\n\n";
+        const string functions = "int Bump(Counter other) => other.Add(1)\nint Twice(Counter other) => Bump(other) + 1\nint Plain(int n) => n + 1\n\nc = spawn Counter()\n";
+        Assert.Equal(("not supported", 20), Error(actor + functions + use));
+
+        // the positive control: a body that calls a function that sends nothing, the actor's call outside it
+        Assert.DoesNotContain(Compile(actor + functions + "x = retry 2 {\n    Plain(1)\n} else {\n    0\n}\nprint(x + c.Add(1))\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+    }
+
+    [Fact]
+    public void An_error_of_the_body_of_retry_is_reported_once_and_a_jump_out_of_it_is_keyword_jump()
+    {
+        // J4, J14: the template runs the body in two `attempt`s, and its error is one error at its line (E1); the body is a detached
+        // block, whose `return` is `keyword-jump` (J6; Q24 (a) of comment 7240123573)
+        Assert.Equal(("unknown-name", 2), Error("retry 2 {\n    print(nope)\n} else {\n    print(0)\n}\n"));
+        Assert.Equal(("keyword-jump", 3), Error("int F() {\n    x = retry 2 {\n        return 5\n    } else {\n        6\n    }\n\n    return x\n}\n\nprint(F())\n"));
+    }
+
+    [Theory]
+    [InlineData("retry(3)", 1)]
+    [InlineData("while retry {\n    f()\n}", 1)]
+    [InlineData("retry 3\n", 1)]
+    public void A_use_of_retry_without_its_block_matches_no_pattern(string program, int line)
+    {
+        // J9, J14: where `std/` declares `retry`, the word where a use starts starts one, and a use that lacks its block is
+        // `keyword-no-match`, as a use of a file's keyword is (assumed: R3 of comment 7342498754)
+        Assert.Equal(("keyword-no-match", line), Error(program));
     }
 
     [Theory]

@@ -1993,6 +1993,11 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("x = loop {\n    f = () => { break 1 }\n    f()\n    break 2\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nx = loop {\n    break Note()\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = loop {\n    break\n}\nprint(x)"));
+
+        // a `loop` used as a statement drops its value, so that a `break` of a call with no value runs the call and gives none, beside a
+        // `break` of a value (J14: `retry`'s template; assumed: the build's reading of section 8)
+        Clean("void Note() {\n}\nloop {\n    break Note()\n}");
+        Clean("void Note() {\n}\nmut n = 0\nloop {\n    n = n + 1\n    if n == 2 {\n        break Note()\n    }\n    break n\n}");
     }
 
     [Theory]
@@ -9042,13 +9047,11 @@ public sealed class CheckerTests
 
     [Theory]
     [InlineData(13, "U46", "x = attempt {\n    print(1)\n}\n")]
-    [InlineData(13, "section 9, J14", "x = retry {\n    print(1)\n}\n")]
-    [InlineData(13, "section 9, J14", "retry 3 as n {\n    print(n)\n} else {\n    print(0)\n}\n")]
     [InlineData(13, "U30", "c = spawn Counter() on crash (c) {\n    stop\n}\nprint(c.Get())\n")]
     [InlineData(14, "U4, F11", "c = spawn Counter()\nf = c.Get\nprint(f())\n")]
     public void A_message_or_a_spawn_where_the_build_makes_none_is_not_supported(int line, string rule, string program)
     {
-        // U46: `attempt { ... }` in a file read without `std/`, which declares `Crashed`; section 9: `std/`'s `retry`, with no count and with one, which this build's `std/` does not declare (J14; Q19 (a) of comment 7229762585);
+        // U46: `attempt { ... }` in a file read without `std/`, which declares `Crashed`;
         // U30: the block of `on crash` in a file read without `std/`, which declares `Crashed`; U4 with F11: a method of an actor named without a call
         NotSupportedAt(line, rule, ActorCounter + program);
     }
@@ -9518,16 +9521,25 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_block_of_an_attempt_that_holds_one_block_alone_gives_that_block_s_value()
+    {
+        // U48 with J4, J14: the block a keyword's use fills, `retry`'s body, stands alone in its template's `attempt`, and a block of one
+        // expression inside gives that expression's value (assumed: the build's reading); a block of more statements gives none. A file
+        // writes no block alone as a statement, so the use of `std/`'s `retry` is what makes one
+        Assert.Empty(ErrorsSeeingStd("v = retry 2 {\n    1\n} else {\n    0\n}\nprint(v)\n"));
+        Assert.Equal([(ErrorIds.Syntax, 1), (ErrorIds.Syntax, 3)], ErrorsSeeingStd("v = retry 2 {\n    print(0)\n    1\n} else {\n    0\n}\nprint(v)\n"));
+    }
+
+    [Fact]
     public void What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported()
     {
         // U47: `this`, a method or a property of the class whose method runs the `attempt`, and a `move` of what it takes; U46: a block whose
-        // value is a union; section 9: `std/`'s `retry`, whose attempts' call id is open (section 14), as on a file read without std
+        // value is a union
         const string actor = "actor A {\n    pub int Get() => 1\n\n    pub int Go() {\n        v = attempt { @ } else {\n            Crashed c => 0\n        }\n\n        return v\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
         NotSupportedSeeingStdAt(5, "U47", actor.Replace("@", "this.Get()", StringComparison.Ordinal));
         NotSupportedSeeingStdAt(5, "U47", actor.Replace("@", "Get()", StringComparison.Ordinal));
         NotSupportedSeeingStdAt(6, "U47", "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nb = Box(1)\nv = attempt { Take(move b) } else {\n    Crashed c => 0\n}\nprint(v)\n");
         NotSupportedSeeingStdAt(3, "U46", "int? Maybe() => null\n\nv = attempt { Maybe() } else {\n    Crashed c => 0\n}\nprint(v)\n");
-        NotSupportedSeeingStdAt(1, "section 9, J14", "v = retry { 1 }\n");
 
         // the positive control: the same actor whose block names a value of its own
         Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "1", StringComparison.Ordinal)));

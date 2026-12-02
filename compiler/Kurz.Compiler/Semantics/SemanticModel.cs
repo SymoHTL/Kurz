@@ -423,6 +423,12 @@ public enum CallKind
     /// picked, and <see cref="CallInfo.Target"/> the <see cref="ActorType"/> of the actor that receives it.
     /// </summary>
     ActorSend,
+
+    /// <summary>
+    /// J14: the call the template of <c>retry</c> makes of <c>RetryCount</c>, a function of <c>std/</c> with no <c>pub</c>, lowered where it
+    /// stands: a count under 1 is <c>retry-count</c> at the use's line; <see cref="CallInfo.Function"/> is that function.
+    /// </summary>
+    RetryCount,
 }
 
 /// <summary>

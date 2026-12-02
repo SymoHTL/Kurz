@@ -917,7 +917,10 @@ an expression stands, and a name elsewhere; that a `break v` leaves the innermos
 give values is `break-value` too; that a `loop` used as a statement drops its value; and that a
 `loop` with no `break` never ends)* A `loop` none of whose breaks gives a value, where a value
 stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there.
-*(proposed)*
+*(proposed)* A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+`else` after one, with a `void` success, runs it as a statement and gives the loop no value, as an arm
+of `else` with a `void` success is a statement (O10), so that `retry`'s template takes a body with no
+value (J14) *(assumed, §8: the build's reading of the loop that drops its value)*.
 
 Case: [control/loop-value.kz](../corpus/control/loop-value.kz)
 ```kurz
