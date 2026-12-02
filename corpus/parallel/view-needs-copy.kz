@@ -1,0 +1,9 @@
+// expect: error capture-needs-word at 9
+// rules: Z12
+
+class Cart(mut int Items)
+
+carts = [Cart(1), Cart(2)]
+
+// a body takes its item, a mutable instance, only with `copy` before it
+print(carts.Parallel().Sum(c => c.Items))

@@ -1692,11 +1692,18 @@ public sealed partial class Checker
             }
         }
 
+        ViewPlace(m.Target, may: true); // Z10: a parallel view stands before its member
         var target = CheckExpression(m.Target, null);
+        ViewPlace(m.Target, may: false);
         if (target.IsError)
         {
             CheckArgumentsLoosely(c);
             return Typed.Error;
+        }
+
+        if (target.Type is ParallelViewType parallelView)
+        {
+            return CheckViewMember(parallelView, m, c); // Z9
         }
 
         if (target.Type is TypeParameterType { Symbol: { } limited })
@@ -1971,6 +1978,9 @@ public sealed partial class Checker
 
                         return result;
                     }
+
+                case "Parallel":
+                    return CheckParallelView(list, c); // Z9
 
                 case "Where":
                     {

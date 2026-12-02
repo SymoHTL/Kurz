@@ -790,7 +790,14 @@ public sealed partial class Emitter
     private string ListCount(string list) => fn.Value($"call i32 {StdFunction("ListCount")}(ptr {list})");
 
     /// <summary><paramref name="each"/> for every item of the list, in order or <paramref name="backward"/>, read as the type of its items.</summary>
-    private void EachItem(string list, KurzType element, Action<string> each, bool backward = false)
+    private void EachItem(string list, KurzType element, Action<string> each, bool backward = false) =>
+        EachItemUntil(list, element, (item, _) => each(item), backward);
+
+    /// <summary>
+    /// <paramref name="each"/> for every item of the list, in order or <paramref name="backward"/>, read as the type of its items, until it
+    /// branches to the label it is given, where the loop ends (Z9's <c>Any</c> and <c>All</c>).
+    /// </summary>
+    private void EachItemUntil(string list, KurzType element, Action<string, string> each, bool backward = false)
     {
         var count = ListCount(list);
         var items = fn.Value($"call ptr {StdFunction("ListItems")}(ptr {list})");
@@ -804,7 +811,7 @@ public sealed partial class Emitter
         fn.CondBranch(fn.Value(backward ? $"icmp sge i32 {i}, 0" : $"icmp slt i32 {i}, {count}"), body, done);
         fn.Block(body);
         var wide = fn.Value($"sext i32 {i} to i64");
-        each(fn.Value($"load {Ir(element)}, ptr {fn.Value($"getelementptr {Ir(element)}, ptr {items}, i64 {wide}")}"));
+        each(fn.Value($"load {Ir(element)}, ptr {fn.Value($"getelementptr {Ir(element)}, ptr {items}, i64 {wide}")}"), done);
         fn.Emit($"store i32 {fn.Value($"{(backward ? "sub" : "add")} i32 {i}, 1")}, ptr {counter}");
         fn.Branch(check);
         fn.Block(done);
@@ -1130,8 +1137,14 @@ public sealed partial class Emitter
         var list = (ListType)Sub(info.Result);
         var source = EmitExpression(((MemberAccess)Unwrap(c.Callee)).Target);
         var test = Arguments(c, info, _ => new FunctionType([list.Element], Types.Bool), _ => false, _ => null, cConvention: false, owned: false).Single();
+        return fn.Value($"call ptr {WhereHelper(list)}(ptr {source}, {test})");
+    }
+
+    /// <summary>M9, Z9: the helper that gives a new list of the items of the list in <c>%a0</c> the test in <c>%a1</c> passes (<see cref="EmitListWhere"/>).</summary>
+    private string WhereHelper(ListType list)
+    {
         var element = Ir(list.Element);
-        var name = Helper($"where.{Lower.Mangle(list)}", "ptr", ["ptr", "%kz.fn"], () =>
+        return Helper($"where.{Lower.Mangle(list)}", "ptr", ["ptr", "%kz.fn"], () =>
         {
             var kept = fn.Alloca("ptr", "kept");
             fn.Emit($"store ptr null, ptr {kept}");
@@ -1154,7 +1167,6 @@ public sealed partial class Emitter
             });
             fn.Return($"ptr {fn.Value($"load ptr, ptr {kept}")}");
         });
-        return fn.Value($"call ptr {name}(ptr {source}, {test})");
     }
 
     /// <summary>
@@ -1546,7 +1558,7 @@ public sealed partial class Emitter
         return null;
     }
 
-    /// <summary>X8: the helper that sorts the list at the place in <c>%a0</c> by the key the function value in <c>%a1</c> gives, as <see cref="EmitListSortBy"/> says; <c>OrderBy</c> (X12) calls it on the place of the list it makes.</summary>
+    /// <summary>X8, Z11: the helper that sorts the list at the place in <c>%a0</c> by the key the function value in <c>%a1</c> makes once for each item, stably, as <see cref="EmitListSortBy"/> says; <c>OrderBy</c> (X12) calls it on the place of the list it makes.</summary>
     private string SortByHelper(ListType list, KurzType key, int line)
     {
         var (place, pairSize, pairAlign) = PairLayout(key);
@@ -3738,9 +3750,9 @@ public sealed partial class Emitter
     /// the list's block, so a write to the variable inside the block copies it first (M3). The name is the item, borrowed from that
     /// block.
     /// </summary>
-    private void EmitForInList(ForInStatement f, ListType type)
+    private void EmitForInList(ForInStatement f, ListType type, string? made = null)
     {
-        var list = Owned(f.Collection);
+        var list = made ?? Owned(f.Collection); // Z9: a parallel view's list, which the loop holds already
         regions[^1].Add((list, type)); // the statement's end, a `return` or a `break` lets go of it
         var variable = Model.DeclarationOf(f);
         var slot = fn.Alloca(Ir(type.Element), f.Variable);
