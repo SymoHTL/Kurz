@@ -108,12 +108,16 @@ declaration whose groups name more than 8 parts, at most 255 checks, at the line
 limit of this build (§9, the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8
 (Recommended)"). The check reads each expression slot as a parameter of its type and each block slot as an
 empty block, so that neither an expression slot's parameter nor a name slot's variable is `unused-variable`
-there (V13); an error that only the check of the code with every group finds, and not its read at the
-declaration (J8), is each use's, at the use, as J4 checks a use, so that a file with no use of the keyword
-reports it nowhere, and the check with a set of groups left out reports neither that error nor one of the
-read; and where sets of one size have one error, its text names the first of them, the sets of one size
-taken in the order of the numbers their parts make, each part a bit, the part that a group of the template
-names first the lowest *(assumed: the build's readings)*.
+there (V13), and a template that ends in an expression as ending in its value (J11); the check with a set of
+groups left out reports no error of the read (J8) a second time; and where sets of one size have one error,
+its text names the first of them, the sets of one size taken in the order of the numbers their parts make,
+each part a bit, the part that a group of the template names first the lowest *(assumed: the build's
+readings)*. An error that only the check of the code with every group finds, such as a type error in the
+template's own code, is the declaration's too, once, at its line in the template, whether a file uses the
+keyword or not, and each use reports nothing more (E1): the check takes all 2^n sets of the parts, the set
+with every group among them (§9, the owner, 2026-12-02, issue 39, comment 7352165437, "The declaration's,
+once (Recommended)"), and a template with no group its one set *(assumed: the build's reading of 2^n with
+n = 0)*.
 
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz
@@ -308,7 +312,9 @@ At each use the template is filled with what the use wrote and checked as code w
 declares live in that block. An error inside it points at the use's line, and names each name of the template
 as the template wrote it, not as the expansion took it, since an error points at the developer's source and
 not at the expansion (§9, rule 4); this build does not add the line of the expansion that rule 4 adds to the
-error, and names the use's line alone.
+error, and names the use's line alone. An error of the template's own code that the check at its declaration
+finds (J2) is the declaration's, at its line in the template, and no use reports it (§9, the owner,
+2026-12-02, issue 39, comment 7352165437, "The declaration's, once (Recommended)").
 
 Case: [keywords/repeat.kz](../corpus/keywords/repeat.kz)
 
@@ -333,6 +339,9 @@ An expression slot is evaluated once, where the keyword stands, before the templ
 variable of the slot's type, as a function's argument is, the slots in the pattern's order (§9, Q2, "Once,
 at the use"). A value of another type gets the error a variable of the slot's type gets (J4), and the
 template cannot assign the variable (V7) *(assumed: the build's reading, said back on issue 667, comment 7230457821)*.
+The variable is never `unused-variable` (V5), whatever groups a use leaves out, the group that alone reads it
+among them, and its value is still evaluated once (§9, the owner, 2026-12-02, issue 39, comment 7352165437,
+"No error at the use (Recommended)").
 
 Case: [keywords/slot-once.kz](../corpus/keywords/slot-once.kz)
 ```kurz
@@ -429,9 +438,10 @@ written, the variable is the template's own *(assumed: the build's reading, said
 no variable (§9, the owner, 2026-11-28, issue 667, comment 7240123573, Q26 (a)): a variable of the file
 that it names, one at the outermost level of the top-level code or state outside a function (R13), is
 `unknown-name` at the line where the template writes it, and each use of that keyword reports nothing more
-(E1); a variable or a member around a use that it names is `unknown-name` at the use's line, since a
-function's or a type's name is no variable's (V9) *(assumed: the build's reading, the id F16's and the
-lines)*. A member after `.` or `?.`, a parameter's name before
+(E1); a variable or a member around a use that it names is `unknown-name` at that line too, since a
+function's or a type's name is no variable's (V9), found by the check at the declaration, once, whether a
+file uses the keyword or not (J2, J4; §9, the owner, 2026-12-02, issue 39, comment 7352165437, "The
+declaration's, once") *(assumed: the build's reading, the id F16's)*. A member after `.` or `?.`, a parameter's name before
 `:` in a call and a field's name in the braces of `with` are no variables of the template *(assumed: the build's reading, said back on issue 667, comment 7230457821)*.
 
 Case: [keywords/names-kept-apart.kz](../corpus/keywords/names-kept-apart.kz)
@@ -922,7 +932,7 @@ comment 7253278614, Q32 (a)). The author declares the list at the top level with
 without `mut` is (§9, Q33 (a), Q39 (a), and Q40 of comment 7255855111). That form declares a list only
 where an `into` names it, and elsewhere it is an error (§9, Q40, "else an error"): `List<int> xs` that no
 `into` names is `syntax` at its line, as a declaration with a type and no value is wherever no rule gives
-it a meaning *(assumed: the build's reading, the id and the line)*. A list an `into` names that the
+it a meaning (§8, E4; the owner, 2026-12-02, issue 696, comment 7342054272, "syntax naming J12"). A list an `into` names that the
 file declares with `mut` or as another type than a `List` is `keyword-entry` at the declaration, and one
 that the file declares with a value, or does not declare at all, is `keyword-entry` at the `into` *(assumed: the build's
 reading, its id that of the list J12 names)*.
@@ -955,7 +965,9 @@ initializer that folds to no constant, one that calls a function among them, mak
 `keyword-entry-value` at its use, as a call is (Q34 (a)), and this build says
 `not supported` to a value of a union where another union is required, at its use, and to a `data` value
 that an entry makes through a field's default written in another file, whose type has fields of its body
-(D16), at the use, a limit of this build *(assumed: the build's readings)*.
+(D16), at the use, a limit of this build *(assumed: the build's readings)*. A generic `data` type in a
+relation of inheritance, which this build says `not supported` to wherever code meets it (D6, T19), is so
+in an entry too, as the list's item type or as the type of the value an entry makes, at the use.
 
 A use anywhere but the top level of the file, in a function, a block, a loop or another keyword's
 template, and a use as an expression, which has no value, are `keyword-entry` at the use, never J11's

@@ -3031,7 +3031,8 @@ the checker and the emitter read as code written by hand (J3, J4):
   inside the expansion names the use's line, and a name the expansion took (J7) as the template wrote it
   (`DiagnosticBag.Took`), `n` and not `n_1` (J4);
 - each expression slot is a variable of the slot's type, declared at the start of the block in the
-  pattern's order, so that it is evaluated once (J5);
+  pattern's order, so that it is evaluated once, and never `unused-variable`, whatever groups the use
+  leaves out (J5, `VariableDeclaration.Slot`);
 - the statement that names a block slot is the use's block, and a second statement that names it gets
   a copy; an optional part the use leaves out puts an empty block in the place of its block slot;
 - a group of the template, a `[` whose first word is the first fixed word of an optional part of the
@@ -3039,14 +3040,18 @@ the checker and the emitter read as code written by hand (J3, J4):
   code of every group, a use the code of the groups whose parts it wrote, without their brackets, and
   nothing of the others (`ReadGroups`, `Grouped`); a `[` whose first word is a core word that starts no
   expression and starts no optional part, a word that two parts start with, and a group that no `]`
-  closes are `syntax` at the line of the `[` (J2);
+  closes are `syntax` at the line of the `[` (J2); the checker checks the template at its declaration
+  with every set of its groups, 2^n sets, the set with every group among them, and a template with no
+  group with its one set, and an error such a check finds is the declaration's, once, and no use reports
+  more (`CheckTemplates`, J2);
 - each name the template declares takes a fresh name, unique against every name of the file, but for
   a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
   of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use
   writes none (J7);
 - the block of a use carries its keyword's word (`Block.Expands`), and the checker reads a name the
   template reads and does not declare, where a variable or a member around the use takes it, as
-  `unknown-name` at the use, and the block of a keyword whose template names a variable of the file with
+  `unknown-name` at the line of the template, which the check at the declaration finds (`CheckTemplates`,
+  J2), and the block of a keyword whose template names a variable of the file with
   what it reports dropped (J7);
 - a jump that would leave a detached block is `keyword-jump` at the jump, and a plain block slot that the
   template puts inside a lambda, a function or an `attempt` is `keyword-jump` at the slot's line in the
@@ -3095,7 +3100,9 @@ reads the value of each template with `into` once, its expression slots variable
 that ends in a call with no value is `keyword-place` at the declaration, whether or not the file uses the
 keyword (`RefuseEntriesWithoutValue`). A change of the list is `mut-required`, as of any variable declared
 without `mut` (Q39 (a)). The emitter lays the list out as constant data (`EntryList`, the owner,
-2026-12-01, issue 39, comment 7326739204, "Build it as data now"): one block of the module whose count
+2026-12-01, issue 39, comment 7326739204, "Build it as data now"), after it holds the item type and the
+type of each `data` value an entry makes to what it lays out (`RequireSupported`), so that a generic `data`
+type in a relation of inheritance is `not supported` at the use (D6, T19): one block of the module whose count
 is `long.MinValue`, the mark of D8's constant, its items each entry's value as a constant, a `data` block an
 entry holds a constant of its own with the same mark and a lambda's entry its code with no environment, so
 that nothing runs at the program's start. The standard library's `ListRetain`, `ListRelease`, `ListCopy`,

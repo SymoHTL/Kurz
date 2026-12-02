@@ -40,6 +40,9 @@ public sealed class VariableSymbol(string name, KurzType type, bool mut, Variabl
 
     /// <summary>U12: a parameter written <c>move</c>, the function's to send, which starts a region of its own (section 6).</summary>
     public bool Move { get; init; }
+
+    /// <summary>J5: the variable an expression slot of a keyword's use is bound to, never <c>unused-variable</c> (V5), whatever groups the use leaves out.</summary>
+    public bool Slot { get; init; }
 }
 
 /// <summary>A type parameter (T19), with the interfaces and the class its limits name, which alone give a value of it members.</summary>

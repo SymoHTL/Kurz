@@ -1,4 +1,4 @@
-// expect: error unknown-name at 10
+// expect: error unknown-name at 6
 // allow: keywords
 // rules: J7
 

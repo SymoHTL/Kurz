@@ -157,7 +157,7 @@ public sealed partial class Parser
 
         public List<(string LeftOut, Block Template)> Omissions { get; } = []; // J2: the template read with each set of groups left out (Q-G3 (a))
 
-        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions };
+        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions, Broken = Broken || Unread };
     }
 
     internal static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
@@ -1148,7 +1148,7 @@ public sealed partial class Parser
                     // J5: evaluated once, where the keyword stands, as an argument is (record section 9, Q2); a slot of an optional part is not supported
                     var bound = table.Fresh(slot.Name);
                     renames[slot.Name] = bound;
-                    front.Add(new VariableDeclaration(line, Modifiers.None, slot.Type, bound, (Expression)value!));
+                    front.Add(new VariableDeclaration(line, Modifiers.None, slot.Type, bound, (Expression)value!) { Slot = true });
                     break;
                 case KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock:
                     var marker = table.Fresh(slot.Name);

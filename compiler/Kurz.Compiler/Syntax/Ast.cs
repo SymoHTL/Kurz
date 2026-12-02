@@ -244,6 +244,9 @@ public sealed record VariableDeclaration(int Line, Modifiers Modifiers, TypeSynt
     /// the uses, which the checker holds to values the build computes.
     /// </summary>
     public bool Filled { get; init; }
+
+    /// <summary>J5: the variable the parser binds an expression slot of a keyword's use to, which no use reports as <c>unused-variable</c>.</summary>
+    public bool Slot { get; init; }
 }
 
 /// <summary><c>name = expression</c>: a declaration or an assignment, which V8 decides by the names in scope.</summary>
@@ -531,6 +534,9 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
     /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)).
     /// </summary>
     public IReadOnlyList<(string LeftOut, Block Template)> Omissions { get; init; } = [];
+
+    /// <summary>E1: an error of the declaration was reported, so that the checker reads its template no further and a use stands as an empty block.</summary>
+    public bool Broken { get; init; }
 }
 
 /// <summary>One file: its statements and declarations in source order (F5), and the keywords it declares (J1).</summary>

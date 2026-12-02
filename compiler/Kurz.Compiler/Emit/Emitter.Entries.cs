@@ -44,6 +44,9 @@ public sealed partial class Emitter
             return "null";
         }
 
+        // D6, T19: an item type the emitter does not lay out, a generic data type in a relation of inheritance among them, is `not supported`
+        // at the first use, as it is wherever code meets it
+        RequireSupported(list.Element, entries.Items[0].Line);
         var names = new Dictionary<string, Fixed>(StringComparer.Ordinal);
         var element = Ir(list.Element);
         var items = entries.Items.Select(e =>
@@ -126,6 +129,7 @@ public sealed partial class Emitter
     private Fixed FixedData(CallExpression c, CallInfo info, Dictionary<string, Fixed> names)
     {
         var type = (DataType)Sub(info.Result);
+        RequireSupported(type, c.Line); // D6, T19: a case of the item type the emitter does not lay out, at the use that makes it
         var fields = Layout.Fields(type);
         var slots = Enumerable.Range(0, fields.Count).Where(i => type.Symbol.Fields[i].Body is null).ToList(); // D16: no slot gives a field of the body
         var values = new Laid?[fields.Count];
@@ -186,7 +190,7 @@ public sealed partial class Emitter
     /// same text for the same type, a function value of the same moves, a derived block as its base and a <c>T?</c> held through an address;
     /// an integer constant written again in a wider integer or a floating-point type; <c>null</c> as the address no value has, or as the
     /// tag of <c>null</c> with an empty room; a value of a case of a union that keeps its tag as the case's number and the value in the
-    /// room (<see cref="Layout.Fill"/>; the owner, 2026-12-02, issue 39, comment 7328350851, "Lay out both as data"). Any other
+    /// room (<see cref="Layout.Fill"/>; the owner, 2026-12-02, issue 39, comment 7338240726, on comment 7328350851, "Lay out both as data"). Any other
     /// conversion, a union into another, is <c>not supported</c>.
     /// </summary>
     private Laid FixedAs(Fixed value, KurzType to, int line)

@@ -48,7 +48,7 @@ public sealed partial class Checker
     private readonly List<(VariableDeclaration Declaration, bool Named)> stateDeclarations = [];
     private readonly Dictionary<string, VariableSymbol> statics = new(StringComparer.Ordinal); // R13: that state, which every function reaches, at the error type while its declaration is not checked
     private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
-    private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a)); J2: or whose check with groups left out found an error (Q-G3 (a))
+    private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a)); J2: or whose check at the declaration found an error (Q-G3 (a), comment 7352165437)
     private HashSet<string>? readByUse; // J2: the name slots of the template a stand-in check reads, whose variables V5 leaves to the block of a use (Q-G3 (a), "Every combination"; assumed: the build's reading)
     private readonly HashSet<KeywordExpression> usesThatEnd = new(ReferenceEqualityComparer.Instance); // J11, F3: the uses as an expression whose statements end before the value
     private readonly HashSet<KeywordExpression> entries = new(ReferenceEqualityComparer.Instance); // J12: the uses' values that fill a list a keyword names
@@ -513,7 +513,7 @@ public sealed partial class Checker
         CollectReserved(program.Statements);
         RefuseReservedTypeParameters(); // F16
         RefuseTemplatesThatNameVariables(); // J7
-        RefuseOmissions(); // J2, Q-G3 (a)
+        CheckTemplates(); // J2, Q-G3 (a)
         RefuseEntriesWithoutValue(); // J12
         CheckFieldDefaults(); // K7
 
@@ -736,22 +736,28 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// J2: a template whose groups name optional parts, checked where the keyword is declared with each set of those groups left out, as it
-    /// is checked with every group in it: an error such a check finds and the check with every group does not is the declaration's, at its
-    /// line in the template, once, naming the parts of the first set that found it, and each use of the keyword reports nothing more (E1)
-    /// (record section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination"). An error that the check
-    /// with every group finds too is each use's, as J4 checks a use, and this check reports it no second time; one that the read of
-    /// that code at the declaration finds is the declaration's (J8) (assumed: the build's readings).
+    /// J2: a template checked where the keyword is declared with every set of its groups, 2^n sets for n parts that groups name, the set
+    /// with every group among them and a template with no group its one set: an error such a check finds is the declaration's, at its line
+    /// in the template, once, and each use of the keyword reports nothing more (E1), whether a file uses it or not (record section 9, the
+    /// owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination", and comment 7352165437, "The declaration's, once";
+    /// assumed: a template with no group, the build's reading of 2^n with n = 0). An error of a set with groups left out that the set with
+    /// every group does not have names the parts of the first set that found it. A declaration whose error the parser reported is read no
+    /// further (E1).
     /// </summary>
-    private void RefuseOmissions()
+    private void CheckTemplates()
     {
-        foreach (var keyword in keywordsByWord.Values.Where(k => k.Omissions.Count > 0 && !keywordsRefused.Contains(k.Word)))
+        foreach (var keyword in keywordsByWord.Values.Where(k => !k.Broken && !keywordsRefused.Contains(k.Word)))
         {
-            var whole = StandIn(keyword, keyword.Template).ToHashSet();
             var reported = new HashSet<Diagnostic>();
+            foreach (var d in StandIn(keyword, keyword.Template).Where(reported.Add))
+            {
+                Add(d);
+                keywordsRefused.Add(keyword.Word);
+            }
+
             foreach (var (leftOut, template) in keyword.Omissions)
             {
-                foreach (var d in StandIn(keyword, template).Where(d => !whole.Contains(d) && reported.Add(d)))
+                foreach (var d in StandIn(keyword, template).Where(reported.Add))
                 {
                     Add(d with { Message = $"{d.Message}, where a use leaves out {leftOut} (J2)" });
                     keywordsRefused.Add(keyword.Word);
@@ -764,15 +770,19 @@ public sealed partial class Checker
     /// J2: the errors and the forms not supported of a template read where its keyword is declared, in a capture of its own: its expression
     /// slots variables of their types, as a function's parameters are (<see cref="TemplateValue"/>), each block slot an empty block, the
     /// block of a use that writes nothing, and a name slot's variable never <c>unused-variable</c>, since the block of a use may read it
-    /// (Q-G3 (a), "Every combination"; assumed: the build's readings of each slot).
+    /// (Q-G3 (a), "Every combination"; assumed: the build's readings of each slot). A template that ends in an expression ends in its value
+    /// (J11), read as <see cref="TemplateValue"/> reads it, and a statement that is a call, an <c>else</c>, an <c>attempt</c> or a
+    /// <c>match</c> as a statement. The names the template declares are its own, fresh at each use (J7), so that no name of the top-level
+    /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)).
     /// </summary>
     private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template)
     {
         var slots = Parser.Slots(keyword.Pattern).ToList();
         var blocks = slots.Where(s => s.Kind is KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-        var read = SyntaxCopy.Copy(template, (_, _) => null, (s, _) => s is ExpressionStatement { Expression: NameExpression n } && blocks.Contains(n.Name) ? new Block(s.Line, [], s.Line) : null);
+        var read = SyntaxCopy.Copy(Parser.EndingInValue(template), (_, _) => null, (s, _) => s is ExpressionStatement { Expression: NameExpression n } && blocks.Contains(n.Name) ? new Block(s.Line, [], s.Line) : null);
+        var value = read.Statements is [.., ExpressionStatement { Expression: var last }] && Unwrap(last) is not (CallExpression or ElseExpression or AttemptExpression or MatchExpression) ? last : null;
         var around = (frame, readByUse);
-        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel };
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
         Push();
         try
@@ -783,9 +793,14 @@ public sealed partial class Checker
                 Declare(slot.Name, Resolve(slot.Type!), false, VariableKind.Parameter, slot.Line, slot);
             }
 
-            foreach (var s in read.Statements)
+            foreach (var s in value is null ? read.Statements : read.Statements.SkipLast(1))
             {
                 CheckStatement(s);
+            }
+
+            if (value is not null)
+            {
+                CheckExpression(value, null);
             }
 
             PopScope();
@@ -1035,8 +1050,9 @@ public sealed partial class Checker
     /// again with the constant of each field before it bound to the field's name, as a copy binds a constant parameter's name (T35), so that
     /// T6 folds it as it folds literals, in the order the value computes them (§4, H4), and the constants recorded for the emitter (the
     /// owner, 2026-12-02, issue 39, comment 7338240726, on comment 7328350851, "Lay out both as data"); a default its arguments leave to a slot is read as an
-    /// argument is (D11). An initializer that reads a field which holds no such constant, or that folds to none, needs code at run time,
-    /// and so does a body of a generic type *(assumed: the build's readings, as Q34 (a) reads a call's value)*.
+    /// argument is (D11). An initializer that reads a field which holds no such constant, or that folds to none, needs code at run time
+    /// *(assumed: the build's readings, as Q34 (a) reads a call's value)*. A generic <c>data</c> type with a body is refused at its
+    /// declaration, before an entry reaches this fold, and its test of <c>IsGeneric</c> is a guard alone.
     /// </summary>
     private bool FoldBody(CallExpression c, CallInfo info, IReadOnlyDictionary<string, Constant?> known)
     {
@@ -2708,10 +2724,14 @@ public sealed partial class Checker
         frame.Scope = frame.Scope.Parent!;
     }
 
-    /// <summary>V5: a variable never read, at its declaration; a parameter, a loop variable and a binding are exempt (V13).</summary>
+    /// <summary>
+    /// V5: a variable never read, at its declaration; a parameter, a loop variable and a binding are exempt (V13), and so is the variable an
+    /// expression slot of a keyword's use is bound to (J5), whatever groups the use leaves out (record section 9, the owner, 2026-12-02,
+    /// issue 39, comment 7352165437, "No error at the use").
+    /// </summary>
     private void ReportUnused(Scope scope)
     {
-        foreach (var v in scope.Variables.Values.Where(v => v.Kind == VariableKind.Local && !v.Read && !Types.IsError(v.Type) && !(readByUse?.Contains(v.Name) ?? false)).OrderBy(v => v.Line))
+        foreach (var v in scope.Variables.Values.Where(v => v.Kind == VariableKind.Local && !v.Read && !v.Slot && !Types.IsError(v.Type) && !(readByUse?.Contains(v.Name) ?? false)).OrderBy(v => v.Line))
         {
             Report(ErrorIds.UnusedVariable, v.Line, $"`{v.Name}` is never read (V5)");
         }
@@ -2719,7 +2739,7 @@ public sealed partial class Checker
 
     private void Declare(string name, KurzType type, bool mut, VariableKind kind, int line, object node)
     {
-        var symbol = new VariableSymbol(name, type, mut, kind, line);
+        var symbol = new VariableSymbol(name, type, mut, kind, line) { Slot = node is VariableDeclaration { Slot: true } };
         frame.Scope.Variables[name] = symbol;
         declared.Add(symbol);
         model.RecordDeclaration(node, symbol);
