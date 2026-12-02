@@ -82,6 +82,76 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(["0", "1", "x", "x"], Printed(Each + "each 2 as n {\n    print(n)\n}\neach 2 {\n    print(\"x\")\n}\n", "keyword-name"));
     }
 
+    /// <summary>J2: a keyword whose template holds a group of its optional part <c>else</c>, on lines 1 to 8, the program's own lines from 10.</summary>
+    private const string Unless = """
+        keyword unless <bool ok> <block body> [else <block other>] {
+            if !ok {
+                body
+            } [else {
+                print("else")
+                other
+            }]
+        }
+
+        """;
+
+    [Fact]
+    public void A_group_of_the_template_is_filled_only_at_a_use_that_wrote_its_part()
+    {
+        // J2: the group's code, its first word `else` among it, stands where the use wrote `else` and nothing of it where the use did not,
+        // so the third use prints no "else", as an empty block in the group's place would (record section 9, the owner, 2026-11-29, issue
+        // 667, comment 7253278614, Q31 (a))
+        var program = Unless + "unless 1 > 2 {\n    print(\"a\")\n} else {\n    print(\"b\")\n}\n\nunless 2 > 1 {\n    print(\"c\")\n} else {\n    print(\"d\")\n}\n\n"
+            + "unless 2 > 1 {\n    print(\"e\")\n}\n\nprint(\"end\")\n";
+        Assert.Equal(["a", "else", "d", "end"], Printed(program, "keyword-group"));
+
+        // a group whose first word is a name, a function of the file the group's code calls, its code over two statements
+        var named = "void note(string s) {\n    print(\"note {s}\")\n}\n\nkeyword act <block body> [note <block extra>] {\n    body\n    [note(\"written\")\n    extra]\n}\n\n"
+            + "act {\n    print(1)\n} note {\n    print(2)\n}\n\nact {\n    print(3)\n}\n";
+        Assert.Equal(["1", "note written", "2", "3"], Printed(named, "keyword-group-name"));
+    }
+
+    [Fact]
+    public void A_slot_of_an_optional_part_keeps_its_reading_outside_a_group()
+    {
+        // J2, J7: outside a group the part's block slot is the use's block, a copy where the group holds it too, and an empty block where
+        // the use left the part out
+        var program = "keyword unless <bool ok> <block body> [else <block other>] {\n    if !ok {\n        body\n    } [else {\n        other\n    }]\n\n    other\n}\n\n"
+            + "unless 1 > 2 {\n    print(\"a\")\n} else {\n    print(\"b\")\n}\n\nunless 2 > 1 {\n    print(\"c\")\n} else {\n    print(\"d\")\n}\n\n"
+            + "unless 2 > 1 {\n    print(\"e\")\n}\n\nprint(\"end\")\n";
+        Assert.Equal(["a", "b", "d", "d", "end"], Printed(program, "keyword-group-slot"));
+    }
+
+    [Fact]
+    public void A_bracket_of_the_template_that_starts_no_group_is_a_list_or_an_index()
+    {
+        // J2, the control of the group: a `[` whose first word starts no optional part, a slot's name, a literal or `true`, is a list, and a
+        // `[` after an expression its index, in a template whose pattern has the optional part `else` (assumed: the product pass's default,
+        // comment 7258061080, Q7)
+        var program = "keyword sum <int n> <block body> [else <block other>] {\n    xs = [n, 2]\n    ys = [1, 2, 3]\n    bs = [true, n > 3]\n"
+            + "    print(xs[0] + ys[2])\n    print(bs.Count)\n    body\n    other\n}\n\nsum 4 {\n    print(\"b\")\n} else {\n    print(\"c\")\n}\n";
+        Assert.Equal(["7", "2", "b", "c"], Printed(program, "keyword-group-list"));
+    }
+
+    [Theory]
+    [InlineData("keyword unless <bool ok> <block body> {\n    if !ok {\n        body\n    } [else {\n        print(1)\n    }]\n}\n", "syntax", 4, "names no optional part")]
+    [InlineData("keyword each <int count> [as <name i>] <block body> {\n    print(i)\n    if count > 0 {\n        body\n    } [else {\n    }]\n}\n", "syntax", 5, "names no optional part")]
+    [InlineData("keyword pick <bool ok> <block body> [else <block a>] [else <block b>] {\n    if ok {\n        body\n    } [else {\n        a\n        b\n    }]\n}\n", "syntax", 4, "names no one optional part")]
+    [InlineData("keyword unless <bool ok> <block body> [else <block other>] {\n    if !ok {\n        body\n    } [else {\n        other\n    }\n}\n", "syntax", 4, "is closed by no `]`")]
+    [InlineData("keyword unless <bool ok> <block body> [else <block other>] {\n    if !ok {\n        body\n    } [else {\n        other\n        x = = 2\n    }]\n}\n", "syntax", 6, "")]
+    [InlineData("keyword unless <bool ok> <block body> [else <block other>] [then <block more>] {\n    if !ok {\n        body\n    } [else {\n        other\n        [then {\n            more\n        }]\n    }]\n}\n", "not supported", 6, "a group inside a group")]
+    public void A_group_names_one_optional_part_of_its_pattern(string program, string id, int line, string text)
+    {
+        // J2: a group that names no optional part of the pattern, `[else` where no part starts with `else`, is `syntax` at its line, and a
+        // group inside a group is `not supported`, as an optional part inside another (assumed: the product pass's default, comment
+        // 7258061080, item 5); a word that two parts start with names no one part, and a group that no `]` closes is `syntax` too, and the
+        // template is read at its declaration with every group's code in it, so that an error of that code is the declaration's, with no
+        // use (assumed: the build's readings). The text tells the group's errors from the `syntax` a list that starts with `else` gets
+        var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((id, line), (error.IsNotSupported ? "not supported" : error.Id, error.Line));
+        Assert.Contains(text, error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_return_in_a_use_s_block_leaves_the_function_around_the_use()
     {
@@ -255,11 +325,13 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("void Run((int) => int f) {\n}\n\nRun((int repeat) => 1)\n", 11)]
     [InlineData("x = repeat\n", 8)]
     [InlineData("print(repeat)\n", 8)]
+    [InlineData("string s = \"a\"\nprint(s.repeat)\n", 9)]
     public void A_keyword_the_file_declares_is_no_name_where_a_word_of_std_is_none(string use, int line)
     {
         // J9: the name of a declaration, a parameter and a lambda's parameter, before `=` (`A_use_is_held_to_its_pattern_and_its_errors_point_at_the_use`) and where an
         // expression stands, as the words of `std/` are no names (record section 9, the owner, 2026-11-28, issue 667, comment 7243136952,
-        // Q30 (a)), and the word stands as the name, so the program reports nothing more (E1)
+        // Q30 (a)), and a member's name after `.` (the owner, 2026-11-29, issue 39, comment 7253278867, Q1), and the word stands as the
+        // name, so the program reports nothing more (E1)
         Assert.Equal(("reserved-word", line), Error(Repeat + use));
     }
 
@@ -277,6 +349,18 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // over with its block, so the program reports nothing more (E1); `every` with no number or name after it stays no name
         // (`ParserTests.The_word_of_a_keyword_of_std_is_no_name`)
         Assert.Equal(("not supported", line), Error(program));
+    }
+
+    [Theory]
+    [InlineData("string s = \"a\"\nprint(s.retry)\n", 2)]
+    [InlineData("string? s = null\nprint(s?.every)\n", 2)]
+    [InlineData("data P(int n)\n\np = P(1)\nq = p with { retry = 2 }\n", 4)]
+    [InlineData("class K(int Id) equal by retry\n", 1)]
+    public void A_word_of_std_is_no_member_s_name_nor_a_field_s_after_with_or_equal_by(string program, int line)
+    {
+        // J9: after `.` or `?.`, and after `with` or `equal by`, a word of `std/` is `reserved-word` at its line, as where a name is
+        // declared (record section 9, the owner, 2026-11-29, issue 39, comment 7253278867, Q1 of comment 7249113869, "Stays reserved-word")
+        Assert.Equal(("reserved-word", line), Error(program));
     }
 
     [Theory]
@@ -302,8 +386,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J9: no core word, no word of a form or of a keyword of `std/` (Q25 (a)), no keyword twice; J2: every slot named in the template,
         // a block slot alone on its line, an end for each expression slot, an optional part that starts with a word, and a use of a
-        // keyword whose pattern was not read passed over (E1); J6: a plain block slot in a function or an `attempt` of the template, as in
-        // a lambda (Q24 (a)); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
+        // keyword whose pattern was not read passed over (E1); J6: a plain block slot in an `attempt` of the template (Q24 (a)), and in a
+        // function, as in a lambda (assumed in record section 9: the build's reading of Q3); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
         // and an expression slot in an optional part are not supported by this build; J5: an expression slot's variable is declared
         // without `mut`, so the template cannot assign it (V7), at the use's line
         Assert.Equal((id, line), Error(program));
@@ -317,9 +401,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var diagnostics = Compile(program).Diagnostics;
         var error = Assert.Single(diagnostics.Items, d => d.IsError);
         Assert.Equal((ErrorIds.AssignImmutable, 7), (error.Id, error.Line));
-        Assert.Contains("`n`", error.Message, StringComparison.Ordinal);
-        Assert.NotEmpty(diagnostics.Taken);
-        Assert.All(diagnostics.Taken, fresh => Assert.DoesNotContain(fresh, error.Message, StringComparison.Ordinal));
+        Assert.Contains("`n` was declared without `mut`", error.Message, StringComparison.Ordinal);
+        Assert.Contains("n_1", diagnostics.Taken); // the fresh name of the slot's variable, the first the file's expansions take
+        Assert.DoesNotContain("n_1", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

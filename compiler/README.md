@@ -3018,6 +3018,12 @@ the checker and the emitter read as code written by hand (J3, J4):
   pattern's order, so that it is evaluated once (J5);
 - the statement that names a block slot is the use's block, and a second statement that names it gets
   a copy; an optional part the use leaves out puts an empty block in the place of its block slot;
+- a group of the template, a `[` whose first word is the first fixed word of an optional part of the
+  pattern to the `]` that closes it, is that part's code: the template read at its declaration holds the
+  code of every group, a use the code of the groups whose parts it wrote, without their brackets, and
+  nothing of the others (`ReadGroups`, `Grouped`); a `[` whose first word is a core word that starts no
+  expression and starts no optional part, a word that two parts start with, and a group that no `]`
+  closes are `syntax` at the line of the `[` (J2);
 - each name the template declares takes a fresh name, unique against every name of the file, but for
   a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
   of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use
@@ -3069,7 +3075,7 @@ declared without `mut` (Q39 (a)). The emitter makes the list where it is declare
 literal.
 
 The parser says `not supported` to a repeated part of a
-pattern, an optional part inside another and an expression slot inside an optional part (J2), and to a
+pattern, an optional part inside another, a group inside a group and an expression slot inside an optional part (J2), and to a
 `break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). The
 command has no `expand` (J13), `std/` declares no keyword and the build reads no package (J14), so the
 entries of a list are the uses of the one file the build reads (J12, Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to

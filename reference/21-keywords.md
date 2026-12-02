@@ -71,6 +71,23 @@ word or a form `not supported`, reports nothing more and stands as an empty bloc
 statement (E1) *(assumed: the build's reading)*. A repeated part (§9, Q18 (a)),
 an optional part inside another and an expression slot inside an optional part are `not supported`.
 
+A template writes the code of an optional part between `[` and `]`, a group, which a use that wrote that
+part fills and a use that left it out does not, as Rust's `$( ... )?` in a macro's transcriber (§9, the
+owner, 2026-11-29, issue 667, comment 7253278614, Q31 (a)). The group's code runs from its first word, the
+part's first fixed word, to its `]`, so that `} [else { ... }]` after the block of an `if` is that `if`'s
+`else` where the use wrote the part, as `retry`'s template in §9 writes `[else { Crashed => fallback }]`.
+A `[` whose first word is the first fixed word of an optional part of the pattern starts a group, which
+names that part, one level, and any other `[` is a list or an index, as anywhere *(assumed: the product
+pass's defaults, comment 7258061080, Q7 and Q8)*. A group that names no optional part of the pattern is
+`syntax` at its line, and a group inside a group is `not supported`, as an optional part inside another
+*(assumed: the product pass's default, comment 7258061080, item 5)*. A slot of the part keeps its reading
+outside a group, an empty block for a block slot and the template's own variable for a name slot where the
+part is left out (J7); a `[` whose first word is a core word that starts no expression, `else` among them,
+names no part where no part starts with that word, a word that two parts start with names no one part,
+and a group that no `]` closes is `syntax` at its line; and the template is read at its declaration with
+the code of every group in it (J8), so that an error of that code is the declaration's *(assumed: the
+build's readings; the word that two parts start with put to the owner on issue 667, comment 7329081882)*.
+
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz
 // `<block body> <int times>` is a pattern J2 admits: its one defect is `times`, which the template names nowhere
@@ -94,6 +111,49 @@ mut k = 0
 repeat 3 {
     print(k)
     k = k + 1
+}
+```
+
+Case: [keywords/optional-group.kz](../corpus/keywords/optional-group.kz)
+```kurz
+keyword unless <bool ok> <block body> [else <block other>] {
+    if !ok {
+        body
+    } [else {
+        print("else")
+        other
+    }]
+}
+
+unless 1 > 2 {
+    print("a")
+} else {
+    print("b")
+}
+
+unless 2 > 1 {
+    print("c")
+} else {
+    print("d")
+}
+
+// this use writes no `else`, so its expansion holds nothing of the group, and prints nothing
+unless 2 > 1 {
+    print("e")
+}
+
+print("end")
+```
+
+Case: [keywords/group-names-no-part.kz](../corpus/keywords/group-names-no-part.kz)
+```kurz
+// no optional part of the pattern starts with `else`, so the group `[else` of the template names none
+keyword unless <bool ok> <block body> {
+    if !ok {
+        body
+    } [else {
+        print("else")
+    }]
 }
 ```
 
@@ -554,7 +614,9 @@ declared once in a file. Each of these is `keyword-redefined` at the word. The w
 are no names in any file (§9, Q25 (a)), and a keyword's word is no name in its file, in the same places
 (§9, the owner, 2026-11-28, issue 667, comment 7243136952, Q30 (a)): before `=`, where an expression
 stands, `retry(3)` among it, and as the name a declaration, a parameter or a lambda's parameter gives,
-each is `reserved-word` at its line (L12). A use of `every` is no such name: it is `not supported` (J14).
+each is `reserved-word` at its line (L12); so is either word, and a keyword in its file, as the name of
+a member after `.` or `?.` and of a field after `with` or `equal by`, `s.retry` among it (§9, the owner,
+2026-11-29, issue 39, comment 7253278867, Q1). A use of `every` is no such name: it is `not supported` (J14).
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -581,7 +643,13 @@ keyword every <block body> {
 
 Case: [keywords/std-word-is-no-name.kz](../corpus/keywords/std-word-is-no-name.kz)
 ```kurz
-retry(3)
+long retry = 3
+```
+
+Case: [keywords/std-word-is-no-member.kz](../corpus/keywords/std-word-is-no-member.kz)
+```kurz
+string s = "a"
+print(s.retry)
 ```
 
 ### J10 (decided, §9) The grant
@@ -781,7 +849,9 @@ A command shows what each use expands to (§9, rule 4, "kurz expand + editor"): 
 the file with each use replaced by its expansion, each expansion under a comment that names the use's line,
 and exits with 1 and the errors where the file does not check (§9, Q17 (a)). A use inside an expansion is
 printed expanded, and the printed file holds the fresh names J7 takes, so that it checks as it stands (§9,
-the owner, 2026-11-28, issue 667, comment 7240123573, Q28 (a) and (a)). The command `kurz` has no `expand` in this build.
+the owner, 2026-11-28, issue 667, comment 7240123573, Q28 (a) and (a)). The printed file holds no group of a
+template (J2), only the code of the parts the use wrote (§9, rule 4) *(assumed: the product pass's default,
+comment 7258061080, Q11)*. The command `kurz` has no `expand` in this build.
 
 No case: no command of the build prints an expansion.
 
