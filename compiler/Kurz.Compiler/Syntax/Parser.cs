@@ -2505,6 +2505,15 @@ public sealed partial class Parser
         or TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.Minus or TokenKind.Bang or TokenKind.Tilde or TokenKind.Star or TokenKind.Ampersand;
 
     /// <summary>
+    /// L12: the core words that start no expression, each a <c>syntax</c> error where an expression stands, and the words by which a
+    /// <c>[</c> of a keyword's template that starts no list is a group (J2).
+    /// </summary>
+    private static readonly HashSet<string> NoExpressionWords = new(StringComparer.Ordinal)
+    {
+        "if", "while", "for", "else", "return", "throw", "break", "continue", "data", "class", "interface", "enum", "flags", "raw", "use", "with", "in",
+    };
+
+    /// <summary>
     /// T35: a literal among a call's type arguments: an integer, with a `-` before it as Rust takes `f::&lt;-1&gt;()`, `true`, `false`
     /// or a <c>char</c>; read as a unary expression, which stops before the `,` or the `>` after it.
     /// </summary>
@@ -2880,8 +2889,7 @@ public sealed partial class Parser
                     case "send" when CanStartExpression(Peek().Kind):
                         throw new ParseError(token.Line, "`send` is a statement of its own (U6)");
                     default:
-                        if (token.Text is "if" or "while" or "for" or "else" or "return" or "throw" or "break" or "continue"
-                            or "data" or "class" or "interface" or "enum" or "flags" or "raw" or "use" or "with" or "in")
+                        if (NoExpressionWords.Contains(token.Text))
                         {
                             throw new ParseError(token.Line, $"`{token.Text}` is a core word and cannot stand here");
                         }

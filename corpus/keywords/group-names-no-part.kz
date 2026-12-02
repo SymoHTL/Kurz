@@ -1,0 +1,12 @@
+// expect: error syntax at 9
+// allow: keywords
+// rules: J2
+
+// no optional part of the pattern starts with `else`, so the group `[else` of the template names none
+keyword unless <bool ok> <block body> {
+    if !ok {
+        body
+    } [else {
+        print("else")
+    }]
+}
