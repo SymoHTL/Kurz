@@ -516,7 +516,11 @@ and `Max(selector)` the least and the greatest of the items' results, of a type 
 ordered as a sort orders it (X8), as a `T?`, `null` for a view with no items, as Rust's
 `Iterator::min` gives an `Option<T>` (§6, "What a view gives", the owner, 2026-11-29, issue 525,
 comment 7253279135, Q16) *(assumed: the two forms, as `Sum` has them and as LINQ's `Min` has them, the reading of the product pass of issue 525, comment 7250308116)*.
-A member the view does not have is `unknown-name` (V10). This build says `not supported` to `Min`
+A member the view does not have is `unknown-name` (V10). A read holds the list the view was opened
+on, through each `Select`, `Where` and `OrderBy` between, while its arguments run, as a call of a
+list's member holds the list (M7), so an argument that changes that list, a seed of `Aggregate` that
+passes it as `mut` among them, is `changed-while-held` *(assumed: M7's reading of a view's read,
+which no answer named)*. This build says `not supported` to `Min`
 and `Max` of a nullable type, to `Aggregate(func)` of a nullable type, and to `Sum` of a type
 narrower than 32 bits or of `decimal` *(assumed: limits of this build, not put to the owner)*.
 
@@ -586,6 +590,18 @@ fold = (int a, int b) => a + b
 
 // from a seed, the function takes the seed's type and an item and gives the seed's type, and `fold` takes two `int`s
 print(xs.Parallel().Aggregate("", fold))
+```
+
+Case: [parallel/view-seed-changes-list.kz](../corpus/parallel/view-seed-changes-list.kz)
+```kurz
+int Reset(mut List<int> ys) {
+    ys = [100, 200]
+    return 0
+}
+
+mut xs = [1, 2, 3]
+// the read holds `xs` while its seed runs, as `xs.Aggregate` holds it, and the seed gives `xs` another list
+print(xs.Parallel().Where(x => x > 1).Aggregate(Reset(mut xs), (a, b) => a + b))
 ```
 
 ### Z10 (decided, §6) Where a view is read

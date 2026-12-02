@@ -9717,6 +9717,20 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_change_of_the_list_a_parallel_view_reads_in_an_argument_of_its_read_is_changed_while_held()
+    {
+        // M7, Z9: a view reads the list it was opened on at the read that ends it, so a seed of `Aggregate` that changes that list, through a
+        // `Where` or `Select` between, is `changed-while-held` at the read, as the list's own `Aggregate` is; a seed that changes another
+        // list is clean. Without the refusal the fold read the list's freed block (21 for [1, 2, 3] from a seed of 0)
+        const string reset = "int Reset(mut List<int> ys, mut List<int> k) {\n    ys = [100, 200]\n    k = [7, 7, 7]\n    return 0\n}\n\n"
+            + "mut keep = List<int>()\nmut xs = [1, 2, 3]\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Parallel().Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Parallel().Where(x => x > 1).Select(x => x * 2).Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
+        Assert.Empty(Errors(reset + "mut other = [4]\nprint(xs.Parallel().Aggregate(Reset(mut other, mut keep), (a, b) => a + b))\nprint(other.Count)\n"));
+    }
+
+    [Fact]
     public void What_this_build_does_not_read_of_a_parallel_view_is_not_supported()
     {
         // Z10 (Q15 (a), which the owner chose in issue 525, comment 7253279135): a view stands only before a member and as the collection of a `for`
