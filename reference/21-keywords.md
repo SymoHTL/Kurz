@@ -58,7 +58,8 @@ core word, which a use writes as it stands. A slot stands between `<` and `>`: `
 a name, takes an expression of that type (J5); `<block body>` takes a block (J6); `<detached block job>`
 takes a block the template runs apart (J6; §9, Q10 (a)); and `<name attempt>` takes a name the use gives
 (J7; §9, Q6). An optional part stands between `[` and `]` and starts with a fixed word, by which a use
-shows that it writes the part. The template names a slot by its name alone, as a function's body names
+shows that it writes the part, and its slots are of any kind, an expression slot among them (§9, the owner,
+2026-12-03, issue 713, comment 7383735208, Q9, "Grow mechanism"). The template names a slot by its name alone, as a function's body names
 its parameters (§9, Q9 (a)), and a block slot stands alone as a statement of the template, where it runs.
 A pattern may be empty, as `keyword k0 { ... }`'s, whose use is its word alone (J3) *(assumed: the build's
 reading)*. A slot the template names nowhere, a block slot that stands anywhere else, two slots of the
@@ -68,8 +69,8 @@ word are `syntax` at the line of the pattern (E4) *(assumed: readings of the bui
 667)*. A use of a keyword whose pattern is not read, for two slots of one name, two expression slots with
 no fixed word between them, an expression slot before `else` or `with`, an optional part without its fixed
 word or a form `not supported`, reports nothing more and stands as an empty block, to the end of its
-statement (E1) *(assumed: the build's reading)*. A repeated part (§9, Q18 (a)),
-an optional part inside another and an expression slot inside an optional part are `not supported`.
+statement (E1) *(assumed: the build's reading)*. A repeated part (§9, Q18 (a)) and
+an optional part inside another are `not supported`.
 
 A template writes the code of an optional part between `[` and `]`, a group, which a use that wrote that
 part fills and a use that left it out does not, as Rust's `$( ... )?` in a macro's transcriber (§9, the
@@ -89,8 +90,8 @@ reading)*. A slot of one part read inside the group of another keeps the reading
 the same comment, Q-G2 (a), "J7's reading"). A group that names no optional part of the pattern is
 `syntax` at its line, and a group inside a group is `not supported`, as an optional part inside another
 *(assumed: the product pass's default, comment 7258061080, item 5)*. A slot of the part keeps its reading
-outside a group, an empty block for a block slot and the template's own variable for a name slot where the
-part is left out (J7); a `[` whose first word is one of `if`, `while`, `for`, `else`, `return`,
+outside a group, an empty block for a block slot, the template's own variable for a name slot and no name
+for an expression slot (J5) where the part is left out (J7); a `[` whose first word is one of `if`, `while`, `for`, `else`, `return`,
 `throw`, `break`, `continue`, `data`, `class`, `interface`, `enum`, `flags`, `raw`, `use`, `with` and
 `in`, the closed list of the core words that the build refuses as `syntax` where an expression stands
 (L12, L18), names no part where no part starts with that word, and a group that no `]` closes is `syntax`
@@ -101,14 +102,17 @@ an index, read as it is outside a template; and the template is read at its decl
 A word that two parts start with names no one part, `syntax` at the group (§9, the owner, 2026-12-02, issue
 667, comment 7338241330, "`syntax` at the group"). The template is also read and
 checked at its declaration with each set of its groups left out, as a use that leaves out their parts fills
-it, each of the 2^n - 1 nonempty sets of the n parts that groups name: an error such code has and the code
+it, each of the 2^n - 1 nonempty sets of the n parts that groups name or that hold an expression slot (§9,
+the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"): an error such code has and the code
 with every group has not is the declaration's, at its line in the template, once, its text naming the
 parts of the smallest set that has it, and each use of the keyword reports nothing more (E1) (§9, the
 owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination"). The language sets no
-bound on the parts that groups name, as Rust's macros set none, and this build says `not supported` at a
-declaration whose groups name more than 8 parts, at most 256 checks, at the line of the keyword's word, a
+bound on those parts, as Rust's macros set none, and this build says `not supported` at a
+declaration with more than 8 of them, at most 256 checks, at the line of the keyword's word, a
 limit of this build (§9, the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8
-(Recommended)"). The check reads each expression slot as a parameter of its type and each block slot as an
+(Recommended)"; Q12 counts the parts that hold an expression slot among them). The check reads each expression slot as a parameter of its type,
+but a slot of a part the set leaves out, which it reads as no name, so that the template's read of it outside a group of
+its part is `unknown-name` at its line (Q12), and each block slot as an
 empty block, so that neither an expression slot's parameter nor a name slot's variable is `unused-variable`
 there (V13), and a template that ends in an expression as ending in its value (J11), but for a `loop` at its
 end, or a use of another keyword whose template ends in one, read as a statement, since the values of its
@@ -283,6 +287,55 @@ act {
 }
 ```
 
+Case: [keywords/optional-slot.kz](../corpus/keywords/optional-slot.kz)
+```kurz
+void idle(int gap) {
+    print("idle {gap}")
+}
+
+// the first use writes the part `idle`, which binds its slot `gap` and fills the group; the second leaves it out, which binds nothing
+// and fills nothing of the group
+keyword hold <int total> [idle <int gap>] <block body> {
+    print("total {total}")
+    [idle(gap)]
+    body
+}
+
+hold 5 idle 2 {
+    print("a")
+}
+
+hold 6 {
+    print("b")
+}
+```
+
+Case: [keywords/optional-slot-type.kz](../corpus/keywords/optional-slot-type.kz)
+```kurz
+void idle(int gap) {
+    print("idle {gap}")
+}
+
+keyword hold <int total> [idle <int gap>] <block body> {
+    print("total {total}")
+    [idle(gap)]
+    body
+}
+
+hold 5 idle "two" {
+    print("a")
+}
+```
+
+Case: [keywords/optional-slot-outside.kz](../corpus/keywords/optional-slot-outside.kz)
+```kurz
+keyword show <int a> [gap <int g>] {
+    print(a + g)
+}
+
+show 1
+```
+
 ### J3 (decided, §9) A use
 
 A use stands where a statement does: the keyword's word first, then what its pattern asks, in its order,
@@ -356,7 +409,11 @@ at the use"). A value of another type gets the error a variable of the slot's ty
 template cannot assign the variable (V7) *(assumed: the build's reading, said back on issue 667, comment 7230457821)*.
 The variable is never `unused-variable` (V5), whatever groups a use leaves out, the group that alone reads it
 among them, and its value is still evaluated once (§9, the owner, 2026-12-02, issue 39, comment 7352165437,
-"No error at the use (Recommended)").
+"No error at the use (Recommended)"). An expression slot of an optional part (J2) is evaluated so where a use
+writes the part *(assumed: the build's reading)*, and not at all where the use leaves the part out, which binds
+no variable for it, so that the template reads it inside a group of its own part, and a read anywhere else is
+`unknown-name` at its line in the template, where the keyword is declared, once, and each use reports nothing
+more (E1) (§9, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
 
 Case: [keywords/slot-once.kz](../corpus/keywords/slot-once.kz)
 ```kurz
@@ -381,6 +438,12 @@ print(total)
 ```
 
 Case: [keywords/type-error-at-the-use.kz](../corpus/keywords/type-error-at-the-use.kz)
+
+Case: [keywords/optional-slot.kz](../corpus/keywords/optional-slot.kz)
+
+Case: [keywords/optional-slot-type.kz](../corpus/keywords/optional-slot-type.kz)
+
+Case: [keywords/optional-slot-outside.kz](../corpus/keywords/optional-slot-outside.kz)
 
 ### J6 (decided, §9) Jumps out of a block slot
 
@@ -1695,3 +1758,26 @@ while c.Get() < 3 {
 
 print("done")
 ```
+
+### J16 (decided, §9) `cache` and `cached`
+
+`std/` declares two keywords (J14; §9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9, "Grow
+mechanism"): `cache`, written at a file's top level, `cache users<int, User> for 5min idle 1min max 5000`,
+which declares the cache `users`, a name every function and actor of the program reaches, and `cached`,
+`cached users[id] { LoadUser(id) }`, an expression whose value is the entry of the key `id`, the body run to
+fill it where the cache holds none; `users.Remove(id)` drops the entry of a key and `users.Clear()` every
+entry (§9, Q1). The entries live in one table for each machine, outside every actor's heap: a fill copies
+the value in, and a hit copies it into the reader's heap (§9, Q2). An entry ends at its time to live, which
+the declaration writes after `for` and must write; at its idle time, the time since its last hit, written
+after `idle`, none where the declaration writes no `idle`; and when the count of entries passes the bound
+written after `max`, 10000 where it writes none, the entry used least recently first (§9, Q3, Q7). Two
+misses of one key at once run the body once, the others waiting for its value, and a body that reads its
+own key is `deadlock` at the use (§9, Q4). A `Remove` of a key whose fill runs drops that fill when it
+lands, its waiters getting its value (§9, Q8). A body that crashes or throws stores nothing: the crash or
+the throw reaches the use, and one of the waiters runs the body in turn (§9, Q5). A `return`, `break` or
+`continue` that leaves the body is `keyword-jump` (J6; §9, Q6). The key is a type a `Map` takes as a key,
+the value a type a call's result may be, the clock the runtime's, so that `advance` in a test (Y10) ends
+an entry with no wait, and a cache of the cluster `not supported` *(assumed, §9: the defaults of issue
+713)*. The build reads neither keyword.
+
+No case: the build reads neither keyword.
