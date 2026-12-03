@@ -482,7 +482,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // J15: a use stands in the top-level code alone; in a function, a method, an actor's among them, a lambda, the body of another
         // `every` or of `retry` it is `not supported` at the use (record section 10, the owner, 2026-12-02, issue 39, comment 7356547731,
         // "Top level only"; E4 of issue 667, comment 7350253807, for the actor), and so it is in the block of an `attempt`, which the
-        // build runs as a function of its own, and in a keyword's template, read at its declaration (assumed: the build's readings)
+        // build runs as a function of its own, and in a keyword's template, read at its declaration (assumed: the build's readings, B1 of
+        // issue 39, comment 7367975856, which the owner has open)
         Assert.Equal(("not supported", line), Error(program));
 
         // the positive controls: a use in a block of the top-level code, an `if`'s and a `parallel` block's, built for Linux, since a

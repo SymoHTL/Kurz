@@ -291,7 +291,7 @@ written as it stands. An expression slot takes an expression, read as the condit
 that a `{` after it opens the pattern's block. A block slot takes a block that opens on the line (C1), a
 name slot takes a name, and an optional part is written where the use writes its first word, on the line
 of the brace that closes the slot before it, as an `if`'s `else` is *(assumed: the build's reading)*. A
-keyword's word that `=` follows starts no use: it is `reserved-word` (J9). A word that no keyword of the file
+keyword's word that `=` follows starts no use: it is `reserved-word` (J9). Nor does a word where the token after it on its line is no `{` and none that starts an expression, a word that ends its line among them: it stands as a name, and is `reserved-word` too (J9) *(assumed: §9, the build's reading of where a use starts)*. A word that no keyword of the file
 names starts no use, and is an unknown name where it names nothing (V10; §9, the owner, 2026-11-28, issue 667,
 comment 7240123573, Q22 (b)). A use that
 its pattern does not match is `keyword-no-match` at the line where it leaves the pattern (§9, Q16 (a)).
@@ -317,6 +317,13 @@ Case: [keywords/retry-no-else.kz](../corpus/keywords/retry-no-else.kz)
 x = retry 2 {
     1
 }
+print(x)
+```
+
+Case: [keywords/retry-ends-its-line.kz](../corpus/keywords/retry-ends-its-line.kz)
+```kurz
+// the word `retry` that ends its line starts no use, since neither `{` nor anything that starts an expression follows it on its line: it stands as a name, which a keyword's word cannot be
+x = retry
 print(x)
 ```
 
