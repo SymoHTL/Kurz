@@ -1,0 +1,6 @@
+// expect: error unknown-name at 6
+// rules: D22
+
+data Cat(string Name)
+
+union Pet(Cat, Dgo)

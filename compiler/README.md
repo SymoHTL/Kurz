@@ -1264,6 +1264,12 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   union of the cases left made by the tag, with a count of its own in a `match` and the count of the call's result in a postfix `else`
   (C9, O5; issue 706), postfix `else` after a call (O5) and after a loop over a file's lines (S16), and `throw` of a data value and the bare
   `throw` of an arm of `else`, which throws the case that reached it (O7);
+- named unions (D22 to D24), laid out as the union of their cases is, a case's tag the number of its type, so that a
+  value of a case goes in and a passed-on case goes into a named union that a union lists by the same conversion as into a
+  union written with `|`, a named union being one case of a union that lists it, whose payload is the named union's value,
+  and a `match` on its arm's value reaching its cases; its text and `==` those of its case (A4, D3); a method of its body a
+  function whose first parameter is the union's value, `this`, called as a method of a `data` body is (D16); and a
+  `T?` of one that union with `null` beside it, the named union one case there;
 - nullable types (N1): `T?` is the union `T | null`, laid out as every union is, its `null` a case
   of no size, `{}` in the IR, whose value is `zeroinitializer` and whose text is `null` (A4), and a
   `T?` of a list or of a data type laid out as a block is the address alone, its `null` an address no
@@ -3172,7 +3178,15 @@ which the checker finds among the functions of `std/` with or without `pub` and 
 the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` is lowered to the interval check of `every`,
 `every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
 the use's body, is constructed as an actor of the file is, `not supported` outside the top-level code, in a function, a method,
-a lambda or a block that runs apart, an `attempt`'s among them (J15; assumed: the build's reading of an `attempt`'s block). The parser says `not supported`
+a lambda or a block the build runs as a function of its own, the body of another `every` or of `retry` and the block of an
+`attempt` that stands in one of them among them, and built in a block of the top-level code, an `if`'s, a loop's or a `parallel`
+block's (F1), in `retry`'s fallback, an arm of the `else` of the template's `attempt`, in the block of an `attempt` that stands
+where a use builds, and in a keyword's template, read where it is declared, whose each use is read where it stands (B1; assumed:
+the build's readings of the fallback, of an `attempt` in such an `attempt`'s block and of a `parallel` block's job). The emitter
+makes its job the root's wherever the code that spawns it runs (`SemanticModel.IsRootJob`): the block of its restart in the heap
+the runtime's `JobSideHeap` gives, a heap of its own where the child of an `attempt` or of a statement of a `parallel` block
+spawns it, and the root its supervisor once its constructor ran (`PerBuilt`), so that the end of that child ends no job (J15;
+the owner, issue 39, comment 7372074277, B1, "Root's job"). The parser says `not supported`
 to `after done`, `overlap queue`, `catchup` and `on split run` on the line of the interval of `every` or of its `per node`, where
 its pattern's block stands (J15). The template of `retry` puts the body in two `attempt`s,
 which the checker finds by their place in the template's `loop`, and it drops from what the second
@@ -3181,7 +3195,9 @@ and what the template reports of itself, at the use's line, once.
 After every body is checked it walks the first `attempt` of each use whose check it kept, a use read only
 where its reader dropped what the read reported, before the read or after it, being none (E1), through the
 functions and methods of the file the body calls, for a message to an actor and a call of a lambda
-value, each `not supported` at the body's call, a use nested in the body or in the copy read once (J14;
+value, each `not supported` at the body's call, a use nested in the body or in the copy read once, a use in a
+keyword's template where the template is declared, a message of the template's own code there once and at no use,
+one that a block a use writes sends at that use (`Block.Written`; the owner, issue 39, comment 7372015498, QB2) (J14;
 a call of a lambda value in a function the body calls: assumed, the build's reading, parked for the
 owner in issue 39, comment 7364469763); a lambda literal the body defines and does not call is not
 read, one passed to a call of `std/` or of the build is read as the body is, and a lambda value passed
@@ -3387,7 +3403,7 @@ chapters 1 (source), 2 (variables), 3 (types and operators; of T19 the type para
 limits on a function and a `data` type, and the type arguments a use names or leaves to be
 inferred, without a generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
 class instance or through a `weak` reference, with the two more ends of such a path and, for a path through
-a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D20, of D16 the methods of a body, each with a body as a method of a class has one, `syntax` without (K7, F2), its `Text()` and its fields, with their initializers, under inheritance too, `virtual` and `override` among its methods), 6 (values: M1 to M7,
+a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D20, of D16 the methods of a body, each with a body as a method of a class has one, `syntax` without (K7, F2), its `Text()` and its fields, with their initializers, under inheritance too, `virtual` and `override` among its methods, and D22 to D24, a named union, its cases, its errors and the methods of its body), 6 (values: M1 to M7,
 M9 for lists and maps, and M11), 7 (classes: K1 to K20, for a class with its primary constructor or none and the constructors of its body,
 its base class in both forms, its interfaces, its fields, of the primary constructor and of its body with their defaults, its methods, its `static` fields and methods, `virtual`, `override` and `prot` among them, `this`, `==` and `equal by`,
 and an interface with the signatures of its methods, a value of one and a call through it), 8 (functions, without F9 and F10 across the files of a program: it reads one file, but for the runtime's `use sys`, whose `pub` functions it checks), 9 (outcomes), 10 (control
@@ -3673,7 +3689,11 @@ a written type and one with a modifier but `pub` and `mut`, a constructor, a `st
 a method marked both `virtual` and `override`, or `virtual` without `pub`, a method marked `prot`, `internal` or another modifier of a method but `pub` and `mut`, a method with
 type parameters of its own, one named `Equals` or `GetHashCode`, which section 14 leaves open, a `mut` one named `Text`, the body of a generic `data` type, a member the body declares after the type's name, where a name it does
 not declare is `unknown-name` as after a type without a body (V10), and a method named without a
-call, and `equal by` (K8); among the bases of a `data` type a class or an interface
+call, and `equal by` (K8); of a named union (D22, D24), type parameters, whose reading follows T17's, a case that
+is `void`, a nullable type, a `weak` type or a union written with `|`, which no answer names, and of its body a
+constructor, a property, a method marked `mut`, `static` or another modifier but `pub`, a method with type parameters of
+its own, one named `Text`, `Equals` or `GetHashCode`, and a method named without a call, each as of a `data` body, and
+of `attempt { ... }` a block whose value is a named union, as one whose value is a union; among the bases of a `data` type a class or an interface
 (chapter 7, K10), the explicit form of inheritance (K17) and a
 generic data type (T19), each of which leaves the data type, and every data type derived from it,
 unread; a generic interface as a limit, which Q15 of issue 605 lets stand (T19); a property and a
@@ -3790,7 +3810,7 @@ round can ask about it by the rule's id.
   `extern "C"` before an `enum`, which no rule gives a layout of C; a `match` used as a value whose every arm throws, or whose arm is a statement or a
   block, where C9 has an arm with a value, a `match` that opens such an arm being no statement but a `match` used as a value, its
   arms values in turn, and so in an arm of a postfix `else` (issue 709, comment 7354292191), but where that arm's success is `void` or
-  the `match` gives no arm a value, each arm a statement, a block or a `match` that gives none in turn, where it is a `match` used as a statement, of
+  no arm of the `match` is an expression, each arm a statement, a block or a `match` that has none in turn, where it is a `match` used as a statement, of
   which no value is asked; an arm of a postfix `else` whose last statement neither
   recovers, returns nor throws, the three things O5 lets it do, or that names a literal where O5
   has a case type; an `else` that follows no call, which the parser reports, since it reads the

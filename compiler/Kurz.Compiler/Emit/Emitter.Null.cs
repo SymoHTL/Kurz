@@ -38,7 +38,7 @@ public sealed partial class Emitter
             return (place, inner);
         }
 
-        if (inner is UnionType cases)
+        if (inner is UnionType { Named: null } cases)
         {
             return Ir(union) == Ir(cases) ? (place, inner) : throw Unsupported(line, $"the place of {Types.A(union)} read as {Types.A(cases)} by `&x` or by a `mut` member of a list or a map, whose tags differ in width (N1, N3, R10, M5)");
         }
@@ -53,9 +53,9 @@ public sealed partial class Emitter
     /// </summary>
     private string WithNull(UnionType nullable, KurzType inner, string value, int line)
     {
-        if (inner is not UnionType cases)
+        if (inner is not UnionType { Named: null } cases)
         {
-            return MakeUnion(nullable, inner, value);
+            return MakeUnion(nullable, inner, value); // D23: a named union is one case of its nullable type
         }
 
         return Ir(nullable) == Ir(cases) ? value : ConvertUnion(value, cases, nullable, line);
@@ -68,9 +68,9 @@ public sealed partial class Emitter
     private string WithoutNull(string value, UnionType nullable)
     {
         var inner = Types.NonNull(nullable)!;
-        if (inner is not UnionType cases)
+        if (inner is not UnionType { Named: null } cases)
         {
-            return Payload(value, nullable, inner);
+            return Payload(value, nullable, inner); // D23: a named union is one case of its nullable type
         }
 
         if (Ir(nullable) == Ir(cases))

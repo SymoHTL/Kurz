@@ -90,6 +90,11 @@ internal static class SyntaxPrinter
             sb.Append('(').Append(Parameters(t.PrimaryConstructor)).Append(')');
         }
 
+        if (t.Cases is not null)
+        {
+            sb.Append('(').Append(string.Join(", ", t.Cases.Select(c => Type(c).TrimEnd()))).Append(')'); // D22: the cases of a named union
+        }
+
         if (t.Bases.Count > 0)
         {
             // one list after the colon, so that `: A, B` and a chain of colons the parser might accept print differently

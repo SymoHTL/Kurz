@@ -1293,12 +1293,34 @@ public sealed class ParserTests
     [InlineData("enum Plan { Free = 1, Pro = 2 }", "(enum Plan {Free = (int 1), Pro = (int 2)})")]
     [InlineData("flags Access { Read, Write, Run }", "(flags Access {Read, Write, Run})")]
     [InlineData("interface Shape {\n    int Area()\n    string Text()\n}", "(interface Shape {(function int Area()) (function string Text())})")]
+    [InlineData("union Pet(Cat, Dog, Bird)", "(union Pet(Cat, Dog, Bird))")]
+    [InlineData("pub union Code(int, string) {\n    pub int Size() => 1\n}", "(union pub Code(int, string) {(function pub int Size() => (int 1))})")]
+    [InlineData("union StoreError(\n    NotFound,\n    List<string>\n)", "(union StoreError(NotFound, List<string>))")]
+    [InlineData("union Option<T>(T, None)", "(union Option<T>(T, None))")]
     public void A_type_declaration_takes_its_form(string program, string tree)
     {
         // D1: `data` with its primary constructor; D7: its base; D8: `data` without fields; D11: a default value; T19: type parameters; R6: a
         // recursive `data` type; K1: `class`; K10: a base with arguments; K6: a base and interfaces; K8 and K15: `equal by`; R5: `weak T?`;
-        // F11: a field of function type; D12: `enum`, D18: its numbers; D13: `flags`; K7: an interface with bodiless members
+        // F11: a field of function type; D12: `enum`, D18: its numbers; D13: `flags`; K7: an interface with bodiless members; D22: a named
+        // union, its cases in parentheses, on lines of their own too, with a body of methods (D24) and with type parameters, which the
+        // checker refuses
         Assert.Equal(tree, Tree(program));
+    }
+
+    [Fact]
+    public void The_word_union_starts_a_declaration_of_a_named_union_and_is_a_name_elsewhere()
+    {
+        // D22 with L18 (the owner, 2026-12-03, issue 720, comment 7374070073, Q5, "Words only in their forms"): `union` is a word at the start
+        // of a declaration, a name and a parenthesis of types after it, and a name everywhere else, as `thread` is before `static`; a
+        // function whose result is a type named `union` keeps its reading, since a parameter has a name after its type
+        Assert.Equal("(assign-or-declare union (int 1)) (call print union)", Tree("union = 1\nprint(union)"));
+        Assert.Equal("(declare int union (int 2))", Tree("int union = 2"));
+        Assert.Equal("(call print (. union Count))", Tree("print(union.Count)"));
+        Assert.Equal("(call union (int 1))", Tree("union(1)"));
+        Assert.Equal("(function union F(int x) => x)", Tree("union F(int x) => x"));
+        Assert.Equal("(function union F() => (int 1))", Tree("union F() => 1"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("union Pet(Cat, )"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("union Pet(Cat,\n    Dog Bird)"));
     }
 
     [Fact]
