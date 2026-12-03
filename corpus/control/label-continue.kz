@@ -1,0 +1,15 @@
+// expect: output
+// | 1
+// | 4
+// | 7
+// rules: C12
+
+rows = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+outer: for row in rows {
+    for x in row {
+        if x > row[0] {
+            continue outer
+        }
+        print(x)
+    }
+}

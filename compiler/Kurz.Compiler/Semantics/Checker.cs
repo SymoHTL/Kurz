@@ -54,6 +54,8 @@ public sealed partial class Checker
     private readonly Dictionary<Block, (AttemptExpression First, AttemptExpression Second)> retryUses = new(ReferenceEqualityComparer.Instance); // J14: each use of `retry`, by the block it fills, with the two `attempt`s of its template's `loop`, which RefuseRetryMessages reads where a read of the use is kept (retryReads)
     private readonly Dictionary<Block, List<List<Diagnostic>[]>> retryReads = new(ReferenceEqualityComparer.Instance); // E1, J14: for each use of `retry`, the lists of diagnostics open around each read of it; a read is dropped where one of its lists is (droppedLists)
     private readonly HashSet<List<Diagnostic>> droppedLists = new(ReferenceEqualityComparer.Instance); // E1: each list of diagnostics its caller dropped whole (Pop, Dropped)
+    private readonly Dictionary<Block, KeywordDeclaration> retryDeclared = new(ReferenceEqualityComparer.Instance); // J14, QB2: each use of `retry` in a template of the file read at its declaration (StandIn), by the block it fills, with that keyword
+    private KeywordDeclaration? standingIn; // J2, QB2: the keyword whose template StandIn reads, null elsewhere
     private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
     private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
     private readonly HashSet<Diagnostic> retryBody = new(ReferenceEqualityComparer.Instance); // J4, J14: what the body of a use of `retry` reported, which Once keeps as it stands
@@ -346,6 +348,12 @@ public sealed partial class Checker
 
         /// <summary>F3, N3: set while the statement being read follows, in a block around it, a statement whose end cannot be reached, or stands in a branch that a constant condition never takes, so that a <c>break</c> or a <c>continue</c> there is never reached and counts for no loop, as C# reads reachability.</summary>
         public bool Unreached { get; set; }
+
+        /// <summary>U46, J15: the <c>attempt</c> whose block this lambda is, which a use of <c>every</c> in it reads (<see cref="StartsJobs"/>).</summary>
+        public AttemptExpression? Attempt { get; init; }
+
+        /// <summary>J2, J15: set for the template of a keyword read where it is declared (<see cref="StandIn"/>), whose use of <c>every</c> each use of the keyword decides (<see cref="StartsJobs"/>).</summary>
+        public bool Template { get; init; }
     }
 
     private sealed class Scope
@@ -506,12 +514,15 @@ public sealed partial class Checker
             typeContext = null;
         }
 
+        ResolveUnions(); // D22: once every type is declared and before any type a union stands in is resolved
+
         foreach (var symbol in dataDeclared.Concat(refusedTypes))
         {
             ResolveData(symbol);
         }
 
         DeclareDataBodies(); // D16: before the signatures, which its methods' functions join
+        DeclareUnionBodies(); // D24: as a data type's
 
         foreach (var symbol in classDeclared)
         {
@@ -533,6 +544,7 @@ public sealed partial class Checker
         RefuseModifiedFunctions();
         CheckDuplicateFunctions();
         MakeDataMethodViews(); // D16: of the methods no duplicate took out (F12)
+        MakeUnionMethodViews(); // D24: as a data type's
         CheckStates();
         CheckEnumNumbers();
         CheckFlagsNumbers();
@@ -843,9 +855,10 @@ public sealed partial class Checker
                     model.RecordStandIn(block); // nor do its `parallel` blocks
                 }
             });
-        var around = (frame, readByUse);
-        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line };
+        var around = (frame, readByUse, standingIn);
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Template = true };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        standingIn = keyword;
         Push(drops: true);
         try
         {
@@ -869,7 +882,7 @@ public sealed partial class Checker
         }
         finally
         {
-            (frame, readByUse) = around;
+            (frame, readByUse, standingIn) = around;
         }
 
         return [.. Pop(commit: false).Where(d => d.IsError || d.IsNotSupported)];
@@ -959,6 +972,11 @@ public sealed partial class Checker
         retryFirsts[first] = first;
         retryFirsts[second] = first;
         retryUses[b] = (first, second);
+        if (standingIn is { } template)
+        {
+            retryDeclared[b] = template; // QB2: the template's own code, whose messages are the declaration's
+        }
+
         if (!retryReads.TryGetValue(b, out var reads))
         {
             retryReads[b] = reads = [];
@@ -997,7 +1015,10 @@ public sealed partial class Checker
     /// of that use reads once. A lambda literal that is only defined is not read: a call of its value runs it, and the walk refuses that
     /// call; a literal passed to a call that no function of the file answers, a call of <c>std/</c> or of the build, which runs it there, is
     /// read, and a lambda value that is no literal, passed to such a call, is refused as a call of it; and a function of <c>std/</c> is not
-    /// read (assumed: the build's readings).
+    /// read (assumed: the build's readings). A use of <c>retry</c> in a template of the file is read where the template is declared (J2): a
+    /// message the template's own code sends is <c>not supported</c> there, at its line in the template, once, whether or not a use stands,
+    /// and at no use, while one that a block a use writes sends (<see cref="Block.Written"/>) is the use's, at its line (record section 9,
+    /// the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once", as "The declaration's, once" of comment 7352165437).
     /// </summary>
     private void RefuseRetryMessages()
     {
@@ -1026,23 +1047,56 @@ public sealed partial class Checker
                 });
         }
 
+        var declared = new HashSet<(int Line, string Text)>();
         foreach (var (use, (first, _)) in retryUses)
         {
-            if (copies.Contains(use) || retryReads[use].All(lists => lists.Any(droppedLists.Contains)))
+            var template = retryDeclared.GetValueOrDefault(use);
+            if (copies.Contains(use) || (template is null && retryReads[use].All(lists => lists.Any(droppedLists.Contains))))
             {
-                continue; // E1: a use whose every read was dropped reports nothing
+                continue; // E1: a use whose every read was dropped reports nothing, but for the one a template's declaration reads (QB2)
             }
 
+            var written = template is null ? Written(first.Body) : null;
             foreach (var call in Runs(first.Body))
             {
+                if (written?.Contains(call) == false)
+                {
+                    continue; // QB2: the code of a template at a use, whose message the template's declaration reports
+                }
+
                 if (Refused(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is not { } found)
                 {
                     continue;
                 }
 
                 var through = found.Through.Length == 0 ? string.Empty : $" through `{found.Through}`,";
-                NotSupported(call.Line, $"{found.What} in the block of `retry`,{through} {found.Why}");
+                var text = $"{found.What} in the block of `retry`{(template is null ? string.Empty : $" in the template of `{template.Word}`")},{through} {found.Why}";
+                if (template is null || declared.Add((call.Line, text)))
+                {
+                    NotSupported(call.Line, text); // QB2: a template's, once, whatever sets of its groups its declaration reads (J2)
+                }
             }
+        }
+
+        // QB2: the calls inside the blocks a use in the file's own code writes, at any depth: the use's own, of a use of `retry` there or
+        // of a keyword of the file whose template holds one
+        static HashSet<CallExpression> Written(Block body)
+        {
+            var calls = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
+            SyntaxCopy.Walk(body, _ => { }, s =>
+            {
+                if (s is Block { Written: true } block)
+                {
+                    SyntaxCopy.Walk(block, e =>
+                    {
+                        if (e is CallExpression call)
+                        {
+                            calls.Add(call);
+                        }
+                    }, _ => { });
+                }
+            });
+            return calls;
         }
 
         // the function of the file a call runs, whose calls the walk reads; null for a call of `std/` or of the build, and for no function
@@ -1543,6 +1597,12 @@ public sealed partial class Checker
         if (d.Kind == TypeDeclarationKind.Interface && !clash)
         {
             DeclareInterface(d); // K6, K7
+            return;
+        }
+
+        if (d.Kind == TypeDeclarationKind.Union)
+        {
+            DeclareUnion(d, clash); // D22
             return;
         }
 
@@ -2360,6 +2420,17 @@ public sealed partial class Checker
             return new FlagsType(flagsSymbol);
         }
 
+        if (unions.TryGetValue(n.Name, out var union))
+        {
+            if (n.TypeArguments.Count > 0)
+            {
+                Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (D22, T19)");
+                return Types.Error;
+            }
+
+            return union.Refused ? Types.Error : union.Type; // D22; a union whose declaration was refused carries no error of its own (E1)
+        }
+
         if (IsUnreadType(n.Name))
         {
             return Types.Error;
@@ -2932,7 +3003,7 @@ public sealed partial class Checker
 
     /// <summary>V9's reading: a function's and a type's name is visible in the whole file (F6), and so are the built-in names.</summary>
     private bool IsDeclaredName(string name) =>
-        functions.ContainsKey(name) || dataTypes.ContainsKey(name) || classes.ContainsKey(name) || interfaces.ContainsKey(name) || enums.ContainsKey(name) || flagsTypes.ContainsKey(name) || cFunctions.ContainsKey(name) || stateNames.Contains(name) || IsUnreadName(name) || IsBuiltInName(name) || IsProcessName(name)
+        functions.ContainsKey(name) || dataTypes.ContainsKey(name) || classes.ContainsKey(name) || interfaces.ContainsKey(name) || enums.ContainsKey(name) || flagsTypes.ContainsKey(name) || unions.ContainsKey(name) || cFunctions.ContainsKey(name) || stateNames.Contains(name) || IsUnreadName(name) || IsBuiltInName(name) || IsProcessName(name)
         || IsMemberName(name); // K7: inside a method, its class's fields and methods are visible, and no declaration hides them (V9)
 
     /// <summary>
@@ -3231,7 +3302,8 @@ public sealed partial class Checker
                 }
 
             case WhileStatement w:
-                return CheckLoop(w.Condition, w.Body) ? Flow.Completes : Flow.Ends;
+                CheckLabel(w.Label, w.Line); // C12
+                return CheckLoop(w.Condition, w.Body, label: w.Label) ? Flow.Completes : Flow.Ends;
             case ForInStatement f:
                 CheckForIn(f);
                 return Flow.Completes;
@@ -3246,17 +3318,13 @@ public sealed partial class Checker
                 {
                     Report(ErrorIds.BreakOutsideLoop, b.Line, "`break` with no loop around it (C7)");
                 }
-                else if (frame.Loops[^1].Unrolled)
+                else if (Jumped(b, b.Label, "break") is { } left)
                 {
-                    NotSupported(b.Line, "`break` in a loop over `T.Fields`, which is unrolled (T33)");
-                }
-                else
-                {
-                    CheckBreakValue(b, frame.Loops[^1]); // C11
+                    CheckBreakValue(b, left); // C11
                     if (!frame.Unreached)
                     {
-                        frame.Loops[^1].Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
-                        frame.Loops[^1].BreakMoves.Add(frame.Moves);
+                        left.Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
+                        left.BreakMoves.Add(frame.Moves);
                     }
                 }
 
@@ -3266,14 +3334,10 @@ public sealed partial class Checker
                 {
                     Report(ErrorIds.BreakOutsideLoop, c.Line, "`continue` with no loop around it (C7)");
                 }
-                else if (frame.Loops[^1].Unrolled)
+                else if (Jumped(c, c.Label, "continue") is { } next && !frame.Unreached)
                 {
-                    NotSupported(c.Line, "`continue` in a loop over `T.Fields`, which is unrolled (T33)");
-                }
-                else if (!frame.Unreached)
-                {
-                    frame.Loops[^1].Continues.Add(frame.Known); // N3: what holds at the loop's head, from a `continue` that is reached
-                    frame.Loops[^1].ContinueMoves.Add(frame.Moves);
+                    next.Continues.Add(frame.Known); // N3: what holds at the loop's head, from a `continue` that is reached
+                    next.ContinueMoves.Add(frame.Moves);
                 }
 
                 return Flow.Ends;
@@ -3983,6 +4047,7 @@ public sealed partial class Checker
     /// </summary>
     private void CheckForIn(ForInStatement f)
     {
+        CheckLabel(f.Label, f.Line); // C12
         if (CheckFieldsLoop(f))
         {
             return; // T33: a loop over `T.Fields` in a copy, unrolled
@@ -4064,7 +4129,7 @@ public sealed partial class Checker
             {
                 BindRegion(model.DeclarationOf(f.Second), f.Collection, f.Second);
             }
-        });
+        }, f.Label);
         fieldsLoopDepth -= fields ? 1 : 0;
         PopScope();
         if (untyped && f.Arms is not null)
@@ -4233,7 +4298,7 @@ public sealed partial class Checker
         }
 
         var returnType = frame.ReturnType;
-        var listed = returnType is UnionType u ? u.Cases.Skip(1).ToList() : [];
+        var listed = returnType is UnionType { Named: null } u ? u.Cases.Skip(1).ToList() : []; // D23: a named union is one value and lists no case
         var unlisted = list.Select(c => (Case: c, Goes: Types.CasesFor(c, listed))).Where(c => c.Goes.Count != 1).ToList();
         if (unlisted.Count > 0 && !(returnType is not null && Types.IsError(returnType)))
         {
@@ -4250,8 +4315,10 @@ public sealed partial class Checker
                 return;
             }
 
-            var where = returnType is UnionType ? "does not list it after its first case, the success" : "is no union and lists no case beside its success";
-            Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave this function, whose return type {where} (O3, O1)");
+            var where = returnType is UnionType { Named: { } named }
+                ? $"is the named union `{named.Name}`, one value that lists no case beside it (O3, O1, D23)"
+                : returnType is UnionType ? "does not list it after its first case, the success (O3, O1)" : "is no union and lists no case beside its success (O3, O1)";
+            Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave this function, whose return type {where}");
         }
     }
 }

@@ -1,0 +1,21 @@
+// expect: output
+// | dog Rex of 3
+// | cat Tom and cat Tom
+// rules: D24
+
+data Cat(string Name)
+data Dog(string Name, int Age)
+
+union Pet(Cat, Dog) {
+    pub string Describe() => match this {
+        Cat c => "cat {c.Name}"
+        Dog d => "dog {d.Name} of {d.Age}"
+    }
+
+    pub string Twice() => "{Describe()} and {this.Describe()}"
+}
+
+Pet dog = Dog("Rex", 3)
+Pet cat = Cat("Tom")
+print(dog.Describe())
+print(cat.Twice())

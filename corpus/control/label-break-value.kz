@@ -1,0 +1,14 @@
+// expect: output
+// | 60
+// rules: C12
+
+mut n = 0
+total = outer: loop {
+    for i in 1..5 {
+        n = n + i
+        if n > 5 {
+            break outer n * 10
+        }
+    }
+}
+print(total)
