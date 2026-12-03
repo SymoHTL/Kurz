@@ -202,6 +202,7 @@ public static class ErrorIds
     public const string StaticCycle = "static-cycle";
     public const string OverrideWithoutVirtual = "override-without-virtual";
     public const string AddedRequires = "added-requires";
+    public const string SeveralRequires = "several-requires"; // I4: a method that stands for more than one method with a `requires`
     public const string HidesMember = "hides-member";
     public const string NoPrimaryConstructor = "no-primary-constructor";
     public const string ConstructorMustChain = "constructor-must-chain";

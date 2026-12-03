@@ -3561,10 +3561,14 @@ scope of its own, the success value of a function with outcomes (I4), and `unkno
 and `redeclared` at an `ensures` that names `result` where a parameter or a declaration of the file has
 that name, the clause reading the result all the same (I1). A condition may call anything (I3). A method
 that implements a method of an interface or overrides one of a base and writes a `requires` is
-`added-requires`; the emitter checks the clauses it takes from those methods, at any depth, in it, through
-its own parameters and its instance as the base's (I4). It says `not supported` to a contract on a `naked`
+`added-requires`, and one that stands for more than one method with a `requires` is `several-requires` at
+the method where they meet; the emitter checks the clauses it takes from those methods, at any depth, in it,
+through its own parameters and its instance as the base's (I4). A field read in a constructor's `requires`,
+which is checked before the constructor assigns any field, is `field-unassigned`, and `this` or a method of
+the instance there `not supported` (I4, K14). It says `not supported` to a contract on a `naked`
 function, to an `ensures` that reads a parameter written `move`, to a contract on a method of an interface
-that a class implements by a method it inherits (I4), and to a `move` argument in a condition (I3).
+that a class implements by a method it inherits that takes no clause of that interface's method (I4), and to
+a `move` argument in a condition (I3).
 
 ### What the checker does not read
 

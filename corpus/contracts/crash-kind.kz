@@ -2,7 +2,7 @@
 // | 2
 // | ContractFailed
 // | done
-// rules: I2, U30
+// rules: I2, U21, U30
 
 // the failed `requires` crashes the actor that runs the message, and its supervisor's block reads `ContractFailed` (I2, U30); the
 // restart keeps the inbox, which answers `Done` (U21)
