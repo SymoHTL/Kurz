@@ -3170,7 +3170,15 @@ which the checker finds among the functions of `std/` with or without `pub` and 
 the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` is lowered to the interval check of `every`,
 `every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
 the use's body, is constructed as an actor of the file is, `not supported` outside the top-level code, in a function, a method,
-a lambda or a block that runs apart, an `attempt`'s among them (J15; assumed: the build's reading of an `attempt`'s block). The parser says `not supported`
+a lambda or a block the build runs as a function of its own, the body of another `every` or of `retry` and the block of an
+`attempt` that stands in one of them among them, and built in a block of the top-level code, an `if`'s, a loop's or a `parallel`
+block's (F1), in `retry`'s fallback, an arm of the `else` of the template's `attempt`, in the block of an `attempt` that stands
+where a use builds, and in a keyword's template, read where it is declared, whose each use is read where it stands (B1; assumed:
+the build's readings of the fallback, of an `attempt` in such an `attempt`'s block and of a `parallel` block's job). The emitter
+makes its job the root's wherever the code that spawns it runs (`SemanticModel.IsRootJob`): the block of its restart in the heap
+the runtime's `JobSideHeap` gives, a heap of its own where the child of an `attempt` or of a statement of a `parallel` block
+spawns it, and the root its supervisor once its constructor ran (`PerBuilt`), so that the end of that child ends no job (J15;
+the owner, issue 39, comment 7372074277, B1, "Root's job"). The parser says `not supported`
 to `after done`, `overlap queue`, `catchup` and `on split run` on the line of the interval of `every` or of its `per node`, where
 its pattern's block stands (J15). The template of `retry` puts the body in two `attempt`s,
 which the checker finds by their place in the template's `loop`, and it drops from what the second
@@ -3179,7 +3187,9 @@ and what the template reports of itself, at the use's line, once.
 After every body is checked it walks the first `attempt` of each use whose check it kept, a use read only
 where its reader dropped what the read reported, before the read or after it, being none (E1), through the
 functions and methods of the file the body calls, for a message to an actor and a call of a lambda
-value, each `not supported` at the body's call, a use nested in the body or in the copy read once (J14;
+value, each `not supported` at the body's call, a use nested in the body or in the copy read once, a use in a
+keyword's template where the template is declared, a message of the template's own code there once and at no use,
+one that a block a use writes sends at that use (`Block.Written`; the owner, issue 39, comment 7372015498, QB2) (J14;
 a call of a lambda value in a function the body calls: assumed, the build's reading, parked for the
 owner in issue 39, comment 7364469763); a lambda literal the body defines and does not call is not
 read, one passed to a call of `std/` or of the build is read as the body is, and a lambda value passed
@@ -3788,7 +3798,7 @@ round can ask about it by the rule's id.
   `extern "C"` before an `enum`, which no rule gives a layout of C; a `match` used as a value whose every arm throws, or whose arm is a statement or a
   block, where C9 has an arm with a value, a `match` that opens such an arm being no statement but a `match` used as a value, its
   arms values in turn, and so in an arm of a postfix `else` (issue 709, comment 7354292191), but where that arm's success is `void` or
-  the `match` gives no arm a value, each arm a statement, a block or a `match` that gives none in turn, where it is a `match` used as a statement, of
+  no arm of the `match` is an expression, each arm a statement, a block or a `match` that has none in turn, where it is a `match` used as a statement, of
   which no value is asked; an arm of a postfix `else` whose last statement neither
   recovers, returns nor throws, the three things O5 lets it do, or that names a literal where O5
   has a case type; an `else` that follows no call, which the parser reports, since it reads the

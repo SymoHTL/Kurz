@@ -1441,7 +1441,7 @@ public sealed partial class Checker
             }
         }
 
-        var typed = CheckLambda(block, null);
+        var typed = CheckLambda(block, null, attempt: a);
         frame.Scope = scope;
         if (typed.IsError)
         {

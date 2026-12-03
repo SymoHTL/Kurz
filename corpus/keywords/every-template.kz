@@ -1,0 +1,33 @@
+// expect: output
+// | ticked
+// allow: keywords
+// rules: J15
+
+// a use in a keyword's template builds where the keyword's use stands in the top-level code, its job the top-level code's, as a use
+// written there is
+keyword pulse <detached block body> {
+    every 10ms {
+        body
+    }
+}
+
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+pulse {
+    c.Add()
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("ticked")
