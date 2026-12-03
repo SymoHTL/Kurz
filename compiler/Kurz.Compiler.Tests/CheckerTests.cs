@@ -5827,7 +5827,8 @@ public sealed class CheckerTests
     {
         // K21 (the owner, 2026-12-03, issue 720, "closed, as C# 15"): a `match` over a `closed` class with an arm for each direct descendant
         // covers it, where an open class needs `else` (C4, the owner, 2026-11-10, #430); an `else` or an arm of the type after those arms is
-        // `unreachable-arm`; a descendant's own descendant is that descendant's to cover, not the closed type's, unless it is `closed` too
+        // `unreachable-arm` (assumed: C9's and C4's reading of arms that cover every case); a descendant's own descendant is that
+        // descendant's to cover, not the closed type's, unless it is `closed` too
         const string shapes = "closed class Shape\nclass Circle(int R) : Shape()\nclass Square(int S) : Shape()\nclass Big(int B) : Circle\n\n";
         const string size = "int Size(Shape s) => match s {\n    Circle c => c.R\n    Square q => q.S\n";
         Clean(shapes + size + "}\n\nprint(Size(Big(1, 2)))");
@@ -5853,6 +5854,11 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(faces.Replace("closed ", "", StringComparison.Ordinal) + area));
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(faces + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n}\n\nprint(Size(Dot()))"));
 
+        // an actor that names a `closed` interface is a direct descendant of it, as a class is (U1)
+        const string store = "closed interface Store {\n    long Get(string key)\n}\nactor Cache : Store {\n    pub long Get(string key) => 5\n}\nclass Disk : Store {\n    pub long Get(string key) => 7\n}\n\n";
+        Clean(store + "long Kind(Store s) => match s {\n    Cache c => c.Get(\"a\")\n    Disk d => d.Get(\"a\")\n}\n\nprint(Kind(Disk()))\nprint(Kind(spawn Cache()))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 11)], Errors(store + "long Kind(Store s) => match s {\n    Disk d => d.Get(\"a\")\n}\n\nprint(Kind(Disk()))"));
+
         // an arm of a postfix `else` is read as an arm of `match` (O5; section 5, the owner, 2026-11-09, #408, comment 6748445211): the arms
         // of the direct descendants handle the `closed` case, which leaves the function no more
         const string call = "int | Shape Find(int id) {\n    if id == 1 {\n        return Circle(1)\n    }\n    return 5\n}\n\nint Run() {\n    v = Find(1) else {\n        Circle c => c.R\n        Square q => q.S\n";
@@ -5867,6 +5873,7 @@ public sealed class CheckerTests
         Assert.EndsWith("`Shape` is `closed`, so a value of it is made by a type derived from it (K21)", ErrorText(shapes + "print(Size(Shape()))\n\nint Size(Shape s) => 1"), StringComparison.Ordinal);
         Assert.Equal([(ErrorIds.ClosedMade, 5)], Errors(datas + "print(Shape(1).Id)"));
         Assert.Equal([(ErrorIds.ClosedMade, 4)], Errors("closed data Tag\ndata Mark : Tag\n\nprint(Tag == Mark)"));
+        Assert.Equal([(ErrorIds.ClosedMade, 4)], Errors("closed data Tag(int Id)\ndata Mark(int M) : Tag\n\nT Blank<T>() => T.Make(f => 0)\n\nprint(Blank<Tag>())")); // `T.Make` of it (T33)
         Clean("closed class Animal(string Name)\nclass Dog(int Legs) : Animal\n\nprint(Dog(\"rex\", 4).Name)");
         NotSupportedAt(1, "K21, T19", "closed data Box<T>(T V)\n\nprint(1)");
     }

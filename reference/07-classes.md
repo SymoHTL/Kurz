@@ -448,8 +448,9 @@ print(d.Sound())
 `closed` before `class`, `data` or `interface` closes the set of the type's direct descendants, as C# 15's `closed` does: a
 `match` over a `closed` type with an arm for each of its direct descendants covers it with no `else` (O8), where the arms of
 every class derived from a class that is not `closed`, or implementing an interface that is not, still need one (C4; §5, the
-owner, 2026-11-10, #430), and an `else` or an arm of the type after those arms is `unreachable-arm`, in a `match` and among the
-arms of a postfix `else` (O5) (§4, the owner, 2026-12-03, issue 720, Q2, "closed, as C# 15"). The direct descendants of a class
+owner, 2026-11-10, #430) (§4, the owner, 2026-12-03, issue 720, Q2, "closed, as C# 15"); an `else` or an arm of the type after
+those arms is `unreachable-arm`, in a `match` and among the arms of a postfix `else` (O5) *(assumed, §4: C9's and C4's reading
+of arms that cover every case, which the answer did not name)*. The direct descendants of a class
 are the classes that name it as their base (K6), of a `data` type the `data` types that do (D6), and of an interface the classes
 and actors that name it among their interfaces (K6, U1); a type derived from a direct descendant is that descendant's to cover,
 a direct descendant that is not `closed` is open again, and one that is `closed` is covered by the arms of its own direct
