@@ -3785,6 +3785,175 @@ int ScanFloating(byte* text, long count, mut bool negative, mut ulong mantissa, 
     return -1
 }
 
+// `ScanFloating` for `float.Parse`, its text under another name, to which `ParseTests` holds it: a function of two
+// callers stays a call, with its seven results in memory, and with a scan of its own each parse is the sole caller
+// of one, which LLVM puts in line (knowledge/a-helper-of-several-callers-stays-a-call.md, issue 694).
+int ScanFloatingFloat(byte* text, long count, mut bool negative, mut ulong mantissa, mut long exponent, mut bool many, mut long from, mut long to, mut long power) {
+    mut long at = 0
+    mut bool digits = false
+    raw {
+        while at < count && NumberWhite(int(text[at])) {
+            at = at + 1
+        }
+
+        if at == count {
+            return 0
+        }
+
+        if text[at] == 43 {
+            at = at + 1
+        } else if text[at] == 45 {
+            negative = true
+            at = at + 1
+        }
+
+        // Rust's `parse_number`: the digits before the point and after it, 8 at a time (`DigitsAt`), with .NET's `,`
+        // among the digits before the point, after the first of them; where more than 19 stand past the zeros before
+        // them, the first 19 of those read again, 8 at a time, with the power of ten after them, as Rust's
+        // `parse_partial_number` reads them again: where fewer than 19 stand before the point, only the fraction's
+        // digits that make up the 19, added to the sum the first read made of those before it (`ahead`), and where a
+        // `,` stands among 19 or more before the point, one at a time
+        from = at
+        mut ulong whole = 0UL
+        mut long end = DigitsAt(text, at, count, mut whole)
+        mut long shown = end - at
+        while shown > 0 && end < count && text[end] == 44 {
+            long next = DigitsAt(text, end + 1, count, mut whole)
+            shown = shown + next - end - 1
+            end = next
+        }
+
+        long dot = end
+        ulong ahead = whole
+        mut long after = 0
+        if end < count && text[end] == 46 {
+            end = DigitsAt(text, dot + 1, count, mut whole)
+            after = end - dot - 1
+        }
+
+        if shown + after > 0 {
+            digits = true
+            at = end
+            mantissa = whole
+            exponent = -after
+            if shown + after > 19 {
+                mut long zeros = 0
+                mut long p = from
+                while p < end && (text[p] == 48 || text[p] == 44 || text[p] == 46) {
+                    if text[p] == 48 {
+                        zeros = zeros + 1
+                    }
+
+                    p = p + 1
+                }
+
+                if shown + after - zeros > 19 && (p > dot || shown - zeros < 19 || dot - from == shown) {
+                    many = true
+                    mut ulong m = 0UL
+                    if p > dot {
+                        exponent = dot + 1 - DigitsAt(text, p, p + 19, mut m)
+                    } else if shown - zeros >= 19 {
+                        DigitsAt(text, p, p + 19, mut m)
+                        exponent = shown - zeros - 19
+                    } else {
+                        m = ahead
+                        exponent = dot + 1 - DigitsAt(text, dot + 1, dot + 1 + 19 - (shown - zeros), mut m)
+                    }
+
+                    mantissa = m
+                } else if shown + after - zeros > 19 {
+                    many = true
+                    mut ulong m = 0UL
+                    p = from
+                    while p < dot && m < 1000000000000000000UL {
+                        if text[p] != 44 {
+                            m = m * 10UL + ulong(int(text[p]) - 48)
+                        }
+
+                        p = p + 1
+                    }
+
+                    // 19 or more significant digits stand before the point here, so the loop ends on the 19th of
+                    // them, the sum at 10^18 or more, and the digits left before the point are the power of ten
+                    mut long beyond = 0
+                    while p < dot {
+                        if text[p] != 44 {
+                            beyond = beyond + 1
+                        }
+
+                        p = p + 1
+                    }
+
+                    exponent = beyond
+                    mantissa = m
+                }
+            }
+        }
+
+        to = at
+        if !digits {
+            mut int kind = 1
+            if count - at >= 8 && Spells(text + at, 0x696E66696E697479UL, 8) {
+                kind = 2
+                at = at + 8
+            } else if count - at >= 3 && Spells(text + at, 0x6E616EUL, 3) {
+                kind = 3
+                at = at + 3
+            }
+
+            while at < count && NumberWhite(int(text[at])) {
+                at = at + 1
+            }
+
+            if kind == 1 || at != count {
+                return 1
+            }
+
+            return kind
+        }
+
+        if at < count && (text[at] == 101 || text[at] == 69) {
+            at = at + 1
+            mut bool down = false
+            if at < count && text[at] == 43 {
+                at = at + 1
+            } else if at < count && text[at] == 45 {
+                down = true
+                at = at + 1
+            }
+
+            long start = at
+            while at < count && text[at] >= 48 && text[at] <= 57 {
+                if power < 65536 {
+                    power = power * 10 + long(int(text[at]) - 48)
+                }
+
+                at = at + 1
+            }
+
+            if at == start {
+                return 1
+            }
+
+            if down {
+                power = -power
+            }
+
+            exponent = exponent + power
+        }
+
+        while at < count && NumberWhite(int(text[at])) {
+            at = at + 1
+        }
+    }
+
+    if at != count {
+        return 1
+    }
+
+    return -1
+}
+
 // `double.Parse` (X7): -1 with the bits of the `double` nearest to the number the `count` bytes at `text`
 // hold, ties to even, as Rust's `f64::from_str` and .NET Core 3.0's `double.Parse` round it, an infinity past
 // the largest and a zero below the smallest, each with the number's sign, and for `NaN`, with a sign or
@@ -3866,7 +4035,7 @@ pub int ParseFloat(byte* text, long count, byte* digits, ulong* fives, mut uint 
     mut long from = 0
     mut long to = 0
     mut long power = 0
-    int read = ScanFloating(text, count, mut negative, mut mantissa, mut exponent, mut many, mut from, mut to, mut power)
+    int read = ScanFloatingFloat(text, count, mut negative, mut mantissa, mut exponent, mut many, mut from, mut to, mut power)
     if read == 0 || read == 1 {
         return read
     }
@@ -3915,7 +4084,7 @@ pub int ParseFloat(byte* text, long count, byte* digits, ulong* fives, mut uint 
     }
 
     mut ulong f = 0UL
-    int e = Nearest(mantissa, exponent, many, text, from, to, power, digits, fives, true, mut f)
+    int e = NearestFloat(mantissa, exponent, many, text, from, to, power, digits, fives, mut f)
     bits = sign | uint(f | (ulong(e) << 23))
     return -1
 }
@@ -4148,6 +4317,102 @@ int Lemire(long q, ulong w, ulong* fives, bool single, mut ulong f) {
     }
 
     f = m & ((1UL << explicit) - 1UL)
+    return power
+}
+
+// `Nearest` for a `float`, through `LemireFloat`, as Rust's `dec2flt::<f32>` is its generic's own copy for `f32`.
+int NearestFloat(ulong mantissa, long exponent, bool many, byte* text, long from, long to, long power, byte* digits, ulong* fives, mut ulong f) {
+    mut int e = LemireFloat(exponent, mantissa, fives, mut f)
+    if many && e >= 0 {
+        mut ulong g = 0UL
+        int above = LemireFloat(exponent, mantissa + 1UL, fives, mut g)
+        if above != e || g != f {
+            e = -1
+        }
+    }
+
+    if e < 0 {
+        e = Slow(text, from, to, power, digits, true, mut f)
+    }
+
+    return e
+}
+
+// `Lemire` with the constants of a `float` written in, as Rust's `compute_float::<f32>` is its generic's own copy
+// for `f32`: 23 explicit bits, the biased exponents -127 and 255, the powers of ten from -65 to 38, and ties to
+// even from 10^-17 to 10^10. One function for both types, whose callers pass `single`, stays a call in a program
+// that reads both, and tests `single` there at every read (issue 694).
+int LemireFloat(long q, ulong w, ulong* fives, mut ulong f) {
+    f = 0UL
+    if w == 0UL || q < -65 {
+        return 0
+    }
+
+    if q > 38 {
+        return 255
+    }
+
+    int lz = LeadingZeros(w)
+    ulong v = w << lz
+    int row = int(q) + 342
+    mut ulong upperFive = 0UL
+    mut ulong lowerFive = 0UL
+    raw {
+        upperFive = fives[2 * row]
+        lowerFive = fives[2 * row + 1]
+    }
+
+    ulong mask = 0xFFFFFFFFFFFFFFFFUL >> 26
+    mut ulong high = 0UL
+    mut ulong low = Product(v, upperFive, mut high)
+    if (high & mask) == mask {
+        mut ulong second = 0UL
+        Product(v, lowerFive, mut second)
+        low = low +% second
+        if second > low {
+            high = high + 1UL
+        }
+    }
+
+    if low == 0xFFFFFFFFFFFFFFFFUL && (q < -27 || q > 55) {
+        return -1
+    }
+
+    int upper = int(high >> 63)
+    mut ulong m = high >> (upper + 38)
+    mut int power = (((int(q) * 217706) >> 16) + 63) + upper - lz + 127
+    if power <= 0 {
+        if -power + 1 >= 64 {
+            return 0
+        }
+
+        m = m >> (-power + 1)
+        m = m + (m & 1UL)
+        m = m >> 1
+        f = m & 0x7FFFFFUL
+        if m >= 0x800000UL {
+            return 1
+        }
+
+        return 0
+    }
+
+    if low <= 1UL && q >= -17 && q <= 10 && (m & 3UL) == 1UL && (m << (upper + 38)) == high {
+        m = m ^ 1UL
+    }
+
+    m = m + (m & 1UL)
+    m = m >> 1
+    if m >= 0x1000000UL {
+        m = 0x800000UL
+        power = power + 1
+    }
+
+    if power >= 255 {
+        return 255
+    }
+
+    f = m & 0x7FFFFFUL
     return power
 }
 

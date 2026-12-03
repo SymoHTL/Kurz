@@ -42,6 +42,15 @@ over the threshold.
   the walks read the direction from values set before them, the first letter it changes and the
   code point of the final sigma (issue 157, item 6, 2026-11-01). Measure such a function in a program
   that calls it from every caller, not in one that calls it once.
+- A function that `double.Parse` and `float.Parse` both call stays a call in a program that reads both
+  types, and the parameter that tells the types apart is a value in it: in such a program `Nearest` and
+  `Lemire` tested `single` at every read and `ScanFloating` gave its seven results through memory, and
+  the `float` row of 17 digits of the bench of issue 157 took 83.44 ms against Rust's 58.63. With the
+  float's own `NearestFloat`, `LemireFloat` and `ScanFloatingFloat`, as Rust's generic
+  `dec2flt::<f32>` is a copy of its own, it took 70.43 ms, and a program that reads one type alone took
+  what it took before (issue 694, 2026-12-03, the best of nine at a load average of 4 to 20 on 20 CPUs,
+  clang 23.1.6). A copy of a function's text is held to the first by a test
+  (`ParseTests.The_scan_of_a_float_is_the_scan_of_a_double_under_its_own_name`).
 - A value read before a loop is not always faster inside it: the loop that changes 16 bytes of ASCII
   at a time stayed one vector of 16 bytes with `CaseAscii(b, upper)` and became 16 bytes one at a
   time with a bound read before the loop, 5.7 against 25.7 ms on a text of ASCII alone. Count the
