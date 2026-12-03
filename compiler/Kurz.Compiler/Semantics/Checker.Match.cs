@@ -89,7 +89,9 @@ public sealed partial class Checker
                             {
                                 // over an interface case, an arm's class can also implement it (I6); an arm of an interface, of a class or of a
                                 // `data` type takes the cases that implement it or derive from it, and an arm of an interface tests an interface case
-                                Report(ErrorIds.TypeMismatch, arm.Line, type is InterfaceType && cases.Any(c => c is InterfaceType)
+                                Report(ErrorIds.TypeMismatch, arm.Line, cases.OfType<UnionType>().FirstOrDefault(c => c.Named is not null && c.Cases.Any(x => Types.Same(x, type))) is { } holder
+                                    ? $"`{type}` is a case of `{holder}`, which is one case of `{subjectType}`: an arm of `{holder}` takes it, and a `match` on that arm's value reaches `{type}` (C4, D23)" // the owner, 2026-12-03, issue 720, Q7, "One case, Rust's nesting"
+                                    : type is InterfaceType && cases.Any(c => c is InterfaceType)
                                     ? $"`{type}` is no case of `{subjectType}`, no case implements it, and no class implements both it and an interface that is a case (C4, K6, T1)"
                                     : type is InterfaceType
                                     ? $"`{type}` is no case of `{subjectType}`, and no case implements it (C4, K6, T1)"
@@ -559,7 +561,7 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        var cases = result.Type is UnionType u && Types.NonNull(u) is null ? u.Cases.ToList() : [result.Type]; // N8: a `T?` is no outcome list
+        var cases = result.Type is UnionType { Named: null } u && Types.NonNull(u) is null ? u.Cases.ToList() : [result.Type]; // N8: a `T?` is no outcome list; D23: nor is a named union
         var success = cases[0];
         var rest = cases.Skip(1).ToList();
         CheckElseArms(e.Arms, success, rest, e.Line, e.Line, "a call with no case beside its success (O5, C4)", "the call can return beside its success (O5, T1)", e.Call); // `e.Line` is the `else` keyword's

@@ -966,7 +966,7 @@ public sealed partial class Checker
     }
 
     /// <summary>The name of the class or the data type whose method this is.</summary>
-    private static string OwnerName(FunctionSymbol method) => method.Owner?.Name ?? method.DataOwner!.Name;
+    private static string OwnerName(FunctionSymbol method) => method.Owner?.Name ?? method.DataOwner?.Name ?? method.UnionOwner!.Name;
 
     /// <summary>F9: whether a class derived from the class of <paramref name="method"/> sees it: with <c>pub</c> or <c>prot</c>, or <c>internal</c> in its folder.</summary>
     private bool SeenByDerived(FunctionSymbol method) =>
@@ -1316,7 +1316,8 @@ public sealed partial class Checker
     /// <summary>K7, V9, D16: inside a method of a class or of a data type, whether a name is a member of its type, which a declaration of the name would hide.</summary>
     private bool IsMemberName(string name) =>
         (CurrentClass() is { } c && (c.Field(name) is not null || c.StaticField(name) is not null || MethodsOf(c, name) is not null))
-        || (CurrentData() is { } d && (d.Field(name) is not null || BodyDeclares(d, name))); // D16: a data type's fields and methods and its bases', as a class's
+        || (CurrentData() is { } d && (d.Field(name) is not null || BodyDeclares(d, name))) // D16: a data type's fields and methods and its bases', as a class's
+        || (CurrentUnion() is { } u && UnionDeclares(u, name)); // D24: a named union's methods
 
     /// <summary>K7: <c>this</c>, the instance a method was called on; outside a method no <c>this</c> is visible (V10), and a <c>static</c> member has none (K19).</summary>
     private Typed CheckThis(ThisExpression t)

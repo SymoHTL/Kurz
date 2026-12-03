@@ -514,12 +514,15 @@ public sealed partial class Checker
             typeContext = null;
         }
 
+        ResolveUnions(); // D22: once every type is declared and before any type a union stands in is resolved
+
         foreach (var symbol in dataDeclared.Concat(refusedTypes))
         {
             ResolveData(symbol);
         }
 
         DeclareDataBodies(); // D16: before the signatures, which its methods' functions join
+        DeclareUnionBodies(); // D24: as a data type's
 
         foreach (var symbol in classDeclared)
         {
@@ -541,6 +544,7 @@ public sealed partial class Checker
         RefuseModifiedFunctions();
         CheckDuplicateFunctions();
         MakeDataMethodViews(); // D16: of the methods no duplicate took out (F12)
+        MakeUnionMethodViews(); // D24: as a data type's
         CheckStates();
         CheckEnumNumbers();
         CheckFlagsNumbers();
@@ -1596,6 +1600,12 @@ public sealed partial class Checker
             return;
         }
 
+        if (d.Kind == TypeDeclarationKind.Union)
+        {
+            DeclareUnion(d, clash); // D22
+            return;
+        }
+
         if (d.Kind != TypeDeclarationKind.Data)
         {
             return; // a class, an actor or an interface whose name was reported as `redeclared` above
@@ -2410,6 +2420,17 @@ public sealed partial class Checker
             return new FlagsType(flagsSymbol);
         }
 
+        if (unions.TryGetValue(n.Name, out var union))
+        {
+            if (n.TypeArguments.Count > 0)
+            {
+                Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (D22, T19)");
+                return Types.Error;
+            }
+
+            return union.Refused ? Types.Error : union.Type; // D22; a union whose declaration was refused carries no error of its own (E1)
+        }
+
         if (IsUnreadType(n.Name))
         {
             return Types.Error;
@@ -2982,7 +3003,7 @@ public sealed partial class Checker
 
     /// <summary>V9's reading: a function's and a type's name is visible in the whole file (F6), and so are the built-in names.</summary>
     private bool IsDeclaredName(string name) =>
-        functions.ContainsKey(name) || dataTypes.ContainsKey(name) || classes.ContainsKey(name) || interfaces.ContainsKey(name) || enums.ContainsKey(name) || flagsTypes.ContainsKey(name) || cFunctions.ContainsKey(name) || stateNames.Contains(name) || IsUnreadName(name) || IsBuiltInName(name) || IsProcessName(name)
+        functions.ContainsKey(name) || dataTypes.ContainsKey(name) || classes.ContainsKey(name) || interfaces.ContainsKey(name) || enums.ContainsKey(name) || flagsTypes.ContainsKey(name) || unions.ContainsKey(name) || cFunctions.ContainsKey(name) || stateNames.Contains(name) || IsUnreadName(name) || IsBuiltInName(name) || IsProcessName(name)
         || IsMemberName(name); // K7: inside a method, its class's fields and methods are visible, and no declaration hides them (V9)
 
     /// <summary>
@@ -4283,7 +4304,7 @@ public sealed partial class Checker
         }
 
         var returnType = frame.ReturnType;
-        var listed = returnType is UnionType u ? u.Cases.Skip(1).ToList() : [];
+        var listed = returnType is UnionType { Named: null } u ? u.Cases.Skip(1).ToList() : []; // D23: a named union is one value and lists no case
         var unlisted = list.Select(c => (Case: c, Goes: Types.CasesFor(c, listed))).Where(c => c.Goes.Count != 1).ToList();
         if (unlisted.Count > 0 && !(returnType is not null && Types.IsError(returnType)))
         {
@@ -4300,8 +4321,10 @@ public sealed partial class Checker
                 return;
             }
 
-            var where = returnType is UnionType ? "does not list it after its first case, the success" : "is no union and lists no case beside its success";
-            Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave this function, whose return type {where} (O3, O1)");
+            var where = returnType is UnionType { Named: { } named }
+                ? $"is the named union `{named.Name}`, one value that lists no case beside it (O3, O1, D23)"
+                : returnType is UnionType ? "does not list it after its first case, the success (O3, O1)" : "is no union and lists no case beside its success (O3, O1)";
+            Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave this function, whose return type {where}");
         }
     }
 }
