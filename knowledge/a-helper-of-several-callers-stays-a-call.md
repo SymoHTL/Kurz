@@ -50,7 +50,8 @@ over the threshold.
   memory, and the `float` row of 17 digits of the bench of issue 157 took 83.44 ms against Rust's 58.63. With the
   float's own `NearestFloat`, `LemireFloat` and `ScanFloatingFloat`, as Rust's generic
   `dec2flt::<f32>` is a copy of its own, it took 70.43 ms, and a program that reads one type alone took
-  what it took before (issue 694, 2026-12-02, the best of nine at a load average of 4 to 20 on 20 CPUs,
+  what it took before (issue 694, comment 7361551026, which gave the result at 23:05:28 UTC on 2026-12-02,
+  so that the bench ran that day; the best of nine at a load average of 4 to 20 on 20 CPUs,
   clang 23.1.6). A copy of a function's text is held to the first by a test
   (`ParseTests.The_scan_of_a_float_is_the_scan_of_a_double_under_its_own_name`).
 - A value read before a loop is not always faster inside it: the loop that changes 16 bytes of ASCII

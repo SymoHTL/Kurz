@@ -811,7 +811,7 @@ public sealed class SemanticModel
     public bool Spawns => calls.Any(p => !standIns.Contains(p.Key) && p.Value.Kind == CallKind.ClassNew && p.Value.Target is ClassType { Symbol.IsActor: true });
 
     /// <summary>Whether the file holds a <c>parallel</c> block of two or more statements, a form that splits its work, whose statements run on the worker threads, so that the program reads <c>KURZ_THREADS</c> at its start (Z1, U35).</summary>
-    public bool Splits => parallels.Values.Any(s => s.Count > 1);
+    public bool Splits => parallels.Any(p => !standInBlocks.Contains(p.Key) && p.Value.Count > 1);
 
     /// <summary>Whether the file holds a call on <c>Stdin</c> the checker read, so that the program declares the handle of its standard input (S22).</summary>
     public bool ReadsStdin => calls.Any(p => !standIns.Contains(p.Key) && p.Value.Kind is CallKind.StdinLines or CallKind.StdinRead or CallKind.StdinReadLine or CallKind.StdinReadAll);
@@ -827,6 +827,11 @@ public sealed class SemanticModel
     /// <c>every</c> reads no <c>KURZ_THREADS</c> and no <c>KURZ_LOG</c> for it.
     /// </summary>
     internal void RecordStandIn(CallExpression call) => standIns.Add(call);
+
+    private readonly HashSet<Block> standInBlocks = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>J2: a <c>parallel</c> block of such a copy, which sets no <see cref="Splits"/>, while one of a use's expansion sets it.</summary>
+    internal void RecordStandIn(Block block) => standInBlocks.Add(block);
 
     /// <summary>K18: whether the expression, a name inside the class or <c>T.F</c>, reads a <c>static</c> field, whose constant a read gives.</summary>
     public bool IsStaticField(Expression read, out StaticFieldSymbol field) => staticFields.TryGetValue(read, out field!);

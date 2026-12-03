@@ -5,8 +5,8 @@
 // | done
 // rules: J15
 
-// a tick that lies behind the clock when its run is due runs at once, with no sleep: with an interval of one nanosecond each tick
-// lies behind the end of the run before it, and the job runs one run after another
+// with an interval of one nanosecond, each tick lies behind the clock by the time its `Tick` runs, and the job runs one run after
+// another: three runs at a 1 ns interval
 actor Count {
     mut int n = 0
 

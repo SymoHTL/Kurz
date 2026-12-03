@@ -1,0 +1,11 @@
+// expect: error syntax at 5
+// rules: J14
+
+// a body with no value beside a fallback with one: the `attempt` of the body gives no value where the use stands as a value, at the use's line
+x = retry 2 {
+    print(1)
+} else {
+    5
+}
+
+print(x)
