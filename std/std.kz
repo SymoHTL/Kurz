@@ -10661,9 +10661,11 @@ IoError HttpCallFailed(IoError e, HttpCall? call) {
 // ---- the lines of a whole file (S29) --------------------------------------------------------------------------------------
 
 // `File.ReadAllLines(path)`, which the compiler calls with the path (S29), as .NET's `File.ReadAllLines` reads a file: the file read
-// whole (S6), its bytes checked as UTF-8 (T15), a byte order mark of UTF-8 at its start dropped, and the text cut at each `\r\n`, `\n`
-// and lone `\r`, which no line holds; the bytes after the last line break are the last line, so that a final line break gives no
-// empty line after it and an empty file gives no line. Each line is a string of its own.
+// whole (S6), a byte order mark of UTF-8 at its start dropped, and the text cut at each `\r\n`, `\n` and lone `\r`, which no line
+// holds; the bytes after the last line break are the last line, so that a final line break gives no empty line after it and an empty
+// file gives no line. Each line is a string of its own. Where .NET reads bytes that are not UTF-8 as U+FFFD, and a file that starts
+// with the mark of UTF-16 or of UTF-32 in that encoding, the bytes are checked as UTF-8 (T15), the whole file with its mark, so that
+// such bytes, or such a mark, give `InvalidUtf8`, its count over the file's bytes.
 pub List<string> | IoError | InvalidUtf8 FileReadAllLines(string path) {
     bytes = File.ReadAll(path)
     text = string.FromUtf8(bytes)

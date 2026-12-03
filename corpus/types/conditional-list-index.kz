@@ -1,0 +1,8 @@
+// expect: error syntax at 7
+// rules: T40, N5
+
+// a `?` that `[` follows on its line is `?[`, an index read through `?`, so the `:` after it ends no conditional and the
+// statement ends before it
+n = 7
+xs = n > 5 ? [1] : [2, 3]
+print(xs.Count)

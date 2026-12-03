@@ -1,0 +1,11 @@
+// expect: output
+// | 3
+// | 14
+// rules: Z9
+
+xs = [1, 2, 3]
+
+// `Select` gives each item's result and `ToList()` a `List<T>` of the results, whose count and sum no order changes
+ys = xs.Parallel().Select(x => x * x).ToList()
+print(ys.Count)
+print(ys.Sum())

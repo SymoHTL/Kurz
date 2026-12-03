@@ -4,7 +4,7 @@
 xs = [0, 1]
 ys = [10]
 
-// a body's exception is the caller's own, at the body's line, which is not the line that reads the view
+// a body's exception is the caller's own, at the line of the body's statement that crashes, which is not the line that reads the view
 print(xs.Parallel().Sum(i => {
     return ys[i]
 }))

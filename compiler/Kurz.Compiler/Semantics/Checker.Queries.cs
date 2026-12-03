@@ -187,8 +187,8 @@ public sealed partial class Checker
     /// folded from the seed, whose type the accumulator and the result take, as C#'s <c>TAccumulate</c> is the seed's. The form with no
     /// seed on a list of a nullable item type is <c>type-mismatch</c>, as <see cref="Ranked"/> refuses that list for <c>Min</c> and
     /// <c>Max</c> (the owner, 2026-12-01, issue 39, comment 7316469315, "Refuse, as Min/Max (Recommended)").
-    /// A parallel view's <c>Aggregate</c> takes the same two forms (Z9), recorded as <paramref name="kind"/> and naming
-    /// <paramref name="rule"/> in its errors.
+    /// A parallel view's <c>Aggregate</c> takes the same two forms and the same refusal (Z9; assumed: X12's reading for a view, from
+    /// that answer's reason), recorded as <paramref name="kind"/> and naming <paramref name="rule"/> in its errors.
     /// </summary>
     private Typed CheckAggregate(CallExpression c, ListType list, CallKind kind = CallKind.ListAggregate, string rule = "X12")
     {
@@ -201,7 +201,9 @@ public sealed partial class Checker
             var called = Call([candidate], c, null, out var picked);
             if (!called.IsError && Types.NonNull(element) is not null)
             {
-                Report(ErrorIds.TypeMismatch, c.Line, $"`Aggregate` with no seed folds the items of {Types.A(list)}: the result is null for an empty list, so an item that may be null is none it folds, as for `Min` and `Max`, and `Aggregate(seed, func)` folds one (X12, N1)");
+                Report(ErrorIds.TypeMismatch, c.Line, rule == "X12"
+                    ? $"`Aggregate` with no seed folds the items of {Types.A(list)}: the result is null for an empty list, so an item that may be null is none it folds, as for `Min` and `Max`, and `Aggregate(seed, func)` folds one (X12, N1)"
+                    : $"`Aggregate` with no seed folds the items of a parallel view, each {Types.A(element)}: the result is null for a view with no items, so an item that may be null is none it folds, as for `Min` and `Max`, and `Aggregate(seed, func)` folds one ({rule}, X12, N1)");
                 return Typed.Error;
             }
 
