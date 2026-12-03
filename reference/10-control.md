@@ -1068,9 +1068,9 @@ print(Name(7))
 
 An arm of a `match` used as a value, or of a postfix `else` (O5), that opens with `match` has that
 `match` as its value, a `match` used as a value whose arms are values in turn (§5, the owner,
-2026-12-02, issue 709, comment 7354292191, Q2). Where the arm of a postfix `else` gives no value, the
-call's success being `void` (O10) or no arm of that `match` giving one, each arm a statement, a block
-or such a `match`, the `match` is a `match` used as a statement, and O5 says what each of its arms
+2026-12-02, issue 709, comment 7354292191, Q2). Where the call's success of a postfix `else` is `void`
+(O10), or where no arm of that `match` is an expression, each arm a statement, a block or such a
+`match` in turn, the `match` is a `match` used as a statement, and O5 says what each of its arms
 gives where the success is `void` and where it is another type *(assumed, §5: the build's reading of
 comment 7354292191, issue 709)*.
 

@@ -3747,7 +3747,7 @@ round can ask about it by the rule's id.
   `extern "C"` before an `enum`, which no rule gives a layout of C; a `match` used as a value whose every arm throws, or whose arm is a statement or a
   block, where C9 has an arm with a value, a `match` that opens such an arm being no statement but a `match` used as a value, its
   arms values in turn, and so in an arm of a postfix `else` (issue 709, comment 7354292191), but where that arm's success is `void` or
-  the `match` gives no arm a value, each arm a statement, a block or a `match` that gives none in turn, where it is a `match` used as a statement, of
+  no arm of the `match` is an expression, each arm a statement, a block or a `match` that has none in turn, where it is a `match` used as a statement, of
   which no value is asked; an arm of a postfix `else` whose last statement neither
   recovers, returns nor throws, the three things O5 lets it do, or that names a literal where O5
   has a case type; an `else` that follows no call, which the parser reports, since it reads the

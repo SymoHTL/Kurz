@@ -2166,6 +2166,29 @@ public sealed class CheckerTests
         Clean(pick + "match Pick(1) {\n    int i => match i {\n        1 => print(1)\n        else => print(0)\n    }\n    string => print(2)\n}");
     }
 
+    [Fact]
+    public void A_match_that_opens_an_arm_of_else_is_refused_where_the_success_type_and_its_arms_say()
+    {
+        // O5, C9, O10, issue 709 (comment 7354292191; assumed, §5: the build's reading): with a `void` success the `match` is a statement,
+        // and an arm of it that is a value is `syntax` at that arm, whatever its other arm is
+        var run = "data Bad\n\nvoid | Bad Run(int n) {\n    if n == 1 {\n        return Bad\n    }\n\n    return\n}\n\n";
+        Assert.Equal([(ErrorIds.Syntax, 13)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => print(2)\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 16)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => {\n            print(1)\n        }\n        else => 7\n    }\n}"));
+
+        // with another success type and no arm an expression, the arm of `else` completes with none: `syntax` at the line of the `match`
+        var get = "data Bad\n\nint | Bad Get(int n) {\n    if n == 1 {\n        return Bad\n    }\n\n    return n\n}\n\n";
+        Assert.Equal([(ErrorIds.Syntax, 12)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => {\n            print(1)\n        }\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
+
+        // with another success type and one arm an expression, the `match` is a value, and each arm that gives none is `syntax` at that
+        // arm: a call with a `void` success (O10), so that every arm of a `match` of such calls is, and a block (C9)
+        Assert.Equal([(ErrorIds.Syntax, 13), (ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => print(1)\n        else => print(2)\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => print(2)\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
+
+        // the positive control: every arm a value of the success type
+        Clean(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => 6\n    }\n}\nprint(x)");
+    }
+
     // ---- outcomes (chapter 9) ---------------------------------------------------------------------------
 
     [Fact]

@@ -934,14 +934,17 @@ gives the arm nothing to hold, as the `void` arm of `match` does (O10) *(assumed
 read with C4)*. An arm `else v` binds the cases no arm before it handled, as it binds them in `match`
 (C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q2). An arm that opens with `match` has
 that `match` as its value, as an arm of a `match` used as a value has (C9; §5, the owner, 2026-12-02,
-issue 709, comment 7354292191, Q2); where the arm gives no value, the call's success being `void`
-(O10) or no arm of that `match` giving one, the `match` is a `match` used as a statement, and so is a
-`match` that opens an arm of it, at every depth. Where the success is `void`, an arm of such a `match`
-that gives a value is `syntax` at that arm, a value on its own being no statement (F5, E4); where the
-success is another type and no arm of the `match` gives a value, the arm of `else` completes with none,
-`syntax` at the line of the `match` (O5); and where one arm of the `match` gives a value, the `match` is
-a value, and an arm of it that gives none is `syntax` at that arm (O10, C9) *(assumed, §5: the build's
-reading of comment 7354292191, issue 709)*.
+issue 709, comment 7354292191, Q2); where the call's success is `void` (O10), or where no arm of that
+`match` is an expression, each arm a statement, a block or such a `match` in turn, the `match` is a
+`match` used as a statement, and so is a `match` that opens an arm of it, at every depth. Where the
+success is `void`, an arm of such a `match` that is a value is `syntax` at that arm, a value on its own
+being no statement (F5, E4), whatever its other arms are; and where the success is another type and no
+arm of the `match` is an expression, the arm of `else` completes with none, `syntax` at the line of the
+`match` (O5). Where the success is another type and one arm of the `match` is an expression, the
+`match` is a value, and an arm of it that gives none is `syntax` at that arm: a block or a statement, a
+`return` among them (C9), and a call with a `void` success (O10), so that a `match` whose every arm is
+such a call is `syntax` at each arm *(assumed, §5: the build's reading of comment 7354292191, issue
+709)*.
 
 Case: [outcomes/else-binds.kz](../corpus/outcomes/else-binds.kz)
 ```kurz
