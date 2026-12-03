@@ -936,7 +936,7 @@ read with C4)*. An arm `else v` binds the cases no arm before it handled, as it 
 that `match` as its value, as an arm of a `match` used as a value has (C9; §5, the owner, 2026-12-02,
 issue 709, comment 7354292191, Q2); where the call's success is `void` (O10), or where no arm of that
 `match` is an expression, each arm a statement, a block or such a `match` in turn, the `match` is a
-`match` used as a statement, and so is a `match` that opens an arm of it, at every depth *(assumed: B4 of issue 39, comment 7367975856, which the owner has open between (a) every depth and (b) the first depth alone, a deeper one `not supported`)*. Where the
+`match` used as a statement, and so is a `match` that opens an arm of it, at every depth (§5, the owner, 2026-12-03, issue 39, comment 7372015498, B4, "Every depth", against the first depth alone, a deeper one `not supported`). Where the
 success is `void`, an arm of such a `match` that is a value is `syntax` at that arm, a value on its own
 being no statement (F5, E4), whatever its other arms are; and where the success is another type and no
 arm of the `match` is an expression, the arm of `else` completes with none, `syntax` at the line of the
@@ -1989,10 +1989,9 @@ Show(lost)
 
 The name of an arm `else v` whose cases hold `void` is `syntax` as well, since no name holds a `void`
 case (C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q7), and so it is, at the arm `else v`, where
-`void` is one of the cases it binds beside others, since a name of them would hold the `void` one *(assumed, §5:
-the build's reading of Q7; B3 of issue 39, comment 7367975856, which the owner has open between (a)
-this reading, a bare `else` or an arm of each case written in its place, and (b) `v` holding the other
-cases, the `void` one taking an arm `void =>` before it, else `unlisted-case`)*.
+`void` is one of the cases it binds beside others, since a name of them would hold the `void` one (§5, the owner,
+2026-12-03, issue 39, comment 7372015498, B3, "Syntax", the reading of Q7, against `v` holding the other
+cases, the `void` one taking an arm `void =>` before it, else `unlisted-case`).
 
 Case: [control/match-else-binds-void-beside.kz](../corpus/control/match-else-binds-void-beside.kz)
 ```kurz

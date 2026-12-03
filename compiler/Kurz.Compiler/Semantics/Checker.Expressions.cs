@@ -1836,9 +1836,10 @@ public sealed partial class Checker
 
     /// <summary>
     /// F7, F11, F15: a lambda under the function type expected of it, or with its own type where its parameters are typed, or are
-    /// <paramref name="given"/>, the types a call passes them, whose result the lambda's body gives (X8's <c>SortBy</c>).
+    /// <paramref name="given"/>, the types a call passes them, whose result the lambda's body gives (X8's <c>SortBy</c>); the block of
+    /// <paramref name="attempt"/> where it is one (U46).
     /// </summary>
-    private Typed CheckLambda(LambdaExpression l, FunctionType? expected, bool atUnreadType = false, IReadOnlyList<KurzType>? given = null)
+    private Typed CheckLambda(LambdaExpression l, FunctionType? expected, bool atUnreadType = false, IReadOnlyList<KurzType>? given = null, AttemptExpression? attempt = null)
     {
         var text = lambdaText; // T19, T33 (Q22): this lambda's, and no lambda's inside it
         lambdaText = null;
@@ -1905,6 +1906,7 @@ public sealed partial class Checker
             Reserved = outer.Reserved,
             Known = Unchangeable(outer.Known), // N3 with F15: the lambda takes the values its variables have where it is made, and what was known of them; N9: not of a path a call can change before the lambda runs
             Moves = MoveState.Empty.With(moved: outer.Moves.Moved), // U12: what was moved where it is made; what it captures is outside its body
+            Attempt = attempt,
         };
         var parameters = new List<VariableSymbol>();
         foreach (var (p, type, move) in l.Parameters.Zip(parameterTypes, moves))

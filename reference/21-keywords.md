@@ -112,7 +112,8 @@ limit of this build (§9, the owner, 2026-12-02, issue 39, comment 7348389166, "
 empty block, so that neither an expression slot's parameter nor a name slot's variable is `unused-variable`
 there (V13), and a template that ends in an expression as ending in its value (J11), but for a `loop` at its
 end, or a use of another keyword whose template ends in one, read as a statement, since the values of its
-breaks can be the values of the blocks a use writes, as `retry`'s are (C11); the check with a set of
+breaks can be the values of the blocks a use writes, as `retry`'s are (C11) (§9, the owner, 2026-12-03, issue 39,
+comment 7372015498, QB1, "As a statement"); the check with a set of
 groups left out reports no error of the read (J8) a second time; and where sets of one size have one error,
 its text names the first of them, the sets of one size taken in the order of the numbers their parts make,
 each part a bit, the part that a group of the template names first the lowest *(assumed: the build's
@@ -1013,9 +1014,9 @@ template, and a use as an expression, which has no value, are `keyword-entry` at
 entry held to its type (§9, Q37 (a)). A template with `into` that ends in no expression, in any ending J11
 reads as none, a declaration, an assignment, an `if` and a `while` or a `for` loop among them,
 or in a call with no value is `keyword-place` at its declaration, with J11's
-text (§9, Q38 (a) of comment 7249420175, which names the call with no value; assumed, §9, for the `while`
-and the `for` loop: the build's reading of Q38 (a)'s "loop", B2 of issue 39, comment 7367975856, which
-the owner has open), once for each keyword,
+text (§9, Q38 (a) of comment 7249420175, which names the call with no value; for the `while`
+and the `for` loop, §9, the owner, 2026-12-03, issue 39, comment 7372015498, B2, "Entry-value at use",
+which reads Q38 (a)'s "loop" as those two), once for each keyword,
 whether or not the file uses the keyword, as J8 reads a template at its declaration (§9, the owner,
 2026-11-28, issue 667, comment 7240123573, Q20 (a), "At declaration, as now"). A use as an expression of
 a keyword whose template ends in one of these endings is then `keyword-entry` at the use beside it, each
@@ -1024,8 +1025,8 @@ error at its line, for each of these endings (§9, the owner, 2026-12-02, issue 
 *(assumed: the build's reading)*. A `loop` at the template's end is an expression J11 reads as a value
 and none of these endings: where its breaks give values, the entry it makes is `keyword-entry-value` at
 its use, as the build computes no loop, and where none of its breaks gives a value, it is `syntax` at the
-use, a `loop` with no value used as a value (C11, O10) *(assumed, §9: the build's reading of Q38 (a), B2
-of issue 39, comment 7367975856, which the owner has open)*.
+use, a `loop` with no value used as a value (C11, O10) (§9, the owner, 2026-12-03, issue 39, comment
+7372015498, B2, "Entry-value at use", against `keyword-place` at the declaration for such a `loop`).
 
 Case: [keywords/into-list.kz](../corpus/keywords/into-list.kz)
 ```kurz
@@ -1249,7 +1250,11 @@ reach no run through the body or a function of the file in this build, while a f
 the body calls is not walked for messages *(assumed: §9, the build's reading)*. A lambda literal that the body defines and does not call is not read; a
 literal passed to a call of `std/` or of the build is read as the body is, and a lambda value passed to
 such a call, which calls it, is `not supported` at the body's call, as a call of it is *(assumed: §9,
-the build's readings)*. The count is checked by a function of `std/` with no `pub`, which no file names and the
+the build's readings)*. A use of `retry` in a keyword's template is read where the template is declared
+(J2): a message that the template's own code sends is `not supported` there, once, at its line in the
+template, whether a file uses the keyword or not, and at no use, while one that a block a use writes sends
+is the use's, at its line (§9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration,
+once"). The count is checked by a function of `std/` with no `pub`, which no file names and the
 expansion reaches (§9, the owner, 2026-12-02, issue 667, comment 7338241330, Q9). The error line of
 `retry-count` names the use's file and line, with no text after it, a crash inside that function names
 the use's line, and a run past the chain's deadline is dropped by its `attempt`'s own check, `call-timeout`
@@ -1464,27 +1469,29 @@ build's reading of U22, the restart making the job's fields again)*, a
 tick skipped while the run before it goes, with no sign of it *(assumed, §10: E6 of comment 7350230053)*, and no run beside
 another (§10; the owner, 2026-12-02, issue 667, comment 7350253807, E2). The tick that follows a run is whichever lies
 further, one interval after the tick it ran or the first whole interval after the run's end, found at once, so that a sleep
-that ends before its tick runs no tick twice; a tick that lies behind the clock when its run is due runs with no sleep, and
-one past the largest `duration`, about 292 years after the job's latest start, is `overflow` (T31), the job's crash
-*(assumed, §10: the build's readings; for the tick past the largest `duration`, F2 (a) of issue 39, comment 7359728864,
-which the owner has open between (a) `overflow`, the job's crash, and (b) a job that stops ticking and does not crash)*. A crash of a run is the job's crash, with its log line (U24), which names the job
+that ends before its tick runs no tick twice; a tick that lies behind the clock when its run is due runs with no sleep
+*(assumed, §10: the build's readings)*, and one past the largest `duration`, about 292 years after the job's latest
+start, is `overflow` (T31), the job's crash (§10, the owner, 2026-12-03, issue 39, comment 7372015498, F2, "overflow
+crash", against a job that stops ticking and does not crash). A crash of a run is the job's crash, with its log line (U24), which names the job
 `EveryJob` and the line of the body that crashed *(assumed, §10: the build's reading)*, and the restart the root makes with
 the type's default policy (U22, U27; §10, E3), and the job
 ends with the top-level code, as every actor does (U13; §10, E1), and no handle stops it, since the template ends in no
 value *(assumed, §10: E8 of comment 7350230053)*. `per node` runs the job on this machine, as a use
 without it does, one process being the whole cluster while the build has no cluster (§10, E4, and the owner, 2026-12-02,
 issue 667, comment 7350292767, E11, for the words `per node`). A use stands in the
-top-level code alone, in a block of it too, an `if`'s, a loop's or a `parallel` block's *(assumed, §10: the build's reading
-of the top-level code, F1 (a) of issue 39, comment 7359728864, which the owner has open between (a) a use in such a block
-builds, in a `for` each pass starting a job of its own, so that a loop of a thousand passes starts a thousand jobs, (b) a use
-builds as a statement of the top-level code itself alone, one in an `if` or a loop `not supported`, and (c) one in an `if`
-builds and one in a loop is `not supported`)*, a `parallel` block's statements running as the top-level code's own, and so
-does a use in `retry`'s fallback, the arm of the `else` of the template's `attempt`, which runs in the code around the use as
-an arm of a postfix `else` does *(assumed, §10: the build's reading)*. A use in a function, a method, a lambda or a block
-that runs apart, these being the blocks the build runs as functions of their own, the body of another `every` or of `retry`,
-the block of an `attempt` and the code of a keyword's template among them *(assumed, §10: the build's reading for the block
-of an `attempt` and for a template)*, is
-`not supported` at the use, its text naming the top-level code (§10, the owner, 2026-12-02, issue 39, comment
+top-level code alone, in a block of it too, an `if`'s, a loop's or a `parallel` block's, in a `for` each pass starting a job
+of its own, so that a loop of a thousand passes starts a thousand jobs (§10, the owner, 2026-12-03, issue 39, comment
+7372015498, F1, "Builds"), and so does a use in `retry`'s fallback, the arm of the `else` of the template's `attempt`, which
+runs in the code around the use as an arm of a postfix `else` does *(assumed, §10: the build's reading)*, a use in the block
+of an `attempt` that stands where a use builds, and a use in a keyword's template where the keyword's use stands where a use
+builds (§10, the same comment, B1, "Top-level code"). The job of each is the top-level code's, supervised by the root, so
+that it outlives the block of an `attempt` whose code spawned it (§10, issue 39, comment 7372074277, "Root's job")
+*(assumed, §10: the build's readings of B1, a use in the block of an `attempt` that stands in the block of another such
+`attempt`, which builds, and the job of a use in a statement of a `parallel` block, which runs as a child, the root's as
+well)*. A use in a function, a method, a lambda or a block that runs apart, these being the blocks the build runs as
+functions of their own, the body of another `every` or of `retry` among them, and the block of an `attempt` that stands in
+one of them, the `attempt`s of `retry`'s template among them *(assumed, §10: the build's reading of B1)*, is
+`not supported` at the use, at the use of the keyword where a keyword's template holds it, its text naming the top-level code (§10, the owner, 2026-12-02, issue 39, comment
 7356547731, "Top level only", which retired the reading that a use in a function of the file runs as one at the top level
 does), and so is a use inside an actor, whose job belongs to each instance (§10, E4), and a use in a file the build checks
 without `std/`, which reads no template of `std/`, as a use of `retry` there is (J14) *(assumed, §10: the build's reading of
@@ -1723,4 +1730,97 @@ while c.Get() < 3 {
 }
 
 print("done")
+```
+
+Case: [keywords/every-attempt.kz](../corpus/keywords/every-attempt.kz)
+```kurz
+// a use in the block of an `attempt` that stands in the top-level code starts a job that the root supervises, as a use beside the
+// `attempt` would, so that the job outlives the block, whose end ends the block's own children (U13): `Count` reaches three after the
+// `attempt` gave its value, and the program ends with the job still standing
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+attempt {
+    every 10ms {
+        c.Add()
+    }
+} else {
+    Crashed => print("crashed")
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("ticked")
+```
+
+Case: [keywords/every-parallel.kz](../corpus/keywords/every-parallel.kz)
+```kurz
+// a use in a statement of a `parallel` block of the top-level code starts a job that the root supervises, so that the job outlives
+// the statement, which runs as a child whose end ends its own children (U13): `Count` reaches three after the block ended
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+parallel {
+    every 10ms {
+        c.Add()
+    }
+
+    print("started")
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("ticked")
+```
+
+Case: [keywords/every-template.kz](../corpus/keywords/every-template.kz)
+```kurz
+// a use in a keyword's template builds where the keyword's use stands in the top-level code, its job the top-level code's, as a use
+// written there is
+keyword pulse <detached block body> {
+    every 10ms {
+        body
+    }
+}
+
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+pulse {
+    c.Add()
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("ticked")
 ```

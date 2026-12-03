@@ -5182,12 +5182,36 @@ pub void PerStarted(byte* cell, byte* state) {
 // code ended it, half built, becomes the top-level code, the root, so that it outlives that code and ends with
 // the process; then the end of its constructor as at a `spawn` (`ActorBuilt`). The store is a plain one, as
 // `EndChildren` reads the supervisor by a plain load, which on worker threads it reads again under its hold of the actor.
+// The end of the constructor of the job of a use of `every` is this too, so that the job outlives the child of an
+// `attempt` or of a statement of a `parallel` block whose code spawned it (J15; design record, section 10, the owner,
+// 2026-12-03, issue 39, comment 7372074277, B1, "Root's job"; `JobSideHeap`).
 pub void PerBuilt(byte* state) {
     raw {
         *Ptr<byte*>(state - 72) = null
     }
 
     ActorBuilt(state)
+}
+
+// The heap that holds the block of the restart of the job of a use of `every`, whose supervisor is the root
+// wherever the code that spawns it runs (J15; design record, section 10, the owner, 2026-12-03, issue 39, comment
+// 7372074277, B1, "Root's job"; `PerBuilt`): the heap of the top-level code where that code spawns it, as at any
+// `spawn` there; else, where the child of an `attempt` or of a statement of a `parallel` block spawns it, a heap of
+// its own, which nothing frees, as nothing frees the top-level code's heap before the process ends, so that the
+// block, which the job's restart reads (`Restart`), outlives the child, whose end frees the child's heap, and no
+// thread but the one that spawns allocates in it. A heap the system refuses ends the process as a refused
+// allocation does.
+pub byte* JobSideHeap() {
+    if Supervisor() == null {
+        return std.HeapCurrent()
+    }
+
+    byte* heap = std.HeapNew(0)
+    if heap == null {
+        AllocationFailed(0)
+    }
+
+    return heap
 }
 
 // The actor whose constructor runs in the code of the thread, which the emitted `spawn` sets around the

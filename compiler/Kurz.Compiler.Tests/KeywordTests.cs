@@ -475,23 +475,36 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("f = () => {\n    every 30s {\n        print(1)\n    }\n}\n\nf()\n", 2)]
     [InlineData("every 1h {\n    every 30s {\n        print(1)\n    }\n}\n", 2)]
     [InlineData("retry 2 {\n    every 30s {\n        print(1)\n    }\n} else {\n    print(0)\n}\n", 2)]
-    [InlineData("attempt {\n    every 30s {\n        print(1)\n    }\n} else {\n    Crashed => print(0)\n}\n", 2)]
-    [InlineData("keyword tick <detached block body> {\n    every 1h {\n        body\n    }\n}\n\ntick {\n    print(1)\n}\n", 2)]
+    [InlineData("void Start() {\n    attempt {\n        every 30s {\n            print(1)\n        }\n    } else {\n        Crashed => print(0)\n    }\n}\n\nStart()\n", 3)]
+    [InlineData("retry 2 {\n    attempt {\n        every 30s {\n            print(1)\n        }\n    } else {\n        Crashed => print(0)\n    }\n\n    print(2)\n} else {\n    print(0)\n}\n", 3)]
+    [InlineData("keyword tick <detached block body> {\n    every 1h {\n        body\n    }\n}\n\nvoid Start() {\n    tick {\n        print(1)\n    }\n}\n\nStart()\n", 8)]
+    [InlineData("keyword tick <detached block body> {\n    f = () => {\n        every 1h {\n            body\n        }\n    }\n\n    f()\n}\n\ntick {\n    print(1)\n}\n", 3)]
     public void A_use_of_every_outside_the_top_level_code_is_not_supported(string program, int line)
     {
         // J15: a use stands in the top-level code alone; in a function, a method, an actor's among them, a lambda, the body of another
         // `every` or of `retry` it is `not supported` at the use (record section 10, the owner, 2026-12-02, issue 39, comment 7356547731,
-        // "Top level only"; E4 of issue 667, comment 7350253807, for the actor), and so it is in the block of an `attempt`, which the
-        // build runs as a function of its own, and in a keyword's template, read at its declaration (assumed: the build's readings, B1 of
-        // issue 39, comment 7367975856, which the owner has open)
+        // "Top level only"; E4 of issue 667, comment 7350253807, for the actor), and so it is in the block of an `attempt` that stands in
+        // one of them, the body of `retry` among them, and at the use of a keyword whose template holds it, where that use stands in one
+        // of them, at the use's line, or at its line in the template where it stands in a lambda of the template (B1 of issue 39, comment
+        // 7372015498, "Top-level code", and comment 7372074277, "Root's job")
         Assert.Equal(("not supported", line), Error(program));
 
         // the positive controls: a use in a block of the top-level code, an `if`'s and a `parallel` block's, built for Linux, since a
-        // build for Windows says `not supported` to the reads of the clock the job makes (S11); that such a use builds is the build's
-        // reading at the default of F1 (a) of issue 39, comment 7359728864, which the owner has open (assumed: the build's reading); and a
-        // use in `retry`'s fallback, the arm of the `else` of the template's `attempt`, which runs in the code around the use, as an arm
-        // of a postfix `else` does, and not in the `attempt`'s block (assumed: the build's reading)
-        foreach (var block in new[] { "if true {\n    every 1h {\n        print(1)\n    }\n}\n\nprint(2)\n", "parallel {\n    every 1h {\n        print(1)\n    }\n\n    print(2)\n}\n", "retry 2 {\n    print(1)\n} else {\n    every 1h {\n        print(2)\n    }\n}\n" })
+        // build for Windows says `not supported` to the reads of the clock the job makes (S11); such a use builds (the owner, 2026-12-03,
+        // issue 39, comment 7372015498, F1, "Builds"); a use in `retry`'s fallback, the arm of the `else` of the template's `attempt`,
+        // which runs in the code around the use, as an arm of a postfix `else` does, and not in the `attempt`'s block (assumed: the
+        // build's reading); a use in the block of an `attempt` that stands in the top-level code, in a block of it or in the block of
+        // another such `attempt` (B1; assumed: the build's reading of a block in a block); and a use in a template whose use stands in
+        // the top-level code (B1)
+        foreach (var block in new[]
+        {
+            "if true {\n    every 1h {\n        print(1)\n    }\n}\n\nprint(2)\n", "parallel {\n    every 1h {\n        print(1)\n    }\n\n    print(2)\n}\n",
+            "retry 2 {\n    print(1)\n} else {\n    every 1h {\n        print(2)\n    }\n}\n",
+            "attempt {\n    every 1h {\n        print(1)\n    }\n} else {\n    Crashed => print(0)\n}\n",
+            "if true {\n    attempt {\n        every 1h {\n            print(1)\n        }\n    } else {\n        Crashed => print(0)\n    }\n}\n",
+            "attempt {\n    attempt {\n        every 1h {\n            print(1)\n        }\n    } else {\n        Crashed => print(0)\n    }\n\n    print(2)\n} else {\n    Crashed => print(0)\n}\n",
+            "keyword tick <detached block body> {\n    every 1h {\n        body\n    }\n}\n\ntick {\n    print(1)\n}\n",
+        })
         {
             var control = Builder.Compile(SourceText.FromString("program.kz", block), Granted, Builder.CheckRuntime(Target.Linux), testBuild: true);
             Assert.DoesNotContain(control.Diagnostics.Items, d => d.IsError || d.IsNotSupported);
@@ -676,19 +689,29 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void A_message_in_a_use_of_retry_inside_a_body_or_a_template_is_refused_once_at_the_use()
+    public void A_message_in_a_use_of_retry_inside_a_body_or_a_template_is_refused_once_where_its_code_is_written()
     {
         // J4, J14: the outer body and its copy hold the inner use, whose message is one `not supported` at its call, line 21
         Assert.Equal(("not supported", 21), Error(Counter + "retry 2 {\n    retry 2 {\n        print(c.Add(1))\n    } else {\n        print(0)\n    }\n} else {\n    print(0)\n}\n"));
 
         // a template of the file that ends in a use of `retry` is checked where it is declared, that use read as a use as a statement, whose
-        // `loop` takes a body with no value (J2, C11; assumed: the build's readings of the template's end, J2 and record section 9), and
-        // the walk for messages reads the uses of `retry` that a use of the keyword fills, so that the message its body sends through
-        // `Ping` is refused at each use of the keyword, line 28, and nowhere where no use stands
+        // `loop` takes a body with no value (J2, C11; assumed: the build's readings of the template's end, J2 and record section 9), and a
+        // message its own code sends through `Ping` is refused there, at its line in the template, 21, once, with a use or none, and at no
+        // use (record section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once")
         const string twice = "keyword twice <detached block job> {\n    retry 2 {\n        print(Ping())\n        job\n    } else {\n        print(0)\n    }\n}\n\n";
         const string ping = "\nint Ping() {\n    d = spawn Counter()\n    return d.Add(1)\n}\n\nprint(c.Add(1))\n";
-        Assert.Equal(("not supported", 28), Error(Counter + twice + "twice {\n    print(1)\n}\n" + ping));
-        Assert.DoesNotContain(Compile(Counter + twice + "print(1)\n" + ping).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal([("not supported", 21)], Refusals(Counter + twice + "twice {\n    print(1)\n}\n\ntwice {\n    print(2)\n}\n" + ping));
+        Assert.Equal([("not supported", 21)], Refusals(Counter + twice + "print(1)\n" + ping));
+
+        // a message that a block a use writes sends is the use's, at its line, 28, where the template's own code sends none
+        const string quiet = "keyword twice <detached block job> {\n    retry 2 {\n        job\n    } else {\n        print(0)\n    }\n}\n\n";
+        Assert.Equal([("not supported", 28)], Refusals(Counter + quiet + "twice {\n    print(c.Add(1))\n}\n"));
+
+        // the positive control: neither the template's code nor the use's block sends a message
+        Assert.Empty(Refusals(Counter + quiet + "twice {\n    print(1)\n}\nprint(c.Add(1))\n"));
+
+        List<(string, int)> Refusals(string program) =>
+            [.. Compile(program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line))];
     }
 
     [Theory]
@@ -1044,8 +1067,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_template_with_into_ends_in_a_value_the_build_computes(string program, string id, int line)
     {
         // J12: a template with `into` that ends in a declaration or a call with no value is `keyword-place` at its declaration, with J11's
-        // text (record section 9, Q38 (a)), and so is one that ends in a `while` or a `for` loop (assumed: the build's reading of Q38 (a)'s
-        // "loop", B2 of issue 39, comment 7367975856, which the owner has open), once for each keyword, whether or not the file uses it
+        // text (record section 9, Q38 (a)), and so is one that ends in a `while` or a `for` loop (the owner, 2026-12-03, issue 39, comment
+        // 7372015498, B2, "Entry-value at use", which reads Q38 (a)'s "loop" as those two), once for each keyword, whether or not the file uses it
         // (Q20 (a) of comment 7240123573, "At declaration, as now": a template "is read once where it is declared"); an entry that is a
         // call of a function, an operator on a name the use's expansion binds, a string with a hole, a member read or a `loop` whose
         // breaks give values, which ends its template in an expression, is `keyword-entry-value` at its use, as the build computes no
