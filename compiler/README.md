@@ -3058,7 +3058,7 @@ the checker and the emitter read as code written by hand (J3, J4):
   closes are `syntax` at the line of the `[` (J2); the checker checks the template at its declaration
   with every set of its groups, 2^n sets, the set with every group among them, and a template with no
   group with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
-  read as a statement (`StandIn`), and an error such a check finds is the declaration's, once, and no use
+  read as a statement (`StandIn`; assumed: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
   reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
   groups name more than 8 parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
   the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8"); a template of `std/` is checked so, once, in the check of `std/`, which
@@ -3147,9 +3147,9 @@ each of these shapes in a program of its own, with a chain of 65 keywords and no
 the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
 keywords of `std/`, `retry` and `every`, and the word of a keyword the file declares, are
 `reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), but
-for `retry` and a file's keyword where a use of it starts there, before a `{` or an expression on the
-word's line, `while retry {` among them, a use that lacks its parts being `keyword-no-match` (J3, J11,
-J14). The parser reads the keywords
+for `retry`, `every` and a file's keyword where a use of it starts there, before a `{` or an expression on the
+word's line, `while retry {` and `every(3)` among them, a use that lacks its parts being `keyword-no-match` (J3, J11,
+J14, J15). The parser reads the keywords
 `retry` and `every` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
 table holds them beside the file's own keywords, so that a use expands where a use of a file's keyword
 does, its template read in the text of `std/`; a name its template reads and does not declare, the
@@ -3158,7 +3158,7 @@ which the checker finds among the functions of `std/` with or without `pub` and 
 the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` is lowered to the interval check of `every`,
 `every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
 the use's body, is constructed as an actor of the file is, `not supported` outside the top-level code, in a function, a method,
-a lambda or a block that runs apart, an `attempt`'s among them (J15). The parser says `not supported`
+a lambda or a block that runs apart, an `attempt`'s among them (J15; assumed: the build's reading of an `attempt`'s block). The parser says `not supported`
 to `after done`, `overlap queue`, `catchup` and `on split run` on the line of the interval of `every` or of its `per node`, where
 its pattern's block stands (J15). The template of `retry` puts the body in two `attempt`s,
 which the checker finds by their place in the template's `loop`, and it drops from what the second
@@ -3167,10 +3167,13 @@ and what the template reports of itself, at the use's line, once.
 After every body is checked it walks the first `attempt` of each use whose check it kept, a use read only
 where its reader dropped what the read reported, before the read or after it, being none (E1), through the
 functions and methods of the file the body calls, for a message to an actor and a call of a lambda
-value, each `not supported` at the body's call, a use nested in the body or in the copy read once; a
-lambda literal the body defines and does not call is not read, one passed to a call of `std/` or of
-the build is read as the body is, and a lambda value passed to such a call is refused as a call of it
-is (J14). In a file checked without `std/`, a use of `retry` is `not supported` at the use (J14). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+value, each `not supported` at the body's call, a use nested in the body or in the copy read once (J14;
+a call of a lambda value in a function the body calls: assumed, the build's reading, parked for the
+owner in issue 39, comment 7364469763); a lambda literal the body defines and does not call is not
+read, one passed to a call of `std/` or of the build is read as the body is, and a lambda value passed
+to such a call is refused as a call of it is (assumed: the build's readings). In a file checked without
+`std/`, a use of `retry` or of `every` is `not supported` at the use (J14, J15; assumed: Q7 of the
+product pass, issue 39, comment 7355629429). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
 `else` after one, with a `void` success, is emitted as that statement before the jump (C11).
 
 ## Readings the reference leaves open to the front end

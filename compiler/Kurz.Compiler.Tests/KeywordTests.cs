@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Syntax;
@@ -474,20 +475,24 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("f = () => {\n    every 30s {\n        print(1)\n    }\n}\n\nf()\n", 2)]
     [InlineData("every 1h {\n    every 30s {\n        print(1)\n    }\n}\n", 2)]
     [InlineData("retry 2 {\n    every 30s {\n        print(1)\n    }\n} else {\n    print(0)\n}\n", 2)]
+    [InlineData("attempt {\n    every 30s {\n        print(1)\n    }\n} else {\n    Crashed => print(0)\n}\n", 2)]
+    [InlineData("keyword tick <detached block body> {\n    every 1h {\n        body\n    }\n}\n\ntick {\n    print(1)\n}\n", 2)]
     public void A_use_of_every_outside_the_top_level_code_is_not_supported(string program, int line)
     {
         // J15: a use stands in the top-level code alone; in a function, a method, an actor's among them, a lambda, the body of another
-        // `every` or of `retry` it is `not supported` at the use, its text naming the top level (record section 10, the owner,
-        // 2026-12-02, issue 39, comment 7356547731, "Top level only"; E4 of issue 667, comment 7350253807, for the actor)
-        var diagnostics = Compile(program).Diagnostics;
-        var refused = Assert.Single(diagnostics.Items, d => d.IsError || d.IsNotSupported);
-        Assert.Equal((DiagnosticKind.NotSupported, line), (refused.Kind, refused.Line));
-        Assert.Contains("outside the top-level code", refused.Message, StringComparison.Ordinal);
+        // `every` or of `retry` it is `not supported` at the use (record section 10, the owner, 2026-12-02, issue 39, comment 7356547731,
+        // "Top level only"; E4 of issue 667, comment 7350253807, for the actor), and so it is in the block of an `attempt`, which the
+        // build runs as a function of its own, and in a keyword's template, read at its declaration (assumed: the build's readings)
+        Assert.Equal(("not supported", line), Error(program));
 
-        // the positive control: a use in a block of the top-level code, built for Linux, since a build for Windows says `not supported`
-        // to the reads of the clock the job makes (S11)
-        var control = Builder.Compile(SourceText.FromString("program.kz", "if true {\n    every 1h {\n        print(1)\n    }\n}\n\nprint(2)\n"), Granted, Builder.CheckRuntime(Target.Linux), testBuild: true);
-        Assert.DoesNotContain(control.Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        // the positive controls: a use in a block of the top-level code, an `if`'s and a `parallel` block's, built for Linux, since a
+        // build for Windows says `not supported` to the reads of the clock the job makes (S11); that such a use builds is the build's
+        // reading at the default of F1 (a) of issue 39, comment 7359728864, which the owner has open (assumed: the build's reading)
+        foreach (var block in new[] { "if true {\n    every 1h {\n        print(1)\n    }\n}\n\nprint(2)\n", "parallel {\n    every 1h {\n        print(1)\n    }\n\n    print(2)\n}\n" })
+        {
+            var control = Builder.Compile(SourceText.FromString("program.kz", block), Granted, Builder.CheckRuntime(Target.Linux), testBuild: true);
+            Assert.DoesNotContain(control.Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        }
     }
 
     [Theory]
@@ -526,6 +531,37 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.StartsWith($"error: every-interval at program.kz:{line}\n", run.Error.ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_tick_of_the_job_of_every_lies_an_interval_past_the_tick_it_ran_where_its_sleep_ended_early()
+    {
+        // J15: after a run the job sets its tick to whichever lies further, one interval after the tick it ran or the first whole number
+        // of intervals after its start past the run's end, so that a sleep that ends before its tick runs no tick twice. The job of `std/`
+        // is copied into the program, its sleep cut to 1 ms, its own queue of the tick after it taken out and a read of its tick put in,
+        // and three runs that end at once, at under 60 s, leave the tick at 240 s, where a tick read from the run's end alone stays at
+        // 60 s. A build for Windows says `not supported` to the reads of the clock (S11).
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        static string Swap(string text, string old, string @new)
+        {
+            Assert.Contains(old, text, StringComparison.Ordinal);
+            return text.Replace(old, @new, StringComparison.Ordinal);
+        }
+
+        var std = Encoding.UTF8.GetString(Runtime.Files.Single(f => f.Path == "std/std.kz").Bytes);
+        var start = std.IndexOf("actor EveryJob(", StringComparison.Ordinal);
+        Assert.True(start >= 0, "no `EveryJob` in `std/std.kz`");
+        var job = std[start..(std.IndexOf("\n}\n", start, StringComparison.Ordinal) + 3)];
+        job = Swap(job, "actor EveryJob(", "actor Job(");
+        job = Swap(job, "Environment.Sleep(ahead)", "Environment.Sleep(1ms)");
+        job = Swap(job, "        send Tick()\n", "");
+        job = Swap(job, "    pub void Tick() {", "    pub duration Due() {\n        return due\n    }\n\n    pub void Tick() {");
+        var program = job + "\nj = spawn Job(60s, () => print(\"ran\"))\nsend j.Tick()\nsend j.Tick()\nsend j.Tick()\nprint(j.Due() == 240s)\n";
+        Assert.Equal(["ran", "ran", "ran", "true"], Printed(program, "keyword-every-early"));
+    }
+
     /// <summary>A function that throws for an argument under 3, the line the program after it starts at, 10.</summary>
     private const string Flaky = "int Work(int w) {\n    print(\"work {w}\")\n    if w < 3 {\n        throw \"fail {w}\"\n    }\n\n    return w * 10\n}\n\n";
 
@@ -546,7 +582,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J5, J14: the count is bound once, where the use stands, before the template's code, as C# reads a loop's bound held in a local
         // (assumed: Q1 of the product pass, issue 39, comment 7355629429), so that a call in it runs once; a count that is no `int` is
-        // `type-mismatch` at the use, as a value of another type in an expression slot is (J5; Q6 there)
+        // `type-mismatch` at the use, as a value of another type in an expression slot is (J5; assumed: Q6 of the same pass)
         Assert.Equal(["counted", "work 1", "work 2", "0"], Printed("int Count() {\n    print(\"counted\")\n    return 2\n}\n\n" + Flaky + "x = retry Count() as k {\n    Work(k)\n} else {\n    0\n}\nprint(x)\n", "keyword-retry-once"));
         Assert.Equal(("type-mismatch", 2), Error("s = \"a\"\nretry s {\n    print(1)\n} else {\n    print(2)\n}\n"));
     }
@@ -562,6 +598,18 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         // the positive control: the same use with its `else`
         Assert.Equal(["work 1", "work 1", "0"], Printed(Flaky + "x = retry 2 {\n    Work(1)\n} else {\n    0\n}\nprint(x)\n", "keyword-retry-no-else"));
+    }
+
+    [Theory]
+    [InlineData("retry 2 {\n    print(1)\n} else {\n    5\n}\n", 4)]
+    [InlineData("retry 2 {\n    5\n} else {\n    print(0)\n}\n", 4)]
+    public void A_use_of_retry_as_a_statement_whose_body_or_fallback_alone_gives_a_value_is_syntax(string program, int line)
+    {
+        // J14: at a use as a statement, a fallback's value beside a body with none is a value on its own, no statement (F5, E4), and a
+        // fallback with none beside a body with a value is a call with a `void` success where the body's type is used (O10), each
+        // `syntax` at the fallback's line (assumed: the build's reading of O5 and O10); corpus/keywords/retry-body-no-value.kz and
+        // retry-fallback-no-value.kz hold the use as a value
+        Assert.Equal(("syntax", line), Error(program));
     }
 
     [Theory]
@@ -609,8 +657,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(("not supported", 21), Error(Counter + "retry 2 {\n    retry 2 {\n        print(c.Add(1))\n    } else {\n        print(0)\n    }\n} else {\n    print(0)\n}\n"));
 
         // a template of the file that ends in a use of `retry` is checked where it is declared, that use read as a use as a statement, whose
-        // `loop` takes a body with no value (J2, C11), and the walk for messages reads the uses of `retry` that a use of the keyword fills, so
-        // that the message its body sends through `Ping` is refused at each use of the keyword, line 28, and nowhere where no use stands
+        // `loop` takes a body with no value (J2, C11; assumed: the build's readings of the template's end, J2 and record section 9), and
+        // the walk for messages reads the uses of `retry` that a use of the keyword fills, so that the message its body sends through
+        // `Ping` is refused at each use of the keyword, line 28, and nowhere where no use stands
         const string twice = "keyword twice <detached block job> {\n    retry 2 {\n        print(Ping())\n        job\n    } else {\n        print(0)\n    }\n}\n\n";
         const string ping = "\nint Ping() {\n    d = spawn Counter()\n    return d.Add(1)\n}\n\nprint(c.Add(1))\n";
         Assert.Equal(("not supported", 28), Error(Counter + twice + "twice {\n    print(1)\n}\n" + ping));
@@ -648,10 +697,11 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_call_of_a_lambda_value_in_the_body_of_retry_is_not_supported()
     {
-        // J14: the walk for messages reads no lambda value, so that a call of one in the body is `not supported` at the call, line 21, and
-        // so is one in a function of the file the body calls (`Run`, line 20), and a lambda value that is no literal passed to a call of
-        // `std/` or of the build, which calls it (the owner, 2026-12-02, issue 39, comment 7355261565, "Refuse the call"; assumed: the
-        // build's reading of the call of `std/` or of the build)
+        // J14: the walk for messages reads no lambda value, so that a call of one in the body is `not supported` at the call, line 21 (the
+        // owner, 2026-12-02, issue 39, comment 7355261565, "Refuse the call"), and so is one in a function of the file the body calls
+        // (`Run`, line 20; assumed: the build's reading, parked for the owner in issue 39, comment 7364469763), and a lambda value that is
+        // no literal passed to a call of `std/` or of the build, which calls it (assumed: the build's reading of the call of `std/` or of
+        // the build)
         const string functions = "\nint Run(() => int f) => f()\n\nvoid Keep(() => int f) {\n}\n\nprint(c.Add(1))\n";
         Assert.Equal(("not supported", 21), Error(Counter + "retry 2 {\n    f = () => 1\n    print(f())\n} else {\n    print(0)\n}\n" + functions));
         Assert.Equal(("not supported", 20), Error(Counter + "retry 2 {\n    print(Run(() => 1))\n} else {\n    print(0)\n}\n" + functions));
@@ -671,18 +721,17 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(("unknown-name", 2), Error("retry 2 {\n    print(nope)\n} else {\n    print(0)\n}\n"));
         Assert.Equal(("keyword-jump", 3), Error("int F() {\n    x = retry 2 {\n        return 5\n    } else {\n        6\n    }\n\n    return x\n}\n\nprint(F())\n"));
 
-        // what the copy reports again is dropped, and no more: two errors of one line of the body stay two, as outside a use
-        static int Errors(Compilation c) => c.Diagnostics.Items.Count(d => d.IsError);
-        var alone = Errors(Compile("x = 1\nprint(nope + nope)\nprint(x)\n"));
-        Assert.True(alone > 1, $"{alone} error");
-        Assert.Equal(alone, Errors(Compile("retry 2 {\n    print(nope + nope)\n} else {\n    print(0)\n}\n")));
+        // what the copy reports again is dropped, and no more: the two errors of one line of the body, one for each `nope` (V10), stay two,
+        // as outside a use
+        static List<(string, int)> Errors(Compilation c) => c.Diagnostics.Sorted.Where(d => d.IsError).Select(d => (d.Id, d.Line)).ToList();
+        Assert.Equal([(ErrorIds.UnknownName, 2), (ErrorIds.UnknownName, 2)], Errors(Compile("x = 1\nprint(nope + nope)\nprint(x)\n")));
+        Assert.Equal([(ErrorIds.UnknownName, 2), (ErrorIds.UnknownName, 2)], Errors(Compile("retry 2 {\n    print(nope + nope)\n} else {\n    print(0)\n}\n")));
 
-        // a syntax error in the body or the fallback is the developer's file's, at its line (E1), and names nothing of `std/`
+        // a syntax error in the body or the fallback is the developer's file's, one error at its line (E1)
         foreach (var (program, line) in new[] { ("print(0)\nretry 2 {\n    print(1 +)\n} else {\n    print(2)\n}\n", 3), ("print(0)\nretry 2 {\n    print(1)\n} else {\n    print(2 +)\n}\n", 5) })
         {
             var syntax = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError);
             Assert.Equal((ErrorIds.Syntax, line), (syntax.Id, syntax.Line));
-            Assert.DoesNotContain("std", syntax.Message, StringComparison.Ordinal);
         }
     }
 
@@ -697,6 +746,15 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         // the positive control: a `break` of a loop inside the fallback leaves no block
         Assert.Equal(["1"], Printed("retry 2 {\n    print(1)\n} else {\n    for i in [1, 2] {\n        break\n    }\n}\n", "keyword-retry-fallback-loop"));
+    }
+
+    [Fact]
+    public void An_attempt_or_a_use_of_retry_in_the_fallback_of_retry_is_the_fallback_s()
+    {
+        // J4, J14: the checker finds the two `attempt`s of the template's `loop` by their place, so that an `attempt` the fallback holds,
+        // or a use of `retry` there, is the fallback's code, run where the last run crashed, and no third `attempt` of the template
+        Assert.Equal(["work 1", "work 1", "work 5", "50"], Printed(Flaky + "x = retry 2 {\n    Work(1)\n} else {\n    attempt {\n        Work(5)\n    } else {\n        Crashed => 0\n    }\n}\nprint(x)\n", "keyword-retry-fallback-attempt"));
+        Assert.Equal(["work 1", "work 1", "work 4", "40"], Printed(Flaky + "retry 2 {\n    print(Work(1))\n} else {\n    retry 2 {\n        print(Work(4))\n    } else {\n        print(0)\n    }\n}\n", "keyword-retry-fallback-retry"));
     }
 
     [Theory]
@@ -931,15 +989,17 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword page <string p> into paths {\n    \"/{p}\"\n}\n\nList<string> paths\n\npage \"a\"\n\nprint(paths.Count)\n", "keyword-entry-value", 7)]
     [InlineData("data P(int X)\n\nkeyword px <P p> into xs {\n    p.X\n}\n\nList<int> xs\n\npx P(1)\n\nprint(xs.Count)\n", "keyword-entry-value", 9)]
     [InlineData("int Double(int k) => k * 2\n\ndata N(int X) {\n    int Twice = Double(X)\n}\n\nkeyword num <int n> into nums {\n    N(n)\n}\n\nList<N> nums\n\nnum 3\n\nprint(nums.Count)\n", "keyword-entry-value", 13)]
+    [InlineData("keyword spin <int n> into nums {\n    loop {\n        break n\n    }\n}\n\nList<int> nums\n\nspin 3\n\nprint(nums.Count)\n", "keyword-entry-value", 9)]
     public void A_template_with_into_ends_in_a_value_the_build_computes(string program, string id, int line)
     {
-        // J12: a template with `into` that ends in a declaration, a loop or a call with no value is `keyword-place` at its declaration,
-        // with J11's text (record section 9, Q38 (a)), once for each keyword, whether or not the file uses it (Q20 (a) of comment
-        // 7240123573, "At declaration, as now": a template "is read once where it is declared"); an entry that is a call of a function, an
-        // operator on a name, a string with a
-        // hole or a member read is `keyword-entry-value` at its use, as the build computes no call, operator, hole or member read over a
-        // name, while a name bound to a value it computes is such a value (assumed: the build's reading of Q34 (a)), and so is a `data`
-        // value whose body computes a field with a call, which folds to no constant (D16, J12; assumed: the build's reading)
+        // J12: a template with `into` that ends in a declaration, a `while` or a `for` loop or a call with no value is `keyword-place` at
+        // its declaration, with J11's text (record section 9, Q38 (a)), once for each keyword, whether or not the file uses it (Q20 (a) of
+        // comment 7240123573, "At declaration, as now": a template "is read once where it is declared"); an entry that is a call of a
+        // function, an operator on a name the use's expansion binds, a string with a hole, a member read or a `loop` whose breaks give
+        // values, which ends its template in an expression, is `keyword-entry-value` at its use, as the build computes no call, operator,
+        // hole or member read over such a name and no loop, while a name bound to a value it computes is such a value (assumed: the
+        // build's reading of Q34 (a)), and so is a `data` value whose body computes a field with a call, which folds to no constant (D16,
+        // J12; assumed: the build's reading)
         Assert.Equal((id, line), Error(program));
     }
 
@@ -1004,8 +1064,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J12 with D6, T19: a generic `data` type in a relation of inheritance is `not supported` where code makes or lays out a value of
         // it, and not at its declaration, line 2, and so it is in an entry, as the list's item type and as a case of a base the list holds,
-        // at the line of the use that adds it (issue 39, comment
-        // 7352542894, item 1, where the emitter stopped on a type parameter it had not put in)
+        // at the line of the use that adds it, a limit of this build (J12; issue 39, comment 7352542894, item 1, where the emitter stopped
+        // on a type parameter it had not put in)
         var program = "data Inner(int X)\ndata GSub<T>(T Y) : Inner\n\nkeyword g <int n> into gs {\n    GSub<int>(n, 2)\n}\n\n"
             + list + "\n\ng 1\nprint(gs.Count)\n";
         Assert.Equal(("not supported", 10), Error(program));

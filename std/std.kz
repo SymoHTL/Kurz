@@ -15477,10 +15477,9 @@ void RetryCount(int times) {
 // line and the restart its supervisor, the root, makes with the type's default policy (design record, section 10, the owner, 2026-12-02,
 // issue 667, comment 7350253807, E3); its first tick one interval after the use (E2), each tick after it a whole number of intervals
 // after the job's latest start, its first after the use or its last restart (U22), a tick skipped while the run before it goes, and no
-// run beside another (section 10). `per node` runs it on this
-// machine, as a use with no `per` does, one process being the whole cluster while the build has no cluster (E4, and E11 of comment
-// 7350292767). An interval of zero or less is `every-interval` at the use (E5 of comment 7350230053, assumed). The job ends with the
-// top-level code, as every actor does (E1, U13).
+// run beside another (section 10). `per node` runs it on this machine, as a use with no `per` does, one process being the whole cluster
+// while the build has no cluster (E4, and E11 of comment 7350292767). An interval of zero or less is `every-interval` at the use (E5 of
+// comment 7350230053, assumed). The job ends with the top-level code, as every actor does (E1, U13).
 keyword every <duration interval> [per node] <detached block body> {
     EveryInterval(interval)
     job = spawn EveryJob(interval, () => {
@@ -15495,10 +15494,11 @@ void EveryInterval(duration interval) {
 }
 
 // The job of a use of `every`, which its template spawns and no file names: each `Tick` sleeps to its tick where the tick lies ahead,
-// with no sleep where it does not, queues the tick after it and runs the body, then sets that tick at once to the first whole number of
-// intervals after the job's latest start that lies past the run's end, so that a tick the run outlasted is skipped; a tick past the
-// largest `duration` is `overflow` in every build (T31), the job's crash. A restart after a crash makes the fields again, its ticks counted from the
-// restart, and runs the `Tick` the crashed run had queued (U21, U22).
+// with no sleep where it does not, queues the tick after it and runs the body, then sets that tick at once to whichever lies further:
+// one interval after the tick it ran, or the first whole number of intervals after the job's latest start that lies past the run's end,
+// so that a tick the run outlasted is skipped and a sleep that ends before its tick runs no tick twice; a tick past the largest
+// `duration` is `overflow` in every build (T31), the job's crash. A restart after a crash makes the fields again, its ticks counted from
+// the restart, and runs the `Tick` the crashed run had queued (U21, U22).
 actor EveryJob(duration Interval, () => void Body) {
     instant start = instant.Now
     mut duration due = Interval
@@ -15512,6 +15512,10 @@ actor EveryJob(duration Interval, () => void Body) {
         send Tick()
         Body()
         ran = start.Elapsed.WholeNanoseconds
-        due = duration.FromNanoseconds(ran - ran % Interval.WholeNanoseconds) + Interval
+        past = duration.FromNanoseconds(ran - ran % Interval.WholeNanoseconds) + Interval
+        due = due + Interval
+        if past > due {
+            due = past
+        }
     }
 }

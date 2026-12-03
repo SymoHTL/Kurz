@@ -935,8 +935,13 @@ read with C4)*. An arm `else v` binds the cases no arm before it handled, as it 
 (C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q2). An arm that opens with `match` has
 that `match` as its value, as an arm of a `match` used as a value has (C9; §5, the owner, 2026-12-02,
 issue 709, comment 7354292191, Q2); where the arm gives no value, the call's success being `void`
-(O10) or no arm of that `match` giving one, the `match` is a `match` used as a statement *(assumed, §5:
-the build's reading, which keeps the shapes that build on `main`, issue 709)*.
+(O10) or no arm of that `match` giving one, the `match` is a `match` used as a statement, and so is a
+`match` that opens an arm of it, at every depth. Where the success is `void`, an arm of such a `match`
+that gives a value is `syntax` at that arm, a value on its own being no statement (F5, E4); where the
+success is another type and no arm of the `match` gives a value, the arm of `else` completes with none,
+`syntax` at the line of the `match` (O5); and where one arm of the `match` gives a value, the `match` is
+a value, and an arm of it that gives none is `syntax` at that arm (O10, C9) *(assumed, §5: the build's
+reading of comment 7354292191, issue 709)*.
 
 Case: [outcomes/else-binds.kz](../corpus/outcomes/else-binds.kz)
 ```kurz
@@ -1958,7 +1963,33 @@ Show(lost)
 ```
 
 The name of an arm `else v` whose cases hold `void` is `syntax` as well, since no name holds a `void`
-case (C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q7).
+case (C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q7), and so it is where `void` is
+one of the cases it binds beside others, since a name of them would hold the `void` one *(assumed, §5:
+the build's reading of Q7)*.
+
+Case: [control/match-else-binds-void-beside.kz](../corpus/control/match-else-binds-void-beside.kz)
+```kurz
+// the cases `else v` takes are `void` and `Gone`: a name of them would hold the `void` one, so it is `syntax` as well
+data NotFound
+data Gone
+
+void | NotFound | Gone Remove(int id) {
+    if id == 1 {
+        return
+    }
+
+    if id == 2 {
+        return Gone
+    }
+
+    return NotFound
+}
+
+match Remove(1) {
+    NotFound => print("not found")
+    else v => print("other")
+}
+```
 
 Case: [control/match-else-binds-void.kz](../corpus/control/match-else-binds-void.kz)
 ```kurz

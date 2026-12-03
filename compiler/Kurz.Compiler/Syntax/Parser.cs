@@ -55,7 +55,7 @@ public sealed partial class Parser
         var keywords = parser.ReadKeywords(); // J1: before the statements, so that a use may stand before its declaration and in a template
         var statements = parser.FillLists(parser.ParseStatementsUntil(TokenKind.EndOfFile)); // J12: after every use, wherever it stands
         parser.HandTaken(); // J7, rule 4: the diagnostics name what a template wrote, not the names its expansions took
-        return new ProgramSyntax(statements) { Keywords = keywords, StdKeywords = std ? [] : StdDeclarations.Value };
+        return new ProgramSyntax(statements) { Keywords = keywords, StdKeywords = std ? [] : StdDeclarations.Value, Std = std };
     }
 
     private sealed class ParseError(int line, string message) : Exception(message)

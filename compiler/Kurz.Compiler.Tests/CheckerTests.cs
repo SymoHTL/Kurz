@@ -2014,9 +2014,16 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = loop {\n    break\n}\nprint(x)"));
 
         // C11: a `loop` used as a statement drops its value, so that a `break` of a call with no value runs the call and gives none, beside
-        // a `break` of a value (J14: `retry`'s template; assumed: the build's reading, record section 9)
+        // a `break` of a value (J14: `retry`'s template; record section 9, the owner, issue 39, comment 7358749269, Q3, "State the build's")
         Clean("void Note() {\n}\nloop {\n    break Note()\n}");
         Clean("void Note() {\n}\nmut n = 0\nloop {\n    n = n + 1\n    if n == 2 {\n        break Note()\n    }\n    break n\n}");
+
+        // a `Crashed` that such a `break` of an `attempt` with no `else` leaves stays a case no arm lists, `unlisted-case` at the `break`,
+        // in a function of any success type whose return type does not list it (O3, O1), while a function whose return type lists it
+        // passes it on (O2) (assumed: the build's reading beyond the top level and the `void` function that Q3 of that comment named)
+        const string boom = "data Bad(string Why)\n\nvoid Boom() {\n    throw Bad(\"boom\")\n}\n\n";
+        Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "int Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nprint(Count())\n"));
+        Assert.Empty(ErrorsSeeingStd(boom + "int | Crashed<Bad | RuntimeError> Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nr = Count() else {\n    Crashed<Bad | RuntimeError> c => 0\n}\nprint(r)\n"));
     }
 
     [Fact]
@@ -9193,14 +9200,29 @@ public sealed class CheckerTests
     [InlineData(13, "U46", "x = attempt {\n    print(1)\n}\n")]
     [InlineData(13, "J14", "x = retry 2 {\n    1\n} else {\n    0\n}\nprint(x)\n")]
     [InlineData(13, "J14", "retry 2 {\n    print(1)\n} else {\n    print(0)\n}\n")]
+    [InlineData(13, "J15", "every 30s {\n    print(1)\n}\n")]
     [InlineData(13, "U30", "c = spawn Counter() on crash (c) {\n    stop\n}\nprint(c.Get())\n")]
     [InlineData(14, "U4, F11", "c = spawn Counter()\nf = c.Get\nprint(f())\n")]
     public void A_message_or_a_spawn_where_the_build_makes_none_is_not_supported(int line, string rule, string program)
     {
         // U46: `attempt { ... }` in a file read without `std/`, which declares `Crashed`; J14: a use of `retry`, as a value and as a
-        // statement, there, its block read with what it reports dropped (assumed: Q7 of the product pass, issue 39, comment 7355629429);
+        // statement, there, and J15: a use of `every`, each its block read with what it reports dropped and its text naming its keyword's
+        // rule (assumed: Q7 of the product pass, issue 39, comment 7355629429);
         // U30: the block of `on crash` in a file read without `std/`, which declares `Crashed`; U4 with F11: a method of an actor named without a call
         NotSupportedAt(line, rule, ActorCounter + program);
+    }
+
+    [Fact]
+    public void A_file_read_without_std_that_declares_a_keyword_of_a_word_of_std_is_no_check_of_std()
+    {
+        // J14 with U46: the check of `std/` is the one whose file the parser was told is `std/`'s, so that a file read without `std/` that
+        // declares `every` again, `keyword-redefined` at its line (J9), and types of the names of `std/`'s, reads no `attempt` with its own
+        // `Crashed`: the `attempt` is `not supported` at its line, as in every file read without `std/`
+        const string program = "data Crashed(string Reason)\ndata RuntimeError(string Kind)\n\nkeyword every <block body> {\n    body\n}\n\nx = attempt {\n    1\n}\nprint(x)\n";
+        var diagnostics = new DiagnosticBag();
+        var tree = Parser.Parse(SourceText.FromString("test.kz", program), diagnostics);
+        Checker.Check(tree, diagnostics, ["keywords"]);
+        Assert.Equal([("keyword-redefined", 4), ("not supported", 8)], diagnostics.Sorted.Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line)).ToList());
     }
 
     // ---- the block of `on crash` (U28 to U34) ----------------------------------------------------------------------------------
@@ -9625,6 +9647,7 @@ public sealed class CheckerTests
         // the text names `copy` alone, as a statement of a `parallel` block's does, since the build says `not supported` to `move` of a
         // variable around the block (U47, issue 683; `What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported`)
         var error = Assert.Single(CheckSeeingStd(box + "b = Box(1)\nv = attempt { b.N } else {\n    Crashed c => 0\n}\nprint(v)\n").Diagnostics.Items);
+        Assert.Equal((ErrorIds.CaptureNeedsWord, 7), (error.Id, error.Line));
         Assert.Contains("`copy`", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("`move`", error.Message, StringComparison.Ordinal);
     }

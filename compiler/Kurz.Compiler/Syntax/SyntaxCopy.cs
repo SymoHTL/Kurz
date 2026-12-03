@@ -50,8 +50,8 @@ public static class SyntaxCopy
     /// </summary>
     public static void Walk(FunctionDeclaration d, Action<Expression> visit, Action<Statement>? statements = null) => new Copier(visit, statements: statements).Function(d);
 
-    /// <summary>Shows <paramref name="visit"/> every expression of a statement.</summary>
-    public static void Walk(Statement s, Action<Expression> visit) => new Copier(visit).Statement(s);
+    /// <summary>Shows <paramref name="visit"/> every expression of a statement, and <paramref name="statements"/> the statement and every statement in it.</summary>
+    public static void Walk(Statement s, Action<Expression> visit, Action<Statement>? statements = null) => new Copier(visit, statements: statements).Statement(s);
 
     private sealed class Copier(Action<Expression>? visit, Func<Expression, Func<Expression, Expression>, Expression?>? rewrite = null, Action<Expression, Expression>? copied = null, Action<Statement>? statements = null, Func<Statement, Func<Expression, Expression>, Statement?>? statementRewrite = null)
     {

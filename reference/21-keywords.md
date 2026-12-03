@@ -313,7 +313,7 @@ repeat {
 
 Case: [keywords/retry-no-else.kz](../corpus/keywords/retry-no-else.kz)
 ```kurz
-// a use with no `else` leaves the pattern where the word `else` was expected, after the body's `}`, at that line (J3, E1)
+// a use with no `else` leaves the pattern where the word `else` was expected, after the body's `}`, at that line (J3)
 x = retry 2 {
     1
 }
@@ -859,15 +859,17 @@ default of a constant type parameter, `<const int N = seven>`, which refuses it 
 (F12, T35), as a parameter's default does, each at the line of the default, and the condition of a
 `const assert`, which refuses it with `not supported` at the `const assert`'s line, as a condition beyond
 what the build evaluates while the program compiles (T37); a use with no value is `syntax` at the line where
-the use starts.)* A use as an expression whose statements end on every path, through a `return` among
-them, ends the statement that holds it where that statement runs the use on every path, as a block
-statement that ends does (F3) *(assumed, §9: the build's reading: a statement runs it in an expression
-statement's expression, a declaration's value, an assignment's target and value and the condition of an
-`if` and of a `while`, through a parenthesis, the operand of an operator, a conditional's condition, a
-call's callee and arguments, a member's target and an index; a `match`'s subject, a `for` loop's
-collection, a list's items, a string's holes, and what runs on some paths alone, the right side of `&&`,
-`||` and `??`, the sides of a conditional, what a chain of `?.` or `?[` skips and a lambda's body, are
-not read, so that a use that ends there leaves its statement completing)*.
+the use starts.)* A use as an expression whose statements end on every path, as F3 reads a block that
+ends, a `return` and a `throw` among its endings, ends the statement that holds it where
+the build reads that statement as running the use on every path, as a block statement that ends does (F3)
+*(assumed, §9: the build's reading: it reads a use in an expression statement's expression, a
+declaration's value, an assignment's target and value and the condition of an `if` and of a `while`,
+through a parenthesis, the operand of an operator, a conditional's condition, a call's callee and
+arguments, a member's target and an index; it does not read one in a `match`'s subject, a `for` loop's
+collection, a list's items and a string's holes, which run on every path too, nor in what runs on some
+paths alone, the right side of `&&`, `||` and `??`, the sides of a conditional, what a chain of `?.` or
+`?[` skips and a lambda's body, so that a use that ends in any of those places leaves its statement
+completing)*.
 
 Case: [keywords/expression-value.kz](../corpus/keywords/expression-value.kz)
 ```kurz
@@ -972,8 +974,8 @@ a name the use's expansion bound to such a value, a slot's value among them; and
 nothing, one that reads no variable outside its parameters, since a lambda captures every variable around
 it that it reads, a top-level variable of the file among them (F11). Any other entry is
 `keyword-entry-value` at its use: a call of a function, a lambda that captures a variable, an operator on
-a name, `n * 2` and `-n` of a slot `n`, since a name the use's expansion binds, a slot's among them, takes
-no part in T6's fold, whatever value the use writes for it, a string with a hole, `"/{p}"`, and
+a name the use's expansion binds, `n * 2` and `-n` of a slot `n`, since such a name, a slot's among them,
+takes no part in T6's fold, whatever value the use writes for it, a string with a hole, `"/{p}"`, and
 a member read that T6 does not fold, `r.Path`, while `int.MaxValue - 1` is a constant T6 folds (T2)
 *(assumed: the build's reading of where a value the build computes ends)*. An entry of another type than
 the list's items is `type-mismatch` at its use, as a value of one type where another is required is (T1;
@@ -1006,7 +1008,10 @@ reads as none, a declaration, an assignment, an `if` and a `while` or a `for` lo
 or in a call with no value is `keyword-place` at its declaration, with J11's
 text (§9, Q38 (a) of comment 7249420175, which names the call with no value), once for each keyword,
 whether or not the file uses the keyword, as J8 reads a template at its declaration (§9, the owner,
-2026-11-28, issue 667, comment 7240123573, Q20 (a), "At declaration, as now"). A use of such a keyword as
+2026-11-28, issue 667, comment 7240123573, Q20 (a), "At declaration, as now"). A `loop` at the template's
+end, whose breaks give values, is an expression J11 reads as a value and no such ending, and the entry it
+makes is `keyword-entry-value` at its use, as the build computes no loop *(assumed: the build's reading of
+Q38 (a), whose "loop" the build reads as a `while` or a `for` loop)*. A use of such a keyword as
 an expression is then `keyword-entry` at the use beside it, each error at its line, for each of these
 endings (§9, the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line (Recommended)"),
 and a use as a statement reports nothing more (E1) *(assumed: the build's reading)*.
@@ -1211,15 +1216,23 @@ expected, the line of the body's `}` (J3, E1) (§9, the owner, 2026-12-02, issue
 (Q5), "Where else is missing"). The value has the body's type: the fallback is
 the arm of the `else` of the template's `attempt`, and a fallback whose value that type does not take is
 `type-mismatch` at the fallback's value (O5, T1), while an `int` fallback after a `double` body stands
-as a `double` (T1) *(assumed: §9, Q2 of the product pass, comment 7355629429)*. The count is read once, before its check and the first run, as an expression slot
-is (J5) *(assumed: §9, Q1 of the product pass, comment 7355629429)*, and a count that is no `int` is `type-mismatch` at the use (J5, T1). A body
+as a `double` (T1) *(assumed: §9, Q2 of the product pass, comment 7355629429)*. A body and a fallback of
+which one gives a value and the other none are `syntax`: a body with none makes a use as a value `syntax`
+at the use's line, an `attempt` whose block gives no value used as a value (U46, O10), and makes the
+fallback's value at a use as a statement `syntax` at that value, a value on its own being no statement
+(F5, E4); a body with a value makes a fallback with none `syntax` at its call, at a use as a value and as
+a statement alike, a call with a `void` success where the body's type is used (O10) *(assumed: §9, the
+build's reading of O5 and O10)*. The count is read once, before its check and the first run, as an expression slot
+is (J5) *(assumed: §9, Q1 of the product pass, comment 7355629429)*, and a count that is no `int` is `type-mismatch` at the use (J5, T1)
+*(assumed: §9, Q6 of the product pass, comment 7355629429)*. A body
 that calls an actor or sends to one, in the body or through a function or a method of the file that it
 calls, at any depth, is `not supported` at the body's call (§9, the owner, 2026-11-29, issue 667, comment
 7247937713, "No actor messages in body"), and so is a call of a lambda value in the body (§9, the owner,
 2026-12-02, issue 39, comment 7355261565, "Refuse the call") and in such a function *(assumed: §9, the
 build's reading of that answer's "with no gap the walk leaves")*, so that of
 the crashes rule 1 names, `callee-crashed`, `actor-gone` and the `call-timeout` of a call that waits
-reach no run in this build. A lambda literal that the body defines and does not call is not read; a
+reach no run through the body or a function of the file in this build, while a function of `std/` that
+the body calls is not walked for messages *(assumed: §9, the build's reading)*. A lambda literal that the body defines and does not call is not read; a
 literal passed to a call of `std/` or of the build is read as the body is, and a lambda value passed to
 such a call, which calls it, is `not supported` at the body's call, as a call of it is *(assumed: §9,
 the build's readings)*. The count is checked by a function of `std/` with no `pub`, which no file names and the
@@ -1228,13 +1241,14 @@ expansion reaches (§9, the owner, 2026-12-02, issue 667, comment 7338241330, Q9
 the use's line, and a run past the chain's deadline is dropped by its `attempt`'s own check, `call-timeout`
 at the use (U49), which is no `Crashed` that the `else` takes, so that the fallback does not run
 *(assumed: §9, R1, R2 and R4 of the product pass, comment 7342498754)*. A file the build checks without
-`std/` reads no template of `std/`, and a use of `retry` there is `not supported` at the use, as an
+`std/` reads no template of `std/`, and a use of `retry` or of `every` there is `not supported` at the use, as an
 `attempt` is there *(assumed: §9, Q7 of the product pass, comment 7355629429)*. The template
 breaks out of a `loop` (C11) with the `attempt` of the last run and, at every other run, with an
 `attempt` whose `else` starts another run, so that the body stands in two `attempt`s, the second a copy
-(J4), whose error is reported once, as often as the body has it; a body of one expression gives its
-value, a body of more statements none (U46); and the body of a function of `std/` that the body calls
-is not walked for messages *(assumed: §9, the build's readings)*.
+(J4), each error of the body reported once for each place the body has it, the copy adding none; a body
+of one expression gives its value, a body of more statements none (U46); and the two `attempt`s are
+found by their place in the template's `loop`, so that an `attempt` or a use of `retry` in the fallback
+is the fallback's code *(assumed: §9, the build's readings)*.
 
 Case: [keywords/retry-value.kz](../corpus/keywords/retry-value.kz)
 ```kurz
@@ -1337,6 +1351,30 @@ x = retry 2 {
 print(x)
 ```
 
+Case: [keywords/retry-body-no-value.kz](../corpus/keywords/retry-body-no-value.kz)
+```kurz
+// a body with no value beside a fallback with one: the `attempt` of the body gives no value where the use stands as a value, at the use's line
+x = retry 2 {
+    print(1)
+} else {
+    5
+}
+
+print(x)
+```
+
+Case: [keywords/retry-fallback-no-value.kz](../corpus/keywords/retry-fallback-no-value.kz)
+```kurz
+// a body with a value beside a fallback with none: the fallback's call has a `void` success where the body's type is used, at that call
+x = retry 2 {
+    5
+} else {
+    print(0)
+}
+
+print(x)
+```
+
 Case: [keywords/retry-no-else.kz](../corpus/keywords/retry-no-else.kz)
 
 Case: [keywords/retry-count.kz](../corpus/keywords/retry-count.kz)
@@ -1391,24 +1429,35 @@ print(First())
 
 `std/` declares `every`, `keyword every <duration interval> [per node] <detached block body>` (J14), whose interval
 is any `duration` expression, a literal or a variable *(assumed, §10: E9 of comment 7350230053)*, read once where the use
-stands, before `every-interval` is checked and the job is spawned, as an expression slot is (J5), and whose `per node`
+stands, before `every-interval` is checked and the job is spawned, as an expression slot is (J5) *(assumed, §10: the
+build's reading, as `retry`'s count is read once, Q1 of the product pass, issue 39, comment 7355629429)*, and whose `per node`
 is fixed words of its pattern, so that another word after `per`, `per cluster` among them, is `keyword-no-match`
 (§10, the owner, 2026-12-02, issue 667, comment 7350292767, E11). A use spawns a job, an actor of its own, which runs
-the body at each tick: the first tick one interval after the use (§10, E2), each tick after it a whole number of intervals
-after the job's latest start, its first after the use or its last restart *(assumed, §10: the build's reading of U22)*, a
+the body at each tick: the first tick one interval after the use (§10, the owner, 2026-12-02, issue 667, comment
+7350253807, E2, against a first tick at once, as Tokio's `interval` gives), each tick after it a whole number of intervals
+after the job's latest start, its first after the use or its last restart, the restart E3 decided *(assumed, §10: the
+build's reading of U22, the restart making the job's fields again)*, a
 tick skipped while the run before it goes, with no sign of it *(assumed, §10: E6 of comment 7350230053)*, and no run beside
-another (§10; the owner, 2026-12-02, issue 667, comment 7350253807, E2). The tick that follows a run is the first whole
-interval after the run's end, found at once; a tick that lies behind the clock when its run is due runs with no sleep, and
+another (§10; the owner, 2026-12-02, issue 667, comment 7350253807, E2). The tick that follows a run is whichever lies
+further, one interval after the tick it ran or the first whole interval after the run's end, found at once, so that a sleep
+that ends before its tick runs no tick twice; a tick that lies behind the clock when its run is due runs with no sleep, and
 one past the largest `duration`, about 292 years after the job's latest start, is `overflow` (T31), the job's crash
-*(assumed, §10: the build's readings)*. A crash of a run is the job's crash, with its log line (U24), which names the job
+*(assumed, §10: the build's readings; for the tick past the largest `duration`, F2 (a) of issue 39, comment 7359728864,
+which the owner has open between (a) `overflow`, the job's crash, and (b) a job that stops ticking and does not crash)*. A crash of a run is the job's crash, with its log line (U24), which names the job
 `EveryJob` and the line of the body that crashed *(assumed, §10: the build's reading)*, and the restart the root makes with
 the type's default policy (U22, U27; §10, E3), and the job
 ends with the top-level code, as every actor does (U13; §10, E1), and no handle stops it, since the template ends in no
 value *(assumed, §10: E8 of comment 7350230053)*. `per node` runs the job on this machine, as a use
-without it does, one process being the whole cluster while the build has no cluster (§10, E4). A use stands in the
-top-level code alone, in a block of it too, an `if`'s or a loop's *(assumed, §10: the build's reading of the top-level
-code)*: a use in a function, a method, a lambda or a block that runs apart, the body of another `every` or of `retry` among
-them, is `not supported` at the use, its text naming the top-level code (§10, the owner, 2026-12-02, issue 39, comment
+without it does, one process being the whole cluster while the build has no cluster (§10, E4, and the owner, 2026-12-02,
+issue 667, comment 7350292767, E11, for the words `per node`). A use stands in the
+top-level code alone, in a block of it too, an `if`'s, a loop's or a `parallel` block's *(assumed, §10: the build's reading
+of the top-level code, F1 (a) of issue 39, comment 7359728864, which the owner has open between (a) a use in such a block
+builds, in a `for` each pass starting a job of its own, so that a loop of a thousand passes starts a thousand jobs, (b) a use
+builds as a statement of the top-level code itself alone, one in an `if` or a loop `not supported`, and (c) one in an `if`
+builds and one in a loop is `not supported`)*: a use in a function, a method, a lambda or a block that runs apart, the body
+of another `every` or of `retry`, the block of an `attempt`, which the build runs as a function of its own, and the code of
+a keyword's template among them *(assumed, §10: the build's reading for the block of an `attempt` and for a template)*, is
+`not supported` at the use, its text naming the top-level code (§10, the owner, 2026-12-02, issue 39, comment
 7356547731, "Top level only", which retired the reading that a use in a function of the file runs as one at the top level
 does), and so is a use inside an actor, whose job belongs to each instance (§10, E4). `after done`, `overlap queue`,
 `catchup` or `on split run` where the block was expected, after the interval or after `per node` and on its line, are `not
@@ -1416,7 +1465,8 @@ supported` at the use (§10, E4). The body is a block the template runs apart (J
 `return`, `break` or `continue` that leaves it is `keyword-jump` *(assumed for `break` and `continue`, §10: E10 of
 comment 7350230053)*, and what it captures crosses into the job as a message's argument does (U12), so that a mutable
 class instance among it is `send-needs-word` *(assumed, §10: what the job's actor reads of U12)*, and is taken by value, as
-a lambda takes it, so that an assignment of a variable it captures is `capture-assign` at the assignment (F11). An interval
+a lambda takes it, so that an assignment of a variable it captures is `capture-assign` at the assignment (F11) *(assumed,
+§10: the build's reading of the lambda the template passes to the job)*. An interval
 of zero or less, a literal among them, is
 `every-interval` at the use, before the job starts *(assumed, §10: E5 of comment 7350230053, as `retry-count` is
 raised (J14))*.
@@ -1619,8 +1669,8 @@ print("done")
 
 Case: [keywords/every-late.kz](../corpus/keywords/every-late.kz)
 ```kurz
-// a tick that lies behind the clock when its run is due runs at once, with no sleep: with an interval of one nanosecond each tick
-// lies behind the end of the run before it, and the job runs one run after another
+// with an interval of one nanosecond, each tick lies behind the clock by the time its `Tick` runs, and the job runs one run after
+// another: three runs at a 1 ns interval
 actor Count {
     mut int n = 0
 
