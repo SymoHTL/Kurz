@@ -546,12 +546,6 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
 
     /// <summary>E1: an error of the declaration was reported, so that the checker reads its template no further and a use stands as an empty block.</summary>
     public bool Broken { get; init; }
-
-    /// <summary>
-    /// J14: a keyword of <c>std/</c>, whose template the check at the declaration (J2) leaves to its uses, since the check of <c>std/</c>
-    /// itself and of the runtime's files reads no <c>Crashed</c> (U46), which the template's <c>attempt</c> needs.
-    /// </summary>
-    public bool Std { get; init; }
 }
 
 /// <summary>One file: its statements and declarations in source order (F5), and the keywords it declares (J1).</summary>

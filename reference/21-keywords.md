@@ -90,12 +90,13 @@ the same comment, Q-G2 (a), "J7's reading"). A group that names no optional part
 `syntax` at its line, and a group inside a group is `not supported`, as an optional part inside another
 *(assumed: the product pass's default, comment 7258061080, item 5)*. A slot of the part keeps its reading
 outside a group, an empty block for a block slot and the template's own variable for a name slot where the
-part is left out (J7); a `[` whose first word is a core word that starts no expression, one of `if`,
-`while`, `for`, `else`, `return`, `throw`, `break`, `continue`, `data`, `class`, `interface`, `enum`,
-`flags`, `raw`, `use`, `with` and `in` (L12, L18), names no part where no part starts with that word,
-and a group that no `]` closes is `syntax` at its line, while a `[` whose first word is any other word that
-no part starts with, another core word such as `pub` or `static` among them, is a list or an index, read as
-it is outside a template; and the template is read at its declaration with the code of every group in it
+part is left out (J7); a `[` whose first word is one of `if`, `while`, `for`, `else`, `return`,
+`throw`, `break`, `continue`, `data`, `class`, `interface`, `enum`, `flags`, `raw`, `use`, `with` and
+`in`, the closed list of the core words that the build refuses as `syntax` where an expression stands
+(L12, L18), names no part where no part starts with that word, and a group that no `]` closes is `syntax`
+at its line, while a `[` whose first word is any other word that no part starts with, a core word outside
+that list such as `pub` or `static` among them, though it starts no expression either, is a list or
+an index, read as it is outside a template; and the template is read at its declaration with the code of every group in it
 (J8), so that an error that read finds in that code is the declaration's *(assumed: the build's readings)*.
 A word that two parts start with names no one part, `syntax` at the group (§9, the owner, 2026-12-02, issue
 667, comment 7338241330, "`syntax` at the group"). The template is also read and
@@ -105,22 +106,24 @@ with every group has not is the declaration's, at its line in the template, once
 parts of the smallest set that has it, and each use of the keyword reports nothing more (E1) (§9, the
 owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination"). The language sets no
 bound on the parts that groups name, as Rust's macros set none, and this build says `not supported` at a
-declaration whose groups name more than 8 parts, at most 255 checks, at the line of the keyword's word, a
+declaration whose groups name more than 8 parts, at most 256 checks, at the line of the keyword's word, a
 limit of this build (§9, the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8
 (Recommended)"). The check reads each expression slot as a parameter of its type and each block slot as an
 empty block, so that neither an expression slot's parameter nor a name slot's variable is `unused-variable`
-there (V13), and a template that ends in an expression as ending in its value (J11); the check with a set of
+there (V13), and a template that ends in an expression as ending in its value (J11), but for a `loop` at its
+end, or a use of another keyword whose template ends in one, read as a statement, since the values of its
+breaks can be the values of the blocks a use writes, as `retry`'s are (C11); the check with a set of
 groups left out reports no error of the read (J8) a second time; and where sets of one size have one error,
 its text names the first of them, the sets of one size taken in the order of the numbers their parts make,
 each part a bit, the part that a group of the template names first the lowest *(assumed: the build's
-readings)*. An error that only the check of the code with every group finds, such as a type error in the
+readings)*. An error that the check of the code with every group finds, such as a type error in the
 template's own code, is the declaration's too, once, at its line in the template, whether a file uses the
 keyword or not, and each use reports nothing more (E1): the check takes all 2^n sets of the parts, the set
 with every group among them (§9, the owner, 2026-12-02, issue 39, comment 7352165437, "The declaration's,
 once (Recommended)"), and a template with no group its one set *(assumed: the build's reading of 2^n with
-n = 0)*. A template of `std/` is checked at its uses alone, not at its declaration, since `std/` itself and
-the runtime's files are checked as files read without `std/`, which declares `Crashed`, where the `attempt`
-of `retry`'s template (J14) is `not supported` (U46), so that an error of such a template is each use's *(assumed: a limit of this build)*.
+n = 0)*. A template of `std/` is checked so too, once, at its declaration, the check of `std/` reading the
+`Crashed` that `std/` declares (U46), and each file that uses its keyword (J14) reports nothing more (§9,
+the owner, 2026-12-02, issue 39, comment 7359178582, "At declaration (Recommended)").
 
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz
@@ -856,7 +859,15 @@ default of a constant type parameter, `<const int N = seven>`, which refuses it 
 (F12, T35), as a parameter's default does, each at the line of the default, and the condition of a
 `const assert`, which refuses it with `not supported` at the `const assert`'s line, as a condition beyond
 what the build evaluates while the program compiles (T37); a use with no value is `syntax` at the line where
-the use starts.)*
+the use starts.)* A use as an expression whose statements end on every path, through a `return` among
+them, ends the statement that holds it where that statement runs the use on every path, as a block
+statement that ends does (F3) *(assumed, §9: the build's reading: a statement runs it in an expression
+statement's expression, a declaration's value, an assignment's target and value and the condition of an
+`if` and of a `while`, through a parenthesis, the operand of an operator, a conditional's condition, a
+call's callee and arguments, a member's target and an index; a `match`'s subject, a `for` loop's
+collection, a list's items, a string's holes, and what runs on some paths alone, the right side of `&&`,
+`||` and `??`, the sides of a conditional, what a chain of `?.` or `?[` skips and a lambda's body, are
+not read, so that a use that ends there leaves its statement completing)*.
 
 Case: [keywords/expression-value.kz](../corpus/keywords/expression-value.kz)
 ```kurz
@@ -961,7 +972,8 @@ a name the use's expansion bound to such a value, a slot's value among them; and
 nothing, one that reads no variable outside its parameters, since a lambda captures every variable around
 it that it reads, a top-level variable of the file among them (F11). Any other entry is
 `keyword-entry-value` at its use: a call of a function, a lambda that captures a variable, an operator on
-a name that holds no constant T6 folds, `n * 2` and `-n` of a slot `n`, a string with a hole, `"/{p}"`, and
+a name, `n * 2` and `-n` of a slot `n`, since a name the use's expansion binds, a slot's among them, takes
+no part in T6's fold, whatever value the use writes for it, a string with a hole, `"/{p}"`, and
 a member read that T6 does not fold, `r.Path`, while `int.MaxValue - 1` is a constant T6 folds (T2)
 *(assumed: the build's reading of where a value the build computes ends)*. An entry of another type than
 the list's items is `type-mismatch` at its use, as a value of one type where another is required is (T1;
@@ -982,14 +994,16 @@ initializer that folds to no constant, one that calls a function among them, mak
 `not supported` to a value of a union where another union is required, at its use, and to a `data` value
 that an entry makes through a field's default written in another file, whose type has fields of its body
 (D16), at the use, a limit of this build *(assumed: the build's readings)*. A generic `data` type in a
-relation of inheritance, which this build says `not supported` to wherever code meets it (D6, T19), is so
-in an entry too, as the list's item type or as the type of the value an entry makes, at the use.
+relation of inheritance, which this build says `not supported` to where code makes or lays out a value of
+it, and not at its declaration (D6, T19), is so in an entry too, as the list's item type or as the type of
+the value an entry makes, at the use *(assumed: a limit of this build)*.
 
 A use anywhere but the top level of the file, in a function, a block, a loop or another keyword's
 template, and a use as an expression, which has no value, are `keyword-entry` at the use, never J11's
 `keyword-place` there (§9, Q35 (a), Q36 (a), "J11 does not apply"); two keywords may add to one list, each
-entry held to its type (§9, Q37 (a)). A template with `into` that ends in no expression, a declaration or
-a `while` or a `for` loop, or in a call with no value is `keyword-place` at its declaration, with J11's
+entry held to its type (§9, Q37 (a)). A template with `into` that ends in no expression, in any ending J11
+reads as none, a declaration, an assignment, an `if` and a `while` or a `for` loop among them,
+or in a call with no value is `keyword-place` at its declaration, with J11's
 text (§9, Q38 (a) of comment 7249420175, which names the call with no value), once for each keyword,
 whether or not the file uses the keyword, as J8 reads a template at its declaration (§9, the owner,
 2026-11-28, issue 667, comment 7240123573, Q20 (a), "At declaration, as now"). A use of such a keyword as

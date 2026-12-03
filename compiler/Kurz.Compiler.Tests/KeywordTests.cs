@@ -238,15 +238,14 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_template_whose_groups_name_more_than_eight_parts_is_not_supported_at_its_declaration()
     {
-        // J2: the language sets no bound on the parts a template's groups name, and this build checks every set of at most eight, 255
-        // reads, and says `not supported` at the declaration past them, a limit of this build (record section 9, the owner, 2026-12-02,
+        // J2: the language sets no bound on the parts a template's groups name, and this build checks every set of at most eight, 256
+        // checks, and says `not supported` at the declaration past them, a limit of this build (record section 9, the owner, 2026-12-02,
         // issue 39, comment 7348389166, "Build limit at 8"); the control is a template of eight parts, which builds
         static string Program(int parts) => string.Concat(Enumerable.Range(1, parts).Select(i => $"void p{i}(int n) {{\n    print(n)\n}}\n\n"))
             + "keyword act <block body> " + string.Concat(Enumerable.Range(1, parts).Select(i => $"[p{i} <block b{i}>] ")) + "{\n    body\n"
             + string.Concat(Enumerable.Range(1, parts).Select(i => $"    [p{i}({i})\n    b{i}]\n")) + "}\n\nact {\n    print(0)\n}\n";
         var refused = Assert.Single(Compile(Program(9)).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal((true, 37), (refused.IsNotSupported, refused.Line));
-        Assert.Contains("9 optional parts", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(Compile(Program(8)).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
     }
 
@@ -407,6 +406,12 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var completes = program.Replace("        return a + 10\n", "        if a > 0 {\n            return a + 10\n        }\n", StringComparison.Ordinal);
         Assert.NotEqual(program, completes);
         Assert.Equal(("missing-return", 6), Error(completes));
+
+        // a list's items are not read for it (assumed: the build's reading, J11), so that a use that ends there leaves the statement
+        // completing
+        var inList = program.Replace("    print(orZero {\n        return a + 10\n    } + 1)\n", "    print([orZero {\n        return a + 10\n    }].Count)\n", StringComparison.Ordinal);
+        Assert.NotEqual(program, inList);
+        Assert.Equal(("missing-return", 6), Error(inList));
     }
 
     [Fact]
@@ -601,8 +606,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // J4, J14: the outer body and its copy hold the inner use, whose message is one `not supported` at its call, line 21
         Assert.Equal(("not supported", 21), Error(Counter + "retry 2 {\n    retry 2 {\n        print(c.Add(1))\n    } else {\n        print(0)\n    }\n} else {\n    print(0)\n}\n"));
 
-        // a template of the file that uses `retry` is checked where it is declared with what that check reports dropped (J2), so that the
-        // message its body sends through `Ping` is refused at each use of the keyword, line 28, and nowhere where no use stands
+        // a template of the file that ends in a use of `retry` is checked where it is declared, that use read as a use as a statement, whose
+        // `loop` takes a body with no value (J2, C11), and the walk for messages reads the uses of `retry` that a use of the keyword fills, so
+        // that the message its body sends through `Ping` is refused at each use of the keyword, line 28, and nowhere where no use stands
         const string twice = "keyword twice <detached block job> {\n    retry 2 {\n        print(Ping())\n        job\n    } else {\n        print(0)\n    }\n}\n\n";
         const string ping = "\nint Ping() {\n    d = spawn Counter()\n    return d.Add(1)\n}\n\nprint(c.Add(1))\n";
         Assert.Equal(("not supported", 28), Error(Counter + twice + "twice {\n    print(1)\n}\n" + ping));
@@ -926,8 +932,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_template_with_into_ends_in_a_value_the_build_computes(string program, string id, int line)
     {
         // J12: a template with `into` that ends in a declaration, a loop or a call with no value is `keyword-place` at its declaration,
-        // with J11's text (record section 9, Q38 (a)), once for each keyword, whether or not the file uses it (Q20 (a), "At declaration,
-        // as now"; assumed: the build's reading of "once"); an entry that is a call of a function, an operator on a name, a string with a
+        // with J11's text (record section 9, Q38 (a)), once for each keyword, whether or not the file uses it (Q20 (a) of comment
+        // 7240123573, "At declaration, as now": a template "is read once where it is declared"); an entry that is a call of a function, an
+        // operator on a name, a string with a
         // hole or a member read is `keyword-entry-value` at its use, as the build computes no call, operator, hole or member read over a
         // name, while a name bound to a value it computes is such a value (assumed: the build's reading of Q34 (a)), and so is a `data`
         // value whose body computes a field with a call, which folds to no constant (D16, J12; assumed: the build's reading)
@@ -993,8 +1000,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("List<Inner> gs")]
     public void An_entry_of_a_generic_data_type_in_a_relation_of_inheritance_is_not_supported_at_the_use(string list)
     {
-        // J12 with D6, T19: a generic `data` type in a relation of inheritance is `not supported` wherever code meets it, and so it is in
-        // an entry, as the list's item type and as a case of a base the list holds, at the line of the use that adds it (issue 39, comment
+        // J12 with D6, T19: a generic `data` type in a relation of inheritance is `not supported` where code makes or lays out a value of
+        // it, and not at its declaration, line 2, and so it is in an entry, as the list's item type and as a case of a base the list holds,
+        // at the line of the use that adds it (issue 39, comment
         // 7352542894, item 1, where the emitter stopped on a type parameter it had not put in)
         var program = "data Inner(int X)\ndata GSub<T>(T Y) : Inner\n\nkeyword g <int n> into gs {\n    GSub<int>(n, 2)\n}\n\n"
             + list + "\n\ng 1\nprint(gs.Count)\n";

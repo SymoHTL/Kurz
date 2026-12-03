@@ -1373,11 +1373,18 @@ public sealed partial class Checker
         return result;
     }
 
+    /// <summary>
+    /// U46: the type <paramref name="name"/> of <c>std/</c>, <c>Crashed</c> or <c>RuntimeError</c>, as <c>std/</c>'s checker made it, or as
+    /// this checker made it where it checks <c>std/</c> itself, whose templates the check at the declaration reads (J2, J14; the owner,
+    /// 2026-12-02, issue 39, comment 7359178582, "At declaration"); null in another file read without <c>std/</c>.
+    /// </summary>
+    private DataSymbol? StdType(string name) => (std ?? (readsStd ? this : null))?.Model.DataTypes.FirstOrDefault(d => d.Name == name);
+
     /// <summary>The whole value of <c>attempt { ... }</c>, as <see cref="AttemptResult"/> gives it.</summary>
     private Typed AttemptRead(AttemptExpression a, KurzType? expected)
     {
-        var crashed = std?.Model.DataTypes.FirstOrDefault(d => d.Name == "Crashed");
-        var error = std?.Model.DataTypes.FirstOrDefault(d => d.Name == "RuntimeError");
+        var crashed = StdType("Crashed");
+        var error = StdType("RuntimeError");
         if (crashed is null || error is null)
         {
             NotSupported(a.Line, "`attempt { ... }` in a file read without `std/`, which declares `Crashed` (U46)");

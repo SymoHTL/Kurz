@@ -83,6 +83,29 @@ public sealed class RuntimeTests
         Assert.All(Checker.Prelude, name => Assert.Contains(name, pub));
     }
 
+    [Fact]
+    public void A_template_of_std_is_checked_at_its_declaration_in_the_check_of_std()
+    {
+        // J2, J14: `retry`'s and `every`'s templates are checked once, where `std/` declares them, the check of `std/` reading the
+        // `Crashed` that `std/` declares (the owner, 2026-12-02, issue 39, comment 7359178582, "At declaration"): clean as they stand,
+        // and an error in either is refused at its line in `std/`
+        var clean = new List<string>();
+        _ = Runtime.Check(Runtime.Files, Target.Linux, clean);
+        Assert.Empty(clean);
+
+        var std = Runtime.Files.Single(f => f.Path == "std/std.kz");
+        var text = Encoding.UTF8.GetString(std.Bytes);
+        foreach (var (written, broken) in new[] { ("\n    mut int n = 1\n", "\n    mut int n = \"one\"\n"), ("\n    EveryInterval(interval)\n", "\n    EveryInterval(true)\n") })
+        {
+            var at = text.IndexOf(written, StringComparison.Ordinal);
+            Assert.True(at >= 0, written);
+            var line = text[..at].Count(c => c == '\n') + 2;
+            var errors = new List<string>();
+            _ = Runtime.Check([.. Runtime.Files.Select(f => f.Path == std.Path ? File(f.Path, text.Replace(written, broken, StringComparison.Ordinal)) : f)], Target.Linux, errors);
+            Assert.Contains(errors, e => e.StartsWith($"std/std.kz:{line}: type-mismatch:", StringComparison.Ordinal));
+        }
+    }
+
     private const string Std = "pub long Zero() => 0\n";
 
     private static List<RuntimeFile> Runtime3(string common, string linux, string windows, string std = Std) =>

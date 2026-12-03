@@ -3044,10 +3044,12 @@ the checker and the emitter read as code written by hand (J3, J4):
   expression and starts no optional part, a word that two parts start with, and a group that no `]`
   closes are `syntax` at the line of the `[` (J2); the checker checks the template at its declaration
   with every set of its groups, 2^n sets, the set with every group among them, and a template with no
-  group with its one set, and an error such a check finds is the declaration's, once, and no use reports
-  more (`CheckTemplates`, J2); a template of `std/` is checked at its uses alone, since the check of
-  `std/` itself and of the runtime's files reads no `Crashed` (U46), which the `attempt` of `retry`'s
-  template needs (`KeywordDeclaration.Std`, J14);
+  group with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
+  read as a statement (`StandIn`), and an error such a check finds is the declaration's, once, and no use
+  reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
+  groups name more than 8 parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
+  the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8"); a template of `std/` is checked so, once, in the check of `std/`, which
+  reads the `Crashed` that `std/` declares (`StdType`, U46), and in no file that reaches it (J14);
 - each name the template declares takes a fresh name, unique against every name of the file, but for
   a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
   of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use

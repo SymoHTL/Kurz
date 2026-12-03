@@ -50,6 +50,7 @@ public sealed partial class Checker
     private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
     private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a)); J2: or whose check at the declaration found an error (Q-G3 (a), comment 7352165437)
     private readonly HashSet<KeywordDeclaration> stdKeywords = new(ReferenceEqualityComparer.Instance); // J14: the keywords `std/` declares, which every file reaches
+    private bool readsStd; // J14: the check of `std/` itself, the one file that declares a keyword of the words of `std/`'s keywords, whose `attempt`s read the `Crashed` it declares (StdType)
     private readonly Dictionary<Block, (AttemptExpression First, AttemptExpression Second)> retryUses = new(ReferenceEqualityComparer.Instance); // J14: each use of `retry`, by the block it fills, with the two `attempt`s of its template's `loop`, which RefuseRetryMessages reads where a read of the use is kept (retryReads)
     private readonly Dictionary<Block, List<List<Diagnostic>[]>> retryReads = new(ReferenceEqualityComparer.Instance); // E1, J14: for each use of `retry`, the lists of diagnostics open around each read of it; a read is dropped where one of its lists is (droppedLists)
     private readonly HashSet<List<Diagnostic>> droppedLists = new(ReferenceEqualityComparer.Instance); // E1: each list of diagnostics its caller dropped whole (Pop, Dropped)
@@ -438,6 +439,7 @@ public sealed partial class Checker
         }
 
         stdKeywords.UnionWith(program.StdKeywords);
+        readsStd = std is null && program.Keywords.Any(k => Parser.StdKeywordWords.Contains(k.Word));
         DeclareKeywords(program.StdKeywords.Concat(program.Keywords)); // J11: before every expression, a use as an expression among them; J14: `std/`'s first
 
         // T15, D18, S1, C6, X7, H7: the data types of the case `string.FromUtf8` returns besides its string, of the case an enum's `From`
@@ -700,12 +702,12 @@ public sealed partial class Checker
     /// <summary>
     /// J12: a template with <c>into</c> that ends in a call with no value is <c>keyword-place</c> at the keyword's declaration, with J11's
     /// text (record section 9, Q38 (a) of comment 7249420175, which names the call with no value), once for each keyword, whether or not
-    /// the file uses the keyword, as J8 reads a template where it is declared (Q20 (a), "At declaration, as now"; assumed: the build's
-    /// reading of "once"), and a use of it as an expression reports its own
+    /// the file uses the keyword, as J8 reads a template where it is declared (Q20 (a) of comment 7240123573, "At declaration, as now": a
+    /// template "is read once where it is declared"), and a use of it as an expression reports its own
     /// <c>keyword-entry</c> beside it (the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line"). The template's
     /// value is read there once, on a copy of the template, its expression slots
-    /// variables of their types, as a function's parameters are, in a capture of its own whose diagnostics are dropped, since each use
-    /// reports its own (E1); a keyword whose template names a variable of the file reports nothing more (J7).
+    /// variables of their types, as a function's parameters are, in a capture of its own whose diagnostics are dropped, since the check
+    /// at the declaration reports them (<see cref="StandIn"/>, J2); a keyword whose template names a variable of the file reports nothing more (J7).
     /// </summary>
     private void RefuseEntriesWithoutValue()
     {
@@ -775,8 +777,9 @@ public sealed partial class Checker
     /// </summary>
     private void CheckTemplates()
     {
-        // J14: a template of `std/` is checked at its uses alone, since `std/` and the runtime are checked with no `Crashed` (U46)
-        foreach (var keyword in keywordsByWord.Values.Where(k => !k.Broken && !k.Std && !keywordsRefused.Contains(k.Word)))
+        // J14: a template of `std/` is checked once, at its declaration in the check of `std/`, which reads the `Crashed` that `std/`
+        // declares (StdType), and not again in each file that reaches it (the owner, 2026-12-02, issue 39, comment 7359178582, "At declaration")
+        foreach (var keyword in keywordsByWord.Values.Where(k => !k.Broken && !stdKeywords.Contains(k) && !keywordsRefused.Contains(k.Word)))
         {
             var reported = new HashSet<Diagnostic>();
             foreach (var d in StandIn(keyword, keyword.Template).Where(reported.Add))
@@ -801,16 +804,33 @@ public sealed partial class Checker
     /// slots variables of their types, as a function's parameters are (<see cref="TemplateValue"/>), each block slot an empty block, the
     /// block of a use that writes nothing, and a name slot's variable never <c>unused-variable</c>, since the block of a use may read it
     /// (Q-G3 (a), "Every combination"; assumed: the build's readings of each slot). A template that ends in an expression ends in its value
-    /// (J11), read as <see cref="TemplateValue"/> reads it, and a statement that is a call, an <c>else</c>, an <c>attempt</c> or a
-    /// <c>match</c> as a statement. The names the template declares are its own, fresh at each use (J7), so that no name of the top-level
+    /// (J11), read as <see cref="TemplateValue"/> reads it, and a statement that is a call, an <c>else</c>, an <c>attempt</c>, a
+    /// <c>match</c> or a <c>loop</c> as a statement, a <c>loop</c> since its breaks' values can be the values of the blocks a use writes,
+    /// as <c>retry</c>'s are (C11, J14), and a use of another keyword whose template ends in one of them as that use as a statement. The
+    /// names the template declares are its own, fresh at each use (J7), so that no name of the top-level
     /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)).
     /// </summary>
     private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template)
     {
         var slots = Parser.Slots(keyword.Pattern).ToList();
         var blocks = slots.Where(s => s.Kind is KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-        var read = SyntaxCopy.Copy(Parser.EndingInValue(template), (_, _) => null, (s, _) => s is ExpressionStatement { Expression: NameExpression n } && blocks.Contains(n.Name) ? new Block(s.Line, [], s.Line) : null);
-        var value = read.Statements is [.., ExpressionStatement { Expression: var last }] && Unwrap(last) is not (CallExpression or ElseExpression or AttemptExpression or MatchExpression) ? last : null;
+        static bool AsStatement(Block b) => b.Statements is [.., ExpressionStatement { Expression: var last }] && Unwrap(last) switch
+        {
+            CallExpression or ElseExpression or AttemptExpression or MatchExpression or LoopExpression => true,
+            KeywordExpression k => AsStatement(k.Expansion), // a use of another keyword that ends in one, read as its use as a statement is
+            _ => false,
+        };
+
+        var ending = Parser.EndingInValue(template);
+        var read = SyntaxCopy.Copy(AsStatement(ending) ? template : ending, (_, _) => null, (s, _) => s is ExpressionStatement { Expression: NameExpression n } && blocks.Contains(n.Name) ? new Block(s.Line, [], s.Line) : null);
+        var value = read.Statements is [.., ExpressionStatement { Expression: var last }] && !AsStatement(read) ? last : null;
+        SyntaxCopy.Walk(read, e =>
+        {
+            if (e is CallExpression call)
+            {
+                model.RecordStandIn(call); // the copy no program runs: its calls set no flag of what the program reads at its start
+            }
+        });
         var around = (frame, readByUse);
         frame = new Frame { ReturnType = Types.Void, Line = keyword.Line };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
@@ -1220,7 +1240,7 @@ public sealed partial class Checker
     /// <summary>
     /// J11, F3: the expressions a statement runs on every path, before what it does itself, of the statements this reads alone: an
     /// expression statement's expression, a declaration's value, an assignment's target and value, and the condition of an <c>if</c> and of
-    /// a <c>while</c>. A <c>match</c>'s subject and a <c>for</c> loop's collection are not read (the build's reading), so a use that ends
+    /// a <c>while</c>. A <c>match</c>'s subject and a <c>for</c> loop's collection are not read (assumed: the build's reading, J11), so a use that ends
     /// there leaves its statement completing.
     /// </summary>
     private static IEnumerable<Expression> Runs(Statement statement) => statement switch
@@ -1239,7 +1259,8 @@ public sealed partial class Checker
     /// alone: a parenthesis, the operand of a unary operator, both operands of a binary one, a conditional's condition, a call's callee
     /// and arguments, a member's target and an index; never through what runs on some paths alone, the right side of <c>&amp;&amp;</c>,
     /// <c>||</c> and <c>??</c>, the sides of a conditional, what a chain of <c>?.</c> or <c>?[</c> skips and a lambda's body. Any other form,
-    /// a list's items and a string's holes among them, is not read (the build's reading), so a use that ends there leaves it completing.
+    /// a list's items and a string's holes among them, is not read (assumed: the build's reading, J11), so a use that ends there leaves
+    /// it completing.
     /// </summary>
     private bool EndsAlways(Expression e) => e switch
     {
@@ -1327,8 +1348,9 @@ public sealed partial class Checker
     /// T6 folds it as it folds literals, in the order the value computes them (§4, H4), and the constants recorded for the emitter (the
     /// owner, 2026-12-02, issue 39, comment 7338240726, on comment 7328350851, "Lay out both as data"); a default its arguments leave to a slot is read as an
     /// argument is (D11). An initializer that reads a field which holds no such constant, or that folds to none, needs code at run time
-    /// *(assumed: the build's readings, as Q34 (a) reads a call's value)*. A generic <c>data</c> type with a body is refused at its
-    /// declaration, before an entry reaches this fold, and its test of <c>IsGeneric</c> is a guard alone.
+    /// *(assumed: the build's readings, as Q34 (a) reads a call's value)*. The body of a generic <c>data</c> type is <c>not supported</c>
+    /// at its first member (D16, T19, a limit of this build, <see cref="DeclareDataBodies"/>), before an entry reaches this fold, and its test of
+    /// <c>IsGeneric</c> is a guard alone.
     /// </summary>
     private bool FoldBody(CallExpression c, CallInfo info, IReadOnlyDictionary<string, Constant?> known)
     {
@@ -3593,7 +3615,8 @@ public sealed partial class Checker
     /// <summary>V8: an assignment where the name is visible, a declaration where it is not; F16 inside a top-level function.</summary>
     private void CheckAssignOrDeclare(AssignOrDeclare a)
     {
-        // Z3: a stand-in of a `parallel` block gives way, and the name declares a variable of this scope
+        // Z2: a stand-in of a `parallel` block, of a name a statement written after this one declares, gives way, and the name declares a
+        // variable of this scope, the statement's own (assumed, section 6: the build's reading, which Z2 states)
         var (variable, captured) = Lookup(a.Name, capture: false).Variable is { } met && StandsIn(met) ? ((VariableSymbol?)null, false) : Lookup(a.Name);
         if (variable is not null && ReferenceEquals(variable, model.Arguments))
         {

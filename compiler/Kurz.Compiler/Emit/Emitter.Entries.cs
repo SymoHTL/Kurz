@@ -45,7 +45,7 @@ public sealed partial class Emitter
         }
 
         // D6, T19: an item type the emitter does not lay out, a generic data type in a relation of inheritance among them, is `not supported`
-        // at the first use, as it is wherever code meets it
+        // at the first use, as it is where code makes or lays out a value of it
         RequireSupported(list.Element, entries.Items[0].Line);
         var names = new Dictionary<string, Fixed>(StringComparer.Ordinal);
         var element = Ir(list.Element);
@@ -76,7 +76,7 @@ public sealed partial class Emitter
         var type = Sub(typed.Type);
         if (typed.Constant is { } constant)
         {
-            return new Fixed(Constant(constant, type, e.Line), type, constant);
+            return new Fixed(Constant(constant, type, entryLine), type, constant); // a refusal of an entry stands at its use's line (J12)
         }
 
         switch (e)
@@ -92,7 +92,7 @@ public sealed partial class Emitter
                     };
                     var bound = FixedValue(value, names);
                     var declared = Sub(Model.DeclarationOf(node).Type);
-                    var laid = FixedAs(bound, declared, value.Line);
+                    var laid = FixedAs(bound, declared, entryLine);
                     names[name] = new Fixed(laid.Text, declared, bound.Value, Shape(laid, declared));
                 }
 
@@ -129,14 +129,14 @@ public sealed partial class Emitter
     private Fixed FixedData(CallExpression c, CallInfo info, Dictionary<string, Fixed> names)
     {
         var type = (DataType)Sub(info.Result);
-        RequireSupported(type, c.Line); // D6, T19: a case of the item type the emitter does not lay out, at the use that makes it
+        RequireSupported(type, entryLine); // D6, T19: a case of the item type the emitter does not lay out, at the use of the entry that makes it
         var fields = Layout.Fields(type);
         var slots = Enumerable.Range(0, fields.Count).Where(i => type.Symbol.Fields[i].Body is null).ToList(); // D16: no slot gives a field of the body
         var values = new Laid?[fields.Count];
         for (var i = 0; i < c.Arguments.Count; i++)
         {
             var field = slots[info.Binding[i]];
-            values[field] = FixedAs(FixedValue(c.Arguments[i].Value, names), fields[field], c.Arguments[i].Value.Line);
+            values[field] = FixedAs(FixedValue(c.Arguments[i].Value, names), fields[field], entryLine);
         }
 
         for (var slot = 0; slot < slots.Count; slot++)
@@ -149,7 +149,7 @@ public sealed partial class Emitter
                 unit = file;
                 try
                 {
-                    values[slots[slot]] = FixedAs(FixedValue(written, new Dictionary<string, Fixed>(StringComparer.Ordinal)), fields[slots[slot]], written.Line);
+                    values[slots[slot]] = FixedAs(FixedValue(written, new Dictionary<string, Fixed>(StringComparer.Ordinal)), fields[slots[slot]], entryLine);
                 }
                 finally
                 {
@@ -166,7 +166,7 @@ public sealed partial class Emitter
                 // a default of another file that makes a value with a body: the checker of the entry's file folds the bodies its calls make
                 // alone, so the build says `not supported` at the use, a limit of the build (J12; assumed: the build's reading)
                 var (value, read) = folded.TryGetValue(type.Symbol.Fields[i].Name, out var f) ? f : throw Unsupported(entryLine, $"an entry of a list keywords fill of `{type}`, whose fields of its body are computed at run time (J12, D16)");
-                values[i] = FixedAs(new Fixed(Constant(value, Sub(read), c.Line), Sub(read), value), fields[i], c.Line);
+                values[i] = FixedAs(new Fixed(Constant(value, Sub(read), entryLine), Sub(read), value), fields[i], entryLine);
             }
         }
 
