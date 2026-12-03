@@ -253,3 +253,13 @@ enum HexKind { Lost }
 
 print(1)
 ```
+
+### H8 (decided, §12) `Secret<T>`
+
+A value of the type `Secret<T>` is one the checker refuses in the condition of a branch, in an index, in a
+division and in any other operation whose time depends on its operands, and the emitter emits it behind
+barriers to the optimizer, so that a cipher primitive of the standard library keeps its time independent of
+its secret data, as Jasmin, CT-Wasm and FaCT do (§12, the owner, 2026-12-03, issue 727, comment 7387584621,
+Q5, "Secret type, compiler-checked"). LLVM's own backend is still read by a timing test on each target.
+
+No case: the build reads no `Secret<T>`.
