@@ -15,7 +15,7 @@ After a function's parameters, on the line where they end, and before its body, 
 `requires condition` and `ensures condition` stand, in any order, as issue 662's sample writes them (§13,
 the owner, 2026-11-27, comment 7215318034, Q2, "The issue's forms (Recommended)"). The body opens on
 that line, as C1 asks of every function's body; a `=>` after a condition opens an expression body, so a
-lambda in a condition stands inside parentheses, a call's among them. Each condition is read as the condition of `check` is
+lambda in a condition stands inside parentheses, a call's among them *(assumed, §13: a reading of the forms)*. Each condition is read as the condition of `check` is
 (Y6): a `bool`, a value of another type `type-mismatch` at its line, a nullable one
 `nullable-unchecked`. A `requires` reads the parameters; an `ensures` reads them and `result`, the
 function's result, which is no name in a `requires`, `unknown-name` there (V10). `result` is no name in an
@@ -108,6 +108,31 @@ print(First([3]))
 mut none = List<int>()
 print(First(none))
 print("after")
+```
+
+Case: [contracts/crash-kind.kz](../corpus/contracts/crash-kind.kz)
+```kurz
+// the failed `requires` crashes the actor that runs the message, and its supervisor's block reads `ContractFailed` (I2, U30); the
+// restart keeps the inbox, which answers `Done` (U21)
+actor Halver {
+    pub void Half(int n) requires n % 2 == 0 {
+        print(n / 2)
+    }
+
+    pub string Done() => "done"
+}
+
+h = spawn Halver() on crash (c) {
+    match c.Reason {
+        RuntimeError e => print(e.Kind)
+    }
+
+    restart
+}
+
+send h.Half(4)
+send h.Half(3)
+print(h.Done())
 ```
 
 Case: [contracts/ensures-fails.kz](../corpus/contracts/ensures-fails.kz)
