@@ -1,0 +1,7 @@
+// expect: output
+// | 3
+// rules: I1
+
+requires = 1
+ensures = 2
+print(requires + ensures)

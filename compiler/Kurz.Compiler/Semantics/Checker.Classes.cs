@@ -842,6 +842,16 @@ public sealed partial class Checker
                     Report(ErrorIds.MissingMember, symbol.Line, $"`{symbol.Name}` names `{face.Name}` and has no `pub` method `{signature}`, its own or inherited (K7)");
                     continue;
                 }
+
+                if (own is not null)
+                {
+                    RefuseAddedRequires(own.Declaration!, $"implements the method of `{face.Name}`");
+                    model.RecordInherits(own, m); // I4: the method checks the interface's clauses where it runs
+                }
+                else if (m.Declaration?.Contracts is [var clause, ..])
+                {
+                    NotSupported(clause.Line, $"a contract on a method of `{face.Name}` that `{symbol.Name}` implements by a method it inherits, whose code does not check it (I4)");
+                }
             }
         }
     }
@@ -951,6 +961,7 @@ public sealed partial class Checker
             return null;
         }
 
+        RefuseAddedRequires(d, $"overrides the method of `{OwnerName(overridden)}`");
         return overridden;
     }
 
@@ -1099,6 +1110,7 @@ public sealed partial class Checker
                     DeclareParameter(p.Name, p.Type, p.Mut, p.Line, node, p.Move);
                 }
 
+                CheckContracts(method, d); // I1 to I4
                 if (d.ExpressionBody is not null)
                 {
                     CheckExpressionBody(d.ExpressionBody, method.ReturnType, d.Line);

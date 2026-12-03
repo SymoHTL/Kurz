@@ -1,0 +1,6 @@
+// expect: error unknown-name at 4
+// rules: I1
+
+int Half(int n) requires result >= 0 => n / 2
+
+print(Half(4))

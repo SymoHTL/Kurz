@@ -1,0 +1,8 @@
+// expect: error unknown-name at 4
+// rules: I1
+
+void Show(int n) ensures result > 0 {
+    print(n)
+}
+
+Show(1)
