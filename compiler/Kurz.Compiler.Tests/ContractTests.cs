@@ -157,13 +157,18 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     }
 
     [Theory]
-    [InlineData("bool Bumped(mut int n) {\n    n = n + 1\n    return true\n}\n\nint F(mut int n) requires Bumped(mut n) => n\n\nmut x = 1\nprint(F(mut x))\n", 6)]
-    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint F(Calc c) requires c.Get() > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n", 5)]
-    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint Read(Calc c) => c.Get()\n\nint F(Calc c) requires Read(c) > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n", 7)]
-    public void A_condition_that_changes_a_place_or_waits_on_an_actor_is_not_supported(string program, int line)
+    [InlineData("bool Bumped(mut int n) {\n    n = n + 1\n    return true\n}\n\nint F(mut int n) requires Bumped(mut n) => n\n\nmut x = 1\nprint(F(mut x))\n", 6, "a `mut` argument in a contract")]
+    [InlineData("bool Empty(move List<int> xs) => xs.Count == 0\n\nint F(move List<int> xs) requires !Empty(move xs) => 1\n\nmut items = [1]\nprint(F(move items))\n", 3, "a `move` argument in a contract")]
+    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint F(Calc c) requires c.Get() > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n", 5, "a message to an actor in a contract, which waits")]
+    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint Read(Calc c) => c.Get()\n\nint F(Calc c) requires Read(c) > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n", 7, "a message to an actor in a contract, through `Read`, which waits")]
+    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nclass Reader(Calc C) {\n    pub int Read() => C.Get()\n}\n\nint F(Reader r) requires r.Read() > 0 => 1\n\ncalc = spawn Calc()\nprint(F(Reader(calc)))\n", 9, "a message to an actor in a contract, through `Read`, which waits")]
+    public void A_condition_that_changes_a_place_or_waits_on_an_actor_is_not_supported(string program, int line, string words)
     {
-        // I3: a `mut` argument, and a message to an actor that a condition sends, of its own or through a function of the file at any
-        // depth, are `not supported` at their line (assumed: Q6 (c) of the product pass, the owner's to answer)
+        // I3: a `mut` or `move` argument, and a message to an actor that a condition sends, of its own or through a function or a
+        // method of the file at any depth, are `not supported` at their line, with words that name the form (assumed: Q6 (c) of the
+        // product pass, the owner's to answer)
         Assert.Equal(("not supported", line), Refused(program));
+        var refused = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsNotSupported);
+        Assert.Contains(words, refused.Message, StringComparison.Ordinal);
     }
 }
