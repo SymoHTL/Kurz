@@ -1886,7 +1886,7 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         InOrder(Runtime("RootLoop"), state);
         InOrder(Runtime("Ready"), state);
         InOrder(Runtime("RunTake"), state);
-        InOrder(Runtime("Fall"), state, taken, state, taken);
+        InOrder(Runtime("FallAnswering"), state, taken, state, taken); // `Fall`'s body, which `FellHeld` calls with the crash it writes (issue 685)
         InOrder(Runtime("EndActor"), @"call void @""rt\.common\.Drained\.\d+""");
         InOrder(Runtime("Drained"), taken);
 

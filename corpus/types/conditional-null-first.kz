@@ -1,0 +1,8 @@
+// expect: output
+// | -1
+// rules: T40, N1
+
+// `null` after the `?`, beside a side of a type, is that type's `null`
+n = 7
+first = n > 5 ? null : n
+print(first ?? -1)

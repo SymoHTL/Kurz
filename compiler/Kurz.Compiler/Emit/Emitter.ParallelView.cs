@@ -47,7 +47,9 @@ public sealed partial class Emitter
     /// <summary>
     /// D11, Z10: what a view's chain gives before the read runs, in the order written: the list the view is made of, read as any
     /// expression is, borrowed, and the function value of each <c>Select</c>, <c>Where</c> and <c>OrderBy</c>, whose bodies run only
-    /// where the view is read (<see cref="RunView"/>), after the read's own arguments.
+    /// where the view is read (<see cref="RunView"/>), after the read's own arguments. The borrowed list takes no count: the checker
+    /// refuses a read's argument that changes it, and one that changes a list a body captures, as <c>changed-while-held</c> (M7, Z9,
+    /// Z10; <c>Checker.HeldBy</c>), so nothing changes it while it is borrowed.
     /// </summary>
     private (string Source, List<ViewStage> Stages) ViewParts(Expression view)
     {
@@ -152,6 +154,19 @@ public sealed partial class Emitter
             return folded;
         }
 
+        // D11, Z10: the read's own argument, the function of `ForEach`, `Any` and `All` or the selector of `Sum`, `Min` and `Max`, is made
+        // before any body of the view runs, as `Aggregate`'s seed is
+        KurzType? gives = info.Kind switch
+        {
+            CallKind.ViewForEach => Types.Void,
+            CallKind.ViewSum => Sub(info.Result),
+            CallKind.ViewAny or CallKind.ViewAll => Types.Bool,
+            CallKind.ViewMin or CallKind.ViewMax => Types.NonNull((UnionType)Sub(info.Result)),
+            _ => null,
+        };
+        (string Code, string Environment)? argument = gives is { } g && c.Arguments.Count == 1
+            ? Parts(Arguments(c, info, _ => new FunctionType([element], g), _ => false, _ => null, cConvention: false, owned: false).Single())
+            : null;
         var (list, owned) = RunView(source, stages);
         var item = Ir(element);
         string? value = null;
@@ -159,7 +174,7 @@ public sealed partial class Emitter
         {
             case CallKind.ViewForEach:
                 {
-                    var (code, environment) = Parts(Arguments(c, info, _ => new FunctionType([element], Types.Void), _ => false, _ => null, cConvention: false, owned: false).Single());
+                    var (code, environment) = argument!.Value;
                     EachItem(list, element, x => fn.Emit($"call void {code}(ptr {environment}, {item} {x})"));
                     break;
                 }
@@ -169,9 +184,7 @@ public sealed partial class Emitter
                     // T4, T5: each item, or what the selector gives for it, added as `+` adds it
                     var type = Sub(info.Result);
                     var ir = Ir(type);
-                    (string Code, string Environment)? selector = c.Arguments.Count == 1
-                        ? Parts(Arguments(c, info, _ => new FunctionType([element], type), _ => false, _ => null, cConvention: false, owned: false).Single())
-                        : null;
+                    var selector = argument;
                     var sum = fn.Alloca(ir, "sum");
                     fn.Emit($"store {ir} {(Types.IsFloating(type) ? "0.0" : "0")}, ptr {sum}");
                     EachItem(list, element, x =>
@@ -189,7 +202,7 @@ public sealed partial class Emitter
                 {
                     // the first item that decides the answer ends the read: one the test passes for `Any`, one it fails for `All`
                     var any = info.Kind == CallKind.ViewAny;
-                    var (code, environment) = Parts(Arguments(c, info, _ => new FunctionType([element], Types.Bool), _ => false, _ => null, cConvention: false, owned: false).Single());
+                    var (code, environment) = argument!.Value;
                     var answer = fn.Alloca("i1", any ? "any" : "all");
                     fn.Emit($"store i1 {(any ? "false" : "true")}, ptr {answer}");
                     EachItemUntil(list, element, (x, done) =>
@@ -214,9 +227,7 @@ public sealed partial class Emitter
                     var result = (UnionType)Sub(info.Result);
                     var type = Types.NonNull(result)!;
                     var ir = Ir(type);
-                    (string Code, string Environment)? selector = c.Arguments.Count == 1
-                        ? Parts(Arguments(c, info, _ => new FunctionType([element], type), _ => false, _ => null, cConvention: false, owned: false).Single())
-                        : null;
+                    var selector = argument;
                     var less = SortLess(type, c.Line);
                     var min = info.Kind == CallKind.ViewMin;
                     var best = fn.Alloca(ir, min ? "min" : "max");

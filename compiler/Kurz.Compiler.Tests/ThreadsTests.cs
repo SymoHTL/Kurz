@@ -588,6 +588,85 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>
+    /// The program of the tests of an <c>attempt</c>'s value that holds a block on worker threads: an <c>attempt</c> of the top-level code
+    /// whose block gives a list of strings, 200 times, and one of an actor's message whose block gives an instance of a class.
+    /// </summary>
+    private const string AttemptValues = """
+        class Box(string Name, List<int> Items)
+
+        actor Maker {
+            pub string Run(int i) {
+                b = attempt { Box("box {i}", [i, i + 1]) } else {
+                    Crashed c => Box("none", [])
+                }
+
+                return "{b.Name} {b.Items}"
+            }
+        }
+
+        m = spawn Maker()
+        mut total = 0
+        for i in 0..<200 {
+            xs = attempt { ["a {i}", "b {i * 2}"] } else {
+                Crashed c => ["c"]
+            }
+
+            total = total + xs[1].Bytes.Count
+        }
+
+        print(total)
+        print(m.Run(3))
+
+        """;
+
+    /// <summary>
+    /// U12, U35, issue 684: on worker threads the child of an <c>attempt</c> crosses the block's value that holds a block into a heap of
+    /// its own (the runtime's <c>ResultHeap</c>), never into the heap of the code that waits, which a call of that code's chain can
+    /// allocate in on its own thread meanwhile, and the code that waits copies the value out of it into its own heap as its wait returns
+    /// and frees it (<c>ResultOwn</c>, <c>HeapFree</c>), as a call's result does (section 6, T17 1): the IR of the program built for Linux
+    /// on x86-64, on every machine, since the forms are the same on one thread, where <c>ResultHeap</c> gives the heap of the code that
+    /// waits and <c>ResultOwn</c> null.
+    /// </summary>
+    [Fact]
+    public void The_child_of_an_attempt_crosses_a_value_that_holds_a_block_into_a_heap_the_code_that_waits_copies_it_out_of_and_frees()
+    {
+        var ir = Builder.Compile(SourceText.FromString("program.kz", AttemptValues), [], Builder.CheckRuntime(Target.Linux, Arch.X64), testBuild: true).Program!.Ir;
+        var functions = ir.Split("\ndefine ").Skip(1).ToList();
+        var runs = functions.Where(f => f.StartsWith("internal void @\"attempt.run.", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, runs.Count);
+        foreach (var run in runs)
+        {
+            var heap = run.IndexOf("@\"rt.common.ResultHeap.", StringComparison.Ordinal);
+            Assert.True(heap >= 0, $"{run[..run.IndexOf('(', StringComparison.Ordinal)]} crosses its value into no heap of its own");
+            Assert.True(heap < run.IndexOf("@\"rt.common.Replied.", StringComparison.Ordinal), "the value crosses after the reply is set");
+        }
+
+        var waits = functions.Where(f => f.Contains("call ptr @\"rt.common.Attempted.", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, waits.Count);
+        foreach (var wait in waits)
+        {
+            var own = wait.IndexOf("call ptr @\"rt.common.ResultOwn.", StringComparison.Ordinal);
+            Assert.True(own > wait.IndexOf("call ptr @\"rt.common.Attempted.", StringComparison.Ordinal), "the code that waits reads no heap of the value's own after its wait");
+            Assert.True(wait.IndexOf(".HeapFree.", own, StringComparison.Ordinal) > own, "the code that waits frees no heap of the value's own");
+        }
+    }
+
+    /// <summary>
+    /// U12, U35, issue 684: the program of <see cref="AttemptValues"/> on four worker threads, with the allocator that makes every block it
+    /// frees inaccessible (<see cref="ListTests.Fenced"/>), reads each value its <c>attempt</c>s gave after the heap of its own was freed:
+    /// what it reads is the copy in the heap of the code that waits.
+    /// </summary>
+    [Fact]
+    public void The_value_of_an_attempt_that_holds_a_block_is_read_after_its_heap_of_its_own_is_freed_on_worker_threads()
+    {
+        if (Ran(AttemptValues, "threads-attempt-values", "export KURZ_THREADS=4; ", ListTests.Fenced) is { } run)
+        {
+            Assert.Equal((0, ""), (run.Code, run.Error));
+            Assert.Equal(["945", "box 3 [3, 4]"], run.Output);
+        }
+    }
+
+    /// <summary>
     /// The runtime edited so that, on worker threads, the thread of an actor that ends after its message, the child of an <c>attempt</c>
     /// or of a statement of a <c>parallel</c> block among them, waits 50 ms between the end of that message and the actor's end (the
     /// runtime's <c>Run</c>), in which the code the message's reply woke runs on another thread.

@@ -1,0 +1,23 @@
+// expect: output
+// | 2147483646
+// | 2147483647
+// allow: keywords
+// rules: J12
+
+// a member of a type that T6 folds is a constant, and an operator over it folds too, so both are values the build computes
+keyword lim into xs {
+    int.MaxValue - 1
+}
+
+keyword top into xs {
+    int.MaxValue
+}
+
+List<int> xs
+
+lim
+top
+
+for x in xs {
+    print(x)
+}

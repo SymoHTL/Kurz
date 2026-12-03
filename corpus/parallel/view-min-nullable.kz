@@ -1,0 +1,7 @@
+// expect: error type-mismatch at 7
+// rules: Z9
+
+List<int?> ys = [null, 1]
+
+// a view's `Min` of items that may be null is refused, as a list's is: its `null` would not tell a view with no items
+print(ys.Parallel().Min() ?? -1)

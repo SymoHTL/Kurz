@@ -179,12 +179,18 @@ print(ops["none"] == null)
 
 Case: [types/conditional-null.kz](../corpus/types/conditional-null.kz)
 ```kurz
-// `null` beside a side of a type is that type's `null`, after the `:` or after the `?`
+// `null` after the `:`, beside a side of a type, is that type's `null`
 n = 7
 found = n > 5 ? n : null
 print(found ?? -1)
 missing = n > 10 ? n : null
 print(missing ?? -1)
+```
+
+Case: [types/conditional-null-first.kz](../corpus/types/conditional-null-first.kz)
+```kurz
+// `null` after the `?`, beside a side of a type, is that type's `null`
+n = 7
 first = n > 5 ? null : n
 print(first ?? -1)
 ```
@@ -809,6 +815,15 @@ int At(int i) {
 
 print(Scores(true)?[At(1)])
 print(Scores(false)?[At(1)])
+```
+
+Case: [types/conditional-list-index.kz](../corpus/types/conditional-list-index.kz)
+```kurz
+// a `?` that `[` follows on its line is `?[`, an index read through `?`, so the `:` after it ends no conditional and the
+// statement ends before it
+n = 7
+xs = n > 5 ? [1] : [2, 3]
+print(xs.Count)
 ```
 
 Case: [null/conditional-access-not-nullable.kz](../corpus/null/conditional-access-not-nullable.kz)

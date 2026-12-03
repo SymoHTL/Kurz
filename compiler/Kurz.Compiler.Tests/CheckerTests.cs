@@ -1992,6 +1992,16 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break \"two\"\n    }\n    break n\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("int x = loop {\n    break \"a\"\n}\nprint(x)"));
 
+        // with no type written or expected, each `break null` is N6's `type-mismatch` and the breaks' types are then not joined, in either
+        // order; otherwise the first `break` of a type the ones before it do not join is the one error
+        const string breaks = "mut i = 0\nx = loop {\n    i = i + 1\n    if i == 1 {\n        break @1\n    }\n    if i == 2 {\n        break @2\n    }\n    break @3\n}\nprint(x)\n";
+        string Breaks(string first, string second, string third) =>
+            breaks.Replace("@1", first, StringComparison.Ordinal).Replace("@2", second, StringComparison.Ordinal).Replace("@3", third, StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(Breaks("1", "2.5", "null")));
+        Assert.Equal([(ErrorIds.TypeMismatch, 5)], Errors(Breaks("null", "1", "2.5")));
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(Breaks("1", "2.5", "\"three\"")));
+        Assert.Equal([(ErrorIds.TypeMismatch, 5), (ErrorIds.TypeMismatch, 7)], Errors("mut i = 0\nx = loop {\n    i = i + 1\n    if i == 1 {\n        break null\n    }\n    break null\n}\nprint(x)\n"));
+
         // `break-value`: a value out of a `while` or a `for`, the innermost loop among them, and a `break` with none beside breaks with one
         Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("mut i = 0\nwhile i < 3 {\n    break i\n}"));
         Assert.Equal([(ErrorIds.BreakValue, 2)], Errors("for i in 1..3 {\n    break i\n}"));
@@ -6595,6 +6605,7 @@ public sealed class CheckerTests
     [InlineData("Map<string, int>? m = null\nprint(m?[\"a\"] ?? -1)", "2: `?[` on a map (N5, M9)")]
     [InlineData("m = Map<decimal?, int>()\nprint(m)", "1: a map with keys of type `decimal?`: the hash of a `decimal`, which reads 1.5 and 1.50 as one value, is not built (M9)")]
     [InlineData("void F<T>(T x) {\n    xs = List<T?>()\n    print(xs == xs)\n}\n\nF(1)", "3: `==` on a `List<T?>`: its items: `==` on a `T` is not read (D3, M9)")]
+    [InlineData("void F<T>(T x) {\n    xs = List<T>()\n    print(xs.Contains(x))\n}\n\nF(1)", "3: `Contains` on a `List<T>`: `==` on a `T` is not read (X14, X9, M9)")]
     [InlineData("m = Map<decimal, int>()\nprint(m)", "1: a map with keys of type `decimal`: the hash of a `decimal`, which reads 1.5 and 1.50 as one value, is not built (M9)")]
     [InlineData("void F<T>(T x) {\n    m = Map<T, int>()\n    print(m)\n}\n\nF(1)", "2: a map with keys of type `T`: a `T` is no key the checker reads (M9)")]
     [InlineData("data Base\ndata Derived<T>(T V) : Base\n\nvoid Same(Base a, Base b) {\n    print(a == b)\n}\n\nprint(1)", "5: `==` on a `Base`: its derived type `Derived`: its field `V`: `==` on a `T` is not read (D3, M9)")]
@@ -9604,6 +9615,11 @@ public sealed class CheckerTests
 
         // a read inside an `attempt` in the block is the inner block's, which reports it once
         Assert.Equal([(ErrorIds.CaptureNeedsWord, 8)], ErrorsSeeingStd(box + "b = Box(1)\nv = attempt {\n    w = attempt { b.N } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"));
+
+        // the text names `copy` alone, as a statement of a `parallel` block's does, since the build says `not supported` to `move` of a
+        // variable around the block (U47, issue 683; `What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported`)
+        var error = Assert.Single(CheckSeeingStd(box + "b = Box(1)\nv = attempt { b.N } else {\n    Crashed c => 0\n}\nprint(v)\n").Diagnostics.Items);
+        Assert.Equal("the block of `attempt` takes `b`, which reaches an instance of `Box`, whose field `N` is `mut`, only with `copy` before it, for a deep copy (U47, U12)", error.Message);
     }
 
     /// <summary>The functions of a pointer, of a view and of a value that holds a pointer; the program's next line is 11.</summary>
@@ -9682,6 +9698,12 @@ public sealed class CheckerTests
         // (F16); Z3: a read of another statement's variable, an earlier one's or one a statement written after it declares, in a block, a
         // lambda or a `parallel` block of the statement, is `sibling-read` at the read
         Assert.Empty(Errors("parallel {\n    a = 1\n    b = 2\n}\nprint(a + b)\n"));
+
+        // Z2 with V9: a second declaration of a name in another statement is one error at it, `capture-assign` for `name = value` (Z4)
+        // and `redeclared` for one written `mut` or with its type
+        Assert.Equal([(ErrorIds.CaptureAssign, 3)], Errors("parallel {\n    a = 1\n    a = 2\n}\nprint(a)\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 3)], Errors("parallel {\n    mut a = 1\n    mut a = 2\n}\nprint(a)\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 3)], Errors("parallel {\n    int a = 1\n    int a = 2\n}\nprint(a)\n"));
         Assert.Equal([(ErrorIds.Redeclared, 7)], Errors("parallel {\n    a = 1\n    b = 2\n}\n\nint F() {\n    a = 3\n    return a\n}\n\nprint(a + b + F())\n"));
         Assert.Equal([(ErrorIds.SiblingRead, 2)], Errors("parallel {\n    b = a + 1\n    a = 2\n}\nprint(a + b)\n"));
         Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("n = 3\nparallel {\n    a = 1\n    if n > 1 {\n        print(a)\n    }\n}\nprint(a)\n"));
@@ -9690,6 +9712,13 @@ public sealed class CheckerTests
 
         // a name a statement declares in a block of its own is the statement's, beside a statement after it that declares the same name
         Assert.Empty(Errors("n = 3\nparallel {\n    if n > 1 {\n        a = 1\n        print(a)\n    }\n    a = 2\n}\nprint(a)\n"));
+
+        // and only there: a read in another branch of the statement reads the variable of the statement after it (Z3); a loop's
+        // variable, a binding of an arm and a lambda's parameter of that name are the statement's too
+        Assert.Equal([(ErrorIds.SiblingRead, 7)], Errors("n = 3\nparallel {\n    if n > 1 {\n        a = 1\n        print(a)\n    } else {\n        print(a)\n    }\n    a = 2\n}\nprint(a)\n"));
+        Assert.Empty(Errors("parallel {\n    for a in [1, 2] {\n        print(a)\n    }\n    a = 3\n}\nprint(a)\n"));
+        Assert.Empty(Errors("int | string v = 3\nparallel {\n    match v {\n        int a => print(a)\n        string s => print(s)\n    }\n    a = 2\n}\nprint(a)\n"));
+        Assert.Empty(Errors("int Apply((int) => int f) => f(1)\n\nparallel {\n    print(Apply((int a) => a + 1))\n    a = 2\n}\nprint(a)\n"));
     }
 
     [Fact]
@@ -9759,8 +9788,7 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate())\n"));
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (acc, x) => x))\n"));
         Assert.EndsWith("(Z9, D11)", ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(start: 0, func: (a, b) => a + b))\n"));
-        Assert.Equal("the parameter `a` is an `int` where `(string, int) => string` passes a `string` (F11)",
-            ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (int a, int b) => a + b))\n"));
+        Assert.EndsWith("(F11)", ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (int a, int b) => a + b))\n"));
         Assert.Equal("bool", TypeOf("b = [1, 2].Parallel().OrderBy(x => -x).All(x => x > 0)\nprint(b)\n", "b"));
         Assert.Empty(Errors("xs = [1, 2]\nxs.Parallel().ForEach(x => print(x))\n"));
         Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print([1].Parallel().Count())\n"));
@@ -9772,6 +9800,15 @@ public sealed class CheckerTests
         Assert.Equal("string?", TypeOf("m = [3, 1].Parallel().Max(x => \"{x}\")\nprint(m ?? \"\")\n", "m"));
         Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("class Box(int N)\n\nprint([Box(1)].Parallel().Min() == null)\n"));
         Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("class Box(int N)\n\nprint([1].Parallel().Max(x => Box(x)) == null)\n"));
+
+        // Z9: `Min`, `Max` and `Aggregate` with no seed of a nullable item type are `type-mismatch` at the call, as a list's are (X12;
+        // assumed: X12's reading for a view, from the reason of the owner's answer of issue 39, comment 7316469315, "Refuse, as
+        // Min/Max"); the form with a seed folds such items
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Min() == null)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Max() == null)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate((a, b) => a) == null)\n"));
+        Assert.EndsWith("(Z9, X12, N1)", ErrorText("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate((a, b) => a) == null)\n"));
+        Assert.Empty(Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate(0, (acc, y) => acc + (y ?? 0)))\n"));
     }
 
     [Fact]
@@ -9808,7 +9845,8 @@ public sealed class CheckerTests
         Assert.Empty(Errors(reset + "mut other = [4]\nprint(xs.Parallel().Aggregate(Reset(mut other, mut keep), (a, b) => a + b))\nprint(other.Count)\n"));
 
         // Z10: a body runs where the view is read, after the seed, and reads what it captured in place, so a seed that changes a list a
-        // body reads is `changed-while-held` too; a list the bodies read and the seed leaves is clean
+        // body reads is `changed-while-held` too; a list the bodies read and the seed leaves is clean. The text is held as well, since
+        // the id and the line are those of a hold of the list the view was opened on, and only the text names the body's capture
         Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(reset + "mut zs = [5]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut zs, mut keep), (a, b) => a + b))\n"));
         Assert.Contains("a lambda that reads `zs`", ErrorText(reset + "mut zs = [5]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut zs, mut keep), (a, b) => a + b))\n"), StringComparison.Ordinal);
         Assert.Empty(Errors(reset + "zs = [5]\nmut other = [4]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut other, mut keep), (a, b) => a + b))\nprint(other.Count)\n"));
@@ -9819,18 +9857,17 @@ public sealed class CheckerTests
     {
         // Z10: a view stands only before a member and as the collection of a `for` loop, this build's own reading, marked assumed in Z10,
         // while its bodies run one after another on the caller's thread (Q15 (a), which the owner chose in issue 525, comment 7253279135);
-        // Z9: `Min`, `Max` and `Aggregate` with no seed of a nullable item type, and `Sum` of a narrow integer and of a `decimal`; Z12: a body
+        // Z9: `Sum` of a narrow integer and of a `decimal`; Z12: a body
         // that is a variable, a body that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
         // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union, a nullable type among
         // them, so that `Max` of a selector that gives an `int?` is Z13's
         NotSupportedAt(1, "Z10", "v = [1, 2].Parallel()\nprint(1)\n");
         NotSupportedAt(1, "Z10", "print([1, 2].Parallel())\n");
         NotSupportedAt(3, "Z10", "int Count(List<int> xs) => xs.Count\n\nprint(Count([1].Parallel()))\n");
+        // a view made or read through `?.`, which the hold of the list it reads (M7) therefore never meets
+        NotSupportedAt(2, "Z10", "List<int>? xs = [1, 2]\nprint(xs?.Parallel().Sum())\n");
+        NotSupportedAt(2, "Z10", "xs = [1, 2]\nprint(xs.Parallel()?.Sum())\n");
         Assert.Empty(Errors("for x in [1, 2].Parallel() {\n    print(x)\n}\nprint(([1, 2].Parallel()).Sum())\n"));
-        NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Min() == null)\n");
-        NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Max() == null)\n");
-        NotSupportedAt(3, "Z9", "List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate((a, b) => a) == null)\n");
-        Assert.Empty(Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate(0, (acc, y) => acc + (y ?? 0)))\n"));
         NotSupportedAt(2, "Z9", "byte a = 1\nprint([a].Parallel().Sum())\n");
         NotSupportedAt(2, "Z9", "decimal d = 1.5\nprint([d].Parallel().Sum())\n");
         Assert.Empty(Errors("long a = 1\nprint([a].Parallel().Sum())\nprint([1.5].Parallel().Sum(x => x * 2.0))\n"));

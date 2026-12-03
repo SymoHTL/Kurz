@@ -9,7 +9,7 @@
 // constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
 // the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
 // is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
-// U64's branch of a call kept out alone is the subject, U18's end of the top-level code's wait at that call; S10, U18, U20, U22 and U42 it passes through
+// U64's branch of a call kept out alone is the subject; S10, U18 (the top-level code's wait, ended at that call), U20, U22 and U42 it passes through
 actor Helper {
     pub void Poke(Napper n) {
         print(n.Boom())

@@ -187,7 +187,15 @@ public sealed record LoopExpression(int Line, Block Body) : Expression(Line);
 /// J11: a use of a keyword where an expression stands, <paramref name="Expansion"/> the block its template fills (J4), whose last
 /// statement is an expression, the use's value (record section 9, Q4, Q11 (a)); an empty block where the use's error was reported (E1).
 /// </summary>
-public sealed record KeywordExpression(int Line, Block Expansion) : Expression(Line);
+public sealed record KeywordExpression(int Line, Block Expansion) : Expression(Line)
+{
+    /// <summary>
+    /// J12: the word of a keyword with <c>into</c> whose use stands here as an expression, which adds to a list and has no value, so
+    /// that the checker reports its <c>keyword-entry</c> beside the declaration's <c>keyword-place</c> (record section 9, the owner,
+    /// 2026-12-02, issue 39, comment 7348389166, "Both, each at its line"); null for every other use. Its expansion is empty.
+    /// </summary>
+    public string? Entry { get; init; }
+}
 
 /// <summary>
 /// The words of a policy after <c>on crash</c> (section 6, U25, U26, U28): <paramref name="Word"/> is <c>restart</c>, <c>stop</c> or
@@ -244,6 +252,9 @@ public sealed record VariableDeclaration(int Line, Modifiers Modifiers, TypeSynt
     /// the uses, which the checker holds to values the build computes.
     /// </summary>
     public bool Filled { get; init; }
+
+    /// <summary>J5: the variable the parser binds an expression slot of a keyword's use to, which no use reports as <c>unused-variable</c>.</summary>
+    public bool Slot { get; init; }
 }
 
 /// <summary><c>name = expression</c>: a declaration or an assignment, which V8 decides by the names in scope.</summary>
@@ -531,6 +542,15 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
     /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)).
     /// </summary>
     public IReadOnlyList<(string LeftOut, Block Template)> Omissions { get; init; } = [];
+
+    /// <summary>E1: an error of the declaration was reported, so that the checker reads its template no further and a use stands as an empty block.</summary>
+    public bool Broken { get; init; }
+
+    /// <summary>
+    /// J14: a keyword of <c>std/</c>, whose template the check at the declaration (J2) leaves to its uses, since the check of <c>std/</c>
+    /// itself and of the runtime's files reads no <c>Crashed</c> (U46), which the template's <c>attempt</c> needs.
+    /// </summary>
+    public bool Std { get; init; }
 }
 
 /// <summary>One file: its statements and declarations in source order (F5), and the keywords it declares (J1).</summary>
