@@ -249,7 +249,7 @@ public sealed partial class Checker
     private void ReadForCycles(FunctionSymbol f)
     {
         checking = f;
-        Push();
+        Push(drops: true);
         CheckFunctionBody(f);
         Pop(commit: false);
         checking = null;

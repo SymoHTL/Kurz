@@ -3057,10 +3057,12 @@ the checker and the emitter read as code written by hand (J3, J4):
   expression and starts no optional part, a word that two parts start with, and a group that no `]`
   closes are `syntax` at the line of the `[` (J2); the checker checks the template at its declaration
   with every set of its groups, 2^n sets, the set with every group among them, and a template with no
-  group with its one set, and an error such a check finds is the declaration's, once, and no use reports
-  more (`CheckTemplates`, J2); a template of `std/` is checked at its uses alone, since the check of
-  `std/` itself and of the runtime's files reads no `Crashed` (U46), which the `attempt` of `retry`'s
-  template needs (`KeywordDeclaration.Std`, J14);
+  group with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
+  read as a statement (`StandIn`), and an error such a check finds is the declaration's, once, and no use
+  reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
+  groups name more than 8 parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
+  the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8"); a template of `std/` is checked so, once, in the check of `std/`, which
+  reads the `Crashed` that `std/` declares (`StdType`, U46), and in no file that reaches it (J14);
 - each name the template declares takes a fresh name, unique against every name of the file, but for
   a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
   of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use
@@ -3138,26 +3140,37 @@ another among them, is `not supported` at the entry.
 The parser says `not supported` to a repeated part of a
 pattern, an optional part inside another, a group inside a group and an expression slot inside an optional part (J2), and to a
 `break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). The
-command has no `expand` (J13), `std/` declares no keyword and the build reads no package (J14), so the
+command has no `expand` (J13), `std/` declares no keyword with `into` and the build reads no package (J14), so the
 entries of a list are the uses of the one file the build reads (J12, Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to
 an error is not written: an error inside an expansion names the use's line alone. `KeywordTests` holds
 each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
 the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
 keywords of `std/`, `retry` and `every`, and the word of a keyword the file declares, are
-`reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)). The parser reads the keywords
+`reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), but
+for `retry` and a file's keyword where a use of it starts there, before a `{` or an expression on the
+word's line, `while retry {` among them, a use that lacks its parts being `keyword-no-match` (J3, J11,
+J14). The parser reads the keywords
 `retry` and `every` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
-table holds it beside the file's own keywords, so that a use expands where a use of a file's keyword
+table holds them beside the file's own keywords, so that a use expands where a use of a file's keyword
 does, its template read in the text of `std/`; a name its template reads and does not declare, the
 hidden function `RetryCount`, stands at the use as `std/RetryCount`, a name no file's token holds,
 which the checker finds among the functions of `std/` with or without `pub` and the emitter lowers to
 the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` is lowered to the interval check of `every`,
 `every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
-the use's body, is constructed as an actor of the file is, `not supported` inside an actor (J15). The parser says `not supported`
-to `after done`, `overlap queue`, `catchup` and `on split run` after the interval of `every`, where its pattern's block stands
-(J15). The checker keeps each diagnostic of a use of
-`retry` once, since the template puts the body in two `attempt`s, and after every body is checked it
-walks the first of them for a message to an actor, through the functions and methods of the file the
-body calls (J14). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+the use's body, is constructed as an actor of the file is, `not supported` outside the top-level code, in a function, a method,
+a lambda or a block that runs apart, an `attempt`'s among them (J15). The parser says `not supported`
+to `after done`, `overlap queue`, `catchup` and `on split run` on the line of the interval of `every` or of its `per node`, where
+its pattern's block stands (J15). The template of `retry` puts the body in two `attempt`s,
+which the checker finds by their place in the template's `loop`, and it drops from what the second
+reports what the first reported, so that a diagnostic of the body stands as often as the body has it,
+and what the template reports of itself, at the use's line, once.
+After every body is checked it walks the first `attempt` of each use whose check it kept, a use read only
+where its reader dropped what the read reported, before the read or after it, being none (E1), through the
+functions and methods of the file the body calls, for a message to an actor and a call of a lambda
+value, each `not supported` at the body's call, a use nested in the body or in the copy read once; a
+lambda literal the body defines and does not call is not read, one passed to a call of `std/` or of
+the build is read as the body is, and a lambda value passed to such a call is refused as a call of it
+is (J14). In a file checked without `std/`, a use of `retry` is `not supported` at the use (J14). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
 `else` after one, with a `void` success, is emitted as that statement before the jump (C11).
 
 ## Readings the reference leaves open to the front end
@@ -3293,8 +3306,9 @@ that sit under a rule by its id. Every one is pinned by a test.
   call (U46), and a block of it that holds one block alone is read as that block (J14), while `retry` is
   a use of `std/`'s keyword (section 9, J14),
   but in the condition, the collection or the subject before the block of an `if`, a `while`, a `for`
-  or a `match` `attempt` is a name, as a struct literal is no condition in Rust, and `retry` alone is
-  `reserved-word` (J9, Q25 (a)), and inside that header's parentheses,
+  or a `match` `attempt` is a name, as a struct literal is no condition in Rust, while `retry` there
+  starts a use too, `while retry {` a use that lacks its parts, `keyword-no-match` (J3, J14), and stays
+  `reserved-word` where a name is declared (J9, Q25 (a)), and inside that header's parentheses,
   brackets, arms and blocks the expression again, as Rust reads a struct literal there (U28; assumed: section 6, comment
   6847932993, Q10). The checker says
   `not supported` to the clauses but `stack` and a policy, and reads a policy's
@@ -3514,8 +3528,8 @@ declaration of the file has that name, the clause reading the result all the sam
 `not supported` to a contract on a method of a class, of an actor, of a `data` type or of an interface,
 on a constructor and on a `naked` function (I4), to an `ensures` of a function with outcomes or one that
 reads a parameter written `move` (I4), to a `mut` or `move` argument in a condition, and to a message to
-an actor that a condition sends, of its own or through a function it calls, at any depth, read once
-every body is read as J14 reads the block of `retry` (I3).
+an actor that a condition sends, of its own or through a function it calls, at any depth, and to a call of
+a lambda value there, by the walk that reads the block of `retry` (J14), once every body is read (I3).
 
 ### What the checker does not read
 
@@ -3755,7 +3769,7 @@ round can ask about it by the rule's id.
   `extern "C"` before an `enum`, which no rule gives a layout of C; a `match` used as a value whose every arm throws, or whose arm is a statement or a
   block, where C9 has an arm with a value, a `match` that opens such an arm being no statement but a `match` used as a value, its
   arms values in turn, and so in an arm of a postfix `else` (issue 709, comment 7354292191), but where that arm's success is `void` or
-  the `match` gives no arm a value, every arm of it returning, throwing or a block, where it is a `match` used as a statement, of
+  the `match` gives no arm a value, each arm a statement, a block or a `match` that gives none in turn, where it is a `match` used as a statement, of
   which no value is asked; an arm of a postfix `else` whose last statement neither
   recovers, returns nor throws, the three things O5 lets it do, or that names a literal where O5
   has a case type; an `else` that follows no call, which the parser reports, since it reads the

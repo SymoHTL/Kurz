@@ -9,7 +9,7 @@ namespace Kurz.Compiler.Semantics;
 /// </summary>
 public sealed partial class Checker
 {
-    /// <summary>I3: the clauses the checker read, whose calls <see cref="RefuseContractMessages"/> reads once every body is read.</summary>
+    /// <summary>I3: the clauses the checker read, whose calls <see cref="RefuseRetryMessages"/> reads once every body is read.</summary>
     private readonly HashSet<ContractClause> contracted = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
@@ -73,29 +73,6 @@ public sealed partial class Checker
                     NotSupported(argument.Line, $"a `{(argument.Mut ? "mut" : "move")}` argument in a contract, which changes what the function's caller or body reads (I3)");
                 }
             });
-        }
-    }
-
-    /// <summary>
-    /// I3: a message to an actor that a contract sends, a call that waits, of its own or of a function or a method of the file that
-    /// it calls, at any depth, is <c>not supported</c> at the line of the call, since another message gets in while it waits (record
-    /// section 6) and what a condition may call is the owner's (Q6 of the product pass, comment 7365843709). Read once every body
-    /// is read, as J14 reads the block of <c>retry</c>.
-    /// </summary>
-    private void RefuseContractMessages()
-    {
-        var lines = new HashSet<int>();
-        foreach (var clause in contracted)
-        {
-            foreach (var call in CallsIn(clause.Check))
-            {
-                if (ActorMessage(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is { } through && lines.Add(call.Line))
-                {
-                    NotSupported(call.Line, through.Length == 0
-                        ? "a message to an actor in a contract, which waits while other messages get in (I3)"
-                        : $"a message to an actor in a contract, through `{through}`, which waits while other messages get in (I3)");
-                }
-            }
         }
     }
 }

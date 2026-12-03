@@ -5,8 +5,8 @@
 // | done
 // rules: J15
 
-// the body runs by a job at every tick, its calls reaching another actor; `Count` prints the first three ticks, so that the
-// output holds whatever ticks come before the top-level code reads the third, and the program ends with the job still standing
+// the body runs by a job at every tick, its calls reaching another actor; `Count` prints the first three ticks alone, which keeps the
+// output fixed however many ticks come before the program ends, and the program ends with the job still standing
 actor Count {
     mut int n = 0
 

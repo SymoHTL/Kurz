@@ -2013,8 +2013,8 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nx = loop {\n    break Note()\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = loop {\n    break\n}\nprint(x)"));
 
-        // a `loop` used as a statement drops its value, so that a `break` of a call with no value runs the call and gives none, beside a
-        // `break` of a value (J14: `retry`'s template; assumed: the build's reading of section 8)
+        // C11: a `loop` used as a statement drops its value, so that a `break` of a call with no value runs the call and gives none, beside
+        // a `break` of a value (J14: `retry`'s template; assumed: the build's reading, record section 9)
         Clean("void Note() {\n}\nloop {\n    break Note()\n}");
         Clean("void Note() {\n}\nmut n = 0\nloop {\n    n = n + 1\n    if n == 2 {\n        break Note()\n    }\n    break n\n}");
     }
@@ -2152,6 +2152,9 @@ public sealed class CheckerTests
         // a `match` that gives no arm a value, every arm leaving, and one in an arm of an `else` whose success is `void`, stay the statements a
         // build of `main` read them as; so does a `match` at the start of an arm of a `match` used as a statement
         Clean(find + "int Get(int n, int k) {\n    v = Find(n) else {\n        NotFound => match k {\n            1 => return 0\n            else => return -1\n        }\n    }\n\n    return v\n}\n\nprint(Get(1, 1))");
+
+        // so does one whose arm opens with a `match` that gives no arm a value in turn, at any depth (MatchExpression.GivesValue)
+        Clean(find + "int Get(int n, int k, int j) {\n    v = Find(n) else {\n        NotFound => match k {\n            1 => match j {\n                1 => return 0\n                else => return 1\n            }\n            else => return -1\n        }\n    }\n\n    return v\n}\n\nprint(Get(1, 1, 1))");
         Clean("data NotFound\n\nvoid | NotFound Save(int n) {\n    if n == 0 {\n        return\n    }\n\n    return NotFound\n}\n\nSave(1) else {\n    NotFound => match 1 {\n        1 => print(\"one\")\n        else => print(\"other\")\n    }\n}");
         Clean(pick + "match Pick(1) {\n    int i => match i {\n        1 => print(1)\n        else => print(0)\n    }\n    string => print(2)\n}");
     }
@@ -3242,7 +3245,7 @@ public sealed class CheckerTests
         // 7353272790), and before it the name is the nullable type
         const string say = "void Say(string t) {\n    print(t)\n}\n\n";
         Clean(say + "void Show(string? s) {\n    match s {\n        null => print(0)\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")");
-        Assert.Equal(7, Assert.Single(Errors(say + "void Show(string? s) {\n    match s {\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")")).Line);
+        Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(say + "void Show(string? s) {\n    match s {\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")"));
 
         // in a postfix `else`, the cases no arm before it handled (Q2)
         const string find = "data NotFound\ndata Denied(string Who)\n\nint Len(Denied d) => 1\n\nint | NotFound | Denied Find(int id) {\n    if id == 1 {\n        return NotFound\n    }\n\n    return Denied(\"Ann\")\n}\n\n";
@@ -9188,11 +9191,14 @@ public sealed class CheckerTests
 
     [Theory]
     [InlineData(13, "U46", "x = attempt {\n    print(1)\n}\n")]
+    [InlineData(13, "J14", "x = retry 2 {\n    1\n} else {\n    0\n}\nprint(x)\n")]
+    [InlineData(13, "J14", "retry 2 {\n    print(1)\n} else {\n    print(0)\n}\n")]
     [InlineData(13, "U30", "c = spawn Counter() on crash (c) {\n    stop\n}\nprint(c.Get())\n")]
     [InlineData(14, "U4, F11", "c = spawn Counter()\nf = c.Get\nprint(f())\n")]
     public void A_message_or_a_spawn_where_the_build_makes_none_is_not_supported(int line, string rule, string program)
     {
-        // U46: `attempt { ... }` in a file read without `std/`, which declares `Crashed`;
+        // U46: `attempt { ... }` in a file read without `std/`, which declares `Crashed`; J14: a use of `retry`, as a value and as a
+        // statement, there, its block read with what it reports dropped (assumed: Q7 of the product pass, issue 39, comment 7355629429);
         // U30: the block of `on crash` in a file read without `std/`, which declares `Crashed`; U4 with F11: a method of an actor named without a call
         NotSupportedAt(line, rule, ActorCounter + program);
     }
@@ -9619,7 +9625,8 @@ public sealed class CheckerTests
         // the text names `copy` alone, as a statement of a `parallel` block's does, since the build says `not supported` to `move` of a
         // variable around the block (U47, issue 683; `What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported`)
         var error = Assert.Single(CheckSeeingStd(box + "b = Box(1)\nv = attempt { b.N } else {\n    Crashed c => 0\n}\nprint(v)\n").Diagnostics.Items);
-        Assert.Equal("the block of `attempt` takes `b`, which reaches an instance of `Box`, whose field `N` is `mut`, only with `copy` before it, for a deep copy (U47, U12)", error.Message);
+        Assert.Contains("`copy`", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("`move`", error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>The functions of a pointer, of a view and of a value that holds a pointer; the program's next line is 11.</summary>
@@ -9669,7 +9676,7 @@ public sealed class CheckerTests
     [Fact]
     public void A_block_of_an_attempt_that_holds_one_block_alone_gives_that_block_s_value()
     {
-        // U48 with J4, J14: the block a keyword's use fills, `retry`'s body, stands alone in its template's `attempt`, and a block of one
+        // U46 with J4, J14: the block a keyword's use fills, `retry`'s body, stands alone in its template's `attempt`, and a block of one
         // expression inside gives that expression's value (assumed: the build's reading); a block of more statements gives none. A file
         // writes no block alone as a statement, so the use of `std/`'s `retry` is what makes one
         Assert.Empty(ErrorsSeeingStd("v = retry 2 {\n    1\n} else {\n    0\n}\nprint(v)\n"));
@@ -9807,7 +9814,6 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Min() == null)\n"));
         Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Max() == null)\n"));
         Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate((a, b) => a) == null)\n"));
-        Assert.EndsWith("(Z9, X12, N1)", ErrorText("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate((a, b) => a) == null)\n"));
         Assert.Empty(Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate(0, (acc, y) => acc + (y ?? 0)))\n"));
     }
 

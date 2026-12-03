@@ -1,0 +1,21 @@
+// expect: output
+// | crashed
+// | after 2
+// rules: C11, U46
+
+// a `loop` used as a statement drops its value, so that a `break` of an `attempt` with a `void` success, and of the `else` after it,
+// runs them as a statement
+void Boom() {
+    throw "boom"
+}
+
+mut i = 0
+loop {
+    i = i + 1
+    if i == 2 {
+        break attempt { Boom() } else {
+            Crashed => print("crashed")
+        }
+    }
+}
+print("after {i}")

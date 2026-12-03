@@ -33,7 +33,7 @@ public sealed partial class Parser
     /// J9, J14: the words of the keywords of <c>std/</c>, <c>retry</c> (record section 9, the owner, 2026-11-28, #667, comment 7236862510,
     /// Q19 (a)) and <c>every</c>, which are no names in any file (the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)).
     /// </summary>
-    private static readonly HashSet<string> StdKeywordWords = new(StringComparer.Ordinal) { "retry", "every" };
+    internal static readonly HashSet<string> StdKeywordWords = new(StringComparer.Ordinal) { "retry", "every" };
 
     /// <summary>
     /// J14: what a name that the template of a keyword of <c>std/</c> reads and does not declare stands as at a use, a function of
@@ -188,7 +188,7 @@ public sealed partial class Parser
 
         public List<(string LeftOut, Block Template)> Omissions { get; } = []; // J2: the template read with each set of groups left out (Q-G3 (a))
 
-        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions, Broken = Broken || Unread, Std = Std };
+        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions, Broken = Broken || Unread };
     }
 
     internal static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
@@ -605,7 +605,8 @@ public sealed partial class Parser
     /// declaration's, at its line in the template, once, naming the parts of the first set that found it, and the template is broken (E1);
     /// each read that finds none is kept for the checker, which reads it as it reads the template (<see cref="KeywordDeclaration.Omissions"/>).
     /// The language sets no bound on the parts; this build says <c>not supported</c> at the declaration where groups name more than
-    /// <see cref="OmittedPartsLimit"/> of them, at most 255 reads, a limit of this build (the owner, 2026-12-02, issue 39, comment
+    /// <see cref="OmittedPartsLimit"/> of them, at most 255 reads with groups left out beside the read with every group, 256 checks of the
+    /// checker in all (J2), a limit of this build (the owner, 2026-12-02, issue 39, comment
     /// 7348389166, "Build limit at 8"), and the template is broken (E1).
     /// </summary>
     private void ReadOmissions(Keyword keyword)
@@ -1138,11 +1139,13 @@ public sealed partial class Parser
                     values[slot.Name] = Advance();
                     break;
                 case KeywordSlot slot:
-                    if (keyword.Std && keyword.Word.Text == "every" && Current is { Kind: TokenKind.Name or TokenKind.Keyword, Text: "after" or "overlap" or "catchup" or "on" } form)
+                    if (keyword.Std && keyword.Word.Text == "every" && Current is { Kind: TokenKind.Name or TokenKind.Keyword, Text: "after" or "overlap" or "catchup" or "on" } form
+                        && form.Line == tokens[index - 1].Line)
                     {
                         // section 10: `after done`, `overlap queue`, `catchup` and `on split run`, the forms of section 10 beside the pattern
-                        // of `every`, are `not supported` at the use, as a use of `every` was while `std/` declared it not, and the rest of
-                        // the use is passed over with its block (E1) (the owner, 2026-12-02, issue 667, comment 7350253807, E4)
+                        // of `every`, on the line of the interval or of `per node`, where the block was expected, are `not supported` at the
+                        // use, as a use of `every` was while `std/` declared it not, and the rest of the use is passed over with its block
+                        // (E1) (the owner, 2026-12-02, issue 667, comment 7350253807, E4); such a word on a line of its own starts no form
                         Keep(Diagnostic.NotSupported(form.Line, $"the form `{form.Text}` of `every`, which its pattern does not hold (section 10, J15)"));
                         throw new ParseError(form.Line, string.Empty) { Reported = true };
                     }

@@ -89,12 +89,12 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     public void An_ensures_holds_at_each_return_a_return_in_a_loop_and_the_end_of_a_void_body_among_them()
     {
         // I2: each `return`, a `return` in a loop among them, and the end of a body that gives nothing, check every `ensures`; a lambda in
-        // a condition reads `result` and the parameters as it captures any variable
-        const string Find = "bool Holds((int) => bool f, int x) => f(x)\n\nint Find(List<int> xs, int x) ensures result == -1 || Holds(i => xs[i] == x, result) {\n    mut i = 0\n    for y in xs {\n        if y == x {\n            return i + 1\n        }\n\n        i = i + 1\n    }\n\n    return -1\n}\n\nprint(Find([4, 5], 9))\nprint(Find([4, 5], 4))\n";
+        // a condition, passed to a call of the build, reads `result` and the parameters as it captures any variable
+        const string Find = "int Find(List<int> xs, int x) ensures result == -1 || xs.Any(y => y == x && y == xs[result]) {\n    mut i = 0\n    for y in xs {\n        if y == x {\n            return i + 1\n        }\n\n        i = i + 1\n    }\n\n    return -1\n}\n\nprint(Find([4, 5], 9))\nprint(Find([4, 5], 4))\n";
         var find = Run(Find, "contract-return-loop");
         Assert.Equal(1, find.Code);
         Assert.Equal(["-1"], find.Output);
-        Assert.Equal("error: contract-failed at program.kz:3:\nensures of Find: result == -1 || Holds(i => xs[i] == x, result)\n", find.Error);
+        Assert.Equal("error: contract-failed at program.kz:1:\nensures of Find: result == -1 || xs.Any(y => y == x && y == xs[result])\n", find.Error);
         var clear = Run("void Clear(mut List<int> xs) ensures xs.Count == 0 {\n    if xs.Count == 0 {\n        return\n    }\n\n    xs.RemoveAt(0)\n}\n\nmut items = List<int>()\nClear(mut items)\nprint(items.Count)\nitems = [1, 2]\nClear(mut items)\n", "contract-void-end");
         Assert.Equal(1, clear.Code);
         Assert.Equal(["0"], clear.Output);
@@ -162,11 +162,14 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint F(Calc c) requires c.Get() > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n", 5, "a message to an actor in a contract, which waits")]
     [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint Read(Calc c) => c.Get()\n\nint F(Calc c) requires Read(c) > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n", 7, "a message to an actor in a contract, through `Read`, which waits")]
     [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nclass Reader(Calc C) {\n    pub int Read() => C.Get()\n}\n\nint F(Reader r) requires r.Read() > 0 => 1\n\ncalc = spawn Calc()\nprint(F(Reader(calc)))\n", 9, "a message to an actor in a contract, through `Read`, which waits")]
+    [InlineData("bool Holds((int) => bool f, int x) requires f(x) => true\n\nprint(Holds(n => n > 0, 1))\n", 1, "a call of a lambda value in a contract, whose body the walk")]
+    [InlineData("bool Holds((int) => bool f, int x) => f(x)\n\nint F(int n) requires Holds(i => i > 0, n) => n\n\nprint(F(1))\n", 3, "a call of a lambda value in a contract, through `Holds`, whose body the walk")]
     public void A_condition_that_changes_a_place_or_waits_on_an_actor_is_not_supported(string program, int line, string words)
     {
         // I3: a `mut` or `move` argument, and a message to an actor that a condition sends, of its own or through a function or a
         // method of the file at any depth, are `not supported` at their line, with words that name the form (assumed: Q6 (c) of the
-        // product pass, the owner's to answer)
+        // product pass, the owner's to answer); so is a call of a lambda value, of its own or through a function, whose body the walk
+        // does not read, as J14's walk, which reads both (assumed: the build's readings)
         Assert.Equal(("not supported", line), Refused(program));
         var refused = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsNotSupported);
         Assert.Contains(words, refused.Message, StringComparison.Ordinal);

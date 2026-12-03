@@ -15436,12 +15436,13 @@ pub RuntimeError RuntimeErrorOf(string id, string detail) {
 
 // ---- retry (section 9) ----------------------------------------------------------------------------------------------------
 
-// `retry 3 { ... }`: the body run in an `attempt` at most `times` times, a run that gives no `Crashed` the last, with no pause
-// between the runs; `as n` names the run's number, from 1, and `else` the block whose value stands where the last run crashed too,
-// which reads nothing of the crash (design record, section 9, the owner, 2026-11-29, issue 667, comment 7247937713); the part
-// `else` is required (the owner, 2026-12-02, issue 667, comment 7349234951). A count under 1 is `retry-count` at the use (rule 7
-// of comment 7247937713). A run that crashes writes the `Error` log line of an `attempt`'s crash (rule 8 there).
-keyword retry <int times> [as <name n>] <detached block body> else <block fallback> {
+// `retry 3 { ... } else { ... }`: the body run in an `attempt` at most `times` times, a run that gives no `Crashed` the last, with no
+// pause between the runs; `as n` names the run's number, from 1, and `else` the block whose value stands where the last run crashed
+// too, which reads nothing of the crash (design record, section 9, the owner, 2026-11-29, issue 667, comment 7247937713); the part
+// `else` is required (the owner, 2026-12-02, issue 667, comment 7349234951), and a `return`, `break` or `continue` in it is
+// `keyword-jump`, as in the body (the owner, 2026-12-02, issue 39, comment 7355261565). A count under 1 is `retry-count` at the use
+// (rule 7 of comment 7247937713). A run that crashes writes the `Error` log line of an `attempt`'s crash (rule 8 there).
+keyword retry <int times> [as <name n>] <detached block body> else <detached block fallback> {
     RetryCount(times)
     mut int n = 1
     loop {
@@ -15475,7 +15476,8 @@ void RetryCount(int times) {
 // `every 5min { ... }`: the body run by a job, an actor of its own that the use spawns, whose crash in a run is its crash, with its log
 // line and the restart its supervisor, the root, makes with the type's default policy (design record, section 10, the owner, 2026-12-02,
 // issue 667, comment 7350253807, E3); its first tick one interval after the use (E2), each tick after it a whole number of intervals
-// after the use, a tick skipped while the run before it goes, and no run beside another (section 10). `per node` runs it on this
+// after the job's latest start, its first after the use or its last restart (U22), a tick skipped while the run before it goes, and no
+// run beside another (section 10). `per node` runs it on this
 // machine, as a use with no `per` does, one process being the whole cluster while the build has no cluster (E4, and E11 of comment
 // 7350292767). An interval of zero or less is `every-interval` at the use (E5 of comment 7350230053, assumed). The job ends with the
 // top-level code, as every actor does (E1, U13).
@@ -15492,22 +15494,24 @@ keyword every <duration interval> [per node] <detached block body> {
 void EveryInterval(duration interval) {
 }
 
-// The job of a use of `every`, which its template spawns and no file names: each `Tick` sleeps to its tick, queues the tick after it
-// and runs the body, then sets that tick to the first whole number of intervals after the use that lies past the run's end, so that
-// a tick the run outlasted is skipped. A restart after a crash makes the fields again, its ticks counted from the restart, and runs
-// the `Tick` the crashed run had queued (U21, U22).
+// The job of a use of `every`, which its template spawns and no file names: each `Tick` sleeps to its tick where the tick lies ahead,
+// with no sleep where it does not, queues the tick after it and runs the body, then sets that tick at once to the first whole number of
+// intervals after the job's latest start that lies past the run's end, so that a tick the run outlasted is skipped; a tick past the
+// largest `duration` is `overflow` in every build (T31), the job's crash. A restart after a crash makes the fields again, its ticks counted from the
+// restart, and runs the `Tick` the crashed run had queued (U21, U22).
 actor EveryJob(duration Interval, () => void Body) {
     instant start = instant.Now
     mut duration due = Interval
 
     pub void Tick() {
-        Environment.Sleep(due - start.Elapsed)
+        ahead = due - start.Elapsed
+        if ahead > 0ms {
+            Environment.Sleep(ahead)
+        }
+
         send Tick()
         Body()
-        ran = start.Elapsed
-        due = due + Interval
-        while due <= ran {
-            due = due + Interval
-        }
+        ran = start.Elapsed.WholeNanoseconds
+        due = duration.FromNanoseconds(ran - ran % Interval.WholeNanoseconds) + Interval
     }
 }

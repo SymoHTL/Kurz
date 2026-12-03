@@ -1,0 +1,30 @@
+// expect: output
+// | zero
+// | 5
+// | five
+// rules: C9
+
+// a literal arm takes one value of its case, so `else v` still holds the case whole
+int | string Pick(int n) {
+    if n == 9 {
+        return "five"
+    }
+
+    return n
+}
+
+void Show(int n) {
+    match Pick(n) {
+        0 => print("zero")
+        else v => {
+            match v {
+                int i => print(i)
+                string s => print(s)
+            }
+        }
+    }
+}
+
+Show(0)
+Show(5)
+Show(9)

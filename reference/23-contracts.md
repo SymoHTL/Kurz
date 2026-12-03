@@ -157,9 +157,11 @@ A condition may call any function, evaluated each time its clause is reached, as
 but for a call that waits on an actor, since another message gets in while it waits (§6), and a `mut`
 argument, which changes what the function's caller or body reads. This build says `not supported` to
 those two: to a message to an actor that a condition sends, of its own or through a function or a method
-of the file it calls, at any depth, as J14 refuses one in the block of `retry`, and to a `mut` or a
-`move` argument in a condition. *(assumed, §13: Q6 (c) of the product pass of issue 662, comment
-7365843709)*
+of the file it calls, at any depth, and, since that walk reads no body of a lambda value, to a call of a
+lambda value there and to a lambda value passed to a call of `std/` or of the build, as J14 refuses each
+in the block of `retry`, while a lambda literal passed to such a call is read where it stands; and to a
+`mut` or a `move` argument in a condition. *(assumed, §13: Q6 (c) of the product pass of issue 662,
+comment 7365843709, and the build's readings of J14's walk)*
 
 No case: a condition that calls a function takes no form beyond I1's, and what the rule refuses this
 build says `not supported` to, which no case expects.

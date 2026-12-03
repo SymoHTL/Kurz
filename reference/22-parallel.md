@@ -505,7 +505,9 @@ many). So too every statement runs after one that crashes, and then the crash le
 threads, where every statement has started, for the reason of the answer of 2026-12-01 on an error
 case, a program that prints the same on one thread and many (§6, "A target with one thread", the owner,
 2026-12-02, issue 39, comment 7348389166, "All still run (Recommended)", against the crash leaving at
-once, the statements after it never starting; the cost is none beyond the text).
+once, the statements after it never starting; the cost is the work of the statements after a crash on
+such a target, whose results nobody receives and whose effects stay, as the work of a running body after
+a failure is).
 
 No case: a case is built for the machine the runner runs on, which has more than one thread.
 
@@ -732,8 +734,6 @@ print(xs.Parallel().Where(x => {
 }).Aggregate(Seed(), (a, b) => a + b))
 ```
 
-Case: [parallel/view-seed-changes-capture.kz](../corpus/parallel/view-seed-changes-capture.kz)
-
 ### Z11 (decided, §6) The order of the results
 
 A read gives each result as its body finishes, so that the order changes from run to run, as PLINQ
@@ -872,8 +872,12 @@ exception is dropped (§6, "A body that crashes", the owner, 2026-11-13, issue 5
 6850177383, Q7, "Caller's actor crashes (Recommended)"). In the top-level code the program ends with
 the exception at the body's line, as a crash of the top-level code does *(assumed: as Z7 reads the
 record's "as if the body's code were its own" for the block)*. On the caller's thread (Z10) the
-exception is that of the first crashing item the read runs, in Z11's order after an `OrderBy` and the
-input's otherwise, since the read ends at it and no body after it runs; which exception a view on the
+exception is that of the first crashing body the read runs, since the read ends at it and no body after
+it runs: each member runs its body over every item before the member after it runs its own, a member
+before an `OrderBy`, or with none, and the key selector of an `OrderBy` over the items in the input's
+order, and a member after it over the items in Z11's order, so that the exception is that of the first
+member whose body crashes, at its earliest crashing item in that member's order *(assumed, §6: the
+build's reading, which a run of the build shows)*; which exception a view on the
 scheduler's threads keeps is open (§14), the first in time or the earliest item's *(assumed, §6: what
 Z10's order gives a crash, not put to the owner)*. A caller that has to live writes the
 form and its read inside `attempt` (U46).

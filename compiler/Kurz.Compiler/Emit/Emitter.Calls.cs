@@ -74,7 +74,7 @@ public sealed partial class Emitter
             CallKind.Method => EmitMethodCall(c, info),
             CallKind.ActorCall or CallKind.ActorSend => EmitMessage(c, info), // U4, U6
             CallKind.RetryCount => EmitRetryCount(c), // J14
-            CallKind.EveryInterval => EmitEveryInterval(c), // J14
+            CallKind.EveryInterval => EmitEveryInterval(c), // J15
             CallKind.DataMethod => EmitDataMethodCall(c, info),
             CallKind.ListClear => EmitListClear(c),
             CallKind.ListIndexOf or CallKind.ListIndexOfRun => EmitListIndexOf(c, info.Kind == CallKind.ListIndexOfRun),
@@ -152,7 +152,7 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// J14: the interval check of <c>every</c>, the call its template makes of <c>EveryInterval</c> of <c>std/</c>, lowered where it stands, as
+    /// J15: the interval check of <c>every</c>, the call its template makes of <c>EveryInterval</c> of <c>std/</c> (J14), lowered where it stands, as
     /// the count check of <c>retry</c> is: an interval of zero or less is <c>every-interval</c> at the use's file and line (record section 10,
     /// assumed: E5 of issue 667, comment 7350230053). Gives no value.
     /// </summary>

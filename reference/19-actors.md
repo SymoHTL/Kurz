@@ -5554,7 +5554,7 @@ Case: [actors/crash-log-line.kz](../corpus/actors/crash-log-line.kz)
 Case: [keywords/every-crash.kz](../corpus/keywords/every-crash.kz)
 ```kurz
 // a crash of a run is the crash of the job's actor, which its supervisor restarts, and the ticks go on: the first run throws after
-// `Count` printed it, and the runs after the restart print theirs; `per node` runs the job on this machine, as a use without it does
+// `Count` printed it, and the runs after the restart print theirs
 actor Count {
     mut int n = 0
 
@@ -5571,7 +5571,7 @@ actor Count {
 }
 
 c = spawn Count()
-every 10ms per node {
+every 10ms {
     k = c.Next()
     if k == 1 {
         throw "first run"
@@ -7720,13 +7720,6 @@ x = retry 3 as k {
     0
 }
 print(x)
-
-// `as attempt` names the number too, and a body with no value stands as a statement
-retry 2 as attempt {
-    print("try {attempt}")
-} else {
-    print("no")
-}
 ```
 
 Case: [keywords/retry-else.kz](../corpus/keywords/retry-else.kz)
@@ -7749,6 +7742,46 @@ y = retry 2 as k {
 print(y)
 ```
 
+Case: [keywords/retry-one-crash.kz](../corpus/keywords/retry-one-crash.kz)
+```kurz
+// a count of 1 runs the body once, and where that run crashes the value of `else` stands
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 1 {
+    Work(1)
+} else {
+    -1
+}
+print(x)
+```
+
+Case: [control/loop-break-attempt.kz](../corpus/control/loop-break-attempt.kz)
+```kurz
+// a `loop` used as a statement drops its value, so that a `break` of an `attempt` with a `void` success, and of the `else` after it,
+// runs them as a statement
+void Boom() {
+    throw "boom"
+}
+
+mut i = 0
+loop {
+    i = i + 1
+    if i == 2 {
+        break attempt { Boom() } else {
+            Crashed => print("crashed")
+        }
+    }
+}
+print("after {i}")
+```
+
 ### U47 (assumed, §6) What the block of an `attempt` takes
 
 The block gets values only and cannot touch the parent's `mut` state, so that nothing half-changed survives (§6). It takes
@@ -7763,8 +7796,8 @@ at its first read in the block, and so is a value of the block that reaches one,
 argument and result (U12; §6, the owner, 2026-11-21, #582, comment 7062996932, Q25 1). A field of
 an instance of a class that is no actor, whose method runs the `attempt`, is taken so too *(assumed: a reading of the
 build, proposed with this record and not put to the owner)*. This build says `not supported` to `move` of a variable or a
-field around the block, which it does not end where the block starts, as at a statement of a `parallel` block (Z5), and
-the text of `capture-needs-word` names `copy` alone.
+field around the block, since it does not end the moved value's life where the block starts, as at a statement of a
+`parallel` block (Z5), and the text of `capture-needs-word` names `copy` alone *(assumed: a limit of this build)*.
 
 Case: [actors/attempt-capture-needs-word.kz](../corpus/actors/attempt-capture-needs-word.kz)
 ```kurz
