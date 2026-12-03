@@ -9928,7 +9928,7 @@ public sealed class CheckerTests
         // Z5 (section 6, the owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust"): `move` hands the one statement the
         // variable, into a parameter written `move` or not, and ends it at the block, so that a read after the block is `used-after-move`,
         // and so is a read in another statement, written before the moving one or after it, a second `move` among them (assumed: Q2 of
-        // comment 7373993787); a parameter not written `move` is `move-reachable` (U12)
+        // comment 7373993787); a `move` of a parameter of the function around the block that is not written `move` is `move-reachable` (U12)
         const string box = "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nint Get(Box x) => x.N\n\n";
         const string block = box + "b = Box(1)\nparallel {\n@}\nprint(v + w)\n";
         Assert.Empty(Errors(block.Replace("@", "    v = Take(move b)\n    w = 1\n", StringComparison.Ordinal)));
@@ -9939,8 +9939,16 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UsedAfterMove, 10)], Errors(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)));
         Assert.Equal([(ErrorIds.MoveReachable, 9)], Errors(box + "int F(Box p) {\n    parallel {\n        v = Take(move p)\n        w = 1\n    }\n\n    return v + w\n}\n\nprint(F(Box(1)))\n"));
 
+        // a read with neither word in a statement written before the moving one is `capture-needs-word` and `used-after-move` at that
+        // read, in that order, and of three statements that write `move` of one variable the first written takes it, each other `move`
+        // being `used-after-move` at its line (assumed: the build's order, Q10 of the product pass of issue 39, comment 7394845821)
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9), (ErrorIds.UsedAfterMove, 9)], Errors(block.Replace("@", "    w = b.N\n    v = Take(move b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 10), (ErrorIds.UsedAfterMove, 11)], Errors(box + "b = Box(1)\nparallel {\n    v = Take(move b)\n    w = Take(move b)\n    y = Take(move b)\n}\nprint(v + w + y)\n"));
+
         // a bare read's `capture-needs-word` names both words
-        Assert.Contains("with `move` before it, which hands it the instance and ends the variable at the block", ErrorText(block.Replace("@", "    v = b.N\n    w = 1\n", StringComparison.Ordinal)), StringComparison.Ordinal);
+        var bare = ErrorText(block.Replace("@", "    v = b.N\n    w = 1\n", StringComparison.Ordinal));
+        Assert.Contains("`copy`", bare, StringComparison.Ordinal);
+        Assert.Contains("`move`", bare, StringComparison.Ordinal);
     }
 
     [Fact]

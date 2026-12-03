@@ -2314,9 +2314,11 @@ walk at its start (`AdoptInto`) leaving in place each block the instance holds a
 statement's heap a block other code holds too, while a free the statement makes of a block of another heap is
 put off (`HeapDefers`, `Deferred` in `std/`) to the block's end (`HeapDeferred`), before the code around the
 block takes over the statement's heap; in an actor's code, whose fall during the block's wait this build does
-not make wait for the statement, the instance is copied as `copy` copies it and the caller's is let go of; and
-an instance of a class with derived classes, a map, a `data` value held in a block and a `weak` reference that
-the moved instance reaches are copied whole. It ends the child's
+not make wait for the statement, and in a statement's, which runs as an actor's child (a block nested in a
+statement and a function a statement calls among it), the instance is copied as `copy` copies it and the
+caller's is let go of; and an instance of a class with derived classes, a map, a `data` value held in a block
+and a `weak` reference that the moved instance reaches are copied whole, the copy of a `weak` reference
+pointing at the copy of its target, null where the moved instance does not hold its target. It ends the child's
 children before it sets the reply, as an `attempt`'s message does (`ChildrenEnded`). The code around the
 block queues every statement with one clock (`ParallelNow`, `ParallelQueued`) and waits on each in the
 order they are written (`ParallelWaited`), and then, where every statement ran to its end, takes over
