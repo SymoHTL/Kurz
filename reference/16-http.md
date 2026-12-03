@@ -3339,8 +3339,12 @@ options, as .NET's `HttpClient`, `client.Options` being the options it was made 
 2026-10-31, "Instance", the member assumed); `client.Get(uri)` sends a
 `GET` of the `Uri` and gives `HttpResponseMessage | IoError | HttpError`, the failures of the network
 an `IoError` with the texts of a lookup and a `Connect` (S9) and those of HTTP an `HttpError`, neither
-wrapped in the other (§12, the owner, 2026-10-31, "IoError + HttpError"), and an address of `https`
-`HttpError(Unsupported, "https is not supported: no TLS")`, before any connect (§12, the same answer).
+wrapped in the other (§12, the owner, 2026-10-31, "IoError + HttpError"), and an address of `https`, in a
+build without TLS, `HttpError(Unsupported, "https is not supported: no TLS")`, before any connect (§12, the
+same answer, the build's text kept, assumed there). A client takes `https://` with the TLS of §2, its ML-KEM
+groups alone, and has one switch of its own that also accepts `X25519` for servers without ML-KEM (§12, the
+owner, 2026-12-03, issue 727, comment 7394478561, Q6, "https + client switch"), which no case shows, since
+the build has no TLS.
 A client keeps a pool of connections, several to each host, as .NET's `SocketsHttpHandler` keeps
 one, each connection carrying one request at a time, as hyper's client `conn` carries it, and a
 response whose body is open holds its connection, so that two responses read side by side use two
