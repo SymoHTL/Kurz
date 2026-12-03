@@ -431,7 +431,7 @@ public enum CallKind
     RetryCount,
 
     /// <summary>
-    /// J14: the call the template of <c>every</c> makes of <c>EveryInterval</c>, a function of <c>std/</c> with no <c>pub</c>, lowered where
+    /// J15: the call the template of <c>every</c> makes of <c>EveryInterval</c>, a function of <c>std/</c> with no <c>pub</c> (J14), lowered where
     /// it stands: an interval of zero or less is <c>every-interval</c> at the use's line; <see cref="CallInfo.Function"/> is that function.
     /// </summary>
     EveryInterval,
@@ -805,18 +805,28 @@ public sealed class SemanticModel
     public LogSite LogSiteOf(CallExpression call) => logSites.TryGetValue(call, out var site) ? site : throw Missing("log call", call.Line);
 
     /// <summary>Whether the file holds a log call the checker read, so that the program reads <c>KURZ_LOG</c> at its start (P4).</summary>
-    public bool HasLogSites => logSites.Count > 0;
+    public bool HasLogSites => logSites.Keys.Any(c => !standIns.Contains(c));
 
     /// <summary>Whether the file holds a <c>spawn</c> the checker read, whose actor's crash writes a log line, so that the program reads <c>KURZ_LOG</c> at its start (P4, U24).</summary>
-    public bool Spawns => calls.Values.Any(i => i.Kind == CallKind.ClassNew && i.Target is ClassType { Symbol.IsActor: true });
+    public bool Spawns => calls.Any(p => !standIns.Contains(p.Key) && p.Value.Kind == CallKind.ClassNew && p.Value.Target is ClassType { Symbol.IsActor: true });
 
     /// <summary>Whether the file holds a <c>parallel</c> block of two or more statements, a form that splits its work, whose statements run on the worker threads, so that the program reads <c>KURZ_THREADS</c> at its start (Z1, U35).</summary>
     public bool Splits => parallels.Values.Any(s => s.Count > 1);
 
     /// <summary>Whether the file holds a call on <c>Stdin</c> the checker read, so that the program declares the handle of its standard input (S22).</summary>
-    public bool ReadsStdin => calls.Values.Any(i => i.Kind is CallKind.StdinLines or CallKind.StdinRead or CallKind.StdinReadLine or CallKind.StdinReadAll);
+    public bool ReadsStdin => calls.Any(p => !standIns.Contains(p.Key) && p.Value.Kind is CallKind.StdinLines or CallKind.StdinRead or CallKind.StdinReadLine or CallKind.StdinReadAll);
 
     internal void RecordLogSite(CallExpression call, LogSite site) => logSites[call] = site;
+
+    private readonly HashSet<CallExpression> standIns = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// J2: a call of the copy of a template that the checker reads where its keyword is declared, code no program runs, so that it sets
+    /// none of <see cref="HasLogSites"/>, <see cref="Spawns"/> and <see cref="ReadsStdin"/>, while a use of the keyword, which runs its
+    /// expansion, sets them: the check of <c>std/</c> reads <c>every</c>'s template, whose job is an actor, and a program that uses no
+    /// <c>every</c> reads no <c>KURZ_THREADS</c> and no <c>KURZ_LOG</c> for it.
+    /// </summary>
+    internal void RecordStandIn(CallExpression call) => standIns.Add(call);
 
     /// <summary>K18: whether the expression, a name inside the class or <c>T.F</c>, reads a <c>static</c> field, whose constant a read gives.</summary>
     public bool IsStaticField(Expression read, out StaticFieldSymbol field) => staticFields.TryGetValue(read, out field!);

@@ -37,8 +37,9 @@ and `ulong.MaxValue` a `ulong`, which folds as a literal does (T6), and
 stands where a constant does, a parameter's default (F12) among them)* A limit of `float` or
 `double` in a constant expression whose result leaves the type's range folds to the value IEEE 754
 gives it, an infinity or NaN among them, as every floating-point constant expression does and as C#
-folds it (§4, T6), so that `double.MaxValue * 2` is an infinity where `int.MaxValue * 2` is
-`constant-overflow`. Another type has neither: a
+folds it, so that `double.MaxValue * 2` is an infinity where `int.MaxValue * 2` is
+`constant-overflow` *(assumed, §4: T6's fold for a limit, which rests on the reading of each limit as a
+constant that folds as a literal does)*. Another type has no such limits: a
 member of a type's name that it does not have is `unknown-name`, as any such member is.
 
 Case: [types/number-limits.kz](../corpus/types/number-limits.kz)

@@ -462,8 +462,10 @@ public sealed partial class Checker
     /// a <c>break v</c> that leaves a <c>while</c> or a <c>for</c> is <c>break-value</c>, as Rust's E0571 is, and a value of no type, a call
     /// with a <c>void</c> success, is O10's error where the <c>loop</c> stands as a value; where it stands as a statement, which drops its
     /// value, such a call, an <c>attempt</c> or an <c>else</c> after one is read as a statement and gives the loop no value, as an arm of
-    /// <c>else</c> with a <c>void</c> success is a statement (O10), so that <c>retry</c>'s template takes a body with no value (J14; assumed:
-    /// the build's reading of section 8's loop that drops its value). A <c>break</c> with no value in a <c>loop</c> is kept for the loop to read.
+    /// <c>else</c> with a <c>void</c> success is a statement (O10), so that <c>retry</c>'s template takes a body with no value (C11, J14;
+    /// assumed: record section 9, the build's reading, the owner, 2026-12-02, issue 39, comment 7358749269 (Q3), "State the build's (Recommended)"): an <c>else</c> after a
+    /// call among them, and a <c>Crashed</c> that such an <c>attempt</c> leaves stays a case no arm lists, at the <c>break</c> (O9, O3, O1).
+    /// A <c>break</c> with no value in a <c>loop</c> is kept for the loop to read.
     /// </summary>
     private void CheckBreakValue(BreakStatement b, LoopExits loop)
     {
@@ -653,7 +655,7 @@ public sealed partial class Checker
                         DeclareElseName(ep, rest.Where(c => !handled.Any(h => IsCaseOf(c, h))).ToList(), arm.Line);
                         if (subject is not null)
                         {
-                            BindRegion(model.DeclarationOf(ep), subject, ep); // U12 (assumed): as the name of an arm's type joins the call's region
+                            BindRegion(model.DeclarationOf(ep), subject, ep); // U12, section 6: "An `else` binding joins the region of the call it takes a case of" (assumed: the checker's readings), as the name of an arm's type joins it
                         }
                     }
 

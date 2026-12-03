@@ -33,12 +33,12 @@ too:
 - The limit went to 1800 seconds, and the jobs' limits to 40 minutes for `compiler-windows` and
   `compiler-arm` and 50 for `gates`, so that the budget with each job's share still ends before its
   job's limit.
-- On 2026-12-02 the Windows job's run of the gate took 1073 to 1746 s on the heads of pull requests
-  705, 710 and 711 and on `main`: 1416 s and more than 1800 s on the same head `fd7306ca` (runs
-  46961874081 and 46966783186), 1566 s on `main` at `e0a1eb3` (run 46956035481). Two runs met the
-  1800 with no test named, on the heads `0adad2c2` (run 46937105718) and `fd7306ca` (run 46966783186,
-  whose head passed in run 46961874081). The `gates` job took up to 38 minutes of its 50 (run
-  46953607720).
+- On 2026-12-02 the Windows job's runs of the gate that passed took 1073 to 1916 s on the heads of
+  pull requests 705, 710, 711 and 712 and on `main`: 1416 s on the head `fd7306ca` (run 46961874081),
+  1566 s on `main` at `e0a1eb3` (run 46956035481), and 1916 s on pull request 712's head `51b2c0ef`
+  (run 46976241813), which had the budget of 2700. Two runs met the 1800 with no test named, on the
+  heads `0adad2c2` (run 46937105718) and `fd7306ca` (run 46966783186, the head that passed in 1416 s
+  in run 46961874081). The `gates` job took up to 38 minutes of its 50 (run 46953607720).
 - The limit went to 2700 seconds, and the jobs' limits to 50 minutes for `compiler-windows` and
   `compiler-arm` and 65 for `gates`, so that the budget with each job's share again ends before its
   job's limit.

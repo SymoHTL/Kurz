@@ -1,13 +1,9 @@
-// expect: error keyword-jump at 7
+// expect: error keyword-jump at 6
 // rules: J15
 
-// the body is a block the job runs apart from the use's function, so that a `return` in it cannot leave that function
-int Start() {
-    every 10ms {
-        return 1
-    }
-
-    return 0
+// the body is a block the job runs apart from the top-level code, so that a `return` in it cannot end the program there
+every 10ms {
+    return
 }
 
-print(Start())
+print(1)

@@ -1451,7 +1451,8 @@ public sealed partial class Parser
     /// C9, O5: the body of an arm that can give a value. One that opens with <c>match</c> is a <c>match</c> used as a value, with what follows it,
     /// as the value of a declaration reads it, where a statement's reading takes it as a <c>match</c> used as a statement (issue 709, comment
     /// 7354292191: the arms of a <c>match</c> used as a value and of a postfix <c>else</c>). Where the arm of a postfix <c>else</c> gives no value,
-    /// its success being <c>void</c>, the checker and the emitter read such a <c>match</c> as a statement (<c>Checker.CheckStatement</c>).
+    /// its success being <c>void</c> or no arm of such a <c>match</c> giving one (<c>MatchExpression.GivesValue</c>), the checker and the emitter
+    /// read such a <c>match</c> as a statement (<c>Checker.CheckStatement</c>).
     /// </summary>
     private Statement ParseValuedArmBody()
     {

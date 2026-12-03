@@ -430,7 +430,7 @@ public sealed partial class Checker
                 return null;
             case IndexExpression index:
                 {
-                    Push();
+                    Push(drops: true); // the place is read again where the target is no pointer
                     var target = CheckExpression(index.Target, null);
                     Pop(commit: false);
                     if (target.Type is PointerType)
@@ -582,6 +582,7 @@ public sealed partial class Checker
 
             if (target.Type is not PointerType)
             {
+                Dropped(captured);
                 NotSupported(a.Line, "an assignment into an index (M9)");
                 CheckLoosely(a.Target, a.Value);
                 return;
@@ -1754,7 +1755,7 @@ public sealed partial class Checker
     /// <summary>The values, places and block of one operand, read with their diagnostics dropped, so that the variables they use count as used (E1).</summary>
     private void ReadOperandLoosely(AsmOperand operand)
     {
-        Push();
+        Push(drops: true);
         foreach (var e in new[] { operand.Value, operand.Output })
         {
             if (e is not null && !IsDiscard(e))
@@ -1795,7 +1796,7 @@ public sealed partial class Checker
             var statements = d.BlockBody?.Statements ?? [];
             var line = statements.Count == 0 ? d.Line : statements.Skip(statements[0] is AsmStatement ? 1 : 0).First().Line;
             Report(ErrorIds.NakedBody, line, "the body of a `naked` function is one `asm` statement (R12)");
-            Push();
+            Push(drops: true);
             if (d.ExpressionBody is not null)
             {
                 CheckExpression(d.ExpressionBody, null);
@@ -1852,7 +1853,7 @@ public sealed partial class Checker
             frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = v.Line };
             if (!named)
             {
-                Push();
+                Push(drops: true);
                 CheckState(v);
                 Pop(commit: false);
                 continue;
@@ -1923,6 +1924,7 @@ public sealed partial class Checker
         readingConstant = reading;
         if (stateRead)
         {
+            Dropped(captured);
             Report(ErrorIds.StaticState, v.Line, $"the initial value of {what} is a constant expression, as F12 counts one for a default value, and a read of state is none (R13)");
             return Types.Error;
         }

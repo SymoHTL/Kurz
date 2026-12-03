@@ -49,8 +49,15 @@ public sealed partial class Checker
     private readonly Dictionary<string, VariableSymbol> statics = new(StringComparer.Ordinal); // R13: that state, which every function reaches, at the error type while its declaration is not checked
     private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
     private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a)); J2: or whose check at the declaration found an error (Q-G3 (a), comment 7352165437)
-    private readonly HashSet<KeywordDeclaration> stdKeywords = new(ReferenceEqualityComparer.Instance); // J14: the keywords of `std/` the file uses
-    private readonly HashSet<Block> stdUses = new(ReferenceEqualityComparer.Instance); // J14: the blocks the uses of those keywords fill, which RefuseRetryMessages reads
+    private readonly HashSet<KeywordDeclaration> stdKeywords = new(ReferenceEqualityComparer.Instance); // J14: the keywords `std/` declares, which every file reaches
+    private bool readsStd; // J14: the check of `std/` itself, the one file that declares a keyword of the words of `std/`'s keywords, whose `attempt`s read the `Crashed` it declares (StdType)
+    private readonly Dictionary<Block, (AttemptExpression First, AttemptExpression Second)> retryUses = new(ReferenceEqualityComparer.Instance); // J14: each use of `retry`, by the block it fills, with the two `attempt`s of its template's `loop`, which RefuseRetryMessages reads where a read of the use is kept (retryReads)
+    private readonly Dictionary<Block, List<List<Diagnostic>[]>> retryReads = new(ReferenceEqualityComparer.Instance); // E1, J14: for each use of `retry`, the lists of diagnostics open around each read of it; a read is dropped where one of its lists is (droppedLists)
+    private readonly HashSet<List<Diagnostic>> droppedLists = new(ReferenceEqualityComparer.Instance); // E1: each list of diagnostics its caller dropped whole (Pop, Dropped)
+    private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
+    private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
+    private readonly HashSet<Diagnostic> retryBody = new(ReferenceEqualityComparer.Instance); // J4, J14: what the body of a use of `retry` reported, which Once keeps as it stands
+    private readonly Stack<bool> dropped = new(); // E1: for each list of diagnostics Push opened, whether its caller drops the list whole
     private HashSet<string>? readByUse; // J2: the name slots of the template a stand-in check reads, whose variables V5 leaves to the block of a use (Q-G3 (a), "Every combination"; assumed: the build's reading)
     private readonly HashSet<KeywordExpression> usesThatEnd = new(ReferenceEqualityComparer.Instance); // J11, F3: the uses as an expression whose statements end before the value
     private readonly HashSet<KeywordExpression> entries = new(ReferenceEqualityComparer.Instance); // J12: the uses' values that fill a list a keyword names
@@ -383,13 +390,25 @@ public sealed partial class Checker
 
     private void NotSupported(int line, string construct) => Add(Diagnostic.NotSupported(line, construct));
 
-    /// <summary>Diagnostics of what follows go into a list of their own until <see cref="Pop"/>.</summary>
-    private void Push() => sinks.Push([]);
+    /// <summary>
+    /// Diagnostics of what follows go into a list of their own, which <see cref="Pop"/> closes; <paramref name="drops"/> where the caller drops the
+    /// list whole (E1), so that a use of <c>retry</c> read there is no use whose block the walk for messages reads (J14).
+    /// </summary>
+    private void Push(bool drops = false)
+    {
+        sinks.Push([]);
+        dropped.Push(drops);
+    }
 
     /// <summary>Ends the capture; the diagnostics are kept when <paramref name="commit"/>, dropped otherwise.</summary>
     private List<Diagnostic> Pop(bool commit)
     {
         var list = sinks.Pop();
+        if (dropped.Pop())
+        {
+            droppedLists.Add(list);
+        }
+
         if (commit)
         {
             foreach (var d in list)
@@ -400,6 +419,13 @@ public sealed partial class Checker
 
         return list;
     }
+
+    /// <summary>
+    /// E1: <paramref name="list"/>, which <see cref="Pop"/> gave back, dropped whole by a caller that decides it after the read, as the
+    /// <c>drops</c> of <see cref="Push"/> marks a list its caller drops whatever the read finds, so that a use of <c>retry</c> read into it
+    /// is no use whose block the walk for messages reads (J14).
+    /// </summary>
+    private void Dropped(List<Diagnostic> list) => droppedLists.Add(list);
 
     // ---- the passes ------------------------------------------------------------------------------
 
@@ -413,6 +439,7 @@ public sealed partial class Checker
         }
 
         stdKeywords.UnionWith(program.StdKeywords);
+        readsStd = std is null && program.Keywords.Any(k => Parser.StdKeywordWords.Contains(k.Word));
         DeclareKeywords(program.StdKeywords.Concat(program.Keywords)); // J11: before every expression, a use as an expression among them; J14: `std/`'s first
 
         // T15, D18, S1, C6, X7, H7: the data types of the case `string.FromUtf8` returns besides its string, of the case an enum's `From`
@@ -643,7 +670,7 @@ public sealed partial class Checker
         var unread = modifiedFunctions.Contains(f);
         if (unread)
         {
-            Push();
+            Push(drops: true);
         }
 
         check();
@@ -675,12 +702,12 @@ public sealed partial class Checker
     /// <summary>
     /// J12: a template with <c>into</c> that ends in a call with no value is <c>keyword-place</c> at the keyword's declaration, with J11's
     /// text (record section 9, Q38 (a) of comment 7249420175, which names the call with no value), once for each keyword, whether or not
-    /// the file uses the keyword, as J8 reads a template where it is declared (Q20 (a), "At declaration, as now"; assumed: the build's
-    /// reading of "once"), and a use of it as an expression reports its own
+    /// the file uses the keyword, as J8 reads a template where it is declared (Q20 (a) of comment 7240123573, "At declaration, as now": a
+    /// template "is read once where it is declared"), and a use of it as an expression reports its own
     /// <c>keyword-entry</c> beside it (the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line"). The template's
     /// value is read there once, on a copy of the template, its expression slots
-    /// variables of their types, as a function's parameters are, in a capture of its own whose diagnostics are dropped, since each use
-    /// reports its own (E1); a keyword whose template names a variable of the file reports nothing more (J7).
+    /// variables of their types, as a function's parameters are, in a capture of its own whose diagnostics are dropped, since the check
+    /// at the declaration reports them (<see cref="StandIn"/>, J2); a keyword whose template names a variable of the file reports nothing more (J7).
     /// </summary>
     private void RefuseEntriesWithoutValue()
     {
@@ -714,7 +741,7 @@ public sealed partial class Checker
 
         var around = frame;
         frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel };
-        Push();
+        Push(drops: true);
         try
         {
             PushScope();
@@ -750,8 +777,9 @@ public sealed partial class Checker
     /// </summary>
     private void CheckTemplates()
     {
-        // J14: a template of `std/` is checked at its uses alone, since `std/` and the runtime are checked with no `Crashed` (U46)
-        foreach (var keyword in keywordsByWord.Values.Where(k => !k.Broken && !k.Std && !keywordsRefused.Contains(k.Word)))
+        // J14: a template of `std/` is checked once, at its declaration in the check of `std/`, which reads the `Crashed` that `std/`
+        // declares (StdType), and not again in each file that reaches it (the owner, 2026-12-02, issue 39, comment 7359178582, "At declaration")
+        foreach (var keyword in keywordsByWord.Values.Where(k => !k.Broken && !stdKeywords.Contains(k) && !keywordsRefused.Contains(k.Word)))
         {
             var reported = new HashSet<Diagnostic>();
             foreach (var d in StandIn(keyword, keyword.Template).Where(reported.Add))
@@ -776,20 +804,37 @@ public sealed partial class Checker
     /// slots variables of their types, as a function's parameters are (<see cref="TemplateValue"/>), each block slot an empty block, the
     /// block of a use that writes nothing, and a name slot's variable never <c>unused-variable</c>, since the block of a use may read it
     /// (Q-G3 (a), "Every combination"; assumed: the build's readings of each slot). A template that ends in an expression ends in its value
-    /// (J11), read as <see cref="TemplateValue"/> reads it, and a statement that is a call, an <c>else</c>, an <c>attempt</c> or a
-    /// <c>match</c> as a statement. The names the template declares are its own, fresh at each use (J7), so that no name of the top-level
+    /// (J11), read as <see cref="TemplateValue"/> reads it, and a statement that is a call, an <c>else</c>, an <c>attempt</c>, a
+    /// <c>match</c> or a <c>loop</c> as a statement, a <c>loop</c> since its breaks' values can be the values of the blocks a use writes,
+    /// as <c>retry</c>'s are (C11, J14), and a use of another keyword whose template ends in one of them as that use as a statement. The
+    /// names the template declares are its own, fresh at each use (J7), so that no name of the top-level
     /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)).
     /// </summary>
     private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template)
     {
         var slots = Parser.Slots(keyword.Pattern).ToList();
         var blocks = slots.Where(s => s.Kind is KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-        var read = SyntaxCopy.Copy(Parser.EndingInValue(template), (_, _) => null, (s, _) => s is ExpressionStatement { Expression: NameExpression n } && blocks.Contains(n.Name) ? new Block(s.Line, [], s.Line) : null);
-        var value = read.Statements is [.., ExpressionStatement { Expression: var last }] && Unwrap(last) is not (CallExpression or ElseExpression or AttemptExpression or MatchExpression) ? last : null;
+        static bool AsStatement(Block b) => b.Statements is [.., ExpressionStatement { Expression: var last }] && Unwrap(last) switch
+        {
+            CallExpression or ElseExpression or AttemptExpression or MatchExpression or LoopExpression => true,
+            KeywordExpression k => AsStatement(k.Expansion), // a use of another keyword that ends in one, read as its use as a statement is
+            _ => false,
+        };
+
+        var ending = Parser.EndingInValue(template);
+        var read = SyntaxCopy.Copy(AsStatement(ending) ? template : ending, (_, _) => null, (s, _) => s is ExpressionStatement { Expression: NameExpression n } && blocks.Contains(n.Name) ? new Block(s.Line, [], s.Line) : null);
+        var value = read.Statements is [.., ExpressionStatement { Expression: var last }] && !AsStatement(read) ? last : null;
+        SyntaxCopy.Walk(read, e =>
+        {
+            if (e is CallExpression call)
+            {
+                model.RecordStandIn(call); // the copy no program runs: its calls set no flag of what the program reads at its start
+            }
+        });
         var around = (frame, readByUse);
         frame = new Frame { ReturnType = Types.Void, Line = keyword.Line };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-        Push();
+        Push(drops: true);
         try
         {
             PushScope();
@@ -836,20 +881,21 @@ public sealed partial class Checker
     /// J7: the block a use of a keyword fills, whose template's free names resolve among the functions and the types of the file alone,
     /// so that a variable or a member around the use that one of them names is no capture but <c>unknown-name</c> at the use (rule 6;
     /// record section 9, Q26 (a)): a function's or a type's name is never a variable's (V9), so only a variable or a member can take one.
-    /// The block of a keyword refused at its declaration is read with what it reports dropped (E1).
+    /// The block of a keyword refused at its declaration, and of a keyword of <c>std/</c> in a file read without <c>std/</c>, is read with
+    /// what it reports dropped (E1).
     /// </summary>
     private Flow CheckExpansion(Block b, KeywordDeclaration keyword)
     {
-        if (keywordsRefused.Contains(keyword.Word))
+        if (keywordsRefused.Contains(keyword.Word) || WithoutStd(b.Line, keyword))
         {
-            Push();
+            Push(drops: true);
             var refused = CheckBlock(b);
             Pop(commit: false);
             return refused;
         }
 
         ReadsNoVariable(b, keyword);
-        if (!StdUse(b, keyword))
+        if (!RetryUse(b, keyword))
         {
             return CheckBlock(b);
         }
@@ -860,79 +906,204 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// J14: a use of a keyword of <c>std/</c>, whose block <see cref="RefuseRetryMessages"/> reads once every body is checked, and whose
-    /// diagnostics go into a list of their own until <see cref="Once"/>. False for a keyword of the file.
+    /// J14: a use of a keyword of <c>std/</c> in a file read without <c>std/</c>, which declares the function its template calls and
+    /// <c>Crashed</c>, is <c>not supported</c> at the use, as <c>attempt { ... }</c> is there (U46; assumed: Q7 of the product pass, issue 39,
+    /// comment 7355629429). False for a file read with <c>std/</c> and for a keyword of the file.
     /// </summary>
-    private bool StdUse(Block b, KeywordDeclaration keyword)
+    private bool WithoutStd(int line, KeywordDeclaration keyword)
     {
-        if (!stdKeywords.Contains(keyword))
+        if (std is not null || !stdKeywords.Contains(keyword))
         {
             return false;
         }
 
-        stdUses.Add(b);
+        NotSupported(line, $"`{keyword.Word}`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls (J14)");
+        return true;
+    }
+
+    /// <summary>
+    /// J4, J14: a use of <c>retry</c>, whose template's <c>loop</c>, the last statement of the block the use fills, holds two <c>attempt</c>s:
+    /// the first runs the body and the second a copy of it (J4), so that what the second reports again of the body is dropped
+    /// (<see cref="AttemptResult"/>), and the first is the one <see cref="RefuseRetryMessages"/> reads, where the use's check is kept. The two
+    /// are found by their place in the <c>loop</c>, so that an <c>attempt</c> of the count, bound before the template's code (J5), or of the
+    /// body is neither. A use of a keyword of the file, or of another keyword of <c>std/</c>, is no such use: false. True for a use of
+    /// <c>retry</c>, whose diagnostics go into a list of their own, which <see cref="Once"/> closes.
+    /// </summary>
+    private bool RetryUse(Block b, KeywordDeclaration keyword)
+    {
+        if (!stdKeywords.Contains(keyword) || keyword.Word != "retry" || b.Statements is not [.., ExpressionStatement { Expression: LoopExpression loop }])
+        {
+            return false; // a use whose error the parser reported fills no `loop` (E1)
+        }
+
+        var attempts = new List<AttemptExpression>();
+        SyntaxCopy.Copy(loop.Body, (e, _) =>
+        {
+            if (e is not AttemptExpression a)
+            {
+                return null;
+            }
+
+            attempts.Add(a);
+            return a; // what stands inside it is the body's
+        });
+        if (attempts is not [var first, var second])
+        {
+            throw new InvalidOperationException($"the `loop` of the template of `retry` at line {b.Line} holds {attempts.Count} `attempt`s, where the checker reads two");
+        }
+
+        retryFirsts[first] = first;
+        retryFirsts[second] = first;
+        retryUses[b] = (first, second);
+        if (!retryReads.TryGetValue(b, out var reads))
+        {
+            retryReads[b] = reads = [];
+        }
+
+        reads.Add([.. sinks]);
         Push();
         return true;
     }
 
     /// <summary>
-    /// J4, J14: the diagnostics of a use of a keyword of <c>std/</c>, each kept once: the template of <c>retry</c> puts the body in two
-    /// <c>attempt</c>s, the second a copy of the first (J4), and an error of the body is one error at its line (E1; assumed: the build's
-    /// reading).
+    /// J4, J14: the diagnostics of a use of <c>retry</c>: what its template reports of itself, at the use's line (E1), each once, since the
+    /// two <c>break</c>s of its <c>loop</c> report alike; what the body reports stands as <see cref="AttemptResult"/> left it, two errors of
+    /// the body that are alike among them.
     /// </summary>
     private void Once()
     {
-        foreach (var d in Pop(commit: false).Distinct())
+        var seen = new HashSet<Diagnostic>();
+        foreach (var d in Pop(commit: false))
         {
-            Add(d);
+            if (retryBody.Contains(d) || seen.Add(d))
+            {
+                Add(d);
+            }
         }
     }
 
     /// <summary>
-    /// J14: a message to an actor that the block of a use of <c>retry</c> sends, a call that waits or a <c>send</c>, of its own or of a
-    /// function or a method of the file that it calls, at any depth, is <c>not supported</c> at the line of the block's call, since how the
+    /// J14: a message to an actor that the body of a use of <c>retry</c> sends, a call that waits or a <c>send</c>, of its own or of a
+    /// function or a method of the file that it calls, at any depth, is <c>not supported</c> at the line of the body's call, since how the
     /// calls of its attempts are told apart is open (record section 9, the owner, issue 667, comment 7247937713, "No actor messages in
-    /// body"; section 14). The body of a lambda value that the block calls, which no call names, and of a function of <c>std/</c> are not
-    /// read (assumed: the build's reading). The first <c>attempt</c> of the expansion holds the block; the second holds a copy of it.
+    /// body"; section 14); so is a call of a lambda value there, whose body the walk does not read (the owner, 2026-12-02, issue 39, comment
+    /// 7355261565, "Refuse the call"). The walk reads the first <c>attempt</c> of the use's <c>loop</c> (<see cref="RetryUse"/>), which runs
+    /// the body; the second runs a copy of it, and a use inside that copy is the copy of a use inside the body, each of whose calls the walk
+    /// of that use reads once. A lambda literal that is only defined is not read: a call of its value runs it, and the walk refuses that
+    /// call; a literal passed to a call that no function of the file answers, a call of <c>std/</c> or of the build, which runs it there, is
+    /// read, and a lambda value that is no literal, passed to such a call, is refused as a call of it; and a function of <c>std/</c> is not
+    /// read (assumed: the build's readings).
     /// </summary>
     private void RefuseRetryMessages()
     {
-        foreach (var use in stdUses)
+        var copies = new HashSet<Block>(ReferenceEqualityComparer.Instance);
+        foreach (var (_, second) in retryUses.Values)
         {
-            AttemptExpression? first = null;
-            SyntaxCopy.Walk(use, e => first ??= e as AttemptExpression);
-            if (first is null)
+            SyntaxCopy.Copy(
+                second.Body,
+                (e, _) =>
+                {
+                    if (e is KeywordExpression k && retryUses.ContainsKey(k.Expansion))
+                    {
+                        copies.Add(k.Expansion);
+                    }
+
+                    return null;
+                },
+                (s, _) =>
+                {
+                    if (s is Block b && retryUses.ContainsKey(b))
+                    {
+                        copies.Add(b);
+                    }
+
+                    return null;
+                });
+        }
+
+        foreach (var (use, (first, _)) in retryUses)
+        {
+            if (copies.Contains(use) || retryReads[use].All(lists => lists.Any(droppedLists.Contains)))
             {
-                continue;
+                continue; // E1: a use whose every read was dropped reports nothing
             }
 
-            foreach (var call in CallsIn(first.Body))
+            foreach (var call in Runs(first.Body))
             {
-                if (Message(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is { } through)
+                if (Refused(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is not { } found)
                 {
-                    NotSupported(call.Line, through.Length == 0
-                        ? "a message to an actor in the block of `retry`, whose attempts' calls no rule tells apart (J14, section 14)"
-                        : $"a message to an actor in the block of `retry`, through `{through}`, whose attempts' calls no rule tells apart (J14, section 14)");
+                    continue;
                 }
+
+                var through = found.Through.Length == 0 ? string.Empty : $" through `{found.Through}`,";
+                NotSupported(call.Line, $"{found.What} in the block of `retry`,{through} {found.Why}");
             }
         }
 
-        static List<CallExpression> CallsIn(Statement s)
+        // the function of the file a call runs, whose calls the walk reads; null for a call of `std/` or of the build, and for no function
+        FunctionSymbol? Answered(CallExpression call) =>
+            model.HasCall(call) && model.CallOf(call) is { Kind: CallKind.Function or CallKind.Method or CallKind.DataMethod, Function: { Declaration: { } d } f } && model.HasFunction(d)
+                ? f : null;
+
+        // the calls a block runs where it stands: of a lambda literal, only one passed to a call that no function of the file answers, which
+        // runs it there; of a use of `retry` inside it, none, since the walk of that use reads them
+        List<CallExpression> Runs(Block block)
         {
             var calls = new List<CallExpression>();
-            SyntaxCopy.Walk(s, e =>
-            {
-                if (e is CallExpression c)
-                {
-                    calls.Add(c);
-                }
-            });
+            Read(block);
             return calls;
+
+            void Read(Block b) => SyntaxCopy.Copy(b, Visit, (s, _) => s is Block use && retryUses.ContainsKey(use) ? s : null);
+
+            Expression? Visit(Expression e, Func<Expression, Expression> inner)
+            {
+                if (e is LambdaExpression || (e is KeywordExpression k && retryUses.ContainsKey(k.Expansion)))
+                {
+                    return e;
+                }
+
+                if (e is not CallExpression call)
+                {
+                    return null;
+                }
+
+                calls.Add(call);
+                if (Answered(call) is not null)
+                {
+                    return null; // its lambda literals are only defined: the function's own calls of them are calls of lambda values
+                }
+
+                inner(call.Callee);
+                foreach (var argument in call.Arguments)
+                {
+                    if (Unwrap(argument.Value) is not LambdaExpression l)
+                    {
+                        inner(argument.Value);
+                    }
+                    else if (l.ExpressionBody is { } value)
+                    {
+                        inner(value);
+                    }
+                    else if (l.BlockBody is { } body)
+                    {
+                        Read(body);
+                    }
+                }
+
+                if (call.Within is { } within)
+                {
+                    inner(within);
+                }
+
+                return call;
+            }
         }
 
-        // the empty text for a message the call sends itself, the name of the function it calls that sends one, null for none
-        string? Message(CallExpression call, HashSet<FunctionSymbol> seen)
+        // what the call runs that the walk refuses, and the function of the file it calls that runs it, empty for the call itself; null for none
+        (string What, string Why, string Through)? Refused(CallExpression call, HashSet<FunctionSymbol> seen)
         {
+            const string apart = "whose attempts' calls no rule tells apart (J14, section 14)";
+            const string unread = "whose body the walk for messages to actors does not read (J14)";
             if (!model.HasCall(call))
             {
                 return null;
@@ -941,26 +1112,27 @@ public sealed partial class Checker
             var info = model.CallOf(call);
             if (info.Kind is CallKind.ActorCall or CallKind.ActorSend)
             {
-                return string.Empty;
+                return ("a message to an actor", apart, string.Empty);
             }
 
-            if (info.Kind is CallKind.Function or CallKind.Method or CallKind.DataMethod && info.Function is { Declaration: { } d } f && seen.Add(f))
+            if (info.Kind == CallKind.Value)
             {
-                var calls = new List<CallExpression>();
-                SyntaxCopy.Walk(d, e =>
-                {
-                    if (e is CallExpression c)
-                    {
-                        calls.Add(c);
-                    }
-                });
-                if (calls.Any(c => Message(c, seen) is not null))
-                {
-                    return f.Name; // `seen` keeps a call of itself, at any depth, from walking it again
-                }
+                return ("a call of a lambda value", unread, string.Empty);
             }
 
-            return null;
+            if (Answered(call) is { Declaration: { } d } f)
+            {
+                if (!seen.Add(f))
+                {
+                    return null; // a call of itself, at any depth, is walked once
+                }
+
+                var body = d.BlockBody ?? new Block(d.Line, d.ExpressionBody is { } e ? [new ExpressionStatement(d.Line, e)] : [], d.Line);
+                return Runs(body).Select(c => Refused(c, seen)).FirstOrDefault(r => r is not null) is { } found ? (found.What, found.Why, f.Name) : null;
+            }
+
+            return call.Arguments.Any(a => Unwrap(a.Value) is not LambdaExpression && model.HasType(a.Value) && model.TypeOf(a.Value).Type is FunctionType)
+                ? ("a lambda value passed to a call of `std/` or of the build, which calls it", unread, string.Empty) : null;
         }
     }
 
@@ -1002,16 +1174,16 @@ public sealed partial class Checker
         var keyword = b.Expands is { } word && keywordsByWord.TryGetValue(word, out var declared) ? declared
             : throw new InvalidOperationException($"the use as an expression at line {k.Line} fills no keyword the checker read");
 
-        var refused = keywordsRefused.Contains(keyword.Word);
-        var std = false;
+        var refused = keywordsRefused.Contains(keyword.Word) || WithoutStd(k.Line, keyword);
+        var retry = false;
         if (refused)
         {
-            Push();
+            Push(drops: true);
         }
         else
         {
             ReadsNoVariable(b, keyword);
-            std = StdUse(b, keyword);
+            retry = RetryUse(b, keyword);
         }
 
         PushScope();
@@ -1038,7 +1210,7 @@ public sealed partial class Checker
         blockDepth--;
         PopNested();
         PopScope();
-        if (std)
+        if (retry)
         {
             Once();
         }
@@ -1068,7 +1240,7 @@ public sealed partial class Checker
     /// <summary>
     /// J11, F3: the expressions a statement runs on every path, before what it does itself, of the statements this reads alone: an
     /// expression statement's expression, a declaration's value, an assignment's target and value, and the condition of an <c>if</c> and of
-    /// a <c>while</c>. A <c>match</c>'s subject and a <c>for</c> loop's collection are not read (the build's reading), so a use that ends
+    /// a <c>while</c>. A <c>match</c>'s subject and a <c>for</c> loop's collection are not read (assumed: the build's reading, J11), so a use that ends
     /// there leaves its statement completing.
     /// </summary>
     private static IEnumerable<Expression> Runs(Statement statement) => statement switch
@@ -1087,7 +1259,8 @@ public sealed partial class Checker
     /// alone: a parenthesis, the operand of a unary operator, both operands of a binary one, a conditional's condition, a call's callee
     /// and arguments, a member's target and an index; never through what runs on some paths alone, the right side of <c>&amp;&amp;</c>,
     /// <c>||</c> and <c>??</c>, the sides of a conditional, what a chain of <c>?.</c> or <c>?[</c> skips and a lambda's body. Any other form,
-    /// a list's items and a string's holes among them, is not read (the build's reading), so a use that ends there leaves it completing.
+    /// a list's items and a string's holes among them, is not read (assumed: the build's reading, J11), so a use that ends there leaves
+    /// it completing.
     /// </summary>
     private bool EndsAlways(Expression e) => e switch
     {
@@ -1175,8 +1348,9 @@ public sealed partial class Checker
     /// T6 folds it as it folds literals, in the order the value computes them (§4, H4), and the constants recorded for the emitter (the
     /// owner, 2026-12-02, issue 39, comment 7338240726, on comment 7328350851, "Lay out both as data"); a default its arguments leave to a slot is read as an
     /// argument is (D11). An initializer that reads a field which holds no such constant, or that folds to none, needs code at run time
-    /// *(assumed: the build's readings, as Q34 (a) reads a call's value)*. A generic <c>data</c> type with a body is refused at its
-    /// declaration, before an entry reaches this fold, and its test of <c>IsGeneric</c> is a guard alone.
+    /// *(assumed: the build's readings, as Q34 (a) reads a call's value)*. The body of a generic <c>data</c> type is <c>not supported</c>
+    /// at its first member (D16, T19, a limit of this build, <see cref="DeclareDataBodies"/>), before an entry reaches this fold, and its test of
+    /// <c>IsGeneric</c> is a guard alone.
     /// </summary>
     private bool FoldBody(CallExpression c, CallInfo info, IReadOnlyDictionary<string, Constant?> known)
     {
@@ -1230,7 +1404,7 @@ public sealed partial class Checker
     {
         var around = frame;
         frame = new Frame { ReturnType = Types.Void, Line = line, Reserved = reservedTopLevel, Folding = bound };
-        Push();
+        Push(drops: true);
         Typed typed;
         try
         {
@@ -2980,9 +3154,9 @@ public sealed partial class Checker
 
             case ExpressionStatement { Expression: MatchExpression m } e:
                 {
-                    // issue 709: a `match` that opens an arm of a postfix `else` and gives the arm no value, its success `void` or its every arm
-                    // leaving, is a `match` used as a statement, as a build of `main` read it (the parser, ParseValuedArmBody), and ends where
-                    // a `match` statement does
+                    // issue 709: a `match` that opens an arm of a postfix `else` and gives the arm no value, its success `void` or no arm of it
+                    // giving one (MatchExpression.GivesValue), is a `match` used as a statement, as a build of `main` read it (the parser,
+                    // ParseValuedArmBody), and ends where a `match` statement does
                     var result = CheckMatch(m.Subject, m.Arms, isExpression: false, expected: null, m.Line);
                     RecordThrough(e.Expression, new Typed(result.Type));
                     return result.Exhaustive && result.AllArmsEnd ? Flow.Ends : Flow.Completes;
@@ -3171,7 +3345,7 @@ public sealed partial class Checker
                 if (blockDepth > 0)
                 {
                     NotSupported(f.Line, "a function declared inside a block (F1, F6)"); // the top level's are declared in the first passes
-                    Push();
+                    Push(drops: true);
                     ReadNestedFunction(f); // what stands inside is read with its diagnostics dropped, so that the variables it reads count as used (E1)
                     Pop(commit: false);
                 }
@@ -3181,7 +3355,7 @@ public sealed partial class Checker
                 if (blockDepth > 0)
                 {
                     NotSupported(t.Line, "a type declared inside a block (D1, F6)");
-                    Push();
+                    Push(drops: true);
                     ReadNestedType(t);
                     Pop(commit: false);
                 }
@@ -3202,7 +3376,7 @@ public sealed partial class Checker
     /// <summary>R11: the values, places and blocks of an <c>asm</c>'s operands, read with their diagnostics dropped, so that the variables they use count as used (E1).</summary>
     private void ReadAsmLoosely(AsmStatement a)
     {
-        Push();
+        Push(drops: true);
         foreach (var operand in a.Operands)
         {
             foreach (var e in new[] { operand.Value, operand.Output })
@@ -3441,7 +3615,8 @@ public sealed partial class Checker
     /// <summary>V8: an assignment where the name is visible, a declaration where it is not; F16 inside a top-level function.</summary>
     private void CheckAssignOrDeclare(AssignOrDeclare a)
     {
-        // Z3: a stand-in of a `parallel` block gives way, and the name declares a variable of this scope
+        // Z2: a stand-in of a `parallel` block, of a name a statement written after this one declares, gives way, and the name declares a
+        // variable of this scope, the statement's own (assumed, section 6: the build's reading, which Z2 states)
         var (variable, captured) = Lookup(a.Name, capture: false).Variable is { } met && StandsIn(met) ? ((VariableSymbol?)null, false) : Lookup(a.Name);
         if (variable is not null && ReferenceEquals(variable, model.Arguments))
         {
@@ -3750,7 +3925,7 @@ public sealed partial class Checker
     /// <summary>Reads the parts of a statement the checker does not read, with their diagnostics dropped, so that the variables they use count as used (E1).</summary>
     private void CheckLoosely(params Expression[] expressions)
     {
-        Push();
+        Push(drops: true);
         foreach (var e in expressions)
         {
             CheckExpression(e, null);

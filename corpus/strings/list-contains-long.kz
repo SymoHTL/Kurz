@@ -1,0 +1,8 @@
+// expect: error narrowing-conversion at 8
+// rules: X14
+
+// an argument of another type than the item's converts as an argument to the item's type does, and a `long` narrows to an `int`
+// only through a conversion (T7)
+xs = [1, 2]
+long n = 1
+print(xs.Contains(n))

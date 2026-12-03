@@ -978,6 +978,15 @@ s = Find(true)
 print(xs.Contains(s))
 ```
 
+Case: [strings/list-contains-long.kz](../corpus/strings/list-contains-long.kz)
+```kurz
+// an argument of another type than the item's converts as an argument to the item's type does, and a `long` narrows to an `int`
+// only through a conversion (T7)
+xs = [1, 2]
+long n = 1
+print(xs.Contains(n))
+```
+
 ### X10 (decided, §12) Where the error line of `not-char-boundary` names the position
 
 The position of the cut stands on the line below the error line, where the text of a `throw` stands
@@ -1330,7 +1339,8 @@ values of the selector: its `null` would not say whether the list was empty, whe
 nullable type skips the nulls *(assumed, §12: the reading of Q-D2 and Q-D4 of comment 7256204901, whose
 types are the number types and the types `<` orders, and `<` takes no nullable operand)*. An `enum` that
 numbers none is `enum-number` for `Min`, `Max` and a key of `OrderBy`, and so is its nullable form as a
-key of `OrderBy`, as a sort of its values is (X8) *(assumed, §12: the build's reading)*.
+key of `OrderBy`, as a sort of its values is (X8), while `Min` and `Max` of its nullable form, items or
+values of the selector, are `type-mismatch`, as of any nullable type *(assumed, §12: the build's reading)*.
 
 Case: [strings/list-min-of-enums-without-numbers.kz](../corpus/strings/list-min-of-enums-without-numbers.kz)
 ```kurz

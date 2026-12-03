@@ -90,12 +90,13 @@ the same comment, Q-G2 (a), "J7's reading"). A group that names no optional part
 `syntax` at its line, and a group inside a group is `not supported`, as an optional part inside another
 *(assumed: the product pass's default, comment 7258061080, item 5)*. A slot of the part keeps its reading
 outside a group, an empty block for a block slot and the template's own variable for a name slot where the
-part is left out (J7); a `[` whose first word is a core word that starts no expression, one of `if`,
-`while`, `for`, `else`, `return`, `throw`, `break`, `continue`, `data`, `class`, `interface`, `enum`,
-`flags`, `raw`, `use`, `with` and `in` (L12, L18), names no part where no part starts with that word,
-and a group that no `]` closes is `syntax` at its line, while a `[` whose first word is any other word that
-no part starts with, another core word such as `pub` or `static` among them, is a list or an index, read as
-it is outside a template; and the template is read at its declaration with the code of every group in it
+part is left out (J7); a `[` whose first word is one of `if`, `while`, `for`, `else`, `return`,
+`throw`, `break`, `continue`, `data`, `class`, `interface`, `enum`, `flags`, `raw`, `use`, `with` and
+`in`, the closed list of the core words that the build refuses as `syntax` where an expression stands
+(L12, L18), names no part where no part starts with that word, and a group that no `]` closes is `syntax`
+at its line, while a `[` whose first word is any other word that no part starts with, a core word outside
+that list such as `pub` or `static` among them, though it starts no expression either, is a list or
+an index, read as it is outside a template; and the template is read at its declaration with the code of every group in it
 (J8), so that an error that read finds in that code is the declaration's *(assumed: the build's readings)*.
 A word that two parts start with names no one part, `syntax` at the group (§9, the owner, 2026-12-02, issue
 667, comment 7338241330, "`syntax` at the group"). The template is also read and
@@ -105,22 +106,24 @@ with every group has not is the declaration's, at its line in the template, once
 parts of the smallest set that has it, and each use of the keyword reports nothing more (E1) (§9, the
 owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination"). The language sets no
 bound on the parts that groups name, as Rust's macros set none, and this build says `not supported` at a
-declaration whose groups name more than 8 parts, at most 255 checks, at the line of the keyword's word, a
+declaration whose groups name more than 8 parts, at most 256 checks, at the line of the keyword's word, a
 limit of this build (§9, the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8
 (Recommended)"). The check reads each expression slot as a parameter of its type and each block slot as an
 empty block, so that neither an expression slot's parameter nor a name slot's variable is `unused-variable`
-there (V13), and a template that ends in an expression as ending in its value (J11); the check with a set of
+there (V13), and a template that ends in an expression as ending in its value (J11), but for a `loop` at its
+end, or a use of another keyword whose template ends in one, read as a statement, since the values of its
+breaks can be the values of the blocks a use writes, as `retry`'s are (C11); the check with a set of
 groups left out reports no error of the read (J8) a second time; and where sets of one size have one error,
 its text names the first of them, the sets of one size taken in the order of the numbers their parts make,
 each part a bit, the part that a group of the template names first the lowest *(assumed: the build's
-readings)*. An error that only the check of the code with every group finds, such as a type error in the
+readings)*. An error that the check of the code with every group finds, such as a type error in the
 template's own code, is the declaration's too, once, at its line in the template, whether a file uses the
 keyword or not, and each use reports nothing more (E1): the check takes all 2^n sets of the parts, the set
 with every group among them (§9, the owner, 2026-12-02, issue 39, comment 7352165437, "The declaration's,
 once (Recommended)"), and a template with no group its one set *(assumed: the build's reading of 2^n with
-n = 0)*. A template of `std/` is checked at its uses alone, not at its declaration, since `std/` itself and
-the runtime's files are checked as files read without `std/`, which declares `Crashed`, where the `attempt`
-of `retry`'s template (J14) is `not supported` (U46), so that an error of such a template is each use's *(assumed: a limit of this build)*.
+n = 0)*. A template of `std/` is checked so too, once, at its declaration, the check of `std/` reading the
+`Crashed` that `std/` declares (U46), and each file that uses its keyword (J14) reports nothing more (§9,
+the owner, 2026-12-02, issue 39, comment 7359178582, "At declaration (Recommended)").
 
 Case: [keywords/slot-named-nowhere.kz](../corpus/keywords/slot-named-nowhere.kz)
 ```kurz
@@ -310,9 +313,9 @@ repeat {
 
 Case: [keywords/retry-no-else.kz](../corpus/keywords/retry-no-else.kz)
 ```kurz
-// the part `else` is required, so that a use with no `else` matches no pattern
+// a use with no `else` leaves the pattern where the word `else` was expected, after the body's `}`, at that line (J3, E1)
 x = retry 2 {
-    print(1)
+    1
 }
 print(x)
 ```
@@ -758,8 +761,12 @@ a member after `.` or `?.` and of a field after `with` or `equal by`, `s.retry` 
 where no use of it as an expression starts (J11), so that `twice(3)` of a keyword `twice <int n>` is a use
 *(assumed, §9: Q30 (a) and Q2 of 2026-11-29 read together)*.
 Since `std/` declares `retry` (J14) and `every` (J15), each word starts a use where a use of a file's keyword starts (J3,
-J11), so that `retry(3)` and `every(3)` at the start of a statement are uses that lack their parts, `keyword-no-match`,
-as a use of a file's keyword is *(assumed: §9, R3 of the product pass, issue 667, comment 7342498754, read for `every` as for `retry`)*.
+J11), so that where an expression stands it is `reserved-word` only where no use of it starts, as a
+file's keyword is: `retry(3)` and `every(3)` at the start of a statement, and `while retry {`, where a
+`{` follows the word in the condition before the block of an `if`, a `while`, a `for` or a `match`, are
+uses that lack their parts, `keyword-no-match` (J3), as a use of a file's keyword is, and the word stays
+`reserved-word` where a name is declared *(assumed: §9, R3 of the product pass, issue 667, comment
+7342498754, read for `every` as for `retry`)*.
 
 Case: [keywords/core-word.kz](../corpus/keywords/core-word.kz)
 ```kurz
@@ -852,7 +859,15 @@ default of a constant type parameter, `<const int N = seven>`, which refuses it 
 (F12, T35), as a parameter's default does, each at the line of the default, and the condition of a
 `const assert`, which refuses it with `not supported` at the `const assert`'s line, as a condition beyond
 what the build evaluates while the program compiles (T37); a use with no value is `syntax` at the line where
-the use starts.)*
+the use starts.)* A use as an expression whose statements end on every path, through a `return` among
+them, ends the statement that holds it where that statement runs the use on every path, as a block
+statement that ends does (F3) *(assumed, §9: the build's reading: a statement runs it in an expression
+statement's expression, a declaration's value, an assignment's target and value and the condition of an
+`if` and of a `while`, through a parenthesis, the operand of an operator, a conditional's condition, a
+call's callee and arguments, a member's target and an index; a `match`'s subject, a `for` loop's
+collection, a list's items, a string's holes, and what runs on some paths alone, the right side of `&&`,
+`||` and `??`, the sides of a conditional, what a chain of `?.` or `?[` skips and a lambda's body, are
+not read, so that a use that ends there leaves its statement completing)*.
 
 Case: [keywords/expression-value.kz](../corpus/keywords/expression-value.kz)
 ```kurz
@@ -957,7 +972,8 @@ a name the use's expansion bound to such a value, a slot's value among them; and
 nothing, one that reads no variable outside its parameters, since a lambda captures every variable around
 it that it reads, a top-level variable of the file among them (F11). Any other entry is
 `keyword-entry-value` at its use: a call of a function, a lambda that captures a variable, an operator on
-a name that holds no constant T6 folds, `n * 2` and `-n` of a slot `n`, a string with a hole, `"/{p}"`, and
+a name, `n * 2` and `-n` of a slot `n`, since a name the use's expansion binds, a slot's among them, takes
+no part in T6's fold, whatever value the use writes for it, a string with a hole, `"/{p}"`, and
 a member read that T6 does not fold, `r.Path`, while `int.MaxValue - 1` is a constant T6 folds (T2)
 *(assumed: the build's reading of where a value the build computes ends)*. An entry of another type than
 the list's items is `type-mismatch` at its use, as a value of one type where another is required is (T1;
@@ -978,14 +994,16 @@ initializer that folds to no constant, one that calls a function among them, mak
 `not supported` to a value of a union where another union is required, at its use, and to a `data` value
 that an entry makes through a field's default written in another file, whose type has fields of its body
 (D16), at the use, a limit of this build *(assumed: the build's readings)*. A generic `data` type in a
-relation of inheritance, which this build says `not supported` to wherever code meets it (D6, T19), is so
-in an entry too, as the list's item type or as the type of the value an entry makes, at the use.
+relation of inheritance, which this build says `not supported` to where code makes or lays out a value of
+it, and not at its declaration (D6, T19), is so in an entry too, as the list's item type or as the type of
+the value an entry makes, at the use *(assumed: a limit of this build)*.
 
 A use anywhere but the top level of the file, in a function, a block, a loop or another keyword's
 template, and a use as an expression, which has no value, are `keyword-entry` at the use, never J11's
 `keyword-place` there (§9, Q35 (a), Q36 (a), "J11 does not apply"); two keywords may add to one list, each
-entry held to its type (§9, Q37 (a)). A template with `into` that ends in no expression, a declaration or
-a `while` or a `for` loop, or in a call with no value is `keyword-place` at its declaration, with J11's
+entry held to its type (§9, Q37 (a)). A template with `into` that ends in no expression, in any ending J11
+reads as none, a declaration, an assignment, an `if` and a `while` or a `for` loop among them,
+or in a call with no value is `keyword-place` at its declaration, with J11's
 text (§9, Q38 (a) of comment 7249420175, which names the call with no value), once for each keyword,
 whether or not the file uses the keyword, as J8 reads a template at its declaration (§9, the owner,
 2026-11-28, issue 667, comment 7240123573, Q20 (a), "At declaration, as now"). A use of such a keyword as
@@ -1167,14 +1185,16 @@ No case: no command of the build prints an expansion.
 The keywords of `std/` come with the prelude, and a package's keywords are named in the file's `use`
 line (§9, Q8, "In the prelude"); `pub keyword` makes a keyword visible outside its package (§9
 *(assumed: said back on issue 667, not objected to in comment 7215318330)*). `retry` is one of them,
-`keyword retry <int times> [as <name n>] <detached block body> else <block fallback>`, its template a
+`keyword retry <int times> [as <name n>] <detached block body> else <detached block fallback>`, its template a
 loop over `attempt`, and the one `retry`, §6's form with no count retired (§9, the owner, 2026-11-28, issue
 667, comment 7236862510, Q19 (a) of comment 7229762585; its name slot and its detached body, the owner,
 2026-11-28, comment 7240123573, Q23 (a) and Q24 (a); its part `else` required, the owner, 2026-12-02,
-comment 7349234951). The build's `std/` declares `retry`, which every file
-uses with no grant and no `use` line, as it sees the types of the prelude (W1), and `every` (J15), which retired the
+comment 7349234951; its detached fallback, the owner, 2026-12-02, issue 39, comment 7355261565, so that a
+`break`, `continue` or `return` in the fallback is `keyword-jump` at its line (J6), as one in the body is). The build's `std/` declares `retry` and `every` (J15), which every
+file uses with no grant and no `use` line, as it sees the types of the prelude (W1); it reads no package. Its `every`
+retired, by the owner's answers of 2026-12-02 (§10, issue 667, comment 7350253807, E4, and comment 7350292767, E11), the
 `not supported` that a use of `every` was while `std/` declared it not (§9, the owner, 2026-11-28, issue 667, comment
-7243136952, Q29 (a)); it reads no package.
+7243136952, Q29 (a)).
 
 A use of `retry` runs its body in an `attempt` (U46) at most `times` times in all, with no pause between
 the runs; a run fails where its `attempt` gives `Crashed`, a throw of the body, `callee-crashed`,
@@ -1184,20 +1204,36 @@ fallback reads nothing of the crash; a count under 1, a literal among them, is `
 before the body runs; and each failed run writes its own `Error` log line, as an `attempt` does (U50) (§9,
 the owner, 2026-11-29, issue 667, comment 7247937713, rules 1 to 5, 7 and 8). Its rule 6, a use with no
 `else` giving the last run's union, is retired: the part `else` is required, and a use with no `else`
-matches no pattern, `keyword-no-match` (J9) (§9, the owner, 2026-12-02, issue 667, comment 7349234951,
+matches no pattern, `keyword-no-match` (J3) (§9, the owner, 2026-12-02, issue 667, comment 7349234951,
 "Strict check; `else` required", since the check of the template with its groups left out (J2) refused
-the declaration of `std/` with no `else`, `unlisted-case`). A body
+the declaration of `std/` with no `else`, `unlisted-case`), at the line where the word `else` was
+expected, the line of the body's `}` (J3, E1) (§9, the owner, 2026-12-02, issue 39, comment 7358749269
+(Q5), "Where else is missing"). The value has the body's type: the fallback is
+the arm of the `else` of the template's `attempt`, and a fallback whose value that type does not take is
+`type-mismatch` at the fallback's value (O5, T1), while an `int` fallback after a `double` body stands
+as a `double` (T1) *(assumed: §9, Q2 of the product pass, comment 7355629429)*. The count is read once, before its check and the first run, as an expression slot
+is (J5) *(assumed: §9, Q1 of the product pass, comment 7355629429)*, and a count that is no `int` is `type-mismatch` at the use (J5, T1). A body
 that calls an actor or sends to one, in the body or through a function or a method of the file that it
-calls, at any depth, is `not supported` at the body's call (§9, same comment, "No actor messages in
-body"). The count is checked by a function of `std/` with no `pub`, which no file names and the
+calls, at any depth, is `not supported` at the body's call (§9, the owner, 2026-11-29, issue 667, comment
+7247937713, "No actor messages in body"), and so is a call of a lambda value in the body (§9, the owner,
+2026-12-02, issue 39, comment 7355261565, "Refuse the call") and in such a function *(assumed: §9, the
+build's reading of that answer's "with no gap the walk leaves")*, so that of
+the crashes rule 1 names, `callee-crashed`, `actor-gone` and the `call-timeout` of a call that waits
+reach no run in this build. A lambda literal that the body defines and does not call is not read; a
+literal passed to a call of `std/` or of the build is read as the body is, and a lambda value passed to
+such a call, which calls it, is `not supported` at the body's call, as a call of it is *(assumed: §9,
+the build's readings)*. The count is checked by a function of `std/` with no `pub`, which no file names and the
 expansion reaches (§9, the owner, 2026-12-02, issue 667, comment 7338241330, Q9). The error line of
 `retry-count` names the use's file and line, with no text after it, a crash inside that function names
 the use's line, and a run past the chain's deadline is dropped by its `attempt`'s own check, `call-timeout`
-at the use (U49) *(assumed: §9, R1, R2 and R4 of the product pass, comment 7342498754)*. The template
+at the use (U49), which is no `Crashed` that the `else` takes, so that the fallback does not run
+*(assumed: §9, R1, R2 and R4 of the product pass, comment 7342498754)*. A file the build checks without
+`std/` reads no template of `std/`, and a use of `retry` there is `not supported` at the use, as an
+`attempt` is there *(assumed: §9, Q7 of the product pass, comment 7355629429)*. The template
 breaks out of a `loop` (C11) with the `attempt` of the last run and, at every other run, with an
-`attempt` whose `else` takes the next run, so that the body stands in two `attempt`s, the second a copy
-(J4), whose error is reported once; a body of one expression gives its value, a body of more statements
-none (U48); and the body of a lambda value that the body calls, and of a function of `std/`,
+`attempt` whose `else` starts another run, so that the body stands in two `attempt`s, the second a copy
+(J4), whose error is reported once, as often as the body has it; a body of one expression gives its
+value, a body of more statements none (U46); and the body of a function of `std/` that the body calls
 is not walked for messages *(assumed: §9, the build's readings)*.
 
 Case: [keywords/retry-value.kz](../corpus/keywords/retry-value.kz)
@@ -1218,13 +1254,6 @@ x = retry 3 as k {
     0
 }
 print(x)
-
-// `as attempt` names the number too, and a body with no value stands as a statement
-retry 2 as attempt {
-    print("try {attempt}")
-} else {
-    print("no")
-}
 ```
 
 Case: [keywords/retry-else.kz](../corpus/keywords/retry-else.kz)
@@ -1245,6 +1274,67 @@ y = retry 2 as k {
     -1
 }
 print(y)
+```
+
+Case: [keywords/retry-as-attempt.kz](../corpus/keywords/retry-as-attempt.kz)
+```kurz
+// `as attempt` names the run's number too, and a body with no value stands as a statement
+retry 2 as attempt {
+    print("try {attempt}")
+} else {
+    print("no")
+}
+```
+
+Case: [keywords/retry-one-crash.kz](../corpus/keywords/retry-one-crash.kz)
+```kurz
+// a count of 1 runs the body once, and where that run crashes the value of `else` stands
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 1 {
+    Work(1)
+} else {
+    -1
+}
+print(x)
+```
+
+Case: [keywords/retry-one-run.kz](../corpus/keywords/retry-one-run.kz)
+```kurz
+// a count of 1 runs the body once, and where that run gives no `Crashed` its value stands
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 1 {
+    Work(3)
+} else {
+    -1
+}
+print(x)
+```
+
+Case: [keywords/retry-else-type.kz](../corpus/keywords/retry-else-type.kz)
+```kurz
+// the fallback is the arm of the `else` of the template's `attempt`, whose value has the type of the body's
+x = retry 2 {
+    5
+} else {
+    "five"
+}
+print(x)
 ```
 
 Case: [keywords/retry-no-else.kz](../corpus/keywords/retry-no-else.kz)
@@ -1300,30 +1390,41 @@ print(First())
 ### J15 (decided, §10) `every`
 
 `std/` declares `every`, `keyword every <duration interval> [per node] <detached block body>` (J14), whose interval
-is any `duration` expression, a literal or a variable *(assumed, §10: E9 of comment 7350230053)*, and whose `per node`
+is any `duration` expression, a literal or a variable *(assumed, §10: E9 of comment 7350230053)*, read once where the use
+stands, before `every-interval` is checked and the job is spawned, as an expression slot is (J5), and whose `per node`
 is fixed words of its pattern, so that another word after `per`, `per cluster` among them, is `keyword-no-match`
 (§10, the owner, 2026-12-02, issue 667, comment 7350292767, E11). A use spawns a job, an actor of its own, which runs
-the body at each tick: the first tick one interval after the use, each tick after it a whole number of intervals
-after the use, a tick skipped while the run before it goes, with no sign of it *(assumed, §10: E6 of comment
-7350230053)*, and no run beside another (§10; the owner, 2026-12-02,
-issue 667, comment 7350253807, E2). A crash of a run is the job's crash, with its log line (U24), which names the job
-`EveryJob` and the line of the body that crashed *(assumed: the build's reading)*, and the restart the root makes with the type's default policy (U22, U27), its ticks counted again from the restart (§10, E3), and the job
+the body at each tick: the first tick one interval after the use (§10, E2), each tick after it a whole number of intervals
+after the job's latest start, its first after the use or its last restart *(assumed, §10: the build's reading of U22)*, a
+tick skipped while the run before it goes, with no sign of it *(assumed, §10: E6 of comment 7350230053)*, and no run beside
+another (§10; the owner, 2026-12-02, issue 667, comment 7350253807, E2). The tick that follows a run is the first whole
+interval after the run's end, found at once; a tick that lies behind the clock when its run is due runs with no sleep, and
+one past the largest `duration`, about 292 years after the job's latest start, is `overflow` (T31), the job's crash
+*(assumed, §10: the build's readings)*. A crash of a run is the job's crash, with its log line (U24), which names the job
+`EveryJob` and the line of the body that crashed *(assumed, §10: the build's reading)*, and the restart the root makes with
+the type's default policy (U22, U27; §10, E3), and the job
 ends with the top-level code, as every actor does (U13; §10, E1), and no handle stops it, since the template ends in no
 value *(assumed, §10: E8 of comment 7350230053)*. `per node` runs the job on this machine, as a use
-without it does, one process being the whole cluster while the build has no cluster (§10, E4). A use inside a
-function of the file runs as one at the top level does *(assumed: the build's reading of E4's top level)*. A use inside an
-actor, whose job belongs to each instance, and `after done`, `overlap queue`, `catchup` or `on split run` after the
-interval, are `not supported` at the use (§10, E4). The body is a block the template runs apart (J6), so that a
+without it does, one process being the whole cluster while the build has no cluster (§10, E4). A use stands in the
+top-level code alone, in a block of it too, an `if`'s or a loop's *(assumed, §10: the build's reading of the top-level
+code)*: a use in a function, a method, a lambda or a block that runs apart, the body of another `every` or of `retry` among
+them, is `not supported` at the use, its text naming the top-level code (§10, the owner, 2026-12-02, issue 39, comment
+7356547731, "Top level only", which retired the reading that a use in a function of the file runs as one at the top level
+does), and so is a use inside an actor, whose job belongs to each instance (§10, E4). `after done`, `overlap queue`,
+`catchup` or `on split run` where the block was expected, after the interval or after `per node` and on its line, are `not
+supported` at the use (§10, E4). The body is a block the template runs apart (J6), so that a
 `return`, `break` or `continue` that leaves it is `keyword-jump` *(assumed for `break` and `continue`, §10: E10 of
 comment 7350230053)*, and what it captures crosses into the job as a message's argument does (U12), so that a mutable
-class instance among it is `send-needs-word` *(assumed: what the job's actor reads of U12)*. An interval of zero or less, a literal among them, is
+class instance among it is `send-needs-word` *(assumed, §10: what the job's actor reads of U12)*, and is taken by value, as
+a lambda takes it, so that an assignment of a variable it captures is `capture-assign` at the assignment (F11). An interval
+of zero or less, a literal among them, is
 `every-interval` at the use, before the job starts *(assumed, §10: E5 of comment 7350230053, as `retry-count` is
 raised (J14))*.
 
 Case: [keywords/every-ticks.kz](../corpus/keywords/every-ticks.kz)
 ```kurz
-// the body runs by a job at every tick, its calls reaching another actor; `Count` prints the first three ticks, so that the
-// output holds whatever ticks come before the top-level code reads the third, and the program ends with the job still standing
+// the body runs by a job at every tick, its calls reaching another actor; `Count` prints the first three ticks alone, which keeps the
+// output fixed however many ticks come before the program ends, and the program ends with the job still standing
 actor Count {
     mut int n = 0
 
@@ -1352,8 +1453,8 @@ print("done")
 Case: [keywords/every-skips.kz](../corpus/keywords/every-skips.kz)
 ```kurz
 // the first tick comes one interval after the use, and a run that outlasts its ticks skips them: the first run, at 30 ms or later,
-// sleeps 100 ms, so that the ticks at 60, 90 and 120 ms pass while it runs, and the second run starts at 150 ms or later, never at
-// the end of the first; each bound counts from before the use, which the job's own clock starts after
+// sleeps 100 ms, so that the ticks at 60, 90 and 120 ms pass while it runs, and the second run starts at 150 ms or later; each
+// bound counts from before the use, which the job's own clock starts after, so that the case holds the lower bounds alone
 actor Runs {
     mut int n = 0
     mut int shown = 0
@@ -1392,7 +1493,7 @@ while r.Shown() < 2 {
 Case: [keywords/every-crash.kz](../corpus/keywords/every-crash.kz)
 ```kurz
 // a crash of a run is the crash of the job's actor, which its supervisor restarts, and the ticks go on: the first run throws after
-// `Count` printed it, and the runs after the restart print theirs; `per node` runs the job on this machine, as a use without it does
+// `Count` printed it, and the runs after the restart print theirs
 actor Count {
     mut int n = 0
 
@@ -1409,7 +1510,7 @@ actor Count {
 }
 
 c = spawn Count()
-every 10ms per node {
+every 10ms {
     k = c.Next()
     if k == 1 {
         throw "first run"
@@ -1448,16 +1549,12 @@ print("not reached")
 
 Case: [keywords/every-jump.kz](../corpus/keywords/every-jump.kz)
 ```kurz
-// the body is a block the job runs apart from the use's function, so that a `return` in it cannot leave that function
-int Start() {
-    every 10ms {
-        return 1
-    }
-
-    return 0
+// the body is a block the job runs apart from the top-level code, so that a `return` in it cannot end the program there
+every 10ms {
+    return
 }
 
-print(Start())
+print(1)
 ```
 
 Case: [keywords/every-per-cluster.kz](../corpus/keywords/every-per-cluster.kz)
@@ -1478,4 +1575,73 @@ t = Tally(1)
 every 10ms {
     t.Count = t.Count + 1
 }
+```
+
+Case: [keywords/every-capture-assign.kz](../corpus/keywords/every-capture-assign.kz)
+```kurz
+// the body takes what it captures by value, as a lambda does, so that an assignment of a `mut` variable of the top-level code in it
+// is the error, at the assignment
+mut x = 0
+every 10ms {
+    x = x + 1
+}
+
+print(x)
+```
+
+Case: [keywords/every-per-node.kz](../corpus/keywords/every-per-node.kz)
+```kurz
+// `per node` runs the job on this machine, as a use without it does, one process being the whole cluster while the build has no cluster
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+        if n <= 2 {
+            print("tick {n}")
+        }
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+every 10ms per node {
+    c.Add()
+}
+
+while c.Get() < 2 {
+    Environment.Sleep(5ms)
+}
+
+print("done")
+```
+
+Case: [keywords/every-late.kz](../corpus/keywords/every-late.kz)
+```kurz
+// a tick that lies behind the clock when its run is due runs at once, with no sleep: with an interval of one nanosecond each tick
+// lies behind the end of the run before it, and the job runs one run after another
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+        if n <= 3 {
+            print("tick {n}")
+        }
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+every 1ns {
+    c.Add()
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("done")
 ```

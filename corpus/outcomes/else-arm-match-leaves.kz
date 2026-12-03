@@ -1,0 +1,29 @@
+// expect: output
+// | 0
+// | 7
+// rules: O5
+
+// a `match` that opens an arm of `else` and gives no arm a value, each arm a `return`, is a `match` used as a statement
+data NotFound
+
+int | NotFound Find(int n) {
+    if n == 0 {
+        return 7
+    }
+
+    return NotFound
+}
+
+int Get(int n, int k) {
+    v = Find(n) else {
+        NotFound => match k {
+            1 => return 0
+            else => return -1
+        }
+    }
+
+    return v
+}
+
+print(Get(1, 1))
+print(Get(0, 1))

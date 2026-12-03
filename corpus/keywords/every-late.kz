@@ -1,0 +1,32 @@
+// expect: output
+// | tick 1
+// | tick 2
+// | tick 3
+// | done
+// rules: J15
+
+// a tick that lies behind the clock when its run is due runs at once, with no sleep: with an interval of one nanosecond each tick
+// lies behind the end of the run before it, and the job runs one run after another
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+        if n <= 3 {
+            print("tick {n}")
+        }
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+every 1ns {
+    c.Add()
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("done")

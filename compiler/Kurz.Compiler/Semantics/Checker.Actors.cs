@@ -1343,8 +1343,48 @@ public sealed partial class Checker
     /// </summary>
     private Typed AttemptResult(AttemptExpression a, KurzType? expected)
     {
-        var crashed = std?.Model.DataTypes.FirstOrDefault(d => d.Name == "Crashed");
-        var error = std?.Model.DataTypes.FirstOrDefault(d => d.Name == "RuntimeError");
+        if (!retryFirsts.TryGetValue(a, out var first))
+        {
+            return AttemptRead(a, expected);
+        }
+
+        // J4, J14: the `loop` of a use of `retry` runs the body in its first `attempt` and a copy of it in the second, so that what the
+        // second reports again of the first is dropped, each error of the body one error at its line (E1; assumed: the build's reading),
+        // while two errors of the body that are alike stay two
+        Push();
+        var result = AttemptRead(a, expected);
+        var found = Pop(commit: false);
+        if (ReferenceEquals(first, a))
+        {
+            retryFound[a] = found;
+        }
+        else if (retryFound.TryGetValue(first, out var reported))
+        {
+            var again = new List<Diagnostic>(reported);
+            found = [.. found.Where(d => !again.Remove(d))];
+        }
+
+        foreach (var d in found)
+        {
+            retryBody.Add(d);
+            Add(d);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// U46: the type <paramref name="name"/> of <c>std/</c>, <c>Crashed</c> or <c>RuntimeError</c>, as <c>std/</c>'s checker made it, or as
+    /// this checker made it where it checks <c>std/</c> itself, whose templates the check at the declaration reads (J2, J14; the owner,
+    /// 2026-12-02, issue 39, comment 7359178582, "At declaration"); null in another file read without <c>std/</c>.
+    /// </summary>
+    private DataSymbol? StdType(string name) => (std ?? (readsStd ? this : null))?.Model.DataTypes.FirstOrDefault(d => d.Name == name);
+
+    /// <summary>The whole value of <c>attempt { ... }</c>, as <see cref="AttemptResult"/> gives it.</summary>
+    private Typed AttemptRead(AttemptExpression a, KurzType? expected)
+    {
+        var crashed = StdType("Crashed");
+        var error = StdType("RuntimeError");
         if (crashed is null || error is null)
         {
             NotSupported(a.Line, "`attempt { ... }` in a file read without `std/`, which declares `Crashed` (U46)");

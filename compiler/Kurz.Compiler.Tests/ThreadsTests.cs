@@ -645,9 +645,16 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(2, waits.Count);
         foreach (var wait in waits)
         {
-            var own = wait.IndexOf("call ptr @\"rt.common.ResultOwn.", StringComparison.Ordinal);
-            Assert.True(own > wait.IndexOf("call ptr @\"rt.common.Attempted.", StringComparison.Ordinal), "the code that waits reads no heap of the value's own after its wait");
-            Assert.True(wait.IndexOf(".HeapFree.", own, StringComparison.Ordinal) > own, "the code that waits frees no heap of the value's own");
+            // each wait's copy is tied to its `attempt` by the reply both read, so that the copy of a message call's result after it, which
+            // reads another reply, holds none of them
+            var attempted = Regex.Matches(wait, "call ptr @\"rt\\.common\\.Attempted\\.[^\"]*\"\\(ptr (%[^,]+),");
+            Assert.NotEmpty(attempted);
+            foreach (Match a in attempted)
+            {
+                var own = Regex.Match(wait[a.Index..], $"call ptr @\"rt\\.common\\.ResultOwn\\.[^\"]*\"\\(ptr {Regex.Escape(a.Groups[1].Value)}\\)");
+                Assert.True(own.Success, $"the code that waits reads no heap of the value's own after the wait on {a.Groups[1].Value}");
+                Assert.True(wait.IndexOf(".HeapFree.", a.Index + own.Index, StringComparison.Ordinal) > a.Index + own.Index, "the code that waits frees no heap of the value's own");
+            }
         }
     }
 

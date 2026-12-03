@@ -147,11 +147,12 @@ public sealed record LambdaExpression(int Line, IReadOnlyList<Parameter> Paramet
 public sealed record MatchExpression(int Line, Expression Subject, IReadOnlyList<MatchArm> Arms) : Expression(Line)
 {
     /// <summary>
-    /// Issue 709: whether an arm gives a value. A <c>match</c> that opens an arm of a postfix <c>else</c> is the arm's value where one does; where
-    /// every arm leaves, by <c>return</c>, <c>throw</c> or a block, it stays the statement a build of <c>main</c> read it as, so that a program that
-    /// built before builds as it did.
+    /// Issue 709: whether the body of an arm is an expression, one that is a <c>match</c> which gives no value, at any depth, left out. A
+    /// <c>match</c> that opens an arm of a postfix <c>else</c> is the arm's value where one is; where no arm's body is one, each a statement, a
+    /// block or such a <c>match</c>, it stays the statement a build of <c>main</c> read it as, so that a program that built before builds as it
+    /// did. It says nothing of whether the arms leave.
     /// </summary>
-    public bool GivesValue => Arms.Any(a => a.Body is ExpressionStatement);
+    public bool GivesValue => Arms.Any(a => a.Body is ExpressionStatement { Expression: not MatchExpression { GivesValue: false } });
 }
 
 public sealed record FieldAssignment(int Line, string Field, Expression Value);
@@ -545,12 +546,6 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
 
     /// <summary>E1: an error of the declaration was reported, so that the checker reads its template no further and a use stands as an empty block.</summary>
     public bool Broken { get; init; }
-
-    /// <summary>
-    /// J14: a keyword of <c>std/</c>, whose template the check at the declaration (J2) leaves to its uses, since the check of <c>std/</c>
-    /// itself and of the runtime's files reads no <c>Crashed</c> (U46), which the template's <c>attempt</c> needs.
-    /// </summary>
-    public bool Std { get; init; }
 }
 
 /// <summary>One file: its statements and declarations in source order (F5), and the keywords it declares (J1).</summary>
