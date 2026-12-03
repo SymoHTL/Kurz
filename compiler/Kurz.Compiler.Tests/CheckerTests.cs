@@ -5823,6 +5823,65 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void The_arms_of_the_direct_descendants_of_a_closed_type_cover_it_and_no_value_is_made_of_it_by_its_name()
+    {
+        // K21 (the owner, 2026-12-03, issue 720, "closed, as C# 15"): a `match` over a `closed` class with an arm for each direct descendant
+        // covers it, where an open class needs `else` (C4, the owner, 2026-11-10, #430); an `else` or an arm of the type after those arms is
+        // `unreachable-arm`; a descendant's own descendant is that descendant's to cover, not the closed type's, unless it is `closed` too
+        const string shapes = "closed class Shape\nclass Circle(int R) : Shape()\nclass Square(int S) : Shape()\nclass Big(int B) : Circle\n\n";
+        const string size = "int Size(Shape s) => match s {\n    Circle c => c.R\n    Square q => q.S\n";
+        Clean(shapes + size + "}\n\nprint(Size(Big(1, 2)))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 6)], Errors(shapes.Replace("closed ", "", StringComparison.Ordinal) + size + "}\n\nprint(Size(Big(1, 2)))"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 6)], Errors(shapes + "int Size(Shape s) => match s {\n    Circle c => c.R\n}\n\nprint(Size(Circle(1)))"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 6)], Errors(shapes + "int Size(Shape s) => match s {\n    Big b => b.B\n    Square q => q.S\n}\n\nprint(Size(Square(1)))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 9)], Errors(shapes + size + "    else => 0\n}\n\nprint(Size(Circle(1)))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 9)], Errors(shapes + size + "    Shape x => 0\n}\n\nprint(Size(Circle(1)))"));
+        Assert.EndsWith("the arms above cover every direct descendant of the `closed` `Shape` (C4, K21)", ErrorText(shapes + size + "    Shape x => 0\n}\n\nprint(Size(Circle(1)))"), StringComparison.Ordinal);
+        Clean(shapes + "int Size(Shape | int v) => match v {\n    Circle c => c.R\n    Square q => q.S\n    int n => n\n}\n\nprint(Size(3))");
+        const string nested = "closed class Shape\nclass Circle(int R) : Shape()\nclosed class Poly : Shape\nclass Tri : Poly\nclass Quad : Poly\n\n";
+        Clean(nested + "int Size(Shape s) => match s {\n    Circle c => c.R\n    Tri t => 3\n    Quad q => 4\n}\n\nprint(Size(Tri()))");
+        Assert.Equal([(ErrorIds.UnreachableArm, 11)], Errors(nested + "int Size(Shape s) => match s {\n    Circle c => c.R\n    Tri t => 3\n    Quad q => 4\n    Poly p => 0\n}\n\nprint(Size(Tri()))"));
+        Assert.EndsWith("no type derives from the `closed` `Lone`, so no value reaches its arm (C4, K21)", ErrorText("closed class Lone\n\nint Size(Lone | int v) => match v {\n    Lone l => 0\n    int n => n\n}\n\nprint(Size(1))"), StringComparison.Ordinal);
+
+        // a `closed` `data` type, by the `data` types that name it as their base (D6), and a `closed` interface, by the classes that name it
+        const string datas = "closed data Shape(int Id)\ndata Circle(int R) : Shape\ndata Square(int S) : Shape\n\n";
+        Clean(datas + "int Size(Shape s) => match s {\n    Circle c => c.R\n    Square q => q.S\n}\n\nprint(Size(Circle(1, 2)))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 5)], Errors(datas + "int Size(Shape s) => match s {\n    Circle c => c.R\n}\n\nprint(Size(Circle(1, 2)))"));
+        const string faces = "closed interface Shape {\n    int Area()\n}\nclass Dot : Shape {\n    pub int Area() => 1\n}\nclass Box : Shape {\n    pub int Area() => 2\n}\nclass Leaf : Dot\n\n";
+        const string area = "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Box b => b.Area()\n}\n\nprint(Size(Leaf()))";
+        Clean(faces + area);
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(faces.Replace("closed ", "", StringComparison.Ordinal) + area));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(faces + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n}\n\nprint(Size(Dot()))"));
+
+        // an arm of a postfix `else` is read as an arm of `match` (O5; section 5, the owner, 2026-11-09, #408, comment 6748445211): the arms
+        // of the direct descendants handle the `closed` case, which leaves the function no more
+        const string call = "int | Shape Find(int id) {\n    if id == 1 {\n        return Circle(1)\n    }\n    return 5\n}\n\nint Run() {\n    v = Find(1) else {\n        Circle c => c.R\n        Square q => q.S\n";
+        Clean(shapes + call + "    }\n    return v\n}\n\nprint(Run())");
+        Assert.Equal([(ErrorIds.UnlistedCase, 14)], Errors(shapes.Replace("closed ", "", StringComparison.Ordinal) + call + "    }\n    return v\n}\n\nprint(Run())"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 17)], Errors(shapes + call + "        else => 0\n    }\n    return v\n}\n\nprint(Run())"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 17)], Errors(shapes + call + "        Shape x => 0\n    }\n    return v\n}\n\nprint(Run())"));
+
+        // `closed-made`: a `closed` class or `data` type is made by the types derived from it alone, as C# 15 makes a closed class abstract;
+        // a class derived from it still calls it as its base, and a `closed` interface is no type a value is made of already (K6)
+        Assert.Equal([(ErrorIds.ClosedMade, 6)], Errors(shapes + "print(Size(Shape()))\n\nint Size(Shape s) => 1"));
+        Assert.EndsWith("`Shape` is `closed`, so a value of it is made by a type derived from it (K21)", ErrorText(shapes + "print(Size(Shape()))\n\nint Size(Shape s) => 1"), StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.ClosedMade, 5)], Errors(datas + "print(Shape(1).Id)"));
+        Assert.Equal([(ErrorIds.ClosedMade, 4)], Errors("closed data Tag\ndata Mark : Tag\n\nprint(Tag == Mark)"));
+        Clean("closed class Animal(string Name)\nclass Dog(int Legs) : Animal\n\nprint(Dog(\"rex\", 4).Name)");
+        NotSupportedAt(1, "K21, T19", "closed data Box<T>(T V)\n\nprint(1)");
+    }
+
+    [Fact]
+    public void No_type_of_std_is_closed()
+    {
+        // K21: a type of another package that derives from a `closed` type is refused, as C# 15 refuses one of another assembly; `std/` is
+        // the one package built beside a program, and it declares no `closed` type, so no check of it is built: this test fails once one is
+        var types = StdRuntime.Value.Std.Statements.OfType<TypeDeclaration>().ToList();
+        Assert.NotEmpty(types);
+        Assert.DoesNotContain(types, t => (t.Modifiers & Modifiers.Closed) != 0);
+    }
+
+    [Fact]
     public void A_mut_marker_on_a_method_of_a_class_is_syntax()
     {
         // K9 gives the marker to the methods of values (M5); a method of a class changes its instance without one (E4)

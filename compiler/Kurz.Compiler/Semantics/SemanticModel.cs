@@ -982,6 +982,20 @@ public sealed class SemanticModel
     /// <summary>The classes of the file, in the order they are declared.</summary>
     public IEnumerable<ClassSymbol> Classes => classes.Values;
 
+    /// <summary>
+    /// K21: the direct descendants of a <c>closed</c> type, whose arms cover it (O8): of a class, the classes of the file that name it as
+    /// their base; of a <c>data</c> type, the <c>data</c> types that do; of an interface, the classes and actors that name it among their
+    /// interfaces; null for a type that is not <c>closed</c>. A type derived from a direct descendant is that descendant's to cover, as
+    /// C# 15 reads <c>closed</c>, which does not pass on to a derived type.
+    /// </summary>
+    public IReadOnlyList<KurzType>? DirectDescendants(KurzType type) => type switch
+    {
+        ClassType { Symbol.IsClosed: true } k => [.. Classes.Where(c => ReferenceEquals(c.Base, k.Symbol)).Select(c => (KurzType)new ClassType(c))],
+        DataType { Symbol.IsClosed: true } d => [.. DataTypes.Where(x => ReferenceEquals(x.Base, d.Symbol)).Select(x => (KurzType)new DataType(x, []))],
+        InterfaceType { Symbol.IsClosed: true } i => [.. Classes.Where(c => c.Interfaces.Contains(i.Symbol)).Select(c => c.IsActor ? new ActorType(c) : (KurzType)new ClassType(c))],
+        _ => null,
+    };
+
     /// <summary>The variable that holds a method's instance, <c>this</c> (K7).</summary>
     public VariableSymbol ThisOf(FunctionSymbol method) => receivers.TryGetValue(method, out var v) ? v : throw Missing($"`this` of `{method.Name}`", method.Line);
 

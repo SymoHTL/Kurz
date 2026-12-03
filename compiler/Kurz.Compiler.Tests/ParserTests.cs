@@ -1272,12 +1272,28 @@ public sealed class ParserTests
     [InlineData("enum Plan { Free = 1, Pro = 2 }", "(enum Plan {Free = (int 1), Pro = (int 2)})")]
     [InlineData("flags Access { Read, Write, Run }", "(flags Access {Read, Write, Run})")]
     [InlineData("interface Shape {\n    int Area()\n    string Text()\n}", "(interface Shape {(function int Area()) (function string Text())})")]
+    [InlineData("closed class Shape", "(class closed Shape)")]
+    [InlineData("pub closed data Shape(int X)", "(data pub closed Shape(int X))")]
+    [InlineData("closed interface Named {\n    string Name()\n}", "(interface closed Named {(function string Name())})")]
     public void A_type_declaration_takes_its_form(string program, string tree)
     {
         // D1: `data` with its primary constructor; D7: its base; D8: `data` without fields; D11: a default value; T19: type parameters; R6: a
         // recursive `data` type; K1: `class`; K10: a base with arguments; K6: a base and interfaces; K8 and K15: `equal by`; R5: `weak T?`;
-        // F11: a field of function type; D12: `enum`, D18: its numbers; D13: `flags`; K7: an interface with bodiless members
+        // F11: a field of function type; D12: `enum`, D18: its numbers; D13: `flags`; K7: an interface with bodiless members; K21: `closed`
+        // right before `class`, `data` or `interface`
         Assert.Equal(tree, Tree(program));
+    }
+
+    [Fact]
+    public void The_word_closed_stands_right_before_a_class_a_data_type_or_an_interface_and_is_a_name_elsewhere()
+    {
+        // K21 with L18 (the owner, 2026-12-03, issue 720, comment 7374070073, Q5, "Words only in their forms"): `closed` is a word right
+        // before `class`, `data` or `interface`, and a name everywhere else, as `thread` is before `static`
+        Assert.Equal("(assign-or-declare closed true) (call print closed)", Tree("closed = true\nprint(closed)"));
+        Assert.Equal("(declare bool closed false)", Tree("bool closed = false"));
+        Assert.Equal("(call print (. closed Count))", Tree("print(closed.Count)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("closed enum Plan { Free }"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("pub closed actor Store {\n}"));
     }
 
     [Fact]

@@ -727,6 +727,13 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
+        if (made.Symbol.IsClosed)
+        {
+            ClosedMade(made.Symbol.Name, true, null, c.Line); // K21: a copy for a `closed` type makes a value of it no more than its name does
+            CountNamesRead(new ExpressionStatement(body.Line, body));
+            return Typed.Error;
+        }
+
         if (!made.Symbol.HasFields)
         {
             CountNamesRead(new ExpressionStatement(body.Line, body)); // the body is made for no field, and what it names counts as read

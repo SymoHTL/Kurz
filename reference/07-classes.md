@@ -443,6 +443,133 @@ Describe(d)
 print(d.Sound())
 ```
 
+### K21 (decided, §4) `closed`
+
+`closed` before `class`, `data` or `interface` closes the set of the type's direct descendants, as C# 15's `closed` does: a
+`match` over a `closed` type with an arm for each of its direct descendants covers it with no `else` (O8), where the arms of
+every class derived from a class that is not `closed`, or implementing an interface that is not, still need one (C4; §5, the
+owner, 2026-11-10, #430), and an `else` or an arm of the type after those arms is `unreachable-arm`, in a `match` and among the
+arms of a postfix `else` (O5) (§4, the owner, 2026-12-03, issue 720, Q2, "closed, as C# 15"). The direct descendants of a class
+are the classes that name it as their base (K6), of a `data` type the `data` types that do (D6), and of an interface the classes
+and actors that name it among their interfaces (K6, U1); a type derived from a direct descendant is that descendant's to cover,
+a direct descendant that is not `closed` is open again, and one that is `closed` is covered by the arms of its own direct
+descendants *(assumed, §4: issue 720's reading of Q2 and the default of Q4 of its product pass)*. `closed` stands on a `data`
+type as on a class *(assumed, §4)*. A `closed` class or `data` type is made by the types derived from it alone: a call of its
+name, its bare name (D8) and `T.Make` of it (T33) are `closed-made`, while a class derived from it calls it as its base (K10)
+*(assumed, §4: the refusal, as C# 15 makes a closed class abstract, and the id)*. A type of another package that derives from
+a `closed` type, or whose `impl` block declares that it meets a `closed` interface, is a compile error *(assumed, §4)*.
+`closed` is a word only right before `class`, `data` or `interface`, and a name everywhere else (L18).
+
+Case: [classes/closed-match.kz](../corpus/classes/closed-match.kz)
+```kurz
+closed class Shape
+class Circle(int R) : Shape()
+class Square(int Side) : Shape()
+class Ring(int Inner) : Circle
+
+string Describe(Shape s) => match s {
+    Circle c => "circle {c.R}"
+    Square q => "square {q.Side}"
+}
+
+print(Describe(Circle(2)))
+print(Describe(Square(3)))
+print(Describe(Ring(5, 1)))
+```
+
+Case: [classes/closed-not-exhaustive.kz](../corpus/classes/closed-not-exhaustive.kz)
+```kurz
+closed class Shape
+class Circle(int R) : Shape()
+class Ring(int Inner) : Circle
+class Square(int Side) : Shape()
+
+string Describe(Shape s) => match s {
+    Ring r => "ring {r.Inner}"
+    Square q => "square {q.Side}"
+}
+
+print(Describe(Square(1)))
+```
+
+Case: [classes/closed-else-unreachable.kz](../corpus/classes/closed-else-unreachable.kz)
+```kurz
+closed class Shape
+class Circle(int R) : Shape()
+class Square(int Side) : Shape()
+
+string Describe(Shape s) => match s {
+    Circle c => "circle {c.R}"
+    Square q => "square {q.Side}"
+    else => "other"
+}
+
+print(Describe(Square(1)))
+```
+
+Case: [classes/closed-data.kz](../corpus/classes/closed-data.kz)
+```kurz
+closed data Mark(int From)
+data Dot : Mark
+data Line(int To) : Mark
+
+string Describe(Mark m) => match m {
+    Dot d => "dot at {d.From}"
+    Line l => "line from {l.From} to {l.To}"
+}
+
+print(Describe(Dot(1)))
+print(Describe(Line(2, 3)))
+```
+
+Case: [classes/closed-interface.kz](../corpus/classes/closed-interface.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int | Shape Find(int id) {
+    if id == 1 {
+        return Dot()
+    }
+    return Square(2)
+}
+
+int Size(int id) {
+    v = Find(id) else {
+        Dot d => d.Area()
+        Square q => q.Area()
+    }
+    return v
+}
+
+print(Size(1))
+print(Size(2))
+```
+
+Case: [classes/closed-made.kz](../corpus/classes/closed-made.kz)
+```kurz
+closed class Shape
+class Circle(int R) : Shape()
+
+void Draw(Shape s) {
+    print("drawn")
+}
+
+Draw(Shape())
+```
+
+No case: a type of another package derived from a `closed` type, since `std/` is the one package built beside a program and
+declares no `closed` type.
+
 ### K7 (decided, §4) The body of a class
 
 Class bodies follow C#. A class names its base class and its interfaces after `:`, the base class

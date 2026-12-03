@@ -180,6 +180,9 @@ public sealed class DataSymbol(string name, TypeDeclaration declaration)
     /// </summary>
     public bool HasFields => Declaration.PrimaryConstructor is not null || Fields.Count > 0;
 
+    /// <summary>K21: the type is written <c>closed</c>, made by the types derived from it alone.</summary>
+    public bool IsClosed => (Declaration.Modifiers & Modifiers.Closed) != 0;
+
     public int Line => Declaration.Line;
 
     public bool IsGeneric => TypeParameters.Count > 0;
@@ -244,6 +247,9 @@ public sealed class ClassSymbol(string name, TypeDeclaration declaration)
 
     /// <summary>U1: the class is an actor's body, written <c>actor</c>, whose references are <see cref="ActorType"/> and whose instance is <c>this</c> alone.</summary>
     public bool IsActor => Declaration.Kind == TypeDeclarationKind.Actor;
+
+    /// <summary>K21: the class is written <c>closed</c>, made by the classes derived from it alone.</summary>
+    public bool IsClosed => (Declaration.Modifiers & Modifiers.Closed) != 0;
 
     /// <summary>
     /// U51: the actor is declared <c>per node</c>, its one clause <c>per</c> with the word <c>node</c> alone: one of it stands per process,
@@ -373,6 +379,9 @@ public sealed class InterfaceSymbol(string name, TypeDeclaration declaration)
     public string Name { get; } = name;
 
     public TypeDeclaration Declaration { get; } = declaration;
+
+    /// <summary>K21: the interface is written <c>closed</c>, so that the classes and actors that name it are every value it holds.</summary>
+    public bool IsClosed => (Declaration.Modifiers & Modifiers.Closed) != 0;
 
     public int Line => Declaration.Line;
 

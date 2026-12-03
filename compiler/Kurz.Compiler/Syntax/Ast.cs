@@ -394,7 +394,7 @@ public sealed record ExternFunction(int Line, Modifiers Modifiers, TypeSyntax Re
 
 // ---- declarations ------------------------------------------------------------------------------
 
-/// <summary>The modifiers a declaration can carry, as flags: K7's <c>pub</c>, <c>prot</c>, <c>static</c>, <c>virtual</c> and <c>override</c>, F9's <c>pub</c>, V2's and M6's <c>mut</c>, R12's <c>naked</c>, R13's <c>thread</c>, and <c>extern "C"</c>, the C calling convention of a function (R16) and the C layout of a data type (R17).</summary>
+/// <summary>The modifiers a declaration can carry, as flags: K7's <c>pub</c>, <c>prot</c>, <c>static</c>, <c>virtual</c> and <c>override</c>, F9's <c>pub</c>, V2's and M6's <c>mut</c>, R12's <c>naked</c>, R13's <c>thread</c>, K21's <c>closed</c>, and <c>extern "C"</c>, the C calling convention of a function (R16) and the C layout of a data type (R17).</summary>
 [Flags]
 public enum Modifiers
 {
@@ -409,6 +409,7 @@ public enum Modifiers
     Thread = 128,
     Extern = 256,
     Internal = 512, // F9: visible to the files of the folder that declares it
+    Closed = 1024, // K21: a class, a `data` type or an interface whose direct descendants a `match` lists in full
 }
 
 /// <summary>
