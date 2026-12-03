@@ -484,8 +484,10 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal((DiagnosticKind.NotSupported, line), (refused.Kind, refused.Line));
         Assert.Contains("outside the top-level code", refused.Message, StringComparison.Ordinal);
 
-        // the positive control: a use in a block of the top-level code
-        Assert.DoesNotContain(Compile("if true {\n    every 1h {\n        print(1)\n    }\n}\n\nprint(2)\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        // the positive control: a use in a block of the top-level code, built for Linux, since a build for Windows says `not supported`
+        // to the reads of the clock the job makes (S11)
+        var control = Builder.Compile(SourceText.FromString("program.kz", "if true {\n    every 1h {\n        print(1)\n    }\n}\n\nprint(2)\n"), Granted, Builder.CheckRuntime(Target.Linux), testBuild: true);
+        Assert.DoesNotContain(control.Diagnostics.Items, d => d.IsError || d.IsNotSupported);
     }
 
     [Theory]
