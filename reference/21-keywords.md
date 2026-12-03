@@ -1479,10 +1479,11 @@ ends with the top-level code, as every actor does (U13; §10, E1), and no handle
 value *(assumed, §10: E8 of comment 7350230053)*. `per node` runs the job on this machine, as a use
 without it does, one process being the whole cluster while the build has no cluster (§10, E4, and the owner, 2026-12-02,
 issue 667, comment 7350292767, E11, for the words `per node`). A use stands in the
-top-level code alone, in a block of it too, an `if`'s, a loop's or a `parallel` block's, in a `for` each pass starting a job
+top-level code alone, in a block of it too, an `if`'s or a loop's, in a `for` each pass starting a job
 of its own, so that a loop of a thousand passes starts a thousand jobs (§10, the owner, 2026-12-03, issue 39, comment
-7372015498, F1, "Builds"), and so does a use in `retry`'s fallback, the arm of the `else` of the template's `attempt`, which
-runs in the code around the use as an arm of a postfix `else` does *(assumed, §10: the build's reading)*, a use in the block
+7372015498, F1, "Builds"), and so does a use in a statement of a `parallel` block there, which the question of F1, comment
+7359728864, did not name, and a use in `retry`'s fallback, the arm of the `else` of the template's `attempt`, which
+runs in the code around the use as an arm of a postfix `else` does *(assumed, §10: the build's readings)*, a use in the block
 of an `attempt` that stands where a use builds, and a use in a keyword's template where the keyword's use stands where a use
 builds (§10, the same comment, B1, "Top-level code"). The job of each is the top-level code's, supervised by the root, so
 that it outlives the block of an `attempt` whose code spawned it (§10, issue 39, comment 7372074277, "Root's job")

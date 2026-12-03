@@ -491,7 +491,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         // the positive controls: a use in a block of the top-level code, an `if`'s and a `parallel` block's, built for Linux, since a
         // build for Windows says `not supported` to the reads of the clock the job makes (S11); such a use builds (the owner, 2026-12-03,
-        // issue 39, comment 7372015498, F1, "Builds"); a use in `retry`'s fallback, the arm of the `else` of the template's `attempt`,
+        // issue 39, comment 7372015498, F1, "Builds", for the `if`'s; assumed for the `parallel` block's, which the question of F1,
+        // comment 7359728864, did not name); a use in `retry`'s fallback, the arm of the `else` of the template's `attempt`,
         // which runs in the code around the use, as an arm of a postfix `else` does, and not in the `attempt`'s block (assumed: the
         // build's reading); a use in the block of an `attempt` that stands in the top-level code, in a block of it or in the block of
         // another such `attempt` (B1; assumed: the build's reading of a block in a block); and a use in a template whose use stands in
