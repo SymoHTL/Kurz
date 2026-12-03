@@ -236,6 +236,13 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
 
     /// <summary>Z1: the block <c>parallel { ... }</c>, whose statements run at once and which is no scope, the names its statements declare standing after it (Z2); false for any other block.</summary>
     public bool Parallel { get; init; }
+
+    /// <summary>
+    /// J14: a block that a use in the file's own code writes, outside every template being read, placed where its slot stands in the
+    /// use's expansion, so that a message its code sends inside a use of <c>retry</c> is the use's, and one the template's own code sends
+    /// is the declaration's (record section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2); false for any other block.
+    /// </summary>
+    public bool Written { get; init; }
 }
 
 /// <summary>

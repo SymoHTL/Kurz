@@ -934,14 +934,17 @@ gives the arm nothing to hold, as the `void` arm of `match` does (O10) *(assumed
 read with C4)*. An arm `else v` binds the cases no arm before it handled, as it binds them in `match`
 (C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q2). An arm that opens with `match` has
 that `match` as its value, as an arm of a `match` used as a value has (C9; §5, the owner, 2026-12-02,
-issue 709, comment 7354292191, Q2); where the arm gives no value, the call's success being `void`
-(O10) or no arm of that `match` giving one, the `match` is a `match` used as a statement, and so is a
-`match` that opens an arm of it, at every depth. Where the success is `void`, an arm of such a `match`
-that gives a value is `syntax` at that arm, a value on its own being no statement (F5, E4); where the
-success is another type and no arm of the `match` gives a value, the arm of `else` completes with none,
-`syntax` at the line of the `match` (O5); and where one arm of the `match` gives a value, the `match` is
-a value, and an arm of it that gives none is `syntax` at that arm (O10, C9) *(assumed, §5: the build's
-reading of comment 7354292191, issue 709)*.
+issue 709, comment 7354292191, Q2); where the call's success is `void` (O10), or where no arm of that
+`match` is an expression, each arm a statement, a block or such a `match` in turn, the `match` is a
+`match` used as a statement, and so is a `match` that opens an arm of it, at every depth (§5, the owner, 2026-12-03, issue 39, comment 7372015498, B4, "Every depth", against the first depth alone, a deeper one `not supported`). Where the
+success is `void`, an arm of such a `match` that is a value is `syntax` at that arm, a value on its own
+being no statement (F5, E4), whatever its other arms are; and where the success is another type and no
+arm of the `match` is an expression, the arm of `else` completes with none, `syntax` at the line of the
+`match` (O5). Where the success is another type and one arm of the `match` is an expression, the
+`match` is a value, and an arm of it that gives none is `syntax` at that arm: a block or a statement, a
+`return` among them (C9), and a call with a `void` success (O10), so that a `match` whose every arm is
+such a call is `syntax` at each arm *(assumed, §5: the build's reading of comment 7354292191, issue
+709)*.
 
 Case: [outcomes/else-binds.kz](../corpus/outcomes/else-binds.kz)
 ```kurz
@@ -1131,6 +1134,28 @@ Save(1) else {
         else => print("other")
     }
 }
+```
+
+Case: [outcomes/else-arm-match-mixed.kz](../corpus/outcomes/else-arm-match-mixed.kz)
+```kurz
+// where the call's success is another type and one arm of the `match` that opens an arm of `else` is an expression, the `match` is a value, and an arm of it that gives none is `syntax` at that arm
+data Bad
+
+int | Bad Get(int n) {
+    if n == 1 {
+        return Bad
+    }
+
+    return n
+}
+
+x = Get(1) else {
+    Bad => match 1 {
+        1 => 5
+        else => print(2)
+    }
+}
+print(x)
 ```
 
 Case: [outcomes/else-partial.kz](../corpus/outcomes/else-partial.kz)
@@ -1963,9 +1988,10 @@ Show(lost)
 ```
 
 The name of an arm `else v` whose cases hold `void` is `syntax` as well, since no name holds a `void`
-case (C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q7), and so it is where `void` is
-one of the cases it binds beside others, since a name of them would hold the `void` one *(assumed, §5:
-the build's reading of Q7)*.
+case (C9; §5, the owner, 2026-12-02, issue 706, comment 7353285204, Q7), and so it is, at the arm `else v`, where
+`void` is one of the cases it binds beside others, since a name of them would hold the `void` one (§5, the owner,
+2026-12-03, issue 39, comment 7372015498, B3, "Syntax", the reading of Q7, against `v` holding the other
+cases, the `void` one taking an arm `void =>` before it, else `unlisted-case`).
 
 Case: [control/match-else-binds-void-beside.kz](../corpus/control/match-else-binds-void-beside.kz)
 ```kurz

@@ -1,0 +1,31 @@
+// expect: output
+// | started
+// | ticked
+// rules: J15
+
+// a use in a statement of a `parallel` block of the top-level code starts a job that the root supervises, so that the job outlives
+// the statement, which runs as a child whose end ends its own children (U13): `Count` reaches three after the block ended
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+parallel {
+    every 10ms {
+        c.Add()
+    }
+
+    print("started")
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("ticked")

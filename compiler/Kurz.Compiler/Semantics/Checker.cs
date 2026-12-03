@@ -54,6 +54,8 @@ public sealed partial class Checker
     private readonly Dictionary<Block, (AttemptExpression First, AttemptExpression Second)> retryUses = new(ReferenceEqualityComparer.Instance); // J14: each use of `retry`, by the block it fills, with the two `attempt`s of its template's `loop`, which RefuseRetryMessages reads where a read of the use is kept (retryReads)
     private readonly Dictionary<Block, List<List<Diagnostic>[]>> retryReads = new(ReferenceEqualityComparer.Instance); // E1, J14: for each use of `retry`, the lists of diagnostics open around each read of it; a read is dropped where one of its lists is (droppedLists)
     private readonly HashSet<List<Diagnostic>> droppedLists = new(ReferenceEqualityComparer.Instance); // E1: each list of diagnostics its caller dropped whole (Pop, Dropped)
+    private readonly Dictionary<Block, KeywordDeclaration> retryDeclared = new(ReferenceEqualityComparer.Instance); // J14, QB2: each use of `retry` in a template of the file read at its declaration (StandIn), by the block it fills, with that keyword
+    private KeywordDeclaration? standingIn; // J2, QB2: the keyword whose template StandIn reads, null elsewhere
     private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
     private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
     private readonly HashSet<Diagnostic> retryBody = new(ReferenceEqualityComparer.Instance); // J4, J14: what the body of a use of `retry` reported, which Once keeps as it stands
@@ -346,6 +348,12 @@ public sealed partial class Checker
 
         /// <summary>F3, N3: set while the statement being read follows, in a block around it, a statement whose end cannot be reached, or stands in a branch that a constant condition never takes, so that a <c>break</c> or a <c>continue</c> there is never reached and counts for no loop, as C# reads reachability.</summary>
         public bool Unreached { get; set; }
+
+        /// <summary>U46, J15: the <c>attempt</c> whose block this lambda is, which a use of <c>every</c> in it reads (<see cref="StartsJobs"/>).</summary>
+        public AttemptExpression? Attempt { get; init; }
+
+        /// <summary>J2, J15: set for the template of a keyword read where it is declared (<see cref="StandIn"/>), whose use of <c>every</c> each use of the keyword decides (<see cref="StartsJobs"/>).</summary>
+        public bool Template { get; init; }
     }
 
     private sealed class Scope
@@ -847,9 +855,10 @@ public sealed partial class Checker
                     model.RecordStandIn(block); // nor do its `parallel` blocks
                 }
             });
-        var around = (frame, readByUse);
-        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line };
+        var around = (frame, readByUse, standingIn);
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Template = true };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        standingIn = keyword;
         Push(drops: true);
         try
         {
@@ -873,7 +882,7 @@ public sealed partial class Checker
         }
         finally
         {
-            (frame, readByUse) = around;
+            (frame, readByUse, standingIn) = around;
         }
 
         return [.. Pop(commit: false).Where(d => d.IsError || d.IsNotSupported)];
@@ -963,6 +972,11 @@ public sealed partial class Checker
         retryFirsts[first] = first;
         retryFirsts[second] = first;
         retryUses[b] = (first, second);
+        if (standingIn is { } template)
+        {
+            retryDeclared[b] = template; // QB2: the template's own code, whose messages are the declaration's
+        }
+
         if (!retryReads.TryGetValue(b, out var reads))
         {
             retryReads[b] = reads = [];
@@ -1001,7 +1015,10 @@ public sealed partial class Checker
     /// of that use reads once. A lambda literal that is only defined is not read: a call of its value runs it, and the walk refuses that
     /// call; a literal passed to a call that no function of the file answers, a call of <c>std/</c> or of the build, which runs it there, is
     /// read, and a lambda value that is no literal, passed to such a call, is refused as a call of it; and a function of <c>std/</c> is not
-    /// read (assumed: the build's readings).
+    /// read (assumed: the build's readings). A use of <c>retry</c> in a template of the file is read where the template is declared (J2): a
+    /// message the template's own code sends is <c>not supported</c> there, at its line in the template, once, whether or not a use stands,
+    /// and at no use, while one that a block a use writes sends (<see cref="Block.Written"/>) is the use's, at its line (record section 9,
+    /// the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once", as "The declaration's, once" of comment 7352165437).
     /// </summary>
     private void RefuseRetryMessages()
     {
@@ -1030,23 +1047,56 @@ public sealed partial class Checker
                 });
         }
 
+        var declared = new HashSet<(int Line, string Text)>();
         foreach (var (use, (first, _)) in retryUses)
         {
-            if (copies.Contains(use) || retryReads[use].All(lists => lists.Any(droppedLists.Contains)))
+            var template = retryDeclared.GetValueOrDefault(use);
+            if (copies.Contains(use) || (template is null && retryReads[use].All(lists => lists.Any(droppedLists.Contains))))
             {
-                continue; // E1: a use whose every read was dropped reports nothing
+                continue; // E1: a use whose every read was dropped reports nothing, but for the one a template's declaration reads (QB2)
             }
 
+            var written = template is null ? Written(first.Body) : null;
             foreach (var call in Runs(first.Body))
             {
+                if (written?.Contains(call) == false)
+                {
+                    continue; // QB2: the code of a template at a use, whose message the template's declaration reports
+                }
+
                 if (Refused(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is not { } found)
                 {
                     continue;
                 }
 
                 var through = found.Through.Length == 0 ? string.Empty : $" through `{found.Through}`,";
-                NotSupported(call.Line, $"{found.What} in the block of `retry`,{through} {found.Why}");
+                var text = $"{found.What} in the block of `retry`{(template is null ? string.Empty : $" in the template of `{template.Word}`")},{through} {found.Why}";
+                if (template is null || declared.Add((call.Line, text)))
+                {
+                    NotSupported(call.Line, text); // QB2: a template's, once, whatever sets of its groups its declaration reads (J2)
+                }
             }
+        }
+
+        // QB2: the calls inside the blocks a use in the file's own code writes, at any depth: the use's own, of a use of `retry` there or
+        // of a keyword of the file whose template holds one
+        static HashSet<CallExpression> Written(Block body)
+        {
+            var calls = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
+            SyntaxCopy.Walk(body, _ => { }, s =>
+            {
+                if (s is Block { Written: true } block)
+                {
+                    SyntaxCopy.Walk(block, e =>
+                    {
+                        if (e is CallExpression call)
+                        {
+                            calls.Add(call);
+                        }
+                    }, _ => { });
+                }
+            });
+            return calls;
         }
 
         // the function of the file a call runs, whose calls the walk reads; null for a call of `std/` or of the build, and for no function
