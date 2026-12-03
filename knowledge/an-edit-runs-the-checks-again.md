@@ -12,7 +12,7 @@ the rows of the take, and that edit started the three workflows again on the sam
 (runs 46977352638, 46977352747 and 46977352583), since the `pull_request` trigger of each lists
 `edited`, which the forge's page "Webhook events and payloads" gives for the event `pull_request`
 as "The title or body of a pull request was edited, or the base branch of a pull request was
-changed." (read 2026-12-03), so that an edit of the title starts them as this edit of the
+changed." (read 2026-12-02), so that an edit of the title starts them as this edit of the
 description did; the `review` workflow's `pull_request_target` trigger does not. The second set was
 cancelled to spare the runners, as it read the same head as the first. The dry run of the merge
 then read the head's checks red, naming the cancelled runs of `gates` and `compiler-windows` beside
