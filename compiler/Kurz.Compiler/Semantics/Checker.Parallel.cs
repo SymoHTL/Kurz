@@ -10,8 +10,9 @@ namespace Kurz.Compiler.Semantics;
 /// crosses as a message's arguments do, a mutable class instance only after <c>copy</c>, else <c>capture-needs-word</c> (Z5, U12). The
 /// emitter runs each statement of the block, the one of a block of one among them, as the block of an <c>attempt</c> runs, which the model records of it
 /// (<see cref="ParallelStatement"/>; <c>compiler/README.md</c>), and the checker says <c>not supported</c> to a jump that leaves a
-/// statement (Z1), to <c>move</c> of a variable around the block, to a statement that names the type around it, and to a value no word
-/// makes cross or that the build does not copy (Z5).
+/// statement (Z1), to a statement that names the type around it, and to a value no word makes cross or that the build does not copy
+/// (Z5). <c>move</c> before a variable declared before the block hands the one statement it stands in the instance itself, with no
+/// copy, and ends the variable at the block (Z5; the owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust").
 /// </summary>
 public sealed partial class Checker
 {
@@ -20,6 +21,9 @@ public sealed partial class Checker
 
     /// <summary>Z1, Z5: what a <c>parallel</c> block reported, so that a block inside a statement of another reports it once.</summary>
     private readonly HashSet<object> parallelReported = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Z5: the reads in a statement that a <c>move</c> in a statement after it reported, so that a block inside a statement and the block around it report each once.</summary>
+    private readonly HashSet<NameExpression> handedReported = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>A <c>parallel</c> block being read.</summary>
     private sealed class ParallelRead
@@ -49,6 +53,7 @@ public sealed partial class Checker
         if (parallel is null)
         {
             parallelReported.Clear(); // a body read again, as the checker reads some, reports again
+            handedReported.Clear();
         }
 
         // the variables visible where the block starts, those of the functions around a lambda it stands in among them, as `Lookup` finds them
@@ -79,6 +84,7 @@ public sealed partial class Checker
         var unreached = frame.Unreached;
         parallel = read;
         var recorded = new List<ParallelStatement>();
+        var reads = new List<Dictionary<VariableSymbol, NameExpression>>(); // each statement's first read of each variable it takes
         for (var i = 0; i < block.Statements.Count; i++)
         {
             var statement = block.Statements[i];
@@ -112,7 +118,11 @@ public sealed partial class Checker
 
             var declared = frame.Scope.Variables.Values.Where(v => !before.Contains(v)).ToList();
             read.Siblings.UnionWith(declared); // Z3: what this statement declared
-            recorded.Add(new ParallelStatement(Crossings(statement, read), declared));
+            var moves = new List<(VariableSymbol Variable, NameExpression Move)>();
+            var firsts = new Dictionary<VariableSymbol, NameExpression>(ReferenceEqualityComparer.Instance);
+            var captures = Crossings(statement, read, moves, firsts);
+            recorded.Add(new ParallelStatement(captures, declared, TakenWithMove(moves, reads, recorded)));
+            reads.Add(firsts);
         }
 
         model.RecordParallel(block, recorded);
@@ -173,24 +183,30 @@ public sealed partial class Checker
     /// <summary>
     /// Z5, U12: what a statement takes from around the block crosses as a message's arguments do: a value, an immutable class instance
     /// and an actor's reference with no word, and a value that needs a word only where each read of it in the statement is the argument
-    /// of a call after <c>copy</c>, else <c>capture-needs-word</c> at the first other read. A value that reaches a pointer or a view, one
-    /// no word makes cross, one the build does not copy, <c>move</c> of a variable around the block, and <c>this</c> or a member of the
-    /// type around it are <c>not supported</c>. The variables it takes, in the order of their first read, which the emitter copies into
-    /// the statement's heap.
+    /// of a call after <c>copy</c> or <c>move</c>, else <c>capture-needs-word</c> at the first other read that no <c>used-after-move</c>
+    /// names. A value that reaches a pointer or a view, one no word makes cross, one the build does not copy, and <c>this</c> or a member
+    /// of the type around it are <c>not supported</c>. The variables it takes, in the order of their first read, which the emitter copies
+    /// into the statement's heap, but for those it takes with <c>move</c>, put into <paramref name="moves"/> at each <c>move</c>, whose
+    /// instance it takes with no copy; the first read of each in <paramref name="firsts"/>.
     /// </summary>
-    private List<VariableSymbol> Crossings(Statement statement, ParallelRead read) => Crossings(visit => SyntaxCopy.Walk(statement, visit), read.Around.Contains, BlockWords);
+    private List<VariableSymbol> Crossings(Statement statement, ParallelRead read, List<(VariableSymbol Variable, NameExpression Move)> moves, Dictionary<VariableSymbol, NameExpression> firsts) =>
+        Crossings(visit => SyntaxCopy.Walk(statement, visit), read.Around.Contains, BlockWords, moves, firsts);
 
-    /// <summary>The words a refusal of <see cref="Crossings(Action{Action{Expression}}, Func{VariableSymbol, bool}, CrossingWords)"/> names its taker with: who takes, what it takes into, the rule, and why <c>move</c> is <c>not supported</c>.</summary>
-    private sealed record CrossingWords(string Taker, string Into, string Rule, string Moved);
+    /// <summary>
+    /// The words a refusal of <see cref="Crossings(Action{Action{Expression}}, Func{VariableSymbol, bool}, CrossingWords, List{ValueTuple{VariableSymbol, NameExpression}}?, Dictionary{VariableSymbol, NameExpression}?)"/>
+    /// names its taker with: who takes, what it takes into, the rule, and why <c>move</c> is <c>not supported</c>, null where the taker
+    /// takes the instance a <c>move</c> names.
+    /// </summary>
+    private sealed record CrossingWords(string Taker, string Into, string Rule, string? Moved);
 
-    /// <summary>Z5: the words of a statement of a <c>parallel</c> block.</summary>
-    private static readonly CrossingWords BlockWords = new("a statement of a `parallel` block", "statement", "Z5", "of a variable declared before the block, which this build does not end where the block starts");
+    /// <summary>Z5: the words of a statement of a <c>parallel</c> block, which takes the instance a <c>move</c> names (issue 717, comment 7372016977).</summary>
+    private static readonly CrossingWords BlockWords = new("a statement of a `parallel` block", "statement", "Z5", null);
 
     /// <summary>
     /// Z5, Z12, U12: what the code <paramref name="walk"/> visits takes of the variables <paramref name="takes"/> names crosses as a
     /// message's arguments do, the refusals named by <paramref name="words"/>.
     /// </summary>
-    private List<VariableSymbol> Crossings(Action<Action<Expression>> walk, Func<VariableSymbol, bool> takes, CrossingWords words)
+    private List<VariableSymbol> Crossings(Action<Action<Expression>> walk, Func<VariableSymbol, bool> takes, CrossingWords words, List<(VariableSymbol Variable, NameExpression Move)>? moves = null, Dictionary<VariableSymbol, NameExpression>? firsts = null)
     {
         var names = new List<NameExpression>();
         var worded = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance);
@@ -215,7 +231,7 @@ public sealed partial class Checker
                         }
                         else if (Unwrap(x.Value) is NameExpression taken && x.Word == ArgumentWord.Move)
                         {
-                            worded.Add(taken); // a word, whose `move` this build does not read
+                            worded.Add(taken);
                             moved.Add(taken);
                         }
                     }
@@ -231,9 +247,16 @@ public sealed partial class Checker
             NotSupported(named.Line, $"{words.Taker} that names `this`, a field, a method or a property of the type around it, which this build does not take into the {words.Into} ({words.Rule})");
         }
 
-        foreach (var n in moved.Where(n => model.IsVariable(n) && takes(model.VariableOf(n)) && parallelReported.Add(n)))
+        foreach (var n in moved.Where(n => model.IsVariable(n) && takes(model.VariableOf(n))))
         {
-            NotSupported(n.Line, $"`move {n.Name}` in {words.Taker}, {words.Moved} ({words.Rule}, U12)");
+            if (words.Moved is null)
+            {
+                moves?.Add((model.VariableOf(n), n)); // Z5: the statement takes the instance itself
+            }
+            else if (parallelReported.Add(n))
+            {
+                NotSupported(n.Line, $"`move {n.Name}` in {words.Taker}, {words.Moved} ({words.Rule}, U12)");
+            }
         }
 
         var taken = new List<VariableSymbol>();
@@ -247,18 +270,76 @@ public sealed partial class Checker
             }
 
             var reads = group.OrderBy(n => n.Line).ToList();
+            if (firsts is not null)
+            {
+                firsts[v] = reads[0];
+            }
+
             var (kind, why, limited, raw) = CrossingOf(v.Type);
             if (raw is not null)
             {
                 Once(reads[0], () => NotSupported(reads[0].Line, $"{words.Taker} that takes `{v.Name}`, which reaches {raw} ({words.Rule}, U12)"));
             }
-            else if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n)) is { } bare)
+            else if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n) && !readsAfterMove.Contains(n)) is { } bare)
             {
-                Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"{words.Taker} takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy ({words.Rule}, U12)"));
+                var hands = words.Moved is null ? ", or with `move` before it, which hands it the instance and ends the variable at the block" : "";
+                Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"{words.Taker} takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy{hands} ({words.Rule}, U12)"));
             }
             else if (kind == ActorCrossing.Never || limited is not null)
             {
                 Once(reads[0], () => NotSupported(reads[0].Line, $"{limited ?? why}, taken by {words.Taker} ({words.Rule}, U12)"));
+            }
+        }
+
+        return taken;
+    }
+
+    /// <summary>
+    /// Z5: the variables a statement takes with <c>move</c>, from its <paramref name="moves"/>, each of which it takes alone and which
+    /// ends at the block: a read of it in a statement written before this one, its first read there, is <c>used-after-move</c> naming the
+    /// line of the first <c>move</c>, as one statement alone takes it (assumed: Q2 of the product pass of issue 717, comment
+    /// 7373993787), and the flow ends it at that <c>move</c>, so that a read in a statement after this one or after the block is
+    /// <c>used-after-move</c> as after any <c>move</c> (<see cref="UseOfMoved"/>; the owner, 2026-12-03, issue 717, comment 7372016977,
+    /// "No copy, as Rust"). An earlier statement that took it with <c>move</c> took it first, so that this statement's <c>move</c> is the
+    /// read the flow reports, once. <c>move</c> of the variable of a loop, whose list holds the instance too, is <c>not supported</c>.
+    /// </summary>
+    private HashSet<VariableSymbol> TakenWithMove(List<(VariableSymbol Variable, NameExpression Move)> moves, List<Dictionary<VariableSymbol, NameExpression>> earlier, List<ParallelStatement> takers)
+    {
+        var taken = new HashSet<VariableSymbol>(ReferenceEqualityComparer.Instance);
+        foreach (var (v, at) in moves.OrderBy(m => m.Move.Line))
+        {
+            if (taken.Contains(v))
+            {
+                continue;
+            }
+
+            if (model.LoopOf(v) is not null)
+            {
+                if (parallelReported.Add(at))
+                {
+                    NotSupported(at.Line, $"`move {at.Name}` of the variable of a loop in a statement of a `parallel` block, whose list holds the instance too (Z5, U12)");
+                }
+
+                continue;
+            }
+
+            taken.Add(v); // a block inside a statement takes it from the statement, which takes it from the code around the block
+            model.RecordTaken(v);
+            for (var k = 0; k < earlier.Count; k++)
+            {
+                if (earlier[k].TryGetValue(v, out var read) && !takers[k].Moves.Contains(v) && handedReported.Add(read))
+                {
+                    var diagnostic = Diagnostic.Error(ErrorIds.UsedAfterMove, read.Line, $"`{v.Name}` is used in a statement of a `parallel` block, and `move {at.Name}` at line {at.Line} hands it to another statement, which alone takes it; `copy` in place of that `move` keeps `{v.Name}` (Z5, U12)");
+                    Add(diagnostic);
+                    movedUses.Add((diagnostic, v, at.Line.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                }
+            }
+
+            var site = new MoveSite(at.Line, at.Name, at, false);
+            var moved = frame.Moves.Moved;
+            if (!moved.TryGetValue(v, out var sites) || !sites.Any(s => s.Line == at.Line && !s.Earlier))
+            {
+                frame.Moves = frame.Moves.With(moved: moved.SetItem(v, sites is null ? [site] : sites.Add(site)));
             }
         }
 

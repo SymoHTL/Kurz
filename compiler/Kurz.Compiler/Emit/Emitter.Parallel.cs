@@ -10,7 +10,8 @@ namespace Kurz.Compiler.Emit;
 /// "Copy in, take over out": the owner, 2026-11-29, issue 525, comment 7253577417), as rayon's <c>join</c> runs its closures on the
 /// threads of its pool: a child of its own (the runtime's <c>ParallelNew</c>), a heap of its own (<c>ParallelHeapNew</c>), and a
 /// function of its own, whose environment holds what it takes from before the block (<see cref="Enclosed"/>), copied deep into that
-/// heap at its start (<see cref="CopyEnvironmentInto"/>), and which writes what it declares into its values. The code around the block
+/// heap at its start (<see cref="CopyEnvironmentInto"/>), but for what it takes with <c>move</c>, which is handed to it (Z5;
+/// <see cref="TakeMoved"/>), and which writes what it declares into its values. The code around the block
 /// waits for every statement in the order they are written (<c>ParallelWaited</c>); where one did not end, the first in that order
 /// raises its crash (Z7; <c>ParallelCrashed</c>), else the heap of the code takes over each statement's heap with no copy
 /// (<c>std.HeapTake</c>), the error case of the first statement that gave one leaves the function (Z6), and the values each declared
@@ -22,6 +23,13 @@ public sealed partial class Emitter
 {
     private readonly Queue<PendingStatement> parallelStatements = new();
     private int parallelCount;
+
+    /// <summary>
+    /// Z5: the variables the statement's function being emitted takes from its environment, whose drop lets go of each with no test for the
+    /// empty value, so that a <c>move</c> of one neither empties its place (<see cref="MovedValue"/>) nor hands it to a block inside the
+    /// statement (<see cref="TakeMoved"/>), which counts it once more; empty for every other function (<see cref="Begin"/>).
+    /// </summary>
+    private HashSet<VariableSymbol> heldCaptures = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The global of the name the child of every statement carries, declared once.</summary>
     private string? parallelName;
@@ -42,8 +50,11 @@ public sealed partial class Emitter
         public int Origin { get; init; }
     }
 
-    /// <summary>A statement of a <c>parallel</c> block once queued: its reply in the frame, its IR type and that of its values, its message, its heap and its line.</summary>
-    private sealed record StartedStatement(string Reply, string ReplyType, string Values, string Message, string Heap, int Line);
+    /// <summary>
+    /// A statement of a <c>parallel</c> block once queued: its reply in the frame, its IR type and that of its values, its message, its heap,
+    /// its line, and whether it takes a variable with <c>move</c>, whose heap may hold the frees it put off (<see cref="TakeMoved"/>).
+    /// </summary>
+    private sealed record StartedStatement(string Reply, string ReplyType, string Values, string Message, string Heap, int Line, bool Takes);
 
     /// <summary>
     /// Z1, Z2, Z6, Z7: the block <c>parallel { ... }</c>. Each statement's child is made, its function value with what it takes copied
@@ -95,14 +106,20 @@ public sealed partial class Emitter
             var table = $"@\"parallel.table.{Number(++actorSites)}\"";
             module.Global($"{table} = private unnamed_addr constant [3 x ptr] [ptr {ParallelRun(key, name, result, values, replyType)}, ptr {ParallelCopy()}, ptr {ParallelDrop()}]");
             fn.Emit($"store ptr {table}, ptr {MessageField(message, queued, 1)}");
+            var taken = Enumerable.Range(0, types.Count).Where(j => s.Moves.Contains(s.Captures[j]) && Counted(types[j])).ToList();
             if (environment is null)
             {
                 fn.Emit($"store %kz.fn {made}, ptr {MessageField(message, queued, MessageArguments)}");
             }
             else
             {
-                fn.Emit($"store %kz.fn {Crossed(made, block, heap, CopyEnvironmentInto(types))}, ptr {MessageField(message, queued, MessageArguments)}");
+                var crossed = Crossed(made, block, heap, CopyEnvironmentInto(types, taken));
+                fn.Emit($"store %kz.fn {crossed}, ptr {MessageField(message, queued, MessageArguments)}");
                 Release(made, block); // the environment the copy was made from, in the heap of the code around the block
+                if (taken.Count > 0)
+                {
+                    TakeMoved(fn.Value($"extractvalue %kz.fn {crossed}, 1"), environment, s.Captures, types, taken, heap);
+                }
             }
 
             fn.Emit($"store ptr {heap}, ptr {MessageField(message, queued, MessageArguments + 1)}");
@@ -122,7 +139,7 @@ public sealed partial class Emitter
             fn.Emit($"store ptr {reply}, ptr {MessageField(message, queued, 2)}");
             OwnHeapStored(message, queued, null); // built in the child's heap, which no `ActorHeap` gave
             fn.Emit($"call void {RuntimeFunction("ParallelQueued")}({ReferenceWords(reference)}, ptr {queued}, %kz.str {StringValue(unit.File)}, i32 {Number(statement.Line)}, i64 {now})");
-            started.Add(new StartedStatement(reply, replyType, values, queued, heap, statement.Line));
+            started.Add(new StartedStatement(reply, replyType, values, queued, heap, statement.Line, taken.Count > 0));
         }
 
         // each wait, and each raise of a statement that did not end, at the statement's line, which a trace names
@@ -154,6 +171,7 @@ public sealed partial class Emitter
             var took = fn.Label("parallel.took");
             var freed = fn.Label("parallel.freed");
             var next = fn.Label("parallel.next");
+            PutOff(started[i]);
             fn.CondBranch(fn.Value($"icmp eq i32 {kinds[i]}, 1"), took, freed);
             fn.Block(took);
             fn.Emit($"call void {StdFunction("HeapTake")}(ptr {into}, ptr {started[i].Heap})");
@@ -196,6 +214,7 @@ public sealed partial class Emitter
         fn.Block(ran);
         foreach (var s in started)
         {
+            PutOff(s);
             fn.Emit($"call void {StdFunction("HeapTake")}(ptr {into}, ptr {s.Heap})");
         }
 
@@ -237,6 +256,72 @@ public sealed partial class Emitter
                 slots[v] = slot;
                 Declare(slot, type);
             }
+        }
+    }
+
+    /// <summary>
+    /// Z5 with U12: the variables a statement takes with <c>move</c>, at the indexes <paramref name="taken"/> of its captures, handed to it
+    /// (section 6, the owner, 2026-12-03, issue 717, comments 7372016977, "No copy, as Rust", and 7374631941, "Walk at start"). The copy of
+    /// the environment <paramref name="environment"/> at <paramref name="copy"/> holds each such value as it was, one count more
+    /// (<see cref="CopyEnvironmentInto"/>); the place of each variable is emptied and its count let go of, so that the count goes with the
+    /// value to the statement, but where the place is a capture of the function being emitted, whose environment lets go of it without a test
+    /// for the empty value. Then, in the top-level code, the runtime's <c>ParallelInPlace</c>, the statement's heap <paramref name="heap"/>
+    /// puts off each free of a block of another heap (<c>HeapDefers</c>) and each value is walked where it stands (<see cref="AdoptAt"/>), so
+    /// that a block one count holds stays in the heap of the code around the block and a block another value holds is copied; in the code
+    /// of an actor, whose heap a fall can free while the statement runs, each value is copied into the statement's heap and let go of, as a
+    /// statement copies what it takes with no word. Both run in one session in which every block goes into the memo, so that no copy is
+    /// filled from a block a let-go freed.
+    /// </summary>
+    private void TakeMoved(string copy, string environment, IReadOnlyList<VariableSymbol> captures, List<KurzType> types, List<int> taken, string heap)
+    {
+        foreach (var j in taken)
+        {
+            var v = captures[j];
+            if (EmptyValue(types[j]) is { } empty && v.Kind != VariableKind.Loop && !heldCaptures.Contains(v) && slots.TryGetValue(v, out var slot))
+            {
+                var value = fn.Value($"load {Ir(types[j])}, ptr {slot}");
+                fn.Emit($"store {Ir(types[j])} {empty}, ptr {slot}");
+                ReleaseHeld(value, types[j]);
+            }
+        }
+
+        var session = CopySession(taken.Count, heap, noExit: true);
+        fn.Emit($"store i64 1, ptr {fn.Value($"getelementptr [11 x i64], ptr {session}, i32 0, i32 7")}"); // every block into the memo
+        var inPlace = fn.Label("parallel.in.place");
+        var copied = fn.Label("parallel.copied");
+        var done = fn.Label("parallel.taken");
+        fn.CondBranch(fn.Value($"call i1 {RuntimeFunction("ParallelInPlace")}()"), inPlace, copied);
+        fn.Block(inPlace);
+        fn.Emit($"call void {StdFunction("HeapDefers")}(ptr {heap})");
+        foreach (var j in taken)
+        {
+            var slot = Capture(environment, copy, j);
+            fn.Emit($"call void {CopyRun()}(ptr {slot}, ptr {slot}, ptr {AdoptInto(types[j])}, ptr {session})");
+        }
+
+        fn.Branch(done);
+        fn.Block(copied);
+        foreach (var j in taken)
+        {
+            var slot = Capture(environment, copy, j);
+            var old = fn.Value($"load {Ir(types[j])}, ptr {slot}");
+            fn.Emit($"call void {CopyRun()}(ptr {slot}, ptr {slot}, ptr {CopyInto(types[j])}, ptr {session})");
+            Release(old, types[j]);
+        }
+
+        fn.Branch(done);
+        fn.Block(done);
+    }
+
+    /// <summary>
+    /// Z5: the frees a statement that takes a variable with <c>move</c> put off while it ran (<see cref="TakeMoved"/>), made by the code around
+    /// the block before it takes over or frees the statement's heap, which no thread writes any more (the standard library's <c>HeapDeferred</c>).
+    /// </summary>
+    private void PutOff(StartedStatement s)
+    {
+        if (s.Takes)
+        {
+            fn.Emit($"call void {StdFunction("HeapDeferred")}(ptr {s.Heap})");
         }
     }
 
@@ -293,6 +378,7 @@ public sealed partial class Emitter
             for (var i = 0; i < pending.Captures.Count; i++)
             {
                 slots[pending.Captures[i]] = Capture(pending.Environment!, "%env", i);
+                heldCaptures.Add(pending.Captures[i]);
             }
 
             scopes.Add([]);

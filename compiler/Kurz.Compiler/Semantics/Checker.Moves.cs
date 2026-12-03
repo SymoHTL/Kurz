@@ -112,6 +112,9 @@ public sealed partial class Checker
     // each `used-after-move` with its variable and the moves it names, so that one is kept for each (E1)
     private readonly List<(Diagnostic Diagnostic, VariableSymbol Variable, string Moves)> movedUses = [];
 
+    // the reads a `used-after-move` stands at, which a statement of a `parallel` block reports no `capture-needs-word` at (Z5)
+    private readonly HashSet<Expression> readsAfterMove = new(ReferenceEqualityComparer.Instance);
+
     // the tags each variable had where its block ended, which the last expression of a block that ends an arm gives to the arm's value;
     // each reading of a loop declares the variables of its body again, so that a later reading, and a lambda in it, holds none of the
     // variables an earlier reading ended here, and a variable a lambda captures is in scope where it is made, so that its block has not ended
@@ -355,6 +358,10 @@ public sealed partial class Checker
         var diagnostic = Diagnostic.Error(ErrorIds.UsedAfterMove, line, $"`{variable.Name}` is used after {moves}{through}; `copy` in place of `move` keeps `{variable.Name}`, or `{variable.Name}` is assigned again before this use (U12)");
         Add(diagnostic);
         movedUses.Add((diagnostic, variable, string.Join(",", reaching.Select(s => s.Line).Distinct())));
+        if (read is not null)
+        {
+            readsAfterMove.Add(read);
+        }
     }
 
     /// <summary>Whether <paramref name="read"/> is <paramref name="value"/> or one of its parts.</summary>
@@ -571,6 +578,26 @@ public sealed partial class Checker
         }
     }
 
+    /// <summary>Z5: whether <paramref name="a"/> names a variable declared before a <c>parallel</c> block the code being read stands in a statement of.</summary>
+    private bool TakenAtBlock(Argument a)
+    {
+        if (Unwrap(a.Value) is not NameExpression n || !model.IsVariable(n))
+        {
+            return false;
+        }
+
+        var variable = model.VariableOf(n);
+        for (var p = parallel; p is not null; p = p.Outer)
+        {
+            if (p.Around.Contains(variable))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Whether the parameter that argument <paramref name="i"/> of the call is given to is written <c>move</c>.</summary>
     private bool MoveSlot(CallExpression c, CallInfo info, int i) => i < info.Binding.Count && info.Binding[i] is var slot && slot >= 0 && info.Kind switch
     {
@@ -580,7 +607,9 @@ public sealed partial class Checker
 
     /// <summary>
     /// U12, section 6: the words of a plain call's arguments, by argument order: <c>move</c> before an argument whose parameter is not
-    /// written <c>move</c>, and no word before one whose parameter is, are <c>move-at-call</c> (2026-11-05, Q3); <c>copy</c> fits a
+    /// written <c>move</c>, and no word before one whose parameter is, are <c>move-at-call</c> (2026-11-05, Q3), but for <c>move</c> before
+    /// a variable declared before a <c>parallel</c> block whose statement the call stands in, which hands that statement the instance
+    /// (Z5); <c>copy</c> fits a
     /// parameter written <c>move</c>, since its copy is new (comment 6897778812, Q3 (a)); a <c>move</c> of what the region outside the
     /// function reaches is <c>move-reachable</c>; a later argument that reads what a <c>move</c> ended is <c>used-after-move</c>. Then
     /// the call merges the regions of the rest; whether it reported one.
@@ -597,6 +626,19 @@ public sealed partial class Checker
             }
 
             var moveParameter = MoveSlot(c, info, i);
+            if (a.Word == ArgumentWord.Move && !moveParameter && TakenAtBlock(a))
+            {
+                // Z5: `move` before a variable declared before a `parallel` block around the call hands the statement the instance
+                // itself, which the call borrows, and the variable ends at the block (`TakenWithMove`; the owner, 2026-12-03, issue 717,
+                // comment 7372016977, "No copy, as Rust")
+                if (MoveEnds(a, why => Report(ErrorIds.MoveReachable, a.Line, $"`move {MovedText(a.Value)}` cannot hand a statement of a `parallel` block what it names: {why}; `copy` in place of `move` gives the statement a copy (Z5, U12)")) is null)
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
             if (a.Word == ArgumentWord.Move && !moveParameter)
             {
                 Report(ErrorIds.MoveAtCall, a.Line, $"{ArgumentText(a, i)} of {callee} is written `move`, whose parameter is not; at a call that is no message, `move` stands before an argument of a parameter written `move` alone (U12)");
