@@ -59,7 +59,7 @@ public sealed partial class Emitter
         }
 
         var read = Model.ParallelOf(p);
-        var result = returnType as UnionType;
+        var result = returnType is UnionType { Named: null } outcomes ? outcomes : null; // D23: a named union is one value, no case of which leaves
         if (parallelName is null)
         {
             parallelName = "@\"parallel.name\"";
@@ -287,7 +287,7 @@ public sealed partial class Emitter
         try
         {
             features = pending.Features;
-            var result = pending.Result as UnionType;
+            var result = pending.Result is UnionType { Named: null } outcomes ? outcomes : null; // D23: a named union is one value, no case of which leaves
             Begin(new IrFunction($"internal {(result is null ? "void" : Ir(result))} {pending.Name}(ptr %env, ptr %out)", FeatureAttributes(features)), pending.Map, pending.Result);
             Trace($"{pending.Display}.parallel", Symbol(pending.Name), pending.Statement.Line);
             for (var i = 0; i < pending.Captures.Count; i++)

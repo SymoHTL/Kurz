@@ -1263,6 +1263,12 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   union of the cases left made by the tag, with a count of its own in a `match` and the count of the call's result in a postfix `else`
   (C9, O5; issue 706), postfix `else` after a call (O5) and after a loop over a file's lines (S16), and `throw` of a data value and the bare
   `throw` of an arm of `else`, which throws the case that reached it (O7);
+- named unions (D22 to D24), laid out as the union of their cases is, a case's tag the number of its type, so that a
+  value of a case goes in and a passed-on case goes into a named union that a union lists by the same conversion as into a
+  union written with `|`, a named union being one case of a union that lists it, whose payload is the named union's value,
+  and a `match` on its arm's value reaching its cases; its text and `==` those of its case (A4, D3); a method of its body a
+  function whose first parameter is the union's value, `this`, called as a method of a `data` body is (D16); and a
+  `T?` of one that union with `null` beside it, the named union one case there;
 - nullable types (N1): `T?` is the union `T | null`, laid out as every union is, its `null` a case
   of no size, `{}` in the IR, whose value is `zeroinitializer` and whose text is `null` (A4), and a
   `T?` of a list or of a data type laid out as a block is the address alone, its `null` an address no
@@ -3376,7 +3382,7 @@ chapters 1 (source), 2 (variables), 3 (types and operators; of T19 the type para
 limits on a function and a `data` type, and the type arguments a use names or leaves to be
 inferred, without a generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
 class instance or through a `weak` reference, with the two more ends of such a path and, for a path through
-a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D20, of D16 the methods of a body, each with a body as a method of a class has one, `syntax` without (K7, F2), its `Text()` and its fields, with their initializers, under inheritance too, `virtual` and `override` among its methods), 6 (values: M1 to M7,
+a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D20, of D16 the methods of a body, each with a body as a method of a class has one, `syntax` without (K7, F2), its `Text()` and its fields, with their initializers, under inheritance too, `virtual` and `override` among its methods, and D22 to D24, a named union, its cases, its errors and the methods of its body), 6 (values: M1 to M7,
 M9 for lists and maps, and M11), 7 (classes: K1 to K20, for a class with its primary constructor or none and the constructors of its body,
 its base class in both forms, its interfaces, its fields, of the primary constructor and of its body with their defaults, its methods, its `static` fields and methods, `virtual`, `override` and `prot` among them, `this`, `==` and `equal by`,
 and an interface with the signatures of its methods, a value of one and a call through it), 8 (functions, without F9 and F10 across the files of a program: it reads one file, but for the runtime's `use sys`, whose `pub` functions it checks), 9 (outcomes), 10 (control
@@ -3660,7 +3666,11 @@ a written type and one with a modifier but `pub` and `mut`, a constructor, a `st
 a method marked both `virtual` and `override`, or `virtual` without `pub`, a method marked `prot`, `internal` or another modifier of a method but `pub` and `mut`, a method with
 type parameters of its own, one named `Equals` or `GetHashCode`, which section 14 leaves open, a `mut` one named `Text`, the body of a generic `data` type, a member the body declares after the type's name, where a name it does
 not declare is `unknown-name` as after a type without a body (V10), and a method named without a
-call, and `equal by` (K8); among the bases of a `data` type a class or an interface
+call, and `equal by` (K8); of a named union (D22, D24), type parameters, whose reading follows T17's, a case that
+is `void`, a nullable type, a `weak` type or a union written with `|`, which no answer names, and of its body a
+constructor, a property, a method marked `mut`, `static` or another modifier but `pub`, a method with type parameters of
+its own, one named `Text`, `Equals` or `GetHashCode`, and a method named without a call, each as of a `data` body, and
+of `attempt { ... }` a block whose value is a named union, as one whose value is a union; among the bases of a `data` type a class or an interface
 (chapter 7, K10), the explicit form of inheritance (K17) and a
 generic data type (T19), each of which leaves the data type, and every data type derived from it,
 unread; a generic interface as a limit, which Q15 of issue 605 lets stand (T19); a property and a

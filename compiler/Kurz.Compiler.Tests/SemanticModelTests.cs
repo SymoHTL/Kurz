@@ -913,6 +913,17 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     }
 
                     break;
+                case TypeDeclaration { Kind: TypeDeclarationKind.Union } t:
+                    Need(Try(() => model.UnionOf(t)), t.Line, $"union `{t.Name}`");
+                    if (Try(() => model.UnionOf(t)))
+                    {
+                        foreach (var method in model.UnionOf(t).Methods.Values.SelectMany(m => m))
+                        {
+                            Statement(method.Real!.Declaration!); // D24: as a data type's method, the function it is checked as
+                        }
+                    }
+
+                    break;
                 case TypeDeclaration t:
                     Need(Try(() => model.DataTypeOf(t)), t.Line, $"type `{t.Name}`");
                     Defaults(t.PrimaryConstructor ?? []);

@@ -243,7 +243,7 @@ public sealed partial class Checker
         MatchExpression m => Agreed(ArmValues(m.Arms), null),
         ConditionalExpression c => Agreed([c.Then, c.Else], null), // T40: the view of either side, as of a `match`'s arms
         LoopExpression l => Agreed(LoopValues(l), null), // C11: the values its breaks give, as a `match`'s arms
-        ElseExpression { Call: CallExpression call } x when View(call) is { } whole => Agreed(ArmValues(x.Arms), whole is UnionType u && Types.NonNull(u) is null ? u.Cases[0] : whole),
+        ElseExpression { Call: CallExpression call } x when View(call) is { } whole => Agreed(ArmValues(x.Arms), whole is UnionType { Named: null } u && Types.NonNull(u) is null ? u.Cases[0] : whole),
         KeywordExpression k => Agreed(ValueOf(k.Expansion), null), // J11: its value's
         _ => null,
     };

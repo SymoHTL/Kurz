@@ -560,6 +560,7 @@ public sealed class SemanticModel
     private readonly Dictionary<FunctionDeclaration, FunctionSymbol> functions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<ExternFunction, FunctionSymbol> cFunctions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypeDeclaration, DataSymbol> dataTypes = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<TypeDeclaration, UnionSymbol> unions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<MemberAccess, KurzType> chainMembers = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<CallExpression, ChainCall> chainCalls = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TestDeclaration, FunctionSymbol> tests = new(ReferenceEqualityComparer.Instance);
@@ -771,6 +772,12 @@ public sealed class SemanticModel
     /// <summary>The symbol of every data type the file declares.</summary>
     internal IEnumerable<DataSymbol> DataTypes => dataTypes.Values;
 
+    /// <summary>The symbol of a declaration of a named union (D22).</summary>
+    public UnionSymbol UnionOf(TypeDeclaration declaration) => unions.TryGetValue(declaration, out var u) ? u : throw Missing($"union `{declaration.Name}`", declaration.Line);
+
+    /// <summary>The symbol of every named union the file declares (D22).</summary>
+    internal IEnumerable<UnionSymbol> Unions => unions.Values;
+
     /// <summary>The statements of the file's top level, in their order: the code of the root actor (O6), declarations among them.</summary>
     internal IReadOnlyList<Statement> TopLevel { get; private set; } = [];
 
@@ -969,6 +976,8 @@ public sealed class SemanticModel
     internal void RecordCFunction(ExternFunction declaration, FunctionSymbol symbol) => cFunctions[declaration] = symbol;
 
     internal void RecordDataType(TypeDeclaration declaration, DataSymbol symbol) => dataTypes[declaration] = symbol;
+
+    internal void RecordUnion(TypeDeclaration declaration, UnionSymbol symbol) => unions[declaration] = symbol;
 
     internal void RecordChainMember(MemberAccess access, KurzType member) => chainMembers[access] = member;
 

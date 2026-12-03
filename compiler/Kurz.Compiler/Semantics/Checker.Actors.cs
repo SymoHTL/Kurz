@@ -900,6 +900,7 @@ public sealed partial class Checker
         InterfaceType i => new InterfaceType(interfaces.TryGetValue(i.Symbol.Name, out var s) && ReferenceEquals(s.Declaration, i.Symbol.Declaration) ? s : i.Symbol),
         ListType l => new ListType(Translated(l.Element)),
         MapType m => new MapType(Translated(m.Key), Translated(m.Value)),
+        UnionType { Named: { } n } => unions.TryGetValue(n.Name, out var s) && ReferenceEquals(s.Declaration, n.Declaration) ? s.Type : t, // D22
         UnionType u => Types.Union(u.Cases.Select(Translated)),
         WeakRefType w => new WeakRefType((ClassType)Translated(w.Target)),
         _ => t, // a type that holds no symbol of the file; a function type, a pointer or a type parameter, which no copy brings over, is refused above

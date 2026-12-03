@@ -110,9 +110,9 @@ public sealed partial class Checker
 
         var result = CallResult(c, expected);
         CallRan(c); // N9: a call can assign a `mut` field through another reference (K2) and free the target of a `weak` one (R3)
-        if (result.IsError || result.Type is not UnionType u || Types.NonNull(u) is not null || keepCases && (expected is null || Types.KeepsCases(expected, u)))
+        if (result.IsError || result.Type is not UnionType { Named: null } u || Types.NonNull(u) is not null || keepCases && (expected is null || Types.KeepsCases(expected, u)))
         {
-            return result; // N8: a `T?` is no outcome list, and a call that returns one yields it whole
+            return result; // N8: a `T?` is no outcome list, and a call that returns one yields it whole; D23: so does a named union, one value
         }
 
         if (model.HasCall(c) && model.CallOf(c).Kind is CallKind.FileLines or CallKind.StdinLines)
@@ -1806,6 +1806,11 @@ public sealed partial class Checker
             return CallDataMethod(dataType, m, c, null); // D16
         }
 
+        if (target.Type is UnionType { Named: { } namedUnion } && UnionDeclares(namedUnion, m.Member))
+        {
+            return CallUnionMethod(namedUnion, m, c, null); // D24
+        }
+
         if (target.Type is InterfaceType face)
         {
             return CallInterfaceMethod(face, m, c); // K6, K7
@@ -2723,7 +2728,7 @@ public sealed partial class Checker
             var call = a.Mut ? null : Unwrap(a.Value) as CallExpression;
             var typed = CheckExpression(a.Value, null, keepCases: call is not null);
             UnionType? whole = null;
-            if (call is not null && !typed.IsError && typed.Type is UnionType u && Types.NonNull(u) is null)
+            if (call is not null && !typed.IsError && typed.Type is UnionType { Named: null } u && Types.NonNull(u) is null)
             {
                 // O4: the call's whole result, which Commit keeps where the parameter picked is a written union and unwraps elsewhere (O2)
                 whole = u;
@@ -2860,7 +2865,7 @@ public sealed partial class Checker
                 Push();
                 var typed = CheckExpression(item, null, keepCases: true);
                 Pop(commit: false);
-                if (!typed.IsError && typed.Type is UnionType u && Types.NonNull(u) is null && !Types.IsVoid(u.Cases[0]))
+                if (!typed.IsError && typed.Type is UnionType { Named: null } u && Types.NonNull(u) is null && !Types.IsVoid(u.Cases[0]))
                 {
                     whole = u;
                 }
@@ -3312,7 +3317,7 @@ public sealed partial class Checker
                     // type parameter, is read through that case first (the owner, 2026-11-01, "Same shape first"; every shape read here,
                     // assumed, section 5)
                     var bare = (TypeParameterType)u.Cases.First(c => c is TypeParameterType);
-                    IEnumerable<KurzType> cases = argument is UnionType ua ? ua.Cases : [argument];
+                    IEnumerable<KurzType> cases = argument is UnionType { Named: null } ua ? ua.Cases : [argument]; // D23: a named union is one value
                     var rest = new List<KurzType>();
                     foreach (var c in cases.Where(c => !u.Cases.Any(w => Types.Same(w, c))))
                     {
