@@ -1,0 +1,9 @@
+// expect: error syntax at 8
+// rules: D24
+
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog) {
+    int Legs = 4
+}

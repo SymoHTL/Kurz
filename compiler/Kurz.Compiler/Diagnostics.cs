@@ -216,6 +216,9 @@ public static class ErrorIds
     public const string OverrideMut = "override-mut";
     public const string DefaultNotConstant = "default-not-constant";
     public const string BaseCycle = "base-cycle";
+    public const string UnionCaseTwice = "union-case-twice"; // D22
+    public const string UnionOneCase = "union-one-case"; // D22
+    public const string UnionCycle = "union-cycle"; // D22
     public const string KindNotRead = "kind-not-read";
     public const string ConstAssertFailed = "const-assert-failed";
     public const string VoidTypeArgument = "void-type-argument";

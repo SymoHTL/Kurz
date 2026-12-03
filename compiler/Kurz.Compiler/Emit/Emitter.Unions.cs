@@ -531,7 +531,7 @@ public sealed partial class Emitter
     /// of the cases left, by the tag, as <see cref="Reached"/> makes it. Only a value of those cases reaches the arm.
     /// </summary>
     private string Left(string value, KurzType type, string? tag, KurzType bound) =>
-        Types.Same(bound, type) || type is not UnionType union ? value : Reached(value, union, tag!, bound is UnionType left ? [.. left.Cases] : [bound]).Value;
+        Types.Same(bound, type) || type is not UnionType union ? value : Reached(value, union, tag!, bound is UnionType { Named: null } left ? [.. left.Cases] : [bound]).Value; // D23: a named union left is one case
 
     /// <summary>
     /// O7 with A7: the case value that reached the arm <c>else</c> over a union whose success is <c>void</c>, which has no text, as a value

@@ -236,6 +236,13 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
 
     /// <summary>Z1: the block <c>parallel { ... }</c>, whose statements run at once and which is no scope, the names its statements declare standing after it (Z2); false for any other block.</summary>
     public bool Parallel { get; init; }
+
+    /// <summary>
+    /// J14: a block that a use in the file's own code writes, outside every template being read, placed where its slot stands in the
+    /// use's expansion, so that a message its code sends inside a use of <c>retry</c> is the use's, and one the template's own code sends
+    /// is the declaration's (record section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2); false for any other block.
+    /// </summary>
+    public bool Written { get; init; }
 }
 
 /// <summary>
@@ -474,6 +481,7 @@ public enum TypeDeclarationKind
     Enum,
     Flags,
     Actor, // U1: a class's body behind `actor`
+    Union, // D22: `union Pet(Cat, Dog, Bird)`, a named union of existing types
 }
 
 /// <summary>
@@ -492,12 +500,13 @@ public sealed record BaseSpecifier(int Line, TypeSyntax Type, IReadOnlyList<Argu
 public sealed record EnumMember(int Line, string Name, Expression? Number);
 
 /// <summary>
-/// <c>data</c>, <c>class</c>, <c>interface</c>, <c>enum</c>, <c>flags</c> or <c>actor</c>. The primary constructor is
+/// <c>data</c>, <c>class</c>, <c>interface</c>, <c>enum</c>, <c>flags</c>, <c>actor</c> or <c>union</c>. The primary constructor is
 /// null when none is written (a class without one, D8's bare <c>data</c> name). Members are the
 /// fields, methods and constructors of the body, null where no body is written and an empty list
 /// for <c>{ }</c>; values are the members of an enum or flags type. The modifiers written in
 /// front of the declaration stay on it for the checker to judge. <paramref name="Clauses"/> are the
 /// clauses an actor writes after its name and before its body (U1), null for every other kind.
+/// <paramref name="Cases"/> are the types a named union lists in its parentheses (D22), null for every other kind.
 /// </summary>
 public sealed record TypeDeclaration(
     int Line,
@@ -510,7 +519,8 @@ public sealed record TypeDeclaration(
     IReadOnlyList<string> EqualBy,
     IReadOnlyList<Statement>? Members,
     IReadOnlyList<EnumMember> Values,
-    IReadOnlyList<ActorClause>? Clauses = null) : Statement(Line);
+    IReadOnlyList<ActorClause>? Clauses = null,
+    IReadOnlyList<TypeSyntax>? Cases = null) : Statement(Line);
 
 /// <summary>A part of a keyword's pattern (J2): a fixed word, a slot, or an optional part.</summary>
 public abstract record KeywordElement(int Line);

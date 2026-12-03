@@ -619,7 +619,9 @@ use as syntax, and `extern`, which the boundary with C uses (§2, §13, R16, R17
 a word only before `static` in R13's declaration and a name everywhere else (§3, the owner,
 2026-10-21). `closed` is a word only right before `class`, `data` or `interface` (K21) and a name
 everywhere else (§4, the owner, 2026-12-03, issue 720, comment 7374070073, Q5, "Words only in their
-forms"). `const` is a word only before the type of a type parameter that holds a constant (T35) and before
+forms"). `union` is a word only at the start of a declaration of a named union, before its name
+(D22), and a name everywhere else, as `thread` is before `static` (§4, the owner, 2026-12-03, issue
+720, comment 7374070073, Q5, "Words only in their forms", against a core word). `const` is a word only before the type of a type parameter that holds a constant (T35) and before
 `assert(` at the start of a statement, where `assert` is a word too (T37), but not where the `)` that
 closes that `(` is followed by `=>` or `{`, the shape of a function's body, so that
 `const assert(int x) => const(x)` declares a function named `assert` whose type is named `const`
@@ -661,6 +663,12 @@ Case: [source/closed-as-name.kz](../corpus/source/closed-as-name.kz)
 ```kurz
 closed = true
 print(closed)
+```
+
+Case: [source/union-as-name.kz](../corpus/source/union-as-name.kz)
+```kurz
+union = 1
+print(union)
 ```
 
 Case: [source/core-word-sizeof.kz](../corpus/source/core-word-sizeof.kz)

@@ -132,7 +132,10 @@ public sealed class FunctionSymbol(string name, FunctionDeclaration? declaration
     /// </summary>
     public DataSymbol? DataOwner { get; set; }
 
-    /// <summary>D16: of the symbol a call picks, the function it is checked and emitted as; null for any other function.</summary>
+    /// <summary>D24: the named union whose body declares this method, set on both of its symbols as <see cref="DataOwner"/> is for a <c>data</c> type's, its value <c>this</c>, which the method reads alone; null for any other function.</summary>
+    public UnionSymbol? UnionOwner { get; set; }
+
+    /// <summary>D16, D24: of the symbol a call picks, the function it is checked and emitted as; null for any other function.</summary>
     public FunctionSymbol? Real { get; set; }
 
     /// <summary>
@@ -488,4 +491,37 @@ public sealed class FlagsSymbol(string name, TypeDeclaration declaration)
     /// constant of it is folded, and <see cref="Bits"/> holds a bit for each name wherever it is read.
     /// </summary>
     public string Text(int set) => set == 0 ? "None" : string.Join(" | ", Names.Where((_, i) => (set & Bits[i]) != 0));
+}
+
+/// <summary>
+/// A named union (D22), <c>union Pet(Cat, Dog, Bird)</c>: one type per declaration, whose value is one of its cases, held in place as
+/// <c>A | B</c> holds it (D9), and whose methods (D24) take that value as <c>this</c>. Its type is <see cref="UnionType"/> with this
+/// symbol, so that it is laid out, copied, compared and printed as the union of its cases, and goes only where it is required (D23).
+/// </summary>
+public sealed class UnionSymbol(string name, TypeDeclaration declaration)
+{
+    public string Name { get; } = name;
+
+    public TypeDeclaration Declaration { get; } = declaration;
+
+    public int Line => Declaration.Line;
+
+    /// <summary>
+    /// The cases in the order written, each one case, a named union among them, which is never spread into its cases (D23); filled once
+    /// every type's name is declared, and emptied where the union is <see cref="Refused"/>, so that no walk over the cases goes round for
+    /// ever. Every <see cref="UnionType"/> of the union holds this list.
+    /// </summary>
+    public List<KurzType> Cases { get; } = [];
+
+    /// <summary>
+    /// D22: whether the declaration was refused, a union that lists itself or one that lists such a union among them, or one whose name was
+    /// declared already: a use of its name is the error type, which carries no error of its own (E1).
+    /// </summary>
+    public bool Refused { get; set; }
+
+    /// <summary>D24: the methods its body declares, by name, each the symbol a call picks (<see cref="FunctionSymbol.Real"/>).</summary>
+    public Dictionary<string, List<FunctionSymbol>> Methods { get; } = [];
+
+    /// <summary>The union's type, its cases with this symbol.</summary>
+    public UnionType Type => new(Cases, this);
 }

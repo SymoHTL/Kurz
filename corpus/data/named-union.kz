@@ -1,0 +1,21 @@
+// expect: output
+// | cat Tom
+// | dog Rex
+// | bird tweet
+// rules: D22
+
+data Cat(string Name)
+data Dog(string Name)
+data Bird(string Song)
+
+union Pet(Cat, Dog, Bird)
+
+string Describe(Pet pet) => match pet {
+    Cat c => "cat {c.Name}"
+    Dog d => "dog {d.Name}"
+    Bird b => "bird {b.Song}"
+}
+
+print(Describe(Cat("Tom")))
+print(Describe(Dog("Rex")))
+print(Describe(Bird("tweet")))

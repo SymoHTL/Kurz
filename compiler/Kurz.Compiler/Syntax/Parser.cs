@@ -1679,6 +1679,12 @@ public sealed partial class Parser
             return ParseTypeDeclaration(modifiers);
         }
 
+        if (Current is { Kind: TokenKind.Name, Text: "union" } && Peek().Kind == TokenKind.Name && Peek(2).Kind is TokenKind.LeftParen or TokenKind.Less
+            && TryUnion(modifiers, out var union))
+        {
+            return union!; // D22: `union` is a word at the start of a declaration of a named union alone, and a name everywhere else (L18)
+        }
+
         // `mut x = 1`: a declaration without a written type (V2); in a type body a field without one, the reading on K7 with V2 the
         // README lists (K7 shows a field as `Type name`, V2 speaks of variables, and the record's actor bodies write
         // `mut users = Map<int, User>()`). The modifiers beside `mut` stay on the node: which of them apply is the checker's.
@@ -2095,6 +2101,51 @@ public sealed partial class Parser
         }
 
         return new TypeDeclaration(keyword.Line, modifiers, kind, name.Text, typeParameters, primary, bases, equalBy, members, values, clauses);
+    }
+
+    /// <summary>
+    /// D22: <c>union Pet(Cat, Dog, Bird)</c>, the types it lists between its parentheses, with a body of methods where a brace opens on its
+    /// line (D24), tried, so that where no list of types follows the name the line is read as before, <c>union Make(int x) =&gt; ...</c> a
+    /// function whose type is named <c>union</c> (L18): a case is a type alone and a parameter a type and a name, so the declaration is
+    /// seen once its first case ends at <c>,</c> or <c>)</c>, and an error after that is the declaration's.
+    /// </summary>
+    private bool TryUnion(Modifiers modifiers, out TypeDeclaration? declaration)
+    {
+        TypeDeclaration? parsed = null;
+        var ok = Try(() => parsed = ParseUnion(modifiers));
+        declaration = parsed;
+        return ok;
+    }
+
+    private TypeDeclaration ParseUnion(Modifiers modifiers)
+    {
+        var keyword = Advance(); // `union`
+        var name = ExpectName("the name of the union");
+        var typeParameters = ParseTypeParameters(); // T17: which the checker says `not supported` to (D22)
+        Expect(TokenKind.LeftParen, "`(`");
+        suppressNewlines++;
+        var cases = new List<TypeSyntax>();
+        do
+        {
+            cases.Add(ParseType());
+            if (!At(TokenKind.Comma) && !At(TokenKind.RightParen))
+            {
+                throw Fail("`,` or `)` after a case of the union, which is a type alone (D22)");
+            }
+
+            committed = true; // `union Name(Type,` or `union Name(Type)`: a named union, whatever follows
+        }
+        while (Match(TokenKind.Comma));
+
+        suppressNewlines--;
+        Expect(TokenKind.RightParen, "`)`");
+        List<Statement>? members = null; // null where no body is written, as for a `data` type
+        if (At(TokenKind.LeftBrace) || BraceOnNextLine())
+        {
+            members = ParseTypeBody(name.Text, name.Line);
+        }
+
+        return new TypeDeclaration(keyword.Line, modifiers, TypeDeclarationKind.Union, name.Text, typeParameters, null, [], [], members, [], Cases: cases);
     }
 
     /// <summary>

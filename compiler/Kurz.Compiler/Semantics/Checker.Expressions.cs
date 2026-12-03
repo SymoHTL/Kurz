@@ -957,6 +957,18 @@ public sealed partial class Checker
                 return new Typed(Types.Nullable(Types.File)); // S19: a stream where the command set it to `Stdio.Piped`, else `null`
             case ChildProcessType when member == "Id":
                 return new Typed(Types.Int); // S19: its process's number
+            case UnionType { Named: { } named } when UnionDeclares(named, member):
+                if (!named.Methods.ContainsKey(member))
+                {
+                    return Typed.Error; // its declaration reported the error (E1)
+                }
+
+                NotSupported(line, "a method of a named union named without a call (D24, F11)");
+                return Typed.Error;
+            case UnionType { Named: { } named }:
+                // D24: no member common to every case is a member of the union (the owner, 2026-12-03, issue 720, comment 7374070073, Q2)
+                Report(ErrorIds.TypeMismatch, line, $"`{named.Name}` declares no method `{member}`, and a value of it is one of its cases only after a `match` (D24, D9)");
+                return Typed.Error;
             case UnionType when Types.NonNull(type) is not null:
                 Report(ErrorIds.NullableUnchecked, line, $"`{member}` is read from {Types.A(type)} without a check (N2)");
                 return Typed.Error;
@@ -1836,9 +1848,10 @@ public sealed partial class Checker
 
     /// <summary>
     /// F7, F11, F15: a lambda under the function type expected of it, or with its own type where its parameters are typed, or are
-    /// <paramref name="given"/>, the types a call passes them, whose result the lambda's body gives (X8's <c>SortBy</c>).
+    /// <paramref name="given"/>, the types a call passes them, whose result the lambda's body gives (X8's <c>SortBy</c>); the block of
+    /// <paramref name="attempt"/> where it is one (U46).
     /// </summary>
-    private Typed CheckLambda(LambdaExpression l, FunctionType? expected, bool atUnreadType = false, IReadOnlyList<KurzType>? given = null)
+    private Typed CheckLambda(LambdaExpression l, FunctionType? expected, bool atUnreadType = false, IReadOnlyList<KurzType>? given = null, AttemptExpression? attempt = null)
     {
         var text = lambdaText; // T19, T33 (Q22): this lambda's, and no lambda's inside it
         lambdaText = null;
@@ -1905,6 +1918,7 @@ public sealed partial class Checker
             Reserved = outer.Reserved,
             Known = Unchangeable(outer.Known), // N3 with F15: the lambda takes the values its variables have where it is made, and what was known of them; N9: not of a path a call can change before the lambda runs
             Moves = MoveState.Empty.With(moved: outer.Moves.Moved), // U12: what was moved where it is made; what it captures is outside its body
+            Attempt = attempt,
         };
         var parameters = new List<VariableSymbol>();
         foreach (var (p, type, move) in l.Parameters.Zip(parameterTypes, moves))

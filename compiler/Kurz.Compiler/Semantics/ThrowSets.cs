@@ -185,8 +185,9 @@ public sealed class ThrowSets
     {
         var model = program.Model;
         var copies = new HashSet<FunctionSymbol>(model.Copies, ReferenceEqualityComparer.Instance);
-        return model.Functions.Where(f => f.DataOwner is null && !copies.Contains(f))
+        return model.Functions.Where(f => f.DataOwner is null && f.UnionOwner is null && !copies.Contains(f))
             .Concat(model.DataTypes.SelectMany(d => d.Methods.Values.SelectMany(list => list)))
+            .Concat(model.Unions.SelectMany(u => u.Methods.Values.SelectMany(list => list))) // D24
             .Where(f => f.Declaration is { } d && (d.Modifiers & Modifiers.Pub) != 0 && (d.BlockBody is not null || d.ExpressionBody is not null))
             .Distinct()
             .OrderBy(f => f.Line);
@@ -1308,7 +1309,7 @@ public sealed class ThrowSets
 
         // O5, S16: the whole result of the call before `else` or of a loop's collection, whose cases after the success the arms take
         private UnionType? Result(Expression e) =>
-            (e is ParenthesizedExpression p ? p.Inner : e) is CallExpression c && model.HasCall(c) ? model.CallOf(c).Result as UnionType : null;
+            (e is ParenthesizedExpression p ? p.Inner : e) is CallExpression c && model.HasCall(c) && model.CallOf(c).Result is UnionType { Named: null } u ? u : null; // D23: a named union is one value
 
         // C4, T33: the arms of a `match`; in a copy, the one arm of a `match` on `T.Kind` that the checker read
         private void Match(Expression subject, IReadOnlyList<MatchArm> arms)

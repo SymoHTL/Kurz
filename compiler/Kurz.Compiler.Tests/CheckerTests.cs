@@ -2019,11 +2019,14 @@ public sealed class CheckerTests
         Clean("void Note() {\n}\nmut n = 0\nloop {\n    n = n + 1\n    if n == 2 {\n        break Note()\n    }\n    break n\n}");
 
         // a `Crashed` that such a `break` of an `attempt` with no `else` leaves stays a case no arm lists, `unlisted-case` at the `break`,
-        // in a function of any success type whose return type does not list it (O3, O1), while a function whose return type lists it
-        // passes it on (O2) (assumed: the build's reading beyond the top level and the `void` function that Q3 of that comment named)
+        // in a function of any success type whose return type does not list it (O3, O1), while a function whose return type lists it, a
+        // `void` one among them, passes it on (O2) (assumed: the build's reading beyond the top level and the `void` function with no case
+        // listed that Q3 of that comment named)
         const string boom = "data Bad(string Why)\n\nvoid Boom() {\n    throw Bad(\"boom\")\n}\n\n";
         Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "int Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nprint(Count())\n"));
         Assert.Empty(ErrorsSeeingStd(boom + "int | Crashed<Bad | RuntimeError> Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nr = Count() else {\n    Crashed<Bad | RuntimeError> c => 0\n}\nprint(r)\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "void Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun()\n"));
+        Assert.Empty(ErrorsSeeingStd(boom + "void | Crashed<Bad | RuntimeError> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad | RuntimeError> c => print(0)\n}\n"));
     }
 
     [Fact]
@@ -2164,6 +2167,38 @@ public sealed class CheckerTests
         Clean(find + "int Get(int n, int k, int j) {\n    v = Find(n) else {\n        NotFound => match k {\n            1 => match j {\n                1 => return 0\n                else => return 1\n            }\n            else => return -1\n        }\n    }\n\n    return v\n}\n\nprint(Get(1, 1, 1))");
         Clean("data NotFound\n\nvoid | NotFound Save(int n) {\n    if n == 0 {\n        return\n    }\n\n    return NotFound\n}\n\nSave(1) else {\n    NotFound => match 1 {\n        1 => print(\"one\")\n        else => print(\"other\")\n    }\n}");
         Clean(pick + "match Pick(1) {\n    int i => match i {\n        1 => print(1)\n        else => print(0)\n    }\n    string => print(2)\n}");
+    }
+
+    [Fact]
+    public void A_match_that_opens_an_arm_of_else_is_refused_where_the_success_type_and_its_arms_say()
+    {
+        // O5, C9, O10, issue 709 (comment 7354292191; assumed, §5: the build's reading): with a `void` success the `match` is a statement,
+        // and an arm of it that is a value is `syntax` at that arm, whatever its other arm is
+        var run = "data Bad\n\nvoid | Bad Run(int n) {\n    if n == 1 {\n        return Bad\n    }\n\n    return\n}\n\n";
+        Assert.Equal([(ErrorIds.Syntax, 13)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => print(2)\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 16)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => {\n            print(1)\n        }\n        else => 7\n    }\n}"));
+
+        // with another success type and no arm an expression, the arm of `else` completes with none: `syntax` at the line of the `match`
+        var get = "data Bad\n\nint | Bad Get(int n) {\n    if n == 1 {\n        return Bad\n    }\n\n    return n\n}\n\n";
+        Assert.Equal([(ErrorIds.Syntax, 12)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => {\n            print(1)\n        }\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
+
+        // with another success type and one arm an expression, the `match` is a value, and each arm that gives none is `syntax` at that
+        // arm: a call with a `void` success (O10), so that every arm of a `match` of such calls is, and a block (C9)
+        Assert.Equal([(ErrorIds.Syntax, 13), (ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => print(1)\n        else => print(2)\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => print(2)\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
+
+        // B4 (the owner, 2026-12-03, issue 39, comment 7372015498, "Every depth"): a `match` that opens an arm of that `match` reads the
+        // same at depth two: with a `void` success, an arm of it that is a value is `syntax` at that arm; with another success type and
+        // blocks at every depth, `syntax` at the line of the outer `match`; and an inner `match` with one arm a value is a value, whose
+        // block arm is `syntax` at that arm (C9)
+        Assert.Equal([(ErrorIds.Syntax, 14)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => print(2)\n        }\n        else => print(3)\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 12)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => {\n                print(1)\n            }\n            else => {\n                print(2)\n            }\n        }\n        else => {\n            print(3)\n        }\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => {\n                print(2)\n            }\n        }\n        else => 7\n    }\n}\nprint(x)"));
+
+        // the positive controls: every arm a value of the success type, at depth one and at depth two
+        Clean(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => 6\n    }\n}\nprint(x)");
+        Clean(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => 6\n        }\n        else => 7\n    }\n}\nprint(x)");
     }
 
     // ---- outcomes (chapter 9) ---------------------------------------------------------------------------
@@ -7287,6 +7322,110 @@ public sealed class CheckerTests
         // where every case would: a `byte | short` is no `int`, and a union of two derived types no value of their base (D6)
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("void Show(byte | short v) {\n    int i = v\n    print(i)\n}\n\nbyte b = 1\nShow(b)"));
         Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors("data User(string Name)\ndata Admin(int Level) : User\ndata Guest(int N) : User\n\nstring NameOf(User u) => u.Name\n\nvoid Show(Admin | Guest v) {\n    print(NameOf(v))\n}\n\nShow(Guest(\"a\", 1))"));
+    }
+
+    [Fact]
+    public void A_named_union_is_one_type_by_its_name_that_takes_a_value_of_each_of_its_cases()
+    {
+        // D22, D23 (the owner, 2026-12-03, issue 720, Q1, "Nominal, with methods", and Q4, "Strictly nominal"): a value of a case goes in by
+        // D9's rules, and the union goes only where it or a union that lists it is required: `Cat | Dog | Bird` into `Pet`, `Pet` into
+        // `Cat | Dog | Bird` or into a case, and one named union into another of the same cases are `type-mismatch`
+        const string pets = "data Cat(string Name)\ndata Dog(string Name)\ndata Bird(string Song)\n\nunion Pet(Cat, Dog, Bird)\n\n";
+        Clean(pets + "Pet p = Cat(\"Tom\")\nprint(p)");
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(pets + "Cat | Dog | Bird three = Bird(\"la\")\nPet p = three\nprint(p)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(pets + "Pet p = Cat(\"Tom\")\nCat | Dog | Bird three = p\nprint(three)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(pets + "Pet p = Cat(\"Tom\")\nCat c = p\nprint(c)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(pets + "union Kin(Cat, Dog, Bird)\n\nPet p = Cat(\"Tom\")\nKin k = p\nprint(k)"));
+
+        // Q6, "Existing types, as C# 15", and Q7, "One case, Rust's nesting": a union that lists `Pet` takes it whole and a value of its case
+        // through it, and a value that would go into two cases is `type-mismatch`, as D9's is (T8 with D9)
+        Clean(pets + "data NotFound\n\nPet | NotFound v = Dog(\"Rex\")\nprint(v)");
+        Clean(pets + "Pet p = Cat(\"Tom\")\nint | Pet v = p\nprint(v)");
+        Assert.Equal([(ErrorIds.TypeMismatch, 9)], Errors(pets + "union Small(Cat, Dog)\n\nPet | Small v = Cat(\"Tom\")\nprint(v)"));
+
+        // Q8 of the product pass (assumed): `==` between two `Pet`s compares as D9's unions do, and a `Pet` beside a `Cat` is `type-mismatch`;
+        // Q11 (assumed): `Pet?` and `List<Pet>` as of any type (N1, T17)
+        Clean(pets + "Pet a = Cat(\"Tom\")\nPet b = Dog(\"Rex\")\nprint(a == b)");
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(pets + "Pet a = Cat(\"Tom\")\nprint(a == Cat(\"Tom\"))"));
+        Clean(pets + "Pet? p = null\nList<Pet> all = [Cat(\"Tom\"), Bird(\"la\")]\nprint(p == null)\nprint(all.Count)");
+    }
+
+    [Fact]
+    public void A_named_union_is_one_value_which_a_call_gives_whole_and_a_case_passed_on_goes_into_it()
+    {
+        // D23 (the owner, 2026-12-03, issue 720, Q5, "One value"): a call whose result is `Pet` gives it whole, so an `else` after it has no
+        // case to take, and a function whose result is `Pet` lists no case a call in it passes on (O3)
+        const string pets = "data Cat(string Name)\ndata Dog(string Name)\ndata Bird(string Song)\n\nunion Pet(Cat, Dog, Bird)\n\n";
+        Assert.Equal("Pet", TypeOf(pets + "Pet Adopt() => Cat(\"Tom\")\n\nx = Adopt()\nprint(x)", "x"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 10)], Errors(pets + "Pet Adopt() => Cat(\"Tom\")\n\nx = Adopt() else {\n    else => Dog(\"Rex\")\n}\nprint(x)"));
+        const string passes = "data NotFound\n\nCat | NotFound Find() => NotFound\n\nPet Get() {\n    c = Find()\n    return c\n}\n\nprint(Get())";
+        Assert.Equal([(ErrorIds.UnlistedCase, 12)], Errors(pets + passes));
+        Assert.EndsWith("whose return type is the named union `Pet`, one value that lists no case beside it (O3, O1, D23)", ErrorText(pets + passes), StringComparison.Ordinal);
+
+        // comment 7378527000, "One form": a `NotFound` a call inside `Get` passes on goes into `StoreError` without a word, as Rust's `?` with
+        // `From`, and the handler matches nested; an arm of a case of `StoreError` over `User | StoreError` is `type-mismatch` (Q7), and the
+        // nested `match` covers every case of `StoreError` (O8)
+        const string store = "data User(string Name)\ndata NotFound\ndata Rejected(string Why)\n\nunion StoreError(NotFound, Rejected)\n\nUser | NotFound Find(int id) {\n    if id == 1 {\n        return User(\"ann\")\n    }\n    return NotFound\n}\n\nUser | StoreError Get(int id) {\n    u = Find(id)\n    return u\n}\n\n";
+        Clean(store + "match Get(2) {\n    User u => print(u.Name)\n    StoreError e => match e {\n        NotFound => print(\"none\")\n        Rejected r => print(r.Why)\n    }\n}");
+        Clean(store + "User | StoreError r = Rejected(\"no\")\nprint(r)");
+        const string flat = "match Get(2) {\n    User u => print(u.Name)\n    NotFound => print(\"none\")\n    else => print(\"other\")\n}";
+        Assert.Equal([(ErrorIds.TypeMismatch, 21)], Errors(store + flat));
+        Assert.EndsWith("`NotFound` is a case of `StoreError`, which is one case of `User | StoreError`: an arm of `StoreError` takes it, and a `match` on that arm's value reaches `NotFound` (C4, D23)", ErrorText(store + flat), StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 21)], Errors(store + "match Get(2) {\n    User u => print(u.Name)\n    StoreError e => match e {\n        NotFound => print(\"none\")\n    }\n}"));
+
+        // Q9 of the product pass (assumed): a union that lists a named union keeps it as one case, never spread into its cases
+        const string animals = "data Cat\ndata Dog\ndata Fish\n\nunion Pet(Cat, Dog)\nunion Animal(Pet, Fish)\n\nAnimal a = Cat\nstring s = match a {\n";
+        Clean(animals + "    Pet => \"pet\"\n    Fish => \"fish\"\n}\nprint(s)");
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(animals + "    Cat => \"cat\"\n    else => \"other\"\n}\nprint(s)"));
+    }
+
+    [Fact]
+    public void A_method_of_a_named_union_reads_its_value_by_a_match_on_this()
+    {
+        // D24 (the owner, 2026-12-03, issue 720, Q1, "Nominal, with methods", and comment 7374070073, Q2, "match on this"): a method reaches the
+        // case by `match this`, which covers every case (O8), and calls another method of the union by its name alone; a method without `pub`
+        // is visible inside the union alone (F9); no member common to every case is a member of the union
+        const string pets = "data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"{Secret()} {this.Title()}\"\n}\n\n";
+        Clean(pets + "Pet p = Cat(\"Tom\")\nprint(p.Title())\nprint(p.Both())");
+        Assert.Equal([(ErrorIds.NotVisible, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Secret())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name)"));
+        Assert.EndsWith("`Pet` declares no method `Name`, and a value of it is one of its cases only after a `match` (D24, D9)", ErrorText(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name)"), StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name())"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 5)], Errors("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n    }\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Redeclared, 6)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Count() {\n        Count = 1\n        return 1\n    }\n}\n\nprint(1)"));
+
+        // the union holds one value and no field (assumed: `syntax`), and a method has a body (K7, F2); a `mut` method, a `static` one and one
+        // named `Text`, whose text is its case's (Q8 of the product pass, assumed), are `not supported`
+        Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int count = 0\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Size()\n}\n\nprint(1)"));
+        NotSupportedAt(5, "D24, F9", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24, K19", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    static int Make() => 1\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    string Text() => \"t\"\n}\n\nprint(1)");
+    }
+
+    [Fact]
+    public void A_named_union_lists_two_or_more_types_each_once_and_never_itself()
+    {
+        // D22 (the product pass of issue 720, Q1, the new ids assumed): a case listed twice is `union-case-twice`, a union of one case
+        // `union-one-case`, a union that lists itself, directly or through other named unions, `union-cycle` once, at the union of the cycle
+        // declared last, and a case that is no type `unknown-name` (V10); a use of such a union carries no error of its own (E1), and a union
+        // reached through a data type's field is no cycle
+        Clean("data Cat\ndata Dog\n\nunion Pet(Cat, Dog)\n\nPet p = Cat\nprint(p)");
+        Assert.Equal([(ErrorIds.UnionCaseTwice, 4)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog, Cat)\n\nPet p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.UnionOneCase, 3)], Errors("data Cat\n\nunion Pet(Cat)\n\nPet p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 3)], Errors("data Cat\n\nunion Pet(Cat, Pet)\n\nPet p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\nunion C(Cat, A)\n\nprint(1)"));
+        Assert.EndsWith("`B` lists itself as a case through `A`, and a value of it would hold itself in place (D22)", ErrorText("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\n\nprint(1)"), StringComparison.Ordinal);
+        Clean("data Leaf(int Value)\ndata Node(Tree Left, Tree Right)\n\nunion Tree(Leaf, Node)\n\nint Sum(Tree tree) => match tree {\n    Leaf l => l.Value\n    Node n => Sum(n.Left) + Sum(n.Right)\n}\n\nprint(Sum(Node(Leaf(1), Leaf(2))))");
+        Assert.Equal([(ErrorIds.UnknownName, 3)], Errors("data Cat\n\nunion Pet(Cat, Fish)\n\nPet p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.Redeclared, 4)], Errors("data Cat\ndata Dog\n\nunion Cat(Dog, int)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("extern \"C\" union Pet(int, string)\n\nprint(1)"));
+
+        // a generic named union follows T17 (assumed), and is `not supported`; so are a nullable case, a case written with `|` and `void`
+        NotSupportedAt(1, "D22", "union Option<T>(T, int)\n\nprint(1)");
+        NotSupportedAt(4, "N1, D9", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog?)\n\nprint(1)");
+        NotSupportedAt(3, "D22, D9", "data Cat\n\nunion Pet(Cat, int | string)\n\nprint(1)");
+        NotSupportedAt(3, "D22, O10", "data Cat\n\nunion Pet(Cat, void)\n\nprint(1)");
     }
 
     [Fact]

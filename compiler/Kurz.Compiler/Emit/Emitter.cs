@@ -378,6 +378,14 @@ public sealed partial class Emitter
 
                         break;
                     }
+
+                case TypeDeclaration { Kind: TypeDeclarationKind.Union } t:
+                    foreach (var method in u.Model.UnionOf(t).Methods.Values.SelectMany(m => m))
+                    {
+                        owners[method.Real!] = u; // D24: emitted when called, as a data type's method is
+                    }
+
+                    break;
             }
         }
 

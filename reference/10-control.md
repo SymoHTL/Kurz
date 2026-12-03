@@ -868,10 +868,11 @@ case, as an arm's `int i` has its case (§5, the owner, 2026-12-02, issue 706, c
 and in a postfix `else` the cases no arm before it handled (O5; Q2 of that comment). A case stays among
 the cases left unless the arms before `else v` cover it whole, read together as C4 reads the arms of a
 `match` that covers every case, so that `true =>` beside `false =>` leaves no `bool` to `v`, and arms of
-every value of an `enum` leave none of it: an arm of a class derived from a case
-(`Admin a` over a case `User`), an arm of a class over a case that is an interface and a literal arm
-(`0 =>` over `int`) leave the case to `v` *(assumed, §5: the build's reading, since a case the arms take
-in part still has values the name holds)*. Where the cases it takes hold `void` (O10), which no name holds,
+every value of an `enum` leave none of it *(assumed, §5: the build's reading of Q1 of that comment with
+C4)*. An arm of a class derived from a case (`Admin a` over a case `User`), an arm of a class over a case
+that is an interface and a literal arm (`0 =>` over `int`) take a case in part and leave it to `v`
+*(assumed, §5: the build's reading, since a case the arms take in part still has values the name
+holds)*. Where the cases it takes hold `void` (O10), which no name holds,
 the arm is `syntax`, and a bare `else` takes them (§5, Q7 of that comment). An `else v` where no case
 is left is `unreachable-arm` (C4), after the arm of `null` the name is known not null (N3), and the
 name is read as an arm's name `int i` is, by every rule of a name *(assumed, §5: the product pass's
@@ -1047,9 +1048,9 @@ print(Name(7))
 
 An arm of a `match` used as a value, or of a postfix `else` (O5), that opens with `match` has that
 `match` as its value, a `match` used as a value whose arms are values in turn (§5, the owner,
-2026-12-02, issue 709, comment 7354292191, Q2). Where the arm of a postfix `else` gives no value, the
-call's success being `void` (O10) or no arm of that `match` giving one, each arm a statement, a block
-or such a `match`, the `match` is a `match` used as a statement, and O5 says what each of its arms
+2026-12-02, issue 709, comment 7354292191, Q2). Where the call's success of a postfix `else` is `void`
+(O10), or where no arm of that `match` is an expression, each arm a statement, a block or such a
+`match` in turn, the `match` is a `match` used as a statement, and O5 says what each of its arms
 gives where the success is `void` and where it is another type *(assumed, §5: the build's reading of
 comment 7354292191, issue 709)*.
 
@@ -1206,11 +1207,12 @@ of `else` with a `void` success is a statement (O10), so that `retry`'s template
 value (J14), and such a `break` stands beside breaks that give values, while a `break` with no value
 beside them stays `break-value`; a `Crashed` that such a `break` of an `attempt` leaves, with no `else`
 that takes it, stays a case no arm lists, `unlisted-case` at the `break`, wherever the code around the
-`loop` does not pass it on: at the top level (O9) and in a `void` function (O3, O1) (§9, the owner,
-2026-12-02, issue 39, comment 7358749269, Q3, "State the build's (Recommended)"), and in a function of
-any other success type whose return type does not list it (O3, O1), while a function whose return type
-lists it passes it on (O2) *(assumed, §9: the build's reading beyond the top level and the `void`
-function that question named)*.
+`loop` does not pass it on: at the top level (O9) and in a `void` function whose return type lists no
+case (O3, O1) (§9, the owner, 2026-12-02, issue 39, comment 7358749269, Q3, "State the build's
+(Recommended)"), and in a function of any other success type whose return type does not list it (O3,
+O1), while a function whose return type lists it, a `void | Crashed<...>` one among them, passes it on
+(O2) *(assumed, §9: the build's reading beyond the top level and the `void` function with no case that
+question named)*.
 
 Case: [control/loop-value.kz](../corpus/control/loop-value.kz)
 ```kurz
