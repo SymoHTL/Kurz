@@ -1212,11 +1212,12 @@ expected, the line of the body's `}` (J3, E1) (§9, the owner, 2026-12-02, issue
 the arm of the `else` of the template's `attempt`, and a fallback whose value that type does not take is
 `type-mismatch` at the fallback's value (O5, T1), while an `int` fallback after a `double` body stands
 as a `double` (T1) *(assumed: §9, Q2 of the product pass, comment 7355629429)*. The count is read once, before its check and the first run, as an expression slot
-is (J5), and a count that is no `int` is `type-mismatch` at the use (J5, T1). A body
+is (J5) *(assumed: §9, Q1 of the product pass, comment 7355629429)*, and a count that is no `int` is `type-mismatch` at the use (J5, T1). A body
 that calls an actor or sends to one, in the body or through a function or a method of the file that it
 calls, at any depth, is `not supported` at the body's call (§9, the owner, 2026-11-29, issue 667, comment
-7247937713, "No actor messages in body"), and so is a call of a lambda value there, in the body or in
-such a function (§9, the owner, 2026-12-02, issue 39, comment 7355261565, "Refuse the call"), so that of
+7247937713, "No actor messages in body"), and so is a call of a lambda value in the body (§9, the owner,
+2026-12-02, issue 39, comment 7355261565, "Refuse the call") and in such a function *(assumed: §9, the
+build's reading of that answer's "with no gap the walk leaves")*, so that of
 the crashes rule 1 names, `callee-crashed`, `actor-gone` and the `call-timeout` of a call that waits
 reach no run in this build. A lambda literal that the body defines and does not call is not read; a
 literal passed to a call of `std/` or of the build is read as the body is, and a lambda value passed to
