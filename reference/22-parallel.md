@@ -15,7 +15,7 @@ of section 6 are (§6, 2026-11-13, issue 519, Q10); a keyword named `parallel` i
 block stands wherever a statement does *(assumed: the record's "its statements", read in the product
 pass of issue 525, comment 7249734733)*. Each statement of the block, the one statement of a block of
 one among them, runs as the block of an `attempt` runs (U46), on the scheduler's threads, with a heap of its own into which what it takes
-is deep-copied at its start, and the caller's heap takes over that heap at the block's end, so that
+is deep-copied at its start, an instance it takes with `move` excepted (Z5), and the caller's heap takes over that heap at the block's end, so that
 the values the statements declare stand after it with no copy (§6, "Reads and memory", the owner,
 2026-11-29, issue 525, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)");
 the caller waits on the statements in the order they are written. An actor a statement spawns is the
@@ -265,13 +265,24 @@ once for each variable, at its first such read, by section 6's rule of what cros
 (§6, "What a body may change", the owner, 2026-11-13, issue 525, comment 6850177383, Q4, "Actor crossing
 rule (Recommended)", and comment 6850539472, "At the use in the body (Recommended)"). Beside the deep
 copy each statement takes at its start (Z1), `copy` copies the statement's copy again where it stands,
-as before an argument of any call *(assumed, §6: the reading of Q4 beside Q13 asked again)*, and what
-`move` means in a statement is open (§14): the instance given to the statement with no copy, or the copy
-made at its start with the caller's variable ended. Apart from the rule stand the limits of this build: it says
-`not supported` to `move` of a variable declared before the block, to a statement that names `this`, a
+as before an argument of any call *(assumed, §6: the reading of Q4 beside Q13 asked again)*, and `move`
+hands the one statement it stands in the instance the caller held, with no copy, and ends the variable at
+the block: a read of it after the block is `used-after-move`, naming the line of the `move` (§6, "What a
+body may change" and "Reads and memory", the owner, 2026-12-03, issue 717, comment 7372016977, "No copy,
+as Rust"), and so is a read of it in another statement of the block, written before the moving one or
+after it *(assumed, §6: Q2 of the product pass of issue 717, comment 7373993787)*. A block the moved
+instance shares with other code, its count above one, is deep-copied into the statement's heap at the
+block's start, what the instance holds alone moving with no copy (§6, "Reads and memory", comment
+7374631941, "Walk at start"), and a fall of the caller's actor while the statement runs waits for the
+statement's end (§6, "Reads and memory", comment 7374069728, "Fall waits, as Rust"). Apart from the rule
+stand the limits of this build: it says `not supported` to a statement that names `this`, a
 field, a method or a property of the type around it, to a value that reaches a pointer or a view, and to
 a value no word makes cross or that the build does not copy, as it does for the block of an `attempt`
-(U47).
+(U47), and to `move` of the variable of a loop; it hands the instance with no copy in the top-level code
+alone, and in the code of an actor, whose fall's wait it does not build, it deep-copies what `move` takes
+into the statement's heap and lets go of the caller's instance, the variable ended as the rule says; and
+it deep-copies an instance of a class with derived classes, a map, a `data` value held in a block and a
+`weak` reference that the moved instance reaches, as it copies a block another value holds.
 
 Case: [parallel/needs-copy.kz](../corpus/parallel/needs-copy.kz)
 ```kurz
@@ -328,6 +339,103 @@ parallel {
 }
 print(n + m)
 print(carts[0].Items)
+```
+
+Case: [parallel/move-gives-back.kz](../corpus/parallel/move-gives-back.kz)
+```kurz
+class Cart(mut int Items)
+
+Cart Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c
+}
+
+// `move` hands the statement the instance `cart` held, which it changes and gives back as the value it declares
+cart = Cart(2)
+parallel {
+    grown = Grow(move cart)
+    m = 1
+}
+print(grown.Items + m)
+```
+
+Case: [parallel/move-used-after.kz](../corpus/parallel/move-used-after.kz)
+```kurz
+class Cart(mut int Items)
+
+int Count(Cart c) => c.Items
+
+// the statement took `cart` with `move`, so the variable ends at the block
+cart = Cart(2)
+parallel {
+    n = Count(move cart)
+    m = 1
+}
+print(n + m)
+print(cart.Items)
+```
+
+Case: [parallel/move-sibling-read.kz](../corpus/parallel/move-sibling-read.kz)
+```kurz
+int Total(move List<int> items) => items.Count
+
+// one statement takes `xs` with `move`, and another statement of the block reads it
+xs = [1, 2, 3]
+parallel {
+    n = Total(move xs)
+    m = xs.Count
+}
+print(n + m)
+```
+
+Case: [parallel/move-in-actor.kz](../corpus/parallel/move-in-actor.kz)
+```kurz
+class Cart(mut int Items)
+
+Cart Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c
+}
+
+// a statement in the code of an actor takes the instance with `move` too, and gives it back changed
+actor Worker {
+    pub int Run() {
+        cart = Cart(2)
+        parallel {
+            grown = Grow(move cart)
+            m = 1
+        }
+
+        return grown.Items + m
+    }
+}
+
+w = spawn Worker()
+print(w.Run())
+```
+
+Case: [parallel/move-list-grows.kz](../corpus/parallel/move-list-grows.kz)
+```kurz
+class Cart(mut int Items)
+
+class Bag(mut List<Cart> Items)
+
+int Grow(Bag b) {
+    b.Items.Add(Cart(5))
+    b.Items.Add(Cart(6))
+    b.Items.Add(Cart(7))
+    first = b.Items[0]
+    first.Items = first.Items + 1
+    return b.Items.Count + first.Items
+}
+
+// the statement grows the list of the instance it took with `move`, past the room the list had, and changes its first item
+bag = Bag([Cart(1)])
+parallel {
+    n = Grow(move bag)
+    m = 0
+}
+print(n + m)
 ```
 
 Case: [parallel/actor-before.kz](../corpus/parallel/actor-before.kz)

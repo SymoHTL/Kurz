@@ -1002,7 +1002,8 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>
-    /// std/ whose allocator counts the blocks each heap holds, in the word of the heap's record no field takes, one more at an allocation
+    /// std/ whose allocator counts the blocks each heap holds, in a word the edit adds to the heap's record after its word at 40, which
+    /// holds what a heap defers (<c>Deferred</c>), its first block 16 bytes further on, one more at an allocation
     /// in the heap the entry serves and one less at the free of a block of the heap, read by the program through
     /// <c>HttpServer.HeapLive()</c>, the count of the heap its code allocates in (design record, section 3).
     /// </summary>
@@ -1010,13 +1011,16 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
     /// <summary>As <see cref="HeapBlocks"/>, the runtime and the standard library of <paramref name="target"/>.</summary>
     private static CheckedRuntime HeapBlocksFor(Target target) => ListTests.EditedFor(target, [
+        ("std/std.kz", "    long need = 64 + (first + 15) / 16 * 16\n", "    long need = 80 + (first + 15) / 16 * 16\n"),
+        ("std/std.kz", "        *Ptr<long>(heap + 40) = 0\n", "        *Ptr<long>(heap + 40) = 0\n        *Ptr<long>(heap + 48) = 0\n"),
+        ("std/std.kz", "        p = heap + 48\n", "        p = heap + 64\n"),
         ("std/std.kz", "pub byte* Allocate(long size) {\n    mut byte* p = null\n", """
             pub byte* Allocate(long size) {
                 mut byte* p = null
                 raw {
                     byte* counted = HeapCurrent()
                     if counted != null {
-                        *Ptr<long>(counted + 40) = *Ptr<long>(counted + 40) + 1
+                        *Ptr<long>(counted + 48) = *Ptr<long>(counted + 48) + 1
                     }
                 }
 
@@ -1025,7 +1029,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             pub void Free(byte* p, long size) {
                 raw {
                     byte* counted = Owner(p, size)
-                    *Ptr<long>(counted + 40) = *Ptr<long>(counted + 40) - 1
+                    *Ptr<long>(counted + 48) = *Ptr<long>(counted + 48) - 1
                 }
 
 
@@ -1035,7 +1039,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 pub static long HeapLive() {
                     mut long n = 0
                     raw {
-                        n = *Ptr<long>(HeapCurrent() + 40)
+                        n = *Ptr<long>(HeapCurrent() + 48)
                     }
 
                     return n

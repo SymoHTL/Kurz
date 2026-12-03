@@ -1,0 +1,18 @@
+// expect: output
+// | 4
+// rules: Z5
+
+class Cart(mut int Items)
+
+Cart Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c
+}
+
+// `move` hands the statement the instance `cart` held, which it changes and gives back as the value it declares
+cart = Cart(2)
+parallel {
+    grown = Grow(move cart)
+    m = 1
+}
+print(grown.Items + m)
