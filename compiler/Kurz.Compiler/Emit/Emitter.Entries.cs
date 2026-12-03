@@ -24,6 +24,9 @@ public sealed partial class Emitter
     private HashSet<string>? constantItems;
     private int constantCount;
 
+    // J12: the line of the use whose entry is laid out, which a function its entry makes is queued with and a refusal of its entry names
+    private int entryLine;
+
     /// <summary>
     /// An entry's value as constant data: its IR text, written as an operand is, without its type, its type, the constant it holds, if any,
     /// and the IR type of the text where it is not the type's own but a structure of the same layout (<see cref="Layout.Fill"/>).
@@ -41,9 +44,16 @@ public sealed partial class Emitter
             return "null";
         }
 
+        // D6, T19: an item type the emitter does not lay out, a generic data type in a relation of inheritance among them, is `not supported`
+        // at the first use, as it is wherever code meets it
+        RequireSupported(list.Element, entries.Items[0].Line);
         var names = new Dictionary<string, Fixed>(StringComparer.Ordinal);
         var element = Ir(list.Element);
-        var items = entries.Items.Select(e => FixedAs(FixedValue(e, names), list.Element, e.Line)).ToList();
+        var items = entries.Items.Select(e =>
+        {
+            entryLine = e.Line;
+            return FixedAs(FixedValue(e, names), list.Element, e.Line);
+        }).ToList();
         var count = Number(items.Count);
         var name = $"@\"{unit.Prefix}.entries.{Number(++constantCount)}\"";
 
@@ -90,7 +100,20 @@ public sealed partial class Emitter
             case NameExpression n when names.TryGetValue(n.Name, out var named):
                 return named;
             case LambdaExpression l when Model.LambdaOf(l).Captures.Count == 0:
-                return new Fixed(EmitLambda(l, (FunctionType)type), type, null); // its code's address and no environment, which allocates nothing
+                {
+                    // its code's address and no environment, which allocates nothing; the function is queued with the line of the use whose
+                    // entry made it, which a refusal of its code names (S11), not the line of the list's declaration
+                    var outer = origin;
+                    origin = entryLine;
+                    try
+                    {
+                        return new Fixed(EmitLambda(l, (FunctionType)type), type, null);
+                    }
+                    finally
+                    {
+                        origin = outer;
+                    }
+                }
             case CallExpression c when Model.CallOf(c) is { Kind: CallKind.DataNew } info:
                 return FixedData(c, info, names);
             default:
@@ -106,6 +129,7 @@ public sealed partial class Emitter
     private Fixed FixedData(CallExpression c, CallInfo info, Dictionary<string, Fixed> names)
     {
         var type = (DataType)Sub(info.Result);
+        RequireSupported(type, c.Line); // D6, T19: a case of the item type the emitter does not lay out, at the use that makes it
         var fields = Layout.Fields(type);
         var slots = Enumerable.Range(0, fields.Count).Where(i => type.Symbol.Fields[i].Body is null).ToList(); // D16: no slot gives a field of the body
         var values = new Laid?[fields.Count];
@@ -125,7 +149,7 @@ public sealed partial class Emitter
                 unit = file;
                 try
                 {
-                    values[slots[slot]] = FixedAs(FixedValue(written, new Dictionary<string, Fixed>(StringComparer.Ordinal)), fields[slots[slot]], c.Line);
+                    values[slots[slot]] = FixedAs(FixedValue(written, new Dictionary<string, Fixed>(StringComparer.Ordinal)), fields[slots[slot]], written.Line);
                 }
                 finally
                 {
@@ -139,8 +163,9 @@ public sealed partial class Emitter
         {
             if (values[i] is null)
             {
-                // a default of another file that makes a value with a body: the checker of the entry's file folds the bodies its calls make alone
-                var (value, read) = folded.TryGetValue(type.Symbol.Fields[i].Name, out var f) ? f : throw Unsupported(c.Line, $"an entry of a list keywords fill of `{type}`, whose fields of its body are computed at run time (J12, D16)");
+                // a default of another file that makes a value with a body: the checker of the entry's file folds the bodies its calls make
+                // alone, so the build says `not supported` at the use, a limit of the build (J12; assumed: the build's reading)
+                var (value, read) = folded.TryGetValue(type.Symbol.Fields[i].Name, out var f) ? f : throw Unsupported(entryLine, $"an entry of a list keywords fill of `{type}`, whose fields of its body are computed at run time (J12, D16)");
                 values[i] = FixedAs(new Fixed(Constant(value, Sub(read), c.Line), Sub(read), value), fields[i], c.Line);
             }
         }
@@ -165,7 +190,7 @@ public sealed partial class Emitter
     /// same text for the same type, a function value of the same moves, a derived block as its base and a <c>T?</c> held through an address;
     /// an integer constant written again in a wider integer or a floating-point type; <c>null</c> as the address no value has, or as the
     /// tag of <c>null</c> with an empty room; a value of a case of a union that keeps its tag as the case's number and the value in the
-    /// room (<see cref="Layout.Fill"/>; the owner, 2026-12-02, issue 39, comment 7328350851, "Lay out both as data"). Any other
+    /// room (<see cref="Layout.Fill"/>; the owner, 2026-12-02, issue 39, comment 7338240726, on comment 7328350851, "Lay out both as data"). Any other
     /// conversion, a union into another, is <c>not supported</c>.
     /// </summary>
     private Laid FixedAs(Fixed value, KurzType to, int line)

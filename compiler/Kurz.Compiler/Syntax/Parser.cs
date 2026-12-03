@@ -1768,6 +1768,15 @@ public sealed partial class Parser
             return new FieldDeclaration(start.Line, modifiers, type, declared.Text, null);
         }
 
+        if (EndsStatement())
+        {
+            // issue 696: a type and a name, two names in a row, are no expression, so the shape of a declaration is seen: its one error
+            // (E1) is the value it lacks, `syntax` naming J12's list, the one declaration with its type and no value (the owner,
+            // 2026-12-02, issue 696, comment 7342054272), where the statement read again as values gave an error for each part
+            committed = true;
+            throw new ParseError(start.Line, $"`{declared.Text}` is declared with its type and no value, which only a list a keyword's `into` names may be (J12): a variable takes its value at its declaration, `Type name = value` (V3, E4)");
+        }
+
         throw Fail(typeName is null
             ? "`=` with the variable's value, or the parameters of a function"
             : "`=` with the field's value, `=>` with the property's, or the parameters of a method"); // K7: a property is `Type Name => expression` alone

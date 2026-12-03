@@ -3299,7 +3299,7 @@ Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 // constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
 // the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
 // is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
-// U64's branch of a call kept out alone is the subject, U18's end of the top-level code's wait at that call; S10, U18, U20, U22 and U42 it passes through
+// U64's branch of a call kept out alone is the subject; S10, U18 (the top-level code's wait, ended at that call), U20, U22 and U42 it passes through
 actor Helper {
     pub void Poke(Napper n) {
         print(n.Boom())
@@ -6277,8 +6277,8 @@ supervisor msg"); at a `spawn` of the top-level code it runs in that code's wait
 ends the expression at `spawn`, as the words of a policy do (U2), and after an actor's name it is the
 type's default (U27), the braces after it the actor's body; no parentheses after `on crash` before a block, no
 name in them, a second one, and a block that does not open on the line of its parameter are `syntax` (E4)
-*(assumed: as §6 marks it)*. The block `attempt { ... }` of §6, which keeps a crash to a piece of
-code and whose rules are U46 to U50, has no rule here but where `attempt` is a name, and where, inside a
+*(assumed: as §6 marks it)*. The block `attempt { ... }` of §6 keeps a crash to a piece of code, and
+its rules are U46 to U50; it has no rule in this passage but where `attempt` is a name, and where, inside a
 header's brackets, arms, blocks and parentheses, it is the block's word again: in
 the condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a `match` `attempt` is a
 name, so that a variable of that name stands there, as a struct literal is no condition in Rust *(assumed: §6, the
@@ -7795,7 +7795,9 @@ or a view of an atomic type (R19) that the block takes, or a value that reaches 
 at its first read in the block, and so is a value of the block that reaches one, at the `attempt`, as for a message's
 argument and result (U12; §6, the owner, 2026-11-21, #582, comment 7062996932, Q25 1). A field of
 an instance of a class that is no actor, whose method runs the `attempt`, is taken so too *(assumed: a reading of the
-build, proposed with this record and not put to the owner)*.
+build, proposed with this record and not put to the owner)*. This build says `not supported` to `move` of a variable or a
+field around the block, which it does not end where the block starts, as at a statement of a `parallel` block (Z5), and
+the text of `capture-needs-word` names `copy` alone.
 
 Case: [actors/attempt-capture-needs-word.kz](../corpus/actors/attempt-capture-needs-word.kz)
 ```kurz

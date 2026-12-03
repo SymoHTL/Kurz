@@ -2427,8 +2427,8 @@ pause again, since the decision of a block that the top-level code runs makes it
 `NotifyOne`, `WorkerPark`); the last worker to park with nothing pending, no activation asleep, no registration of its poller and no
 restart's pause, wakes the main thread, whose wait then raises `deadlock` (`WorkerPark`, `RootSlept`), a worker counting itself so
 only after its last look at its queues found nothing, so that the main thread counts no worker that goes on with an actor. A message's
-arguments are copied into the receiver's heap at its turn, and a result into the waiter's heap as its wait returns (T17 1:
-`MessageQueued`, `Adopted`, `ResultHeap`, `ResultOwn`); an ended actor's first page is freed once every thread passed a turn since
+arguments are copied into the receiver's heap at its turn, and a result, the value of an `attempt`'s block among them (issue 684),
+into the waiter's heap as its wait returns (T17 1: `MessageQueued`, `Adopted`, `ResultHeap`, `ResultOwn`); an ended actor's first page is freed once every thread passed a turn since
 (T16 2), and a message's heap of its own when the message ends, its memory taken back the same way, once every thread
 passed a turn since (issue 519, comment 7192965131: `Deferred`, `Reclaimed`, `Reclaims`), a worker storing the epoch at its
 turn with a fence of sequential consistency after it (`WorkerTurn`), as the main thread's pin does; a worker that parks puts its
@@ -2580,8 +2580,10 @@ message's argument crosses (U12), queues it with the chain's deadline and no bou
 waits for its reply as a call waits (`Attempted`), with no deadline of its own; the message ends the
 child's children before it sets the reply (`ChildrenEnded`, U13), so that the code the reply wakes finds
 an actor the block spawned ended on worker threads too; the reply holds the
-block's value, copied into the heap of the code that waits, and the child's crash, taken in `Fell` as
-a block's is, puts the copy of the crash in that heap, writes the log line, ends the child and wakes
+block's value, copied into the heap of the code that waits, on worker threads through a heap of its own
+that the code that waits copies it out of on its own thread, as a call's result (`ResultHeap`, `ResultOwn`;
+issue 684), and the child's crash, taken in `Fell` as a block's is, on worker threads written into the
+reply only where the child's fall took it by its swap (`FallAnswering`; issue 685), puts the copy of the crash in that heap, writes the log line, ends the child and wakes
 the waiter, whose code builds `Crashed` as a block's function does and frees the copy
 (`PendingLeft`); an arm of its `else` lets go of the case it takes. A pointer or a view of an atomic type
 that the block takes, or that its value reaches, is `pointer-crosses`, as at a message (U47, U12). What stays `not supported` of
@@ -3031,7 +3033,8 @@ the checker and the emitter read as code written by hand (J3, J4):
   inside the expansion names the use's line, and a name the expansion took (J7) as the template wrote it
   (`DiagnosticBag.Took`), `n` and not `n_1` (J4);
 - each expression slot is a variable of the slot's type, declared at the start of the block in the
-  pattern's order, so that it is evaluated once (J5);
+  pattern's order, so that it is evaluated once, and never `unused-variable`, whatever groups the use
+  leaves out (J5, `VariableDeclaration.Slot`);
 - the statement that names a block slot is the use's block, and a second statement that names it gets
   a copy; an optional part the use leaves out puts an empty block in the place of its block slot;
 - a group of the template, a `[` whose first word is the first fixed word of an optional part of the
@@ -3039,14 +3042,20 @@ the checker and the emitter read as code written by hand (J3, J4):
   code of every group, a use the code of the groups whose parts it wrote, without their brackets, and
   nothing of the others (`ReadGroups`, `Grouped`); a `[` whose first word is a core word that starts no
   expression and starts no optional part, a word that two parts start with, and a group that no `]`
-  closes are `syntax` at the line of the `[` (J2);
+  closes are `syntax` at the line of the `[` (J2); the checker checks the template at its declaration
+  with every set of its groups, 2^n sets, the set with every group among them, and a template with no
+  group with its one set, and an error such a check finds is the declaration's, once, and no use reports
+  more (`CheckTemplates`, J2); a template of `std/` is checked at its uses alone, since the check of
+  `std/` itself and of the runtime's files reads no `Crashed` (U46), which the `attempt` of `retry`'s
+  template needs (`KeywordDeclaration.Std`, J14);
 - each name the template declares takes a fresh name, unique against every name of the file, but for
   a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
   of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use
   writes none (J7);
 - the block of a use carries its keyword's word (`Block.Expands`), and the checker reads a name the
   template reads and does not declare, where a variable or a member around the use takes it, as
-  `unknown-name` at the use, and the block of a keyword whose template names a variable of the file with
+  `unknown-name` at the line of the template, which the check at the declaration finds (`CheckTemplates`,
+  J2), and the block of a keyword whose template names a variable of the file with
   what it reports dropped (J7);
 - a jump that would leave a detached block is `keyword-jump` at the jump, and a plain block slot that the
   template puts inside a lambda, a function or an `attempt` is `keyword-jump` at the slot's line in the
@@ -3095,7 +3104,9 @@ reads the value of each template with `into` once, its expression slots variable
 that ends in a call with no value is `keyword-place` at the declaration, whether or not the file uses the
 keyword (`RefuseEntriesWithoutValue`). A change of the list is `mut-required`, as of any variable declared
 without `mut` (Q39 (a)). The emitter lays the list out as constant data (`EntryList`, the owner,
-2026-12-01, issue 39, comment 7326739204, "Build it as data now"): one block of the module whose count
+2026-12-01, issue 39, comment 7326739204, "Build it as data now"), after it holds the item type and the
+type of each `data` value an entry makes to what it lays out (`RequireSupported`), so that a generic `data`
+type in a relation of inheritance is `not supported` at the use (D6, T19): one block of the module whose count
 is `long.MinValue`, the mark of D8's constant, its items each entry's value as a constant, a `data` block an
 entry holds a constant of its own with the same mark and a lambda's entry its code with no environment, so
 that nothing runs at the program's start. The standard library's `ListRetain`, `ListRelease`, `ListCopy`,
@@ -3298,8 +3309,8 @@ that sit under a rule by its id. Every one is pinned by a test.
   `SemanticModelTests.The_copy_of_a_body_that_reads_its_type_keeps_the_word_before_an_argument`.
 - Recovery (no rule id): after an error the parser skips the rest of the statement, which is the
   rest of its line once every parenthesis, bracket and brace the statement opened is closed again,
-  one whose `)` or `]` the parser expected where it was not among them when that `)` or `]` stands
-  after the error, before the end of the block around the statement (issue 702), and a block the statement opened, with an `else` clause after it, so that the next statement
+  those counted including one whose `)` or `]` the parser expected and did not find, where that closer
+  stands after the error before the end of the block around the statement (issue 702), and a block the statement opened, with an `else` clause after it, so that the next statement
   parses on its own; a statement in place of a block (C1) is read as the block's one statement
   after the error; a line the lexer already flagged gets no second `syntax` from the parser,
   inside an interpolation too. After a stray `"""` in a block, or text beside an opening `"""`
@@ -3485,11 +3496,11 @@ to a value that reaches a pointer or a view, that no word makes cross or that th
 It reads the parallel view `xs.Parallel()` of a list (`Semantics/Checker.ParallelView.cs`): its members,
 `Select`, `Where`, `OrderBy`, `ToList`, `ForEach`, `Sum`, `Min`, `Max`, `Any`, `All` and `Aggregate`,
 each typed as its body and its slots give, `Min` and `Max` as a `T?` that is `null` for no items, with
-`unknown-name` at another member (Z9); and what each body takes, its item and what it captures, by the
-block's crossing rule, `capture-needs-word` at a mutable instance read without `copy` (Z12, U12). It
+`unknown-name` at another member, and `type-mismatch` at `Min`, `Max` and `Aggregate(func)` of a
+nullable item type, as a list's are (Z9, X12); and what each body takes, its item and what it captures,
+by the block's crossing rule, `capture-needs-word` at a mutable instance read without `copy` (Z12, U12). It
 says `not supported` to a view that stands anywhere but before a member and as the collection of a `for`
-loop (Z10), to `Min`, `Max` and `Aggregate(func)` of a nullable item type and to `Sum` of a narrow integer
-or a `decimal` (Z9),
+loop (Z10), to `Sum` of a narrow integer or a `decimal` (Z9),
 to a body that is no lambda written at the call (Z12), and to a body of `Select`, `OrderBy`, `Sum`,
 `Min` or `Max` whose result is a union (Z13).
 

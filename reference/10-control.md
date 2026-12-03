@@ -1203,16 +1203,19 @@ question form at about 15:30Z, recorded in issue 667, comment 7258771307, Q1 of 
 The breaks' types join as the arms of a `match` do (C9): where no type is written or expected, no
 widening and no `null` joins them, so that `break 1` beside `break 2.5` is `type-mismatch`, while
 `double x = loop { ... }` takes both and `string? s = loop { ... }` takes `break null` beside
-`break "one"`. *(assumed, §8: the build's lines, `type-mismatch` at the first `break` whose type is not
-the type of the first `break`, and a `break null` where no type is written or expected N6's
-`type-mismatch` at that `break`, whichever `break` comes first)* *(assumed, §8: that `loop` is a word
+`break "one"`. *(assumed, §8: the build's lines: a `break null` where no type is written or expected
+is N6's `type-mismatch` at that `break`, one error for each such `break`, and the loop then reports no
+join of its breaks' types, so that `break 1`, `break 2.5` and `break null` give one error, N6's at the
+`break null`, whichever `break` comes first; with no such `break`, `type-mismatch` stands at the first
+`break` whose type is not the type of the first `break`, and at no `break` after it)* *(assumed, §8: that `loop` is a word
 only where a `{` follows it and a statement or an expression stands, a `{` on the line after it following it
 only inside brackets, where the line break ends no statement (§8), and a name elsewhere and in the
 condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a
 `match`, as `attempt` is (U28); that a `break v` leaves the innermost loop and is
 `break-outside-loop` in a lambda (C7); that a `break` with no value in a `loop` whose other breaks
 give values is `break-value` too; that a `loop` used as a statement drops its value; and that a
-`loop` with none of these ways out never ends)* A `loop` none of whose breaks gives a value, where a value
+`loop` with none of these ways out ends only where a crash in its block ends it, with the code that
+runs it)* A `loop` none of whose breaks gives a value, where a value
 stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there
 *(proposed)*. A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
 `else` after one, with a `void` success, runs it as a statement and gives the loop no value, as an arm

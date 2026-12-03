@@ -1567,7 +1567,9 @@ public sealed partial class Checker
 
             if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n)) is { } bare)
             {
-                Report(ErrorIds.CaptureNeedsWord, bare.Line, $"the block of `attempt` takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy, or `move` (U47, U12)");
+                // `copy` alone, as at a statement of a `parallel` block: this build says `not supported` to `move` of a variable or a field
+                // around the block (U47; issue 683)
+                Report(ErrorIds.CaptureNeedsWord, bare.Line, $"the block of `attempt` takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy (U47, U12)");
                 return true;
             }
 

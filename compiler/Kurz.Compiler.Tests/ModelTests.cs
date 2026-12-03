@@ -643,15 +643,15 @@ public sealed class ModelTests
                 s[Holders]++;
                 s[at] = 1;
             }),
-            new("Fall", "TimerRemove(waited)", _ => true, s =>
+            new("FallAnswering", "TimerRemove(waited)", _ => true, s =>
             {
                 s[Listed] = broken == Break.TimerKeptPastFrame ? s[Listed] : 0;
                 s[at] = 2;
             }),
-            new("Fall", "waited != null && ReplyState(waited) == 0", _ => true, s => { s[at] = s[Answer] != 0 ? wait + 1 : 3; }),
+            new("FallAnswering", "waited != null && ReplyState(waited) == 0", _ => true, s => { s[at] = s[Answer] != 0 ? wait + 1 : 3; }),
             .. Took(at, 3, wait + 1, lost, _ => true, broken),
-            new("Fall", "while ReplyState(waited) == 0", s => s[Answer] != 0, s => { s[at] = wait + 1; }),
-            new("Fall", "Give(at)", _ => true, s =>
+            new("FallAnswering", "while ReplyState(waited) == 0", s => s[Answer] != 0, s => { s[at] = wait + 1; }),
+            new("FallAnswering", "Give(at)", _ => true, s =>
             {
                 s[Crashed] = 1;
                 s[Gone] = 1;
@@ -726,10 +726,10 @@ public sealed class ModelTests
 
                 s[at] = broken == Break.TimeoutLeavesAtOnce ? give : 14;
             }, ["*Ptr<byte*>(running + 360) = null"]),
-            new("Fall", "waited != null && ReplyState(waited) == 0", _ => true, s => { s[at] = s[Answer] != 0 ? give : 15; }),
+            new("FallAnswering", "waited != null && ReplyState(waited) == 0", _ => true, s => { s[at] = s[Answer] != 0 ? give : 15; }),
             .. Took(at, 15, give, wait, _ => true, broken),
-            new("Fall", "while ReplyState(waited) == 0", s => s[Answer] != 0, s => { s[at] = give; }),
-            new("Fall", "Give(at)", _ => true, s =>
+            new("FallAnswering", "while ReplyState(waited) == 0", s => s[Answer] != 0, s => { s[at] = give; }),
+            new("FallAnswering", "Give(at)", _ => true, s =>
             {
                 s[Crashed] = 1;
                 s[Gone] = 1;

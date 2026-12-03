@@ -31,12 +31,17 @@ public sealed partial class Checker
 
         /// <summary>Z3, Z4: the variables another statement declares, those of the statements read before and a stand-in for each name a statement after declares.</summary>
         public HashSet<VariableSymbol> Siblings { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Z2, Z3: the stand-ins among <see cref="Siblings"/>, each of which gives way to a declaration of its name in a scope of the statement being read.</summary>
+        public HashSet<VariableSymbol> StandIns { get; } = new(ReferenceEqualityComparer.Instance);
     }
 
     /// <summary>
     /// Z1 to Z5: the statements of the block in the order they are written, in the scope around it (Z2). While a statement is read, each
     /// name a statement after it declares stands for a variable of the error type that counts as another statement's, so that a read of
     /// it is <c>sibling-read</c> and no <c>unknown-name</c> (E1); the names of a statement read before it are the variables it declared.
+    /// A stand-in gives way inside a block or a lambda of the statement that declares its name there, a loop's variable, a binding of an
+    /// arm and a lambda's parameter among them, so that a read in another branch of the statement is still <c>sibling-read</c> (Z3).
     /// What each statement takes from before the block and what it declares are recorded for the emitter (<see cref="ParallelStatement"/>).
     /// </summary>
     private Flow CheckParallel(Block block)
@@ -68,7 +73,6 @@ public sealed partial class Checker
 
         JumpsOut(block);
         var declares = block.Statements.Select(s => Declared(s).ToHashSet(StringComparer.Ordinal)).ToList();
-        var declaredIn = block.Statements.Select(s => DeclaredIn(s).ToHashSet(StringComparer.Ordinal)).ToList();
         PushNested(block.Statements);
         blockDepth++;
         var flow = Flow.Completes;
@@ -79,11 +83,12 @@ public sealed partial class Checker
         {
             var statement = block.Statements[i];
             var standIns = new List<VariableSymbol>();
-            foreach (var name in declares.Skip(i + 1).SelectMany(d => d).Distinct(StringComparer.Ordinal).Where(n => !declaredIn[i].Contains(n) && Declarable(n)).ToList())
+            foreach (var name in declares.Skip(i + 1).SelectMany(d => d).Distinct(StringComparer.Ordinal).Where(n => !declares[i].Contains(n) && Declarable(n)).ToList())
             {
                 var standIn = new VariableSymbol(name, Types.Error, false, VariableKind.Local, statement.Line) { Read = true };
                 frame.Scope.Variables[name] = standIn;
                 read.Siblings.Add(standIn);
+                read.StandIns.Add(standIn);
                 standIns.Add(standIn);
             }
 
@@ -102,6 +107,7 @@ public sealed partial class Checker
                 }
 
                 read.Siblings.Remove(standIn);
+                read.StandIns.Remove(standIn);
             }
 
             var declared = frame.Scope.Variables.Values.Where(v => !before.Contains(v)).ToList();
@@ -127,27 +133,24 @@ public sealed partial class Checker
     };
 
     /// <summary>
-    /// Z2, Z3: every name a statement of the block declares, at its own level or in a block or a lambda inside it, so that no stand-in for
-    /// a statement after it meets a name the statement declares for itself.
+    /// Z2, Z3: the variable a declaration of <paramref name="name"/> meets here, where a stand-in of a <c>parallel</c> block around it
+    /// gives way, since the statement being read declares the name in a scope of its own (<see cref="CheckParallel"/>).
     /// </summary>
-    private static HashSet<string> DeclaredIn(Statement statement)
+    private VariableSymbol? MetByDeclaration(string name) =>
+        Lookup(name, capture: false).Variable is { } v && StandsIn(v) ? null : Lookup(name).Variable;
+
+    /// <summary>Z2, Z3: whether <paramref name="variable"/> is the stand-in of a <c>parallel</c> block around the code being read.</summary>
+    private bool StandsIn(VariableSymbol variable)
     {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        new KeywordWalk((s, _, _) =>
+        for (var p = parallel; p is not null; p = p.Outer)
         {
-            switch (s)
+            if (p.StandIns.Contains(variable))
             {
-                case AssignOrDeclare a:
-                    names.Add(a.Name);
-                    break;
-                case VariableDeclaration v when !IsState(v):
-                    names.Add(v.Name);
-                    break;
-                default:
-                    break;
+                return true;
             }
-        }).Statements([statement]);
-        return names;
+        }
+
+        return false;
     }
 
     /// <summary>Z2 with V9 and F16: whether a statement's <c>name = value</c> or declaration of <paramref name="name"/> declares a variable here.</summary>

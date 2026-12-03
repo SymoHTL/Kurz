@@ -1,13 +1,13 @@
 // expect: output
 // | [1, 2, 3]
-// | [9, 2, 3]
+// | [1, 2, 9]
 // | [1, 2, 3]
 // | []
 // rules: X12
 
 class Bag(mut List<int> Items) {
     pub int Write(int x) {
-        Items[0] = 9
+        Items[2] = 9
         return x
     }
 

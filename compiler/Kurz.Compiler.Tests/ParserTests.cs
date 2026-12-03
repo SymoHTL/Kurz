@@ -781,6 +781,23 @@ public sealed class ParserTests
         Assert.Equal((ErrorIds.Syntax, 1, "a `use` path has `/` between its names, found `.`"), (d.Id, d.Line, d.Message));
     }
 
+    /// <summary>
+    /// Issue 696 (the owner, 2026-12-02, comment 7342054272): a declaration with its type and no value, where no keyword's <c>into</c>
+    /// names it, is one <c>syntax</c> at its line that names J12's list (E1), at the top level, in a function's body, of a type the
+    /// language names and after <c>mut</c>, where the statement read again as values gave the checker an error for each part, and
+    /// <c>int n</c> the parser's "a statement ends where its line ends"; the statement after it is read.
+    /// </summary>
+    [Theory]
+    [InlineData("List<int> xs\n\nprint(1)\n", 1, "xs")]
+    [InlineData("void F() {\n    List<int> xs\n    print(1)\n}\n\nF()\n", 2, "xs")]
+    [InlineData("int n\nprint(1)\n", 1, "n")]
+    [InlineData("mut Map<string, int> m\nprint(1)\n", 1, "m")]
+    public void A_declaration_with_its_type_and_no_value_that_no_into_names_is_one_syntax_naming_J12(string program, int line, string name)
+    {
+        var d = Assert.Single(Parse(program).Diagnostics.Items);
+        Assert.Equal((ErrorIds.Syntax, line, $"`{name}` is declared with its type and no value, which only a list a keyword's `into` names may be (J12): a variable takes its value at its declaration, `Type name = value` (V3, E4)"), (d.Id, d.Line, d.Message));
+    }
+
     [Theory]
     [InlineData("xs = [,]")]
     [InlineData("xs = [1,,2]")]
@@ -1808,7 +1825,8 @@ public sealed class ParserTests
         Assert.Equal("(call print (int 1))", SyntaxPrinter.Print(tree));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("print(1 2,\n    3)\nprint(4)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("xs = [1 2,\n    3]\nprint(4)"));
-        // a `)` that stands on no line after the error leaves the recovery at the end of the error's line, so that the statements
+        // where no closer of the parenthesis left open on the first line stands after the error, the `)` of the second and the third line
+        // closing their own, the recovery stops at the end of the error's line, so that the statements
         // after it parse and the mistake of the third line is its own error
         Assert.Equal([(ErrorIds.Syntax, 1), (ErrorIds.Syntax, 3)], Errors("print(1 2\nprint(3)\nprint(4 5)"));
     }

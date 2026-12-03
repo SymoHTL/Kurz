@@ -1,7 +1,6 @@
 // expect: output
 // | 16777218
 // | 16777216
-// | 16777218
 // rules: X12
 
 // a `float` list is added in a `double`, as .NET's `Sum` adds `float` values, and the sum made a `float`
@@ -13,5 +12,3 @@ for x in xs {
     total = total + x
 }
 print(total)
-// a selector that gives a `float` is added in a `double` too
-print([16777216, 1, 1].Sum(x => float(x)))

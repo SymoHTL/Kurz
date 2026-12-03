@@ -10126,20 +10126,25 @@ void FellHeld(byte* state, byte* header, bool hasText, byte* id, long idCount, b
 
         // The child of an `attempt` (`AttemptNew`), whose one message is queued at its build and which ends after it, so that a
         // crash it takes, its own or a signal of a child its message spawned, finds that message's activation at the top, never none.
+        // The crash's copy goes into the reply only where the fall takes that reply by its swap (`FallAnswering`), since the fall of
+        // the code that waits can take it first on another thread (U20): then the copy reaches no one, and its heap is freed; a statement
+        // of a `parallel` block writes its line then, as `ParallelNew` says, and else none, its code's crash writing it (issue 685).
         if side == state {
             byte* heap = OwnHeapNew()
             byte* message = Pending(state, heap, null, header, hasText, id, idCount, file, fileCount, line, from, count, number, slot, copy)
             *Ptr<byte*>(message + 48) = heap
-            byte* reply = *Ptr<byte*>(*Ptr<byte*>(*Ptr<byte*>(state - 8) + 328) + 16)
-            if reply != null {
-                *Ptr<byte*>(reply + 88) = message
+            if *Ptr<long>(state + 8) == 0 {
+                BlockLogged(message)
             }
 
-            if *Ptr<long>(state + 8) == 0 || reply == null {
-                BlockLogged(message) // a statement of a `parallel` block whose code waits writes none: that code's crash does (`ParallelNew`)
+            if !FallAnswering(state, header, null, message) {
+                if *Ptr<long>(state + 8) != 0 {
+                    BlockLogged(message)
+                }
+
+                std.HeapFree(heap)
             }
 
-            Fall(state, header, null)
             EndActor(state)
             return
         }
@@ -10504,6 +10509,15 @@ void RootEnded() {
 // child's crash that its hold let pass before the end of that child posts its block or its signal meanwhile (`EndChildren`), and a
 // signal in the inbox is dropped (`SignalLeft`).
 void Fall(byte* state, byte* header, byte* kept) {
+    FallAnswering(state, header, kept, null)
+}
+
+// The fall of `Fall`, where `crash`, null for none, is the message of the crash of the child of an `attempt` or of a statement of a
+// `parallel` block on worker threads (`FellHeld`; U46, U50, Z7): written into the reply of the top activation's message at 88 where
+// the second loop takes that reply by its swap, just before its answer, and so never into a reply that the fall of the code that waits
+// took first, whose frame no one reads (issue 685); whether that reply was taken here and answered.
+bool FallAnswering(byte* state, byte* header, byte* kept, byte* crash) {
+    mut bool answered = false
     Moved(state)
     raw {
         *Ptr<int>(state - 88) = 1
@@ -10610,6 +10624,11 @@ void Fall(byte* state, byte* header, byte* kept) {
         while at != null {
             byte* reply = ReplyTaken(*Ptr<byte*>(at + 328))
             if reply != null {
+                if at == header && crash != null {
+                    *Ptr<byte*>(reply + 88) = crash
+                    answered = true
+                }
+
                 Signal(reply, 2)
             }
 
@@ -10662,6 +10681,8 @@ void Fall(byte* state, byte* header, byte* kept) {
         Emptied(state)
         *Ptr<byte*>(state - 64) = heap
     }
+
+    return answered
 }
 
 // Whether the crash at `now` of the actor whose block of its knobs is `knobs` passes the limit of its
@@ -11711,7 +11732,7 @@ pub byte* AttemptNew(byte* name) {
 // The wait of the `attempt` whose child is `child` for the reply `reply` of the block's message `message`, at the
 // line `line` of the file `file`, as a call waits (`Answer`; U49) but with no deadline of its own, the block's
 // calls carrying the chain's (`Enqueue`): null where the block's value stands in the reply, and where the child
-// crashed the message of its crash, which `Fell` set in the reply at 88 and which the emitted code reads `Crashed`
+// crashed the message of its crash, which `Fell`, or on worker threads `FallAnswering`, set in the reply at 88 and which the emitted code reads `Crashed`
 // from and frees (`PendingLeft`; U46, U50), on worker threads copied first into the heap the waiter's code runs in from the heap of
 // its own the child's thread made it in (`PendingAdopted`). A message dropped at its deadline, at its queueing (`Enqueue`) or
 // before the child took it (`Dropped`), raises `call-timeout` at the line, a call's (U37), whose crash of the

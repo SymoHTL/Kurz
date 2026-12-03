@@ -140,9 +140,10 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
             + "    print(xs[0] + ys[2])\n    print(bs.Count)\n    body\n    other\n}\n\nsum 4 {\n    print(\"b\")\n} else {\n    print(\"c\")\n}\n";
         Assert.Equal(["7", "2", "b", "c"], Printed(program, "keyword-group-list"));
 
-        // a `[` right after an expression, a name, a `)` or a `]`, is an index though its first word starts the optional part `note`, at
-        // a use that writes the part and at one that does not, where a group would take `note]` out of the code (record section 9, the
-        // owner, 2026-12-02, issue 39, comment 7338240726, Q-G1 (a))
+        // a `[` right after an expression, a name, a `)` or a `]`, on the same line, is an index though its first word starts the
+        // optional part `note`, at a use that writes the part and at one that does not, where a group would take `note]` out of the code
+        // (record section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G1 (a)); a line break between them is a token, so a
+        // `[` first on its line starts a group
         var index = "keyword act <block body> [note <block extra>] {\n    note = 1\n    xs = [5, 6]\n    print(xs[note])\n"
             + "    print((xs)[note] + [7, 8][note])\n    body\n    extra\n}\n\nact {\n    print(3)\n}\n\nact {\n    print(3)\n} note {\n    print(4)\n}\n";
         Assert.Equal(["6", "14", "3", "6", "14", "3", "4"], Printed(index, "keyword-group-index"));
@@ -161,9 +162,10 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // group inside a group is `not supported`, as an optional part inside another (assumed: the product pass's default, comment
         // 7258061080, item 5); a word that two parts start with names no one part, `syntax` at the group (the owner, 2026-12-02, issue 667,
         // comment 7338241330), and a group that no `]` closes is `syntax` too, and the template is read at its declaration with every group's
-        // code in it, so that an error of that code is the declaration's, with no use (assumed: the build's readings). A corpus case pins an
-        // error's id and line alone (E2), and each refusal of a group shares
-        // both with the `syntax` a list that starts with `else` gets, at the group's line, so a piece of the text is what tells them apart
+        // code in it, so that an error that read finds is the declaration's, with no use (assumed: the build's readings). A corpus case pins an
+        // error's id and line alone (E2): each `syntax` of a group shares both with the `syntax` a list that starts with `else` gets, at the
+        // group's line, so a piece of the text is what tells them apart, and the `not supported` of a group inside a group, which no corpus
+        // case expects, is held here by its line and a piece of its text
         var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal((id, line), (error.IsNotSupported ? "not supported" : error.Id, error.Line));
         Assert.Contains(text, error.Message, StringComparison.Ordinal);
@@ -194,14 +196,58 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.EndsWith($", where a use leaves out {part} (J2)", error.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    // a group, and two uses, one that writes its part and one that leaves it out: the error is found with every group in the template, and
+    // was each use's, at the use's line, twice
+    [InlineData("void note(int n) {\n    print(n)\n}\n\nkeyword act <block body> [note <block extra>] {\n    int x = \"a\"\n    print(x)\n    body\n"
+        + "    [note(1)\n    extra]\n}\n\nact {\n    print(1)\n}\n\nact {\n    print(2)\n} note {\n    print(3)\n}\n", 6)]
+    // no group and no use: the one set of the template, which built while no file used it
+    [InlineData("keyword act <block body> {\n    int x = \"a\"\n    print(x)\n    body\n}\n\nprint(1)\n", 2)]
+    public void An_error_of_the_template_with_every_group_in_it_is_the_declaration_s_once_and_no_use_reports_more(string program, int line)
+    {
+        // J2: the template is checked at its declaration with every set of its groups, 2^n sets, the set with every group among them, and an
+        // error that check finds is the declaration's, once, at its line in the template, whether a file uses the keyword or not, and each
+        // use reports nothing more (record section 9, the owner, 2026-12-02, issue 39, comment 7352165437, "The declaration's, once"); a
+        // template with no group is checked so with its one set (assumed: the build's reading of 2^n with n = 0); the control is
+        // A_template_whose_groups_each_leave_code_that_checks_builds_and_its_name_slot_is_the_use_s
+        var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("type-mismatch", line), (error.Id, error.Line));
+        Assert.DoesNotContain("where a use leaves out", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_template_whose_groups_each_leave_code_that_checks_builds_and_its_name_slot_is_the_use_s()
     {
         // J2, the control of the check with groups left out: the variable of the name slot `v`, which only a group reads, is no
-        // `unused-variable` at the declaration, since a use's block may read it, and each use, with `then` and without it, runs (Q-G3 (a))
+        // `unused-variable` at the declaration, since the block of a use that writes `as` may read it (assumed: the build's reading),
+        // and each use, with `then` and without it, runs (the owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every
+        // combination")
         var program = "void then(int x) {\n    print(\"then {x}\")\n}\n\nkeyword hold <int n> [as <name v>] <block body> [then <block more>] {\n    v = n\n    body\n"
             + "    [then(v)\n    more]\n}\n\nhold 5 as w {\n    print(w)\n} then {\n    print(\"m\")\n}\n\nhold 5 as w {\n    print(w)\n}\n";
         Assert.Equal(["5", "then 5", "m", "5"], Printed(program, "keyword-group-left-out"));
+
+        // the stand-in of the expression slot `k`, which only a group reads, is read as a parameter, so it is no `unused-variable` at the
+        // declaration either (V13; assumed: the build's reading), and the variable a use binds `k` to is none at a use that leaves the group
+        // out, its value still evaluated once (J5; the owner, 2026-12-02, issue 39, comment 7352165437, "No error at the use")
+        var slot = "void note(int n) {\n    print(n)\n}\n\nkeyword show <int k> <block body> [note <block extra>] {\n    body\n    [note(k)\n    extra]\n}\n\n"
+            + "int Three() {\n    print(\"three\")\n    return 3\n}\n\nshow Three() {\n    print(1)\n}\n\nshow 4 {\n    print(2)\n} note {\n    print(5)\n}\n";
+        Assert.DoesNotContain(Compile(slot).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(["three", "1", "2", "4", "5"], Printed(slot, "keyword-slot-left-out"));
+    }
+
+    [Fact]
+    public void A_template_whose_groups_name_more_than_eight_parts_is_not_supported_at_its_declaration()
+    {
+        // J2: the language sets no bound on the parts a template's groups name, and this build checks every set of at most eight, 255
+        // reads, and says `not supported` at the declaration past them, a limit of this build (record section 9, the owner, 2026-12-02,
+        // issue 39, comment 7348389166, "Build limit at 8"); the control is a template of eight parts, which builds
+        static string Program(int parts) => string.Concat(Enumerable.Range(1, parts).Select(i => $"void p{i}(int n) {{\n    print(n)\n}}\n\n"))
+            + "keyword act <block body> " + string.Concat(Enumerable.Range(1, parts).Select(i => $"[p{i} <block b{i}>] ")) + "{\n    body\n"
+            + string.Concat(Enumerable.Range(1, parts).Select(i => $"    [p{i}({i})\n    b{i}]\n")) + "}\n\nact {\n    print(0)\n}\n";
+        var refused = Assert.Single(Compile(Program(9)).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((true, 37), (refused.IsNotSupported, refused.Line));
+        Assert.Contains("9 optional parts", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Compile(Program(8)).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
     }
 
     [Fact]
@@ -699,7 +745,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword codes <int... xs> {\n    print(1)\n}\n", "not supported", 1)]
     [InlineData("keyword twice [then [also <block b>]] {\n    b\n}\n", "not supported", 1)]
     [InlineData("keyword twice [times <int n>] {\n    print(n)\n}\n", "not supported", 1)]
-    [InlineData("keyword twice <int n> <block body> {\n    n = 2\n    print(n)\n    body\n}\n\ntwice 1 {\n}\n", "assign-immutable", 7)]
+    [InlineData("keyword twice <int n> <block body> {\n    n = 2\n    print(n)\n    body\n}\n\ntwice 1 {\n}\n", "assign-immutable", 2)]
     public void A_declaration_is_held_to_its_rules(string program, string id, int line)
     {
         // J9: no core word, no word of a form or of a keyword of `std/` (Q25 (a)), no keyword twice; J2: every slot named in the template,
@@ -707,46 +753,52 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // keyword whose pattern was not read passed over (E1); J6: a plain block slot in an `attempt` of the template (Q24 (a)), and in a
         // lambda or a function of the template (assumed in record section 9 for both: the build's reading of Q3, comment 7229762585); J8: a keyword in its own template; J1: the top level; J2: a repeated part, an optional part inside another
         // and an expression slot in an optional part are not supported by this build; J5: an expression slot's variable is declared
-        // without `mut`, so the template cannot assign it (V7), at the use's line
+        // without `mut`, so the template cannot assign it (V7), at the line of the template that assigns it, which the check at the
+        // declaration finds (J4; record section 9, the owner, 2026-12-02, issue 39, comment 7352165437, "The declaration's, once")
         Assert.Equal((id, line), Error(program));
     }
 
     [Fact]
-    public void An_error_inside_an_expansion_names_the_template_s_name_as_the_template_wrote_it()
+    public void An_error_of_the_template_s_own_code_names_the_template_s_name_as_the_template_wrote_it()
     {
         // J7, record section 9, rule 4: the error points at what the developer wrote, `n`, and not at the name the expansion took for it.
         // The words are the checker's text of V7, `assign-immutable` in `Checker.cs`, which the summary of `Diagnostics.Items` gives as
         // rule 4's example; `n_1` is written out, the name that summary gives and the one fresh name the template's one name `n` takes,
-        // so that the expectation is no name the code under test builds (issue 39, comment 7247942978)
+        // so that the expectation is no name the code under test builds (issue 39, comment 7247942978). The check at the declaration finds
+        // it, at the template's line, and the use reports nothing more (J4; record section 9, the owner, 2026-12-02, issue 39, comment
+        // 7352165437, "The declaration's, once")
         const string program = "keyword twice <int n> <block body> {\n    n = 2\n    print(n)\n    body\n}\n\ntwice 1 {\n}\n";
         var diagnostics = Compile(program).Diagnostics;
         var error = Assert.Single(diagnostics.Items, d => d.IsError);
-        Assert.Equal((ErrorIds.AssignImmutable, 7), (error.Id, error.Line));
+        Assert.Equal((ErrorIds.AssignImmutable, 2), (error.Id, error.Line));
         Assert.Contains("`n` was declared without `mut`", error.Message, StringComparison.Ordinal);
         Assert.Contains("n_1", diagnostics.Taken); // the fresh name of the slot's variable, written out and not read from the expansion
         Assert.DoesNotContain("n_1", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void A_use_after_a_move_inside_an_expansion_is_one_error()
+    public void A_use_after_a_move_in_a_template_is_one_error()
     {
         // E1 with J7: the error names the template's `cart`, so the bag gives a copy of it, and the checker still finds the diagnostic it
-        // added among the bag's to keep the first of the two reads alone (`DiagnosticBag.Holds`)
+        // added among the bag's to keep the first of the two reads alone (`DiagnosticBag.Holds`); the check at the declaration finds it, at
+        // the template's line, and the use reports nothing more (J4; record section 9, the owner, 2026-12-02, issue 39, comment
+        // 7352165437, "The declaration's, once")
         const string program = "class Cart(mut int Items)\n\nactor Shop {\n    pub void Add(Cart c) {\n        print(c.Items)\n    }\n}\n\n"
             + "keyword shop {\n    cart = Cart(1)\n    s = spawn Shop()\n    s.Add(move cart)\n    print(cart.Items)\n    print(cart.Items)\n}\n\nshop\n";
-        Assert.Equal(("used-after-move", 17), Error(program));
+        Assert.Equal(("used-after-move", 13), Error(program));
     }
 
     [Theory]
-    [InlineData("keyword show {\n    print(x)\n}\n\nfor x in [1, 2] {\n    show\n}\n", 6)]
-    [InlineData("keyword show {\n    print(n)\n}\n\nvoid F(int n) {\n    show\n}\n\nF(1)\n", 6)]
+    [InlineData("keyword show {\n    print(x)\n}\n\nfor x in [1, 2] {\n    show\n}\n", 2)]
+    [InlineData("keyword show {\n    print(n)\n}\n\nvoid F(int n) {\n    show\n}\n\nF(1)\n", 2)]
     [InlineData("x = 1\nprint(x)\n\nkeyword show {\n    print(x)\n}\n\nshow\n", 5)]
     [InlineData("x = 1\nprint(x)\n\nkeyword show {\n    print(x)\n}\n\nvoid F() {\n    show\n}\n\nF()\n", 5)]
     public void A_template_reads_no_variable_of_the_file_or_around_its_use(string program, int line)
     {
         // J7: a name the template reads and does not declare is a function or a type of the file (record section 9, the owner, 2026-11-28,
-        // issue 667, comment 7240123573, Q26 (a)): a variable around the use that it names is no capture but `unknown-name` at the use,
-        // and a variable of the file is `unknown-name` at the declaration, at the line where the template writes it, each use of that
+        // issue 667, comment 7240123573, Q26 (a)): a variable around the use that it names is no capture but `unknown-name`, and a variable
+        // of the file is `unknown-name` at the declaration; each at the line where the template writes it, the first found by the check at
+        // the declaration (J2, J4; the owner, 2026-12-02, issue 39, comment 7352165437, "The declaration's, once"), each use of that
         // keyword reporting nothing more (E1)
         Assert.Equal(("unknown-name", line), Error(program));
     }
@@ -828,7 +880,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Theory]
     [InlineData("List<Route> routes\n\nvoid Add() {\n    route \"/f\" to x => x\n}\n", "keyword-entry", 9)]
     [InlineData("List<Route> routes\n\nif true {\n    route \"/f\" to x => x\n}\n", "keyword-entry", 9)]
-    [InlineData("List<Route> routes\n\ny = route \"/e\" to x => x\n", "keyword-entry", 8)]
+    [InlineData("List<Route> routes\n\ny = route \"/e\" to x => x\n\nprint(routes.Count)\n", "keyword-entry", 8)]
     [InlineData("List<Route> routes\n\nkeyword twice <string p> {\n    route p to x => x\n}\n", "keyword-entry", 9)]
     [InlineData("mut List<Route> routes\n", "keyword-entry", 6)]
     [InlineData("Route routes\n", "keyword-entry", 6)]
@@ -867,8 +919,6 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("int Square(int k) => k * k\n\nkeyword num <int n> into nums {\n    Square(n)\n}\n\nList<int> nums\n\nnum 3\n\nprint(nums.Count)\n", "keyword-entry-value", 9)]
     [InlineData("keyword say <string n> into said {\n    print(n)\n}\n\nList<string> said\n\nprint(said.Count)\n", "keyword-place", 1)]
     [InlineData("keyword stage <string n> into stages {\n    s = n\n}\n\nList<string> stages\n", "keyword-place", 1)]
-    [InlineData("keyword note <string t> into notes {\n    s = t\n}\n\nList<string> notes\n\ny = note \"a\"\n", "keyword-place", 1)]
-    [InlineData("keyword say <string t> into notes {\n    print(t)\n}\n\nList<string> notes\n\ny = say \"a\"\n", "keyword-entry", 7)]
     [InlineData("keyword neg <int n> into nums {\n    -n\n}\n\nList<int> nums\n\nneg 3\n\nprint(nums.Count)\n", "keyword-entry-value", 7)]
     [InlineData("keyword page <string p> into paths {\n    \"/{p}\"\n}\n\nList<string> paths\n\npage \"a\"\n\nprint(paths.Count)\n", "keyword-entry-value", 7)]
     [InlineData("data P(int X)\n\nkeyword px <P p> into xs {\n    p.X\n}\n\nList<int> xs\n\npx P(1)\n\nprint(xs.Count)\n", "keyword-entry-value", 9)]
@@ -876,13 +926,26 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_template_with_into_ends_in_a_value_the_build_computes(string program, string id, int line)
     {
         // J12: a template with `into` that ends in a declaration, a loop or a call with no value is `keyword-place` at its declaration,
-        // with J11's text (record section 9, Q38 (a)), once for each keyword, whether or not the file uses it (assumed: the build's reading
-        // of "once" and of a keyword with no use); a use of it as an expression reports nothing more where the template ends in a
-        // declaration (E1), and is `keyword-entry` at the use where it ends in a call with no value, before the call's type is read (Q36
-        // (a); assumed: the build's reading); an entry that is a call of a function, an operator on a name, a string with a hole or a
-        // member read is `keyword-entry-value` at its use, as the build reads no value through a name (assumed: the build's reading of Q34 (a)),
-        // and so is a `data` value whose body computes a field with a call, which folds to no constant (D16, J12; assumed: the build's reading)
+        // with J11's text (record section 9, Q38 (a)), once for each keyword, whether or not the file uses it (Q20 (a), "At declaration,
+        // as now"; assumed: the build's reading of "once"); an entry that is a call of a function, an operator on a name, a string with a
+        // hole or a member read is `keyword-entry-value` at its use, as the build computes no call, operator, hole or member read over a
+        // name, while a name bound to a value it computes is such a value (assumed: the build's reading of Q34 (a)), and so is a `data`
+        // value whose body computes a field with a call, which folds to no constant (D16, J12; assumed: the build's reading)
         Assert.Equal((id, line), Error(program));
+    }
+
+    [Theory]
+    [InlineData("keyword note <string t> into notes {\n    s = t\n}\n\nList<string> notes\n\ny = note \"a\"\n\nprint(notes.Count)\n", 7)]
+    [InlineData("keyword spin <int n> into nums {\n    while n < 0 {\n        print(n)\n    }\n}\n\nList<int> nums\n\ny = spin 3\n\nprint(nums.Count)\n", 9)]
+    [InlineData("keyword each <int n> into nums {\n    for i in [n] {\n        print(i)\n    }\n}\n\nList<int> nums\n\ny = each 3\n\nprint(nums.Count)\n", 9)]
+    [InlineData("keyword say <string t> into notes {\n    print(t)\n}\n\nList<string> notes\n\ny = say \"a\"\n\nprint(notes.Count)\n", 7)]
+    public void A_use_as_an_expression_of_a_template_with_into_that_ends_in_no_value_reports_both_errors(string program, int use)
+    {
+        // J12: a use of a keyword with `into` as an expression, whose template ends in a declaration, a `while` or a `for` loop, or a call
+        // with no value, is `keyword-entry` at the use (Q35 (a), Q36 (a)) beside the declaration's `keyword-place` (Q38 (a)), each at its
+        // line, for every ending (record section 9, the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line")
+        var errors = Compile(program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.Id, d.Line)).OrderBy(e => e.Line).ToList();
+        Assert.Equal([("keyword-place", 1), ("keyword-entry", use)], errors);
     }
 
     [Fact]
@@ -912,11 +975,55 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void An_entry_of_a_generic_data_type_holds_a_block_of_its_type_argument_as_constant_data()
+    {
+        // J12: `Inner`, a base of another `data` type, is a block, held by the entry through the type parameter of `Box`, which is no
+        // block, since a generic `data` type in a relation of inheritance is `not supported` (D6, T19); the block is constant data as
+        // the entry is, so the reads after a call and a loop, which retain and release what they read, print its field and end the run
+        // cleanly
+        const string program = "data Inner(int X)\ndata Sub(int Y) : Inner\ndata Box<T>(T Item)\n\nkeyword box <int n> into boxes {\n    Box<Inner>(Inner(n))\n}\n\n"
+            + "List<Box<Inner>> boxes\n\nbox 1\nbox 2\n\n"
+            + "List<Inner> Held(List<Box<Inner>> bs) {\n    mut out = List<Inner>()\n    for b in bs {\n        out.Add(b.Item)\n    }\n\n    return out\n}\n\n"
+            + "for round in [1, 2] {\n    held = Held(boxes)\n    print(held[1].X)\n}\n";
+        Assert.Equal(["2", "2"], Printed(program, "keyword-into-generic"));
+    }
+
+    [Theory]
+    [InlineData("List<GSub<int>> gs")]
+    [InlineData("List<Inner> gs")]
+    public void An_entry_of_a_generic_data_type_in_a_relation_of_inheritance_is_not_supported_at_the_use(string list)
+    {
+        // J12 with D6, T19: a generic `data` type in a relation of inheritance is `not supported` wherever code meets it, and so it is in
+        // an entry, as the list's item type and as a case of a base the list holds, at the line of the use that adds it (issue 39, comment
+        // 7352542894, item 1, where the emitter stopped on a type parameter it had not put in)
+        var program = "data Inner(int X)\ndata GSub<T>(T Y) : Inner\n\nkeyword g <int n> into gs {\n    GSub<int>(n, 2)\n}\n\n"
+            + list + "\n\ng 1\nprint(gs.Count)\n";
+        Assert.Equal(("not supported", 10), Error(program));
+    }
+
+    [Fact]
+    public void A_build_for_windows_says_not_supported_at_the_use_whose_lambda_entry_writes_to_a_socket()
+    {
+        // J12, S11, W8: the function of a lambda entry is queued with the line of the use that added it, as any queued function carries
+        // the line that queued it, so that a refusal inside it names that use, the one line the program's use stands on alone; the
+        // control: the build for Linux
+        const string program = "print(1)\n\nkeyword reply into replies {\n    (TcpStream s) => {\n        HttpResponse.Text(200, \"hi\").Write(s) else {\n"
+            + "            IoError e => print(e)\n        }\n    }\n}\n\nList<(TcpStream) => void> replies\n\nprint(2)\nreply\n\nprint(replies.Count)\n";
+        var refused = Builder.Compile(SourceText.FromString("program.kz", program), Granted, Builder.CheckRuntime(Target.Windows), testBuild: true);
+        Assert.Null(refused.Program);
+        var diagnostic = Assert.Single(refused.Diagnostics.Items);
+        Assert.Equal((true, 14), (diagnostic.IsNotSupported, diagnostic.Line));
+        var built = Builder.Compile(SourceText.FromString("program.kz", program), Granted, Builder.CheckRuntime(Target.Linux), testBuild: true);
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+    }
+
+    [Fact]
     public void An_entry_in_a_union_s_room_and_the_fields_of_a_body_are_laid_out_as_data_that_calls_and_loops_read()
     {
         // J12: a value of a case of a union that keeps its tag is laid out as the case's number and the value at the room's offset, in a
         // structure of the union's layout, and each field of a body (D16) as the constant its initializer folds to with the fields before
-        // it bound, as T35 binds a constant parameter (the owner, 2026-12-02, issue 39, comment 7328350851, "Lay out both as data"); a
+        // it bound, as T35 binds a constant parameter (the owner, 2026-12-02, issue 39, comment 7338240726, on comment 7328350851, "Lay
+        // out both as data"); a
         // value whose field is such a structure stands in a structure of the same layout, a list's items and a block's fields alike, and
         // the reads after calls and loops print every entry
         const string program = "data Tag(string? Text, int? Count, int Base) {\n    pub int Twice = Base * 2\n    pub long Big = Twice + 1\n}\n\n"

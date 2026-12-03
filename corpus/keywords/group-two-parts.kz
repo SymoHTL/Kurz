@@ -1,13 +1,14 @@
-// expect: error syntax at 9
+// expect: error syntax at 12
 // allow: keywords
 // rules: J2
 
-// two optional parts of the pattern start with `else`, so the group `[else` of the template names no one part
-keyword pick <bool ok> <block body> [else <block a>] [else <block b>] {
-    if ok {
-        body
-    } [else {
-        a
-        b
-    }]
+// two optional parts of the pattern start with `note`, so the group `[note` of the template names no one part, where a list
+// `[note(1)]` would parse
+int note(int n) => n
+
+keyword pick <block body> [note <block a>] [note <block b>] {
+    body
+    a
+    print([note(1)].Count)
+    b
 }

@@ -34,7 +34,11 @@ an integer type's range (T3), an unsigned type's `MinValue` 0, the largest finit
 and its negation, and `decimal`'s (§4, the owner, 2026-11-29, issue 626, comments 7253279344, Q3, and
 7258003647, Q-M). *(assumed, §4: that each is a constant of the type whose member it is, `int.MaxValue` an `int`
 and `ulong.MaxValue` a `ulong`, which folds as a literal does (T6), and
-stands where a constant does, a parameter's default (F12) among them)* Another type has neither: a
+stands where a constant does, a parameter's default (F12) among them)* A limit of `float` or
+`double` in a constant expression whose result leaves the type's range folds to the value IEEE 754
+gives it, an infinity or NaN among them, as every floating-point constant expression does and as C#
+folds it (§4, T6), so that `double.MaxValue * 2` is an infinity where `int.MaxValue * 2` is
+`constant-overflow`. Another type has neither: a
 member of a type's name that it does not have is `unknown-name`, as any such member is.
 
 Case: [types/number-limits.kz](../corpus/types/number-limits.kz)
@@ -417,11 +421,17 @@ print(u)
 
 Case: [types/conditional-widening.kz](../corpus/types/conditional-widening.kz)
 ```kurz
-// a fraction literal beside an `int` side keeps its own type, which the `int` widens to; two sides of literals take the type one widens to
+// a fraction literal beside an `int` side keeps its own type, which the `int` widens to
 n = 7
 half = n > 5 ? n / 2 : 0.5
 print(half)
 print(half / 2)
+```
+
+Case: [types/conditional-two-literals.kz](../corpus/types/conditional-two-literals.kz)
+```kurz
+// two sides of literals take the type one widens to
+n = 7
 one = n > 5 ? 1 : 2.5
 print(one / 2)
 ```
@@ -4229,9 +4239,11 @@ at the side after the `:`, at the line where that side starts (E1))* *(assumed, 
 and groups to the right, as in C#, so `a ?? b ? c : d` is `(a ?? b) ? c : d` and
 `c ? x : d ? y : z` is `c ? x : (d ? y : z)`; a `?` that `.` or `?` follows with no space between is
 N5's `?.` or N4's `??`, and one that a space parts from them is the conditional's, so `c ? .5 : 1.5`
-is a conditional of the fraction literal `.5` (L11); a `?` that `[` follows, with a space between or
-none, is N5's `?[`, so a list literal after the `?` stands in parentheses, `c ? ([1]) : [2]`; and the
-line goes on after the `?` and after the `:`, as after an operator at a line's end (L4))*
+is a conditional of the fraction literal `.5` (L11); a `?` that `[` follows on its line, with a space
+between or none, is N5's `?[`, so a list literal after the `?` stands in parentheses, `c ? ([1]) : [2]`;
+and the line goes on after the `?` and after the `:`, as after an operator at a line's end (L4), so
+that a `?` at a line's end before a `[` on the line after it is the conditional's, `c ?` and then
+`[1] : [2]` a conditional of the list `[1]`)*
 *(assumed, §4: Q-A of that comment, at its default: a conditional that is the whole expression of a
 hole of an interpolation is `syntax`, as in C#, where a `:` there starts the hole's format, nested
 conditionals among them, and one anywhere else in the hole stands, in parentheses,
@@ -4240,10 +4252,9 @@ the readings C# takes, and for a side of literals the reach a literal operand ha
 with what the condition shows on its branch (N3) and with what was moved before the conditional
 (U12), so `s != null ? s.Bytes.Count : 0` reads `s` as not null after the `?`; after the
 conditional a variable stays narrowed where both sides narrow it (N3), and a value moved on either
-side counts as moved (U12); a side made of literals alone beside a side of a number type takes that
-type as a literal operand does (L17): an integer literal takes it, as the owner's Q-B decides (issue 39,
-comment 7313102556), while a fraction literal beside a side of an integer type keeps its own type, which that side
-widens to, so `n > 5 ? n / 2 : 0.5` is a `double`; two sides of literals alone each keep their own
+side counts as moved (U12); a side of a fraction literal beside a side of an integer type keeps its own
+type, which that side widens to, as a fraction literal operand does (L17), so `n > 5 ? n / 2 : 0.5` is a
+`double`; two sides of literals alone each keep their own
 type and take the type one widens to (T8, T23), so `c ? 1 : 2.5` is a `double`; a side of no value,
 a call with a `void` success, is `syntax` (O10); and a conditional on its own is no statement (F5))* An integer
 literal on one side beside a side of a number type takes that side's type, as a literal operand does
@@ -4291,6 +4302,8 @@ print(name != null ? name.Bytes.Count : 0)
 
 Case: [types/conditional-widening.kz](../corpus/types/conditional-widening.kz)
 
+Case: [types/conditional-two-literals.kz](../corpus/types/conditional-two-literals.kz)
+
 Case: [types/conditional-literal-reach.kz](../corpus/types/conditional-literal-reach.kz)
 ```kurz
 // an integer literal beside a `uint` side takes `uint`, as a literal operand does, so the conditional is a `uint`
@@ -4299,6 +4312,7 @@ x = u > 1 ? 1 : u
 uint y = x
 print(y)
 ```
+
 Case: [types/conditional-byte-reach.kz](../corpus/types/conditional-byte-reach.kz)
 ```kurz
 // an integer literal beside a `byte` side takes the `byte`'s type, as a literal operand does, and 300 does not fit it
@@ -4308,12 +4322,18 @@ print(b > 1 ? 300 : b)
 
 Case: [types/conditional-null.kz](../corpus/types/conditional-null.kz)
 ```kurz
-// `null` beside a side of a type is that type's `null`, after the `:` or after the `?`
+// `null` after the `:`, beside a side of a type, is that type's `null`
 n = 7
 found = n > 5 ? n : null
 print(found ?? -1)
 missing = n > 10 ? n : null
 print(missing ?? -1)
+```
+
+Case: [types/conditional-null-first.kz](../corpus/types/conditional-null-first.kz)
+```kurz
+// `null` after the `?`, beside a side of a type, is that type's `null`
+n = 7
 first = n > 5 ? null : n
 print(first ?? -1)
 ```
@@ -4338,6 +4358,24 @@ Case: [types/conditional-list.kz](../corpus/types/conditional-list.kz)
 n = 7
 xs = n > 5 ? ([1]) : [2, 3]
 print(xs.Count)
+```
+
+Case: [types/conditional-list-index.kz](../corpus/types/conditional-list-index.kz)
+```kurz
+// a `?` that `[` follows on its line is `?[`, an index read through `?`, so the `:` after it ends no conditional and the
+// statement ends before it
+n = 7
+xs = n > 5 ? [1] : [2, 3]
+print(xs.Count)
+```
+
+Case: [types/conditional-list-next-line.kz](../corpus/types/conditional-list-next-line.kz)
+```kurz
+// a `?` at the end of its line is the conditional's, though a `[` starts the line after it
+c = true
+x = c ?
+    [1] : [2]
+print(x)
 ```
 
 Case: [types/conditional-dot.kz](../corpus/types/conditional-dot.kz)

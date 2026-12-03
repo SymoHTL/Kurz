@@ -1,12 +1,14 @@
-// expect: error syntax at 9
+// expect: error syntax at 11
 // allow: keywords
 // rules: J2
 
-// no `]` closes the group `[else` of the template
-keyword unless <bool ok> <block body> [else <block other>] {
-    if !ok {
-        body
-    } [else {
-        other
-    }
+// no `]` closes the group `[note` of the template, at the line of its `[`, where a list left open would fail at the line after it
+void note(int n) {
+    print(n)
+}
+
+keyword act <block body> [note <block extra>] {
+    [note(1)
+    extra
+    body
 }

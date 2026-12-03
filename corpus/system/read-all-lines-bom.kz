@@ -7,6 +7,8 @@
 // | 1
 // | 4
 // | InvalidUtf8 { At = 2 }
+// | InvalidUtf8 { At = 3 }
+// | InvalidUtf8 { At = 0 }
 // | not found: read-all-lines-missing.txt
 // rules: S29
 
@@ -39,6 +41,10 @@ Show([239, 187, 191])
 Show([97, 10, 239, 187, 191, 98])
 // bytes that are not UTF-8: the count of the bytes in front of the first such sequence (T15)
 Show([97, 10, 255, 10])
+// the whole file is checked before its mark is dropped, so that the count holds the mark's 3 bytes
+Show([239, 187, 191, 255])
+// UTF-8 alone is read: a file that starts with the mark of UTF-16, which .NET reads in that encoding, is not UTF-8 at its first byte
+Show([255, 254, 97, 0])
 
 void | IoError | InvalidUtf8 Missing() {
     print(File.ReadAllLines("read-all-lines-missing.txt"))
