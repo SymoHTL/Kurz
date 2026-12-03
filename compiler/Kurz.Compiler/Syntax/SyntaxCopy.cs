@@ -63,6 +63,7 @@ public static class SyntaxCopy
             ExpressionBody = Optional(d.ExpressionBody),
             BlockBody = d.BlockBody is null ? null : Block(d.BlockBody),
             Within = Optional(d.Within),
+            Contracts = d.Contracts?.Select(c => c with { Check = (AssertionStatement)Statement(c.Check) }).ToList(),
         };
 
         private Parameter Parameter(Parameter p) => p with { Type = OptionalType(p.Type), Default = Optional(p.Default) };

@@ -4137,6 +4137,18 @@ job's end taken between a writer's opening of the file and the crash; the progra
 
 Case: [actors/interface-crash.kz](../corpus/actors/interface-crash.kz)
 
+Case: [contracts/actor-method.kz](../corpus/contracts/actor-method.kz)
+```kurz
+actor Halver {
+    pub int Half(int n) requires n % 2 == 0 => n / 2
+}
+
+h = spawn Halver()
+print(h.Half(4))
+x = 3
+print(h.Half(x))
+```
+
 Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 
 Case: [parallel/fall-unhooks.kz](../corpus/parallel/fall-unhooks.kz)
@@ -6693,6 +6705,31 @@ r = spawn Reader() on crash (c) {
 send r.Show(MemoryOrder.Release)
 send r.Show(MemoryOrder.Acquire)
 print(r.Half(4))
+```
+
+Case: [contracts/crash-kind.kz](../corpus/contracts/crash-kind.kz)
+```kurz
+// the failed `requires` crashes the actor that runs the message, and its supervisor's block reads `ContractFailed` (I2, U30); the
+// restart keeps the inbox, which answers `Done` (U21)
+actor Halver {
+    pub void Half(int n) requires n % 2 == 0 {
+        print(n / 2)
+    }
+
+    pub string Done() => "done"
+}
+
+h = spawn Halver() on crash (c) {
+    match c.Reason {
+        RuntimeError e => print(e.Kind)
+    }
+
+    restart
+}
+
+send h.Half(4)
+send h.Half(3)
+print(h.Done())
 ```
 
 ### U31 (assumed, §6) What the block reads

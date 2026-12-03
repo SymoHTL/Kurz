@@ -280,6 +280,7 @@ public sealed partial class Emitter
         fn.Terminate($"switch i32 {code}, label %{done} [ {cases} ]");
         fn.Block(leave);
         var value = result is null ? null : fn.Value($"load {Ir(returnType)}, ptr {result}");
+        Ensure(value); // I2: a `return` in the block's function, which returns the value for this one to return
         Leaving(0, 0);
         ReturnRaw(value);
         if (loops.Count > 0)

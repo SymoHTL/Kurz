@@ -811,6 +811,16 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
+    public void A_contract_a_test_breaks_stands_under_its_FAILED_line()
+    {
+        // I2, Y3: a `requires` that a call in a test breaks fails the test, the error's id and its words under its `FAILED` line, as a
+        // failed `check` stands there; the call before it, which keeps the clause, passes
+        var source = Path.Combine(root, "halves.kz");
+        File.WriteAllText(source, "int Half(int n) requires n % 2 == 0 => n / 2\n\ntest \"halves\" {\n    check Half(4) == 2\n    print(Half(3))\n}\n");
+        Assert.Equal((1, $"test \"halves\" ... FAILED (seed 1)\n    contract-failed \"requires of Half: n % 2 == 0 (1 == 0)\" at {source}:1\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", source));
+    }
+
+    [Fact]
     public void A_failed_check_evaluates_each_side_once_and_shows_the_left_side_first()
     {
         // Y6, Q1, F1: `Bump()` prints once, and the failure shows its value before the right side's

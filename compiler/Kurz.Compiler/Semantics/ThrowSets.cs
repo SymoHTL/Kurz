@@ -681,6 +681,11 @@ public sealed class ThrowSets
                         walk.Optional(parameter.Default);
                     }
 
+                    foreach (var clause in k.Declaration.Contracts ?? [])
+                    {
+                        walk.Statement(clause.Check); // I4: a `requires` before what the constructor runs, an `ensures` at each return
+                    }
+
                     if (k.ThisCall is { } self)
                     {
                         walk.Expression(self);
@@ -813,12 +818,47 @@ public sealed class ThrowSets
             walk.Optional(parameter.Default);
         }
 
+        foreach (var clause in declaration.Contracts ?? [])
+        {
+            walk.Statement(clause.Check); // I2: a condition of a contract runs in the function, a `requires` on entry and an `ensures` at each return
+        }
+
+        // I4: the clauses the method takes from the methods it implements or overrides, at any depth, which run in it as its own do,
+        // each read with the parameters of the method that writes it, which the method's arguments fill by their places
+        var seen = new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance) { f };
+        var pending = new Queue<FunctionSymbol>(TakesFrom(site.Model, f));
+        while (pending.TryDequeue(out var g))
+        {
+            if (!seen.Add(g))
+            {
+                continue;
+            }
+
+            foreach (var next in TakesFrom(site.Model, g))
+            {
+                pending.Enqueue(next);
+            }
+
+            if ((g.Real ?? g).Declaration is { Contracts: { } clauses } taken)
+            {
+                var from = new Walk(this, site.Model, site.File, unit, taken.Parameters.Select(p => site.Model.Declares(p) ? site.Model.DeclarationOf(p) : null).ToList(), inside: g.Owner);
+                foreach (var clause in clauses)
+                {
+                    from.Statement(clause.Check);
+                }
+            }
+        }
+
         walk.Optional(declaration.ExpressionBody);
         if (declaration.BlockBody is { } block)
         {
             walk.Statement(block);
         }
     }
+
+    // I4: the methods whose clauses a method takes at first hand, those of interfaces it implements and the one it overrides
+    private static IEnumerable<FunctionSymbol> TakesFrom(SemanticModel model, FunctionSymbol f) =>
+        f.Overridden is { } overridden ? [.. model.InheritsOf(f), overridden] : model.InheritsOf(f);
 
     // what a unit of code is, as a text of `call-loop` names where a call stands (U56)
     private static string NameOf(object key) => key switch

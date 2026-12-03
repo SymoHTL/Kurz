@@ -281,6 +281,7 @@ public sealed partial class Checker
             Parameters = [self, .. f.Parameters],
             ExpressionBody = f.ExpressionBody is null ? null : SyntaxCopy.Copy(f.ExpressionBody, (e, _) => OnThis(symbol, e), (s, copy) => AssignedOnThis(symbol, s, copy)),
             BlockBody = f.BlockBody is null ? null : SyntaxCopy.Copy(f.BlockBody, (e, _) => OnThis(symbol, e), (s, copy) => AssignedOnThis(symbol, s, copy)),
+            Contracts = f.Contracts?.Select(c => c with { Check = c.Check with { Condition = SyntaxCopy.Copy(c.Check.Condition, (e, _) => OnThis(symbol, e)) } }).ToList(), // I4: a field named alone, read on `this`
         };
 
         DeclareFunction(real);

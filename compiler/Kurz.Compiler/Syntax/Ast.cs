@@ -430,6 +430,7 @@ public sealed record TypeParameter(int Line, string Name, IReadOnlyList<TypeSynt
 /// <paramref name="Within"/> is the literal of the declaration clause <c>pub T M(...) within d</c> (U39; U41, assumed: T13 of comment
 /// 6967625156, the literal alone), a number literal, its sign included, whose type the checker holds to <c>duration</c> as U40 reads a
 /// bound (U41; assumed: a reading of the build, any number literal and its sign), null where the declaration writes none.
+/// <paramref name="Contracts"/> are its clauses <c>requires</c> and <c>ensures</c> in the order written (I1), null where it writes none.
 /// </summary>
 public sealed record FunctionDeclaration(
     int Line,
@@ -441,16 +442,28 @@ public sealed record FunctionDeclaration(
     Expression? ExpressionBody,
     Block? BlockBody,
     bool Property = false,
-    Expression? Within = null) : Statement(Line);
+    Expression? Within = null,
+    IReadOnlyList<ContractClause>? Contracts = null) : Statement(Line);
+
+/// <summary>
+/// A contract after a function's parameters (I1, record section 13): <c>requires condition</c> or <c>ensures condition</c>, its condition
+/// and its text as written held as a <c>check</c>'s are (<see cref="AssertionStatement"/>, Y6), at the line of its word.
+/// </summary>
+public sealed record ContractClause(int Line, bool Ensures, AssertionStatement Check)
+{
+    /// <summary>The word that opens the clause, which the text of <c>contract-failed</c> names (I2).</summary>
+    public string Word => Ensures ? "ensures" : "requires";
+}
 
 /// <summary>A field written in a type body (K7): <c>mut int count = 0</c>, <c>pub static int Step = 2</c>, <c>int x</c>, or <c>mut count = 0</c> without a written type, the reading on K7 with V2 (K7 shows a field as <c>Type name</c>; V2 declares a variable without one, and the record's actor bodies write the form).</summary>
 public sealed record FieldDeclaration(int Line, Modifiers Modifiers, TypeSyntax? Type, string Name, Expression? Value) : Statement(Line);
 
 /// <summary>
 /// A further constructor (K14): <c>pub Counter() : this(0) { }</c>, or one that passes the arguments of its base,
-/// <c>pub Dog(string n) : base(n) { }</c>; at most one of the two lists is set.
+/// <c>pub Dog(string n) : base(n) { }</c>; at most one of the two lists is set. <paramref name="Contracts"/> are the clauses
+/// before its body (I4), null where none stands.
 /// </summary>
-public sealed record ConstructorDeclaration(int Line, Modifiers Modifiers, string Name, IReadOnlyList<Parameter> Parameters, IReadOnlyList<Argument>? ThisArguments, IReadOnlyList<Argument>? BaseArguments, Block Body) : Statement(Line);
+public sealed record ConstructorDeclaration(int Line, Modifiers Modifiers, string Name, IReadOnlyList<Parameter> Parameters, IReadOnlyList<Argument>? ThisArguments, IReadOnlyList<Argument>? BaseArguments, Block Body, IReadOnlyList<ContractClause>? Contracts = null) : Statement(Line);
 
 public enum TypeDeclarationKind
 {

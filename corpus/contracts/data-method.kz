@@ -1,0 +1,10 @@
+// expect: throws contract-failed at 6
+// | 3
+// rules: I4
+
+data Range(int Low, int High) {
+    pub int Width() ensures result >= 0 => High - Low
+}
+
+print(Range(1, 4).Width())
+print(Range(4, 1).Width())

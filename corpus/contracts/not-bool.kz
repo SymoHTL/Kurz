@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 4
+// rules: I1
+
+int Half(int n) requires n => n / 2
+
+print(Half(4))

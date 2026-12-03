@@ -7,9 +7,9 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
   skipped, the two-byte line break of Windows editors read as one, in a `"""` block too), `Syntax/`
   turns it into tokens and a syntax tree (the syntax of chapters 1 to 11: every declaration,
   statement and expression form the reference shows; and chapter 21's keywords, each use where a
-  statement stands filled from its template, the section "What the parser fills of a keyword", and chapter 22's `parallel` block), `Semantics/` checks a tree the parser read
+  statement stands filled from its template, the section "What the parser fills of a keyword", chapter 22's `parallel` block and chapter 23's `requires` and `ensures`), `Semantics/` checks a tree the parser read
   without an error against the rules of chapters 1 to 3, 5, 6, 8 to 10, the raw forms of 11 and
-  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10), and 22's `parallel` block and parallel view (the section "What the checker reads" below) and says `not supported` to a construct of the
+  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10), and 22's `parallel` block and parallel view and 23's contracts (the section "What the checker reads" below) and says `not supported` to a construct of the
   other chapters, and keeps what it found out, node by node, for a code generator
   (`Semantics/SemanticModel.cs`: the type and constant of every expression, the variable or
   function every name means, the variable every declaration makes, the function every call picks
@@ -2370,6 +2370,22 @@ actor is named `test` (F2), a name no log line shows, since its crash writes non
 holds the end of a test's actors and the bound of a test's message, `CommandTests` what the command
 writes, and the corpus's `tests/` cases what a case of `kurz test` shows (E3).
 
+### Contracts
+
+A function's `requires` (I1, I2) is emitted after its parameters take their slots and before its body,
+each clause in the order written, and its `ensures` at each return (`Emit/Emitter.Contracts.cs`): the
+value of a `return`, of a `=>` body and of a `return` inside a block the emitter makes a function of its
+own, which returns for the function around it, is stored in a slot that `result` names, and every
+`ensures` is checked there before the function lets go of its variables, at the end of a body that gives
+nothing too; of a function with outcomes, at a return whose case is the success alone, `result` holding
+the success's value (I4). A method checks the clauses it takes from the methods it implements or
+overrides beside its own, and a constructor its `requires` before what it runs and its `ensures` at its
+end (I4). Each clause is emitted as `check` is, with the runtime's `ContractFailed` on the path of its
+failure, its text the clause's kind and its function before its condition, `requires of First:
+xs.Count > 0 (0 > 0)`, at the clause's line, in every build, the release build among them (I2). A throw
+out of the function and a crash in it check no `ensures`. `ContractTests` holds the words, the order and
+the returns, and the corpus's `contracts/` cases what a program prints.
+
 ### What the emitter does not emit
 
 A program that uses one of these gets one `not supported` at the construct's line, in the
@@ -3519,6 +3535,20 @@ says `not supported` to a view that stands anywhere but before a member and as t
 loop (Z10), to `Sum` of a narrow integer or a `decimal` (Z9),
 to a body that is no lambda written at the call (Z12), and to a body of `Select`, `OrderBy`, `Sum`,
 `Min` or `Max` whose result is a union (Z13).
+
+The checker reads chapter 23's contracts on a function of the file, on a method of a class, of an actor and
+of a `data` type, on a constructor and on a method of an interface (`Semantics/Checker.Contracts.cs`, I4):
+each condition as a `check`'s (I1, Y6), `type-mismatch` at one that is no `bool` and
+`nullable-unchecked` at a nullable one; `result` in an `ensures` of a function that gives a value, in a
+scope of its own, the success value of a function with outcomes (I4), and `unknown-name` at `result` in a
+`requires` or in an `ensures` of a function whose result or success is `void` or of a constructor (V10);
+and `redeclared` at an `ensures` that names `result` where a parameter or a declaration of the file has
+that name, the clause reading the result all the same (I1). A condition may call anything (I3). A method
+that implements a method of an interface or overrides one of a base and writes a `requires` is
+`added-requires`; the emitter checks the clauses it takes from those methods, at any depth, in it, through
+its own parameters and its instance as the base's (I4). It says `not supported` to a contract on a `naked`
+function, to an `ensures` that reads a parameter written `move`, to a contract on a method of an interface
+that a class implements by a method it inherits (I4), and to a `move` argument in a condition (I3).
 
 ### What the checker does not read
 

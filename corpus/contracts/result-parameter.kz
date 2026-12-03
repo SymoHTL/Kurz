@@ -1,0 +1,6 @@
+// expect: error redeclared at 4
+// rules: I1
+
+int Twice(int result) ensures result > 0 => result * 2
+
+print(Twice(2))
