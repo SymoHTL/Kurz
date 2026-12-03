@@ -10,9 +10,11 @@ namespace Kurz.Compiler.Semantics;
 /// crosses as a message's arguments do, a mutable class instance only after <c>copy</c>, else <c>capture-needs-word</c> (Z5, U12). The
 /// emitter runs each statement of the block, the one of a block of one among them, as the block of an <c>attempt</c> runs, which the model records of it
 /// (<see cref="ParallelStatement"/>; <c>compiler/README.md</c>), and the checker says <c>not supported</c> to a jump that leaves a
-/// statement (Z1), to a statement that names the type around it, and to a value no word makes cross or that the build does not copy
-/// (Z5). <c>move</c> before a variable declared before the block hands the one statement it stands in the instance itself, with no
-/// copy, and ends the variable at the block (Z5; the owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust").
+/// statement (Z1), to a statement that names the type around it, to a value no word makes cross or that the build does not copy (Z5),
+/// and to <c>move</c> of the variable a <c>for</c> loop around the block declares (Z5, U12). <c>move</c> before a variable declared
+/// before the block hands the one statement it stands in the instance itself, with no copy, and ends the variable at the block (Z5; the
+/// owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust"); the emitter decides where the copy is left out, in the top-level
+/// code alone, and copies the instance elsewhere, a limit of this build (Z5).
 /// </summary>
 public sealed partial class Checker
 {
@@ -187,7 +189,8 @@ public sealed partial class Checker
     /// names. A value that reaches a pointer or a view, one no word makes cross, one the build does not copy, and <c>this</c> or a member
     /// of the type around it are <c>not supported</c>. The variables it takes, in the order of their first read, which the emitter copies
     /// into the statement's heap, but for those it takes with <c>move</c>, put into <paramref name="moves"/> at each <c>move</c>, whose
-    /// instance it takes with no copy; the first read of each in <paramref name="firsts"/>.
+    /// instance the emitter hands it, with no copy where the code around the block is the top-level code (Z5); the first read of each in
+    /// <paramref name="firsts"/>.
     /// </summary>
     private List<VariableSymbol> Crossings(Statement statement, ParallelRead read, List<(VariableSymbol Variable, NameExpression Move)> moves, Dictionary<VariableSymbol, NameExpression> firsts) =>
         Crossings(visit => SyntaxCopy.Walk(statement, visit), read.Around.Contains, BlockWords, moves, firsts);
