@@ -424,6 +424,7 @@ public sealed partial class Emitter
     {
         fn = function;
         slots = new Dictionary<VariableSymbol, string>(ReferenceEqualityComparer.Instance);
+        heldCaptures = new HashSet<VariableSymbol>(ReferenceEqualityComparer.Instance);
         map = instanceMap;
         returnType = result;
         loops.Clear();

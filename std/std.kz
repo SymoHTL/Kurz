@@ -813,10 +813,16 @@ pub byte* AllocateIn(byte* heap, long size) {
 // blocks the thread keeps, where its bytes, as its header names them, fit within the 33554432 the kept
 // blocks may take, else to the system; a smaller one to the front of its heap's free blocks of its size
 // class, where a request of that class takes it first. Where the table of size classes cannot be
-// carved, the block is not used again.
+// carved, the block is not used again. A block of another heap than the one the entry serves, while
+// that heap defers such blocks, waits on its list instead (`Deferred`).
 pub void Free(byte* p, long size) {
     sys.Entered()
     if size > 262144 {
+        if Deferred(p, size) {
+            sys.Left()
+            return
+        }
+
         raw {
             byte* block = p - 48
             long bytes = *Ptr<long>(block)
@@ -829,6 +835,16 @@ pub void Free(byte* p, long size) {
     }
 
     byte* heap = Owner(p, size)
+    mut bool foreign = false
+    raw {
+        foreign = heap != serving
+    }
+
+    if foreign && Deferred(p, size) {
+        sys.Left()
+        return
+    }
+
     mut long* table = null
     raw {
         table = servingHeads
@@ -846,6 +862,70 @@ pub void Free(byte* p, long size) {
     sys.Left()
 }
 
+// Whether the block `p` of `size` bytes, of another heap than the one the entry serves, waits on the list
+// of the blocks that heap defers, which it then heads: where the heap that serves defers them, its record's
+// word at 40 odd, the address of the list's first block in its other bits, each block holding the address
+// of the next at its first word and its size at its second. A statement of a `parallel` block that took
+// an instance with `move` with no copy runs in such a heap, while the blocks of the instance stay in the
+// heap of the code around the block, which that code alone gives blocks of and frees into, so that the
+// statement, on another thread, frees none of them there (Z5; design record, section 6, "Reads and
+// memory": the owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust"; `HeapDeferred`).
+bool Deferred(byte* p, long size) {
+    mut bool waits = false
+    raw {
+        if serving != null {
+            long word = *Ptr<long>(serving + 40)
+            if (word & 1) != 0 && Owner(p, size) != serving {
+                *Ptr<long>(p) = word & -2
+                *Ptr<long>(p + 8) = size
+                *Ptr<long>(serving + 40) = long(p) | 1
+                waits = true
+            }
+        }
+    }
+
+    return waits
+}
+
+// The heap `heap` defers the blocks of other heaps that the entry frees while it serves it (`Deferred`),
+// from now on, with none waiting.
+pub void HeapDefers(byte* heap) {
+    raw {
+        *Ptr<long>(heap + 40) = 1
+    }
+}
+
+// The blocks the heap `heap` deferred freed, each into the heap it came from, by the thread of the code
+// that holds that heap, once the code that ran in `heap` ended: where the heap that serves defers too, a
+// block of another heap waits on its list in turn (`Deferred`). The heap defers nothing after it.
+pub void HeapDeferred(byte* heap) {
+    sys.Entered()
+    mut long word = 0
+    raw {
+        word = *Ptr<long>(heap + 40)
+        *Ptr<long>(heap + 40) = 0
+    }
+
+    mut byte* at = null
+    raw {
+        at = Ptr<byte>(word & -2)
+    }
+
+    while at != null {
+        mut byte* next = null
+        mut long size = 0
+        raw {
+            next = Ptr<byte>(*Ptr<long>(at))
+            size = *Ptr<long>(at + 8)
+        }
+
+        Free(at, size)
+        at = next
+    }
+
+    sys.Left()
+}
+
 // A block the allocation entry gave for `size` bytes, grown to `grown` bytes with the bytes it holds, in
 // the heap it came from, as Rust's `GlobalAlloc::realloc`: a block of more than 262144 bytes is itself
 // where its header names room enough, as a kept block given out whole may, as glibc's `realloc` leaves a
@@ -853,10 +933,20 @@ pub void Free(byte* p, long size) {
 // copied into it and the old block freed (the owner, 2026-11-01, "Kept block first"), else grown by the
 // target's `Resize`, which can grow it without a copy, as the C library's `realloc` grows a block it
 // mapped; else, and where `Resize` gives null, a new block of the heap with the bytes copied and the old
-// one freed. Null where the system refuses, the block then left as it was.
+// one freed. Null where the system refuses, the block then left as it was. A block of another heap than
+// the one the entry serves, while that heap defers such blocks (`Deferred`), grows into the heap the entry
+// serves, by no `Resize`, which would take it off its own heap's list, the old block waiting on the list.
 pub byte* Reallocate(byte* p, long size, long grown) {
     sys.Entered()
-    byte* heap = Owner(p, size)
+    mut byte* heap = Owner(p, size)
+    mut bool foreign = false
+    raw {
+        if heap != serving && serving != null && (*Ptr<long>(serving + 40) & 1) != 0 {
+            heap = serving
+            foreign = true
+        }
+    }
+
     if size > 262144 {
         long bytes = (grown + 15) / 16 * 16 + 48
         mut byte* moved = null
@@ -878,7 +968,7 @@ pub byte* Reallocate(byte* p, long size, long grown) {
 
                     moved = reused + 48
                     copied = true
-                } else {
+                } else if !foreign {
                     Delist(block)
                     byte* q = sys.Resize(block, room, bytes)
                     if q != null {
