@@ -9670,8 +9670,8 @@ public sealed class CheckerTests
         // a read inside an `attempt` in the block is the inner block's, which reports it once
         Assert.Equal([(ErrorIds.CaptureNeedsWord, 8)], ErrorsSeeingStd(box + "b = Box(1)\nv = attempt {\n    w = attempt { b.N } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"));
 
-        // the text names `copy` alone, as a statement of a `parallel` block's does, since the build says `not supported` to `move` of a
-        // variable around the block (U47, issue 683; `What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported`)
+        // the text names `copy` alone, where a statement of a `parallel` block's names `move` too (Z5), since the build says `not supported`
+        // to `move` of a variable around the block (U47, issue 683; `What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported`)
         var error = Assert.Single(CheckSeeingStd(box + "b = Box(1)\nv = attempt { b.N } else {\n    Crashed c => 0\n}\nprint(v)\n").Diagnostics.Items);
         Assert.Equal((ErrorIds.CaptureNeedsWord, 7), (error.Id, error.Line));
         Assert.Contains("`copy`", error.Message, StringComparison.Ordinal);
@@ -9810,14 +9810,35 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_statement_of_a_parallel_block_takes_a_variable_with_move_and_ends_it_at_the_block()
+    {
+        // Z5 (section 6, the owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust"): `move` hands the one statement the
+        // variable, into a parameter written `move` or not, and ends it at the block, so that a read after the block is `used-after-move`,
+        // and so is a read in another statement, written before the moving one or after it, a second `move` among them (assumed: Q2 of
+        // comment 7373993787); a parameter not written `move` is `move-reachable` (U12)
+        const string box = "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nint Get(Box x) => x.N\n\n";
+        const string block = box + "b = Box(1)\nparallel {\n@}\nprint(v + w)\n";
+        Assert.Empty(Errors(block.Replace("@", "    v = Take(move b)\n    w = 1\n", StringComparison.Ordinal)));
+        Assert.Empty(Errors(block.Replace("@", "    v = Get(move b)\n    w = 1\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 13)], Errors(block.Replace("@", "    v = Take(move b)\n    w = 1\n", StringComparison.Ordinal) + "print(b.N)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 9)], Errors(block.Replace("@", "    w = Get(copy b)\n    v = Take(move b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 10)], Errors(block.Replace("@", "    v = Take(move b)\n    w = Get(copy b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 10)], Errors(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.MoveReachable, 9)], Errors(box + "int F(Box p) {\n    parallel {\n        v = Take(move p)\n        w = 1\n    }\n\n    return v + w\n}\n\nprint(F(Box(1)))\n"));
+
+        // a bare read's `capture-needs-word` names both words
+        Assert.Contains("with `move` before it, which hands it the instance and ends the variable at the block", ErrorText(block.Replace("@", "    v = b.N\n    w = 1\n", StringComparison.Ordinal)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void What_this_build_does_not_read_in_a_parallel_block_is_not_supported()
     {
         // Z1 (the owner, #525, comment 7253279135, Q14, "not supported (Recommended)"): a `return` or a `break` that leaves a statement, where one of a loop
-        // inside the statement stays the loop's; Z5: `move` of a variable from before the block, and a method of the actor around it
+        // inside the statement stays the loop's; Z5: `move` of the variable of a loop around the block, and a method of the actor around it
         NotSupportedAt(4, "Z1", "int F(int n) {\n    parallel {\n        if n > 1 {\n            return n\n        }\n        m = 1\n    }\n\n    return m\n}\n\nprint(F(1))\n");
         NotSupportedAt(4, "Z1", "for i in [1, 2] {\n    parallel {\n        if i > 1 {\n            break\n        }\n        m = i\n    }\n    print(m)\n}\n");
         Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        if i > 1 {\n            break\n        }\n        print(i)\n    }\n    m = 1\n}\nprint(m)\n"));
-        NotSupportedAt(7, "Z5, U12", "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nb = Box(1)\nparallel {\n    v = Take(move b)\n    w = 1\n}\nprint(v + w)\n");
+        NotSupportedAt(7, "Z5, U12", "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nfor b in [Box(1)] {\n    parallel {\n        v = Take(move b)\n        w = 1\n    }\n    print(v + w)\n}\n");
         const string actor = "actor A {\n    pub int Get() => 1\n\n    pub int Go() {\n        parallel {\n            x = @\n            y = 1\n        }\n\n        return x + y\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
         NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "Get()", StringComparison.Ordinal));
         NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "this.Get()", StringComparison.Ordinal));

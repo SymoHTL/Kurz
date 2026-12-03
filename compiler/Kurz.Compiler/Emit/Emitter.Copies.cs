@@ -481,8 +481,10 @@ public sealed partial class Emitter
     /// U12 with Q5: the function that copies a function value whose lambda captures values of the types <paramref name="captures"/> from the
     /// slot <c>%a1</c> into the slot <c>%a0</c>, a value of its own: a new environment, held by one value, with the function that lets go
     /// of it, each value it captured copied as <see cref="CopyAt"/> copies it; a lambda that captures nothing has no environment to copy.
+    /// The captures at <paramref name="moved"/>, which a statement of a <c>parallel</c> block takes with <c>move</c>, are held once more
+    /// as they are, for the block to walk (<see cref="TakeMoved"/>; Z5).
     /// </summary>
-    private string CopyEnvironmentInto(List<KurzType> captures) => Helper($"copy.into.env{string.Concat(captures.Select(t => "." + Lower.Mangle(t)))}", "void", ["ptr", "ptr"], () =>
+    private string CopyEnvironmentInto(List<KurzType> captures, IReadOnlyCollection<int>? moved = null) => Helper($"copy.into.env{string.Concat(captures.Select(t => "." + Lower.Mangle(t)))}{(moved is { Count: > 0 } ? ".moved." + string.Join(".", moved) : "")}", "void", ["ptr", "ptr"], () =>
     {
         var value = fn.Value("load %kz.fn, ptr %a1");
         var environment = fn.Value($"extractvalue %kz.fn {value}, 1");
@@ -499,10 +501,206 @@ public sealed partial class Emitter
         fn.Emit($"store ptr {fn.Value($"load ptr, ptr {fn.Value($"getelementptr {shape}, ptr {environment}, i32 0, i32 1")}")}, ptr {fn.Value($"getelementptr {shape}, ptr {copy}, i32 0, i32 1")}");
         for (var i = 0; i < captures.Count; i++)
         {
+            if (moved?.Contains(i) == true)
+            {
+                var held = fn.Value($"load {Ir(captures[i])}, ptr {Capture(shape, environment, i)}");
+                Retain(held, captures[i]);
+                fn.Emit($"store {Ir(captures[i])} {held}, ptr {Capture(shape, copy, i)}");
+                continue;
+            }
+
             CopyAt(Capture(shape, copy, i), Capture(shape, environment, i), captures[i]);
         }
 
         fn.Emit($"store %kz.fn {fn.Value($"insertvalue %kz.fn {value}, ptr {copy}, 1")}, ptr %a0");
+        fn.Return(null);
+    });
+
+    /// <summary>
+    /// Z5: the function that walks the value of the type in the slot <c>%a0</c>, which a statement of a <c>parallel</c> block takes with
+    /// <c>move</c>, before the statement starts (<see cref="AdoptAt"/>); <c>%a1</c> is the same slot, as <see cref="CopyRun"/> passes it.
+    /// </summary>
+    private string AdoptInto(KurzType type) => Helper($"adopt.into.{Lower.Mangle(type)}", "void", ["ptr", "ptr"], () =>
+    {
+        AdoptAt("%a0", type);
+        fn.Return(null);
+    });
+
+    /// <summary>
+    /// Z5 with U12: the walk at the start of a statement that takes the value in the slot with <c>move</c> (section 6, the owner, 2026-12-03,
+    /// issue 717, comments 7372016977, "No copy, as Rust", and 7374631941, "Walk at start"): a block that one count holds, an instance
+    /// whose strong and weak counts are one, a list or a string whose count is one, stays where it is, and the walk goes on into its fields or
+    /// items on the work list (<see cref="AdoptFillClass"/>, <see cref="AdoptFillList"/>); a constant list and a literal stay as they are; a
+    /// block that another value also holds is copied into the statement's heap in the walk's session and the slot's count of it let go of,
+    /// so that no count the statement changes is a count another thread reads. An instance of a class with derived classes, a map, a
+    /// <c>data</c> block and a <c>weak</c> reference are copied whole.
+    /// </summary>
+    private void AdoptAt(string slot, KurzType type)
+    {
+        if (!Counted(type))
+        {
+            return;
+        }
+
+        switch (type)
+        {
+            case ClassType c when !Layout.Fat(c.Symbol):
+                {
+                    var p = fn.Value($"load ptr, ptr {slot}");
+                    var block = layout.ClassBlock(c.Symbol);
+                    var strong = fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {p}")}, 1");
+                    var weak = fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {fn.Value($"getelementptr {block}, ptr {p}, i32 0, i32 1")}")}, 1");
+                    AdoptOrCopy(slot, type, fn.Value($"and i1 {strong}, {weak}"), () => fn.Emit($"call void {RuntimeFunction("CopyPush")}(ptr {p}, ptr {p}, ptr {AdoptFillClass(c.Symbol)})"));
+                    return;
+                }
+
+            case ListType list:
+                {
+                    var p = fn.Value($"load ptr, ptr {slot}");
+                    var some = fn.Label("adopt.list");
+                    var done = fn.Label("adopt.list.done");
+                    fn.CondBranch(fn.Value($"icmp eq ptr {p}, null"), done, some);
+                    fn.Block(some);
+                    var count = fn.Value($"load i64, ptr {p}");
+                    var counted = fn.Label("adopt.counted");
+                    fn.CondBranch(fn.Value($"icmp slt i64 {count}, 0"), done, counted); // a constant, held for ever, whose count never changes
+                    fn.Block(counted);
+                    AdoptOrCopy(slot, type, fn.Value($"icmp eq i64 {count}, 1"), () =>
+                    {
+                        if (Counted(list.Element))
+                        {
+                            fn.Emit($"call void {RuntimeFunction("CopyPush")}(ptr {p}, ptr {p}, ptr {AdoptFillList(list)})");
+                        }
+                    });
+                    fn.Branch(done);
+                    fn.Block(done);
+                    return;
+                }
+
+            case PrimitiveType { Kind: Primitive.String }:
+                {
+                    var value = fn.Value($"load %kz.str, ptr {slot}");
+                    var held = fn.Label("adopt.string");
+                    var done = fn.Label("adopt.string.done");
+                    fn.CondBranch(fn.Value($"icmp slt i64 {fn.Value($"extractvalue %kz.str {value}, 1")}, 0"), held, done); // the mark: a block
+                    fn.Block(held);
+                    var bytes = fn.Value($"extractvalue %kz.str {value}, 0");
+                    AdoptOrCopy(slot, type, fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {fn.Value($"getelementptr i8, ptr {bytes}, i64 -16")}")}, 1"), () => { });
+                    fn.Branch(done);
+                    fn.Block(done);
+                    return;
+                }
+
+            case DataType d when !layout.IsBlock(d):
+                {
+                    var fields = Layout.Fields(d);
+                    for (var i = 0; i < fields.Count; i++)
+                    {
+                        AdoptAt(PartAt(d, slot, i), fields[i]);
+                    }
+
+                    return;
+                }
+
+            case UnionType u when layout.Niche(u) is not null:
+                {
+                    var value = fn.Value($"load {Ir(type)}, ptr {slot}");
+                    var done = fn.Label("adopt.case.done");
+                    ByCase(Tag(value, u), u, u.Cases, c =>
+                    {
+                        if (c is not NullType)
+                        {
+                            AdoptAt(slot, c); // a union with a niche is laid out as its one case that holds a value
+                        }
+
+                        fn.Branch(done);
+                    });
+                    fn.Block(done);
+                    return;
+                }
+
+            case UnionType u:
+                {
+                    var value = fn.Value($"load {Ir(type)}, ptr {slot}");
+                    var done = fn.Label("adopt.case.done");
+                    ByCase(Tag(value, u), u, u.Cases, c =>
+                    {
+                        if (c is not (VoidType or NullType) && Counted(c))
+                        {
+                            AdoptAt(PartAt(u, slot, 1), c);
+                        }
+
+                        fn.Branch(done);
+                    });
+                    fn.Block(done);
+                    return;
+                }
+
+            default:
+                CopyWholeAt(slot, type);
+                return;
+        }
+    }
+
+    /// <summary>
+    /// Z5: where <paramref name="alone"/> holds, the block one count holds stays, and <paramref name="adopt"/> walks on into it; else the
+    /// value in the slot is copied whole (<see cref="CopyWholeAt"/>).
+    /// </summary>
+    private void AdoptOrCopy(string slot, KurzType type, string alone, Action adopt)
+    {
+        var stays = fn.Label("adopt.stays");
+        var copies = fn.Label("adopt.copies");
+        var done = fn.Label("adopt.done");
+        fn.CondBranch(alone, stays, copies);
+        fn.Block(stays);
+        adopt();
+        fn.Branch(done);
+        fn.Block(copies);
+        CopyWholeAt(slot, type);
+        fn.Branch(done);
+        fn.Block(done);
+    }
+
+    /// <summary>
+    /// Z5: the value in the slot copied into the walk's heap in its session, in its place (<see cref="CopyAt"/>), and the count the slot
+    /// held of what it was let go of; the session's memo holds each block it copied until the session ends, so that no fill reads a freed one.
+    /// </summary>
+    private void CopyWholeAt(string slot, KurzType type)
+    {
+        var old = fn.Value($"load {Ir(type)}, ptr {slot}");
+        CopyAt(slot, slot, type);
+        Release(old, type);
+    }
+
+    /// <summary>Z5: the walk of the fields of the instance <c>%a0</c> of the class that stays where it is (<see cref="AdoptAt"/>), in their order.</summary>
+    private string AdoptFillClass(ClassSymbol symbol) => Helper($"adopt.fill.class.{symbol.Name}", "void", ["ptr", "ptr"], () =>
+    {
+        for (var i = 0; i < symbol.Fields.Count; i++)
+        {
+            AdoptAt(InstanceFieldPointer(symbol, "%a0", i), symbol.Fields[i].Type);
+        }
+
+        fn.Return(null);
+    });
+
+    /// <summary>Z5: the walk of the items of the list's block <c>%a0</c> that stays where it is (<see cref="AdoptAt"/>), in their order.</summary>
+    private string AdoptFillList(ListType type) => Helper($"adopt.fill.list.{Lower.Mangle(type)}", "void", ["ptr", "ptr"], () =>
+    {
+        var count = fn.Value($"sext i32 {fn.Value($"load i32, ptr {fn.Value("getelementptr i8, ptr %a0, i64 8")}")} to i64");
+        var items = fn.Value("getelementptr i8, ptr %a0, i64 16");
+        var index = fn.Alloca("i64", "item");
+        fn.Emit($"store i64 0, ptr {index}");
+        var check = fn.Label("item.check");
+        var body = fn.Label("item");
+        var done = fn.Label("items.done");
+        fn.Block(check);
+        var i = fn.Value($"load i64, ptr {index}");
+        fn.CondBranch(fn.Value($"icmp slt i64 {i}, {count}"), body, done);
+        fn.Block(body);
+        AdoptAt(fn.Value($"getelementptr {Ir(type.Element)}, ptr {items}, i64 {i}"), type.Element);
+        fn.Emit($"store i64 {fn.Value($"add i64 {i}, 1")}, ptr {index}");
+        fn.Branch(check);
+        fn.Block(done);
         fn.Return(null);
     });
 

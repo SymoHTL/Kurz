@@ -1,0 +1,15 @@
+// expect: error used-after-move at 15
+// rules: Z5
+
+class Cart(mut int Items)
+
+int Count(Cart c) => c.Items
+
+// the statement took `cart` with `move`, so the variable ends at the block
+cart = Cart(2)
+parallel {
+    n = Count(move cart)
+    m = 1
+}
+print(n + m)
+print(cart.Items)

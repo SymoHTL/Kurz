@@ -11834,6 +11834,21 @@ pub byte* ParallelHeapNew() {
     return heap
 }
 
+// Whether a statement of a `parallel` block takes the instance a `move` hands it with no copy, its blocks walked at the block's start
+// and left in the heap of the code around the block, which defers what the statement frees of them (`std.HeapDefers`; Z5, design
+// record, section 6, "Reads and memory": the owner, 2026-12-03, issue 717, comments 7372016977, "No copy, as Rust", and 7374631941,
+// "Walk at start"): where that code is the top-level code, which falls in no crash, since a crash of it ends the process. In the code
+// of an actor, whose fall would free that heap while the statement runs, the statement takes a copy, a limit of this build that
+// `compiler/README.md` names, as the fall that waits for the statement (comment 7374069728, "Fall waits, as Rust") is not built.
+pub bool ParallelInPlace() {
+    mut bool root = false
+    raw {
+        root = running == null
+    }
+
+    return root
+}
+
 // The clock a `parallel` block reads once, before its first statement is queued (`ParallelQueued`).
 pub long ParallelNow() => PauseClock()
 
