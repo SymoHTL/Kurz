@@ -17,7 +17,7 @@ description did; the `review` workflow's `pull_request_target` trigger does not.
 cancelled to spare the runners, as it read the same head as the first. It was the latest set on the
 head, and the check of a name is its latest run (on 2026-12-03 the dry run of the merge of pull
 request 719 read `gates` as failed on head `90df03c1`, whose check runs of `gates` were a success,
-144024638200, a cancelled run, 144040637318, and a failure, 144040673767, the one created last; read
+144024638200, a cancelled run, 144040637318, and a failure, 144040673767, the one created last when the dry run read them, before a fourth, 144108473564, a success started at 08:13; read
 with `gh api repos/SymoHTL/Kurz/commits/90df03c1/check-runs?filter=all`), so the dry run of the
 merge then read the head's
 checks red, naming the cancelled runs of `gates` and `compiler-windows` beside the runs of the first
