@@ -49,7 +49,7 @@ public sealed partial class Emitter
                 return item;
             }
 
-            if (Counted(type) && EmptyValue(variable.Type) is { } empty && variable.Kind != VariableKind.Loop && slots.TryGetValue(variable, out var slot))
+            if (Counted(type) && EmptyValue(variable.Type) is { } empty && variable.Kind != VariableKind.Loop && !heldCaptures.Contains(variable) && slots.TryGetValue(variable, out var slot))
             {
                 var value = fn.Value($"load {Ir(variable.Type)}, ptr {slot}");
                 fn.Emit($"store {Ir(variable.Type)} {empty}, ptr {slot}");

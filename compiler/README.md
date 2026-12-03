@@ -2304,7 +2304,16 @@ of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out)`, which gives th
 around the block where that is a union, so that a case the statement does not keep leaves through it,
 and else nothing, and which writes the values the statement declares into `%out`. Its message runs it
 on the child's stack in a heap of its own (`ParallelHeapNew`), into which what the statement takes is
-copied at its start as a lambda's environment crosses (`CopyEnvironmentInto`), and ends the child's
+copied at its start as a lambda's environment crosses (`CopyEnvironmentInto`), but for a variable from before
+the block that the statement takes with `move` (Z5): the variable is emptied in the code around the block, and
+where that code is the top-level code (`ParallelInPlace`) the statement is handed the instance with no copy, a
+walk at its start (`AdoptInto`) leaving in place each block the instance holds alone and copying into the
+statement's heap a block other code holds too, while a free the statement makes of a block of another heap is
+put off (`HeapDefers`, `Deferred` in `std/`) to the block's end (`HeapDeferred`), before the code around the
+block takes over the statement's heap; in an actor's code, whose fall during the block's wait this build does
+not make wait for the statement, the instance is copied as `copy` copies it and the caller's is let go of; and
+an instance of a class with derived classes, a map, a `data` value held in a block and a `weak` reference that
+the moved instance reaches are copied whole. It ends the child's
 children before it sets the reply, as an `attempt`'s message does (`ChildrenEnded`). The code around the
 block queues every statement with one clock (`ParallelNow`, `ParallelQueued`) and waits on each in the
 order they are written (`ParallelWaited`), and then, where every statement ran to its end, takes over
@@ -3512,9 +3521,11 @@ the scope around it (Z2), a name a statement written after another declares stan
 is read, for a variable of the error type that counts as a sibling's; `sibling-read` at a read of a
 sibling's variable (Z3); `capture-assign` at a change of a variable from before the block or of a
 sibling, in the places that give it for a lambda (Z4, F11); and what a statement takes from before the
-block by U12's crossing, `capture-needs-word` at a mutable instance read without `copy` (Z5). It says
-`not supported` to a `return`, `break` or `continue` that would leave a statement, to `move` of a
-variable from before the block, to a statement that names `this` or a member of the type around it, and
+block by U12's crossing, `capture-needs-word` at a mutable instance read with neither `copy` nor `move`, and
+`used-after-move` at a read of a variable a statement took with `move`, after the block or in another of its
+statements (Z5). It says
+`not supported` to a `return`, `break` or `continue` that would leave a statement, to `move` of the
+variable of a loop, to a statement that names `this` or a member of the type around it, and
 to a value that reaches a pointer or a view, that no word makes cross or that the build does not copy.
 
 It reads the parallel view `xs.Parallel()` of a list (`Semantics/Checker.ParallelView.cs`): its members,
