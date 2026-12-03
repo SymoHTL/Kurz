@@ -1,0 +1,18 @@
+// expect: output
+// | 3
+// | 5
+// rules: I1, I2
+
+int Max(List<int> xs) requires xs.Count > 0 ensures result >= xs[0] {
+    mut best = xs[0]
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+
+    return best
+}
+
+print(Max([3]))
+print(Max([1, 5, 2]))

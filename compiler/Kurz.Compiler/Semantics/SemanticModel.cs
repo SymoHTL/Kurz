@@ -1026,6 +1026,22 @@ public sealed class SemanticModel
 
     internal void RecordThis(ConstructorSymbol constructor, VariableSymbol thisVariable) => constructorReceivers[constructor] = thisVariable;
 
+    /// <summary>I4: the methods of interfaces a method of a class or of an actor implements, whose clauses it checks where it runs.</summary>
+    public IReadOnlyList<FunctionSymbol> InheritsOf(FunctionSymbol method) => inherits.TryGetValue(method, out var list) ? list : [];
+
+    internal void RecordInherits(FunctionSymbol method, FunctionSymbol source)
+    {
+        if (!inherits.TryGetValue(method, out var list))
+        {
+            list = [];
+            inherits[method] = list;
+        }
+
+        list.Add(source);
+    }
+
+    private readonly Dictionary<FunctionSymbol, List<FunctionSymbol>> inherits = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>K14: the last reading of a loop's body stands, so a reading that finds the assignment no first one takes the mark back.</summary>
     internal void RecordFieldInitialization(AssignOrDeclare assignment, bool first)
     {

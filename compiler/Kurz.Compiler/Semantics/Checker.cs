@@ -574,6 +574,7 @@ public sealed partial class Checker
 
         CheckTestBodies(); // Y5, Y7
         CheckMethodBodies(); // K7
+        CheckInterfaceContracts(); // I4
         CheckConstructorBodies(); // K14
         CheckTypeBlocks(); // U27, U28: the block of a policy after an actor's name
         JoinPassingReaders();
@@ -2814,6 +2815,11 @@ public sealed partial class Checker
         var d = f.Declaration!;
         if ((d.Modifiers & Modifiers.Naked) != 0)
         {
+            if (d.Contracts is [var first, ..])
+            {
+                NotSupported(first.Line, "a contract on a `naked` function, whose body is the function's every instruction (I4, R12)");
+            }
+
             CheckNakedBody(f); // R12
             return;
         }
@@ -2825,6 +2831,7 @@ public sealed partial class Checker
         }
 
         ViewParameters(f);
+        CheckContracts(f, d); // I1 to I3
         var returnType = f.ReturnType;
         if (d.ExpressionBody is not null)
         {

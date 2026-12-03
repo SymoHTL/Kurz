@@ -249,11 +249,18 @@ public sealed partial class Checker
             DeclareParameter(p.Name, p.Type, p.Mut, p.Line, node);
         }
 
+        CheckClauses(symbol.Name, d.Contracts?.Where(c => !c.Ensures), Types.Void, k.Parameters); // I4: a `requires` before the body
         var ends = building.Returns;
         if (CheckBlock(d.Body) == Flow.Completes)
         {
             ends.Add(frame.Known);
         }
+
+        // I4: an `ensures` after the body, which reads what every end of it knows, where no `result` is
+        var after = frame.Known;
+        frame.Known = ends.Count > 0 ? ends.Aggregate((a, b) => a.Intersect(b)) : after;
+        CheckClauses(symbol.Name, d.Contracts?.Where(c => c.Ensures), Types.Void, k.Parameters);
+        frame.Known = after;
 
         foreach (var (field, assigned, _) in building.Marks)
         {

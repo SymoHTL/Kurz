@@ -1,0 +1,9 @@
+// expect: throws contract-failed at 5
+// | a
+// rules: I2
+
+T First<T>(List<T> xs) requires xs.Count > 0 => xs[0]
+
+print(First(["a"]))
+mut none = List<int>()
+print(First(none))

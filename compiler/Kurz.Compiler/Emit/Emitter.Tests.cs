@@ -42,9 +42,10 @@ public sealed partial class Emitter
     /// read through a <c>mut</c> parameter, the place of its caller's, takes no count of its own where nothing after it in the statement
     /// calls (<c>compiler/README.md</c>), and the text of the other side can run a <c>Text()</c> of the program that assigns that place; so
     /// the path of the failure takes a count of each counted side before it makes a text, and lets go of them once the text is joined, as
-    /// the line <c>check-operands-fenced</c> of <c>ListTests</c> holds.
+    /// the line <c>check-operands-fenced</c> of <c>ListTests</c> holds. A contract's clause (I2) calls <paramref name="runtime"/>,
+    /// <c>ContractFailed</c>, with <paramref name="prefix"/> before the text.
     /// </summary>
-    private void EmitAssertion(AssertionStatement a)
+    private void EmitAssertion(AssertionStatement a, string runtime = "CheckFailed", string prefix = "")
     {
         var assertion = Model.AssertionOf(a);
         var failed = fn.Label("checkfailed");
@@ -53,7 +54,7 @@ public sealed partial class Emitter
         {
             fn.CondBranch(EmitExpression(a.Condition), passed, failed);
             fn.Block(failed);
-            Failed(StringValue(assertion.Text));
+            Failed(StringValue(prefix + assertion.Text));
             fn.Block(passed);
             return;
         }
@@ -70,7 +71,7 @@ public sealed partial class Emitter
             Retain(value, type);
         }
 
-        var text = Joined([LiteralPiece(assertion.Text + " ("), PieceOf(left, leftType, b.Left.Line), LiteralPiece($" {Spelled(b.Operator)} "), PieceOf(right, rightType, b.Right.Line), LiteralPiece(")")]);
+        var text = Joined([LiteralPiece(prefix + assertion.Text + " ("), PieceOf(left, leftType, b.Left.Line), LiteralPiece($" {Spelled(b.Operator)} "), PieceOf(right, rightType, b.Right.Line), LiteralPiece(")")]);
         foreach (var (value, type) in sides)
         {
             Release(value, type);
@@ -81,7 +82,7 @@ public sealed partial class Emitter
 
         void Failed(string words)
         {
-            fn.Emit($"call void {RuntimeFunction("CheckFailed")}(%kz.str {words}, %kz.str {StringValue(unit.File)}, i32 {Number(a.Line)})");
+            fn.Emit($"call void {RuntimeFunction(runtime)}(%kz.str {words}, %kz.str {StringValue(unit.File)}, i32 {Number(a.Line)})");
             fn.Unreachable();
         }
     }

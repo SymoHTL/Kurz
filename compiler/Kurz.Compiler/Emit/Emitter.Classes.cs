@@ -299,6 +299,7 @@ public sealed partial class Emitter
                 }
             }
 
+            EmitClauses([.. (d.Contracts ?? []).Select(c => (c, symbol.Name))]); // I4: every `requires` before what the constructor runs, the `ensures` at each return
             At(d.Line);
             if (made.ThisCall is { } call)
             {
@@ -320,6 +321,7 @@ public sealed partial class Emitter
             }
 
             EmitBody(null, d.Body, d.Line);
+            ensuring.Remove(fn);
             End();
         }
         finally
