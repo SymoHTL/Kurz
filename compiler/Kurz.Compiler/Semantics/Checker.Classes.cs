@@ -133,8 +133,6 @@ public sealed partial class Checker
                     return (f.Line, "a method of an interface with type parameters of its own (section 4, T19)");
                 case FunctionDeclaration f when f.Parameters.Any(p => p.Default is not null):
                     return (f.Line, "a default of a parameter of a method of an interface (K7, F12)");
-                case FunctionDeclaration { Contracts: [var clause, ..] }:
-                    return (clause.Line, "a contract on a method of an interface, whose implementations' contracts section 14 leaves open (I4)");
                 case FunctionDeclaration:
                     break;
                 default:
@@ -171,8 +169,6 @@ public sealed partial class Checker
                     return (c.Line, $"the modifier `{(c.Modifiers & ~Modifiers.Pub).ToString().ToLowerInvariant()}` of a constructor (K14, F9)");
                 case ConstructorDeclaration c when c.Parameters.FirstOrDefault(p => p.Mut) is { } p:
                     return (p.Line, "a `mut` parameter of a constructor (K14, M7)");
-                case ConstructorDeclaration { Contracts: [var contract, ..] }:
-                    return (contract.Line, "a contract on a constructor (I4)");
                 case ConstructorDeclaration:
                     break; // K14: read with the class (ResolveConstructors, CheckConstructorBodies)
                 case FunctionDeclaration { Property: true } f when (f.Modifiers & Modifiers.Static) != 0:
@@ -183,8 +179,6 @@ public sealed partial class Checker
                     return (f.Line, $"the modifier `extern` of a {(f.Property ? "property" : "method")} (K7, R16)");
                 case FunctionDeclaration f when f.TypeParameters.Count > 0:
                     return (f.Line, "a method with type parameters of its own (section 4, T19)");
-                case FunctionDeclaration { Contracts: [var clause, ..] }:
-                    return (clause.Line, "a contract on a method of a class (I4)");
                 case FunctionDeclaration:
                     break;
                 default:
@@ -848,6 +842,16 @@ public sealed partial class Checker
                     Report(ErrorIds.MissingMember, symbol.Line, $"`{symbol.Name}` names `{face.Name}` and has no `pub` method `{signature}`, its own or inherited (K7)");
                     continue;
                 }
+
+                if (own is not null)
+                {
+                    RefuseAddedRequires(own.Declaration!, $"implements the method of `{face.Name}`");
+                    model.RecordInherits(own, m); // I4: the method checks the interface's clauses where it runs
+                }
+                else if (m.Declaration?.Contracts is [var clause, ..])
+                {
+                    NotSupported(clause.Line, $"a contract on a method of `{face.Name}` that `{symbol.Name}` implements by a method it inherits, whose code does not check it (I4)");
+                }
             }
         }
     }
@@ -957,6 +961,7 @@ public sealed partial class Checker
             return null;
         }
 
+        RefuseAddedRequires(d, $"overrides the method of `{OwnerName(overridden)}`");
         return overridden;
     }
 
@@ -1105,6 +1110,7 @@ public sealed partial class Checker
                     DeclareParameter(p.Name, p.Type, p.Mut, p.Line, node, p.Move);
                 }
 
+                CheckContracts(method, d); // I1 to I4
                 if (d.ExpressionBody is not null)
                 {
                     CheckExpressionBody(d.ExpressionBody, method.ReturnType, d.Line);

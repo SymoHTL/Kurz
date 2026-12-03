@@ -637,7 +637,7 @@ public sealed partial class Emitter
             }
         }
 
-        EmitContracts(d); // I2: every `requires` on entry, the `ensures` at each return
+        EmitContracts(f, d); // I2, I4: every `requires` on entry, the `ensures` at each return
 
         // U12: a parameter written `move` is the function's, which lets go of it where it leaves (section 6)
         OwningMoved(f.Parameters.Select((p, i) => (p, i)).Where(x => x.p.Move).Select(x => (Model.DeclarationOf(d.Parameters[x.i]), Sub(x.p.Type))), () => EmitBody(d.ExpressionBody, d.BlockBody, d.Line));
@@ -699,8 +699,10 @@ public sealed partial class Emitter
         if (value is null && returnType is UnionType union && union.Cases.Any(c => c is VoidType))
         {
             // F3: a bare `return` gives the result's `void` case, the success or another (issue 641)
+            var made = MakeUnion(union, Types.Void, null);
+            Ensure(made); // I4: where `void` is the success
             Leaving(0, 0);
-            ReturnRaw(MakeUnion(union, Types.Void, null));
+            ReturnRaw(made);
             return;
         }
 

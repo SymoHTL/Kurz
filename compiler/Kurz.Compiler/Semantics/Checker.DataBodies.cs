@@ -249,7 +249,6 @@ public sealed partial class Checker
         _ when (f.Modifiers & ~(Modifiers.Pub | Modifiers.Mut | Modifiers.Virtual | Modifiers.Override)) != 0 => $"the modifier `{(f.Modifiers & ~(Modifiers.Pub | Modifiers.Mut | Modifiers.Virtual | Modifiers.Override)).ToString().ToLowerInvariant()}` of a method of a data type (D16, F9)",
         { Name: "Text" } when (f.Modifiers & Modifiers.Mut) != 0 => "a `mut` method named `Text` of a data type (D16, A5)",
         _ when f.TypeParameters.Count > 0 => "a method with type parameters of its own (section 4, T19)",
-        { Contracts: not null } => "a contract on a method of a data type (I4)",
         _ => null,
     };
 
@@ -282,6 +281,7 @@ public sealed partial class Checker
             Parameters = [self, .. f.Parameters],
             ExpressionBody = f.ExpressionBody is null ? null : SyntaxCopy.Copy(f.ExpressionBody, (e, _) => OnThis(symbol, e), (s, copy) => AssignedOnThis(symbol, s, copy)),
             BlockBody = f.BlockBody is null ? null : SyntaxCopy.Copy(f.BlockBody, (e, _) => OnThis(symbol, e), (s, copy) => AssignedOnThis(symbol, s, copy)),
+            Contracts = f.Contracts?.Select(c => c with { Check = c.Check with { Condition = SyntaxCopy.Copy(c.Check.Condition, (e, _) => OnThis(symbol, e)) } }).ToList(), // I4: a field named alone, read on `this`
         };
 
         DeclareFunction(real);

@@ -566,6 +566,7 @@ public sealed partial class Checker
 
         CheckTestBodies(); // Y5, Y7
         CheckMethodBodies(); // K7
+        CheckInterfaceContracts(); // I4
         CheckConstructorBodies(); // K14
         CheckTypeBlocks(); // U27, U28: the block of a policy after an actor's name
         JoinPassingReaders();
@@ -591,7 +592,7 @@ public sealed partial class Checker
         ReportUnused(frame.Scope);
         MakeCopies();
         CheckReferenceCycles(); // R2, R4, R9: after every body, the copies' among them, when the lambdas of the file are known
-        RefuseRetryMessages(); // J14, I3: after every body, whose calls it reads
+        RefuseRetryMessages(); // J14: after every body, whose calls it reads
     }
 
     /// <summary>
@@ -996,9 +997,7 @@ public sealed partial class Checker
     /// of that use reads once. A lambda literal that is only defined is not read: a call of its value runs it, and the walk refuses that
     /// call; a literal passed to a call that no function of the file answers, a call of <c>std/</c> or of the build, which runs it there, is
     /// read, and a lambda value that is no literal, passed to such a call, is refused as a call of it; and a function of <c>std/</c> is not
-    /// read (assumed: the build's readings). The same walk reads the condition of each contract the checker read, and says
-    /// <c>not supported</c> there to the same calls, at the line of the call, each line once, since another message gets in while a call
-    /// waits (I3; assumed: Q6 (c) of the product pass of issue 662, comment 7365843709, and the build's readings).
+    /// read (assumed: the build's readings).
     /// </summary>
     private void RefuseRetryMessages()
     {
@@ -1043,24 +1042,6 @@ public sealed partial class Checker
 
                 var through = found.Through.Length == 0 ? string.Empty : $" through `{found.Through}`,";
                 NotSupported(call.Line, $"{found.What} in the block of `retry`,{through} {found.Why}");
-            }
-        }
-
-        // I3: the calls of a contract's condition, read as a statement of a block that runs where it stands, each line once
-        var lines = new HashSet<int>();
-        foreach (var clause in contracted)
-        {
-            foreach (var call in Runs(new Block(clause.Line, [clause.Check], clause.Line)))
-            {
-                if (Refused(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is not { } found || !lines.Add(call.Line))
-                {
-                    continue;
-                }
-
-                var through = found.Through.Length == 0 ? string.Empty : $", through `{found.Through}`";
-                NotSupported(call.Line, found.What == "a message to an actor"
-                    ? $"a message to an actor in a contract{through}, which waits while other messages get in (I3)"
-                    : $"{found.What} in a contract{through}, whose body the walk for messages to actors does not read (I3)");
             }
         }
 

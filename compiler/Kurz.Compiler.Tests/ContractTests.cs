@@ -8,7 +8,7 @@ namespace Kurz.Compiler.Tests;
 /// Contracts (chapter 23, record section 13): <c>requires</c> and <c>ensures</c> read as conditions (I1), each checked when the program
 /// runs, a <c>requires</c> after the arguments and before the body and an <c>ensures</c> at each return, in the order written, and the
 /// run-time error <c>contract-failed</c> at the clause's line, whose words name the clause's kind, its function and its condition (I2);
-/// what a condition may call (I3) and where a contract may stand (I4), whose refused forms this build says <c>not supported</c> to.
+/// what a condition may call (I3) and where a contract may stand (I4), with the forms this build says <c>not supported</c> to.
 /// </summary>
 public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -36,8 +36,8 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     public void A_failed_requires_names_its_kind_its_function_and_its_condition_and_the_trace_names_the_call()
     {
         // I2: the error line at the clause's line, then its kind, its function and its condition, with the two sides of a comparison as
-        // `check` shows them (Y6), and the trace from the function to its caller (assumed: Q2 (a) and Q3 of the product pass of issue
-        // 662, comment 7365843709)
+        // `check` shows them (Y6), and the trace from the function to its caller (the owner, 2026-12-03, issue 662, comment 7372016197,
+        // Q2; assumed: Q3 of the product pass, comment 7365843709)
         var run = Run("int First(List<int> xs) requires xs.Count > 0 => xs[0]\n\nprint(First([7]))\nmut none = List<int>()\nprint(First(none))\nprint(\"after\")\n", "contract-requires");
         Assert.Equal(1, run.Code);
         Assert.Equal(["7"], run.Output);
@@ -121,8 +121,8 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     public void A_condition_is_read_as_a_check_s_and_result_is_the_result_of_an_ensures_alone(string program, string id, int line)
     {
         // I1: a condition is a `bool`, read as a `check`'s (Y6); `result` stands in an `ensures` of a function that gives a value alone
-        // (assumed: Q5 (a) of the product pass), and where the name means something else there the `ensures` that names it is
-        // `redeclared` (assumed: Q4 (b))
+        // (the owner, 2026-12-03, issue 662, comment 7372016197, Q5), and where the name means something else there the `ensures` that
+        // names it is `redeclared` (the same comment, Q4)
         Assert.Equal((id, line), Refused(program));
     }
 
@@ -134,19 +134,54 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     }
 
     [Theory]
-    [InlineData("class C {\n    pub int F(int n) requires n > 0 => n\n}\n\nprint(1)\n", 2)]
-    [InlineData("class P(int X) {\n    pub P() : this(0) requires true {\n    }\n}\n\nprint(1)\n", 2)]
-    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\nprint(1)\n", 2)]
-    [InlineData("data D(int X) {\n    pub int F(int n) requires n > 0 => n\n}\n\nprint(1)\n", 2)]
-    [InlineData("actor A {\n    pub int F(int n) requires n > 0 => n\n}\n\nprint(1)\n", 2)]
-    [InlineData("data NotFound\n\nint | NotFound F(int n) ensures n > 0 => n\n\nprint(1)\n", 3)]
-    [InlineData("class Cart(mut int Items)\n\nvoid Take(move Cart c) ensures c.Items > 0 {\n}\n\ncart = Cart(1)\nTake(move cart)\n", 3)]
-    public void A_contract_where_the_owner_s_answer_is_pending_is_not_supported_at_its_clause(string program, int line)
+    [InlineData("class C {\n    pub int F(int n) requires n > 0 => n\n}\n\nprint(C().F(1))\n")]
+    [InlineData("class P(int X) {\n    pub P() : this(0) requires true ensures X == 0 {\n    }\n}\n\nprint(1)\n")]
+    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\nclass C : I {\n    pub int F(int k) ensures result == k => k\n}\n\nI i = C()\nprint(i.F(1))\n")]
+    [InlineData("data D(int X) {\n    pub int F(int n) requires n > X => n\n}\n\nprint(D(0).F(1))\n")]
+    [InlineData("actor A {\n    pub int F(int n) requires n > 0 => n\n}\n\na = spawn A()\nprint(a.F(1))\n")]
+    [InlineData("data NotFound\n\nint | NotFound F(int n) ensures result > 0 => n\n\nprint(1)\n")]
+    public void A_contract_stands_on_a_method_a_constructor_a_method_of_an_interface_and_a_function_with_outcomes(string program)
     {
-        // I4: this build reads a contract on a function of the file alone; on a method of a class, a constructor, a method of an
-        // interface, of a `data` type or of an actor, on an `ensures` of a function with outcomes, and on one that reads a parameter
-        // written `move`, it says `not supported` at the clause's line (assumed: Q5 and Q7 of the product pass, the owner's to answer)
+        // I4: a function, a method of a class, of a `data` type and of an actor, a constructor and a method of an interface (the owner,
+        // 2026-12-03, issue 662, comment 7372016197, Q7, "Plus interfaces"), and an `ensures` of a function with outcomes, which reads
+        // its success (Q5, "Success only")
+        Assert.Empty(Compile(program).Diagnostics.Items);
+    }
+
+    [Theory]
+    [InlineData("class Cart(mut int Items)\n\nvoid Take(move Cart c) ensures c.Items > 0 {\n}\n\ncart = Cart(1)\nTake(move cart)\n", 3)]
+    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\nclass B {\n    pub int F(int n) => n\n}\n\nclass C : B, I {\n}\n\nI i = C()\nprint(i.F(1))\n", 2)]
+    public void A_contract_this_build_does_not_check_is_not_supported_at_its_clause(string program, int line)
+    {
+        // I4: an `ensures` that reads a parameter written `move`, which the body may have moved, and a contract on a method of an
+        // interface that a class implements by a method it inherits, whose code knows nothing of the interface
         Assert.Equal(("not supported", line), Refused(program));
+    }
+
+    [Theory]
+    [InlineData("interface I {\n    int F(int n)\n}\n\nclass C : I {\n    pub int F(int n) requires n > 0 => n\n}\n\nI i = C()\nprint(i.F(1))\n", 6)]
+    [InlineData("class B {\n    pub virtual int F(int n) => n\n}\n\nclass C : B {\n    pub override int F(int n) ensures result > 0 requires n > 0 => n\n}\n\nprint(C().F(1))\n", 6)]
+    [InlineData("data B(int X) {\n    pub virtual int F(int n) => n\n}\n\ndata C(int Y) : B {\n    pub override int F(int n) requires n > 0 => n\n}\n\nprint(C(1, 2).F(1))\n", 6)]
+    public void A_method_that_implements_or_overrides_another_writes_no_requires(string program, int line)
+    {
+        // I4: it takes the `requires` of the method it implements or overrides, and may add an `ensures` alone (the owner, 2026-12-03,
+        // issue 662, comment 7372252223, "C#: no requires on impl"), `added-requires` at its first `requires`
+        Assert.Equal(("added-requires", line), Refused(program));
+    }
+
+    [Fact]
+    public void A_method_checks_the_clauses_of_the_methods_it_implements_and_overrides_through_its_own_parameters()
+    {
+        // I4: the interface's `requires` reads the implementation's argument by its place, its `ensures` the implementation's result, and
+        // an override checks the base's `ensures` with `this` as the base reads it; the error names the method that writes the clause
+        var face = Run("interface I {\n    int F(int n) requires n > 0\n}\n\nclass C : I {\n    pub int F(int k) => k\n}\n\nI i = C()\nprint(i.F(2))\nprint(C().F(0))\n", "contract-interface");
+        Assert.Equal(1, face.Code);
+        Assert.Equal(["2"], face.Output);
+        Assert.Equal("error: contract-failed at program.kz:2:\nrequires of I.F: n > 0 (0 > 0)\n", face.Error);
+        var over = Run("class B {\n    pub int Floor() => 1\n\n    pub virtual int F(int n) ensures result >= Floor() => n\n}\n\nclass C : B {\n    pub override int F(int n) => n - 1\n}\n\nB b = C()\nprint(b.F(3))\nprint(b.F(1))\n", "contract-override");
+        Assert.Equal(1, over.Code);
+        Assert.Equal(["2"], over.Output);
+        Assert.Equal("error: contract-failed at program.kz:4:\nensures of B.F: result >= Floor() (0 >= 1)\n", over.Error);
     }
 
     [Fact]
@@ -157,21 +192,24 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     }
 
     [Theory]
-    [InlineData("bool Bumped(mut int n) {\n    n = n + 1\n    return true\n}\n\nint F(mut int n) requires Bumped(mut n) => n\n\nmut x = 1\nprint(F(mut x))\n", 6, "a `mut` argument in a contract")]
-    [InlineData("bool Empty(move List<int> xs) => xs.Count == 0\n\nint F(move List<int> xs) requires !Empty(move xs) => 1\n\nmut items = [1]\nprint(F(move items))\n", 3, "a `move` argument in a contract")]
-    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint F(Calc c) requires c.Get() > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n", 5, "a message to an actor in a contract, which waits")]
-    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint Read(Calc c) => c.Get()\n\nint F(Calc c) requires Read(c) > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n", 7, "a message to an actor in a contract, through `Read`, which waits")]
-    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nclass Reader(Calc C) {\n    pub int Read() => C.Get()\n}\n\nint F(Reader r) requires r.Read() > 0 => 1\n\ncalc = spawn Calc()\nprint(F(Reader(calc)))\n", 9, "a message to an actor in a contract, through `Read`, which waits")]
-    [InlineData("bool Holds((int) => bool f, int x) requires f(x) => true\n\nprint(Holds(n => n > 0, 1))\n", 1, "a call of a lambda value in a contract, whose body the walk")]
-    [InlineData("bool Holds((int) => bool f, int x) => f(x)\n\nint F(int n) requires Holds(i => i > 0, n) => n\n\nprint(F(1))\n", 3, "a call of a lambda value in a contract, through `Holds`, whose body the walk")]
-    public void A_condition_that_changes_a_place_or_waits_on_an_actor_is_not_supported(string program, int line, string words)
+    [InlineData("bool Bumped(mut int n) {\n    n = n + 1\n    return true\n}\n\nint F(mut int n) requires Bumped(mut n) => n\n\nmut x = 1\nprint(F(mut x))\n")]
+    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint F(Calc c) requires c.Get() > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n")]
+    [InlineData("actor Calc {\n    pub int Get() => 1\n}\n\nint Read(Calc c) => c.Get()\n\nint F(Calc c) requires Read(c) > 0 => 1\n\ncalc = spawn Calc()\nprint(F(calc))\n")]
+    [InlineData("bool Holds((int) => bool f, int x) requires f(x) => true\n\nprint(Holds(n => n > 0, 1))\n")]
+    [InlineData("bool Holds((int) => bool f, int x) => f(x)\n\nint F(int n) requires Holds(i => i > 0, n) => n\n\nprint(F(1))\n")]
+    public void A_condition_may_call_anything_a_message_to_an_actor_and_a_mut_argument_among_them(string program)
     {
-        // I3: a `mut` or `move` argument, and a message to an actor that a condition sends, of its own or through a function or a
-        // method of the file at any depth, are `not supported` at their line, with words that name the form (assumed: Q6 (c) of the
-        // product pass, the owner's to answer); so is a call of a lambda value, of its own or through a function, whose body the walk
-        // does not read, as J14's walk, which reads both (assumed: the build's readings)
-        Assert.Equal(("not supported", line), Refused(program));
-        var refused = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsNotSupported);
-        Assert.Contains(words, refused.Message, StringComparison.Ordinal);
+        // I3: any call, effects and waits included, as Rust's `assert!` (the owner, 2026-12-03, issue 662, comment 7372016197, Q6,
+        // "Anything"): a `mut` argument, a message to an actor, of its own or through a function of the file, and a call of a lambda value
+        Assert.Empty(Compile(program).Diagnostics.Items);
+    }
+
+    [Fact]
+    public void A_move_argument_in_a_condition_is_not_supported()
+    {
+        // I3: it hands over a value the function's caller or body still holds
+        const string Program = "bool Empty(move List<int> xs) => xs.Count == 0\n\nint F(move List<int> xs) requires !Empty(move xs) => 1\n\nmut items = [1]\nprint(F(move items))\n";
+        Assert.Equal(("not supported", 3), Refused(Program));
+        Assert.Contains("a `move` argument in a contract", Assert.Single(Compile(Program).Diagnostics.Items, d => d.IsNotSupported).Message, StringComparison.Ordinal);
     }
 }

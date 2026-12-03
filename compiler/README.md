@@ -2368,7 +2368,10 @@ each clause in the order written, and its `ensures` at each return (`Emit/Emitte
 value of a `return`, of a `=>` body and of a `return` inside a block the emitter makes a function of its
 own, which returns for the function around it, is stored in a slot that `result` names, and every
 `ensures` is checked there before the function lets go of its variables, at the end of a body that gives
-nothing too. Each clause is emitted as `check` is, with the runtime's `ContractFailed` on the path of its
+nothing too; of a function with outcomes, at a return whose case is the success alone, `result` holding
+the success's value (I4). A method checks the clauses it takes from the methods it implements or
+overrides beside its own, and a constructor its `requires` before what it runs and its `ensures` at its
+end (I4). Each clause is emitted as `check` is, with the runtime's `ContractFailed` on the path of its
 failure, its text the clause's kind and its function before its condition, `requires of First:
 xs.Count > 0 (0 > 0)`, at the clause's line, in every build, the release build among them (I2). A throw
 out of the function and a crash in it check no `ensures`. `ContractTests` holds the words, the order and
@@ -3522,17 +3525,19 @@ loop (Z10), to `Sum` of a narrow integer or a `decimal` (Z9),
 to a body that is no lambda written at the call (Z12), and to a body of `Select`, `OrderBy`, `Sum`,
 `Min` or `Max` whose result is a union (Z13).
 
-The checker reads chapter 23's contracts on a function of the file (`Semantics/Checker.Contracts.cs`):
+The checker reads chapter 23's contracts on a function of the file, on a method of a class, of an actor and
+of a `data` type, on a constructor and on a method of an interface (`Semantics/Checker.Contracts.cs`, I4):
 each condition as a `check`'s (I1, Y6), `type-mismatch` at one that is no `bool` and
 `nullable-unchecked` at a nullable one; `result` in an `ensures` of a function that gives a value, in a
-scope of its own, and `unknown-name` at `result` in a `requires` or in an `ensures` of a function that
-gives nothing (V10); and `redeclared` at an `ensures` that names `result` where a parameter or a
-declaration of the file has that name, the clause reading the result all the same (I1). It says
-`not supported` to a contract on a method of a class, of an actor, of a `data` type or of an interface,
-on a constructor and on a `naked` function (I4), to an `ensures` of a function with outcomes or one that
-reads a parameter written `move` (I4), to a `mut` or `move` argument in a condition, and to a message to
-an actor that a condition sends, of its own or through a function it calls, at any depth, and to a call of
-a lambda value there, by the walk that reads the block of `retry` (J14), once every body is read (I3).
+scope of its own, the success value of a function with outcomes (I4), and `unknown-name` at `result` in a
+`requires` or in an `ensures` of a function whose result or success is `void` or of a constructor (V10);
+and `redeclared` at an `ensures` that names `result` where a parameter or a declaration of the file has
+that name, the clause reading the result all the same (I1). A condition may call anything (I3). A method
+that implements a method of an interface or overrides one of a base and writes a `requires` is
+`added-requires`; the emitter checks the clauses it takes from those methods, at any depth, in it, through
+its own parameters and its instance as the base's (I4). It says `not supported` to a contract on a `naked`
+function, to an `ensures` that reads a parameter written `move`, to a contract on a method of an interface
+that a class implements by a method it inherits (I4), and to a `move` argument in a condition (I3).
 
 ### What the checker does not read
 

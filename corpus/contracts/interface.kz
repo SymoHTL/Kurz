@@ -1,0 +1,15 @@
+// expect: throws contract-failed at 6
+// | 2
+// rules: I4
+
+interface Halves {
+    int Half(int n) requires n % 2 == 0 ensures result * 2 == n
+}
+
+class Exact : Halves {
+    pub int Half(int m) ensures result >= 0 => m / 2
+}
+
+Halves h = Exact()
+print(h.Half(4))
+print(h.Half(3))

@@ -4137,6 +4137,18 @@ job's end taken between a writer's opening of the file and the crash; the progra
 
 Case: [actors/interface-crash.kz](../corpus/actors/interface-crash.kz)
 
+Case: [contracts/actor-method.kz](../corpus/contracts/actor-method.kz)
+```kurz
+actor Halver {
+    pub int Half(int n) requires n % 2 == 0 => n / 2
+}
+
+h = spawn Halver()
+print(h.Half(4))
+x = 3
+print(h.Half(x))
+```
+
 Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
 
 Case: [parallel/fall-unhooks.kz](../corpus/parallel/fall-unhooks.kz)
