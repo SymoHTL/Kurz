@@ -15,15 +15,24 @@ After a function's parameters, on the line where they end, and before its body, 
 `requires condition` and `ensures condition` stand, in any order, as issue 662's sample writes them (§13,
 the owner, 2026-11-27, comment 7215318034, Q2, "The issue's forms (Recommended)"). The body opens on
 that line, as C1 asks of every function's body; a `=>` after a condition opens an expression body, so a
-lambda in a condition stands inside parentheses, a call's among them *(assumed, §13: a reading of the forms)*. Each condition is read as the condition of `check` is
+lambda in a condition stands inside parentheses, a call's among them *(assumed, §13: a reading of the forms)*. A
+condition is the longest expression its tokens make: a word `requires` or `ensures` after it opens another
+clause, and one where an operand stands is a name, so that `requires ensures ensures result > 0` is two
+clauses *(assumed, §13: a reading of the build)*. Each condition is read as the condition of `check` is
 (Y6): a `bool`, a value of another type `type-mismatch` at its line, a nullable one
 `nullable-unchecked`. A `requires` reads the parameters; an `ensures` reads them and `result`, the
-function's result, which is no name in a `requires`, `unknown-name` there (V10). `result` is no name in an
-`ensures` of a function that gives nothing either, `unknown-name` there (§13, the owner, 2026-12-03, issue
-662, comment 7372016197, Q5, "Success only"), and an `ensures` that names `result` where a parameter or a
-declaration of the file takes that name is `redeclared` at the clause's line, and reads the result all the
-same (the same comment, Q4, "Compile error"). *(assumed, §13: the words `requires` and `ensures` names
-everywhere else, as `test` and `check` are)*
+function's result, which is no result in a `requires`. `result` is no result in an
+`ensures` of a function that gives nothing either (§13, the owner, 2026-12-03, issue
+662, comment 7372016197, Q5, "Success only"); in both it is a name as any other, a parameter so named
+among them, and `unknown-name` (V10) where nothing takes it *(assumed, §13: a reading of the build)*. An
+`ensures` that names `result` where a parameter or a declaration of the file takes that name is
+`redeclared` at the clause's line, and reads the result all the same (the same comment, Q4, "Compile
+error"); in a method a field or a method of its type takes it too, and neither a variable of the
+top-level code, which a function does not see (S13), nor one of the body, which the clause does not see,
+takes it *(assumed, §13: a reading of the build)*. An `ensures` reads a parameter written `mut`, as a method's
+reads a field (I4), as it stands at the return *(assumed, §13: a reading of the build, an `ensures`
+checked after the value returned)*. *(assumed, §13: the words `requires` and `ensures` names everywhere
+else, as `test` and `check` are, and `result` a name outside an `ensures`)*
 
 Case: [contracts/max.kz](../corpus/contracts/max.kz)
 ```kurz
@@ -46,7 +55,8 @@ Case: [contracts/words-are-names.kz](../corpus/contracts/words-are-names.kz)
 ```kurz
 requires = 1
 ensures = 2
-print(requires + ensures)
+result = 4
+print(requires + ensures + result)
 ```
 
 Case: [contracts/not-bool.kz](../corpus/contracts/not-bool.kz)
@@ -74,7 +84,9 @@ Show(1)
 
 Case: [contracts/result-parameter.kz](../corpus/contracts/result-parameter.kz)
 ```kurz
-int Twice(int result) ensures result > 0 => result * 2
+int Twice(
+    int result
+) ensures result > 0 => result * 2
 
 print(Twice(2))
 ```
@@ -84,7 +96,11 @@ print(Twice(2))
 A `requires` is checked at each call, and an `ensures` at each return, a `return` and the end of a body
 that gives nothing among them, in every build, the release build among them (§13, the owner,
 2026-11-26, comment 7192845349, Q2 b, "always holds", and 2026-11-27, comment 7215318034, Q6 with Q4,
-"Fixed bounds, checked always (Recommended)"). A clause whose condition is false raises the run-time
+"Fixed bounds, checked always (Recommended)"). A condition with effects, a call that sends a message or
+passes a `mut` argument among them (I3), is checked so in every build, and a solver proves only the
+conditions with none, so that no effect of a condition is dropped unseen (§13, the owner, 2026-12-03,
+issue 39, comment 7378527619, "Effects always run"); this build has no solver, and checks every condition.
+A clause whose condition is false raises the run-time
 error `contract-failed` at the clause's line, its words naming the kind, the function and the clause
 (§13, the same comment, Q1, "One contract-failed (Recommended)"). The error travels as section 5's other
 run-time errors do, the crash of the actor that runs the check, `ContractFailed` the kind of `RuntimeError`
@@ -94,7 +110,8 @@ before its condition, `requires of First: xs.Count > 0`, with the two sides of a
 `check` shows them, `(0 > 0)` (the same comment, Q2, "As check-failed"). *(assumed, §13: a `requires`
 checked after the arguments and before the body, an `ensures` after the returned value and before the
 function lets go of its variables, `result` holding the value; the clauses checked in the order written,
-the first that fails raising; the line the error names that of the clause's word; the trace after the
+the first that fails raising; each side of a comparison read once, its value the one the error shows, as
+Y6 reads a `check`'s; the line the error names that of the clause's word; the trace after the
 condition, which names the call; and a throw out of the function, or a crash in it, checking no
 `ensures`)*
 
@@ -185,8 +202,11 @@ A condition may call anything, evaluated each time its clause is reached, as Rus
 and waits included: a message to an actor, of its own or through a function of the file, a `mut`
 argument and a call of a lambda value (§13, the owner, 2026-12-03, issue 662, comment 7372016197, Q6,
 "Anything"). A condition that sends a message waits as any call that sends one does, and another message
-gets in while it waits (§6). This build says `not supported` to a `move` argument in a condition, which
-hands over a value the function's caller or body still holds.
+gets in while it waits (§6). A run-time error a condition raises, an index out of range among them, is that
+error at the clause's line, and no `contract-failed`, and a case a call in a condition gives leaves the
+function as a case a call of its body gives (O3), `unlisted-case` where the function's result lists none
+*(assumed, §13: a reading of the build)*. This build says `not supported` to a `move` argument in a
+condition, which hands over a value the function's caller or body still holds.
 
 Case: [contracts/condition-calls.kz](../corpus/contracts/condition-calls.kz)
 ```kurz
@@ -217,28 +237,45 @@ print(c.Next() - 1)
 
 ### I4 (decided, §13) Where a contract may stand
 
-A contract stands on a function, on a method of a class, of a `data` type and of an actor, on a
+A contract stands on a function, on a method of a class and of an actor, on a
 constructor and on a method of an interface, and not on a lambda, which has no place for one (§13, the
 owner, 2026-12-03, issue 662, comment 7372016197, Q7, "Plus interfaces"). An actor's contract is checked
-when the actor runs the message, so that a failure crashes the actor and gives its caller
-`callee-crashed` (§6). In a method a condition reads the fields of the instance by their names, as the
+when the actor runs the message, so that a failure crashes the actor, and a caller that waits for the reply
+gets `callee-crashed` (§6), where a `send` gets nothing *(assumed, §13: the place of the check, a reading
+of Q7)*. In a method a condition reads the fields of the instance by their names, as the
 method's body does (K7). An `ensures` of a function with outcomes (§5) reads in `result` the success
 value, and is checked at a return of it alone, as Code Contracts' `Ensures` holds on a normal exit; one of
-a function whose success is `void` has no `result` (the same comment, Q5, "Success only").
+a function whose success is `void` has no `result`, `unknown-name` there as in a function that gives
+nothing (the same comment, Q5, "Success only").
 
 A method that implements a method of an interface, or overrides a method of a base, takes the
 `requires` of that method and writes none of its own, `added-requires` at its first where it does; it
 may add an `ensures`, checked with those it takes, so that it never asks more of its caller nor gives
-less than the method it stands for, as C#'s Code Contracts hold it (§13, the owner, 2026-12-03, issue
-662, comment 7372252223, "C#: no requires on impl"). The clauses it takes read its arguments by their
-places, whatever their names, and are checked where it runs, a call of it by its own type among them.
-*(assumed, §13: a constructor's `requires` checked before what it runs, its `: this(...)` or its base's
-construction among them, and its `ensures` after its body, reading the fields, with no `result`; a method
-of a `data` type among the methods, a reading of Q7; and the error naming the type or the interface of
-the method that writes the clause, `ensures of Shape.Sides`)* This build says `not supported` to a
+less than the method it stands for, as .NET's Code Contracts library holds it (§13, the owner, 2026-12-03, issue
+662, comment 7372252223, "C#: no requires on impl"). *(assumed, §13: the clauses it takes read its
+arguments by their places, whatever their names, and are checked where it runs, a call of it by its own
+type among them, a reading of the build)* A method stands for at most one method that writes a
+`requires`: one that stands for more, of two interfaces or of an interface and a base, at any depth, is
+`several-requires` at the line of the method that joins them, and not again at an override that joins no
+other, since a caller that reaches it through one of them would have to meet the others' *(assumed, §13: the default of the
+product pass of issue 39, comment 7394845821, Q2, against Eiffel's `require else`, the `requires` of any
+one of them)*. Its own clauses are checked first, in the order written, then those it takes, method by
+method, each once: the methods of the interfaces it implements, in the order its type names them, then
+the method it overrides, then the methods those stand for *(assumed, §13: a reading of the build)*.
+*(assumed, §13: a constructor's `requires` checked before what it runs, its defaults, its `: this(...)`
+or its base's construction among them, so that it reads no field, a field it reads `field-unassigned`
+and `this` or a method of the instance there `not supported`, as before a constructor assigns every field
+(K14), and its `ensures` after its body, reading the fields, with no `result`, `unknown-name` there as in
+a function that gives nothing; a constructor's clauses after its parameters and after its `: this(...)`
+or `: base(...)`, before its body, and before the `:` `braces-required` (C1); a method of a `data` type
+among the methods, a reading of Q7; and the error naming the type or the interface of the method that
+writes the clause, `ensures of Shape.Sides`)* This build says `not supported` to a
 contract on a `naked` function, whose body is its every instruction (R12), to an `ensures` that reads a
 parameter written `move`, which the body may have moved, and to a contract on a method of an interface
-that a class implements by a method it inherits, whose code does not check it.
+that a class implements by a method it inherits that takes no clause of that method, whose code does not
+check it, where a base's method that implements the interface takes them. These three and I3's `move`
+argument are limits of this build, no errors of the language: `not supported` is no id, and they stand
+in their rules and not in the table of errors (chapter 12), as L1 keeps `invalid-source` out of it.
 
 Case: [contracts/method.kz](../corpus/contracts/method.kz)
 ```kurz
@@ -274,6 +311,30 @@ a = Account(5)
 print(a.balance)
 b = Account(-1)
 print(b.balance)
+```
+
+Case: [contracts/constructor-this.kz](../corpus/contracts/constructor-this.kz)
+```kurz
+class Range(int Low, int High) {
+    pub Range(int width) : this(0, width) requires width >= 0 ensures High >= Low {
+    }
+}
+
+print(Range(3).High)
+print(Range(-1).High)
+```
+
+Case: [contracts/constructor-reads-field.kz](../corpus/contracts/constructor-reads-field.kz)
+```kurz
+class Account {
+    pub mut int balance = 0
+
+    pub Account(int start) requires balance == 0 {
+        balance = start
+    }
+}
+
+print(Account(5).balance)
 ```
 
 Case: [contracts/data-method.kz](../corpus/contracts/data-method.kz)
@@ -340,6 +401,24 @@ class Exact : Halves {
 
 Halves h = Exact()
 print(h.Half(4))
+```
+
+Case: [contracts/several-requires.kz](../corpus/contracts/several-requires.kz)
+```kurz
+interface Positive {
+    int Scale(int n) requires n > 0
+}
+
+interface Small {
+    int Scale(int n) requires n < 10
+}
+
+class Doubler : Positive, Small {
+    pub int Scale(int n) => n * 2
+}
+
+Positive p = Doubler()
+print(p.Scale(5))
 ```
 
 Case: [contracts/ensures-outcomes.kz](../corpus/contracts/ensures-outcomes.kz)

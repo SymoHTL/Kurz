@@ -118,19 +118,85 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     [InlineData("void Show(int n) ensures result > 0 {\n    print(n)\n}\n\nShow(1)\n", "unknown-name", 1)]
     [InlineData("int Twice(int result) ensures result > 0 => result * 2\n\nprint(Twice(2))\n", "redeclared", 1)]
     [InlineData("int result() => 1\n\nint Twice(int n) ensures result > 0 => n * 2\n\nprint(Twice(2))\n", "redeclared", 3)]
+    [InlineData("class C {\n    pub int result = 1\n\n    pub int F() ensures result > 0 => 2\n}\n\nprint(C().F())\n", "redeclared", 4)]
+    [InlineData("data Refused\n\nvoid | Refused Reset(int n) ensures result > 0 {\n    if n < 0 {\n        return Refused\n    }\n}\n\nprint(1)\n", "unknown-name", 3)]
+    [InlineData("class P {\n    pub int X = 1\n\n    pub P() ensures result > 0 {\n    }\n}\n\nprint(P().X)\n", "unknown-name", 4)]
     public void A_condition_is_read_as_a_check_s_and_result_is_the_result_of_an_ensures_alone(string program, string id, int line)
     {
         // I1: a condition is a `bool`, read as a `check`'s (Y6); `result` stands in an `ensures` of a function that gives a value alone
-        // (the owner, 2026-12-03, issue 662, comment 7372016197, Q5), and where the name means something else there the `ensures` that
-        // names it is `redeclared` (the same comment, Q4)
+        // (the owner, 2026-12-03, issue 662, comment 7372016197, Q5), not of one whose success is `void` nor of a constructor (I4), and
+        // where the name means something else there, a field of the instance among them, the `ensures` that names it is `redeclared` (the
+        // same comment, Q4; assumed: the names that count, a reading of the build)
         Assert.Equal((id, line), Refused(program));
     }
 
-    [Fact]
-    public void A_parameter_named_result_beside_an_ensures_that_does_not_name_it_is_no_error()
+    [Theory]
+    [InlineData("int Twice(int result) ensures true => result * 2\n\nprint(Twice(2))\n")]
+    [InlineData("result = 3\n\nint F(int n) ensures result > n => n + 1\n\nprint(F(1))\nprint(result)\n")]
+    [InlineData("int F(int n) ensures result == n + 1 {\n    result = n + 1\n    return result\n}\n\nprint(F(1))\n")]
+    public void A_name_result_the_ensures_does_not_name_or_does_not_see_is_no_error(string program)
     {
-        // I1: Q4 (b) refuses the `ensures` that names `result`, not the parameter
-        Assert.Empty(Compile("int Twice(int result) ensures true => result * 2\n\nprint(Twice(2))\n").Diagnostics.Items);
+        // I1: Q4 (b) refuses the `ensures` that names `result`, not the parameter; a variable of the top-level code, which a function
+        // does not see (S13), and a variable of the body, which the clause does not see, leave `result` the result (assumed: the build's)
+        Assert.Empty(Compile(program).Diagnostics.Items);
+    }
+
+    [Theory]
+    [InlineData("int F(int result) requires result > 0 => result\n\nprint(F(1))\nprint(F(0))\n", "requires of F: result > 0 (0 > 0)", "contract-result-requires")]
+    [InlineData("void Show(int result) ensures result > 0 {\n    print(result)\n}\n\nShow(1)\nShow(0)\n", "ensures of Show: result > 0 (0 > 0)", "contract-result-void")]
+    public void Where_result_is_no_result_it_is_a_name_as_any_other(string program, string words, string name)
+    {
+        // I1: in a `requires`, and in an `ensures` of a function that gives nothing, `result` reads what the name is there, a parameter
+        // among them, and is `unknown-name` where it is nothing (assumed: a reading of the build)
+        var run = Run(program, name);
+        Assert.Equal(1, run.Code);
+        Assert.Equal($"error: contract-failed at program.kz:1:\n{words}\n", run.Error);
+    }
+
+    [Fact]
+    public void A_condition_ends_before_a_word_of_a_clause_that_follows_a_whole_expression()
+    {
+        // I1: the condition is the longest expression its tokens make, a word `requires` or `ensures` after it opening another clause, and
+        // such a word where an operand stands is a name (assumed: a reading of the build)
+        var run = Run("int F(bool ensures) requires ensures ensures result > 0 => 1\n\nprint(F(true))\nprint(F(false))\n", "contract-words");
+        Assert.Equal(1, run.Code);
+        Assert.Equal(["1"], run.Output);
+        Assert.Equal("error: contract-failed at program.kz:1:\nrequires of F: ensures\n", run.Error);
+    }
+
+    [Fact]
+    public void An_ensures_reads_a_mut_parameter_and_a_field_at_the_return()
+    {
+        // I1, I4: the value at the return, not at the call (assumed: a reading of the build); `ensures-each-return.kz` holds the parameter
+        var run = Run("class Counter {\n    pub mut int n = 0\n\n    pub void Add(int k) ensures n == k {\n        n = n + k\n    }\n}\n\nc = Counter()\nc.Add(2)\nprint(c.n)\nc.Add(3)\n", "contract-field-return");
+        Assert.Equal(1, run.Code);
+        Assert.Equal(["2"], run.Output);
+        Assert.Equal("error: contract-failed at program.kz:4:\nensures of Counter.Add: n == k (5 == 3)\n", run.Error);
+    }
+
+    [Fact]
+    public void Each_side_of_a_comparison_in_a_condition_is_read_once_and_its_value_is_the_one_the_error_shows()
+    {
+        // I2 with Y6: a side whose call has effects runs once at each check, its value kept for the error's words
+        var run = Run("int Tick(mut int k) {\n    k = k + 1\n    return k\n}\n\nint F(int n, mut int calls) requires Tick(mut calls) > n => n\n\nmut count = 0\nprint(F(0, mut count))\nprint(count)\nprint(F(5, mut count))\n", "contract-once");
+        Assert.Equal(1, run.Code);
+        Assert.Equal(["0", "1"], run.Output);
+        Assert.Equal("error: contract-failed at program.kz:6:\nrequires of F: Tick(mut calls) > n (2 > 5)\n", run.Error);
+    }
+
+    [Fact]
+    public void A_condition_whose_call_crashes_raises_that_error_and_a_case_its_call_gives_leaves_the_function()
+    {
+        // I3: a run-time error in a condition is that error at the clause's line, no `contract-failed`; a case a call in it gives leaves
+        // the function as one a call of its body gives (O3), `unlisted-case` where the function lists none (assumed: a reading of the build)
+        var crash = Run("int F(List<int> xs) requires xs[3] > 0 => 1\n\nprint(F([1, 2]))\n", "contract-crash");
+        Assert.Equal(1, crash.Code);
+        Assert.Equal("error: index-out-of-range at program.kz:1\n", crash.Error);
+        const string Find = "data NotFound\n\nint | NotFound Find(int id) {\n    if id == 1 {\n        return 10\n    }\n\n    return NotFound\n}\n\n";
+        var outcome = Run(Find + "int | NotFound F(int id) requires Find(id) > 0 => id\n\nmatch F(1) {\n    int n => print(n)\n    NotFound => print(\"none\")\n}\n\nmatch F(2) {\n    int n => print(n)\n    NotFound => print(\"none\")\n}\n", "contract-outcome");
+        Assert.Equal(0, outcome.Code);
+        Assert.Equal(["1", "none"], outcome.Output);
+        Assert.Equal(("unlisted-case", 11), Refused(Find + "int F(int id) requires Find(id) > 0 => id\n\nprint(F(1))\n"));
     }
 
     [Theory]
@@ -142,20 +208,103 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     [InlineData("data NotFound\n\nint | NotFound F(int n) ensures result > 0 => n\n\nprint(1)\n")]
     public void A_contract_stands_on_a_method_a_constructor_a_method_of_an_interface_and_a_function_with_outcomes(string program)
     {
-        // I4: a function, a method of a class, of a `data` type and of an actor, a constructor and a method of an interface (the owner,
-        // 2026-12-03, issue 662, comment 7372016197, Q7, "Plus interfaces"), and an `ensures` of a function with outcomes, which reads
-        // its success (Q5, "Success only")
+        // I4: a function, a method of a class and of an actor, a constructor and a method of an interface (the owner, 2026-12-03, issue
+        // 662, comment 7372016197, Q7, "Plus interfaces"), a method of a `data` type (assumed: a reading of Q7), and an `ensures` of a
+        // function with outcomes, which reads its success (Q5, "Success only")
         Assert.Empty(Compile(program).Diagnostics.Items);
     }
 
     [Theory]
-    [InlineData("class Cart(mut int Items)\n\nvoid Take(move Cart c) ensures c.Items > 0 {\n}\n\ncart = Cart(1)\nTake(move cart)\n", 3)]
-    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\nclass B {\n    pub int F(int n) => n\n}\n\nclass C : B, I {\n}\n\nI i = C()\nprint(i.F(1))\n", 2)]
-    public void A_contract_this_build_does_not_check_is_not_supported_at_its_clause(string program, int line)
+    [InlineData("class Cart(mut int Items)\n\nvoid Take(move Cart c) ensures c.Items > 0 {\n}\n\ncart = Cart(1)\nTake(move cart)\n", 3, "an `ensures` that reads `c`, a parameter written `move`")]
+    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\nclass B {\n    pub int F(int n) => n\n}\n\nclass C : B, I {\n}\n\nI i = C()\nprint(i.F(1))\n", 2, "a contract on a method of `I` that `C` implements by a method it inherits")]
+    public void A_contract_this_build_does_not_check_is_not_supported_at_its_clause(string program, int line, string words)
     {
         // I4: an `ensures` that reads a parameter written `move`, which the body may have moved, and a contract on a method of an
-        // interface that a class implements by a method it inherits, whose code knows nothing of the interface
+        // interface that a class implements by a method it inherits, whose code knows nothing of the interface; the words name the form
         Assert.Equal(("not supported", line), Refused(program));
+        Assert.Contains(words, Assert.Single(Compile(program).Diagnostics.Items, d => d.IsNotSupported).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_class_that_implements_a_method_by_one_a_base_declares_for_the_same_interface_checks_its_clauses()
+    {
+        // I4: the base's method takes the interface's clauses and checks them where it runs, so a class that names the interface again
+        // and inherits that method is no form this build refuses
+        var run = Run("interface I {\n    int F(int n) requires n > 0\n}\n\nclass B : I {\n    pub int F(int n) => n\n}\n\nclass C : B, I {\n}\n\nI i = C()\nprint(i.F(1))\nprint(i.F(0))\n", "contract-inherited");
+        Assert.Equal(1, run.Code);
+        Assert.Equal(["1"], run.Output);
+        Assert.Equal("error: contract-failed at program.kz:2:\nrequires of I.F: n > 0 (0 > 0)\n", run.Error);
+    }
+
+    private const string TwoInterfaces = "interface I {\n    int F(int n) requires n > 0\n}\n\ninterface J {\n    int F(int n) requires n < 10\n}\n\nclass C : I, J {\n    pub int F(int n) => n\n}\n\nI i = C()\nprint(i.F(5))\n";
+
+    private const string InterfaceAndBase = "interface I {\n    int F(int n) requires n > 0\n}\n\nclass B {\n    pub virtual int F(int n) requires n < 10 => n\n}\n\nclass C : B, I {\n    pub override int F(int n) => n\n}\n\n";
+
+    [Theory]
+    [InlineData(TwoInterfaces, 10)]
+    [InlineData(InterfaceAndBase + "I i = C()\nprint(i.F(5))\n", 10)]
+    [InlineData(InterfaceAndBase + "class D : C {\n    pub override int F(int n) => n + 1\n}\n\nI i = D()\nprint(i.F(5))\n", 10)]
+    public void A_method_that_stands_for_more_than_one_method_with_a_requires_is_refused_where_they_meet(string program, int line)
+    {
+        // I4: a caller that reaches it through one of them would have to meet the `requires` of the others, so that it would ask more of
+        // that caller; `several-requires` at the method that joins them, and at no override of it (assumed: the default of the product
+        // pass of issue 39, comment 7394845821, Q2, against Eiffel's `require else`)
+        Assert.Equal(("several-requires", line), Refused(program));
+        Assert.Contains("stands for `I.F` and ", Compile(program).Diagnostics.Items.Single(d => d.IsError).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\ninterface J {\n    int F(int n) ensures result > 0\n}\n\nclass C : I, J {\n    pub int F(int n) => n\n}\n\nI i = C()\nprint(i.F(5))\n")]
+    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\nclass B : I {\n    pub virtual int F(int n) => n\n}\n\nclass C : B, I {\n    pub override int F(int n) => n + 1\n}\n\nI i = C()\nprint(i.F(1))\n")]
+    public void A_method_that_reaches_one_method_with_a_requires_by_several_paths_takes_it(string program)
+    {
+        // I4: one `requires` among the methods it stands for, of one interface's method that it implements and that its base implements
+        // too, asks a caller nothing more
+        Assert.Empty(Compile(program).Diagnostics.Items);
+    }
+
+    [Theory]
+    [InlineData(0, 10, "ensures of C.F: result > 0 (0 > 0)")]
+    [InlineData(1, 2, "ensures of I.F: result > 1 (1 > 1)")]
+    [InlineData(2, 6, "ensures of B.F: result > 2 (2 > 2)")]
+    public void A_method_checks_its_own_ensures_then_those_of_its_interfaces_then_those_of_its_base(int n, int line, string words)
+    {
+        // I4: its own clauses in the order written, then those it takes, method by method: the methods of the interfaces it implements, in
+        // the order its type names them, then the method it overrides, then the methods those stand for; the first that fails raises, and
+        // the error names the method that writes the clause (assumed: a reading of the build)
+        var run = Run($"interface I {{\n    int F(int n) ensures result > 1\n}}\n\nclass B {{\n    pub virtual int F(int n) ensures result > 2 => n\n}}\n\nclass C : B, I {{\n    pub override int F(int n) ensures result > 0 => n\n}}\n\nI i = C()\nprint(i.F({n}))\n", $"contract-taken-order-{n}");
+        Assert.Equal(1, run.Code);
+        Assert.Equal($"error: contract-failed at program.kz:{line}:\n{words}\n", run.Error);
+    }
+
+    [Fact]
+    public void A_failed_clause_of_a_method_of_a_data_type_names_the_type()
+    {
+        // I4: the error names the type of the method that writes the clause, a `data` type's own and the base's one its override takes
+        // (assumed: a reading of Q7 of comment 7372016197)
+        var own = Run("data Range(int Low, int High) {\n    pub int Width() ensures result >= 0 => High - Low\n}\n\nprint(Range(1, 4).Width())\nprint(Range(4, 1).Width())\n", "contract-data");
+        Assert.Equal(1, own.Code);
+        Assert.Equal(["3"], own.Output);
+        Assert.Equal("error: contract-failed at program.kz:2:\nensures of Range.Width: result >= 0 (-3 >= 0)\n", own.Error);
+        var taken = Run("data B(int X) {\n    pub virtual int F(int n) ensures result > 0 => n\n}\n\ndata C(int Y) : B {\n    pub override int F(int n) => n - 5\n}\n\nprint(C(1, 2).F(9))\nprint(C(1, 2).F(1))\n", "contract-data-override");
+        Assert.Equal(1, taken.Code);
+        Assert.Equal(["4"], taken.Output);
+        Assert.Equal("error: contract-failed at program.kz:2:\nensures of B.F: result > 0 (-4 > 0)\n", taken.Error);
+    }
+
+    [Theory]
+    [InlineData("class P {\n    pub int X = 5\n\n    pub P(int n) requires X == 5 {\n    }\n}\n\nprint(P(1).X)\n", "field-unassigned", 4)]
+    [InlineData("class P(int X) {\n    pub P() : this(5) requires X == 5 {\n    }\n}\n\nprint(P().X)\n", "field-unassigned", 2)]
+    [InlineData("class Box(int V)\n\nclass P {\n    pub Box B = Box(1)\n\n    pub P(int n) requires B.V == 1 {\n    }\n}\n\nprint(P(1).B.V)\n", "field-unassigned", 6)]
+    [InlineData("class P {\n    pub int X = 5\n\n    pub P(int n) requires Big() {\n    }\n\n    pub bool Big() => X > 1\n}\n\nprint(P(1).X)\n", "not supported", 4)]
+    [InlineData("class P {\n    pub int X = 5\n\n    pub P(int n) requires Ok(this) {\n    }\n}\n\nbool Ok(P p) => true\n\nprint(P(1).X)\n", "not supported", 4)]
+    public void A_requires_of_a_constructor_reads_no_field_since_it_is_checked_before_the_constructor_assigns_any(string program, string id, int line)
+    {
+        // I4 with K14: the clause is checked before the constructor runs anything, its defaults and its `: this(...)` among them, so a
+        // field read there is `field-unassigned`, and the instance, through `this` or a method, `not supported`, as before the
+        // constructor assigns every field (assumed: a reading of K14 with the time of the check; the read of a class's field there ended
+        // the program with a fault before this refusal)
+        Assert.Equal((id, line), Refused(program));
     }
 
     [Theory]
@@ -188,7 +337,9 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     public void A_contract_on_a_naked_function_is_not_supported()
     {
         // I4 with R12: a `naked` function's body is its every instruction, so no check stands before it
-        Assert.Equal(("not supported", 1), Refused("naked long Seven() requires true {\n    asm(\"mov eax, 7\", \"ret\")\n}\n\nprint(Seven())\n", ["raw"]));
+        const string Program = "naked long Seven() requires true {\n    asm(\"mov eax, 7\", \"ret\")\n}\n\nprint(Seven())\n";
+        Assert.Equal(("not supported", 1), Refused(Program, ["raw"]));
+        Assert.Contains("a contract on a `naked` function", Assert.Single(Compile(Program, ["raw"]).Diagnostics.Items, d => d.IsNotSupported).Message, StringComparison.Ordinal);
     }
 
     [Theory]

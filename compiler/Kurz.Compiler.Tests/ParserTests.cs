@@ -1873,11 +1873,22 @@ public sealed class ParserTests
         Assert.Empty(Errors("requires = 1\nensures = requires\nprint(ensures)"));
         Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("int Half(int n) requires n >= 0\n{\n    return n / 2\n}"));
 
+        // a clause on a line of its own after the parameters is no clause, the body `braces-required` at the signature's first line, and
+        // a condition runs on past a line that ends in an operator (L4), the body opening on its last line (C1; assumed: the build's)
+        Assert.Equal((ErrorIds.BracesRequired, 1), Errors("int Half(int n)\n    requires n >= 0 {\n    return n / 2\n}")[0]);
+        Assert.Empty(Errors("int Half(int n) requires n >= 0 &&\n    n < 9 ensures result >= 0 {\n    return n / 2\n}"));
+
         // a constructor's clauses stand before its body, after `: this(...)` or `: base(...)` (I4)
         var (classes, refused) = Parse("class Point(int X) {\n    pub Point() : this(0) requires true {\n    }\n}");
         Assert.Empty(refused.Items);
         var constructor = classes.Statements.OfType<TypeDeclaration>().Single().Members!.OfType<ConstructorDeclaration>().Single();
         Assert.Equal([("requires", 2, "true")], constructor.Contracts!.Select(c => (c.Word, c.Line, c.Check.Text)));
+
+        // in a type body, a constructor's clauses before its `:` and its `{` on the line after them are `braces-required` at its first
+        // line, and a method's `{` there is `syntax`, its signature the bodiless form of an interface member (C1, K7; assumed: the build's)
+        Assert.Equal([(ErrorIds.BracesRequired, 2)], Errors("class Point(int X) {\n    pub Point() requires true : this(0) {\n    }\n}"));
+        Assert.Equal([(ErrorIds.BracesRequired, 2)], Errors("class P {\n    pub P(int n) requires n > 0\n    {\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("class P {\n    pub int F(int n) requires n > 0\n    {\n        return n\n    }\n}"));
     }
 
     [Fact]

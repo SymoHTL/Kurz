@@ -25,8 +25,14 @@ an actor body and the block of `every ... run` among them, at the line where the
 block end. It is raised too wherever other text stands where a block's `{` opens, at the line where
 the block should have opened, in the place of `syntax` *(proposed: a reading of the build)*, and a test's
 parameters in parentheses after its name among it, at the line of its name, as for its block *(assumed in §11: a reading
-of the build)*. A function's `requires` and `ensures` after its parameters are its contracts (I1), and its body
-opens on their line. A method signature inside a type body that ends its
+of the build)*. The clauses `requires` and `ensures` of a function, a method or a constructor are its
+contracts (I1, I4): they stand on the line where its parameters end, a constructor's after its `: this(...)`
+or `: base(...)`, a condition running on past a line that ends in an operator (L4), and the body opens on
+the line where the last condition ends. A clause on a line of its own, a constructor's clause before its
+`:`, and a `{` on the line after the clauses are `braces-required` at the first line of the signature
+for a function outside a type body and at the constructor's for a constructor, and a method's `{` on the
+line after its clauses is `syntax`, its signature the bodiless form of an interface member (K7)
+*(assumed: a reading of the build)*. A method signature inside a type body that ends its
 line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)
 (the owner, 2026-10-10).
 
