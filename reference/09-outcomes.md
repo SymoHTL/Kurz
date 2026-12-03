@@ -1136,6 +1136,28 @@ Save(1) else {
 }
 ```
 
+Case: [outcomes/else-arm-match-mixed.kz](../corpus/outcomes/else-arm-match-mixed.kz)
+```kurz
+// where the call's success is another type and one arm of the `match` that opens an arm of `else` is an expression, the `match` is a value, and an arm of it that gives none is `syntax` at that arm
+data Bad
+
+int | Bad Get(int n) {
+    if n == 1 {
+        return Bad
+    }
+
+    return n
+}
+
+x = Get(1) else {
+    Bad => match 1 {
+        1 => 5
+        else => print(2)
+    }
+}
+print(x)
+```
+
 Case: [outcomes/else-partial.kz](../corpus/outcomes/else-partial.kz)
 ```kurz
 data NotFound
