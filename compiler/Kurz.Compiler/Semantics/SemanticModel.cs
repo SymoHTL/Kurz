@@ -499,9 +499,11 @@ public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadO
 /// <summary>
 /// Z1, Z5: a statement of a <c>parallel</c> block as the checker read it, which runs as the block of an <c>attempt</c> runs: the
 /// variables from before the block it reads, in the order of their first read, which it takes as copies (section 6, "Copy in, take
-/// over out"), and the variables it declares at its own level, which stand after the block (Z2).
+/// over out"), the variables it declares at its own level, which stand after the block (Z2), and those of its captures it takes with
+/// <c>move</c>, whose instance it takes with no copy (Z5; section 6, "Reads and memory", the owner, 2026-12-03, issue 717, comment
+/// 7372016977, "No copy, as Rust").
 /// </summary>
-public sealed record ParallelStatement(IReadOnlyList<VariableSymbol> Captures, IReadOnlyList<VariableSymbol> Declares);
+public sealed record ParallelStatement(IReadOnlyList<VariableSymbol> Captures, IReadOnlyList<VariableSymbol> Declares, IReadOnlySet<VariableSymbol> Moves);
 
 /// <summary>
 /// N5: the value a call after <c>?.</c> or <c>?[</c> is called on, the value of <paramref name="Of"/>'s case other than <c>null</c>,
@@ -945,6 +947,9 @@ public sealed class SemanticModel
             }
         }
     }
+
+    /// <summary>Z5: a variable a statement of a <c>parallel</c> block takes with <c>move</c>, whose place the block empties (<see cref="IsMoved"/>).</summary>
+    internal void RecordTaken(VariableSymbol variable) => movedVariables.Add(variable);
 
     internal void RecordSecondName(ForInStatement loop) => secondNames[loop.Second!] = loop;
 

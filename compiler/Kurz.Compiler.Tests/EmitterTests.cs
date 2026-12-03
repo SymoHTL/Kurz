@@ -219,6 +219,34 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_statement_that_takes_a_variable_with_move_is_handed_it_in_place_where_it_runs_in_the_top_level_code()
+    {
+        // Z5 (section 6, the owner, 2026-12-03, issue 717, comments 7372016977, "No copy, as Rust", and 7374631941, "Walk at start"): the
+        // code around a statement that takes `cart` with `move` asks where it runs (`ParallelInPlace`), and there its heap puts off the
+        // frees of blocks of other heaps (`HeapDefers`) and the instance is walked where it stands (`adopt.into`), else copied; the block's
+        // end frees what the statement put off (`HeapDeferred`) before it takes the statement's heap. A statement that takes `cart` with
+        // `copy` does none of it
+        const string program = "class Cart(mut int Items)\n\nint Count(Cart c) => c.Items\n\ncart = Cart(2)\nparallel {\n    n = Count(@ cart)\n    m = 1\n}\n\nprint(n + m)\n";
+        string Main(string word)
+        {
+            var ir = Emit(program.Replace("@", word, StringComparison.Ordinal)).Ir;
+            var start = ir.IndexOf("define internal void @kz.main()", StringComparison.Ordinal);
+            Assert.True(start >= 0, "no kz.main in the IR");
+            return ir[start..ir.IndexOf("\n}", start, StringComparison.Ordinal)];
+        }
+
+        var moved = Main("move");
+        var copied = Main("copy");
+        foreach (var name in new[] { "ParallelInPlace", "HeapDefers", "adopt.into.", "HeapDeferred" })
+        {
+            Assert.Contains(name, moved, StringComparison.Ordinal);
+            Assert.DoesNotContain(name, copied, StringComparison.Ordinal);
+        }
+
+        Assert.True(moved.LastIndexOf("HeapDeferred", StringComparison.Ordinal) < moved.LastIndexOf("HeapTake", StringComparison.Ordinal), "the frees put off come before the heap is taken");
+    }
+
+    [Fact]
     public void An_instruction_after_a_nested_statement_carries_the_line_of_the_statement_around_it()
     {
         // compiler/README.md: the line of each statement on the instructions emitted for it, so that the back edge of a loop, emitted
