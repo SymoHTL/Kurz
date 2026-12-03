@@ -465,7 +465,8 @@ public sealed partial class Checker
     /// <c>else</c> with a <c>void</c> success is a statement (O10), so that <c>retry</c>'s template takes a body with no value (C11, J14;
     /// record section 9, the owner, 2026-12-02, issue 39, comment 7358749269 (Q3), "State the build's (Recommended)"). The <c>else</c> so
     /// read follows a call or an <c>attempt</c>, and a <c>Crashed</c> that such an <c>attempt</c> leaves with no <c>else</c> stays a case no
-    /// arm lists, at the <c>break</c>, where the code around the <c>loop</c> does not pass it on (O9, O3, O1, O2).
+    /// arm lists, at the <c>break</c>, where the code around the <c>loop</c> does not pass it on (O9, O3, O1, O2; assumed beyond the top
+    /// level and a <c>void</c> function: the build's reading).
     /// A <c>break</c> with no value in a <c>loop</c> is kept for the loop to read.
     /// </summary>
     private void CheckBreakValue(BreakStatement b, LoopExits loop)

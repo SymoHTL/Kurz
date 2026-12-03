@@ -1227,9 +1227,11 @@ of `else` with a `void` success is a statement (O10), so that `retry`'s template
 value (J14), and such a `break` stands beside breaks that give values, while a `break` with no value
 beside them stays `break-value`; a `Crashed` that such a `break` of an `attempt` leaves, with no `else`
 that takes it, stays a case no arm lists, `unlisted-case` at the `break`, wherever the code around the
-`loop` does not pass it on: at the top level (O9) and in a function of any success type whose return
-type does not list it (O3, O1), while a function whose return type lists it passes it on (O2) (§9, the
-owner, 2026-12-02, issue 39, comment 7358749269, Q3, "State the build's (Recommended)").
+`loop` does not pass it on: at the top level (O9) and in a `void` function (O3, O1) (§9, the owner,
+2026-12-02, issue 39, comment 7358749269, Q3, "State the build's (Recommended)"), and in a function of
+any other success type whose return type does not list it (O3, O1), while a function whose return type
+lists it passes it on (O2) *(assumed, §9: the build's reading beyond the top level and the `void`
+function that question named)*.
 
 Case: [control/loop-value.kz](../corpus/control/loop-value.kz)
 ```kurz

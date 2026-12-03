@@ -2017,6 +2017,13 @@ public sealed class CheckerTests
         // a `break` of a value (J14: `retry`'s template; record section 9, the owner, issue 39, comment 7358749269, Q3, "State the build's")
         Clean("void Note() {\n}\nloop {\n    break Note()\n}");
         Clean("void Note() {\n}\nmut n = 0\nloop {\n    n = n + 1\n    if n == 2 {\n        break Note()\n    }\n    break n\n}");
+
+        // a `Crashed` that such a `break` of an `attempt` with no `else` leaves stays a case no arm lists, `unlisted-case` at the `break`,
+        // in a function of any success type whose return type does not list it (O3, O1), while a function whose return type lists it
+        // passes it on (O2) (assumed: the build's reading beyond the top level and the `void` function that Q3 of that comment named)
+        const string boom = "data Bad(string Why)\n\nvoid Boom() {\n    throw Bad(\"boom\")\n}\n\n";
+        Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "int Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nprint(Count())\n"));
+        Assert.Empty(ErrorsSeeingStd(boom + "int | Crashed<Bad | RuntimeError> Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nr = Count() else {\n    Crashed<Bad | RuntimeError> c => 0\n}\nprint(r)\n"));
     }
 
     [Fact]
@@ -9194,7 +9201,7 @@ public sealed class CheckerTests
     [InlineData(13, "J14", "x = retry 2 {\n    1\n} else {\n    0\n}\nprint(x)\n")]
     [InlineData(13, "J14", "retry 2 {\n    print(1)\n} else {\n    print(0)\n}\n")]
     [InlineData(13, "J15", "every 30s {\n    print(1)\n}\n")]
-    [InlineData(13, "U30","c = spawn Counter() on crash (c) {\n    stop\n}\nprint(c.Get())\n")]
+    [InlineData(13, "U30", "c = spawn Counter() on crash (c) {\n    stop\n}\nprint(c.Get())\n")]
     [InlineData(14, "U4, F11", "c = spawn Counter()\nf = c.Get\nprint(f())\n")]
     public void A_message_or_a_spawn_where_the_build_makes_none_is_not_supported(int line, string rule, string program)
     {
