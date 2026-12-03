@@ -1060,10 +1060,10 @@ print(pet == Cat("Tom"))
 The body of a named union holds methods, `pub` or seen inside the union alone as any member is (F9),
 and a method reaches the case of the union's value by a `match` on `this`, which lists every case
 (O8); inside the body a method calls another by its name alone, as in a class body (K7). A member
-that every case has is no member of the union: `pet.Name`, where each case has a `Name`, is
-`type-mismatch` (§4, the owner, 2026-12-03, issue 720, comment 7374070073, Q2, "match on this", as
+that every case has is no member of the union: `pet.Name`, where each case has a `Name`, is a
+compile error (§4, the owner, 2026-12-03, issue 720, comment 7374070073, Q2, "match on this", as
 Rust's `match self` and C# 15's `switch` over the union's value, against a member common to every
-case called on the union itself). A named union has no field, so a field in its body is the compile
+case called on the union itself), `type-mismatch` *(assumed, §4: the id, which no answer named)*. A named union has no field, so a field in its body is the compile
 error `syntax`, and its methods read `this` and never change it *(assumed, §4: no field, as the body
 of a C# 15 union has no instance field, and the id, as for text no rule gives a meaning (E4), which
 no answer named)*.
