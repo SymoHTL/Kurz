@@ -1804,15 +1804,37 @@ public sealed class ParserTests
     }
 
     [Fact]
-    public void A_contract_or_a_test_s_parameters_over_two_lines_are_braces_required_at_the_first_line()
+    public void A_test_s_parameters_over_two_lines_are_braces_required_at_the_line_of_its_name()
     {
-        // C1: `requires` after a function's parameters is `braces-required` at the first line of its signature, as for its body
-        // (proposed: a reading of the build), and a test's parameters after its name at the line of its name, as for its block
-        // (assumed in record section 11: a reading of the build), where the parameters run over two lines; for the test the line of
-        // the name is the error's, and the recovery passes over the second line inside the parentheses, so that the error stays the
-        // construct's one (E1, issue 702)
-        Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("int Half(int n,\n    int m) requires n >= 0 {\n    return n / 2\n}"));
+        // C1: a test's parameters after its name are `braces-required` at the line of its name, as for its block (assumed in record
+        // section 11: a reading of the build), where the parameters run over two lines; the recovery passes over the second line
+        // inside the parentheses, so that the error stays the construct's one (E1, issue 702)
         Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("test \"halves\" (int n,\n    int m) {\n    check n / 2 <= n\n}"));
+    }
+
+    [Fact]
+    public void A_function_s_contracts_stand_after_its_parameters_on_the_line_where_they_end()
+    {
+        // I1: `requires` and `ensures` after the parameters, any number of each in any order, each with the line of its word and
+        // its condition's text as written; a `=>` after a condition opens the expression body, and a signature over two lines
+        // takes them on its last line
+        var (tree, diagnostics) = Parse("int Half(int n,\n    int m) requires n >= 0 ensures result * 2 <= n requires m != 0 => n / 2");
+        Assert.Empty(diagnostics.Items);
+        var f = tree.Statements.OfType<FunctionDeclaration>().Single();
+        Assert.Equal([("requires", 2, "n >= 0"), ("ensures", 2, "result * 2 <= n"), ("requires", 2, "m != 0")], f.Contracts!.Select(c => (c.Word, c.Line, c.Check.Text)));
+        Assert.NotNull(f.ExpressionBody);
+        Assert.Null(Parse("int One() => 1").Program.Statements.OfType<FunctionDeclaration>().Single().Contracts);
+
+        // the words are names everywhere else (I1), and a body on the line after them is `braces-required` at the signature's first
+        // line, as for every function's body (C1)
+        Assert.Empty(Errors("requires = 1\nensures = requires\nprint(ensures)"));
+        Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("int Half(int n) requires n >= 0\n{\n    return n / 2\n}"));
+
+        // a constructor's clauses stand before its body, after `: this(...)` or `: base(...)` (I4)
+        var (classes, refused) = Parse("class Point(int X) {\n    pub Point() : this(0) requires true {\n    }\n}");
+        Assert.Empty(refused.Items);
+        var constructor = classes.Statements.OfType<TypeDeclaration>().Single().Members!.OfType<ConstructorDeclaration>().Single();
+        Assert.Equal([("requires", 2, "true")], constructor.Contracts!.Select(c => (c.Word, c.Line, c.Check.Text)));
     }
 
     [Fact]

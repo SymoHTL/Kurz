@@ -1716,8 +1716,9 @@ public sealed partial class Parser
                 }
             }
 
+            var contracts = ParseContracts(); // I4: before the body, as a function's
             var body = ParseBlockAfter(name.Line, "the constructor");
-            return new ConstructorDeclaration(start.Line, modifiers, name.Text, parameters, thisArguments, baseArguments, body);
+            return new ConstructorDeclaration(start.Line, modifiers, name.Text, parameters, thisArguments, baseArguments, body, contracts);
         }
 
         var type = ParseType();
@@ -1802,21 +1803,22 @@ public sealed partial class Parser
             // checker's (U41; assumed: T11 of comment 6967625156)
             Advance();
             within = PolicyValue("a number literal after `within`, `within 2s` (U41)");
-            if (!At(TokenKind.Arrow) && !At(TokenKind.LeftBrace) && !EndsStatement())
+            if (!At(TokenKind.Arrow) && !At(TokenKind.LeftBrace) && !EndsStatement() && !AtContract())
             {
                 throw Fail("the body after the number literal of `within`, which stands alone (U41)");
             }
         }
 
+        var contracts = ParseContracts();
         if (Match(TokenKind.Arrow))
         {
             SkipNewlines();
-            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, ParseExpression(), null, Within: within);
+            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, ParseExpression(), null, Within: within, Contracts: contracts);
         }
 
         if (At(TokenKind.LeftBrace))
         {
-            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, ParseBlock(), Within: within);
+            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, ParseBlock(), Within: within, Contracts: contracts);
         }
 
         if (typeName is not null && EndsStatement())
@@ -1824,12 +1826,50 @@ public sealed partial class Parser
             // C1, last sentence, which records the owner's choice of 2026-10-10: "A method signature inside a type body that ends its
             // line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)"; whether this kind
             // of body may hold the form is the checker's
-            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, null, Within: within);
+            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, null, Within: within, Contracts: contracts);
         }
 
         // C1: the body of a function outside a type body opens on the first line of its signature; one on the next line, one that
         // is missing (E1: an error of the whole construct) or a statement in its place is `braces-required` there
-        return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, ParseBlockAfter(line, "the body of a function"), Within: within);
+        return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, ParseBlockAfter(line, "the body of a function"), Within: within, Contracts: contracts);
+    }
+
+    /// <summary>I1: whether the word of a contract, <c>requires</c> or <c>ensures</c>, stands here, after a signature's parameters.</summary>
+    private bool AtContract() => Current is { Kind: TokenKind.Name, Text: "requires" or "ensures" };
+
+    /// <summary>
+    /// I1: the contracts after a function's parameters, on the line of its signature and before its body, <c>requires condition</c>
+    /// and <c>ensures condition</c>, any number of each in any order, null where none stands. Each condition is read as a
+    /// <c>check</c>'s is, with its text as written (Y6), and as the condition of a header is (<see cref="Header"/>), so that the
+    /// <c>{</c> after it opens the body, and with no lambda at its top, so that the <c>=&gt;</c> after it opens an expression body as
+    /// the <c>=&gt;</c> after the operand of an <c>asm</c> splits it (R11); inside brackets a lambda stands as anywhere. The words
+    /// are names everywhere else (I1; assumed: section 13, words only where their form stands).
+    /// </summary>
+    private List<ContractClause>? ParseContracts()
+    {
+        List<ContractClause>? contracts = null;
+        while (AtContract())
+        {
+            var word = Advance();
+            var first = index;
+            var savedNoLambda = noLambda;
+            noLambda = true;
+            headers++;
+            Expression condition;
+            try
+            {
+                condition = ParseExpression();
+            }
+            finally
+            {
+                headers--;
+                noLambda = savedNoLambda;
+            }
+
+            (contracts ??= []).Add(new ContractClause(word.Line, word.Text == "ensures", new AssertionStatement(word.Line, condition, WrittenBetween(first, index - 1))));
+        }
+
+        return contracts;
     }
 
     private List<TypeParameter> ParseTypeParameters()

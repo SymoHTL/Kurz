@@ -23,10 +23,10 @@ function outside a type body or of a constructor, and the line of its name for t
 cases or rules for; the rule holds for every other block of the record, an `attempt` or `retry` block,
 an actor body and the block of `every ... run` among them, at the line where the words before the
 block end. It is raised too wherever other text stands where a block's `{` opens, at the line where
-the block should have opened, in the place of `syntax` *(proposed: a reading of the build)*, a test's
+the block should have opened, in the place of `syntax` *(proposed: a reading of the build)*, and a test's
 parameters in parentheses after its name among it, at the line of its name, as for its block *(assumed in §11: a reading
-of the build)*, and `requires` or `ensures` after a function's parameters, at the first line of its signature, as for
-its body *(proposed: a reading of the build)*. A method signature inside a type body that ends its
+of the build)*. A function's `requires` and `ensures` after its parameters are its contracts (I1), and its body
+opens on their line. A method signature inside a type body that ends its
 line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)
 (the owner, 2026-10-10).
 
@@ -80,28 +80,6 @@ if x > 5
 {
     print("big")
 }
-```
-
-Case: [source/proof-requires.kz](../corpus/source/proof-requires.kz)
-```kurz
-// no rule of the reference reads a contract, so `requires` after the parameters stands where the body's brace stands, which C1
-// makes `braces-required` where other text stands in the place of a block's `{`
-int Half(int n) requires n >= 0 {
-    return n / 2
-}
-
-print(Half(4))
-```
-
-Case: [source/proof-ensures.kz](../corpus/source/proof-ensures.kz)
-```kurz
-// no rule of the reference reads a contract, so `ensures` after the parameters stands where the body's brace stands, which C1
-// makes `braces-required` where other text stands in the place of a block's `{`
-int Half(int n) ensures result >= 0 {
-    return n / 2
-}
-
-print(Half(4))
 ```
 
 Case: [source/proof-test-parameters.kz](../corpus/source/proof-test-parameters.kz)

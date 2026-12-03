@@ -249,6 +249,7 @@ public sealed partial class Checker
         _ when (f.Modifiers & ~(Modifiers.Pub | Modifiers.Mut | Modifiers.Virtual | Modifiers.Override)) != 0 => $"the modifier `{(f.Modifiers & ~(Modifiers.Pub | Modifiers.Mut | Modifiers.Virtual | Modifiers.Override)).ToString().ToLowerInvariant()}` of a method of a data type (D16, F9)",
         { Name: "Text" } when (f.Modifiers & Modifiers.Mut) != 0 => "a `mut` method named `Text` of a data type (D16, A5)",
         _ when f.TypeParameters.Count > 0 => "a method with type parameters of its own (section 4, T19)",
+        { Contracts: not null } => "a contract on a method of a data type (I4)",
         _ => null,
     };
 

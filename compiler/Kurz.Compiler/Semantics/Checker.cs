@@ -564,6 +564,7 @@ public sealed partial class Checker
         MakeCopies();
         CheckReferenceCycles(); // R2, R4, R9: after every body, the copies' among them, when the lambdas of the file are known
         RefuseRetryMessages(); // J14: after every body, whose calls it reads
+        RefuseContractMessages(); // I3: as J14
     }
 
     /// <summary>
@@ -908,7 +909,7 @@ public sealed partial class Checker
 
             foreach (var call in CallsIn(first.Body))
             {
-                if (Message(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is { } through)
+                if (ActorMessage(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is { } through)
                 {
                     NotSupported(call.Line, through.Length == 0
                         ? "a message to an actor in the block of `retry`, whose attempts' calls no rule tells apart (J14, section 14)"
@@ -916,52 +917,56 @@ public sealed partial class Checker
                 }
             }
         }
+    }
 
-        static List<CallExpression> CallsIn(Statement s)
+    /// <summary>Every call of a statement, those of its lambdas among them.</summary>
+    private static List<CallExpression> CallsIn(Statement s)
+    {
+        var calls = new List<CallExpression>();
+        SyntaxCopy.Walk(s, e =>
+        {
+            if (e is CallExpression c)
+            {
+                calls.Add(c);
+            }
+        });
+        return calls;
+    }
+
+    /// <summary>
+    /// J14, I3: the empty text for a message to an actor the call sends itself, the name of the function or the method of the file it
+    /// calls that sends one at any depth, null for none.
+    /// </summary>
+    private string? ActorMessage(CallExpression call, HashSet<FunctionSymbol> seen)
+    {
+        if (!model.HasCall(call))
+        {
+            return null;
+        }
+
+        var info = model.CallOf(call);
+        if (info.Kind is CallKind.ActorCall or CallKind.ActorSend)
+        {
+            return string.Empty;
+        }
+
+        if (info.Kind is CallKind.Function or CallKind.Method or CallKind.DataMethod && info.Function is { Declaration: { } d } f && seen.Add(f))
         {
             var calls = new List<CallExpression>();
-            SyntaxCopy.Walk(s, e =>
+            SyntaxCopy.Walk(d, e =>
             {
                 if (e is CallExpression c)
                 {
                     calls.Add(c);
                 }
             });
-            return calls;
+            if (calls.Any(c => ActorMessage(c, seen) is not null))
+            {
+                return f.Name; // `seen` keeps a call of itself, at any depth, from walking it again
+            }
         }
 
-        // the empty text for a message the call sends itself, the name of the function it calls that sends one, null for none
-        string? Message(CallExpression call, HashSet<FunctionSymbol> seen)
-        {
-            if (!model.HasCall(call))
-            {
-                return null;
-            }
-
-            var info = model.CallOf(call);
-            if (info.Kind is CallKind.ActorCall or CallKind.ActorSend)
-            {
-                return string.Empty;
-            }
-
-            if (info.Kind is CallKind.Function or CallKind.Method or CallKind.DataMethod && info.Function is { Declaration: { } d } f && seen.Add(f))
-            {
-                var calls = new List<CallExpression>();
-                SyntaxCopy.Walk(d, e =>
-                {
-                    if (e is CallExpression c)
-                    {
-                        calls.Add(c);
-                    }
-                });
-                if (calls.Any(c => Message(c, seen) is not null))
-                {
-                    return f.Name; // `seen` keeps a call of itself, at any depth, from walking it again
-                }
-            }
-
-            return null;
-        }
+        return null;
     }
 
     /// <summary>J7: a free name of the template that a variable or a member around the use takes is <c>unknown-name</c> at the use (rule 6, Q26 (a)).</summary>
@@ -2586,6 +2591,11 @@ public sealed partial class Checker
         var d = f.Declaration!;
         if ((d.Modifiers & Modifiers.Naked) != 0)
         {
+            if (d.Contracts is [var first, ..])
+            {
+                NotSupported(first.Line, "a contract on a `naked` function, whose body is the function's every instruction (I4, R12)");
+            }
+
             CheckNakedBody(f); // R12
             return;
         }
@@ -2597,6 +2607,7 @@ public sealed partial class Checker
         }
 
         ViewParameters(f);
+        CheckContracts(f, d); // I1 to I3
         var returnType = f.ReturnType;
         if (d.ExpressionBody is not null)
         {

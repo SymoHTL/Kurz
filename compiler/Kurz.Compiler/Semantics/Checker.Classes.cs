@@ -133,6 +133,8 @@ public sealed partial class Checker
                     return (f.Line, "a method of an interface with type parameters of its own (section 4, T19)");
                 case FunctionDeclaration f when f.Parameters.Any(p => p.Default is not null):
                     return (f.Line, "a default of a parameter of a method of an interface (K7, F12)");
+                case FunctionDeclaration { Contracts: [var clause, ..] }:
+                    return (clause.Line, "a contract on a method of an interface, whose implementations' contracts section 14 leaves open (I4)");
                 case FunctionDeclaration:
                     break;
                 default:
@@ -169,6 +171,8 @@ public sealed partial class Checker
                     return (c.Line, $"the modifier `{(c.Modifiers & ~Modifiers.Pub).ToString().ToLowerInvariant()}` of a constructor (K14, F9)");
                 case ConstructorDeclaration c when c.Parameters.FirstOrDefault(p => p.Mut) is { } p:
                     return (p.Line, "a `mut` parameter of a constructor (K14, M7)");
+                case ConstructorDeclaration { Contracts: [var contract, ..] }:
+                    return (contract.Line, "a contract on a constructor (I4)");
                 case ConstructorDeclaration:
                     break; // K14: read with the class (ResolveConstructors, CheckConstructorBodies)
                 case FunctionDeclaration { Property: true } f when (f.Modifiers & Modifiers.Static) != 0:
@@ -179,6 +183,8 @@ public sealed partial class Checker
                     return (f.Line, $"the modifier `extern` of a {(f.Property ? "property" : "method")} (K7, R16)");
                 case FunctionDeclaration f when f.TypeParameters.Count > 0:
                     return (f.Line, "a method with type parameters of its own (section 4, T19)");
+                case FunctionDeclaration { Contracts: [var clause, ..] }:
+                    return (clause.Line, "a contract on a method of a class (I4)");
                 case FunctionDeclaration:
                     break;
                 default:

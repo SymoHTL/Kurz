@@ -637,8 +637,11 @@ public sealed partial class Emitter
             }
         }
 
+        EmitContracts(d); // I2: every `requires` on entry, the `ensures` at each return
+
         // U12: a parameter written `move` is the function's, which lets go of it where it leaves (section 6)
         OwningMoved(f.Parameters.Select((p, i) => (p, i)).Where(x => x.p.Move).Select(x => (Model.DeclarationOf(d.Parameters[x.i]), Sub(x.p.Type))), () => EmitBody(d.ExpressionBody, d.BlockBody, d.Line));
+        ensuring.Remove(fn);
         End();
     }
 
@@ -687,6 +690,7 @@ public sealed partial class Emitter
     {
         if (Types.IsVoid(returnType))
         {
+            Ensure(null); // I2
             Leaving(0, 0);
             ReturnRaw(null);
             return;
@@ -701,6 +705,7 @@ public sealed partial class Emitter
         }
 
         var converted = Convert(value ?? throw new InvalidOperationException($"a return without a value at line {line}"), type, returnType, line);
+        Ensure(converted); // I2: before the function lets go of what the clauses read
         Leaving(0, 0);
         ReturnRaw(converted);
     }

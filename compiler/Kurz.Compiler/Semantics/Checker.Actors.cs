@@ -179,6 +179,8 @@ public sealed partial class Checker
                     return (f.Line, "a `static` method of an actor (U1)");
                 case FunctionDeclaration f when (f.Modifiers & ~Modifiers.Pub) != 0:
                     return (f.Line, $"the modifier `{(f.Modifiers & ~Modifiers.Pub).ToString().ToLowerInvariant()}` of an actor's method (U9)");
+                case FunctionDeclaration { Contracts: [var contract, ..] }:
+                    return (contract.Line, "a contract on an actor's method, whose failure crashes the caller or the actor as the owner picks (I4)");
                 default:
                     break;
             }

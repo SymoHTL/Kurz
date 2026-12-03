@@ -813,6 +813,11 @@ public sealed class ThrowSets
             walk.Optional(parameter.Default);
         }
 
+        foreach (var clause in declaration.Contracts ?? [])
+        {
+            walk.Statement(clause.Check); // I2: a condition of a contract runs in the function, a `requires` on entry and an `ensures` at each return
+        }
+
         walk.Optional(declaration.ExpressionBody);
         if (declaration.BlockBody is { } block)
         {
