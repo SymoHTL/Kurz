@@ -182,7 +182,11 @@ public sealed record AttemptExpression(int Line, string Word, Block Body) : Expr
 /// <c>loop { ... }</c>, the block that repeats until a <c>break</c> leaves it, whose <c>break</c> may give it a value (C11), as Rust's
 /// <c>loop</c>; it stands as a statement and where a value does.
 /// </summary>
-public sealed record LoopExpression(int Line, Block Body) : Expression(Line);
+public sealed record LoopExpression(int Line, Block Body) : Expression(Line)
+{
+    /// <summary>The label written before it on its line, <c>outer: loop { }</c>, which a <c>break</c> or a <c>continue</c> names (C12); null without one.</summary>
+    public string? Label { get; init; }
+}
 
 /// <summary>
 /// J11: a use of a keyword where an expression stands, <paramref name="Expansion"/> the block its template fills (J4), whose last
@@ -278,14 +282,22 @@ public sealed record ExpressionStatement(int Line, Expression Expression) : Stat
 public sealed record IfStatement(int Line, Expression Condition, Block Then, Statement? Else) : Statement(Line);
 
 /// <summary><c>while condition { }</c> (C5).</summary>
-public sealed record WhileStatement(int Line, Expression Condition, Block Body) : Statement(Line);
+public sealed record WhileStatement(int Line, Expression Condition, Block Body) : Statement(Line)
+{
+    /// <summary>The label written before it on its line, <c>outer: while ... { }</c> (C12); null without one.</summary>
+    public string? Label { get; init; }
+}
 
 /// <summary>
 /// <c>for name in collection { }</c> (C6, C8), and <c>for key, value in map { }</c>, whose second name is <paramref name="Second"/> (C6);
 /// <paramref name="Arms"/> are those of an <c>else</c> after the block, which handles the cases its collection fails with (S16), null without one,
 /// and <paramref name="ElseLine"/> is the line of that <c>else</c> keyword, 0 without one.
 /// </summary>
-public sealed record ForInStatement(int Line, string Variable, int VariableLine, Expression Collection, Block Body, LoopName? Second = null, IReadOnlyList<MatchArm>? Arms = null, int ElseLine = 0) : Statement(Line);
+public sealed record ForInStatement(int Line, string Variable, int VariableLine, Expression Collection, Block Body, LoopName? Second = null, IReadOnlyList<MatchArm>? Arms = null, int ElseLine = 0) : Statement(Line)
+{
+    /// <summary>The label written before it on its line, <c>outer: for ... in ... { }</c> (C12); null without one.</summary>
+    public string? Label { get; init; }
+}
 
 /// <summary>The second name of <c>for key, value in map { }</c>, which takes an entry's value (C6).</summary>
 public sealed record LoopName(int Line, string Name) : Node(Line);
@@ -298,10 +310,17 @@ public sealed record BreakStatement(int Line) : Statement(Line)
 {
     /// <summary>The value of <c>break v</c>, written on the line of <c>break</c>; null for a <c>break</c> alone.</summary>
     public Expression? Value { get; init; }
+
+    /// <summary>The label of <c>break outer</c>, the loop around it that carries it, which it leaves (C12); null for the innermost loop.</summary>
+    public string? Label { get; init; }
 }
 
-/// <summary><c>continue</c> (C7).</summary>
-public sealed record ContinueStatement(int Line) : Statement(Line);
+/// <summary><c>continue</c> (C7), or <c>continue outer</c>, which goes on with the loop around it that carries <see cref="Label"/> (C12).</summary>
+public sealed record ContinueStatement(int Line) : Statement(Line)
+{
+    /// <summary>The label of <c>continue outer</c>; null for the innermost loop.</summary>
+    public string? Label { get; init; }
+}
 
 /// <summary><c>return</c> with or without a value (F3).</summary>
 public sealed record ReturnStatement(int Line, Expression? Value) : Statement(Line);

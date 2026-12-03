@@ -861,6 +861,8 @@ public sealed partial class Emitter
                 EmitForIn(f);
                 break;
             case BreakStatement b:
+            {
+                var left = Jumped(b);
                 if (b.Value is { } dropped && Types.IsVoid(TypeOf(dropped)))
                 {
                     EmitEffect(dropped, b.Line); // C11: a call with a `void` success in a `loop` used as a statement, which gives it no value (J14)
@@ -869,7 +871,7 @@ public sealed partial class Emitter
                 {
                     // C11: the value goes into the slot of the `loop` before the jump lets go of the temporaries and the variables of its
                     // body, which the value may have been read from; a guarded block's function holds no slot of its caller's
-                    if (!loopValues.TryGetValue((fn, loops.Peek().Break), out var target))
+                    if (!loopValues.TryGetValue((fn, left.Break), out var target))
                     {
                         throw Unsupported(b.Line, "a `break` with a value out of a guarded block (C11)");
                     }
@@ -877,13 +879,18 @@ public sealed partial class Emitter
                     InRegion(() => fn.Emit($"store {Ir(target.Type)} {Convert(Owned(given), TypeOf(given), target.Type, b.Line)}, ptr {target.Slot}"));
                 }
 
-                Leaving(loops.Peek().Regions, loops.Peek().Scopes);
-                fn.Branch(loops.Peek().Break);
+                Leaving(left.Regions, left.Scopes);
+                fn.Branch(left.Break);
                 break;
-            case ContinueStatement:
-                Leaving(loops.Peek().Regions, loops.Peek().Scopes);
-                fn.Branch(loops.Peek().Continue);
+            }
+
+            case ContinueStatement c:
+            {
+                var next = Jumped(c);
+                Leaving(next.Regions, next.Scopes);
+                fn.Branch(next.Continue);
                 break;
+            }
             case ReturnStatement r:
                 if (r.Value is null)
                 {
@@ -1135,6 +1142,22 @@ public sealed partial class Emitter
     }
 
     private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// C7, C12: the loop a <c>break</c> or a <c>continue</c> leaves or goes on with, the one its label names among the loops around it, which
+    /// the checker counted. A guarded block's function holds the loop around its call as one entry and none further out, so a jump to a loop
+    /// further out is <c>not supported</c>.
+    /// </summary>
+    private (string Break, string Continue, int Regions, int Scopes) Jumped(Statement jump)
+    {
+        var depth = Model.JumpDepth(jump);
+        if (depth >= loops.Count)
+        {
+            throw Unsupported(jump.Line, "a `break` or a `continue` with a label out of a guarded block to a loop around the loop the block stands in (C12)");
+        }
+
+        return loops.ElementAt(depth);
+    }
 
     /// <summary>C8, C6: a range runs its numbers in order, both ends read once, an end below the start the exception before the first round; a list its items (<see cref="EmitForInList"/>); S16: a file its lines (<see cref="EmitForInLines"/>); a loop over `T.Fields` its passes (T33); a `for` over anything else is not emitted.</summary>
     private void EmitForIn(ForInStatement f)

@@ -593,9 +593,54 @@ public sealed partial class Parser
         }
     }
 
+    /// <summary>
+    /// C12: the labels of the loops around the code being read, the innermost last, lambdas and functions between them included, against
+    /// which a name after <c>break</c> is read as a label or as its value (C11); the checker reads which loop of the function or the lambda
+    /// carries it.
+    /// </summary>
+    private readonly List<string> labels = [];
+
+    /// <summary>
+    /// C12: <c>outer:</c> before a loop on its line, read with its <c>:</c>, and the loop after it, read by <paramref name="loop"/> while
+    /// the label stands for the code inside it, which <paramref name="label"/> puts on the loop: <c>label-not-loop</c> where no
+    /// <c>for</c>, <c>while</c> or <c>loop</c> follows on the line, which is then read without it.
+    /// </summary>
+    private T Labelled<T>(Func<T> loop, Func<T, string, T> label)
+    {
+        var name = Advance();
+        Advance(); // the `:`
+        if (Current is not ({ Kind: TokenKind.Keyword, Text: "for" or "while" } or { Kind: TokenKind.Name, Text: "loop" }) || (Current.Text == "loop" && Peek().Kind != TokenKind.LeftBrace))
+        {
+            Report(ErrorIds.LabelNotLoop, name.Line, $"the label `{name.Text}` stands before what is no loop: a label names the `for`, the `while` or the `loop` after it on its line (C12)");
+            return loop();
+        }
+
+        labels.Add(name.Text);
+        try
+        {
+            return label(loop(), name.Text);
+        }
+        finally
+        {
+            labels.RemoveAt(labels.Count - 1);
+        }
+    }
+
     private Statement ParseOneStatement()
     {
         var token = Current;
+        if (token.Kind == TokenKind.Name && Peek().Kind == TokenKind.Colon)
+        {
+            // C12: `outer: for ... { }`, a label before a loop on its line (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling")
+            return Labelled(ParseOneStatement, (s, label) => s switch
+            {
+                WhileStatement w => w with { Label = label },
+                ForInStatement f => f with { Label = label },
+                ExpressionStatement { Expression: LoopExpression l } e => e with { Expression = l with { Label = label } },
+                _ => s,
+            });
+        }
+
         if (token.Kind == TokenKind.Keyword && Peek().Kind == TokenKind.Assign)
         {
             // L12, L19: a core word as the name of a variable, `if = 1` as much as `equal = 1`. The parser does not know whether the line
@@ -615,8 +660,19 @@ public sealed partial class Parser
                 case "for": return ParseFor();
                 case "match" when CanStartExpression(Peek().Kind): return ParseMatchStatement();
                 // `match` with no value after it is a variable of that name (L12), an expression statement below
-                case "break": Advance(); return new BreakStatement(token.Line) { Value = EndsStatement() ? null : ParseExpression() }; // C7, C11
-                case "continue": Advance(); return new ContinueStatement(token.Line); // C7
+                case "break":
+                {
+                    // C7, C11, C12: a name after `break` that a loop around it carries is its label, and a value elsewhere (assumed: the
+                    // build's reading, as `break` in C# takes no value)
+                    Advance();
+                    var label = At(TokenKind.Name) && labels.Contains(Current.Text) ? Advance().Text : null;
+                    return new BreakStatement(token.Line) { Label = label, Value = EndsStatement() ? null : ParseExpression() };
+                }
+
+                case "continue":
+                    // C7, C12: a name after `continue` is its label, which the checker finds on a loop around it or reports
+                    Advance();
+                    return new ContinueStatement(token.Line) { Label = At(TokenKind.Name) ? Advance().Text : null };
                 case "return" when deciding:
                     // U29: the block decides with its words, and a path of it ends with one (assumed: S3 of issue 519, comment 6907441402)
                     throw new ParseError(token.Line, "`return` in the block of `on crash`, which ends a path with `restart`, `stop` or `escalate` (U29)");
@@ -720,6 +776,12 @@ public sealed partial class Parser
                 Advance();
                 Advance();
                 SkipNewlines();
+                if (At(TokenKind.Name) && Peek().Kind == TokenKind.Colon && Peek(2) is { Kind: TokenKind.Name, Text: "loop" } && Peek(3).Kind == TokenKind.LeftBrace)
+                {
+                    // C12: `n = outer: loop { ... break outer v ... }`, a labelled `loop` whose value the statement takes (C11)
+                    return new AssignOrDeclare(token.Line, token.Text, Labelled(ParseExpression, (e, label) => e is LoopExpression l ? l with { Label = label } : e));
+                }
+
                 return new AssignOrDeclare(token.Line, token.Text, ParseExpression()); // V1, V8: a declaration or an assignment
             }
 

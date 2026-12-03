@@ -269,10 +269,13 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Theory]
     [InlineData("for x in [1, 2] {\n    print(x)\n    repeat 2 {\n        break\n    }\n}\n", 11)]
     [InlineData("for x in [1, 2] {\n    print(x)\n    repeat 2 {\n        continue\n    }\n}\n", 11)]
+    [InlineData("outer: for x in [1, 2] {\n    print(x)\n    repeat 2 {\n        break outer\n    }\n}\n", 11)]
+    [InlineData("outer: for x in [1, 2] {\n    print(x)\n    repeat 2 {\n        continue outer\n    }\n}\n", 11)]
     public void A_jump_out_of_a_block_its_template_puts_in_a_loop_is_not_supported(string use, int line)
     {
         // J6: the `break` ends the loop around the use (Q3), and this build's expansion would make it act on the template's loop: not
-        // supported at the jump (record section 9, the owner, 2026-11-28, issue 667, comment 7240123573, Q21 (b))
+        // supported at the jump (record section 9, the owner, 2026-11-28, issue 667, comment 7240123573, Q21 (b)); a jump with a label
+        // to the loop around the use, as one without (C12)
         Assert.Equal(("not supported", line), Error(Repeat + use));
     }
 
@@ -280,11 +283,24 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_jump_inside_a_loop_of_the_use_s_own_block_is_the_block_s()
     {
         Assert.Equal(["1"], Printed(Repeat + "repeat 1 {\n    for x in [1, 2] {\n        print(x)\n        break\n    }\n}\n", "keyword-own-loop"));
+
+        // C12: a jump with a label that a loop of the use's own block carries
+        Assert.Equal(["1"], Printed(Repeat + "repeat 1 {\n    inner: for x in [1, 2] {\n        print(x)\n        break inner\n    }\n}\n", "keyword-own-label"));
+    }
+
+    [Fact]
+    public void A_jump_with_a_label_in_a_use_s_block_reaches_the_loop_that_carries_it_past_a_loop_around_the_use()
+    {
+        // J6, C12: with no loop of the template between, `continue outer` leaves the use's block and the loop around the use for the
+        // loop that carries the label, as it does with no keyword (issue 720, Q3)
+        var program = "keyword once <block body> {\n    body\n}\n\nouter: for x in [1, 2] {\n    for y in [5] {\n        once {\n            if x == 1 {\n                continue outer\n            }\n        }\n        print(x + y)\n    }\n}\n";
+        Assert.Equal(["7"], Printed(program, "keyword-label-out"));
     }
 
     [Theory]
     [InlineData("int F() {\n    apart {\n        return 1\n    }\n\n    return 0\n}\n\nprint(F())\n", 13)]
     [InlineData("for x in [1] {\n    apart {\n        break\n    }\n}\n", 13)]
+    [InlineData("outer: for x in [1] {\n    apart {\n        break outer\n    }\n}\n", 13)]
     public void No_jump_leaves_a_block_its_template_runs_apart(string use, int line)
     {
         // J6: a `<detached block>` runs inside the template's lambda, so a jump out of it is a compile error (record section 9, Q3, Q10 (a))

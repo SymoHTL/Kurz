@@ -558,6 +558,7 @@ public sealed class SemanticModel
     private readonly HashSet<VariableSymbol> movedVariables = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<ForInStatement> takingLoops = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<LoopName, ForInStatement> secondNames = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Statement, int> jumpDepths = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypePattern, KurzType> patterns = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<FunctionDeclaration, FunctionSymbol> functions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<ExternFunction, FunctionSymbol> cFunctions = new(ReferenceEqualityComparer.Instance);
@@ -745,6 +746,12 @@ public sealed class SemanticModel
         LoopName second => secondNames.GetValueOrDefault(second),
         _ => null,
     };
+
+    /// <summary>
+    /// C12: how many loops a <c>break</c> or a <c>continue</c> crosses before the loop it leaves or goes on with, which its label names:
+    /// 0 for the loop around it, which a jump without a label takes.
+    /// </summary>
+    public int JumpDepth(Statement jump) => jumpDepths.GetValueOrDefault(jump);
 
     /// <summary>The arguments written after <c>move</c> that the check passed, for a reader of the model.</summary>
     public IReadOnlyCollection<Expression> Moves => moves;
@@ -964,6 +971,8 @@ public sealed class SemanticModel
     internal void RecordTaken(VariableSymbol variable) => movedVariables.Add(variable);
 
     internal void RecordSecondName(ForInStatement loop) => secondNames[loop.Second!] = loop;
+
+    internal void RecordJumpDepth(Statement jump, int depth) => jumpDepths[jump] = depth;
 
     internal void RecordPattern(TypePattern pattern, KurzType type) => patterns[pattern] = type;
 

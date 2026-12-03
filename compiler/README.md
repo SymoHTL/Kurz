@@ -954,7 +954,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
 - `if`, `while`, `for` over a range, which raises `reversed-range-at-run-time` (C8), `break`,
   `continue` and `return` (chapter 10), `loop` and its `break v`, whose value goes into a slot of the
   loop's type before the jump lets go of the body's temporaries and variables, as an arm's value goes into a
-  `match`'s, a `break v` out of a guarded block being `not supported` (C11), and `throw` of a value (O6);
+  `match`'s, a `break v` out of a guarded block being `not supported` (C11), a `break` or a `continue` with a
+  label, which leaves the loops inside the one it names as a `return` leaves them (C12), and `throw` of a value (O6);
 - `data` types and their values, made with defaults and arguments by name (D1, D2, D8, D11), their
   fields (D14), `with` (D5), an assignment into a path, its value first (M4), each `mut` member of a list or a map
   at the end of one, `Add`, `Clear`, `Remove`, `list[i] = value` and `map[key] = value` (M5, M9), a value of a
@@ -2404,7 +2405,8 @@ map, a field or a union and a lambda that reads a variable of a vector's type, w
 aligned to it, and on a 64-bit Arm machine a test of a class under `Arm`, whose intrinsics are not
 built (R18), and an `asm`, whose operands the checker reads for x86-64 alone (R11), where a `naked` function, whose
 operands are `sym` and `const` alone, builds (R12), a `break` with a value out of a guarded block, whose
-function holds no slot of the `loop` its caller runs (C11), and a construct of the other chapters the
+function holds no slot of the `loop` its caller runs (C11), a `break` or a `continue` with a label out of a
+guarded block to a loop around the loop the block stands in, which its function does not hold (C12), and a construct of the other chapters the
 checker does not read. The line
 is the one where code first needs the construct or the type, in the words of the part the emitter
 does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a call on a socket or a file that a
