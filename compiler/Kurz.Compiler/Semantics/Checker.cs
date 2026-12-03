@@ -392,7 +392,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// Diagnostics of what follows go into a list of their own, which <see cref="Pop"/> closes; <paramref name="drops"/> where the caller drops the
-    /// list whole (E1), so that a use of <c>retry</c> read there is no use whose block the walk for messages reads (J14).
+    /// list whole (E1), or reads it as the check of a template at its declaration, a copy no program runs (<see cref="StandIn"/>, J2), so that a
+    /// use of <c>retry</c> read there is no use whose block the walk for messages reads (J14).
     /// </summary>
     private void Push(bool drops = false)
     {
@@ -439,7 +440,7 @@ public sealed partial class Checker
         }
 
         stdKeywords.UnionWith(program.StdKeywords);
-        readsStd = std is null && program.Keywords.Any(k => Parser.StdKeywordWords.Contains(k.Word));
+        readsStd = program.Std;
         DeclareKeywords(program.StdKeywords.Concat(program.Keywords)); // J11: before every expression, a use as an expression among them; J14: `std/`'s first
 
         // T15, D18, S1, C6, X7, H7: the data types of the case `string.FromUtf8` returns besides its string, of the case an enum's `From`
@@ -806,7 +807,8 @@ public sealed partial class Checker
     /// (Q-G3 (a), "Every combination"; assumed: the build's readings of each slot). A template that ends in an expression ends in its value
     /// (J11), read as <see cref="TemplateValue"/> reads it, and a statement that is a call, an <c>else</c>, an <c>attempt</c>, a
     /// <c>match</c> or a <c>loop</c> as a statement, a <c>loop</c> since its breaks' values can be the values of the blocks a use writes,
-    /// as <c>retry</c>'s are (C11, J14), and a use of another keyword whose template ends in one of them as that use as a statement. The
+    /// as <c>retry</c>'s are, and a use of another keyword whose template ends in one of them as that use as a statement (assumed: the
+    /// build's readings of the template's end, J2 and record section 9, beside C11's <c>loop</c> used as a statement). The
     /// names the template declares are its own, fresh at each use (J7), so that no name of the top-level
     /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)).
     /// </summary>
@@ -824,13 +826,22 @@ public sealed partial class Checker
         var ending = Parser.EndingInValue(template);
         var read = SyntaxCopy.Copy(AsStatement(ending) ? template : ending, (_, _) => null, (s, _) => s is ExpressionStatement { Expression: NameExpression n } && blocks.Contains(n.Name) ? new Block(s.Line, [], s.Line) : null);
         var value = read.Statements is [.., ExpressionStatement { Expression: var last }] && !AsStatement(read) ? last : null;
-        SyntaxCopy.Walk(read, e =>
-        {
-            if (e is CallExpression call)
+        SyntaxCopy.Walk(
+            read,
+            e =>
             {
-                model.RecordStandIn(call); // the copy no program runs: its calls set no flag of what the program reads at its start
-            }
-        });
+                if (e is CallExpression call)
+                {
+                    model.RecordStandIn(call); // the copy no program runs: its calls set no flag of what the program reads at its start
+                }
+            },
+            s =>
+            {
+                if (s is Block { Parallel: true } block)
+                {
+                    model.RecordStandIn(block); // nor do its `parallel` blocks
+                }
+            });
         var around = (frame, readByUse);
         frame = new Frame { ReturnType = Types.Void, Line = keyword.Line };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
@@ -906,9 +917,9 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// J14: a use of a keyword of <c>std/</c> in a file read without <c>std/</c>, which declares the function its template calls and
+    /// J14, J15: a use of a keyword of <c>std/</c> in a file read without <c>std/</c>, which declares the function its template calls and
     /// <c>Crashed</c>, is <c>not supported</c> at the use, as <c>attempt { ... }</c> is there (U46; assumed: Q7 of the product pass, issue 39,
-    /// comment 7355629429). False for a file read with <c>std/</c> and for a keyword of the file.
+    /// comment 7355629429), its text naming the rule of its keyword. False for a file read with <c>std/</c> and for a keyword of the file.
     /// </summary>
     private bool WithoutStd(int line, KeywordDeclaration keyword)
     {
@@ -917,7 +928,7 @@ public sealed partial class Checker
             return false;
         }
 
-        NotSupported(line, $"`{keyword.Word}`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls (J14)");
+        NotSupported(line, $"`{keyword.Word}`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls ({(keyword.Word == "every" ? "J15" : "J14")})");
         return true;
     }
 
@@ -925,9 +936,11 @@ public sealed partial class Checker
     /// J4, J14: a use of <c>retry</c>, whose template's <c>loop</c>, the last statement of the block the use fills, holds two <c>attempt</c>s:
     /// the first runs the body and the second a copy of it (J4), so that what the second reports again of the body is dropped
     /// (<see cref="AttemptResult"/>), and the first is the one <see cref="RefuseRetryMessages"/> reads, where the use's check is kept. The two
-    /// are found by their place in the <c>loop</c>, so that an <c>attempt</c> of the count, bound before the template's code (J5), or of the
-    /// body is neither. A use of a keyword of the file, or of another keyword of <c>std/</c>, is no such use: false. True for a use of
-    /// <c>retry</c>, whose diagnostics go into a list of their own, which <see cref="Once"/> closes.
+    /// are found by their place in the <c>loop</c>, the value of the <c>break</c> that the <c>if</c> of the last run holds and of the
+    /// <c>break</c> after it, each an <c>else</c> after an <c>attempt</c>, so that an <c>attempt</c> of the count, bound before the template's
+    /// code (J5), of the body or of the fallback, a use of <c>retry</c> there among them, is neither. A use of a keyword of the file, or of
+    /// another keyword of <c>std/</c>, is no such use: false. True for a use of <c>retry</c>, whose diagnostics go into a list of their own,
+    /// which <see cref="Once"/> closes.
     /// </summary>
     private bool RetryUse(Block b, KeywordDeclaration keyword)
     {
@@ -936,20 +949,10 @@ public sealed partial class Checker
             return false; // a use whose error the parser reported fills no `loop` (E1)
         }
 
-        var attempts = new List<AttemptExpression>();
-        SyntaxCopy.Copy(loop.Body, (e, _) =>
+        static AttemptExpression? Broken(Statement s) => s is BreakStatement { Value: ElseExpression { Call: AttemptExpression a } } ? a : null;
+        if (loop.Body.Statements is not [IfStatement { Then.Statements: [var last] }, var other] || Broken(last) is not { } first || Broken(other) is not { } second)
         {
-            if (e is not AttemptExpression a)
-            {
-                return null;
-            }
-
-            attempts.Add(a);
-            return a; // what stands inside it is the body's
-        });
-        if (attempts is not [var first, var second])
-        {
-            throw new InvalidOperationException($"the `loop` of the template of `retry` at line {b.Line} holds {attempts.Count} `attempt`s, where the checker reads two");
+            throw new InvalidOperationException($"the `loop` of the template of `retry` at line {b.Line} is no `if` whose `break` holds an `attempt` and a `break` of an `attempt` after it, where the checker reads two");
         }
 
         retryFirsts[first] = first;
@@ -986,8 +989,9 @@ public sealed partial class Checker
     /// J14: a message to an actor that the body of a use of <c>retry</c> sends, a call that waits or a <c>send</c>, of its own or of a
     /// function or a method of the file that it calls, at any depth, is <c>not supported</c> at the line of the body's call, since how the
     /// calls of its attempts are told apart is open (record section 9, the owner, issue 667, comment 7247937713, "No actor messages in
-    /// body"; section 14); so is a call of a lambda value there, whose body the walk does not read (the owner, 2026-12-02, issue 39, comment
-    /// 7355261565, "Refuse the call"). The walk reads the first <c>attempt</c> of the use's <c>loop</c> (<see cref="RetryUse"/>), which runs
+    /// body"; section 14); so is a call of a lambda value in the body, whose body the walk does not read (the owner, 2026-12-02, issue 39,
+    /// comment 7355261565, "Refuse the call"), and in a function or a method of the file that the body calls, at any depth (assumed: the
+    /// build's reading, parked for the owner in issue 39, comment 7364469763). The walk reads the first <c>attempt</c> of the use's <c>loop</c> (<see cref="RetryUse"/>), which runs
     /// the body; the second runs a copy of it, and a use inside that copy is the copy of a use inside the body, each of whose calls the walk
     /// of that use reads once. A lambda literal that is only defined is not read: a call of its value runs it, and the walk refuses that
     /// call; a literal passed to a call that no function of the file answers, a call of <c>std/</c> or of the build, which runs it there, is

@@ -646,6 +646,17 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
         Assert.Empty(walk.Missing);
     }
 
+    [Fact]
+    public void A_parallel_block_of_a_template_splits_the_work_of_a_program_at_a_use_alone()
+    {
+        // J2 with Z1, U35: the check of a template at its declaration reads a copy no program runs, whose `parallel` block of two
+        // statements sets no `Splits`, so that a program that declares the keyword and uses it nowhere reads no `KURZ_THREADS` for it,
+        // while the block of a use sets it
+        const string both = "keyword both <block body> {\n    parallel {\n        v = 1\n        w = 2\n    }\n\n    print(v + w)\n    body\n}\n\n";
+        Assert.False(Clean(both + "print(0)\n", "keywords").Model.Splits);
+        Assert.True(Clean(both + "both {\n    print(3)\n}\n", "keywords").Model.Splits);
+    }
+
     /// <summary>Every node of a tree, found through the properties of its records.</summary>
     private static class Nodes
     {

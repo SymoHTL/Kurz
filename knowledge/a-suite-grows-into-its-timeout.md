@@ -34,7 +34,8 @@ too:
   `compiler-arm` and 50 for `gates`, so that the budget with each job's share still ends before its
   job's limit.
 - On 2026-12-02 the Windows job's runs of the gate that passed took 1073 to 1916 s on the heads of
-  pull requests 705, 710, 711 and 712 and on `main`: 1416 s on the head `fd7306ca` (run 46961874081),
+  pull requests 705, 710, 711 and 712 and on `main`: 1073 s on pull request 710's head `6217079f`
+  (run 46969116174, its "Build and test the compiler" from 20:59:17 to 21:17:10 UTC), 1416 s on the head `fd7306ca` (run 46961874081),
   1566 s on `main` at `e0a1eb3` (run 46956035481), and 1916 s on pull request 712's head `51b2c0ef`
   (run 46976241813), which had the budget of 2700. Two runs met the 1800 with no test named, on the
   heads `0adad2c2` (run 46937105718) and `fd7306ca` (run 46966783186, the head that passed in 1416 s

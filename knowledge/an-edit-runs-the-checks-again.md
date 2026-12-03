@@ -1,6 +1,6 @@
 ---
 name: an-edit-runs-the-checks-again
-description: Trap of 2026-12-02 - an edit of a pull request's title or description starts gates, compiler-windows and compiler-arm again on the same head, since the pull_request types of each hold edited; a cancel of that second set, with no Ready event after it, left cancelled runs of gates and compiler-windows on a head whose first runs of both had passed, and the merge read them red. With no Ready event after an edit, do not cancel the set it starts
+description: Trap of 2026-12-02 and 2026-12-03 - an edit of a pull request's title or description starts gates, compiler-windows and compiler-arm again on the same head, since the pull_request types of each hold edited; a cancel of such a set, the latest on its head, left cancelled runs of gates and compiler-windows on a head whose first runs of both had passed, and the merge read them red, while two sets that an edit and a Ready start in one second cannot be told apart in the run list. Let the set an edit starts run, and cancel none of two sets of one second
 metadata:
   type: feedback
 ---
@@ -14,28 +14,46 @@ the rows of the take, and that edit started the three workflows again on the sam
 as "The title or body of a pull request was edited, or the base branch of a pull request was
 changed." (read 2026-12-02), so that an edit of the title starts them as this edit of the
 description did; the `review` workflow's `pull_request_target` trigger does not. The second set was
-cancelled to spare the runners, as it read the same head as the first. The dry run of the merge
-then read the head's checks red, naming the cancelled runs of `gates` and `compiler-windows` beside
-the runs of the first set that had passed. The two runs of the checks the ruleset requires, `gates`
-46977352638 and `compiler-windows` 46977352747, were started again with `gh run rerun <id>`, one
-call each, as a second attempt of each at 22:18:27 and 22:18:28; both ended cancelled at 22:39:24
-and 22:39:29, after pull request 712 merged at 22:38:45, and 711 took `main` again as `6d4b8876`,
-whose runs started at 22:40:16, and merged at 23:18:30 at that head. `compiler-arm` 46977352583
-stayed cancelled at its first attempt, since the ruleset does not require it and the merge tool did
-not read it.
+cancelled to spare the runners, as it read the same head as the first. It was the latest set on the
+head, and the check of a name is its latest run, so the dry run of the merge then read the head's
+checks red, naming the cancelled runs of `gates` and `compiler-windows` beside the runs of the first
+set that had passed. To repair it, `gates` 46977352638 and `compiler-windows` 46977352747 were
+started again with `gh run rerun <id>`, one call each, as a second attempt of each at 22:18:27 and
+22:18:28. Both attempts ended cancelled too, at 22:39:24 and 22:39:29, after pull request 712 merged
+at 22:38:45, and what cancelled them is not recorded: none of the three workflows holds a
+`concurrency` group, and the runs API names no one who cancelled a run (both read 2026-12-03). So the
+repair did not clear the trap on 711: it took `main` again as `6d4b8876`, whose runs started at
+22:40:16, and merged at 23:18:30 at that head. `compiler-arm` 46977352583 stayed cancelled at its
+first attempt, and the dry run did not name it.
 
 A Ready event after the edit starts a set of its own, the last on the head: on pull request 712,
 whose edits' sets, started at 21:41:59 and 22:12:00, were cancelled while it was a Draft, the Ready
 event at 22:12:30 started `gates`, `compiler-windows` and `compiler-arm` at 22:12:32, after every
 cancelled set.
 
+Two sets can start in one second, and then nothing tells them apart. On 2026-12-03 at 02:36:00 an
+edit of pull request 716's description and its Ready, sent back to back, started `gates`,
+`compiler-windows` and `compiler-arm` twice on head `182277d8`: `gates` runs 47021004314 and
+47021004332 are both of the event `pull_request`, on the same head, with the same title, at
+attempt 1, created in the same second, and the runs API names no action of the event, `edited` or
+`ready_for_review`. A reader of the run list sees two sets alike, and the one that is not the latest
+on the head cannot be known, so a cancel risks the trap of 711. Neither was cancelled, and both ran
+to their end, which cost runner time alone.
+
+What starts a set (read 2026-12-03): the `pull_request` trigger of `gates.yml`, `compiler-windows.yml`
+and `compiler-arm.yml` lists the types `opened`, `synchronize`, `reopened`, `ready_for_review` and
+`edited`, so that a push, a Ready, a reopen and an edit each start one, and a label starts none.
+The ruleset requires `gates` and `review` (`tools/ruleset.json`, and the live ruleset read through
+the forge's API on 2026-12-03); `compiler-windows` is no required check, but a merge over red at the
+review cap needs it green (`CLAUDE.md`, the rule on merging over red), and the dry run of 711 read it.
+
 **How to apply:**
 
-- An edit of the title or the description starts the checks again on the head. With no Ready
-  event to follow, let the set it starts run: a cancel of it costs one more run of each check the
-  ruleset requires that the cancel ended, `gates` and `compiler-windows`, started again by hand; a
-  check the ruleset does not require, `compiler-arm`, needs none.
+- After an edit of the title or the description, let the set it starts run: it ends as the latest
+  set on the head, and a cancel of it leaves cancelled runs where the merge reads the head's checks.
+- Two sets on one head in one second, an edit's and a Ready's: cancel neither.
 - A cancelled run of `gates` or `compiler-windows` on a head whose earlier run of the same name
-  passed is this trap where an edit started its set, the event `pull_request` with the action
-  `edited`; a Ready, a reopen or a label event starts such a set too, and is not this trap.
-  `gh run rerun <id>`, one call for each cancelled run, started the two runs of 711 again.
+  passed: run `gh run rerun <id>` once for each cancelled run, and read each run's end before the
+  merge. On 711 both such runs ended cancelled again, for a cause not recorded, and the pull request
+  merged at a new head after it took `main` again: where a rerun ends cancelled, read what cancelled
+  it before a second rerun.

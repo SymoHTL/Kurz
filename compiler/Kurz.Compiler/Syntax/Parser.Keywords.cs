@@ -30,8 +30,9 @@ public sealed partial class Parser
     };
 
     /// <summary>
-    /// J9, J14: the words of the keywords of <c>std/</c>, <c>retry</c> (record section 9, the owner, 2026-11-28, #667, comment 7236862510,
-    /// Q19 (a)) and <c>every</c>, which are no names in any file (the owner, 2026-11-28, issue 667, comment 7240123573, Q25 (a)).
+    /// J9, J14, J15: the words of the keywords of <c>std/</c>, <c>retry</c> (J14; record section 9, the owner, 2026-11-28, #667, comment
+    /// 7236862510, Q19 (a)) and <c>every</c> (J15), which are no names in any file (the owner, 2026-11-28, issue 667, comment 7240123573,
+    /// Q25 (a)).
     /// </summary>
     internal static readonly HashSet<string> StdKeywordWords = new(StringComparer.Ordinal) { "retry", "every" };
 

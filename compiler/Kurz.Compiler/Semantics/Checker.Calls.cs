@@ -590,7 +590,9 @@ public sealed partial class Checker
     {
         if (std is null)
         {
-            NotSupported(c.Line, $"`{(name == "RetryCount" ? "retry" : "every")}`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls (J14)");
+            NotSupported(c.Line, name == "RetryCount"
+                ? "`retry`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls (J14)"
+                : "`every`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls (J15)");
             return Typed.Error;
         }
 

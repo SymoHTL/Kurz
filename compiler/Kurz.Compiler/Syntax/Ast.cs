@@ -558,4 +558,7 @@ public sealed record ProgramSyntax(IReadOnlyList<Statement> Statements)
     /// templates are no nodes of the file, so the property is internal, out of a walk over the file's public properties.
     /// </summary>
     internal IReadOnlyList<KeywordDeclaration> StdKeywords { get; init; } = [];
+
+    /// <summary>J14: the file of <c>std/</c> itself, as the parser was told, never a file that declares a keyword of one of its words.</summary>
+    internal bool Std { get; init; }
 }
