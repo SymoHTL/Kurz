@@ -674,14 +674,33 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("print(c.Add(1))\n\nstatic mut int s = 1\nstatic mut int s = retry 2 { Bump(spawn Counter()) } else { 0 }\n", "redeclared", 22)]
     [InlineData("print(c.Add(1))\n\nstatic mut int s = 1\nstatic mut int t = retry 2 { s + Bump(spawn Counter()) } else { 0 }\n", "static-state", 22)]
     [InlineData("mut int v = 1\nraw {\n    int* q = &v\n    int* r = &(q + retry 2 { Bump(c) } else { 0 })[0]\n    print(*r)\n}\n", "not supported", 22)]
+    [InlineData("if true {\n    int F() {\n        return retry 2 { Bump(c) } else { 0 }\n    }\n}\n", "not supported", 20)]
+    [InlineData("if true {\n    class K {\n        int F() => retry 2 { Bump(c) } else { 0 }\n    }\n}\n", "not supported", 20)]
+    [InlineData("data User(List<int> Items)\n\nUser? Find() => null\n\nprint(Find()?.Items[retry 2 { Bump(c) } else { 0 }])\n", "not supported", 23)]
+    [InlineData("keyword pick <int n> {\n    n + c.Add(0)\n}\n\nx = pick retry 2 { Bump(c) } else { 0 }\nprint(x)\n", "unknown-name", 20)]
     public void A_use_of_retry_read_where_what_it_reports_is_dropped_is_no_use_the_walk_for_messages_reads(string use, string id, int line)
     {
         // E1, J14: a use read where its reader drops what the read reports, the reader deciding it before the read or after it, reports
-        // nothing of itself, so that the walk for messages reads no body of it and the reader's own error stands alone
+        // nothing of itself, so that the walk for messages reads no body of it and the reader's own error stands alone; the readers that
+        // decide it before the read: a function and a type declared inside a block (F1, F6), the loose read of an index after `?.` (N5)
+        // and a use as an expression of a keyword whose template names a variable of the file (J7)
         var diagnostics = Compile(Counter + use, ["keywords", "raw"]).Diagnostics;
         var errors = diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).ToList();
         Assert.True(errors.Count == 1, string.Join("; ", diagnostics.Sorted));
         Assert.Equal((id, line), (errors[0].IsNotSupported ? "not supported" : errors[0].Id, errors[0].Line));
+    }
+
+    [Fact]
+    public void A_use_of_retry_in_a_field_initializer_the_build_folds_is_refused_once_at_the_initializer()
+    {
+        // J12, D16, E1, J14: the fold of a `data` value's body reads a copy of each field's initializer with what that reading reports
+        // dropped, so that the copy's use of `retry` is no use the walk for messages reads: the message of its body is `not supported` once,
+        // at the initializer's line 22, beside the entry the fold leaves to run time, `keyword-entry-value` at the use of line 31
+        const string program = "print(c.Add(1))\n\ndata N(int X) {\n    int Twice = retry 2 { Bump(spawn Counter()) } else { 0 }\n}\n\n"
+            + "keyword num <int n> into nums {\n    N(n)\n}\n\nList<N> nums\n\nnum 3\n\nprint(nums.Count)\n";
+        var errors = Compile(Counter + program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported)
+            .Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line)).OrderBy(e => e.Line).ToList();
+        Assert.Equal(new[] { ("not supported", 22), ("keyword-entry-value", 31) }, errors);
     }
 
     [Fact]
