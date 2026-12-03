@@ -1,0 +1,9 @@
+// expect: error unknown-label at 6
+// rules: C12
+
+rows: for i in 1..3 {
+    if i == 2 {
+        continue cols
+    }
+    print(i)
+}

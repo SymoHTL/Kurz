@@ -2027,6 +2027,40 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_label_names_the_loop_a_break_or_a_continue_leaves_or_goes_on_with()
+    {
+        // C12 (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"): `continue outer` and `break outer` through a loop inside, on a
+        // `for`, a `while` and a `loop` used as a statement, and `break outer v` out of a `loop` that gives a value
+        Clean("outer: for i in 1..3 {\n    for j in 1..3 {\n        if j == 2 {\n            continue outer\n        }\n        if i == 3 {\n            break outer\n        }\n        print(i + j)\n    }\n}");
+        Clean("mut i = 0\nrows: while i < 3 {\n    i = i + 1\n    loop {\n        continue rows\n    }\n}");
+        Clean("mut i = 0\nouter: loop {\n    i = i + 1\n    for j in 1..2 {\n        if i == 2 {\n            break outer\n        }\n    }\n}");
+        Clean("mut n = 0\nx = outer: loop {\n    while true {\n        n = n + 1\n        if n > 3 {\n            break outer n\n        }\n    }\n}\nprint(x)");
+
+        // a value to a `while` or a `for` is `break-value`, as one without a label (C11)
+        Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("outer: for i in 1..3 {\n    loop {\n        break outer i\n    }\n}"));
+
+        // `unknown-label`: no loop around the jump carries the label, and a loop around a lambda is none of the lambda's (C7)
+        Assert.Equal([(ErrorIds.UnknownLabel, 3)], Errors("for i in 1..3 {\n    if i == 2 {\n        continue cols\n    }\n}"));
+        Assert.Equal([(ErrorIds.UnknownLabel, 4)], Errors("outer: for i in 1..3 {\n    f = () => {\n        for j in 1..2 {\n            break outer\n        }\n    }\n    f()\n}"));
+        Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("outer: for i in 1..3 {\n    f = () => { continue outer }\n    f()\n}"));
+        Assert.Equal("`continue cols` names a label that no loop around it carries (C12)", ErrorText("for i in 1..3 {\n    continue cols\n}"));
+
+        // `duplicate-label` in the function or the lambda being read alone (assumed: Q6 of the product pass); `label-not-loop` is the
+        // parser's (ParserTests)
+        Assert.Equal([(ErrorIds.DuplicateLabel, 2)], Errors("outer: for i in 1..2 {\n    outer: while true {\n        break outer\n    }\n}"));
+        Clean("outer: for i in 1..2 {\n    f = () => {\n        outer: for j in 1..2 {\n            print(j)\n        }\n    }\n    f()\n}");
+        Clean("outer: for i in 1..2 {\n    print(i)\n}\nouter: for j in 1..2 {\n    print(j)\n}");
+
+        // after `break` a name that no loop around it carries starts the value (C11)
+        Clean("n = 4\nx = loop {\n    break n\n}\nprint(x)");
+
+        // Z1: a jump with a label that leaves a statement of a `parallel` block is `not supported`, as one without a label is, while one
+        // whose loop stands inside the statement is the loop's (assumed: Q7 of the product pass)
+        NotSupportedAt(5, "Z1", "outer: for i in [1, 2] {\n    parallel {\n        for j in [1, 2] {\n            if i > 1 {\n                continue outer\n            }\n        }\n        m = i\n    }\n    print(m)\n}\n");
+        Assert.Empty(Errors("parallel {\n    rows: for i in [1, 2] {\n        for j in [1, 2] {\n            if i > 1 {\n                break rows\n            }\n        }\n        print(i)\n    }\n    m = 1\n}\nprint(m)\n"));
+    }
+
+    [Fact]
     public void A_move_of_the_value_of_a_loop_ends_what_its_breaks_gave()
     {
         // U12, C11: a `loop` joins the regions of its breaks' values, as a `match` joins its arms', so that a `move` of its value ends the

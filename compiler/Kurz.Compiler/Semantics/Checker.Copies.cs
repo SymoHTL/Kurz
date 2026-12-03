@@ -660,7 +660,7 @@ public sealed partial class Checker
 
             passVariables[frame.Scope.Variables[f.Variable]] = pass;
             activePasses.Add(pass);
-            frame.Loops.Add(new LoopExits { Unrolled = true });
+            frame.Loops.Add(new LoopExits { Unrolled = true, Label = f.Label }); // C12: its label, which a jump in its body names
             frame.LoopDepth++;
             CheckBlock(body);
             frame.LoopDepth--;

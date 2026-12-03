@@ -430,7 +430,8 @@ public sealed partial class Checker
     /// </summary>
     private (Typed Type, bool Ends) CheckLoopExpression(LoopExpression l, KurzType? expected, bool statement)
     {
-        var ends = CheckLoop(null, l.Body, round: null, endless: true, expected: statement ? null : expected, out var exits, dropped: statement);
+        CheckLabel(l.Label, l.Line); // C12
+        var ends = CheckLoop(null, l.Body, round: null, endless: true, expected: statement ? null : expected, out var exits, dropped: statement, label: l.Label);
         loopExits[l] = exits;
         if (exits.Reported)
         {
@@ -455,6 +456,44 @@ public sealed partial class Checker
 
         var type = ArmsType(exits.Values, statement ? null : expected, breaks: true);
         return (exits.Bare.Count > 0 ? Typed.Error : new Typed(type), ends);
+    }
+
+    /// <summary>
+    /// C12: a label that a loop around it carries already, in the function or the lambda being read, is <c>duplicate-label</c>, as C#'s
+    /// CS0158 refuses a label that one of a scope around it has (assumed: Q6 of the product pass of issue 720, comment 7373853594); a loop
+    /// around a lambda is none of the lambda's, as for a <c>break</c> (C7).
+    /// </summary>
+    private void CheckLabel(string? label, int line)
+    {
+        if (label is not null && frame.Loops.Any(l => l.Label == label))
+        {
+            Report(ErrorIds.DuplicateLabel, line, $"a loop around this one carries the label `{label}` already (C12)");
+        }
+    }
+
+    /// <summary>
+    /// C7, C12: the loop a <c>break</c> or a <c>continue</c> leaves or goes on with, among the loops around it in the function or the lambda
+    /// being read: the innermost, or the one that carries <paramref name="label"/>; null where none carries it, <c>unknown-label</c>, and
+    /// where the jump leaves a loop over <c>T.Fields</c>, which is unrolled, <c>not supported</c> (T33). The model keeps how many loops the
+    /// jump crosses, which the emitter reads.
+    /// </summary>
+    private LoopExits? Jumped(Statement jump, string? label, string word)
+    {
+        var at = label is null ? frame.Loops.Count - 1 : frame.Loops.FindLastIndex(l => l.Label == label);
+        if (at < 0)
+        {
+            Report(ErrorIds.UnknownLabel, jump.Line, $"`{word} {label}` names a label that no loop around it carries (C12)");
+            return null;
+        }
+
+        if (frame.Loops.Skip(at).Any(l => l.Unrolled))
+        {
+            NotSupported(jump.Line, $"`{word}` in a loop over `T.Fields`, which is unrolled (T33)");
+            return null;
+        }
+
+        model.RecordJumpDepth(jump, frame.Loops.Count - 1 - at);
+        return frame.Loops[at];
     }
 
     /// <summary>

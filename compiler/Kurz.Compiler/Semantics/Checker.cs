@@ -3231,7 +3231,8 @@ public sealed partial class Checker
                 }
 
             case WhileStatement w:
-                return CheckLoop(w.Condition, w.Body) ? Flow.Completes : Flow.Ends;
+                CheckLabel(w.Label, w.Line); // C12
+                return CheckLoop(w.Condition, w.Body, label: w.Label) ? Flow.Completes : Flow.Ends;
             case ForInStatement f:
                 CheckForIn(f);
                 return Flow.Completes;
@@ -3246,17 +3247,13 @@ public sealed partial class Checker
                 {
                     Report(ErrorIds.BreakOutsideLoop, b.Line, "`break` with no loop around it (C7)");
                 }
-                else if (frame.Loops[^1].Unrolled)
+                else if (Jumped(b, b.Label, "break") is { } left)
                 {
-                    NotSupported(b.Line, "`break` in a loop over `T.Fields`, which is unrolled (T33)");
-                }
-                else
-                {
-                    CheckBreakValue(b, frame.Loops[^1]); // C11
+                    CheckBreakValue(b, left); // C11
                     if (!frame.Unreached)
                     {
-                        frame.Loops[^1].Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
-                        frame.Loops[^1].BreakMoves.Add(frame.Moves);
+                        left.Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
+                        left.BreakMoves.Add(frame.Moves);
                     }
                 }
 
@@ -3266,14 +3263,10 @@ public sealed partial class Checker
                 {
                     Report(ErrorIds.BreakOutsideLoop, c.Line, "`continue` with no loop around it (C7)");
                 }
-                else if (frame.Loops[^1].Unrolled)
+                else if (Jumped(c, c.Label, "continue") is { } next && !frame.Unreached)
                 {
-                    NotSupported(c.Line, "`continue` in a loop over `T.Fields`, which is unrolled (T33)");
-                }
-                else if (!frame.Unreached)
-                {
-                    frame.Loops[^1].Continues.Add(frame.Known); // N3: what holds at the loop's head, from a `continue` that is reached
-                    frame.Loops[^1].ContinueMoves.Add(frame.Moves);
+                    next.Continues.Add(frame.Known); // N3: what holds at the loop's head, from a `continue` that is reached
+                    next.ContinueMoves.Add(frame.Moves);
                 }
 
                 return Flow.Ends;
@@ -3983,6 +3976,7 @@ public sealed partial class Checker
     /// </summary>
     private void CheckForIn(ForInStatement f)
     {
+        CheckLabel(f.Label, f.Line); // C12
         if (CheckFieldsLoop(f))
         {
             return; // T33: a loop over `T.Fields` in a copy, unrolled
@@ -4064,7 +4058,7 @@ public sealed partial class Checker
             {
                 BindRegion(model.DeclarationOf(f.Second), f.Collection, f.Second);
             }
-        });
+        }, f.Label);
         fieldsLoopDepth -= fields ? 1 : 0;
         PopScope();
         if (untyped && f.Arms is not null)
