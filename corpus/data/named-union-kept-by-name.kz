@@ -1,0 +1,36 @@
+// expect: output
+// | kept 1
+// | ann
+// | passed on
+// rules: D23
+
+data User(string Name)
+data NotFound
+data Rejected(string Why)
+
+union StoreError(NotFound, Rejected)
+
+User | NotFound Find(int key) {
+    if key == 1 {
+        return User("ann")
+    }
+
+    return NotFound
+}
+
+// `v` names `User` of `Find`'s cases, so a `NotFound` goes on to the caller of `Load` (D23, O4)
+User | StoreError Load(int key) {
+    User | StoreError v = Find(key)
+    print("kept {key}")
+    return v
+}
+
+for id in [1, 2] {
+    match Load(id) {
+        User u => print(u.Name)
+        StoreError e => match e {
+            NotFound => print("passed on")
+            Rejected r => print(r.Why)
+        }
+    }
+}

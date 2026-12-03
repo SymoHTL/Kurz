@@ -883,7 +883,10 @@ The owner chose this on 2026-12-03 (issue 720, Q4, "Strictly nominal"), as in C#
 against case by case, by D9's rules. A call whose result is a named union gives it whole, one value
 as a `data` value is, and never a list of outcomes whose first case is the success (O1): the outcomes
 beside it are written with `|`, `Pet | NotFound` (§4, the owner, 2026-12-03, issue 720, Q5, "One
-value", against a list of outcomes). To use it as one of its cases, `match` it (C4), and the `match`
+value", against a list of outcomes). A variable whose written type lists a named union keeps of a call's
+cases only those it names (O4): `User | StoreError v = Find(1)`, where `Find` gives `User | NotFound`, keeps
+the `User` and passes the `NotFound` on to the caller (§4, the owner, 2026-12-03, issue 720, comment
+7381775391, "Passed on", against keeping it inside `StoreError`). To use it as one of its cases, `match` it (C4), and the `match`
 lists every case (O8). Over a union that lists a named union, the named union is one case: its arm
 names it and a `match` on the arm's value reaches its cases, `StoreError e => match e { ... }`, and
 an arm of one of its cases there is `type-mismatch` (§4, the owner, 2026-12-03, issue 720, Q7, "One
@@ -951,6 +954,40 @@ for id in [1, 2, -1] {
         StoreError e => match e {
             NotFound => print("not found")
             Rejected r => print("rejected: {r.Why}")
+        }
+    }
+}
+```
+
+Case: [data/named-union-kept-by-name.kz](../corpus/data/named-union-kept-by-name.kz)
+```kurz
+data User(string Name)
+data NotFound
+data Rejected(string Why)
+
+union StoreError(NotFound, Rejected)
+
+User | NotFound Find(int key) {
+    if key == 1 {
+        return User("ann")
+    }
+
+    return NotFound
+}
+
+// `v` names `User` of `Find`'s cases, so a `NotFound` goes on to the caller of `Load` (D23, O4)
+User | StoreError Load(int key) {
+    User | StoreError v = Find(key)
+    print("kept {key}")
+    return v
+}
+
+for id in [1, 2] {
+    match Load(id) {
+        User u => print(u.Name)
+        StoreError e => match e {
+            NotFound => print("passed on")
+            Rejected r => print(r.Why)
         }
     }
 }
