@@ -1006,15 +1006,19 @@ template, and a use as an expression, which has no value, are `keyword-entry` at
 entry held to its type (§9, Q37 (a)). A template with `into` that ends in no expression, in any ending J11
 reads as none, a declaration, an assignment, an `if` and a `while` or a `for` loop among them,
 or in a call with no value is `keyword-place` at its declaration, with J11's
-text (§9, Q38 (a) of comment 7249420175, which names the call with no value), once for each keyword,
+text (§9, Q38 (a) of comment 7249420175, which names the call with no value; assumed, §9, for the `while`
+and the `for` loop: the build's reading of Q38 (a)'s "loop", B2 of issue 39, comment 7367975856, which
+the owner has open), once for each keyword,
 whether or not the file uses the keyword, as J8 reads a template at its declaration (§9, the owner,
-2026-11-28, issue 667, comment 7240123573, Q20 (a), "At declaration, as now"). A `loop` at the template's
-end, whose breaks give values, is an expression J11 reads as a value and no such ending, and the entry it
-makes is `keyword-entry-value` at its use, as the build computes no loop *(assumed: the build's reading of
-Q38 (a), whose "loop" the build reads as a `while` or a `for` loop)*. A use of such a keyword as
-an expression is then `keyword-entry` at the use beside it, each error at its line, for each of these
-endings (§9, the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line (Recommended)"),
-and a use as a statement reports nothing more (E1) *(assumed: the build's reading)*.
+2026-11-28, issue 667, comment 7240123573, Q20 (a), "At declaration, as now"). A use as an expression of
+a keyword whose template ends in one of these endings is then `keyword-entry` at the use beside it, each
+error at its line, for each of these endings (§9, the owner, 2026-12-02, issue 39, comment 7348389166,
+"Both, each at its line (Recommended)"), and a use as a statement reports nothing more (E1)
+*(assumed: the build's reading)*. A `loop` at the template's end is an expression J11 reads as a value
+and none of these endings: where its breaks give values, the entry it makes is `keyword-entry-value` at
+its use, as the build computes no loop, and where none of its breaks gives a value, it is `syntax` at the
+use, a `loop` with no value used as a value (C11, O10) *(assumed, §9: the build's reading of Q38 (a), B2
+of issue 39, comment 7367975856, which the owner has open)*.
 
 Case: [keywords/into-list.kz](../corpus/keywords/into-list.kz)
 ```kurz
@@ -1215,14 +1219,17 @@ the declaration of `std/` with no `else`, `unlisted-case`), at the line where th
 expected, the line of the body's `}` (J3, E1) (§9, the owner, 2026-12-02, issue 39, comment 7358749269
 (Q5), "Where else is missing"). The value has the body's type: the fallback is
 the arm of the `else` of the template's `attempt`, and a fallback whose value that type does not take is
-`type-mismatch` at the fallback's value (O5, T1), while an `int` fallback after a `double` body stands
-as a `double` (T1) *(assumed: §9, Q2 of the product pass, comment 7355629429)*. A body and a fallback of
-which one gives a value and the other none are `syntax`: a body with none makes a use as a value `syntax`
-at the use's line, an `attempt` whose block gives no value used as a value (U46, O10), and makes the
-fallback's value at a use as a statement `syntax` at that value, a value on its own being no statement
-(F5, E4); a body with a value makes a fallback with none `syntax` at its call, at a use as a value and as
-a statement alike, a call with a `void` success where the body's type is used (O10) *(assumed: §9, the
-build's reading of O5 and O10)*. The count is read once, before its check and the first run, as an expression slot
+`type-mismatch` at the fallback's value (O5, T1), a fallback that gives no value being no value this
+clause reads, while an `int` fallback after a `double` body stands as a `double` (T1) *(assumed: §9, Q2
+of the product pass, comment 7355629429)*. A body and a fallback of which one gives a value and the other
+none are `syntax`: a body with none makes a use as a value `syntax` at the use's line, an `attempt` whose
+block gives no value used as a value (U46, O10), and at a use as a statement makes a fallback that is a
+value on its own, no call, `syntax` at that value, a value on its own being no statement (F5, E4), while a
+fallback that is a call with a value runs there as a statement does; a body with a value makes a fallback
+with none `syntax` at a use as a value and as a statement alike, at its call where it ends in a call with
+a `void` success, used where the body's type is (O10), and at its last statement where it ends in a
+declaration, an assignment or another statement, an arm of `else` that completes with no value (O5)
+*(assumed: §9, the build's reading of O5 and O10)*. The count is read once, before its check and the first run, as an expression slot
 is (J5) *(assumed: §9, Q1 of the product pass, comment 7355629429)*, and a count that is no `int` is `type-mismatch` at the use (J5, T1)
 *(assumed: §9, Q6 of the product pass, comment 7355629429)*. A body
 that calls an actor or sends to one, in the body or through a function or a method of the file that it
@@ -1241,7 +1248,7 @@ expansion reaches (§9, the owner, 2026-12-02, issue 667, comment 7338241330, Q9
 the use's line, and a run past the chain's deadline is dropped by its `attempt`'s own check, `call-timeout`
 at the use (U49), which is no `Crashed` that the `else` takes, so that the fallback does not run
 *(assumed: §9, R1, R2 and R4 of the product pass, comment 7342498754)*. A file the build checks without
-`std/` reads no template of `std/`, and a use of `retry` or of `every` there is `not supported` at the use, as an
+`std/` reads no template of `std/`, and a use of `retry` there is `not supported` at the use, as an
 `attempt` is there *(assumed: §9, Q7 of the product pass, comment 7355629429)*. The template
 breaks out of a `loop` (C11) with the `attempt` of the last run and, at every other run, with an
 `attempt` whose `else` starts another run, so that the body stands in two `attempt`s, the second a copy
@@ -1375,6 +1382,16 @@ x = retry 2 {
 print(x)
 ```
 
+Case: [keywords/retry-statement-mixed.kz](../corpus/keywords/retry-statement-mixed.kz)
+```kurz
+// a body with no value beside a fallback that is a value on its own, at a use as a statement: the value is no statement, at its line
+retry 2 {
+    print(1)
+} else {
+    5
+}
+```
+
 Case: [keywords/retry-no-else.kz](../corpus/keywords/retry-no-else.kz)
 
 Case: [keywords/retry-count.kz](../corpus/keywords/retry-count.kz)
@@ -1454,12 +1471,17 @@ top-level code alone, in a block of it too, an `if`'s, a loop's or a `parallel` 
 of the top-level code, F1 (a) of issue 39, comment 7359728864, which the owner has open between (a) a use in such a block
 builds, in a `for` each pass starting a job of its own, so that a loop of a thousand passes starts a thousand jobs, (b) a use
 builds as a statement of the top-level code itself alone, one in an `if` or a loop `not supported`, and (c) one in an `if`
-builds and one in a loop is `not supported`)*: a use in a function, a method, a lambda or a block that runs apart, the body
-of another `every` or of `retry`, the block of an `attempt`, which the build runs as a function of its own, and the code of
-a keyword's template among them *(assumed, §10: the build's reading for the block of an `attempt` and for a template)*, is
+builds and one in a loop is `not supported`)*, a `parallel` block's statements running as the top-level code's own, and so
+does a use in `retry`'s fallback, the arm of the `else` of the template's `attempt`, which runs in the code around the use as
+an arm of a postfix `else` does *(assumed, §10: the build's reading)*. A use in a function, a method, a lambda or a block
+that runs apart, these being the blocks the build runs as functions of their own, the body of another `every` or of `retry`,
+the block of an `attempt` and the code of a keyword's template among them *(assumed, §10: the build's reading for the block
+of an `attempt` and for a template)*, is
 `not supported` at the use, its text naming the top-level code (§10, the owner, 2026-12-02, issue 39, comment
 7356547731, "Top level only", which retired the reading that a use in a function of the file runs as one at the top level
-does), and so is a use inside an actor, whose job belongs to each instance (§10, E4). `after done`, `overlap queue`,
+does), and so is a use inside an actor, whose job belongs to each instance (§10, E4), and a use in a file the build checks
+without `std/`, which reads no template of `std/`, as a use of `retry` there is (J14) *(assumed, §10: the build's reading of
+Q7 of the product pass, comment 7355629429, which answered it for `retry`)*. `after done`, `overlap queue`,
 `catchup` or `on split run` where the block was expected, after the interval or after `per node` and on its line, are `not
 supported` at the use (§10, E4). The body is a block the template runs apart (J6), so that a
 `return`, `break` or `continue` that leaves it is `keyword-jump` *(assumed for `break` and `continue`, §10: E10 of

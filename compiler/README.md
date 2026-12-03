@@ -3145,7 +3145,10 @@ which the checker finds among the functions of `std/` with or without `pub` and 
 the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` is lowered to the interval check of `every`,
 `every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
 the use's body, is constructed as an actor of the file is, `not supported` outside the top-level code, in a function, a method,
-a lambda or a block that runs apart, an `attempt`'s among them (J15; assumed: the build's reading of an `attempt`'s block). The parser says `not supported`
+a lambda or a block the build runs as a function of its own, the body of another `every` or of `retry`, an `attempt`'s block and
+a keyword's template among them, and built in a block of the top-level code, an `if`'s, a loop's or a `parallel` block's, and in
+`retry`'s fallback, an arm of the `else` of the template's `attempt` (J15; assumed: the build's readings of an `attempt`'s block,
+a template, a `parallel` block and the fallback). The parser says `not supported`
 to `after done`, `overlap queue`, `catchup` and `on split run` on the line of the interval of `every` or of its `per node`, where
 its pattern's block stands (J15). The template of `retry` puts the body in two `attempt`s,
 which the checker finds by their place in the template's `loop`, and it drops from what the second
