@@ -123,7 +123,8 @@ flowchart TD
         worker thread starts, is a run of one thread again, and every case again under an allocator that makes every
         freed block inaccessible, but for
         the cases its list `NotFenced` names, each with why, which that run builds and does not run, red on
-        output, an exit code or an error line other than the header's, what a case wrote on standard error read
+        output, an exit code or an error line other than the header's, for `thrown`, `check-failed` and
+        `contract-failed` one that does not end in a colon with a line of text after it, what a case wrote on standard error read
         with the log line of each crash left out where its rules name a crash's, U19 to U34, an `attempt`'s, U46 to
         U50, or the crash of a statement of a `parallel` block, Z7, and whole for every other case
         (`RunTests.LeftOut`) (a warning builds the case and passes, as it

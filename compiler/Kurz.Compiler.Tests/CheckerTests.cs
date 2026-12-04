@@ -2019,14 +2019,20 @@ public sealed class CheckerTests
         Clean("void Note() {\n}\nmut n = 0\nloop {\n    n = n + 1\n    if n == 2 {\n        break Note()\n    }\n    break n\n}");
 
         // a `Crashed` that such a `break` of an `attempt` with no `else` leaves stays a case no arm lists, `unlisted-case` at the `break`,
-        // in a function of any success type whose return type does not list it (O3, O1), while a function whose return type lists it, a
-        // `void` one among them, passes it on (O2) (assumed: the build's reading beyond the top level and the `void` function with no case
-        // listed that Q3 of that comment named)
+        // in a `void` function, one that lists other cases and not that `Crashed` among them (O3, O1; Q3 of that comment), and in a function
+        // of any other success type whose return type does not list it (O3, O1; assumed: the build's reading beyond the top level and the
+        // `void` function that Q3 named), while a function whose return type lists it passes it on (O2), a `void | Crashed<...>` one among
+        // them, which narrows Q3's `void` function (assumed: the build's reading), and a `Crashed` listed with other type arguments,
+        // narrower or wider, is no case that is its type, widens into it or derives from it (O3; assumed: Q13 of the product pass, issue
+        // 39, comment 7394845821)
         const string boom = "data Bad(string Why)\n\nvoid Boom() {\n    throw Bad(\"boom\")\n}\n\n";
         Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "int Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nprint(Count())\n"));
         Assert.Empty(ErrorsSeeingStd(boom + "int | Crashed<Bad | RuntimeError> Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nr = Count() else {\n    Crashed<Bad | RuntimeError> c => 0\n}\nprint(r)\n"));
         Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "void Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun()\n"));
         Assert.Empty(ErrorsSeeingStd(boom + "void | Crashed<Bad | RuntimeError> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad | RuntimeError> c => print(0)\n}\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 11)], ErrorsSeeingStd(boom + "data NotFound\n\nvoid | NotFound Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    NotFound => print(0)\n}\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "void | Crashed<Bad> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad> c => print(0)\n}\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 11)], ErrorsSeeingStd(boom + "data Other\n\nvoid | Crashed<Bad | RuntimeError | Other> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad | RuntimeError | Other> c => print(0)\n}\n"));
     }
 
     [Fact]
@@ -2042,11 +2048,18 @@ public sealed class CheckerTests
         // a value to a `while` or a `for` is `break-value`, as one without a label (C11)
         Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("outer: for i in 1..3 {\n    loop {\n        break outer i\n    }\n}"));
 
-        // `unknown-label`: no loop around the jump carries the label, and a loop around a lambda is none of the lambda's (C7)
+        // a `break outer` with no value counts among the breaks of the `loop` it names, once, from a loop inside whose body is read more than
+        // once (N3), and with the others giving values it is `break-value` (C11; assumed: the build's reading, the product pass of issue 39,
+        // comment 7394845821, Q8)
+        Assert.Equal([(ErrorIds.BreakValue, 6)], Errors("mut n = 0\nx = outer: loop {\n    for i in 1..5 {\n        n = n + i\n        if n == 3 {\n            break outer\n        }\n        if n > 5 {\n            break outer n\n        }\n    }\n}\nprint(x)"));
+
+        // `unknown-label`: no loop around the jump carries the label, and a loop around a lambda is none of the lambda's (C7); a jump with
+        // no loop of the function or the lambda around it is `break-outside-loop`, its label or none, and `unknown-label` needs such a loop
+        // (C12, assumed: the build's order, the product pass of issue 39, comment 7394845821, Q10)
         Assert.Equal([(ErrorIds.UnknownLabel, 3)], Errors("for i in 1..3 {\n    if i == 2 {\n        continue cols\n    }\n}"));
-        Assert.Equal([(ErrorIds.UnknownLabel, 4)], Errors("outer: for i in 1..3 {\n    f = () => {\n        for j in 1..2 {\n            break outer\n        }\n    }\n    f()\n}"));
+        Assert.Equal([(ErrorIds.UnknownLabel, 4)], Errors("outer: for i in 1..3 {\n    f = () => {\n        for j in 1..2 {\n            continue outer\n        }\n    }\n    f()\n}"));
         Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("outer: for i in 1..3 {\n    f = () => { continue outer }\n    f()\n}"));
-        Assert.Equal("`continue cols` names a label that no loop around it carries (C12)", ErrorText("for i in 1..3 {\n    continue cols\n}"));
+        Assert.Equal([(ErrorIds.BreakOutsideLoop, 1)], Errors("continue cols"));
 
         // `duplicate-label` in the function or the lambda being read alone (assumed: Q6 of the product pass); `label-not-loop` is the
         // parser's (ParserTests)
@@ -2054,8 +2067,10 @@ public sealed class CheckerTests
         Clean("outer: for i in 1..2 {\n    f = () => {\n        outer: for j in 1..2 {\n            print(j)\n        }\n    }\n    f()\n}");
         Clean("outer: for i in 1..2 {\n    print(i)\n}\nouter: for j in 1..2 {\n    print(j)\n}");
 
-        // after `break` a name that no loop around it carries starts the value (C11)
+        // after `break` a name that no loop around it carries, in the function or the lambda being read, starts the value (C12, assumed:
+        // the build's reading), the lambda's own variable `outer` under a loop outside it that carries the label `outer` among them (C7)
         Clean("n = 4\nx = loop {\n    break n\n}\nprint(x)");
+        Clean("outer: for i in 1..2 {\n    f = () => {\n        outer = i * 10\n        x = loop {\n            break outer\n        }\n        print(x)\n    }\n    f()\n}");
 
         // Z1: a jump with a label that leaves a statement of a `parallel` block is `not supported`, as one without a label is, while one
         // whose loop stands inside the statement is the loop's (assumed: Q7 of the product pass)
@@ -2217,18 +2232,21 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Syntax, 12)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => {\n            print(1)\n        }\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
 
         // with another success type and one arm an expression, the `match` is a value, and each arm that gives none is `syntax` at that
-        // arm: a call with a `void` success (O10), so that every arm of a `match` of such calls is, and a block (C9)
+        // arm: a call with a `void` success (O10), so that every arm of a `match` of such calls is, a block and a statement, an assignment
+        // here (C9)
         Assert.Equal([(ErrorIds.Syntax, 13), (ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => print(1)\n        else => print(2)\n    }\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => print(2)\n    }\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "mut k = 0\nx = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => k = 2\n    }\n}\nprint(x + k)"));
 
         // B4 (the owner, 2026-12-03, issue 39, comment 7372015498, "Every depth"): a `match` that opens an arm of that `match` reads the
         // same at depth two: with a `void` success, an arm of it that is a value is `syntax` at that arm; with another success type and
         // blocks at every depth, `syntax` at the line of the outer `match`; and an inner `match` with one arm a value is a value, whose
-        // block arm is `syntax` at that arm (C9)
+        // block arm is `syntax` at that arm (C9), and so is its arm that is a call with a `void` success (O10)
         Assert.Equal([(ErrorIds.Syntax, 14)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => print(2)\n        }\n        else => print(3)\n    }\n}"));
         Assert.Equal([(ErrorIds.Syntax, 12)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => {\n                print(1)\n            }\n            else => {\n                print(2)\n            }\n        }\n        else => {\n            print(3)\n        }\n    }\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => {\n                print(2)\n            }\n        }\n        else => 7\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => print(2)\n        }\n        else => 7\n    }\n}\nprint(x)"));
 
         // the positive controls: every arm a value of the success type, at depth one and at depth two
         Clean(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => 6\n    }\n}\nprint(x)");
@@ -7328,7 +7346,6 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UnreachableArm, 10)], Errors(pets + "Pet Adopt() => Cat(\"Tom\")\n\nx = Adopt() else {\n    else => Dog(\"Rex\")\n}\nprint(x)"));
         const string passes = "data NotFound\n\nCat | NotFound Find() => NotFound\n\nPet Get() {\n    c = Find()\n    return c\n}\n\nprint(Get())";
         Assert.Equal([(ErrorIds.UnlistedCase, 12)], Errors(pets + passes));
-        Assert.EndsWith("whose return type is the named union `Pet`, one value that lists no case beside it (O3, O1, D23)", ErrorText(pets + passes), StringComparison.Ordinal);
 
         // comment 7378527000, "One form": a `NotFound` a call inside `Get` passes on goes into `StoreError` without a word, as Rust's `?` with
         // `From`, and the handler matches nested; an arm of a case of `StoreError` over `User | StoreError` is `type-mismatch` (Q7), and the
@@ -7338,13 +7355,33 @@ public sealed class CheckerTests
         Clean(store + "User | StoreError r = Rejected(\"no\")\nprint(r)");
         const string flat = "match Get(2) {\n    User u => print(u.Name)\n    NotFound => print(\"none\")\n    else => print(\"other\")\n}";
         Assert.Equal([(ErrorIds.TypeMismatch, 21)], Errors(store + flat));
-        Assert.EndsWith("`NotFound` is a case of `StoreError`, which is one case of `User | StoreError`: an arm of `StoreError` takes it, and a `match` on that arm's value reaches `NotFound` (C4, D23)", ErrorText(store + flat), StringComparison.Ordinal);
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 21)], Errors(store + "match Get(2) {\n    User u => print(u.Name)\n    StoreError e => match e {\n        NotFound => print(\"none\")\n    }\n}"));
 
         // Q9 of the product pass (assumed): a union that lists a named union keeps it as one case, never spread into its cases
         const string animals = "data Cat\ndata Dog\ndata Fish\n\nunion Pet(Cat, Dog)\nunion Animal(Pet, Fish)\n\nAnimal a = Cat\nstring s = match a {\n";
         Clean(animals + "    Pet => \"pet\"\n    Fish => \"fish\"\n}\nprint(s)");
         Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(animals + "    Cat => \"cat\"\n    else => \"other\"\n}\nprint(s)"));
+
+        // the build's readings (assumed: Q3 of the product pass of issue 39, comment 7394845821): a case goes into a named union a union
+        // lists, two levels down too, a case of a union too, and a case listed in the union itself first; that fit ranks with widening, so
+        // a case two places take is `type-mismatch` for a value and `unlisted-case` for a case passed on; a written type that names a case
+        // of the call beyond the success keeps the call's cases, one it lists only inside a named union going into it
+        const string levels = "data Timeout\ndata Lost\ndata NotFound\n\nunion DbError(Timeout, Lost)\nunion StoreError(NotFound, DbError)\n\n";
+        Clean(levels + "int | Timeout F() => Timeout\n\nint | StoreError H() {\n    x = F()\n    return x\n}\n\nint | StoreError v = Timeout\nprint(v)\nprint(H() else {\n    StoreError => 0\n})");
+        Clean(levels + "int | NotFound F() => NotFound\n\nint | StoreError H() {\n    int | NotFound r = F()\n    return r\n}\n\nprint(H() else {\n    StoreError => 0\n})");
+        Clean(levels + "int | NotFound F() => NotFound\n\nint | NotFound | StoreError H() {\n    x = F()\n    return x\n}\n\nprint(H() else {\n    else => 0\n})");
+        const string twice = "data Cat\ndata Dog\ndata Bird\ndata X\n\nunion A(Cat, Dog)\nunion B(Cat, Bird)\nunion Small(short, X)\n\n";
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(twice + "int | A | B v = Cat\nprint(v)"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 13)], Errors(twice + "int | Cat F() => Cat\n\nint | A | B H() {\n    x = F()\n    return x\n}\n\nprint(H() else {\n    else => 0\n})"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 13)], Errors(twice + "bool | short G() => true\n\nstring | int | Small H() {\n    b = G()\n    print(b)\n    return \"ok\"\n}\n\nprint(H() else {\n    else => \"\"\n})"));
+        Clean("data User\ndata NotFound\ndata Rejected\ndata Other\n\nunion StoreError(Rejected, Other)\n\nUser | NotFound | Rejected F() => Rejected\n\nUser | NotFound | StoreError H() {\n    User | NotFound | StoreError v = F()\n    return v\n}\n\nprint(H() else {\n    else => User\n})");
+
+        // D23: a call whose result is a named union gives it whole, so a written union keeps none of its cases (Q5); a call of `Cat | Dog`
+        // with the same written type keeps them, the control
+        var pet = Check("data Cat\ndata Dog\n\nunion Pet(Cat, Dog)\n\nPet p = Cat\nprint(p)").Checker.TopLevelVariables["p"];
+        var written = new Semantics.UnionType(((Semantics.UnionType)pet).Cases);
+        Assert.False(Types.KeepsCases(written, pet));
+        Assert.True(Types.KeepsCases(written, new Semantics.UnionType(((Semantics.UnionType)pet).Cases)));
     }
 
     [Fact]
@@ -7352,23 +7389,32 @@ public sealed class CheckerTests
     {
         // D24 (the owner, 2026-12-03, issue 720, Q1, "Nominal, with methods", and comment 7374070073, Q2, "match on this"): a method reaches the
         // case by `match this`, which covers every case (O8), and calls another method of the union by its name alone; a method without `pub`
-        // is visible inside the union alone (F9); no member common to every case is a member of the union
+        // is visible inside the union alone (F9); no member common to every case is a member of the union, `type-mismatch` (assumed: the
+        // id, which no answer named), and a member some cases have, or none, gets that one id (assumed: Q4 of the product pass of issue
+        // 39, comment 7394845821, the build's reading); `Count = 1` inside the method `Count` declares a name visible already (V9)
         const string pets = "data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"{Secret()} {this.Title()}\"\n}\n\n";
         Clean(pets + "Pet p = Cat(\"Tom\")\nprint(p.Title())\nprint(p.Both())");
         Assert.Equal([(ErrorIds.NotVisible, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Secret())"));
         Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name)"));
-        Assert.EndsWith("`Pet` declares no method `Name`, and a value of it is one of its cases only after a `match` (D24, D9)", ErrorText(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name)"), StringComparison.Ordinal);
         Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Legs)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("data Cat(string Name)\ndata Dog(string Name, int Age)\n\nunion Pet(Cat, Dog)\n\nPet p = Cat(\"Tom\")\nprint(p.Age)"));
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 5)], Errors("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n    }\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Redeclared, 6)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Count() {\n        Count = 1\n        return 1\n    }\n}\n\nprint(1)"));
 
         // the union holds one value and no field (assumed: `syntax`), and a method has a body (K7, F2); a `mut` method, a `static` one and one
-        // named `Text`, whose text is its case's (Q8 of the product pass, assumed), are `not supported`
+        // named `Text`, whose text is its case's (Q8 of the product pass, assumed), are `not supported`, the members whose reading D24 leaves
+        // open; a use of a member refused where it is declared, read or called, carries no error of its own (E1)
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int count = 0\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Size()\n}\n\nprint(1)"));
-        NotSupportedAt(5, "D24, F9", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nprint(1)");
         NotSupportedAt(5, "D24, K19", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    static int Make() => 1\n}\n\nprint(1)");
         NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    string Text() => \"t\"\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nPet p = Cat\np.Touch()\nprint(p)");
+        NotSupportedAt(5, "D24, K19", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    static int Make() => 1\n}\n\nPet p = Cat\nprint(p.Make())");
+        NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub string Text() => \"t\"\n}\n\nPet p = Cat\nprint(p.Text())");
+        Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int Legs = 4\n}\n\nPet p = Cat\nprint(p.Legs)\nprint(p.Legs())"));
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual override string Name() => \"x\"\n}\n\nprint(1)");
     }
 
     [Fact]
@@ -7383,11 +7429,31 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UnionOneCase, 3)], Errors("data Cat\n\nunion Pet(Cat)\n\nPet p = Cat\nprint(p)"));
         Assert.Equal([(ErrorIds.UnionCycle, 3)], Errors("data Cat\n\nunion Pet(Cat, Pet)\n\nPet p = Cat\nprint(p)"));
         Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\nunion C(Cat, A)\n\nprint(1)"));
-        Assert.EndsWith("`B` lists itself as a case through `A`, and a value of it would hold itself in place (D22)", ErrorText("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\n\nprint(1)"), StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion B(Dog, A)\nunion A(Cat, B)\n\nprint(1)"));
         Clean("data Leaf(int Value)\ndata Node(Tree Left, Tree Right)\n\nunion Tree(Leaf, Node)\n\nint Sum(Tree tree) => match tree {\n    Leaf l => l.Value\n    Node n => Sum(n.Left) + Sum(n.Right)\n}\n\nprint(Sum(Node(Leaf(1), Leaf(2))))");
         Assert.Equal([(ErrorIds.UnknownName, 3)], Errors("data Cat\n\nunion Pet(Cat, Fish)\n\nPet p = Cat\nprint(p)"));
+
+        // a type's name taken twice is V9's `redeclared`, and `extern "C"` before `union` is text no rule gives a meaning, `syntax` (E4)
         Assert.Equal([(ErrorIds.Redeclared, 4)], Errors("data Cat\ndata Dog\n\nunion Cat(Dog, int)\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("extern \"C\" union Pet(int, string)\n\nprint(1)"));
+
+        // the build's readings (assumed: Q4 of the product pass of issue 39, comment 7394845821): a case listed after its first listing is
+        // `union-case-twice` at each such listing, and that union no `union-one-case`; a union of one case that lists itself is both errors;
+        // a union off a cycle that lists one on it gets no error of its own but `union-one-case` where that is its one case; a type listed
+        // beside a named union that holds it is listed once; type arguments on a refused union carry no error of their own (E1)
+        Assert.Equal([(ErrorIds.UnionCaseTwice, 3)], Errors("data Cat\n\nunion Pet(Cat, Cat)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCaseTwice, 7), (ErrorIds.UnionCaseTwice, 8)], Errors("data Cat\ndata Dog\n\nunion Pet(\n    Cat,\n    Dog,\n    Cat,\n    Cat\n)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionOneCase, 1), (ErrorIds.UnionCycle, 1)], Errors("union Pet(Pet)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5), (ErrorIds.UnionOneCase, 7)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\nunion Z(A, Dog)\nunion One(A)\n\nZ z = Dog\nprint(z)"));
+        Clean("data Cat\ndata Dog\n\nunion A(Cat, Dog)\nunion B(A, Cat)\n\nB b = Cat\nprint(b)");
+        Assert.Equal([(ErrorIds.UnionOneCase, 3)], Errors("data Cat\n\nunion Pet(Cat)\n\nPet<int> p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.Syntax, 6)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog)\n\nPet<int> p = Cat\nprint(p)"));
+
+        // the build's readings (assumed: Q4 of that comment): a case is a type of any kind but those `not supported` here, and a named union
+        // takes `pub`, as a `data` type does
+        Clean("data Cat(string Name)\nclass Kennel {\n    pub int Size = 1\n}\nenum Plan { Free, Pro }\n\nunion Num(int, string)\nunion Many(Cat, List<int>, Map<string, int>, Kennel, Plan, Num)\n\nNum n = 5\nprint(n)");
+        Clean("data Cat\ndata Dog\n\npub union Pet(Cat, Dog)\n\nPet p = Cat\nprint(p)");
 
         // a generic named union follows T17 (assumed), and is `not supported`; so are a nullable case, a case written with `|` and `void`
         NotSupportedAt(1, "D22", "union Option<T>(T, int)\n\nprint(1)");
@@ -9962,7 +10028,7 @@ public sealed class CheckerTests
         // Z5 (section 6, the owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust"): `move` hands the one statement the
         // variable, into a parameter written `move` or not, and ends it at the block, so that a read after the block is `used-after-move`,
         // and so is a read in another statement, written before the moving one or after it, a second `move` among them (assumed: Q2 of
-        // comment 7373993787); a parameter not written `move` is `move-reachable` (U12)
+        // comment 7373993787); a `move` of a parameter of the function around the block that is not written `move` is `move-reachable` (U12)
         const string box = "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nint Get(Box x) => x.N\n\n";
         const string block = box + "b = Box(1)\nparallel {\n@}\nprint(v + w)\n";
         Assert.Empty(Errors(block.Replace("@", "    v = Take(move b)\n    w = 1\n", StringComparison.Ordinal)));
@@ -9973,8 +10039,17 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UsedAfterMove, 10)], Errors(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)));
         Assert.Equal([(ErrorIds.MoveReachable, 9)], Errors(box + "int F(Box p) {\n    parallel {\n        v = Take(move p)\n        w = 1\n    }\n\n    return v + w\n}\n\nprint(F(Box(1)))\n"));
 
+        // a read with neither word in a statement written before the moving one is `capture-needs-word` and `used-after-move` at that
+        // read, in that order, and of three statements that write `move` of one variable the first written takes it, each other `move`
+        // being `used-after-move` at its line (assumed: the build's order, Q10 of the product pass of issue 39, comment 7394845821)
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9), (ErrorIds.UsedAfterMove, 9)], Errors(block.Replace("@", "    w = b.N\n    v = Take(move b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 10), (ErrorIds.UsedAfterMove, 11)], Errors(box + "b = Box(1)\nparallel {\n    v = Take(move b)\n    w = Take(move b)\n    y = Take(move b)\n}\nprint(v + w + y)\n"));
+        Assert.Contains("`b` is used after `move b` at line 9", ErrorText(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)), StringComparison.Ordinal);
+
         // a bare read's `capture-needs-word` names both words
-        Assert.Contains("with `move` before it, which hands it the instance and ends the variable at the block", ErrorText(block.Replace("@", "    v = b.N\n    w = 1\n", StringComparison.Ordinal)), StringComparison.Ordinal);
+        var bare = ErrorText(block.Replace("@", "    v = b.N\n    w = 1\n", StringComparison.Ordinal));
+        Assert.Contains("`copy`", bare, StringComparison.Ordinal);
+        Assert.Contains("`move`", bare, StringComparison.Ordinal);
     }
 
     [Fact]

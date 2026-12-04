@@ -1,0 +1,13 @@
+// expect: output
+// | union { V = 1 }
+// | union { V = 2 }
+// rules: L18
+
+data union(int V)
+
+union Make(int v) => union(v)
+
+union Pet() => union(2)
+
+print(Make(1))
+print(Pet())

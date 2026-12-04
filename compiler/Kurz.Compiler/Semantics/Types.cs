@@ -258,7 +258,7 @@ public sealed record ParallelViewType(KurzType Element) : KurzType
 /// <c>List&lt;A | C | B&gt;</c> are one type, and <c>List&lt;int | string&gt;</c> and
 /// <c>List&lt;string | int&gt;</c> two. A value of one union stands where another is required when
 /// its first case goes to the first case and each other case to one case after the first (D9 with O1,
-/// <see cref="Types.Assignable"/>). <paramref name="Named"/> is the declaration of a named union (D22),
+/// <see cref="Types.Assignable"/>). <paramref name="Named"/> is the symbol of a named union (D22, <see cref="UnionSymbol"/>),
 /// whose cases are its symbol's and which is one type by its name alone, one value and one case of a
 /// union that lists it (D23); null for a union written with <c>|</c>.
 /// </summary>
@@ -479,11 +479,12 @@ public static class Types
     /// like a variable", a constructor's field, "Keep, as any parameter", a list literal's items, "Keep, as the item type", and a
     /// written union that holds a type parameter, "Keep, infer T = int"; at the other places the reading section 5 marks as assumed), or any union while that result is not read yet; a <c>T?</c> of one type is no list of cases (N8),
     /// and a union that names none of the call's other cases, <c>int | string</c> for an <c>int | NotFound</c> call, is a type the
-    /// success converts to (D9), so the call stands for its success there, as for any other such type. The one test of every place
-    /// that keeps a call's cases.
+    /// success converts to (D9), so the call stands for its success there, as for any other such type. A named union as the whole is
+    /// one value and no list of cases (D23), so a written type keeps none of its cases. The one test of every place that keeps a call's
+    /// cases.
     /// </summary>
     public static bool KeepsCases(KurzType? written, KurzType? whole = null) =>
-        written is UnionType { Named: null } && (NonNull(written) ?? written) is UnionType { Named: null } kept
+        written is UnionType { Named: null } && (NonNull(written) ?? written) is UnionType { Named: null } kept && whole is not UnionType { Named: not null }
         && (whole is not UnionType u || u.Cases.Skip(1).Any(c => kept.Cases.Any(w => Same(w, c))));
 
     /// <summary>
@@ -647,7 +648,7 @@ public static class Types
         var flat = new List<KurzType>();
         foreach (var c in cases)
         {
-            foreach (var one in c is UnionType { Named: null } u ? u.Cases : [c]) // D23: a named union stays one case (Q9 of issue 720, assumed)
+            foreach (var one in c is UnionType { Named: null } u ? u.Cases : [c]) // D23: a named union stays one case (Q9 of the product pass of issue 720, comment 7373853594, assumed)
             {
                 if (!flat.Any(f => Same(f, one)))
                 {
@@ -949,7 +950,7 @@ public static class Types
                 }
 
             case UnionType { Named: not null }:
-                return type; // D22: a named union has no type parameter (T17)
+                return type; // D22: the build refuses a named union with type parameters (`not supported`), so one it reads holds none
             case UnionType u:
                 return Union(u.Cases.Select(c => Substitute(c, map)));
             case FunctionType f:

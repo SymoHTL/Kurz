@@ -4,7 +4,8 @@
 // rules: J15
 
 // a use in a statement of a `parallel` block of the top-level code starts a job that the root supervises, so that the job outlives
-// the statement, which runs as a child whose end ends its own children (U13): `Count` reaches three after the block ended
+// the statement, which runs as a child whose end ends its own children (U13): the count is taken once the block ended, and three
+// more ticks are waited for beyond it, which only a job that outlives the block gives
 actor Count {
     mut int n = 0
 
@@ -24,7 +25,8 @@ parallel {
     print("started")
 }
 
-while c.Get() < 3 {
+ended = c.Get()
+while c.Get() < ended + 3 {
     Environment.Sleep(5ms)
 }
 

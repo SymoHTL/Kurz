@@ -56,6 +56,7 @@ public sealed partial class Checker
     private readonly HashSet<List<Diagnostic>> droppedLists = new(ReferenceEqualityComparer.Instance); // E1: each list of diagnostics its caller dropped whole (Pop, Dropped)
     private readonly Dictionary<Block, KeywordDeclaration> retryDeclared = new(ReferenceEqualityComparer.Instance); // J14, QB2: each use of `retry` in a template of the file read at its declaration (StandIn), by the block it fills, with that keyword
     private KeywordDeclaration? standingIn; // J2, QB2: the keyword whose template StandIn reads, null elsewhere
+    private Dictionary<string, string>? leftOutSlots; // J2, J5, Q12: in StandIn's check of a set of parts left out, each expression slot of a part the set leaves out, to the first word of its part; null elsewhere
     private readonly Dictionary<string, KurzType> typeSlots = new(StringComparer.Ordinal); // J5: the type each type slot of a use took, by the fresh name it takes in the block the use fills (Block.TypeSlots)
     private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
     private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
@@ -827,8 +828,8 @@ public sealed partial class Checker
     /// names the template declares are its own, fresh at each use (J7), so that no name of the top-level
     /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)). An expression slot of a
     /// part the set leaves out, <paramref name="unbound"/>, is no variable, as a use that leaves the part out binds none, so that the
-    /// template's read of it outside a group of its part is <c>unknown-name</c> here (the owner, 2026-12-03, issue 713, comment 7385487426,
-    /// Q12, "At the declaration").
+    /// template's read of it outside a group of its part is <c>unknown-name</c> here, whatever the file declares of its name
+    /// (<see cref="LeftOutSlot"/>; the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
     /// </summary>
     private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template, IReadOnlySet<string>? unbound = null)
     {
@@ -860,10 +861,13 @@ public sealed partial class Checker
                     model.RecordStandIn(block); // nor do its `parallel` blocks
                 }
             });
-        var around = (frame, readByUse, standingIn);
+        var around = (frame, readByUse, standingIn, leftOutSlots);
         frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Template = true, TypeParameters = TypeSlotParameters(keyword) };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
         standingIn = keyword;
+        leftOutSlots = unbound is null ? null : keyword.Pattern.OfType<KeywordOptional>()
+            .SelectMany(p => Parser.Slots(p.Elements).Where(s => unbound.Contains(s.Name)).Select(s => (s.Name, Part: ((KeywordWord)p.Elements[0]).Word)))
+            .ToDictionary(e => e.Name, e => e.Part, StringComparer.Ordinal);
         Push(drops: true);
         try
         {
@@ -887,10 +891,24 @@ public sealed partial class Checker
         }
         finally
         {
-            (frame, readByUse, standingIn) = around;
+            (frame, readByUse, standingIn, leftOutSlots) = around;
         }
 
         return [.. Pop(commit: false).Where(d => d.IsError || d.IsNotSupported)];
+    }
+
+    /// <summary>
+    /// J2, J5: in the check of a set of parts left out (<see cref="StandIn"/>), a name that is an expression slot of a part the set leaves
+    /// out and that no variable of the template's own takes, so that its read, as a value, before a member or before a call of a member,
+    /// is <c>unknown-name</c> at its line in the template whatever the file declares of that name, a function, a variable of the top-level
+    /// code or state, a type or nothing, as a use that leaves the part out binds no variable for it (record section 9, the owner,
+    /// 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"); <paramref name="part"/> is the first word of its part. False
+    /// elsewhere.
+    /// </summary>
+    private bool LeftOutSlot(string name, out string part)
+    {
+        part = leftOutSlots is not null && leftOutSlots.TryGetValue(name, out var word) && Lookup(name, capture: false).Variable is null or { Kind: VariableKind.Static } ? word : string.Empty;
+        return part.Length > 0;
     }
 
     /// <summary>
@@ -1004,6 +1022,32 @@ public sealed partial class Checker
     /// </summary>
     private Flow CheckExpansion(Block b, KeywordDeclaration keyword)
     {
+        var around = leftOutSlots;
+        leftOutSlots = SlotsAround(keyword);
+        try
+        {
+            return CheckExpansionOf(b, keyword);
+        }
+        finally
+        {
+            leftOutSlots = around;
+        }
+    }
+
+    /// <summary>
+    /// J7, Q12: the expression slots of parts left out (<see cref="leftOutSlots"/>) that a use of <paramref name="keyword"/> in a template
+    /// read at its declaration sees: those that no free name of its own template takes. That template reads no variable around its use,
+    /// and its free names read the functions and the types of the file, so that a function of the file it calls, named like a slot of a
+    /// part the set leaves out, stays that function in this set as in every other; in the set that writes the part, the slot is a variable
+    /// around the use, the use's <c>unknown-name</c> (<see cref="ReadsNoVariable"/>). A name the use writes in its own slots that such a free
+    /// name takes reads as that free name does.
+    /// </summary>
+    private Dictionary<string, string>? SlotsAround(KeywordDeclaration keyword) =>
+        leftOutSlots is null || !keyword.Free.Keys.Any(leftOutSlots.ContainsKey) ? leftOutSlots
+            : leftOutSlots.Where(e => !keyword.Free.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
+
+    private Flow CheckExpansionOf(Block b, KeywordDeclaration keyword)
+    {
         if (keywordsRefused.Contains(keyword.Word) || WithoutStd(b.Line, keyword))
         {
             Push(drops: true);
@@ -1111,8 +1155,10 @@ public sealed partial class Checker
     /// read, and a lambda value that is no literal, passed to such a call, is refused as a call of it; and a function of <c>std/</c> is not
     /// read (assumed: the build's readings). A use of <c>retry</c> in a template of the file is read where the template is declared (J2): a
     /// message the template's own code sends is <c>not supported</c> there, at its line in the template, once, whether or not a use stands,
-    /// and at no use, while one that a block a use writes sends (<see cref="Block.Written"/>) is the use's, at its line (record section 9,
-    /// the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once", as "The declaration's, once" of comment 7352165437).
+    /// and at no use, while one that a block a use writes sends (<see cref="Block.Written"/>) is the use's, at its line, and one that the
+    /// template of another keyword of the file sends, where this template uses that keyword, is that keyword's declaration's alone (record
+    /// section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once", as "The declaration's, once" of comment
+    /// 7352165437).
     /// </summary>
     private void RefuseRetryMessages()
     {
@@ -1150,12 +1196,12 @@ public sealed partial class Checker
                 continue; // E1: a use whose every read was dropped reports nothing, but for the one a template's declaration reads (QB2)
             }
 
-            var written = template is null ? Written(first.Body) : null;
+            var written = Written(first.Body);
             foreach (var call in Runs(first.Body))
             {
-                if (written?.Contains(call) == false)
+                if (!written.Contains(call))
                 {
-                    continue; // QB2: the code of a template at a use, whose message the template's declaration reports
+                    continue; // QB2: the code of a template of the file that wrote this use, whose message that template's declaration reports
                 }
 
                 if (Refused(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is not { } found)
@@ -1172,8 +1218,10 @@ public sealed partial class Checker
             }
         }
 
-        // QB2: the calls inside the blocks a use in the file's own code writes, at any depth: the use's own, of a use of `retry` there or
-        // of a keyword of the file whose template holds one
+        // QB2: the calls inside the blocks that code read from its own text writes, the file's or a template's where it is declared, at any
+        // depth: the use's own, of a use of `retry` there or of a keyword of the file whose template holds one, and those of the expansions
+        // inside them, whose templates hold no use around them; the code outside them is a template's that wrote the use of `retry`, which
+        // that template's declaration reads once, a template of `std/` holding no use of `retry`
         static HashSet<CallExpression> Written(Block body)
         {
             var calls = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
@@ -1340,6 +1388,8 @@ public sealed partial class Checker
             retry = RetryUse(b, keyword);
         }
 
+        var aroundSlots = leftOutSlots;
+        leftOutSlots = SlotsAround(keyword); // J7, Q12: as a use as a statement reads them (CheckExpansion)
         PushScope();
         PushNested(b.Statements);
         blockDepth++;
@@ -1355,6 +1405,7 @@ public sealed partial class Checker
         }
 
         var typed = CheckExpression(last.Expression, expected, keepCases, given);
+        leftOutSlots = aroundSlots;
         frame.Unreached = unreached;
         if (ends || EndsAlways(last.Expression))
         {
@@ -2522,13 +2573,18 @@ public sealed partial class Checker
 
         if (unions.TryGetValue(n.Name, out var union))
         {
+            if (union.Refused)
+            {
+                return Types.Error; // D22: a union whose declaration was refused carries no error of its own, its type arguments none (E1)
+            }
+
             if (n.TypeArguments.Count > 0)
             {
                 Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (D22, T19)");
                 return Types.Error;
             }
 
-            return union.Refused ? Types.Error : union.Type; // D22; a union whose declaration was refused carries no error of its own (E1)
+            return union.Type; // D22
         }
 
         if (IsUnreadType(n.Name))

@@ -500,8 +500,8 @@ public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadO
 /// Z1, Z5: a statement of a <c>parallel</c> block as the checker read it, which runs as the block of an <c>attempt</c> runs: the
 /// variables from before the block it reads, in the order of their first read, which it takes as copies (section 6, "Copy in, take
 /// over out"), the variables it declares at its own level, which stand after the block (Z2), and those of its captures it takes with
-/// <c>move</c>, whose instance it takes with no copy (Z5; section 6, "Reads and memory", the owner, 2026-12-03, issue 717, comment
-/// 7372016977, "No copy, as Rust").
+/// <c>move</c>, whose instance the language hands it with no copy (Z5; section 6, "Reads and memory", the owner, 2026-12-03, issue 717,
+/// comment 7372016977, "No copy, as Rust"), which the emitter copies outside the top-level code, a limit of this build.
 /// </summary>
 public sealed record ParallelStatement(IReadOnlyList<VariableSymbol> Captures, IReadOnlyList<VariableSymbol> Declares, IReadOnlySet<VariableSymbol> Moves);
 
@@ -749,9 +749,12 @@ public sealed class SemanticModel
 
     /// <summary>
     /// C12: how many loops a <c>break</c> or a <c>continue</c> crosses before the loop it leaves or goes on with, which its label names:
-    /// 0 for the loop around it, which a jump without a label takes.
+    /// 0 for the loop around it, which a jump without a label takes. A jump with a label that the checker did not count throws, as any
+    /// node it did not read does, so that a path it missed fails where it is read and is not lowered as a jump to the loop around it.
     /// </summary>
-    public int JumpDepth(Statement jump) => jumpDepths.GetValueOrDefault(jump);
+    public int JumpDepth(Statement jump) => jumpDepths.TryGetValue(jump, out var depth) ? depth
+        : jump is BreakStatement { Label: not null } or ContinueStatement { Label: not null } ? throw Missing("jump with a label", jump.Line)
+        : 0;
 
     /// <summary>The arguments written after <c>move</c> that the check passed, for a reader of the model.</summary>
     public IReadOnlyCollection<Expression> Moves => moves;
@@ -853,8 +856,10 @@ public sealed class SemanticModel
 
     /// <summary>
     /// J15: the construction of the job of a use of <c>every</c>, which its template spawns, the root its supervisor wherever the code
-    /// that spawns it runs, the child of an <c>attempt</c> or of a statement of a <c>parallel</c> block among it, so that the job outlives
-    /// that child (record section 10, the owner, 2026-12-03, issue 39, comment 7372074277, B1, "Root's job"; <c>Emitter.EmitActorSpawn</c>).
+    /// that spawns it runs, the child of an <c>attempt</c> among it, so that the job outlives that child (record section 10, the owner,
+    /// 2026-12-03, issue 39, comment 7372074277, B1, "Root's job"; <c>Emitter.EmitActorSpawn</c>), and the child of a statement of a
+    /// <c>parallel</c> block too (assumed: the build's reading, which B1's question, on the block of an <c>attempt</c> and a keyword's
+    /// template, did not name).
     /// </summary>
     internal void RecordRootJob(CallExpression construction) => rootJobs.Add(construction);
 
