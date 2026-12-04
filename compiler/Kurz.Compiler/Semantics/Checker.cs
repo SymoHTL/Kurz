@@ -802,9 +802,9 @@ public sealed partial class Checker
                 keywordsRefused.Add(keyword.Word);
             }
 
-            foreach (var (leftOut, template) in keyword.Omissions)
+            foreach (var (leftOut, unbound, template) in keyword.Omissions)
             {
-                foreach (var d in StandIn(keyword, template).Where(reported.Add))
+                foreach (var d in StandIn(keyword, template, unbound).Where(reported.Add))
                 {
                     Add(d with { Message = $"{d.Message}, where a use leaves out {leftOut} (J2)" });
                     keywordsRefused.Add(keyword.Word);
@@ -823,9 +823,12 @@ public sealed partial class Checker
     /// as <c>retry</c>'s are, and a use of another keyword whose template ends in one of them as that use as a statement (assumed: the
     /// build's readings of the template's end, J2 and record section 9, beside C11's <c>loop</c> used as a statement). The
     /// names the template declares are its own, fresh at each use (J7), so that no name of the top-level
-    /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)).
+    /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)). An expression slot of a
+    /// part the set leaves out, <paramref name="unbound"/>, is no variable, as a use that leaves the part out binds none, so that the
+    /// template's read of it outside a group of its part is <c>unknown-name</c> here (the owner, 2026-12-03, issue 713, comment 7385487426,
+    /// Q12, "At the declaration").
     /// </summary>
-    private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template)
+    private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template, IReadOnlySet<string>? unbound = null)
     {
         var slots = Parser.Slots(keyword.Pattern).ToList();
         var blocks = slots.Where(s => s.Kind is KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
@@ -863,7 +866,7 @@ public sealed partial class Checker
         try
         {
             PushScope();
-            foreach (var slot in slots.Where(s => s.Kind == KeywordSlotKind.Expression))
+            foreach (var slot in slots.Where(s => s.Kind == KeywordSlotKind.Expression && !(unbound?.Contains(s.Name) ?? false)))
             {
                 Declare(slot.Name, Resolve(slot.Type!), false, VariableKind.Parameter, slot.Line, slot);
             }
