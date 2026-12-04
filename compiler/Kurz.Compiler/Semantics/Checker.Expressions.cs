@@ -86,7 +86,14 @@ public sealed partial class Checker
             case ListLiteral l when expected is not null && Types.IsError(expected):
                 foreach (var item in l.Items)
                 {
-                    CheckArgumentLoosely(item); // the type it stands for was the error, which was reported (E1)
+                    if (Unwrap(item) is ListLiteral)
+                    {
+                        CheckExpression(item, Types.Error); // its item type is the error too: `[]` of `[[]]`, which gave a type slot none (J5), adds no error of its own
+                    }
+                    else
+                    {
+                        CheckArgumentLoosely(item); // the type it stands for was the error, which was reported (E1)
+                    }
                 }
 
                 return Typed.Error;

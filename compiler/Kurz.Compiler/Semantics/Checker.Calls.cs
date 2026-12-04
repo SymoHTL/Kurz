@@ -1179,18 +1179,6 @@ public sealed partial class Checker
     /// </summary>
     private Typed CheckListLiteral(ListLiteral l, KurzType? expected)
     {
-        if (expected is ErrorType || (ListTarget(expected) is { } stands && Types.IsError(stands.Element)))
-        {
-            // E1: the list or its item type that stands is an error reported already, a type slot that `[[]]` gave none among them (J5),
-            // so that an item, `[]` among them, adds no error of its type; an item's own error stays
-            foreach (var each in l.Items)
-            {
-                CheckExpression(each, Types.Error);
-            }
-
-            return expected is ErrorType ? Typed.Error : new Typed(new ListType(Types.Error));
-        }
-
         var parameter = new TypeParameterSymbol("T", l.Line);
         var item = new TypeParameterType(parameter);
         var target = ListTarget(expected);
