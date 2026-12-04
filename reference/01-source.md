@@ -617,7 +617,9 @@ use as syntax, and `extern`, which the boundary with C uses (§2, §13, R16, R17
 (R11), are words inside an `asm` alone (§3, the owner, 2026-10-21), as are `inlateout`, `const`,
 `sym`, `label` and `options` *(assumed: as §3 marks them)*; `in` is a core word already. `thread` is
 a word only before `static` in R13's declaration and a name everywhere else (§3, the owner,
-2026-10-21). `union` is a word only at the start of a declaration of a named union, before its name
+2026-10-21). `closed` is a word only right before `class`, `data` or `interface` (K21) and a name
+everywhere else (§4, the owner, 2026-12-03, issue 720, comment 7374070073, Q5, "Words only in their
+forms"). `union` is a word only at the start of a declaration of a named union, before its name
 (D22), and a name everywhere else, as `thread` is before `static` (§4, the owner, 2026-12-03, issue
 720, comment 7374070073, Q5, "Words only in their forms", against a core word). Such a word stands at
 the start of its line or after a `pub` there *(assumed, §4: the build's reading, Q4 of the product
@@ -660,6 +662,12 @@ Case: [source/thread-as-name.kz](../corpus/source/thread-as-name.kz)
 ```kurz
 thread = 1
 print(thread)
+```
+
+Case: [source/closed-as-name.kz](../corpus/source/closed-as-name.kz)
+```kurz
+closed = true
+print(closed)
 ```
 
 Case: [source/union-as-name.kz](../corpus/source/union-as-name.kz)

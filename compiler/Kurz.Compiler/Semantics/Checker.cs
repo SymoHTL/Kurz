@@ -1785,6 +1785,19 @@ public sealed partial class Checker
             return;
         }
 
+        if ((d.Modifiers & Modifiers.Closed) != 0 && d.TypeParameters.Count > 0)
+        {
+            if (!clash)
+            {
+                // K21: no type derives from a generic `data` type (T19), so a `closed` one would have no value; the type is not read (E1)
+                NotSupported(d.Line, "`closed` on a `data` type with type parameters, from which no type derives (K21, T19)");
+                unsupportedTypes.Add(d.Name);
+                unsupportedBases[d.Name] = "a `closed` data type with type parameters, which a data type names (K21, T19)";
+            }
+
+            return;
+        }
+
         var symbol = new DataSymbol(d.Name, d);
         model.RecordDataType(d, symbol);
         foreach (var p in d.TypeParameters)
