@@ -1,0 +1,12 @@
+// expect: error no-text at 9
+// allow: keywords
+// rules: J8
+
+// at the declaration `K` is a type parameter with no limit, which has no text to print, though the use's `int` has one
+// (assumed)
+keyword say <type K> <K x> {
+    K y = x
+    print(y)
+}
+
+say 1

@@ -1,6 +1,7 @@
-// expect: error argument-mismatch at 6
-// rules: C12
+// expect: error argument-mismatch at 7
+// rules: C12, F12
 
+// `outer:` in a call's parentheses names an argument, not a label (C12), and `Twice` has no parameter `outer` (F12)
 int Twice(int n) => n * 2
 
 print(Twice(outer: loop {

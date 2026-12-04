@@ -1,0 +1,10 @@
+// expect: error syntax at 7
+// rules: C12
+
+// after the label of a `break` the rest of the statement is its value, and `.x` starts none (C12)
+x = outer: loop {
+    loop {
+        break outer.x
+    }
+}
+print(x)

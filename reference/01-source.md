@@ -621,12 +621,19 @@ a word only before `static` in R13's declaration and a name everywhere else (§3
 everywhere else (§4, the owner, 2026-12-03, issue 720, comment 7374070073, Q5, "Words only in their
 forms"). `union` is a word only at the start of a declaration of a named union, before its name
 (D22), and a name everywhere else, as `thread` is before `static` (§4, the owner, 2026-12-03, issue
-720, comment 7374070073, Q5, "Words only in their forms", against a core word). Such a word stands at
-the start of its line or after a `pub` there *(assumed, §4: the build's reading, Q4 of the product
-pass of issue 39, comment 7394845821)*, and the parentheses after the name list types alone, a case
-being a type and a parameter a type and a name, so that a line whose parentheses hold a parameter or
-nothing, `union Make(int v) => union(v)` or `union Pet() => union(2)`, declares a function whose type
-is named `union` *(assumed, §4: the build's reading, which no answer named)*. `const` is a word only before the type of a type parameter that holds a constant (T35) and before
+720, comment 7374070073, Q5, "Words only in their forms", against a core word). The word `union`
+stands at the start of its line or after a `pub` there (§4, the owner, 2026-12-04, issue 39, comment
+7406616704, Q4 of the product pass of comment 7394845821, "Build's reading stated, one id", against
+each under Open), and the parentheses after the name list types alone, a case being a type and a
+parameter a type and a name, so that a line whose parentheses hold a parameter or nothing,
+`union Make(int v) => union(v)` or `union Pet() => union(2)`, declares a function whose type is named
+`union` (§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q25 of comment 7396994317,
+"Functions returning a type named `union`, as built", against a refusal before `(`, at the cost of a
+rule, an id and a program that names a type `union` broken; the cost is a reader who may take such a
+line for a union of no cases). Parentheses that hold a type alone first and a parameter after it make
+the line a named union, and ones that hold a parameter first make it a function, the later item being
+text no rule gives a meaning there, `syntax` (E4) *(assumed, §4: the build's reading, which Q25 did not
+name)*. `const` is a word only before the type of a type parameter that holds a constant (T35) and before
 `assert(` at the start of a statement, where `assert` is a word too (T37), but not where the `)` that
 closes that `(` is followed by `=>` or `{`, the shape of a function's body, so that
 `const assert(int x) => const(x)` declares a function named `assert` whose type is named `const`

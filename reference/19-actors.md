@@ -4692,31 +4692,6 @@ print(Holder.Count())
 print(w.Ping())
 ```
 
-Case: [contracts/crash-kind.kz](../corpus/contracts/crash-kind.kz)
-```kurz
-// the failed `requires` crashes the actor that runs the message, and its supervisor's block reads `ContractFailed` (I2, U30); the
-// restart keeps the inbox, which answers `Done` (U21)
-actor Halver {
-    pub void Half(int n) requires n % 2 == 0 {
-        print(n / 2)
-    }
-
-    pub string Done() => "done"
-}
-
-h = spawn Halver() on crash (c) {
-    match c.Reason {
-        RuntimeError e => print(e.Kind)
-    }
-
-    restart
-}
-
-send h.Half(4)
-send h.Half(3)
-print(h.Done())
-```
-
 ### U22 (decided, §6) The supervisor restarts the actor
 
 The default policy, `on crash restart`, runs the actor's constructor again, after the pause of U23,
@@ -6733,6 +6708,30 @@ print(r.Half(4))
 ```
 
 Case: [contracts/crash-kind.kz](../corpus/contracts/crash-kind.kz)
+```kurz
+// the failed `requires` crashes the actor that runs the message (I2), and its supervisor's block reads `ContractFailed` (U30),
+// the crash rule that leaves the crash's log line out of what the case writes (E3); the restart, which keeps the inbox, and the
+// call of `Done` only wait for that crash
+actor Halver {
+    pub void Half(int n) requires n % 2 == 0 {
+        print(n / 2)
+    }
+
+    pub string Done() => "done"
+}
+
+h = spawn Halver() on crash (c) {
+    match c.Reason {
+        RuntimeError e => print(e.Kind)
+    }
+
+    restart
+}
+
+send h.Half(4)
+send h.Half(3)
+print(h.Done())
+```
 
 ### U31 (assumed, §6) What the block reads
 
