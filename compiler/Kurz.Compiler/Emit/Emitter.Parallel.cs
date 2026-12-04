@@ -205,6 +205,7 @@ public sealed partial class Emitter
             fn.Emit($"call void {RuntimeFunction("PendingLeft")}(ptr {crash})"); // Z15: the statement's raise at its deadline gives way to the block's
             TimedOutAt(stop, p.Line);
             fn.Block(own);
+            At(started[i].Line);
             fn.Emit($"call void {RuntimeFunction("ParallelCrashed")}(ptr {crash})");
             fn.Unreachable();
             fn.Block(other);
@@ -220,6 +221,7 @@ public sealed partial class Emitter
             fn.Block(dropped);
             TimedOutAt(stop, p.Line); // Z15: a statement whose message its block's deadline dropped
             fn.Block(unbounded);
+            At(started[i].Line);
             Raise("call-timeout", started[i].Line);
             fn.Block(on);
         }
