@@ -921,6 +921,27 @@ public sealed class ParserTests
     }
 
     [Fact]
+    public void A_label_stands_on_the_loop_after_it_and_a_jump_names_it()
+    {
+        // C12 (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"): a label on a `for`, a `while`, a `loop` used as a statement and one
+        // that gives a value, and `break outer`, `break outer v` and `continue outer`
+        Assert.Equal(
+            "(outer: for i in (.. (int 1) (int 3)) {(for j in (.. (int 1) (int 3)) {(continue outer) (break outer)})})",
+            Tree("outer: for i in 1..3 {\n    for j in 1..3 {\n        continue outer\n        break outer\n    }\n}"));
+        Assert.Equal("(rows: while (< i (int 3)) {(break rows)})", Tree("rows: while i < 3 {\n    break rows\n}"));
+        Assert.Equal("(again: loop {(break again)})", Tree("again: loop {\n    break again\n}"));
+        Assert.Equal("(assign-or-declare x (outer: loop {(loop {(break outer (int 1))})}))", Tree("x = outer: loop {\n    loop {\n        break outer 1\n    }\n}"));
+
+        // after `break` a name that no loop around it carries starts the value (C11), one that a loop around a lambda carries is the label
+        Assert.Equal("(assign-or-declare x (loop {(break n)}))", Tree("x = loop {\n    break n\n}"));
+        Assert.Equal("(outer: loop {(assign-or-declare f (lambda () {(break outer)}))})", Tree("outer: loop {\n    f = () => { break outer }\n}"));
+
+        // a label before what is no loop is `label-not-loop`, at its line, and the statement is read without it
+        Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer: if true {\n    print(1)\n}"));
+        Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer: print(1)"));
+    }
+
+    [Fact]
     public void An_arm_after_else_is_syntax_at_its_line()
     {
         // C9: `else` is the last arm, so an arm after it is text no rule gives a meaning (E4) at its line, after `else v` too (issue 706)

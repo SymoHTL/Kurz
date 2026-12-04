@@ -701,7 +701,7 @@ Inside a loop, `break` leaves the loop and `continue` goes on with the next roun
 `match` arm (C4) they still mean the loop around the `match`, unlike C#, where `break` leaves a
 `switch`: an arm ends where its statement ends and needs no `break`. Inside a lambda (F7) there is
 no loop around them: `break` or `continue` there, or outside every loop, is the compile error
-`break-outside-loop`. *(proposed)* A `break` with a value is C11's.
+`break-outside-loop`. *(proposed)* A `break` with a value is C11's, and a `break` or a `continue` with a label C12's.
 
 Case: [control/break-in-match.kz](../corpus/control/break-in-match.kz)
 ```kurz
@@ -1194,7 +1194,7 @@ join of its breaks' types, so that `break 1`, `break 2.5` and `break null` give 
 only where a `{` follows it and a statement or an expression stands, a `{` on the line after it following it
 only inside brackets, where the line break ends no statement (§8), and a name elsewhere and in the
 condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a
-`match`, as `attempt` is (U28); that a `break v` leaves the innermost loop and is
+`match`, as `attempt` is (U28); that a `break v` without a label (C12) leaves the innermost loop and is
 `break-outside-loop` in a lambda (C7); that a `break` with no value in a `loop` whose other breaks
 give values is `break-value` too; that a `loop` used as a statement drops its value; and that a
 `loop` with no `break`, `return` or `throw` and no error case that a call in it passes on ends only
@@ -1365,4 +1365,103 @@ loop {
     }
 }
 print("after {i}")
+```
+
+### C12 (decided, §8) Labels on loops
+
+A `for`, a `while` or a `loop` (C5, C6, C11) may carry a label, a name and a `:` before it on its
+line, `outer: for row in rows { ... }`, and a `break` or a `continue` that names it leaves that loop
+or goes on with it, `break outer`, `continue outer`, through the loops inside it, as in C# 15, where a
+jump without a label takes the innermost loop (C7). A `loop` that carries a label takes the value of
+`break outer v` as of `break v` (C11), and `break outer v` to a `while` or a `for` is `break-value`
+(§8, the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"). The jump lets go of what the loops it
+leaves hold, as a `return` lets go of what it leaves, and is one branch, as a jump without a label
+is. *(assumed, §8: that a label on anything but a `for`, a `while` or a `loop` is the compile error
+`label-not-loop`, and a `break` or a `continue` whose label no loop around it carries is
+`unknown-label`; that a label a loop around it carries already, in the function or the lambda it
+stands in, is `duplicate-label`, as C#'s CS0158 refuses a label that shadows one; that a label stands
+on the line of its loop; that a jump with a label crosses nothing a jump without one cannot, so that
+no loop around a lambda is one a jump in the lambda names, and a jump with a label that leaves a
+statement of a `parallel` block is `not supported` (Z1); and that after `break` a name that a loop
+around it carries is the label and any other name starts the value, while after `continue` a name is
+a label)* The build says `not supported` to a jump with a label out of a guarded block (R18) to a
+loop around the loop the block stands in, and, as to a jump without one, to a jump in the block of a
+keyword's use that leaves it from inside a loop of its template (J6).
+
+Case: [control/label-continue.kz](../corpus/control/label-continue.kz)
+```kurz
+rows = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+outer: for row in rows {
+    for x in row {
+        if x > row[0] {
+            continue outer
+        }
+        print(x)
+    }
+}
+```
+
+Case: [control/label-break.kz](../corpus/control/label-break.kz)
+```kurz
+mut found = 0
+outer: for i in 1..4 {
+    mut j = 1
+    while j <= 4 {
+        if i * j == 6 {
+            found = i * 10 + j
+            break outer
+        }
+        j = j + 1
+    }
+}
+print(found)
+```
+
+Case: [control/label-break-value.kz](../corpus/control/label-break-value.kz)
+```kurz
+mut n = 0
+total = outer: loop {
+    for i in 1..5 {
+        n = n + i
+        if n > 5 {
+            break outer n * 10
+        }
+    }
+}
+print(total)
+```
+
+Case: [control/label-break-value-in-for.kz](../corpus/control/label-break-value-in-for.kz)
+```kurz
+outer: for i in 1..3 {
+    for j in 1..3 {
+        break outer i + j
+    }
+}
+```
+
+Case: [control/label-unknown.kz](../corpus/control/label-unknown.kz)
+```kurz
+rows: for i in 1..3 {
+    if i == 2 {
+        continue cols
+    }
+    print(i)
+}
+```
+
+Case: [control/label-not-loop.kz](../corpus/control/label-not-loop.kz)
+```kurz
+outer: if true {
+    print(1)
+}
+```
+
+Case: [control/label-duplicate.kz](../corpus/control/label-duplicate.kz)
+```kurz
+outer: for i in 1..2 {
+    outer: for j in 1..2 {
+        print(i + j)
+    }
+}
 ```
