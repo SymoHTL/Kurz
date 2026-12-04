@@ -487,6 +487,12 @@ public sealed partial class Checker
     /// <summary>A name as a value: a variable, the one value of a data type without fields (D8), or the name of a function of the C calling convention as a value of its C function type (R17).</summary>
     private Typed CheckName(NameExpression n, KurzType? expected = null)
     {
+        if (LeftOutSlot(n.Name, out var part))
+        {
+            Report(ErrorIds.UnknownName, n.Line, $"`{n.Name}` is a slot of the optional part `{part}`, which a use may leave out: read it inside a group of that part, `[{part} ...]` (J2, J5)");
+            return Typed.Error;
+        }
+
         var (variable, _) = Lookup(n.Name);
         if (variable is not null && passVariables.TryGetValue(variable, out var pass))
         {
@@ -707,7 +713,7 @@ public sealed partial class Checker
             return Typed.Error; // R19
         }
 
-        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false))
+        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _))
         {
             if (KindOfCopy(n.Name, m.Member, m.Line) is { } kind)
             {

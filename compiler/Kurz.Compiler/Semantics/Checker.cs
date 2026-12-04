@@ -56,6 +56,7 @@ public sealed partial class Checker
     private readonly HashSet<List<Diagnostic>> droppedLists = new(ReferenceEqualityComparer.Instance); // E1: each list of diagnostics its caller dropped whole (Pop, Dropped)
     private readonly Dictionary<Block, KeywordDeclaration> retryDeclared = new(ReferenceEqualityComparer.Instance); // J14, QB2: each use of `retry` in a template of the file read at its declaration (StandIn), by the block it fills, with that keyword
     private KeywordDeclaration? standingIn; // J2, QB2: the keyword whose template StandIn reads, null elsewhere
+    private Dictionary<string, string>? leftOutSlots; // J2, J5, Q12: in StandIn's check of a set of parts left out, each expression slot of a part the set leaves out, to the first word of its part; null elsewhere
     private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
     private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
     private readonly HashSet<Diagnostic> retryBody = new(ReferenceEqualityComparer.Instance); // J4, J14: what the body of a use of `retry` reported, which Once keeps as it stands
@@ -825,8 +826,8 @@ public sealed partial class Checker
     /// names the template declares are its own, fresh at each use (J7), so that no name of the top-level
     /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)). An expression slot of a
     /// part the set leaves out, <paramref name="unbound"/>, is no variable, as a use that leaves the part out binds none, so that the
-    /// template's read of it outside a group of its part is <c>unknown-name</c> here (the owner, 2026-12-03, issue 713, comment 7385487426,
-    /// Q12, "At the declaration").
+    /// template's read of it outside a group of its part is <c>unknown-name</c> here, whatever the file declares of its name
+    /// (<see cref="LeftOutSlot"/>; the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
     /// </summary>
     private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template, IReadOnlySet<string>? unbound = null)
     {
@@ -858,10 +859,13 @@ public sealed partial class Checker
                     model.RecordStandIn(block); // nor do its `parallel` blocks
                 }
             });
-        var around = (frame, readByUse, standingIn);
+        var around = (frame, readByUse, standingIn, leftOutSlots);
         frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Template = true };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
         standingIn = keyword;
+        leftOutSlots = unbound is null ? null : keyword.Pattern.OfType<KeywordOptional>()
+            .SelectMany(p => Parser.Slots(p.Elements).Where(s => unbound.Contains(s.Name)).Select(s => (s.Name, Part: ((KeywordWord)p.Elements[0]).Word)))
+            .ToDictionary(e => e.Name, e => e.Part, StringComparer.Ordinal);
         Push(drops: true);
         try
         {
@@ -885,10 +889,24 @@ public sealed partial class Checker
         }
         finally
         {
-            (frame, readByUse, standingIn) = around;
+            (frame, readByUse, standingIn, leftOutSlots) = around;
         }
 
         return [.. Pop(commit: false).Where(d => d.IsError || d.IsNotSupported)];
+    }
+
+    /// <summary>
+    /// J2, J5: in the check of a set of parts left out (<see cref="StandIn"/>), a name that is an expression slot of a part the set leaves
+    /// out and that no variable of the template's own takes, so that its read, as a value, before a member or before a call of a member,
+    /// is <c>unknown-name</c> at its line in the template whatever the file declares of that name, a function, a variable of the top-level
+    /// code or state, a type or nothing, as a use that leaves the part out binds no variable for it (record section 9, the owner,
+    /// 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"); <paramref name="part"/> is the first word of its part. False
+    /// elsewhere.
+    /// </summary>
+    private bool LeftOutSlot(string name, out string part)
+    {
+        part = leftOutSlots is not null && leftOutSlots.TryGetValue(name, out var word) && Lookup(name, capture: false).Variable is null or { Kind: VariableKind.Static } ? word : string.Empty;
+        return part.Length > 0;
     }
 
     /// <summary>
