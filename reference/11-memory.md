@@ -554,7 +554,7 @@ The compiler's memory guarantees cover the Kurz code outside `raw` blocks; the r
 and its `raw` blocks and the inline assembly in them are unchecked as every `raw` block is, and so is
 the foreign code the process runs beside them, the C library, the system's DLLs on Windows, the compiler's
 support library, the unwind library on Linux and `dbghelp.dll` on Windows, Espressif's framework and its
-radio's binary libraries on the ESP32 models, avr-libc on AVR, the cipher library of TLS and a library the
+radio's binary libraries on the ESP32 models, avr-libc on AVR and a library the
 program takes through the C-ABI, so the guarantees hold while that code writes only the memory it
 owns or was handed, inside the bounds it was given, and keeps the invariants the Kurz code relies on
 *(assumed: the foreign code outside the guarantees, under the
