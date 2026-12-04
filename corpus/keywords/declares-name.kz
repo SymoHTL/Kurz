@@ -1,0 +1,34 @@
+// expect: output
+// | 42
+// | 42
+// | 84
+// | 43
+// | hi 42
+// allow: keywords
+// rules: J17
+
+keyword cache <name n> from <int start> {
+    int n = start * 2
+}
+
+keyword label <name n> <string text> {
+    n = text
+}
+
+// every declaring use is made before any top-level code runs, so this line reads `users` too
+print(users)
+
+cache users from 21
+label greeting "hi"
+
+int Twice() => users * 2
+
+actor Box {
+    pub int Get() => users + 1
+}
+
+print(users)
+print(Twice())
+b = spawn Box()
+print(b.Get())
+print("{greeting} {users}")

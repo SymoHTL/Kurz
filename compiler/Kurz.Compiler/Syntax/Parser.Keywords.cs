@@ -85,6 +85,7 @@ public sealed partial class Parser
     private KeywordTable table = KeywordTable.None;
     private Func<IReadOnlyList<Token>, IReadOnlyList<Token>>? expansion; // J4: how the tokens of a hole of the template being read stand at the use
     private int expansionDepth; // J8: the templates being read around the cursor
+    private Keyword? reading; // J17: the keyword whose template this parser reads where it is declared, null elsewhere
     private bool file; // the parser of the file's own tokens, whose indexes the table's declarations name
     private bool stdFile; // J14: the parser of the file of `std/`, which declares the keywords of `std/`
 
@@ -184,6 +185,8 @@ public sealed partial class Parser
         public HashSet<string> Binders { get; } = new(StringComparer.Ordinal); // the names the template declares, renamed at each use (J7)
 
         public HashSet<string> Reads { get; } = new(StringComparer.Ordinal); // the name slots the template reads and does not declare (J7, Q11)
+
+        public List<string> Declares { get; } = []; // J17: the name slots the template declares at its own outermost level, whose names a use at the top level of a file declares there
 
         public HashSet<string> InLoop { get; } = new(StringComparer.Ordinal); // the block slots the template puts inside a loop of its own (J6)
 
@@ -707,10 +710,10 @@ public sealed partial class Parser
         var before = diagnostics.Items.Count;
         var reader = new Parser(source, [.. Grouped(keyword, _ => true), new Token(TokenKind.EndOfFile, string.Empty, keyword.CloseToken.Line, keyword.CloseToken.Offset)], diagnostics)
         {
-            table = table, expansionDepth = 1, statementDepth = 1,
+            table = table, expansionDepth = 1, statementDepth = 1, reading = keyword,
         };
         keyword.Template = new Block(keyword.Open.Line, reader.ParseStatementsUntil(TokenKind.EndOfFile), keyword.CloseToken.Line);
-        if (diagnostics.Items.Skip(before).Any(d => d.IsError))
+        if (keyword.Broken || diagnostics.Items.Skip(before).Any(d => d.IsError))
         {
             keyword.Broken = true;
         }
@@ -763,6 +766,22 @@ public sealed partial class Parser
             };
             var template = new Block(keyword.Open.Line, reader.ParseStatementsUntil(TokenKind.EndOfFile), keyword.CloseToken.Line);
             var errors = bag.Items.Where(d => d.IsError || d.IsNotSupported).ToList();
+            if (errors.Count == 0 && !keyword.Broken && keyword.Declares.FirstOrDefault(d => !template.Statements.Any(s => s is VariableDeclaration v ? v.Name == d : s is AssignOrDeclare a && a.Name == d)) is { } inGroup)
+            {
+                // J17: a declared slot whose declaration a use can leave out with a group, `syntax` (the owner, 2026-12-04, issue 713, comment
+                // 7406714338, Q57; assumed: the id), but in a template with a block slot, which stays a block, as J7 reads it (LearnDeclared)
+                if (HasBlockSlot(keyword))
+                {
+                    keyword.Declares.Clear();
+                }
+                else
+                {
+                    diagnostics.Add(Diagnostic.Error(ErrorIds.Syntax, Slots(keyword.Pattern).First(s => s.Name == inGroup).Line, $"the template of `{keyword.Word.Text}` declares the name slot `{inGroup}` in the code of a group, which a use can leave out: declare it outside the group (J17, J2)"));
+                    keyword.Broken = true;
+                    return;
+                }
+            }
+
             if (errors.Count == 0)
             {
                 keyword.Omissions.Add((leftOut, left.SelectMany(p => Slots(p.Elements)).Where(Unbound).Select(s => s.Name).ToHashSet(StringComparer.Ordinal), template));
@@ -1109,6 +1128,71 @@ public sealed partial class Parser
                 keyword.Free.TryAdd(token.Text, token.Line);
             }
         }
+
+        if (!keyword.Broken)
+        {
+            LearnDeclared(keyword, slots);
+        }
+    }
+
+    /// <summary>J17: whether the pattern holds a block slot, whose template's declared name slot J7 reads as a variable for the use's block.</summary>
+    private static bool HasBlockSlot(Keyword keyword) => Slots(keyword.Pattern).Any(s => s.Kind is KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock);
+
+    /// <summary>
+    /// J17: the name slots a template declares at its own outermost level, whose names a use at the top level of a file declares there
+    /// (record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9): every template with a name slot so declares, one with a
+    /// block slot among them, whose block slot's statements run where the name is made, as the statements beside the declaration do (the
+    /// owner, 2026-12-04, issue 713, comment 7406714338, Q54 and Q55). A template that declares none stays a block at every use (assumed:
+    /// issue 713, Q46, comment 7399823155). A declared slot written <c>mut</c>, or one of an optional part, is <c>syntax</c> at the
+    /// declaration (Q56 and Q57 of that comment, "Refused for good"; assumed: the id). A template with a block slot whose declared slot is so
+    /// written stays a block at every use, as J7 reads <c>retry</c>'s <c>as n</c> (J14), and one with <c>into</c> that declares a name slot
+    /// is <c>not supported</c> at the declaration (assumed: the build's readings, which those answers leave open together).
+    /// </summary>
+    private void LearnDeclared(Keyword keyword, Dictionary<string, KeywordSlot> slots)
+    {
+        var optional = keyword.Pattern.OfType<KeywordOptional>().SelectMany(p => Slots(p.Elements)).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        var outermost = new HashSet<string>(StringComparer.Ordinal);
+        VariableDeclaration? mutable = null;
+        foreach (var s in keyword.Template!.Statements)
+        {
+            var name = s switch { VariableDeclaration v => v.Name, AssignOrDeclare a => a.Name, _ => null };
+            if (name is not null && outermost.Add(name) && s is VariableDeclaration { Mut: true } m && slots.TryGetValue(name, out var slot) && slot.Kind == KeywordSlotKind.Name)
+            {
+                mutable ??= m;
+            }
+        }
+
+        var declared = slots.Values.Where(s => s.Kind == KeywordSlotKind.Name && outermost.Contains(s.Name)).ToList();
+        if (declared.Count == 0)
+        {
+            return;
+        }
+
+        var word = keyword.Word.Text;
+        var part = declared.FirstOrDefault(s => optional.Contains(s.Name));
+        if (keyword.Into is not null)
+        {
+            diagnostics.Add(Diagnostic.NotSupported(declared[0].Line, $"a name slot that a template with `into` declares at its outermost level, `{declared[0].Name}` of `{word}`, whose use would add an entry and declare a name (J17, J12)"));
+            keyword.Broken = true;
+            return;
+        }
+
+        if (HasBlockSlot(keyword) && (mutable is not null || part is not null))
+        {
+            return; // J7: a name for the use's block, as `retry`'s `as n` (J14)
+        }
+
+        var refusal = mutable is not null
+            ? Diagnostic.Error(ErrorIds.Syntax, mutable.Line, $"the template of `{word}` declares the name slot `{mutable.Name}` with `mut`, and the name a use at the top level declares by it is immutable: declare it without `mut` (J17, Q40)")
+            : part is not null
+            ? Diagnostic.Error(ErrorIds.Syntax, part.Line, $"the template of `{word}` declares `{part.Name}`, a name slot of an optional part, and a use that leaves the part out would declare no name: take the slot out of the optional part (J17)")
+            : null;
+        keyword.Declares.AddRange(declared.Select(s => s.Name)); // a use of a refused template declares them too, so that their reads carry nothing more (E1)
+        if (refusal is not null)
+        {
+            diagnostics.Add(refusal);
+            keyword.Broken = true;
+        }
     }
 
     /// <summary>An error of a declaration, which reaches the bag whatever becomes of a speculative parse around the use that read its template.</summary>
@@ -1278,7 +1362,51 @@ public sealed partial class Parser
         }
 
         ReadTemplate(keyword); // a keyword whose declaration's turn has not come, used in another's template
-        return keyword.Broken ? new Block(word.Line, [], last) : Expand(keyword, word.Line, values, written, last);
+        var names = keyword.Declares.Where(values.ContainsKey).Select(s => ((Token)values[s]).Text).ToList();
+        var top = file && statementDepth == 1 && expansionDepth == 0 && !asExpression;
+        if (keyword.Broken)
+        {
+            // E1: a use at the top level of a refused template that declares names declares them still, refused, so that their reads
+            // report nothing more (J17)
+            return top && names.Count > 0 ? new Block(word.Line, [], last) { Expands = keyword.Word.Text, Declares = names } : new Block(word.Line, [], last);
+        }
+
+        if (keyword.Declares.Count == 0 || asExpression || (!top && HasBlockSlot(keyword)))
+        {
+            // a use as an expression is `keyword-place` where its template ends in no expression (Q11); a use elsewhere than the top level
+            // of a template with a block slot stays a block, its name slot a variable for the use's block, as J7 reads it (assumed: the
+            // build's reading, which Q44 and Q54 of issue 713, comment 7406714338, leave open together)
+            return Expand(keyword, word.Line, values, written, last);
+        }
+
+        if (top)
+        {
+            return Expand(keyword, word.Line, values, written, last) with { Declares = names };
+        }
+
+        DeclaresElsewhere(word, names[0]);
+        return new Block(word.Line, [], last);
+    }
+
+    /// <summary>
+    /// J17: a use of a keyword whose template declares a name, standing elsewhere than at the outermost level of a file's top-level code,
+    /// which is <c>keyword-place</c> at the use; in a template read where it is declared, found once there, at the line the template writes
+    /// it, and <c>not supported</c> where it stands at that template's own outermost level, a use that a reading could make declare at the
+    /// top level in its turn, and the template is broken (E1) (the owner, 2026-12-04, issue 713, comment 7406714338, Q44).
+    /// </summary>
+    private void DeclaresElsewhere(Token word, string name)
+    {
+        var text = $"`{word.Text}` declares the name `{name}`, so it stands at the top level of a file (J17, Q44)";
+        if (reading is null)
+        {
+            Report(ErrorIds.KeywordPlace, word.Line, text);
+            return;
+        }
+
+        diagnostics.Add(statementDepth == 2
+            ? Diagnostic.NotSupported(word.Line, $"a use of `{word.Text}`, which declares the name `{name}`, at the outermost level of the template of `{reading.Word.Text}` (J17, Q44)")
+            : Diagnostic.Error(ErrorIds.KeywordPlace, word.Line, text));
+        reading.Broken = true;
     }
 
     private void MatchPattern(Keyword keyword, IReadOnlyList<KeywordElement> elements, Dictionary<string, object> values, HashSet<KeywordOptional> written)

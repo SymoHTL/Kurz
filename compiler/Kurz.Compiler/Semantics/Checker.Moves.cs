@@ -398,6 +398,13 @@ public sealed partial class Checker
     private (VariableSymbol? Variable, ImmutableHashSet<int> Ends)? MoveEnds(Argument a, Action<string> reachable)
     {
         var value = Unwrap(a.Value);
+        if (model.IsDeclaredName(value, out var declaredName))
+        {
+            // J17: a text of its own that names the declaring use (the owner, 2026-12-04, issue 713, comment 7406714338, Q62)
+            reachable($"`{declaredName.Name}` is declared by the use of `{declaredName.Word}` at line {declaredName.Line} of this file, an immutable value of the top level (J17)");
+            return null;
+        }
+
         var variable = value is NameExpression n && model.IsVariable(n) ? model.VariableOf(n) : null;
         if (!model.HasType(value) || !JoinsRegion(model.TypeOf(value).Type))
         {

@@ -757,6 +757,8 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
         {
             switch (s)
             {
+                case Block { Declares: not null }:
+                    break; // J17: a use that declares names at the top level, which a code generator reads as the constants of the names
                 case Block b:
                     Block(b);
                     break;
@@ -1041,7 +1043,7 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                 case NameExpression n:
                     // a variable, a function, a data value without fields, an implicit field (K7), a static field, or the name of a type parameter that
                     // holds a constant, a value of its enum, an integer, a `bool` or a `char` a code generator reads whole (T35)
-                    Need(model.IsVariable(n) || model.IsFunctionName(n) || (model.HasType(n) && model.TypeOf(n).Constant is UnitConstant or EnumConstant or IntegerConstant or BoolConstant or CharConstant) || model.IsImplicitField(n, out _, out _) || model.IsStaticField(n, out _), n.Line, $"what `{n.Name}` means");
+                    Need(model.IsVariable(n) || model.IsFunctionName(n) || (model.HasType(n) && model.TypeOf(n).Constant is UnitConstant or EnumConstant or IntegerConstant or BoolConstant or CharConstant) || model.IsImplicitField(n, out _, out _) || model.IsStaticField(n, out _) || model.IsDeclaredName(n, out _), n.Line, $"what `{n.Name}` means");
                     break;
                 case ThisExpression t:
                     Need(model.IsImplicitField(t, out _, out _), t.Line, "`this`"); // K7

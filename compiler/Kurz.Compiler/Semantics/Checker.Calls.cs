@@ -397,6 +397,11 @@ public sealed partial class Checker
                         return Typed.Error;
                     }
 
+                    if (standingIn is null && declaredNames.TryGetValue(n.Name, out var declaredName))
+                    {
+                        return CallValue(ReadDeclaredName(n, declaredName).Type, c); // J17: its value is called, as a field's value is (F11)
+                    }
+
                     NothingVisible(n);
                     CheckArgumentsLoosely(c);
                     return Typed.Error;
@@ -3816,6 +3821,13 @@ public sealed partial class Checker
         {
             // K7: a property named alone, or the root of a path, is a call's value and no place (the trap of a name without a variable)
             Report(ErrorIds.MutAtCall, a.Line, $"`{name.Name}` is a property, whose value is no place: after `mut` stands a `mut` variable or a path from one (M7, K7)");
+            return;
+        }
+
+        if (variable is null && declaredNames.TryGetValue(name.Name, out var declaredName) && !IsMemberName(name.Name) && !declaredName.Refused)
+        {
+            // J17: a name a use at the top level declares has no `mut`, and a read gives its value (Q40 (c)), the trap of a name without a variable
+            Report(ErrorIds.MutRequired, a.Line, $"`{name.Name}` is declared by a use of `{declaredName.Word}`, whose value nothing changes, and cannot be passed as `mut` (J17, M7)");
             return;
         }
 
