@@ -3177,8 +3177,9 @@ the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` i
 `every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
 the use's body, is constructed as an actor of the file is, `not supported` outside the top-level code, in a function, a method,
 a lambda or a block the build runs as a function of its own, the body of another `every` or of `retry` and the block of an
-`attempt` that stands in one of them among them, and built in a block of the top-level code, an `if`'s, a loop's or a `parallel`
-block's (F1), in `retry`'s fallback, an arm of the `else` of the template's `attempt`, in the block of an `attempt` that stands
+`attempt` that stands in one of them among them, and built in a block of the top-level code, an `if`'s or a loop's (F1), in a
+statement of a `parallel` block there (assumed: the build's reading, which the question of F1 did not name), in `retry`'s
+fallback, an arm of the `else` of the template's `attempt`, in the block of an `attempt` that stands
 where a use builds, and in a keyword's template, read where it is declared, whose each use is read where it stands (B1; assumed:
 the build's readings of the fallback, of an `attempt` in such an `attempt`'s block and of a `parallel` block's job). The emitter
 makes its job the root's wherever the code that spawns it runs (`SemanticModel.IsRootJob`): the block of its restart in the heap

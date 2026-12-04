@@ -1017,8 +1017,10 @@ public sealed partial class Checker
     /// read, and a lambda value that is no literal, passed to such a call, is refused as a call of it; and a function of <c>std/</c> is not
     /// read (assumed: the build's readings). A use of <c>retry</c> in a template of the file is read where the template is declared (J2): a
     /// message the template's own code sends is <c>not supported</c> there, at its line in the template, once, whether or not a use stands,
-    /// and at no use, while one that a block a use writes sends (<see cref="Block.Written"/>) is the use's, at its line (record section 9,
-    /// the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once", as "The declaration's, once" of comment 7352165437).
+    /// and at no use, while one that a block a use writes sends (<see cref="Block.Written"/>) is the use's, at its line, and one that the
+    /// template of another keyword of the file sends, where this template uses that keyword, is that keyword's declaration's alone (record
+    /// section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once", as "The declaration's, once" of comment
+    /// 7352165437).
     /// </summary>
     private void RefuseRetryMessages()
     {
@@ -1056,12 +1058,12 @@ public sealed partial class Checker
                 continue; // E1: a use whose every read was dropped reports nothing, but for the one a template's declaration reads (QB2)
             }
 
-            var written = template is null ? Written(first.Body) : null;
+            var written = Written(first.Body);
             foreach (var call in Runs(first.Body))
             {
-                if (written?.Contains(call) == false)
+                if (!written.Contains(call))
                 {
-                    continue; // QB2: the code of a template at a use, whose message the template's declaration reports
+                    continue; // QB2: the code of a template of the file that wrote this use, whose message that template's declaration reports
                 }
 
                 if (Refused(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is not { } found)
@@ -1078,8 +1080,10 @@ public sealed partial class Checker
             }
         }
 
-        // QB2: the calls inside the blocks a use in the file's own code writes, at any depth: the use's own, of a use of `retry` there or
-        // of a keyword of the file whose template holds one
+        // QB2: the calls inside the blocks that code read from its own text writes, the file's or a template's where it is declared, at any
+        // depth: the use's own, of a use of `retry` there or of a keyword of the file whose template holds one, and those of the expansions
+        // inside them, whose templates hold no use around them; the code outside them is a template's that wrote the use of `retry`, which
+        // that template's declaration reads once, a template of `std/` holding no use of `retry`
         static HashSet<CallExpression> Written(Block body)
         {
             var calls = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);

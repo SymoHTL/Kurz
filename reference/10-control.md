@@ -1051,6 +1051,10 @@ An arm of a `match` used as a value, or of a postfix `else` (O5), that opens wit
 (O10), or where no arm of that `match` is an expression, each arm a statement, a block or such a
 `match` in turn, the `match` is a `match` used as a statement, and O5 says what each of its arms
 gives where the success is `void` and where it is another type *(assumed, §5: the build's reading of
+comment 7354292191, issue 709)*. An arm counts as an expression by its syntax, whatever its type, a
+call with a `void` success among them, so that where the success is another type a `match` whose arms
+are all such calls is a `match` used as a value, each of its arms `syntax` at its line (O10), and one
+beside an arm that gives a value is `syntax` at its line too *(assumed, §5: the build's reading of
 comment 7354292191, issue 709)*.
 
 Case: [control/match-arm-match.kz](../corpus/control/match-arm-match.kz)
@@ -1200,18 +1204,25 @@ give values is `break-value` too; that a `loop` used as a statement drops its va
 where the code that runs it ends, through a crash in its block or from outside it, as when its process
 is stopped)* A `loop` none of whose breaks gives a value, where a value
 stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there
-*(proposed)*. A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+*(proposed)*, and so is one at the end of a keyword's template where a use's value is used, at the line
+where the use starts (J11, J12) *(assumed, §9: the build's reading, Q11 of the product pass, issue 39,
+comment 7394845821)*. A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
 `else` after one, with a `void` success, runs it as a statement and gives the loop no value, as an arm
 of `else` with a `void` success is a statement (O10), so that `retry`'s template takes a body with no
 value (J14), and such a `break` stands beside breaks that give values, while a `break` with no value
 beside them stays `break-value`; a `Crashed` that such a `break` of an `attempt` leaves, with no `else`
 that takes it, stays a case no arm lists, `unlisted-case` at the `break`, wherever the code around the
-`loop` does not pass it on: at the top level (O9) and in a `void` function whose return type lists no
-case (O3, O1) (§9, the owner, 2026-12-02, issue 39, comment 7358749269, Q3, "State the build's
-(Recommended)"), and in a function of any other success type whose return type does not list it (O3,
-O1), while a function whose return type lists it, a `void | Crashed<...>` one among them, passes it on
-(O2) *(assumed, §9: the build's reading beyond the top level and the `void` function with no case that
-question named)*.
+`loop` does not pass it on: at the top level (O9) and in a `void` function, one that lists other cases
+and not that `Crashed` among them (O3, O1) (§9, the owner, 2026-12-02, issue 39, comment 7358749269,
+Q3, "State the build's (Recommended)"), and in a function of any other success type whose return type
+does not list it (O3, O1) *(assumed, §9: the build's reading beyond the top level and the `void`
+function that question named)*. A function whose return type lists that `Crashed` passes it on
+(O2), a `void | Crashed<...>` one among them, which narrows Q3's "`void` function" to one whose return
+type does not list it, and a `Crashed` listed with other type arguments, narrower or wider, is no case
+that is its type, widens into it or derives from it (O3), so that a `void | Crashed<Bad>` function
+around an `attempt` that leaves `Crashed<Bad | RuntimeError>` is `unlisted-case` at the `break`
+*(assumed, §9: the build's reading; for the type arguments, Q13 of the product pass, issue 39, comment
+7394845821)*.
 
 Case: [control/loop-value.kz](../corpus/control/loop-value.kz)
 ```kurz
@@ -1364,4 +1375,21 @@ loop {
     }
 }
 print("after {i}")
+```
+
+Case: [keywords/expression-loop-no-value.kz](../corpus/keywords/expression-loop-no-value.kz)
+```kurz
+// a use as an expression whose template ends in a `loop` none of whose breaks gives a value is a `loop` with no value used as a
+// value, `syntax` at the line where the use starts, and the template's declaration reports nothing (C11, O10)
+keyword spin <block body> {
+    loop {
+        body
+        break
+    }
+}
+
+x = spin {
+    print(2)
+}
+print(x)
 ```

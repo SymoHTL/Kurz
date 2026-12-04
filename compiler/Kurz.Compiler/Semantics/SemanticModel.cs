@@ -846,8 +846,10 @@ public sealed class SemanticModel
 
     /// <summary>
     /// J15: the construction of the job of a use of <c>every</c>, which its template spawns, the root its supervisor wherever the code
-    /// that spawns it runs, the child of an <c>attempt</c> or of a statement of a <c>parallel</c> block among it, so that the job outlives
-    /// that child (record section 10, the owner, 2026-12-03, issue 39, comment 7372074277, B1, "Root's job"; <c>Emitter.EmitActorSpawn</c>).
+    /// that spawns it runs, the child of an <c>attempt</c> among it, so that the job outlives that child (record section 10, the owner,
+    /// 2026-12-03, issue 39, comment 7372074277, B1, "Root's job"; <c>Emitter.EmitActorSpawn</c>), and the child of a statement of a
+    /// <c>parallel</c> block too (assumed: the build's reading, which B1's question, on the block of an <c>attempt</c> and a keyword's
+    /// template, did not name).
     /// </summary>
     internal void RecordRootJob(CallExpression construction) => rootJobs.Add(construction);
 
