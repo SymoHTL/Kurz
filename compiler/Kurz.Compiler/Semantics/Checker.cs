@@ -932,6 +932,32 @@ public sealed partial class Checker
     /// </summary>
     private Flow CheckExpansion(Block b, KeywordDeclaration keyword)
     {
+        var around = leftOutSlots;
+        leftOutSlots = SlotsAround(keyword);
+        try
+        {
+            return CheckExpansionOf(b, keyword);
+        }
+        finally
+        {
+            leftOutSlots = around;
+        }
+    }
+
+    /// <summary>
+    /// J7, Q12: the expression slots of parts left out (<see cref="leftOutSlots"/>) that a use of <paramref name="keyword"/> in a template
+    /// read at its declaration sees: those that no free name of its own template takes. That template reads no variable around its use,
+    /// and its free names read the functions and the types of the file, so that a function of the file it calls, named like a slot of a
+    /// part the set leaves out, stays that function in this set as in every other; in the set that writes the part, the slot is a variable
+    /// around the use, the use's <c>unknown-name</c> (<see cref="ReadsNoVariable"/>). A name the use writes in its own slots that such a free
+    /// name takes reads as that free name does.
+    /// </summary>
+    private Dictionary<string, string>? SlotsAround(KeywordDeclaration keyword) =>
+        leftOutSlots is null || !keyword.Free.Keys.Any(leftOutSlots.ContainsKey) ? leftOutSlots
+            : leftOutSlots.Where(e => !keyword.Free.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
+
+    private Flow CheckExpansionOf(Block b, KeywordDeclaration keyword)
+    {
         if (keywordsRefused.Contains(keyword.Word) || WithoutStd(b.Line, keyword))
         {
             Push(drops: true);
@@ -1270,6 +1296,8 @@ public sealed partial class Checker
             retry = RetryUse(b, keyword);
         }
 
+        var aroundSlots = leftOutSlots;
+        leftOutSlots = SlotsAround(keyword); // J7, Q12: as a use as a statement reads them (CheckExpansion)
         PushScope();
         PushNested(b.Statements);
         blockDepth++;
@@ -1285,6 +1313,7 @@ public sealed partial class Checker
         }
 
         var typed = CheckExpression(last.Expression, expected, keepCases, given);
+        leftOutSlots = aroundSlots;
         frame.Unreached = unreached;
         if (ends || EndsAlways(last.Expression))
         {

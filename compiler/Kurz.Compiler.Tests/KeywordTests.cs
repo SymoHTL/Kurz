@@ -298,6 +298,22 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.DoesNotContain(Compile(control).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
     }
 
+    [Fact]
+    public void A_keyword_used_in_a_template_reads_the_function_of_the_file_named_like_a_slot_of_a_part_left_out()
+    {
+        // J7, Q12: the template of `inner`, used in the template of `show`, calls the function `g` of the file, named like the slot `g` of
+        // the optional part `gap` of `show`. In the set that writes `gap` the slot is a variable around the use that `inner`'s template
+        // names, the use's `unknown-name` (J7); in the set that leaves `gap` out the name stays the function's, so that no error says the
+        // template of `show` reads its slot outside a group of `gap`, which it does not. The control, the slot named `h`, builds
+        var program = "int g() => 10\n\nvoid gap(int n) {\n    print(n)\n}\n\nkeyword inner <int v> {\n    print(v + g())\n}\n\n"
+            + "keyword show <int a> [gap <int g>] {\n    inner a\n    [gap(a + g)]\n}\n\nshow 2 gap 3\nshow 1\n";
+        var errors = Compile(program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).ToList();
+        Assert.Contains(errors, d => (d.Id, d.Line) == ("unknown-name", 12) && d.Message.Contains("the template of `inner` reads `g`", StringComparison.Ordinal));
+        Assert.DoesNotContain(errors, d => d.Message.Contains("is a slot of the optional part", StringComparison.Ordinal));
+        var control = program.Replace("<int g>", "<int h>", StringComparison.Ordinal).Replace("a + g)]", "a + h)]", StringComparison.Ordinal);
+        Assert.DoesNotContain(Compile(control).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+    }
+
     [Theory]
     // a group, and two uses, one that writes its part and one that leaves it out: the error is found with every group in the template, and
     // was each use's, at the use's line, twice
