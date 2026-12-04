@@ -45,14 +45,16 @@ attempted by that day, because the default branch has no review workflow before 
   `compiler-arm` on the same head at 00:51:54, six minutes after it. The run is the Ready's:
   `review.yml` lists `types: [opened, synchronize, reopened, ready_for_review]` for
   `pull_request_target`, every run of that half hour stands on the head `628ba84f`, whose commit
-  of 00:40:01 is the last the timeline holds, and its push's run of `review`, 47238387353 at
-  00:45:00, ended with its job skipped, the pull request still a Draft. A set of `gates`,
-  `compiler-windows` and `compiler-arm` with no `review` came at 00:51:37: of the types `gates.yml`
-  lists, `[opened, synchronize, reopened, ready_for_review, edited]`, only `edited` is left for it,
-  the edit of the description sent before the Ready, late by as much
-  ([[an-edit-runs-the-checks-again]]). The same day pull request 730's Ready at 02:54:45 had its
-  `review` run, 47255208106, at 02:54:48 (all read 2026-12-04 with `gh api` on the timeline, on
-  `actions/runs` and on the runs' jobs). So a Ready with no `review` run is read as no run only
+  of 00:40:01 is the last the timeline holds, and the run of `review` before it, 47238387353 at
+  00:45:00, ended with its job skipped: the pull request, opened on 2026-12-03, had no Ready before
+  00:45:50 and no move back to Draft. A set of `gates`, `compiler-windows` and `compiler-arm` with
+  no `review` came at 00:51:37. The description's edits list one at 00:45:09, and of the types
+  `gates.yml` lists, `[opened, synchronize, reopened, ready_for_review, edited]`, `edited` is the
+  one left for that set, by elimination, so the edit's set came six and a half minutes after the
+  edit ([[an-edit-runs-the-checks-again]]). The same day pull request 730's Ready at 02:54:45 had
+  its `review` run, 47255208106, at 02:54:48 (all read 2026-12-04 with `gh api` on the timeline,
+  on `actions/runs`, on the runs' jobs, and with GraphQL on the description's
+  `userContentEdits`). So a Ready with no `review` run is read as no run only
   ten minutes after the Ready: a dispatch before the late run appears starts a second review, and a
   run that started is a bill ([[a-cancel-does-not-beat-the-runner]]).
 - The default rule names `pull_request_target` only. By that wording a `workflow_dispatch` run
