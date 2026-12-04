@@ -24,13 +24,19 @@ holding a file named by the one byte `0xFF` (`touch "$dir/$(printf '\377')"`; `l
 
 ## What to do
 
-- Code that removes a tree it did not write itself, such as a place a program wrote into, expects
-  this failure and handles it as any failed removal; `Place` passes over it silently, and a start
-  that follows removes the place once the name is gone (the owner, 2026-10-29, "Silent").
-- A test on Linux that needs a removal to fail, for a root user too, makes such a name, as
+- Code that removes a tree it did not write itself, such as a place a program wrote into, removes it
+  by the bytes of each name: `Place.Remove` reads a directory with `readdir` and removes with `unlink`
+  and `rmdir` on Linux (since 2026-12-08). Before that it passed over the failure silently (the
+  owner, 2026-10-29, "Silent"), and the place stayed for good, since no start could remove the name
+  either: the place of a class of the suite whose program made such a link stayed after every
+  interrupted run.
+- A removal that still fails is passed over silently as before. A test on Linux that needs one to
+  fail, for a root user too, makes a path longer than the 4096 bytes the system takes in one call, as
   `PlaceTests.A_removal_that_fails_is_passed_over_and_the_next_start_removes_the_place` does, and
-  removes it again with `rm` from a shell, which takes the bytes as they are.
+  removes it again with `rm` from a shell, which walks the tree.
 - `File.Delete` returning is no proof that the file is gone; read the directory again where that
   matters.
 
-The gate is `compiler-tests`: the test above is red where the removal of such a name does not fail.
+The gate is `compiler-tests`:
+`PlaceTests.On_linux_a_name_that_is_no_utf_8_goes_with_its_place_and_a_link_is_not_followed` is red
+where a place with such a name stays.

@@ -32,8 +32,26 @@ written, and a file removed before the kernel writes it out, which the process's
   list's directories when the test ends, passed or failed. The list is an `AsyncLocal`, which the
   attribute's `Before` sets on the flow the test method then runs on.
 
-A run killed by its `timeout` or an interrupt leaves its classes' directories as before, each with
-the programs of the tests that ran at that moment and no IR: about 20 MB of a full run.
+- Each `Toolchain` builds into a place of its own under `kurz-tests` in the temp path (`Place`, the
+  places of `kurz run`), holds the place's lock while it lives and removes the place at its end.
+  `SIGTERM`, `SIGINT` and `SIGQUIT` remove it too and then end the process as they would have, and a
+  build after such a signal is refused. A run killed outright leaves its places with free locks, and
+  a new `Toolchain` removes every such place when it starts.
+- `Place` removes a place on Linux by the bytes of each name. A test of the calls on processes gives a
+  link a name that is no UTF-8, which .NET's own removal cannot take
+  ([dotnet-cannot-remove-a-name-that-is-not-utf-8.md](dotnet-cannot-remove-a-name-that-is-not-utf-8.md)):
+  with .NET's removal the place of such a class stayed after an interrupt, and no start removed it.
+
+## Stopped runs
+
+Three full runs of 2026-12-08, each with a temp path of its own, each stopped 90 seconds into its
+tests by `timeout`, and what stood under `kurz-tests` ten seconds after it:
+
+| stopped by | left |
+|---|---|
+| `SIGTERM` | nothing |
+| `SIGINT` | nothing |
+| `SIGKILL` | 4 places with their programs; a run of `ToolchainTests` in the same temp path then left nothing |
 
 ## Measured
 
@@ -68,4 +86,6 @@ not measured.
   its peak.
 
 The gate is `compiler-tests`: `ToolchainTests` holds a build's directory free of IR and a program's
-directory gone at its test's end. What a killed or interrupted run leaves has no test.
+directory gone at its test's end, a left place removed by a new toolchain and a living one kept, and
+`PlaceTests` holds the removal of a name that is no UTF-8. No test sends a signal to a run: the table
+under "Stopped runs" is what shows the handler.
