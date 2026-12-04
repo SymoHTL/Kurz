@@ -187,7 +187,7 @@ public sealed partial class Parser
 
         public List<(int Open, int Close, KeywordOptional Part)> Groups { get; } = []; // J2: the template's groups, by the indexes of their `[` and `]`
 
-        public List<(string LeftOut, Block Template)> Omissions { get; } = []; // J2: the template read with each set of groups left out (Q-G3 (a))
+        public List<(string LeftOut, IReadOnlySet<string> Unbound, Block Template)> Omissions { get; } = []; // J2: the template read with each set of parts left out (Q-G3 (a), Q12)
 
         public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions, Broken = Broken || Unread };
     }
@@ -422,7 +422,7 @@ public sealed partial class Parser
         try
         {
             var pattern = reader.PatternElements(keyword, new HashSet<string>(StringComparer.Ordinal), optional: false);
-            Adjacent(keyword, pattern);
+            Adjacent(keyword, pattern, []);
             return pattern;
         }
         catch (ParseError e)
@@ -481,11 +481,8 @@ public sealed partial class Parser
                     throw new ParseError(name.Line, $"the slot `{name.Text}` is named twice in the pattern of `{keyword.Word.Text}` (J2)");
                 }
 
-                if (optional && kind == KeywordSlotKind.Expression)
-                {
-                    Unsupported(token.Line, "an expression slot in an optional part of a keyword's pattern (J2)");
-                }
-
+                // J2: a slot of an optional part is of any kind, an expression slot among them (record section 9, the owner, 2026-12-03,
+                // issue 713, comment 7383735208, Q9 (a), "Grow mechanism")
                 elements.Add(new KeywordSlot(token.Line, kind, type, name.Text));
             }
             else if (Match(TokenKind.LeftBracket))
@@ -527,20 +524,29 @@ public sealed partial class Parser
 
     /// <summary>
     /// J2: where an expression slot ends, a use must see it end: after it stands no other expression slot, also past an optional part,
-    /// and no fixed word that goes on from an expression, <c>else</c> after a call or <c>with</c>.
+    /// and no fixed word that goes on from an expression, <c>else</c> after a call or <c>with</c>. A slot of an optional part is followed
+    /// by the rest of its part and, where it ends the part, by what follows the part, <paramref name="after"/> (record section 9, the owner,
+    /// 2026-12-03, issue 713, comment 7383735208, Q9 (a); assumed: the build's reading of J2's end of a slot).
     /// </summary>
-    private static void Adjacent(Keyword keyword, List<KeywordElement> pattern)
+    private static void Adjacent(Keyword keyword, IReadOnlyList<KeywordElement> pattern, IReadOnlyList<KeywordElement> after)
     {
+        var row = pattern.Concat(after).ToList();
         for (var i = 0; i < pattern.Count; i++)
         {
+            if (pattern[i] is KeywordOptional part)
+            {
+                Adjacent(keyword, part.Elements, row.GetRange(i + 1, row.Count - i - 1));
+                continue;
+            }
+
             if (pattern[i] is not KeywordSlot { Kind: KeywordSlotKind.Expression } slot)
             {
                 continue;
             }
 
-            for (var j = i + 1; j < pattern.Count; j++)
+            for (var j = i + 1; j < row.Count; j++)
             {
-                var next = pattern[j] is KeywordOptional optional ? optional.Elements[0] : pattern[j];
+                var next = row[j] is KeywordOptional optional ? optional.Elements[0] : row[j];
                 if (next is KeywordSlot { Kind: KeywordSlotKind.Expression } other)
                 {
                     throw new ParseError(other.Line, $"the expression slots `{slot.Name}` and `{other.Name}` of `{keyword.Word.Text}` follow each other, with no fixed word to end the first (J2)");
@@ -551,7 +557,7 @@ public sealed partial class Parser
                     throw new ParseError(word.Line, $"the fixed word `{word.Word}` after the expression slot `{slot.Name}` goes on from an expression, so the slot would not end there (J2)");
                 }
 
-                if (pattern[j] is not KeywordOptional)
+                if (row[j] is not KeywordOptional)
                 {
                     break; // past an optional part, the part after it may follow the slot too
                 }
@@ -602,20 +608,24 @@ public sealed partial class Parser
     /// <summary>
     /// J2: the template read again with each set of its groups left out, as a use that leaves out their parts fills it, so that the code
     /// of such a use is read where the keyword is declared (record section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a),
-    /// "Every combination"): 2^n - 1 reads for n parts that groups name, the smallest sets first. An error that a read finds is the
+    /// "Every combination"): 2^n - 1 reads for n parts that groups name or that hold an expression slot, the smallest sets first, the
+    /// checker binding no expression slot of a part a set leaves out (the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the
+    /// declaration"). An error that a read finds is the
     /// declaration's, at its line in the template, once, naming the parts of the first set that found it, and the template is broken (E1);
     /// each read that finds none is kept for the checker, which reads it as it reads the template (<see cref="KeywordDeclaration.Omissions"/>).
-    /// The language sets no bound on the parts; this build says <c>not supported</c> at the declaration where groups name more than
-    /// <see cref="OmittedPartsLimit"/> of them, at most 255 reads with groups left out beside the read with every group, 256 checks of the
+    /// The language sets no bound on the parts; this build says <c>not supported</c> at the declaration where there are more than
+    /// <see cref="OmittedPartsLimit"/> of them, at most 255 reads with parts left out beside the read with every group, 256 checks of the
     /// checker in all (J2), a limit of this build (the owner, 2026-12-02, issue 39, comment
-    /// 7348389166, "Build limit at 8"), and the template is broken (E1).
+    /// 7348389166, "Build limit at 8"; Q12 counts the parts that hold an expression slot too), and the template is broken (E1).
     /// </summary>
     private void ReadOmissions(Keyword keyword)
     {
-        var parts = keyword.Groups.Select(g => g.Part).Distinct<KeywordOptional>(ReferenceEqualityComparer.Instance).ToList();
+        var parts = keyword.Groups.Select(g => g.Part)
+            .Concat(keyword.Pattern.OfType<KeywordOptional>().Where(p => Slots(p.Elements).Any(s => s.Kind == KeywordSlotKind.Expression)))
+            .Distinct<KeywordOptional>(ReferenceEqualityComparer.Instance).ToList();
         if (parts.Count > OmittedPartsLimit)
         {
-            diagnostics.Add(Diagnostic.NotSupported(keyword.Word.Line, $"a template whose groups name {parts.Count} optional parts, where this build checks every set of at most {OmittedPartsLimit} (J2)"));
+            diagnostics.Add(Diagnostic.NotSupported(keyword.Word.Line, $"a template with {parts.Count} optional parts that its groups name or that hold an expression slot, where this build checks every set of at most {OmittedPartsLimit} (J2)"));
             keyword.Broken = true;
             return;
         }
@@ -634,7 +644,7 @@ public sealed partial class Parser
             var errors = bag.Items.Where(d => d.IsError || d.IsNotSupported).ToList();
             if (errors.Count == 0)
             {
-                keyword.Omissions.Add((leftOut, template));
+                keyword.Omissions.Add((leftOut, left.SelectMany(p => Slots(p.Elements)).Where(s => s.Kind == KeywordSlotKind.Expression).Select(s => s.Name).ToHashSet(StringComparer.Ordinal), template));
                 continue;
             }
 
@@ -1199,10 +1209,17 @@ public sealed partial class Parser
             switch (slot.Kind)
             {
                 case KeywordSlotKind.Expression:
-                    // J5: evaluated once, where the keyword stands, as an argument is (record section 9, Q2); a slot of an optional part is not supported
+                    // J5: evaluated once, where the keyword stands, as an argument is (record section 9, Q2); a slot of an optional part the
+                    // use leaves out is evaluated not at all and binds nothing, its name a fresh one that no code declares, so that no name
+                    // around the use reaches the template (J7; record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a);
+                    // assumed: the build's reading)
                     var bound = table.Fresh(slot.Name);
                     renames[slot.Name] = bound;
-                    front.Add(new VariableDeclaration(line, Modifiers.None, slot.Type, bound, (Expression)value!) { Slot = true });
+                    if (value is Expression given)
+                    {
+                        front.Add(new VariableDeclaration(line, Modifiers.None, slot.Type, bound, given) { Slot = true });
+                    }
+
                     break;
                 case KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock:
                     var marker = table.Fresh(slot.Name);

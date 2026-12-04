@@ -583,9 +583,10 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
 
     /// <summary>
     /// J2: the template read with each set of its groups left out, the parts that set leaves out named as an error names them, for each set
-    /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)).
+    /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)), binding no expression slot
+    /// of a part the set leaves out, <c>Unbound</c> (the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
     /// </summary>
-    public IReadOnlyList<(string LeftOut, Block Template)> Omissions { get; init; } = [];
+    public IReadOnlyList<(string LeftOut, IReadOnlySet<string> Unbound, Block Template)> Omissions { get; init; } = [];
 
     /// <summary>E1: an error of the declaration was reported, so that the checker reads its template no further and a use stands as an empty block.</summary>
     public bool Broken { get; init; }

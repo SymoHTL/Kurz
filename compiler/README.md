@@ -3070,7 +3070,10 @@ the checker and the emitter read as code written by hand (J3, J4):
   (`DiagnosticBag.Took`), `n` and not `n_1` (J4);
 - each expression slot is a variable of the slot's type, declared at the start of the block in the
   pattern's order, so that it is evaluated once, and never `unused-variable`, whatever groups the use
-  leaves out (J5, `VariableDeclaration.Slot`);
+  leaves out (J5, `VariableDeclaration.Slot`); an expression slot of an optional part is such a variable
+  where the use writes the part, and where the use leaves the part out it is evaluated not at all and
+  bound to no variable, its name taking a fresh name that no code declares, the template reading it only
+  inside a group of its own part, which the check at the declaration holds (J2, J5);
 - the statement that names a block slot is the use's block, and a second statement that names it gets
   a copy; an optional part the use leaves out puts an empty block in the place of its block slot;
 - a group of the template, a `[` whose first word is the first fixed word of an optional part of the
@@ -3079,11 +3082,13 @@ the checker and the emitter read as code written by hand (J3, J4):
   nothing of the others (`ReadGroups`, `Grouped`); a `[` whose first word is a core word that starts no
   expression and starts no optional part, a word that two parts start with, and a group that no `]`
   closes are `syntax` at the line of the `[` (J2); the checker checks the template at its declaration
-  with every set of its groups, 2^n sets, the set with every group among them, and a template with no
+  with every set of the parts its groups name or that hold an expression slot, 2^n sets, the set with
+  every group among them, binding no expression slot of a part a set leaves out (`KeywordDeclaration.Omissions`,
+  the owner, 2026-12-03, issue 713, comment 7385487426, Q12), and a template with no
   group with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
   read as a statement (`StandIn`; assumed: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
   reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
-  groups name more than 8 parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
+  there are more than 8 such parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
   the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8"); a template of `std/` is checked so, once, in the check of `std/`, which
   reads the `Crashed` that `std/` declares (`StdType`, U46), and in no file that reaches it (J14);
 - each name the template declares takes a fresh name, unique against every name of the file, but for
@@ -3161,7 +3166,7 @@ An entry that converts into the item type, or a field's, other than as a constan
 another among them, is `not supported` at the entry.
 
 The parser says `not supported` to a repeated part of a
-pattern, an optional part inside another, a group inside a group and an expression slot inside an optional part (J2), and to a
+pattern, an optional part inside another and a group inside a group (J2), and to a
 `break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). The
 command has no `expand` (J13), `std/` declares no keyword with `into` and the build reads no package (J14), so the
 entries of a list are the uses of the one file the build reads (J12, Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to
