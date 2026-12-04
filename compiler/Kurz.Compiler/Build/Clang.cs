@@ -125,7 +125,8 @@ public sealed partial class Clang
     }
 
     /// <summary>
-    /// Compiles the IR at <paramref name="irPath"/> and links it into the executable at <paramref name="outputPath"/>, with the
+    /// Compiles the IR <paramref name="ir"/>, which clang reads from its standard input (<see cref="FromInput"/>), so that the text reaches
+    /// no file, and links it into the executable at <paramref name="outputPath"/>, with the
     /// C library as the platform links it, on Linux its math library <c>libm</c> with it, as Rust's standard library links it through
     /// its <c>libc</c> crate, which the calls of an unoptimised build reach (<c>fmod</c> for a <c>%</c> of a <c>double</c>), and the
     /// libraries the program's C functions come from (R16); on Windows with the linker of the same release where the installer put
@@ -134,9 +135,11 @@ public sealed partial class Clang
     /// them into the PDB. The failure, with what clang wrote, where it
     /// does not exit with 0.
     /// </summary>
-    public void Build(string irPath, string outputPath, IReadOnlyList<string> libraries, bool release, bool lines, string? cpuFlag = null)
+    public void Build(string ir, string outputPath, IReadOnlyList<string> libraries, bool release, bool lines, string? cpuFlag = null)
     {
-        var (code, _, error) = Processes.Capture(Path, Arguments(irPath, outputPath, libraries, release, lines, cpuFlag), null, TimeSpan.FromMinutes(2));
+        var arguments = Arguments(StandardInput, outputPath, libraries, release, lines, cpuFlag);
+        arguments.InsertRange(arguments.IndexOf(StandardInput), FromInput);
+        var (code, _, error) = Processes.Capture(Path, arguments, null, TimeSpan.FromMinutes(2), input: ir);
         if (code != 0)
         {
             throw new ToolchainException($"{Path} exited with {code.ToString(CultureInfo.InvariantCulture)} and wrote:\n{error.TrimEnd()}");
@@ -154,7 +157,21 @@ public sealed partial class Clang
     }
 
     /// <summary>
-    /// R11: writes the code a release build hands the assembler, the IR at <paramref name="irPath"/> optimised and turned into machine code
+    /// The name that stands for clang's standard input among its files, which <see cref="Build"/> and <see cref="Generate"/> hand the IR
+    /// on, as C's tools name it.
+    /// </summary>
+    private const string StandardInput = "-";
+
+    /// <summary>
+    /// The options before <see cref="StandardInput"/> that make clang read it as LLVM's IR in text, the language a file's extension
+    /// <c>.ll</c> names, which standard input has none of; they name the language of the files after them, and the libraries a build
+    /// links are named by <c>-l</c>, which is no file.
+    /// </summary>
+    private static readonly string[] FromInput = ["-x", "ir"];
+
+    /// <summary>
+    /// R11: writes the code a release build hands the assembler, the IR <paramref name="ir"/>, read from clang's standard input as
+    /// <see cref="Build"/> reads it, optimised and turned into machine code
     /// as <see cref="Build"/> does it, in LLVM's text of machine IR as the code generator holds it once it placed the blocks
     /// (<c>-stop-after=block-placement</c>), into <paramref name="outputPath"/>, for the CPU of the build, where <see cref="Builder.Build"/>
     /// reads which calls of inline assembly the optimiser left and which the code generator copied: its tail duplication, which block
@@ -164,9 +181,9 @@ public sealed partial class Clang
     /// (<c>llvm/lib/CodeGen/TailDuplicator.cpp</c>, LLVM 23.1.4), and no pass after it copies a block (clang 23); null, or what clang wrote
     /// where it does not exit with 0.
     /// </summary>
-    internal string? Generate(string irPath, string outputPath, string? cpuFlag)
+    internal string? Generate(string ir, string outputPath, string? cpuFlag)
     {
-        var (code, _, error) = Processes.Capture(Path, [.. Release, "-S", "-mllvm", "-stop-after=block-placement", irPath, "-o", outputPath, .. cpuFlag is null ? Array.Empty<string>() : [cpuFlag]], null, TimeSpan.FromMinutes(2));
+        var (code, _, error) = Processes.Capture(Path, [.. Release, "-S", "-mllvm", "-stop-after=block-placement", .. FromInput, StandardInput, "-o", outputPath, .. cpuFlag is null ? Array.Empty<string>() : [cpuFlag]], null, TimeSpan.FromMinutes(2), input: ir);
         return code == 0 ? null : error;
     }
 
@@ -174,7 +191,8 @@ public sealed partial class Clang
     private static readonly string[] Release = ["-O2", "-mllvm", "-align-all-functions=6", "-falign-loops=64"];
 
     /// <summary>
-    /// The arguments <see cref="Build"/> gives this clang, the one list on every target. A release build aligns every function at
+    /// The arguments <see cref="Build"/> gives this clang, the one list on every target, where it puts <see cref="FromInput"/> before the
+    /// IR's place, its standard input. A release build aligns every function at
     /// 64 bytes, LLVM's <c>-align-all-functions=6</c>, where LLVM aligns a function at 16 bytes unless it is tiny, as rustc leaves
     /// it: the owner's choice of 2026-11-02 (issue 156, comment 6580739215), an exception to "no row slower beyond noise" taken
     /// for the rows it makes faster, against the 8 it makes slower. Of the sweep's 56 rows on Linux x86-64, 18 ran faster beyond
