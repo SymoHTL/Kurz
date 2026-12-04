@@ -136,7 +136,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J2, J5: the slot `gap` of the part `idle` is evaluated once, where the keyword stands, before the template's code, however often
         // its group reads it, at the use that writes the part, and not at all at the use that leaves it out, whose expansion holds nothing
-        // of the group (record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a); assumed: the build's reading)
+        // of the group (J5; record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a), and comment 7385487426, Q12, for the
+        // use that leaves the part out; for the use that writes it, the build's reading, which J5 marks assumed)
         var program = "void idle(int gap) {\n    print(\"idle {gap}\")\n}\n\nint Gap() {\n    print(\"gap\")\n    return 2\n}\n\n"
             + "keyword hold <int total> [idle <int gap>] <block body> {\n    print(\"total {total}\")\n    [idle(gap)\n    idle(gap + 1)]\n    body\n}\n\n"
             + "hold 5 idle Gap() {\n    print(\"a\")\n}\n\nhold 6 {\n    print(\"b\")\n}\n";
@@ -172,7 +173,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J5: the slots a use writes are evaluated in the order of the use, the pattern's, before the template's code, which reads `b`
         // first, and each part a use leaves out binds nothing and fills no group: both parts, the second alone, the first alone, none
-        // (record section 9, Q2; the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a); assumed: the build's reading)
+        // (record section 9, issue 667, comment 7215318330, Q2, "Once, at the use"; the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a);
+        // assumed: the build's reading)
         var program = Span + "span Mark(1) lo Mark(2) hi Mark(3) {\n    print(\"both\")\n}\n\nspan Mark(4) hi Mark(5) {\n    print(\"hi alone\")\n}\n\n"
             + "span Mark(6) lo Mark(7) {\n    print(\"lo alone\")\n}\n\nspan Mark(8) {\n    print(\"none\")\n}\n";
         Assert.Equal(
@@ -308,8 +310,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_template_whose_groups_name_more_than_eight_parts_is_not_supported_at_its_declaration()
     {
-        // J2: the language sets no bound on the parts a template's groups name, and this build checks every set of at most eight, 256
-        // checks, and says `not supported` at the declaration past them, a limit of this build (record section 9, the owner, 2026-12-02,
+        // J2: the language sets no bound on the parts that a template's groups name or that hold an expression slot, and this build checks
+        // every set of at most eight, 256 checks, and says `not supported` at the declaration past them, a limit of this build (record section 9, the owner, 2026-12-02,
         // issue 39, comment 7348389166, "Build limit at 8"); the control is a template of eight parts, which builds; parts that each hold
         // an expression slot, which its group reads, are counted and checked so too (issue 713, comment 7383735208, Q9 (a)), and parts that
         // each hold an expression slot the template reads outside every group, whose sets the check takes too, so that where there are eight

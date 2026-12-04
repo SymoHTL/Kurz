@@ -58,13 +58,14 @@ core word, which a use writes as it stands. A slot stands between `<` and `>`: `
 a name, takes an expression of that type (J5); `<block body>` takes a block (J6); `<detached block job>`
 takes a block the template runs apart (J6; §9, Q10 (a)); and `<name attempt>` takes a name the use gives
 (J7; §9, Q6). An optional part stands between `[` and `]` and starts with a fixed word, by which a use
-shows that it writes the part, and its slots are of any kind, an expression slot among them (§9, the owner,
+shows that it writes the part, and its slots are block slots, detached block slots and name slots, and expression slots too (§9, the owner,
 2026-12-03, issue 713, comment 7383735208, Q9, "Grow mechanism"). The template names a slot by its name alone, as a function's body names
 its parameters (§9, Q9 (a)), and a block slot stands alone as a statement of the template, where it runs.
 A pattern may be empty, as `keyword k0 { ... }`'s, whose use is its word alone (J3) *(assumed: the build's
 reading)*. A slot the template names nowhere, a block slot that stands anywhere else, two slots of the
 pattern with one name, two expression slots with no fixed word between them, an expression slot followed
-by `else` or `with`, which go on from an expression, and an optional part that does not start with a fixed
+by `else` or `with`, which go on from an expression, the closed list of the fixed words refused after an expression
+slot, whether the slot stands in an optional part or not, and an optional part that does not start with a fixed
 word are `syntax` at the line of the pattern (E4) *(assumed: readings of the build, said back on issue
 667)*. A use of a keyword whose pattern is not read, for two slots of one name, two expression slots with
 no fixed word between them, an expression slot before `else` or `with`, an optional part without its fixed
@@ -101,7 +102,7 @@ an index, read as it is outside a template; and the template is read at its decl
 (J8), so that an error that read finds in that code is the declaration's *(assumed: the build's readings)*.
 A word that two parts start with names no one part, `syntax` at the group (§9, the owner, 2026-12-02, issue
 667, comment 7338241330, "`syntax` at the group"). The template is also read and
-checked at its declaration with each set of its groups left out, as a use that leaves out their parts fills
+checked at its declaration with each set of its optional parts left out, as a use that leaves them out fills
 it, each of the 2^n - 1 nonempty sets of the n parts that groups name or that hold an expression slot (§9,
 the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"): an error such code has and the code
 with every group has not is the declaration's, at its line in the template, once, its text naming the
@@ -121,7 +122,10 @@ comment 7372015498, QB1, "As a statement"); the check with a set of
 groups left out reports no error of the read (J8) a second time; and where sets of one size have one error,
 its text names the first of them, the sets of one size taken in the order of the numbers their parts make,
 each part a bit, the part that a group of the template names first the lowest *(assumed: the build's
-readings)*. An error that the check of the code with every group finds, such as a type error in the
+readings)*. The read of a slot of a part the set leaves out takes the name of that spelling that the template
+sees where no slot binds it: a function of the file gives that function's error, `syntax` at the read, a
+function standing where a value does (F11), and a variable of the top-level code, which no template sees
+(V10), gives `unknown-name` *(assumed: the build's reading)*. An error that the check of the code with every group finds, such as a type error in the
 template's own code, is the declaration's too, once, at its line in the template, whether a file uses the
 keyword or not, and each use reports nothing more (E1): the check takes all 2^n sets of the parts, the set
 with every group among them (§9, the owner, 2026-12-02, issue 39, comment 7352165437, "The declaration's,
@@ -337,6 +341,19 @@ keyword show <int a> [gap <int g>] {
 show 1
 ```
 
+Case: [keywords/optional-slot-file-name.kz](../corpus/keywords/optional-slot-file-name.kz)
+```kurz
+int g() => 10
+
+// read with the part `gap` left out, the template's `g` outside a group of `gap` binds no slot, and takes the name `g` the template
+// sees there, the file's function, which stands where a value does: the declaration's error, at its line in the template
+keyword show <int a> [gap <int g>] {
+    print(a + g)
+}
+
+show 2 gap 3
+```
+
 ### J3 (decided, §9) A use
 
 A use stands where a statement does: the keyword's word first, then what its pattern asks, in its order,
@@ -452,6 +469,31 @@ Case: [keywords/optional-slot.kz](../corpus/keywords/optional-slot.kz)
 Case: [keywords/optional-slot-type.kz](../corpus/keywords/optional-slot-type.kz)
 
 Case: [keywords/optional-slot-outside.kz](../corpus/keywords/optional-slot-outside.kz)
+
+Case: [keywords/optional-slot-once.kz](../corpus/keywords/optional-slot-once.kz)
+```kurz
+void idle(int gap) {
+    print("idle {gap}")
+}
+
+int Gap() {
+    print("gap")
+    return 2
+}
+
+// the use writes the part `idle`, so its slot `gap` is evaluated once, where the keyword stands, before the template's code, and the
+// group reads it twice: `Gap()` prints once
+keyword hold <int total> [idle <int gap>] <block body> {
+    print("total {total}")
+    [idle(gap)
+    idle(gap + 1)]
+    body
+}
+
+hold 5 idle Gap() {
+    print("a")
+}
+```
 
 ### J6 (decided, §9) Jumps out of a block slot
 
@@ -1893,21 +1935,25 @@ print("ticked")
 
 `std/` declares two keywords (J14; §9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9, "Grow
 mechanism"): `cache`, written at a file's top level, `cache users<int, User> for 5min idle 1min max 5000`,
-which declares the cache `users`, a name every function and actor of the program reaches, and `cached`,
+which declares the cache `users`, a name every function and actor of the machine reaches, and `cached`,
 `cached users[id] { LoadUser(id) }`, an expression whose value is the entry of the key `id`, the body run to
 fill it where the cache holds none; `users.Remove(id)` drops the entry of a key and `users.Clear()` every
-entry (§9, Q1). The entries live in one table for each machine, outside every actor's heap: a fill copies
-the value in, and a hit copies it into the reader's heap (§9, Q2). An entry ends at its time to live, which
+entry (§9, issue 713, Q1). The entries live in one table for each machine, outside every actor's heap: a fill copies
+the value in, and a hit copies it into the reader's heap (§9, issue 713, Q2). An entry ends at its time to live from its fill, which
 the declaration writes after `for` and must write; at its idle time, the time since its last hit, written
 after `idle`, none where the declaration writes no `idle`; and when the count of entries passes the bound
-written after `max`, 10000 where it writes none, the entry used least recently first (§9, Q3, Q7). Two
+written after `max`, 10000 where it writes none, the entry used least recently first (§9, issue 713, Q3, Q7). Two
 misses of one key at once run the body once, the others waiting for its value, and a body that reads its
-own key is `deadlock` at the use (§9, Q4). A `Remove` of a key whose fill runs drops that fill when it
-lands, its waiters getting its value (§9, Q8). A body that crashes or throws stores nothing: the crash or
-the throw reaches the use, and one of the waiters runs the body in turn (§9, Q5). A `return`, `break` or
-`continue` that leaves the body is `keyword-jump` (J6; §9, Q6). The key is a type a `Map` takes as a key,
+own key is `deadlock` at the use (§9, issue 713, Q4). A `Remove` of a key whose fill runs drops that fill when it
+lands: its waiters, which joined it before the `Remove`, get its value, and nothing is stored (§9, issue 713, Q8); a call
+made after the `Remove` does not join the dropped fill but starts one of its own, by a generation number of the entry
+*(assumed, §9: issue 713, Q23, comment 7397531478, default (a))*. A body that crashes or throws stores nothing: the crash or
+the throw reaches the use, and one of the waiters runs the body in turn (§9, issue 713, Q5). A `return`, `break` or
+`continue` that leaves the body is `keyword-jump` (J6; §9, issue 713, Q6). The key is a type a `Map` takes as a key,
 the value a type a call's result may be, the clock the runtime's, so that `advance` in a test (Y10) ends
 an entry with no wait, and a cache of the cluster `not supported` *(assumed, §9: the defaults of issue
-713)*. The build reads neither keyword.
+713)*. What `max 0`, a duration of zero or less after `for` or `idle` and an `idle` longer than the time to live do,
+when an eviction runs once the count of entries passes the bound, what `Remove` and `Clear` return and do for a key
+with no entry, and the error of a declaration with no `for` stand open (§14). The build reads neither keyword.
 
 No case: the build reads neither keyword.

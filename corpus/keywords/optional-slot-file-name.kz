@@ -1,0 +1,13 @@
+// expect: error syntax at 10
+// allow: keywords
+// rules: J2
+
+int g() => 10
+
+// read with the part `gap` left out, the template's `g` outside a group of `gap` binds no slot, and takes the name `g` the template
+// sees there, the file's function, which stands where a value does: the declaration's error, at its line in the template
+keyword show <int a> [gap <int g>] {
+    print(a + g)
+}
+
+show 2 gap 3
