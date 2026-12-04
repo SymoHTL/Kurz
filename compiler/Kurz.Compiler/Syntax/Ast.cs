@@ -582,7 +582,8 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
     public bool Fills { get; init; }
 
     /// <summary>
-    /// J2: the template read with each set of its groups left out, the parts that set leaves out named as an error names them, for each set
+    /// J2: the template read with each set of its parts left out, the parts a group names or that hold an expression slot, the parts that set
+    /// leaves out named as an error names them, for each set
     /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)), binding no expression slot
     /// of a part the set leaves out, <c>Unbound</c> (the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
     /// </summary>

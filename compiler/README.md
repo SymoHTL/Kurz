@@ -3085,7 +3085,7 @@ the checker and the emitter read as code written by hand (J3, J4):
   with every set of the parts its groups name or that hold an expression slot, 2^n sets, the set with
   every group among them, binding no expression slot of a part a set leaves out (`KeywordDeclaration.Omissions`,
   the owner, 2026-12-03, issue 713, comment 7385487426, Q12), and a template with no
-  group with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
+  such part, with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
   read as a statement (`StandIn`; assumed: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
   reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
   there are more than 8 such parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
