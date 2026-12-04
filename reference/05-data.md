@@ -906,8 +906,9 @@ where `union StoreError(NotFound, DbError)` and `union DbError(Timeout, Lost)`; 
 widening and derivation (D9): a case the union lists itself takes the value first, as `Cat` goes to
 the `Cat` of `union B(A, Cat)`, and a value that two places would take, a `Cat` where `int | A | B`
 is required and `A` and `B` both list `Cat`, is `type-mismatch`, a case a call passes on so being
-`unlisted-case` (O3) *(assumed, §4, §5: the build's readings, Q3 of the product pass of issue 39,
-comment 7394845821)*. The union itself goes only where it is required or into a union that lists it
+`unlisted-case` (O3) (§4, §5, the owner, 2026-12-04, issue 39, comment 7406616704, Q3 of the product
+pass of comment 7394845821, "Allowed, as the build runs it", with what comment 7396994317 says it
+covers, against the refusal D23's words read). The union itself goes only where it is required or into a union that lists it
 as a case: a
 `Cat | Dog | Bird` where a `Pet` is required, a `Pet` where a `Cat | Dog | Bird` or a `Cat` is
 required, and one named union where another of the same cases is required are `type-mismatch` (T1).
@@ -915,17 +916,17 @@ The owner chose this on 2026-12-03 (issue 720, Q4, "Strictly nominal"), as in C#
 against case by case, by D9's rules. A call whose result is a named union gives it whole, one value
 as a `data` value is, and never a list of outcomes whose first case is the success (O1): the outcomes
 beside it are written with `|`, `Pet | NotFound` (§4, the owner, 2026-12-03, issue 720, Q5, "One
-value", against a list of outcomes). A variable whose written type lists a named union keeps of a call's
-cases only those it names, the types written in its type and not the cases of a named union written
-there (O4): `User | StoreError v = Find(1)`, where `Find` gives `User | NotFound`, keeps the `User`
+value", against a list of outcomes). A variable whose written type lists a named union, and names no
+case of the call beyond its success, keeps of a call's cases only those it names, the types written in
+its type and not the cases of a named union written there (O4): `User | StoreError v = Find(1)`, where `Find` gives `User | NotFound`, keeps the `User`
 and passes the `NotFound` on to the caller, and a variable that keeps it names it,
 `User | NotFound v = Find(1)` (§4, the owner, 2026-12-03, issue 720, comment 7381775391, "Passed
 on", against keeping it inside `StoreError`). A value is no call's case and goes in,
 `User | StoreError v = NotFound`, and a written type that names a case of the call beyond its success
 keeps every case of the call, a case it lists only inside a named union going into that union:
 `User | NotFound | StoreError v = F()`, where `F` gives `User | NotFound | Rejected` and
-`union StoreError(Rejected, Other)`, keeps the `Rejected` inside `StoreError` *(assumed, §4, §5: the
-build's reading, Q3 of the product pass of issue 39, comment 7394845821)*. To use it as one of its cases, `match` it (C4), and the `match`
+`union StoreError(Rejected, Other)`, keeps the `Rejected` inside `StoreError` (§4, §5, the same
+comment, Q3, "Allowed, as the build runs it", against `Rejected` passed on). To use it as one of its cases, `match` it (C4), and the `match`
 lists every case (O8). Over a union that lists a named union, the named union is one case: its arm
 names it and a `match` on the arm's value reaches its cases, `StoreError e => match e { ... }`, and
 an arm of one of its cases there is `type-mismatch` (§4, the owner, 2026-12-03, issue 720, Q7, "One

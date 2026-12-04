@@ -1218,17 +1218,19 @@ of `else` with a `void` success is a statement (O10), so that `retry`'s template
 value (J14), and such a `break` stands beside breaks that give values, while a `break` with no value
 beside them stays `break-value`; a `Crashed` that such a `break` of an `attempt` leaves, with no `else`
 that takes it, stays a case no arm lists, `unlisted-case` at the `break`, wherever the code around the
-`loop` does not pass it on: at the top level (O9) and in a `void` function, one that lists other cases
-and not that `Crashed` among them (O3, O1) (§9, the owner, 2026-12-02, issue 39, comment 7358749269,
-Q3, "State the build's (Recommended)"), and in a function of any other success type whose return type
-does not list it (O3, O1) *(assumed, §9: the build's reading beyond the top level and the `void`
-function that question named)*. A function whose return type lists that `Crashed` passes it on
-(O2), a `void | Crashed<...>` one among them, which narrows Q3's "`void` function" to one whose return
-type does not list it, and a `Crashed` listed with other type arguments, narrower or wider, is no case
-that is its type, widens into it or derives from it (O3), so that a `void | Crashed<Bad>` function
-around an `attempt` that leaves `Crashed<Bad | RuntimeError>` is `unlisted-case` at the `break`
-*(assumed, §9: the build's reading; for the type arguments, Q13 of the product pass, issue 39, comment
-7394845821)*.
+`loop` does not pass it on: at the top level (O9) and in a `void` function (O3, O1) (§9, the owner,
+2026-12-02, issue 39, comment 7358749269, Q3, "State the build's (Recommended)"), and in a function of
+any other success type whose return type does not list it (O3, O1) *(assumed, §9: the build's reading
+beyond the top level and the `void` function that question named)*. The `void` function of that answer,
+which named the `void` function with no case, is read as one whose return type lists no case or other
+cases and not that `Crashed` among them: a function whose return type lists that `Crashed` passes it on
+(O2), a `void | Crashed<...>` one among them (§9, the owner, 2026-12-04, issue 39, comment 7406616704,
+Q24 of comment 7396567255, "Passes the `Crashed` on", against `unlisted-case` there), and a `Crashed`
+listed with other type arguments, narrower
+or wider, is no case that is its type, widens into it or derives from it (O3), so that a
+`void | Crashed<Bad>` function around an `attempt` that leaves `Crashed<Bad | RuntimeError>` is
+`unlisted-case` at the `break` *(assumed, §9: the build's reading of that question's "`void` function";
+for the type arguments, Q13 of the product pass, issue 39, comment 7394845821)*.
 
 Case: [control/loop-value.kz](../corpus/control/loop-value.kz)
 ```kurz

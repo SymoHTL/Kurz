@@ -296,9 +296,12 @@ block's start, what the instance holds alone moving with no copy (§6, "Reads an
 7374631941, "Walk at start"). The moved instance's own block is such a block where its strong or weak
 count is more than one, held by a list, a field or a `weak` reference too: the statement changes a copy, the other
 holder keeps the instance as it was, and a holder the moved value's region reaches is ended with the
-variable, so that a read of it after the block is `used-after-move` (U12) *(assumed: copied, against
-refused and kept in place, read by a probe of the build, Q14 of the product pass of issue 39, comment
-7394845821)*. A fall of the caller's actor while the statement runs waits for the statement's end (§6,
+variable, so that a read of it after the block is `used-after-move` (U12) (§6, the owner, 2026-12-04,
+issue 39, comment 7406616704, Q14 of the product pass of comment 7394845821, "Copied whole, as built",
+against refused and kept in place). In such a copy a `weak` reference of the moved instance points at the
+copy of its target, and reads `null` in the statement where the moved instance does not hold its target,
+while the target stays where it was (§6, the same comment, Q23 of comment 7396567255, "`null`, a rule of
+Z5", against a walk of the weak references in place). A fall of the caller's actor while the statement runs waits for the statement's end (§6,
 "Reads and memory", comment 7374069728, "Fall waits, as Rust"), at the cost of a restart delayed by the
 rest of the statement's run, the actor running nothing meanwhile, and of `callee-crashed` for a call of
 the crashed actor from the statement (comment 7374116490); a statement that does not end holds the fall
@@ -314,8 +317,8 @@ runs as an actor's child, a block nested in a statement and a function a stateme
 fall's wait it does not build, it deep-copies what `move` takes into the statement's heap and lets go of
 the caller's instance, the variable ended as the rule says; and it deep-copies an instance of a class
 with derived classes, a map, a `data` value held in a block and a `weak` reference that the moved
-instance reaches, as it copies a block another value holds, the copy of a `weak` reference pointing at
-the copy of its target, null where the moved instance does not hold its target (U12).
+instance reaches, as it copies a block another value holds, a `weak` reference copied as the rule
+says (U12).
 
 Case: [parallel/needs-copy.kz](../corpus/parallel/needs-copy.kz)
 ```kurz

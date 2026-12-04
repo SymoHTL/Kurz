@@ -108,8 +108,10 @@ public sealed partial class Checker
     /// any depth, since its code does not check them; a method a base declares for the same interface takes them, and checks them where
     /// it runs. And a method that stands for more than one method that writes a <c>requires</c>, of two interfaces or of an interface
     /// and a base, would ask a caller who reaches it through one of them to meet the <c>requires</c> of the others: it is
-    /// <c>several-requires</c> at its line, at the method where they meet, one none of whose methods at first hand takes them all
-    /// (assumed: the default of the product pass of issue 39, comment 7394845821, Q2, against Eiffel's <c>require else</c>).
+    /// <c>several-requires</c> at its line, at the method where they meet, one none of whose methods at first hand takes them all; so is
+    /// one that stands at first hand for a method that takes a <c>requires</c> and for one that takes none, whose caller would meet a
+    /// <c>requires</c> the method it called does not write (the owner, 2026-12-04, issue 39, comment 7406616704, Q2 of the product pass
+    /// of comment 7394845821, "Refuse any difference", against Eiffel's <c>require else</c>).
     /// </summary>
     private void CheckTakenContracts()
     {
@@ -131,6 +133,11 @@ public sealed partial class Checker
                 {
                     var named = string.Join(" and ", requiring.Select(g => $"`{(g.Owner?.Name ?? g.Interface?.Name)}.{g.Name}`"));
                     Report(ErrorIds.SeveralRequires, method.Line, $"`{method.Name}` of `{symbol.Name}` stands for {named}, each with a `requires`, which a caller that reaches it through one of them would have to meet all of: a method stands for at most one method with a `requires` (I4)");
+                }
+                else if (requiring.Count > 0 && sources.FirstOrDefault(s => Requiring(s).Count == 0) is { } plain)
+                {
+                    var named = string.Join(" and ", requiring.Select(g => $"`{(g.Owner?.Name ?? g.Interface?.Name)}.{g.Name}`"));
+                    Report(ErrorIds.SeveralRequires, method.Line, $"`{method.Name}` of `{symbol.Name}` stands for {named}, with a `requires`, and for `{(plain.Owner?.Name ?? plain.Interface?.Name)}.{plain.Name}`, with none, whose caller would have to meet a `requires` it does not see: a method that stands for a method with a `requires` stands for none without one (I4)");
                 }
             }
         }
