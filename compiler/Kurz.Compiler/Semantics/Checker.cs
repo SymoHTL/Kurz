@@ -57,6 +57,7 @@ public sealed partial class Checker
     private readonly Dictionary<Block, KeywordDeclaration> retryDeclared = new(ReferenceEqualityComparer.Instance); // J14, QB2: each use of `retry` in a template of the file read at its declaration (StandIn), by the block it fills, with that keyword
     private KeywordDeclaration? standingIn; // J2, QB2: the keyword whose template StandIn reads, null elsewhere
     private Dictionary<string, string>? leftOutSlots; // J2, J5, Q12: in StandIn's check of a set of parts left out, each expression slot of a part the set leaves out, to the first word of its part; null elsewhere
+    private readonly Dictionary<string, KurzType> typeSlots = new(StringComparer.Ordinal); // J5: the type each type slot of a use took, by the fresh name it takes in the block the use fills (Block.TypeSlots)
     private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
     private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
     private readonly HashSet<Diagnostic> retryBody = new(ReferenceEqualityComparer.Instance); // J4, J14: what the body of a use of `retry` reported, which Once keeps as it stands
@@ -755,7 +756,7 @@ public sealed partial class Checker
         });
 
         var around = frame;
-        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel };
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel, TypeParameters = TypeSlotParameters(keyword) };
         Push(drops: true);
         try
         {
@@ -816,7 +817,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// J2: the errors and the forms not supported of a template read where its keyword is declared, in a capture of its own: its expression
-    /// slots variables of their types, as a function's parameters are (<see cref="TemplateValue"/>), each block slot an empty block, the
+    /// slots variables of their types, as a function's parameters are (<see cref="TemplateValue"/>), its type slots type parameters with no
+    /// limit (<see cref="TypeSlotParameters"/>), each block slot an empty block, the
     /// block of a use that writes nothing, and a name slot's variable never <c>unused-variable</c>, since the block of a use may read it
     /// (Q-G3 (a), "Every combination"; assumed: the build's readings of each slot). A template that ends in an expression ends in its value
     /// (J11), read as <see cref="TemplateValue"/> reads it, and a statement that is a call, an <c>else</c>, an <c>attempt</c>, a
@@ -860,7 +862,7 @@ public sealed partial class Checker
                 }
             });
         var around = (frame, readByUse, standingIn, leftOutSlots);
-        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Template = true };
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Template = true, TypeParameters = TypeSlotParameters(keyword) };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
         standingIn = keyword;
         leftOutSlots = unbound is null ? null : keyword.Pattern.OfType<KeywordOptional>()
@@ -907,6 +909,94 @@ public sealed partial class Checker
     {
         part = leftOutSlots is not null && leftOutSlots.TryGetValue(name, out var word) && Lookup(name, capture: false).Variable is null or { Kind: VariableKind.Static } ? word : string.Empty;
         return part.Length > 0;
+    }
+
+    /// <summary>
+    /// J2, J8: the type slots of a keyword, <c>&lt;type K&gt;</c>, read where the template is read at its declaration as type parameters with
+    /// no limit, as T19 reads a generic function's body once on its text, so that the template reaches no member of <c>K</c> (record section 9,
+    /// issue 713, Q9 (a); assumed: Q16 of the product pass, comment 7397062869).
+    /// </summary>
+    private static List<TypeParameterSymbol> TypeSlotParameters(KeywordDeclaration keyword) =>
+        [.. Parser.Slots(keyword.Pattern).Where(s => s.Kind == KeywordSlotKind.Type).Select(s => new TypeParameterSymbol(s.Name, s.Line))];
+
+    /// <summary>
+    /// J5: the types the type slots of a use take in the block it fills (<see cref="Block.TypeSlots"/>), inferred from the expression slots
+    /// whose types name them as T27 infers a call's type arguments from its arguments: the values are read again, on copies whose
+    /// diagnostics are dropped, as the arguments of a call whose type parameters are the type slots and whose parameters are those
+    /// expression slots, so that a literal takes the type the other values fix, and each value is then read once more by its slot's variable,
+    /// whose type is the one inferred (record section 9, issue 713, comment 7383735208, Q9 (a), with the default of comment 7383088207 that
+    /// a use writes no type). Two types for one type slot are <c>type-mismatch</c> at the use, and a type slot no value gives a type,
+    /// <c>[]</c> and <c>null</c> among them, <c>cannot-infer</c> there; the type slot then takes the error type, as one whose value has an
+    /// error of its own does, so that the use reports nothing more (E1) (assumed: Q14 and Q15 of the product pass, comment 7397062869).
+    /// </summary>
+    private void BindTypeSlots(Block b)
+    {
+        if (b.TypeSlots.Count == 0)
+        {
+            return;
+        }
+
+        var parameters = b.TypeSlots.Select(name => new TypeParameterSymbol(name, b.Line)).ToList();
+        foreach (var p in parameters)
+        {
+            typeSlots[p.Name] = new TypeParameterType(p);
+        }
+
+        var given = b.Statements.TakeWhile(s => s is VariableDeclaration { Slot: true }).Cast<VariableDeclaration>().ToList();
+        Push(drops: true);
+        var slots = given.Select(v => new Slot(v.Name, Resolve(v.Type!), false, false, true)).ToList();
+        var positions = Enumerable.Range(0, given.Count).Where(i => parameters.Any(p => Types.Mentions(slots[i].Type, p))).ToList();
+        var candidate = new Candidate { Slots = [.. positions.Select(i => slots[i])], TypeParameters = parameters, Result = Types.Void };
+        var call = new CallExpression(b.Line, new NameExpression(b.Line, b.Expands!), [], [.. positions.Select(i => new Argument(b.Line, null, ArgumentWord.None, SyntaxCopy.Copy(given[i].Value!, (_, _) => null)))]);
+        Call([candidate], call, null, out var picked);
+        (string Id, string Text)? error = null;
+        if (picked is null && candidate.CannotInfer && candidate.Uninferred is { } open)
+        {
+            // the types the values give the type slot each on its own: two of them are two types for one slot (Q15), and so is one value
+            // that gives it two in its own slot's type, `Two<int, string>` in `Two<K, K>`, which the text names whole
+            var own = new List<KurzType>();
+            (string Name, KurzType Written, KurzType Value)? clash = null;
+            var giving = positions.Where(i => Types.Mentions(slots[i].Type, open)).ToList();
+            foreach (var i in giving)
+            {
+                var map = new Dictionary<TypeParameterSymbol, KurzType>();
+                var value = CheckExpression(SyntaxCopy.Copy(given[i].Value!, (_, _) => null), null).Type;
+                if (!Unify(slots[i].Type, value, map))
+                {
+                    clash ??= (given[i].Name, slots[i].Type, value);
+                }
+
+                if (map.TryGetValue(open, out var type) && !Types.IsError(type) && !own.Any(t => Types.Same(t, type)))
+                {
+                    own.Add(type);
+                }
+            }
+
+            // each text says what the use can do: a use writes no type, so its values are what give the type slot one
+            error = own.Count > 1
+                ? (ErrorIds.TypeMismatch, $"the expression slots of this use of `{b.Expands}` give its type slot `{open.Name}` two types, `{own[0].Text}` and `{own[1].Text}`, where it takes one: give them values of one type (J5)")
+                : clash is { } c
+                ? (ErrorIds.TypeMismatch, $"the value of the expression slot `{c.Name}` of this use of `{b.Expands}` is {Types.A(c.Value)}, which gives its type slot `{open.Name}` two types in `{c.Written.Text}`, where it takes one: give the slot a value whose parts that `{open.Name}` types are of one type (J5)")
+                : giving.Count > 0
+                ? (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: give a slot whose type names `{open.Name}` a value whose type fits that slot's, not `[]` or `null` (J5, T27)")
+                : (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: write the optional part whose expression slot names `{open.Name}` in its type, with a value of a type, not `[]` or `null` (J5, T27)");
+        }
+        else if (picked is not null && parameters.FirstOrDefault(p => Types.IsError(picked.Map.GetValueOrDefault(p) ?? Types.Error)
+            && positions.Where(i => Types.Mentions(slots[i].Type, p)).All(i => Unwrap(given[i].Value!) is NullLiteral or ListLiteral { Items.Count: 0 })) is { } untyped)
+        {
+            error = (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{untyped.Name}` a type, since `[]` and `null` give none and a use writes none: give a slot whose type names `{untyped.Name}` a value of a type, a list with an item or a value that is not `null` (J5, T27, M11)");
+        }
+
+        Pop(commit: false);
+        if (error is { } e)
+        {
+            Report(e.Id, b.Line, e.Text);
+        }
+
+        foreach (var p in parameters)
+        {
+            typeSlots[p.Name] = error is null ? (picked ?? candidate).Map.GetValueOrDefault(p) ?? Types.Error : Types.Error;
+        }
     }
 
     /// <summary>
@@ -967,6 +1057,7 @@ public sealed partial class Checker
         }
 
         ReadsNoVariable(b, keyword);
+        BindTypeSlots(b);
         if (!RetryUse(b, keyword))
         {
             return CheckBlock(b);
@@ -1293,6 +1384,7 @@ public sealed partial class Checker
         else
         {
             ReadsNoVariable(b, keyword);
+            BindTypeSlots(b);
             retry = RetryUse(b, keyword);
         }
 
@@ -2268,6 +2360,11 @@ public sealed partial class Checker
         if (n.Name.Contains('.'))
         {
             return ResolveDotted(n); // T33: `f.Type`
+        }
+
+        if (n.TypeArguments.Count == 0 && typeSlots.TryGetValue(n.Name, out var slotType))
+        {
+            return slotType; // J5: in the block a use fills, the type its type slot took (BindTypeSlots)
         }
 
         if (Types.ByName.TryGetValue(n.Name, out var primitive))

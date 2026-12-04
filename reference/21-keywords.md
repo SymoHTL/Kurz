@@ -57,7 +57,11 @@ A pattern is a row of fixed words, slots and optional parts (§9, rule 1). A fix
 core word, which a use writes as it stands. A slot stands between `<` and `>`: `<int times>`, a type and
 a name, takes an expression of that type (J5); `<block body>` takes a block (J6); `<detached block job>`
 takes a block the template runs apart (J6; §9, Q10 (a)); and `<name attempt>` takes a name the use gives
-(J7; §9, Q6). An optional part stands between `[` and `]` and starts with a fixed word, by which a use
+(J7; §9, Q6). A type slot, `<type K>`, takes no expression: it names a type that the use writes nowhere and
+that the expression slots whose types name it give at each use (J5), `type` being a word as the first word of a
+slot alone and a name everywhere else, as L18 reads `union` and `closed` in their forms (§9, the owner,
+2026-12-03, issue 713, comment 7383735208, Q9, "Grow mechanism") *(assumed: the defaults of comment
+7383088207, and Q13 of the product pass, comment 7397062869)*. An optional part stands between `[` and `]` and starts with a fixed word, by which a use
 shows that it writes the part, and its slots are block slots, detached block slots and name slots, and expression slots too (§9, the owner,
 2026-12-03, issue 713, comment 7383735208, Q9, "Grow mechanism"). The template names a slot by its name alone, as a function's body names
 its parameters (§9, Q9 (a)), and a block slot stands alone as a statement of the template, where it runs.
@@ -67,11 +71,17 @@ pattern with one name, two expression slots with no fixed word between them, an 
 by `else` or `with`, which go on from an expression, the closed list of the fixed words refused after an expression
 slot, whether the slot stands in an optional part or not, and an optional part that does not start with a fixed
 word are `syntax` at the line of the pattern (E4) *(assumed: readings of the build, said back on issue
-667)*. A use of a keyword whose pattern is not read, for two slots of one name, two expression slots with
+667)*. A type slot is named where the template writes its name as a type, `K x` or `List<K>`, its name in the
+type of an expression slot aside, and one that the type of no expression slot names is `syntax` at the line of
+the pattern too, since a use gives it no type *(assumed: Q14 and Q19 of the product pass, comment
+7397062869)*; a use writes nothing for a type slot, so that two expression slots on its two sides follow each
+other *(assumed: the build's reading)*. A use of a keyword whose pattern is not read, for two slots of one name, two expression slots with
 no fixed word between them, an expression slot before `else` or `with`, an optional part without its fixed
 word or a form `not supported`, reports nothing more and stands as an empty block, to the end of its
-statement (E1) *(assumed: the build's reading)*. A repeated part (§9, Q18 (a)) and
-an optional part inside another are `not supported`.
+statement (E1) *(assumed: the build's reading)*. A repeated part (§9, Q18 (a)),
+an optional part inside another, a type slot inside an optional part and a limit written on a type slot,
+`<type K: Shape>`, as T19 writes one on a type parameter, are `not supported`, the last two at the slot
+*(assumed: Q16 and Q17 of the product pass, comment 7397062869)*.
 
 A template writes the code of an optional part between `[` and `]`, a group, which a use that wrote that
 part fills and a use that left it out does not, as Rust's `$( ... )?` in a macro's transcriber (§9, the
@@ -355,6 +365,54 @@ keyword show <int a> [gap <int g>] {
 show 2 gap 3
 ```
 
+Case: [keywords/type-slot.kz](../corpus/keywords/type-slot.kz)
+```kurz
+data K(int n)
+
+// `K` takes the type of the value at each use, `int` at the first and `string` at the second
+keyword twice <type K> <K x> {
+    List<K> xs = [x, x]
+    xs
+}
+
+// the template's `K` is its own: the block of the use reads the file's `K`, while the template's is `int` there
+keyword keep <type K> <K x> <block body> {
+    List<K> xs = [x]
+    body
+    print(xs.Count)
+}
+
+ys = twice 3
+print(ys[0] + 1)
+zs = twice "a"
+print("{zs[1]}!")
+print(ys.Count + zs.Count)
+keep 5 {
+    k = K(7)
+    print(k.n)
+}
+```
+
+Case: [keywords/type-slot-unnamed.kz](../corpus/keywords/type-slot-unnamed.kz)
+```kurz
+keyword show <type K> <int x> {
+    List<K> xs = []
+    print(x + xs.Count)
+}
+
+show 1
+```
+
+Case: [keywords/type-slot-nowhere.kz](../corpus/keywords/type-slot-nowhere.kz)
+```kurz
+keyword show <type K> <K x> {
+    xs = [x]
+    print(xs.Count)
+}
+
+show 1
+```
+
 ### J3 (decided, §9) A use
 
 A use stands where a statement does: the keyword's word first, then what its pattern asks, in its order,
@@ -441,6 +499,16 @@ no variable for it, so that the template reads it inside a group of its own part
 `unknown-name` at its line in the template, where the keyword is declared, once, and each use reports nothing
 more (E1) (§9, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
 
+The type of a type slot (J2) at a use is inferred from the values of the expression slots whose types name it,
+`<K key>` and `<List<K> keys>`, as T27 infers the type arguments of a call from its arguments, so that a
+literal takes the type another slot fixes, and each slot's variable has the type inferred (§9, the owner,
+2026-12-03, issue 713, comment 7383735208, Q9, "Grow mechanism") *(assumed: Q15 of the product pass, comment
+7397062869)*. Two types that the slots give one type slot are `type-mismatch` at the use's line, as a value of
+another type in an expression slot is, and a use whose slots give a type slot no type, `[]` or `null` alone
+among them, is `cannot-infer` there, as T27 and M11 give it, the use reporting nothing more (E1) *(assumed: Q14
+and Q15 of the product pass)*; so is a use that leaves out the optional part whose expression slot alone gives
+the type slot its type *(assumed: the build's reading)*.
+
 Case: [keywords/slot-once.kz](../corpus/keywords/slot-once.kz)
 ```kurz
 keyword repeat <int times> <block body> {
@@ -494,6 +562,28 @@ keyword hold <int total> [idle <int gap>] <block body> {
 hold 5 idle Gap() {
     print("a")
 }
+```
+
+Case: [keywords/type-slot.kz](../corpus/keywords/type-slot.kz)
+
+Case: [keywords/type-slot-two-types.kz](../corpus/keywords/type-slot-two-types.kz)
+```kurz
+keyword both <type K> <K a> and <K b> {
+    List<K> xs = [a, b]
+    print(xs.Count)
+}
+
+both 1 and "a"
+```
+
+Case: [keywords/type-slot-cannot-infer.kz](../corpus/keywords/type-slot-cannot-infer.kz)
+```kurz
+keyword count <type K> <List<K> keys> {
+    List<K> all = keys
+    print(all.Count)
+}
+
+count []
 ```
 
 ### J6 (decided, §9) Jumps out of a block slot
@@ -572,6 +662,11 @@ function's or a type's name is no variable's (V9), found by the check at the dec
 file uses the keyword or not (J2, J4; §9, the owner, 2026-12-02, issue 39, comment 7352165437, "The
 declaration's, once") *(assumed: the build's reading, the id F16's)*. A member after `.` or `?.`, a parameter's name before
 `:` in a call and a field's name in the braces of `with` are no variables of the template *(assumed: the build's reading, said back on issue 667, comment 7230457821)*.
+The name of a type slot (J2) is the template's own: at each use it takes a fresh name, bound to the type the
+use's slots give (J5), so that it hides no type of the use's code, whose block reads its types by their own
+names *(assumed: Q18 of the product pass, issue 713, comment 7397062869)*; a variable of the template that
+takes its name is `redeclared` at its line, as one that takes the name of a generic function's type parameter
+is (V9) *(assumed: the build's reading)*.
 
 Case: [keywords/names-kept-apart.kz](../corpus/keywords/names-kept-apart.kz)
 ```kurz
@@ -632,6 +727,8 @@ for x in [1, 2] {
 }
 ```
 
+Case: [keywords/type-slot.kz](../corpus/keywords/type-slot.kz)
+
 ### J8 (decided, §9) Keywords inside templates
 
 A template may use keywords, its own among them (§9, Q7, "Yes, depth 64"). Each template is read once, where
@@ -644,6 +741,14 @@ at the declaration does, so that it reaches no level that read did not (§9, Q20
 template uses it again, itself or through another keyword's template, is `keyword-depth` at that use in the
 template, since its expansions have no end: no template that reaches its own keyword builds, since nothing
 in a template stops its expansion (§9, Q20 (a)).
+
+The read of a template at its declaration takes each type slot (J2) as a type parameter with no limit, as T19
+reads the body of a generic function once on its text, so that a member of its type that the template reads is
+`unknown-name` at that line, the declaration's error, whatever type a use gives the slot *(assumed: Q16 of the
+product pass, issue 713, comment 7397062869)*. So `==` takes no two values of it (T18), `print` and a string's
+hole take none (A4), `no-text`, and a map keyed by it is `not supported` (M9), each at its line in the
+template, while a list of it and a generic call that takes it as a type argument are read as in a generic
+function *(assumed: the build's readings)*.
 
 Case: [keywords/own-template.kz](../corpus/keywords/own-template.kz)
 ```kurz
@@ -857,6 +962,17 @@ keyword k64 {
 ```
 
 Case: [keywords/nested-and-before.kz](../corpus/keywords/nested-and-before.kz)
+
+Case: [keywords/type-slot-member.kz](../corpus/keywords/type-slot-member.kz)
+```kurz
+// at the declaration `K` is a type parameter with no limit, which has no member, though the use's `string` has `ToUpper`
+keyword shout <type K> <K x> {
+    K y = x
+    print(y.ToUpper())
+}
+
+shout "abc"
+```
 
 ### J9 (decided, §9) No redefinition
 
@@ -1325,7 +1441,9 @@ and exits with 1 and the errors where the file does not check (§9, Q17 (a)). A 
 printed expanded, and the printed file holds the fresh names J7 takes, so that it checks as it stands (§9,
 the owner, 2026-11-28, issue 667, comment 7240123573, Q28 (a) and (a)). No expansion it prints holds a group of a
 template (J2), only the code of the parts the use wrote, while a declaration it prints keeps its template as written (§9, rule 4) *(assumed: the product pass's default,
-comment 7258061080, Q11)*. The command `kurz` has no `expand` in this build.
+comment 7258061080, Q11)*. An expansion it prints writes the types a use gave its type slots, `List<int>`
+where the template writes `List<K>` *(assumed: Q20 of the product pass, issue 713, comment 7397062869)*. The
+command `kurz` has no `expand` in this build.
 
 No case: no command of the build prints an expansion.
 
