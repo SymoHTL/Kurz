@@ -82,7 +82,7 @@ public sealed partial class Emitter
     private string EmitActorSpawn(SpawnExpression s)
     {
         var info = Model.CallOf(s.Call);
-        var symbol = ((ClassType)info.Target!).Symbol;
+        var symbol = ((ClassType)Sub(info.Target!)).Symbol; // T19: of a generic actor, the instance its type arguments give
         var block = layout.ClassBlock(symbol);
         var stack = StackOf(symbol);
         var job = Model.IsRootJob(s.Call);
@@ -714,6 +714,11 @@ public sealed partial class Emitter
     private string EmitMessage(CallExpression c, CallInfo info)
     {
         var f = info.Function!;
+        if (Sub(info.Target!) is ActorType { Symbol: var receiver })
+        {
+            f = MethodOf(receiver, f); // T19: of a generic actor, the method of the instance the reference reaches (GA6)
+        }
+
         var actor = c.Callee switch
         {
             _ when info.ByName => PerReference(((ActorType)info.Target!).Symbol), // U51, U52: `Cache.Get(1)`, its one actor found or started
@@ -725,7 +730,7 @@ public sealed partial class Emitter
         var own = c.Arguments.Select(a => a.Value).Concat(c.Clause()).Any(Model.CanWait) || c.Clause().Any(BoundRaises) ? fn.Value($"call ptr {RuntimeFunction("MessageHeapNew")}()") : null;
         var left = own is null ? null : HeapBegun(own, "MessageHeapFree");
         var heap = own ?? fn.Value($"call ptr {RuntimeFunction("ActorHeap")}({ReferenceWords(actor)})");
-        var arguments = Arguments(c, info, j => f.Parameters[j].Type, _ => false, j => Default(f.Declaration!.Parameters[j].Default, owners[f]), cConvention: false, owned: true, into: heap, after: own is null && RaisesAfterCrossing(c, info, f));
+        var arguments = Arguments(c, info, j => f.Parameters[j].Type, _ => false, j => Default(f.Declaration!.Parameters[j].Default, owners[f.Declared]), cConvention: false, owned: true, into: heap, after: own is null && RaisesAfterCrossing(c, info, f));
         var message = MessageType(f);
         var block = fn.Value($"call ptr {RuntimeFunction("AllocateIn")}(ptr {heap}, i64 {IrSize(message)})");
         var run = MessageRun(f);

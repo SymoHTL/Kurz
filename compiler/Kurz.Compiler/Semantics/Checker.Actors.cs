@@ -133,7 +133,8 @@ public sealed partial class Checker
     /// <summary>
     /// The first part of an actor's declaration that the build does not read beyond a class's, with its line and what it is; null where
     /// there is none: a clause but <c>stack</c>, a policy and the <c>per node</c> of an actor that writes it once (U51), <c>per cluster</c>
-    /// with a text of its own, a modifier, type parameters, a type after its name that names no interface the build reads
+    /// with a text of its own, a modifier, type parameters of a <c>per node</c> actor (a generic actor is read as a generic class is, the
+    /// owner, 2026-12-04, issue 519, comment 7406725057, GA2), a type after its name that names no interface the build reads
     /// (<see cref="NamesReadInterface"/>) and a <c>static</c> member (U1), and a modifier of a method but <c>pub</c> (U9). Such a type
     /// after the name is named here as a generic interface, since <see cref="RefuseUnreadActors"/> reads every such type once the types are
     /// resolved and leaves an actor to this part only where each is an interface with no arguments after it; <c>equal by</c> and a constructor in the body are no part of
@@ -159,9 +160,10 @@ public sealed partial class Checker
             return (d.Line, $"the modifier `{(d.Modifiers & ~Modifiers.Pub).ToString().ToLowerInvariant()}` of an actor (U1)");
         }
 
-        if (d.TypeParameters.Count > 0)
+        if (d.TypeParameters.Count > 0 && perNode)
         {
-            return (d.Line, "a generic actor (U1, T19)");
+            // U51, T19: one actor per process, which no `spawn` makes and so no type argument reaches (assumed: the build's reading)
+            return (d.Line, "a generic `per node` actor (U51, T19)");
         }
 
         if (d.Bases.FirstOrDefault(b => !NamesReadInterface(b)) is { } unread)
@@ -273,6 +275,37 @@ public sealed partial class Checker
             }
         }
     }
+
+    /// <summary>
+    /// U1, U12 (the owner, 2026-12-04, issue 519, comment 7406725057, GA1, "an id of its own", against the text of
+    /// <c>send-needs-word</c>): of a generic actor, a <c>pub</c> method, a message, whose parameter or result is or holds a value of a type
+    /// parameter whose limits do not name <c>Crosses</c> is <c>param-not-crossing</c> at the line of that parameter, or of the method for
+    /// its result, with a text that names the parameter and the limit, since no word at a call makes such a value cross: each parameter in
+    /// its order, then the result <i>(assumed: the build's reading)</i>. A type parameter in a field alone needs no <c>Crosses</c> (GA4),
+    /// and these errors come before the interface's (GA7), in U16's order.
+    /// </summary>
+    private void CheckGenericMessages(ClassSymbol actor)
+    {
+        foreach (var m in actor.Methods.Values.SelectMany(list => list).Where(f => !f.IsProperty && (f.Declaration!.Modifiers & Modifiers.Pub) != 0).OrderBy(f => f.Line))
+        {
+            foreach (var p in m.Parameters)
+            {
+                if (Uncrossing(actor, p.Type) is { } t)
+                {
+                    Report(ErrorIds.ParamNotCrossing, p.Line, $"`{p.Name}` of the message `{actor.Name}.{m.Name}` {(p.Type is TypeParameterType ? "is" : $"is `{p.Type}`, which holds")} a value of `{t.Name}`, and `{t.Name}` crosses into an actor only where its limits name `{CrossesLimit}` (U1, U12, T19)");
+                }
+            }
+
+            if (Uncrossing(actor, m.ReturnType) is { } r)
+            {
+                Report(ErrorIds.ParamNotCrossing, m.Line, $"the result of the message `{actor.Name}.{m.Name}` {(m.ReturnType is TypeParameterType ? "is" : $"is `{m.ReturnType}`, which holds")} a value of `{r.Name}`, and `{r.Name}` crosses back to the caller only where its limits name `{CrossesLimit}` (U1, U12, T19)");
+            }
+        }
+    }
+
+    /// <summary>U1, GA1: the first type parameter of the actor whose limits do not name <c>Crosses</c> that the type is or holds; null for none, and for one whose limit was not read (E1).</summary>
+    private static TypeParameterSymbol? Uncrossing(ClassSymbol actor, KurzType type) =>
+        actor.TypeParameters.FirstOrDefault(t => !t.Crosses && !t.LimitUnread && Types.Mentions(type, t));
 
     /// <summary>
     /// The text of <c>send-needs-word</c> at the interface after an actor's name: for a type that crosses with <c>copy</c> or
@@ -448,11 +481,12 @@ public sealed partial class Checker
     /// U12: how a value of the type crosses, with why where it does not cross with no word, the build's limit it reaches, null where
     /// it reaches none, and the first pointer or view of an atomic type it reaches, null where it reaches none, which no word makes cross,
     /// <c>pointer-crosses</c> (the owner, 2026-11-17, #572, comment 6961064484, Q1, "Refuse with an id (Recommended)"). A type is read
-    /// through the items of a list, the keys and values of a map, the cases of a union, the fields of a data value and of a class, a class derived from it among them (K6), a class's fields as declared, since no class takes type arguments
-    /// (a generic class is <c>not supported</c>, T19), and the target of a <c>weak</c> reference, which crosses where
+    /// through the items of a list, the keys and values of a map, the cases of a union, the fields of a data value and of a class, a class derived from it among them (K6), an instance of a
+    /// generic class's fields with its type arguments put in (T19), and the target of a <c>weak</c> reference, which crosses where
     /// its target does (the owner, 2026-11-15, #519, comment 6896192351, Q3, "Points at the copy"), as Rust's <c>Send</c> is structural:
     /// a <c>mut</c> field needs a word, and an interface's type and a function type are read by their written type and never cross
-    /// (comment 6892275110, item 2; comment 6896192351, Q5, "By written type"). A value of a type parameter, a handle of section 12, a
+    /// (comment 6892275110, item 2; comment 6896192351, Q5, "By written type"). A value of a type parameter whose limits name <c>Crosses</c>
+    /// crosses with no word (GA3). A value of any other type parameter, a handle of section 12, a
     /// pointer, a view and a class of <c>std/</c>, which is no class of the file (W1), <c>HttpRequest</c> among them, are the build's limits,
     /// a pointer's and a view's standing where a call that is no message copies them or a block of <c>on crash</c> reads them; a map
     /// whose keys reach a class instance is none, since its copy hashes each key again (the owner, 2026-11-16, #519, comment 6923513534,
@@ -484,7 +518,7 @@ public sealed partial class Checker
                 case WeakRefType w:
                     Walk(w.Target);
                     break;
-                case ClassType c when !classDeclared.Contains(c.Symbol):
+                case ClassType c when !classDeclared.Contains(c.Symbol.Declared): // T19: an instance of a generic class of the file is read by its fields
                     limit ??= $"an instance of `{c.Symbol.Name}`, a class of `std/`";
                     break;
                 case ClassType c:
@@ -530,6 +564,8 @@ public sealed partial class Checker
                     }
 
                     break;
+                case TypeParameterType { Symbol.Crosses: true }:
+                    break; // U1, T19: every type it stands for crosses with no word (GA3)
                 case TypeParameterType:
                     limit ??= $"a value of the type parameter `{t}`";
                     break;
@@ -588,9 +624,10 @@ public sealed partial class Checker
 
     /// <summary>
     /// U12: the first handle of section 12, hasher, command or child process that a value of the type holds, or the first value of a type
-    /// parameter, read on the function's text, which the copy of its function for such a type argument makes one of them, read as
-    /// <see cref="CrossingOf"/> reads a type, through a class of <c>std/</c>'s fields too, <c>HttpRequest</c>'s body among them, a class's
-    /// fields as declared, since no class takes type arguments (a generic class is <c>not supported</c>, T19); null where it holds none.
+    /// parameter whose limits do not name <c>Crosses</c>, read on the function's text, which the copy of its function for such a type
+    /// argument makes one of them, read as <see cref="CrossingOf"/> reads a type, through a class of <c>std/</c>'s fields too,
+    /// <c>HttpRequest</c>'s body among them, and an instance of a generic class's fields with its type arguments put in (T19); null where it
+    /// holds none.
     /// The build copies none of them: its copy keeps the sender's block and counts it once more (<c>Emit/Emitter.Copies.cs</c>),
     /// so that the receiver would hold a count of a block of the sender's heap, which the sender's restart or end frees, and the build's
     /// <c>not supported</c> stands for such a value after <c>move</c> as with no word (<see cref="CrossingErrors"/>).
@@ -610,6 +647,7 @@ public sealed partial class Checker
             DataType d when data.Add(d.Symbol) => First(d.Symbol.Fields.Select(f => SubstituteData(d, f.Type))),
             DataType d => First(HeldArguments(d)),
             ClassType c when classes.Add(c.Symbol) => First(classDeclared.Where(x => x.HasBaseOrIs(c.Symbol)).Prepend(c.Symbol).SelectMany(k => k.Fields).Select(f => f.Type)),
+            TypeParameterType { Symbol.Crosses: true } => null, // U1, T19: every type it stands for meets `Crosses`, which no limit of the build meets (GA3)
             TypeParameterType => $"a value of the type parameter `{t}`",
             _ => null,
         };
@@ -779,7 +817,8 @@ public sealed partial class Checker
         spawning = outer;
         // J15: the job of `every` takes the use's body as a lambda, so that an error of its crossing names the body, not the job's argument
         var subject = name.StartsWith(Parser.StdName, StringComparison.Ordinal) ? "the body of `every`, which its job runs," : null;
-        if (state.IsError || CrossingErrors(s.Call, model.CallOf(s.Call), j => symbol.Constructor[j].Field.Type, _ => false, _ => false, name, _ => { }, subject))
+        var made = state.Type is ClassType { Symbol: var instance } ? instance : symbol; // T19: of a generic actor, the instance its type arguments give (GA2, GA5)
+        if (state.IsError || CrossingErrors(s.Call, model.CallOf(s.Call), j => made.Constructor[j].Field.Type, _ => false, _ => false, name, _ => { }, subject))
         {
             return Typed.Error; // U12: the constructor's arguments cross as a call's do (Q13 of comment 6847932993)
         }
@@ -796,7 +835,7 @@ public sealed partial class Checker
             return Typed.Error; // U28: the block is read after the arguments, as it is written after them
         }
 
-        return new Typed(new ActorType(symbol));
+        return new Typed(new ActorType(made));
     }
 
     /// <summary>

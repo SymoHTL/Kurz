@@ -515,6 +515,19 @@ public sealed partial class Checker
             typeContext = null;
         }
 
+        foreach (var symbol in classDeclared.Where(c => c.IsGeneric))
+        {
+            // T19: a generic class's limits with a data type's, since a use of it checks its arguments (the owner, 2026-12-04, issue 519,
+            // comment 7406725057, GA2)
+            typeContext = symbol.TypeParameters;
+            foreach (var (p, parameter) in symbol.Declaration.TypeParameters.Zip(symbol.TypeParameters))
+            {
+                ResolveLimits(p, parameter);
+            }
+
+            typeContext = null;
+        }
+
         ResolveUnions(); // D22: once every type is declared and before any type a union stands in is resolved
 
         foreach (var symbol in dataDeclared.Concat(refusedTypes))
@@ -604,6 +617,7 @@ public sealed partial class Checker
 
         ReportUnused(frame.Scope);
         MakeCopies();
+        RefuseRunawayClasses(); // T19: after every body, which can name an instance
         CheckReferenceCycles(); // R2, R4, R9: after every body, the copies' among them, when the lambdas of the file are known
         RefuseRetryMessages(); // J14: after every body, whose calls it reads
     }
@@ -2469,7 +2483,7 @@ public sealed partial class Checker
             // 605, comment 7051071380)
             if (Unmet(data.TypeParameters.Zip(arguments)) is { } unmet)
             {
-                Report(ErrorIds.TypeMismatch, n.Line, UnmetText(unmet, data.Name));
+                ReportUnmet(unmet, n.Line, data.Name);
                 return Types.Error;
             }
 
@@ -2478,6 +2492,11 @@ public sealed partial class Checker
 
         if (classes.TryGetValue(n.Name, out var classSymbol))
         {
+            if (classSymbol.IsGeneric)
+            {
+                return ResolveGenericClass(n, classSymbol);
+            }
+
             if (n.TypeArguments.Count > 0)
             {
                 Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (K1, T19)");
@@ -2548,6 +2567,41 @@ public sealed partial class Checker
 
         Report(ErrorIds.UnknownName, n.Line, $"no type named `{n.Name}` is visible here (V10)");
         return Types.Error;
+    }
+
+    /// <summary>
+    /// T19, K1, U1: a generic class or actor named as a type, read as a generic data type is (the owner, 2026-12-04, issue 519, comment
+    /// 7406725057, GA2): with as many type arguments as it has type parameters, each meeting its limits at the use, else the error a data
+    /// type's name gives; its type is that of its instance for those arguments (<see cref="ClassSymbol.Instance"/>).
+    /// </summary>
+    private KurzType ResolveGenericClass(NamedType n, ClassSymbol symbol)
+    {
+        if (n.TypeArguments.Count == 0)
+        {
+            Report(ErrorIds.CannotInfer, n.Line, $"`{n.Name}` takes {symbol.TypeParameters.Count} type arguments, and a type names them (T19, T27)");
+            return Types.Error;
+        }
+
+        if (n.TypeArguments.Count != symbol.TypeParameters.Count)
+        {
+            Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes {symbol.TypeParameters.Count} type arguments (T19)");
+            return Types.Error;
+        }
+
+        var arguments = n.TypeArguments.Select(t => ResolveTypeArgument(t, $"`{n.Name}`")).ToList();
+        if (WeakUnread(n.Line, $"a type argument of {(symbol.IsActor ? "an actor" : "a class")}", [.. arguments]) || arguments.Any(Types.IsError))
+        {
+            return Types.Error;
+        }
+
+        if (Unmet(symbol.TypeParameters.Zip(arguments)) is { } unmet)
+        {
+            ReportUnmet(unmet, n.Line, symbol.Name);
+            return Types.Error;
+        }
+
+        var instance = symbol.Instance(arguments);
+        return symbol.IsActor ? new ActorType(instance) : new ClassType(instance);
     }
 
     /// <summary>
@@ -2680,6 +2734,12 @@ public sealed partial class Checker
                 continue;
             }
 
+            if (limit is NamedType { Name: CrossesLimit, TypeArguments.Count: 0 })
+            {
+                CrossesAmongLimits(limit, p, parameter);
+                continue;
+            }
+
             var type = Resolve(limit);
             if (Types.IsError(type))
             {
@@ -2695,6 +2755,13 @@ public sealed partial class Checker
                 {
                     parameter.Limits.Add(face.Symbol);
                 }
+            }
+            else if (type is ClassType { Symbol: var generic } && (generic.IsGeneric || generic.Generic is not null))
+            {
+                // T19: a generic class, of which no class derives (K6), as a limit, which no answer reaches (the owner, 2026-12-04, issue
+                // 519, comment 7406725057) (assumed: the build's reading)
+                NotSupported(limit.Line, $"the generic class `{generic.Declared.Name}` as a limit (T19)");
+                parameter.LimitUnread = true;
             }
             else if (type is ClassType { Symbol: var named })
             {
@@ -2719,6 +2786,33 @@ public sealed partial class Checker
                 Report(ErrorIds.LimitNotInterface, limit.Line, $"`{type.Text}` is neither an interface nor a class that can have derived classes, which a limit names (T19)");
                 parameter.LimitUnread = true;
             }
+        }
+    }
+
+    /// <summary>The name of the limit of the prelude that a type meets by crossing into an actor with no word (U1, T19).</summary>
+    private const string CrossesLimit = "Crosses";
+
+    /// <summary>
+    /// U1, T19 (the owner, 2026-12-04, issue 519, comment 7406725057, GA3): <c>Crosses</c> among the limits of a type parameter, a limit of
+    /// the prelude that is no interface, met by a type's structure (<see cref="MeetsCrosses"/>), which <c>limit-not-interface</c> lets pass
+    /// and <c>+</c> joins to the others; named twice in one list it is <c>syntax</c>, as an interface is (Q19). Where the program declares a
+    /// type of that name, or a type parameter in scope has it, the limit is <c>not supported</c> <i>(assumed: the build's reading)</i>.
+    /// </summary>
+    private void CrossesAmongLimits(TypeSyntax limit, TypeParameter p, TypeParameterSymbol parameter)
+    {
+        if (dataTypes.ContainsKey(CrossesLimit) || classes.ContainsKey(CrossesLimit) || interfaces.ContainsKey(CrossesLimit) || enums.ContainsKey(CrossesLimit)
+            || flagsTypes.ContainsKey(CrossesLimit) || unions.ContainsKey(CrossesLimit) || unsupportedTypes.Contains(CrossesLimit) || TypeParameter(CrossesLimit) is not null)
+        {
+            NotSupported(limit.Line, $"the limit `{CrossesLimit}` of `{p.Name}` beside a type of the program of that name (U1, T19)");
+            parameter.LimitUnread = true;
+        }
+        else if (parameter.Crosses)
+        {
+            Report(ErrorIds.Syntax, limit.Line, $"`{CrossesLimit}` is named twice among the limits of `{p.Name}` (T19)");
+        }
+        else
+        {
+            parameter.Crosses = true;
         }
     }
 
