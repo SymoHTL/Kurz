@@ -10044,6 +10044,7 @@ public sealed class CheckerTests
         // being `used-after-move` at its line (assumed: the build's order, Q10 of the product pass of issue 39, comment 7394845821)
         Assert.Equal([(ErrorIds.CaptureNeedsWord, 9), (ErrorIds.UsedAfterMove, 9)], Errors(block.Replace("@", "    w = b.N\n    v = Take(move b)\n", StringComparison.Ordinal)));
         Assert.Equal([(ErrorIds.UsedAfterMove, 10), (ErrorIds.UsedAfterMove, 11)], Errors(box + "b = Box(1)\nparallel {\n    v = Take(move b)\n    w = Take(move b)\n    y = Take(move b)\n}\nprint(v + w + y)\n"));
+        Assert.Contains("`b` is used after `move b` at line 9", ErrorText(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)), StringComparison.Ordinal);
 
         // a bare read's `capture-needs-word` names both words
         var bare = ErrorText(block.Replace("@", "    v = b.N\n    w = 1\n", StringComparison.Ordinal));
