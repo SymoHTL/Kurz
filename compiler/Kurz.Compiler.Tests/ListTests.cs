@@ -5746,6 +5746,82 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         Ran(BuildAndRun(actorMove, fenced, "actor-move-fenced"), 0, ["5", "2", "1346"], "");
+        // Z15 (section 6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22c): a statement that the deadline of a `within` block
+        // stops at a turn of its loop while it holds an item of the list it took and the instance it took with `move`, which it grew: in
+        // the code of an `attempt`'s child, where the instance is a copy in the statement's heap, that heap and the crash's message are
+        // freed before the block raises, and the code after the `attempt` reads and makes what it prints; in the top-level code, where the
+        // statement is handed the instance with no copy, the frees the statement put off are made and its heap freed before the raise
+        // that ends the process
+        const string parallelStop = """
+            class Cart(mut List<int> Marks)
+
+            Cart Take(move Cart c) => c
+
+            bool Spinning() => true
+
+            words = ["ab", "c"]
+            v = attempt {
+                cart = Cart([1, 2])
+                within 50ms {
+                    parallel {
+                        if Spinning() {
+                            k = Take(move cart)
+                            for w in words {
+                                while Spinning() {
+                                    if k.Marks.Count < 100 {
+                                        k.Marks.Add(w.Bytes.Count)
+                                    }
+                                }
+                            }
+                        }
+
+                        b = words.Count
+                    }
+
+                    print(b)
+                }
+
+                return 0
+            } else {
+                Crashed c => c.Place.Line
+            }
+
+            print(v)
+            print(words)
+            rest = [3, 4]
+            print(rest)
+
+            """;
+        var stopped = BuildAndRun(parallelStop, fenced, "parallel-stop-fenced");
+        Ran((stopped.Code, stopped.Output, RunTests.LeftOut(stopped.Error, ["Z15"])), 0, ["11", "[ab, c]", "[3, 4]"], "");
+        const string parallelStopRoot = """
+            class Cart(mut List<int> Marks)
+
+            Cart Take(move Cart c) => c
+
+            bool Spinning() => true
+
+            cart = Cart([1, 2])
+            print(cart.Marks)
+            within 50ms {
+                parallel {
+                    if Spinning() {
+                        k = Take(move cart)
+                        while Spinning() {
+                            if k.Marks.Count < 100 {
+                                k.Marks.Add(k.Marks.Count)
+                            }
+                        }
+                    }
+
+                    b = 1
+                }
+
+                print(b)
+            }
+
+            """;
+        Ran(BuildAndRun(parallelStopRoot, fenced, "parallel-stop-root-fenced"), 1, ["[1, 2]"], "error: call-timeout at program.kz:10\n");
         // section 3, U12 (the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share big unbuilt"): the results of an actor's
         // methods, a string, a list of strings, a map, a data value and an instance, each a copy in the caller's heap, read after every
         // actor's heap was freed whole (EndingActors), so that no block of a freed heap is reachable from the top-level code

@@ -5453,7 +5453,7 @@ void Queued(long index, long number, byte* message, bool bounded, long bound, st
             Unpinned()
             sys.Left()
             if reply != null {
-                Raise("call-timeout", file, line)
+                TimedOut(deadline, file, line)
             }
 
             return
@@ -7799,7 +7799,7 @@ pub void Wait(byte* reply, byte* message, string file, int line) {
     int kind = Answer(reply, message, file, line)
     raw {
         if kind == 0 || kind == 4 || (kind != 1 && *Ptr<long>(reply + 16) <= *Ptr<long>(reply + 40)) {
-            Raise("call-timeout", file, line)
+            TimedOut(*Ptr<long>(reply + 16), file, line)
         }
 
         if kind == 2 {
@@ -8005,8 +8005,10 @@ bool Sleeping() {
 // takes it off the timers and waits for no answer (`Fall`), and the calls of its chain are let in above it while it parks, as above
 // an activation that waits (`Moved`; U17). The top-level code runs what its wait on a call runs to the deadline, and sleeps where
 // nothing is left (`RootLoop`), since every actor runs on its thread (U35), as tokio's `sleep` in `block_on` lets the runtime's
-// other tasks run; a deadline past the clock's range is the largest one, a sleep with no end.
-pub void Slept(long nanoseconds) {
+// other tasks run; a deadline past the clock's range is the largest one, a sleep with no end. A sleep of a statement of a `parallel` block
+// that a `within` block bounds ends at the statement's deadline where that comes first, and raises `call-timeout` at the line `line` of
+// the file `file` there (`StatementStop`, `TimedOut`; Z15).
+pub void Slept(long nanoseconds, string file, int line) {
     if nanoseconds <= 0 {
         return
     }
@@ -8015,6 +8017,12 @@ pub void Slept(long nanoseconds) {
     mut long deadline = Never()
     if nanoseconds < Never() - now {
         deadline = now + nanoseconds
+    }
+
+    long stop = StatementStop()
+    if stop != 0 && stop < deadline {
+        Park(stop)
+        TimedOut(stop, file, line)
     }
 
     Park(deadline)
@@ -10037,6 +10045,7 @@ void Fell(byte* state, byte* header, bool hasText, byte* id, long idCount, byte*
             byte* reply = *Ptr<byte*>(*Ptr<byte*>(*Ptr<byte*>(taker - 8) + 328) + 16)
             if reply != null {
                 *Ptr<byte*>(reply + 88) = message
+                StopMarked(taker, reply)
             }
 
             Fall(state, header, null)
@@ -10558,7 +10567,8 @@ void Fall(byte* state, byte* header, byte* kept) {
 // The fall of `Fall`, where `crash`, null for none, is the message of the crash of the child of an `attempt` or of a statement of a
 // `parallel` block on worker threads (`FellHeld`; U46, U50, Z7): written into the reply of the top activation's message at 88 where
 // the second loop takes that reply by its swap, just before its answer, and so never into a reply that the fall of the code that waits
-// took first, whose frame no one reads (issue 685); whether that reply was taken here and answered.
+// took first, whose frame no one reads (issue 685), with a statement's mark of its deadline (`StopMarked`); whether that reply was taken
+// here and answered.
 bool FallAnswering(byte* state, byte* header, byte* kept, byte* crash) {
     mut bool answered = false
     Moved(state)
@@ -10669,6 +10679,7 @@ bool FallAnswering(byte* state, byte* header, byte* kept, byte* crash) {
             if reply != null {
                 if at == header && crash != null {
                     *Ptr<byte*>(reply + 88) = crash
+                    StopMarked(state, reply)
                     answered = true
                 }
 
@@ -11809,20 +11820,114 @@ pub byte* Attempted(byte* reply, byte* message, string file, int line) {
     return null
 }
 
-// ---- the statements of a `parallel` block (chapter 22, Z1, Z7) -------------------------------------
+// ---- the statements of a `parallel` block (chapter 22, Z1, Z7, Z15) --------------------------------
 
 // The child of a statement of a `parallel` block (Z1), which runs as the block of an `attempt` runs (section 6, "Copy in, take over
 // out": the owner, 2026-11-29, issue 525, comment 7253577417): an `attempt`'s child (`AttemptNew`) whose state's second word, which no
 // field takes, marks it, so that its crash writes no log line of its own while the caller waits on it (`Fell`, `FellHeld`), since the
 // crash is the caller's, whose own crash writes it (Z7; `ParallelCrashed`); a crash whose reply the caller's fall took off its message
-// writes it as an `attempt`'s child writes it (`ParallelUnhooked`).
-pub byte* ParallelNew(byte* name) {
+// writes it as an `attempt`'s child writes it (`ParallelUnhooked`). Its fourth word holds `stop`, the deadline of the `within` block that
+// bounds the statement, 0 for none (`ParallelDeadline`; Z15), and its third whether that deadline stopped it (`TimedOut`).
+pub byte* ParallelNew(byte* name, long stop) {
     byte* state = AttemptNew(name)
     raw {
         *Ptr<long>(state + 8) = 1
+        *Ptr<long>(state + 24) = stop
     }
 
     return state
+}
+
+// The deadline of the `within` block that bounds the statements of a `parallel` block that starts here (Z15; design record, section 6,
+// "Stopping, and the deadline": the owner, 2026-12-04, issue 39, comment 7406997097, Q22a), 0 for none: the top-level code's block, or
+// the running message's, bounded by that message's own deadline (assumed), or else, in the code of a statement, the deadline of the statement's
+// block, which a `parallel` block inside the statement takes on (assumed). The emitted code reads it once, before the first statement
+// is queued, and gives it to each statement's child (`ParallelNew`), at the child's fourth word, which no field takes.
+pub long ParallelDeadline() {
+    raw {
+        if running == null {
+            return rootBlock
+        }
+
+        byte* from = *Ptr<byte*>(running + 328)
+        long block = *Ptr<long>(from + 48)
+        if block != 0 {
+            return Earliest(block, *Ptr<long>(from + 40))
+        }
+    }
+
+    return StatementStop()
+}
+
+// The state of the child of a statement of a `parallel` block whose code runs (`ParallelNew`), null where other code runs.
+byte* StatementState() {
+    raw {
+        if running == null {
+            return null
+        }
+
+        byte* state = *Ptr<byte*>(running + 320)
+        if *Ptr<byte*>(state - 80) != state || *Ptr<long>(state + 8) == 0 {
+            return null
+        }
+
+        return state
+    }
+}
+
+// The deadline of the `within` block that bounds the statement of a `parallel` block whose code runs (`ParallelDeadline`), 0 for none
+// and where other code runs, which the emitted function of the statement's message gives the statement's function, whose loops test it
+// (`ParallelTurn`).
+pub long StatementStop() {
+    byte* state = StatementState()
+    if state == null {
+        return 0
+    }
+
+    raw {
+        return *Ptr<long>(state + 24)
+    }
+}
+
+// The deadline `stop` of a statement of a `parallel` block, read at a turn of a loop of the statement's code (Z15; the owner, 2026-12-04,
+// issue 39, comment 7406997097, Q22b, "a check of the deadline ... at each turn of a loop", as Go preempts at back edges): where the
+// clock reached it, the statement stops there, `call-timeout` raised at the loop's line `line` of the file `file` (`TimedOut`). The
+// emitted code calls it only where the statement has a deadline, so that a turn with none tests one word and calls nothing.
+pub void ParallelTurn(long stop, string file, int line) {
+    if PauseClock() >= stop {
+        TimedOut(stop, file, line)
+    }
+}
+
+// `call-timeout` raised at the line `line` of the file `file`, where a deadline `deadline` passed: a call's wait (`Wait`), a call whose
+// deadline passed at its queueing (`Queued`), a sleep and a turn of a loop of a statement (`Slept`, `ParallelTurn`), and the code that
+// runs a `parallel` block whose statement its deadline stopped. Where the code that raises is a statement of a `parallel` block, and
+// `deadline` is not before the statement's own (`ParallelDeadline`), its child is marked stopped by it, at the child's third word, which
+// its crash carries to the reply its code waits on (`StopMarked`), so that the code that runs its block raises `call-timeout` at the
+// block's line (Z15; the owner, 2026-12-04, issue 39, comment 7406997097, Q22c); a raise of an earlier deadline, a call's own bound,
+// stays the statement's crash (Z7).
+pub void TimedOut(long deadline, string file, int line) {
+    byte* state = StatementState()
+    if state != null {
+        raw {
+            long stop = *Ptr<long>(state + 24)
+            if stop != 0 && deadline >= stop {
+                *Ptr<long>(state + 16) = 1
+            }
+        }
+    }
+
+    Raise("call-timeout", file, line)
+}
+
+// The mark of `TimedOut` of the child `state` of a statement of a `parallel` block that crashed, written into the reply `reply` of its
+// message beside the crash, at 112, which the emitted code reads where it waited on the statement (Z15); nothing for another child.
+void StopMarked(byte* state, byte* reply) {
+    raw {
+        if *Ptr<long>(state + 8) != 0 {
+            *Ptr<long>(reply + 112) = *Ptr<long>(state + 16)
+        }
+    }
 }
 
 // The heap of a statement of a `parallel` block (Z1), which the statement's values are made in and which the code around the block

@@ -1,0 +1,39 @@
+// expect: output
+// | CallTimeout
+// | 21
+// | 1
+// | true
+// rules: Z15
+
+actor Napper {
+    pub int Nap(duration d) {
+        Environment.Sleep(d)
+        return 1
+    }
+}
+
+// a statement that waits on a call and one that sleeps stop where they wait once the deadline of the `within` block around their block
+// passed, and the block raises `call-timeout` at its line, long before either wait would end
+a = spawn Napper()
+start = instant.Now
+v = attempt {
+    within 100ms {
+        parallel {
+            n = a.Nap(2s)
+            Environment.Sleep(2s)
+        }
+
+        print(n)
+    }
+
+    return 0
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        1
+    }
+}
+
+print(v)
+print(start.Elapsed < 1s)

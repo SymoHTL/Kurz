@@ -247,6 +247,34 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void Each_loop_written_in_a_statement_of_a_parallel_block_tests_the_deadline_at_its_turn_and_no_other_loop_does()
+    {
+        // Z15 (section 6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22b, "a check of the deadline ... at each turn of a loop"):
+        // each loop written in a statement's own code, a `while`, a range of each kind, a list's, a map's and a `loop`, tests the deadline
+        // its function holds at its turn, and calls `ParallelTurn` only behind that test; a loop of the top-level code and a loop of a
+        // function a statement calls test none (assumed: the build's reading of "in code a statement runs")
+        const string program = "int Count(int n) {\n    mut s = 0\n    while s < n {\n        s = s + 1\n    }\n\n    return s\n}\n\n"
+            + "mut t = 0\nwhile t < 2 {\n    t = t + 1\n}\n\nxs = [1, 2]\nmut ages = Map<string, int>()\nages[\"a\"] = 1\nparallel {\n"
+            + "    while Count(1) < 0 {\n    }\n\n    for i in 0..<2 {\n        print(i)\n    }\n\n    for i in 1..2 {\n        print(i)\n    }\n\n"
+            + "    for x in xs {\n        print(x)\n    }\n\n    for name, age in ages {\n        print(age)\n    }\n\n"
+            + "    m = loop {\n        break Count(2)\n    }\n}\n\nprint(m + t)\n";
+        var functions = Emit(program).Ir.Split("\ndefine ").Skip(1).ToList();
+        var statements = functions.Where(f => f.Contains("(ptr %env, ptr %out, i64 %stop)", StringComparison.Ordinal)).ToList();
+        Assert.Equal(6, statements.Count);
+        foreach (var statement in statements)
+        {
+            Assert.Equal(1, Regex.Count(statement, "ParallelTurn[^\"(]*\"?\\(i64 %stop"));
+            Assert.Equal(1, Regex.Count(statement, "icmp ne i64 %stop, 0"));
+        }
+
+        foreach (var name in new[] { "@kz.main()", "@\"f.Count." })
+        {
+            var other = Assert.Single(functions, f => f[..f.IndexOf('\n', StringComparison.Ordinal)].Contains(name, StringComparison.Ordinal) && !f.Contains("%stop", StringComparison.Ordinal));
+            Assert.DoesNotContain("ParallelTurn", other, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void An_instruction_after_a_nested_statement_carries_the_line_of_the_statement_around_it()
     {
         // compiler/README.md: the line of each statement on the instructions emitted for it, so that the back edge of a loop, emitted

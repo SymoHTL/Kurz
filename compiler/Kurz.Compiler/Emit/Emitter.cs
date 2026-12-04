@@ -845,9 +845,11 @@ public sealed partial class Emitter
                     InRegion(() => condition = EmitExpression(w.Condition)); // each round lets go of what its test made
                     fn.CondBranch(condition, body, exit);
                     fn.Block(body);
-                    loops.Push((exit, check, regions.Count, scopes.Count));
+                    var turn = TurnLabel(check); // Z15
+                    loops.Push((exit, turn, regions.Count, scopes.Count));
                     EmitBlock(w.Body);
                     loops.Pop();
+                    Turned(turn, check, w.Line);
                     if (!fn.Terminated)
                     {
                         fn.Branch(check);
@@ -999,10 +1001,12 @@ public sealed partial class Emitter
         }
 
         fn.Block(start);
-        loops.Push((exit, start, regions.Count, scopes.Count));
+        var turn = TurnLabel(start); // Z15
+        loops.Push((exit, turn, regions.Count, scopes.Count));
         EmitBlock(l.Body);
         loops.Pop();
         loopValues.Remove((fn, exit));
+        Turned(turn, start, l.Line);
         if (!fn.Terminated)
         {
             fn.Branch(start);
@@ -1246,6 +1250,7 @@ public sealed partial class Emitter
             var step = fn.Label("step");
             fn.CondBranch(done, exit, step);
             fn.Block(step);
+            Turn(f.Line); // Z15
             var plus = fn.Value($"add {ir} {last}, 1");
             fn.Emit($"store {ir} {plus}, ptr {counter}");
             fn.Branch(body);
@@ -1263,6 +1268,7 @@ public sealed partial class Emitter
             EmitBlock(f.Body);
             loops.Pop();
             fn.Block(next);
+            Turn(f.Line); // Z15
             var again = fn.Value($"load {ir}, ptr {counter}");
             var plus = fn.Value($"add {ir} {again}, 1");
             fn.Emit($"store {ir} {plus}, ptr {counter}");

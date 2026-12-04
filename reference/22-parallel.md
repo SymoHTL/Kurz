@@ -3,8 +3,8 @@
 A `parallel` block runs its statements at once, as rayon's `join` in Rust runs its two closures and
 C#'s `Task.WhenAll` the tasks started together (§6, "Parallel work"; issue 525, the owner, 2026-11-13,
 comment 6850177383, Q1, "View + parallel block (Recommended)", and the answers of comments 6850539472
-and 6853074945, each rule marked as it stands). This chapter holds the block (Z1 to Z8) and section 6's other form, the
-parallel view `xs.Parallel()` (Z9 to Z14).
+and 6853074945, each rule marked as it stands). This chapter holds the block (Z1 to Z8, and Z15 for the
+deadline of a `within` block around it) and section 6's other form, the parallel view `xs.Parallel()` (Z9 to Z14).
 
 ### Z1 (decided, §6) `parallel { ... }`
 
@@ -546,7 +546,8 @@ program ends with the exception at the statement's line, as a crash of the top-l
 *(assumed: the record's "as if the body's code were its own", read in the product pass of issue 525,
 comment 7249734733)*. "Once the other statements stopped" is a wait, not a cancel: the block waits for
 every other statement to end, as rayon's `join` waits for its other closure before it raises a panic
-again, and each runs to its end, since every statement starts with the block (Z6) and section 6 runs a
+again, and each runs to its end, but for one the deadline of a `within` block around the block stops
+(Z15), since every statement starts with the block (Z6) and section 6 runs a
 started body to its end ("Stopping, and the deadline"), and on a target with one thread, where the
 statements run one after another, since every statement runs there after one that crashes (Z8); what
 they did stays done, a line they printed, a call they made and a `send` among it, and the values they
@@ -1012,4 +1013,138 @@ ys = [10]
 print(xs.Parallel().Sum(i => {
     return ys[i]
 }))
+```
+
+### Z15 (decided, §6) A `within` block's deadline stops the statements
+
+A `within` block (U38) bounds the statements of a `parallel` block inside it,
+`within 2s { parallel { ... } }`, one form for one bound (§6, the `within` bullet, the owner,
+2026-12-04, issue 39, comment 7406997097, Q22a, "The `within` block around it"). A statement that still runs at the deadline stops
+at its first wait or turn of a loop after it, the deadline checked at each wait and at each turn of a
+loop, as Go preempts at a loop's back edge (Q22b, "At its first wait or turn of a loop after the
+deadline"). The code that runs the block gets `call-timeout`, raised at the block's line, as a call past
+a `within` deadline raises it, so that an `attempt` around it takes it; what the stopped statements
+changed is dropped with them, an actor one spawned ends with it, and a message one sent stays sent
+(Q22c, "`call-timeout`, as `within`"; §6, "Reads and memory"). *(assumed in §6: the deadline is the
+block's, the smaller of it and the time the running message's chain has left, read once where the
+`parallel` block starts, and a `parallel` block in a statement takes on its statement's; the turns
+tested are those of the loops written in the statement, and not those of a function it calls, a lambda,
+the block of an `attempt` or a guarded block in it, the standard library or the runtime; its waits are
+its calls, its sleeps (S28) and the queueing of a call or of a `parallel` block's statements, a socket's
+wait keeping its own bound (S9); a turn reads the clock where a deadline is set; a `within` block in a
+statement bounds that statement's calls and waits, and its loops' turns keep the deadline of the block
+around it; a `within` block around an `attempt` or a call whose code holds the `parallel` block bounds
+that code's calls and waits (U38, U49) and none of its loops' turns; a statement whose message the
+deadline dropped, or met at its queueing, raises at the block's line too; and where two statements did
+not end, the one written first is raised (Z7), whether the deadline stopped it or it crashed.)* A
+`parallel` block outside every `within` block is unchanged, its statements' turns testing one word each
+and calling nothing *(assumed in §6)*. In the top-level code the block's `call-timeout` ends the process,
+an instance a statement took with `move` with it; in the code of an actor, where this build copies such
+an instance into the statement's heap, the copy goes with that heap *(assumed in §6)*.
+
+Case: [parallel/deadline-loop.kz](../corpus/parallel/deadline-loop.kz)
+```kurz
+bool Spinning() => true
+
+// a statement whose loop never waits stops at a turn of its loop once the deadline of the `within` block around its block passed, and
+// the code that runs the block raises `call-timeout` at the block's line, which an `attempt` around it takes
+v = attempt {
+    within 100ms {
+        parallel {
+            while Spinning() {
+            }
+
+            b = 2
+        }
+
+        print(b)
+    }
+
+    return 0
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        1
+    }
+}
+
+print(v)
+print("after")
+```
+
+Case: [parallel/deadline-one-thread.kz](../corpus/parallel/deadline-one-thread.kz)
+```kurz
+// on one thread, which the statement's loop holds, the statement reads the clock at each turn of its loop and stops there
+n = 3
+print(n)
+within 100ms {
+    parallel {
+        for i in 0..<9223372036854775807 {
+        }
+
+        b = n
+    }
+
+    print(b)
+}
+```
+
+Case: [parallel/deadline-wait.kz](../corpus/parallel/deadline-wait.kz)
+```kurz
+actor Napper {
+    pub int Nap(duration d) {
+        Environment.Sleep(d)
+        return 1
+    }
+}
+
+// a statement that waits on a call and one that sleeps stop where they wait once the deadline of the `within` block around their block
+// passed, and the block raises `call-timeout` at its line, long before either wait would end
+a = spawn Napper()
+start = instant.Now
+v = attempt {
+    within 100ms {
+        parallel {
+            n = a.Nap(2s)
+            Environment.Sleep(2s)
+        }
+
+        print(n)
+    }
+
+    return 0
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        1
+    }
+}
+
+print(v)
+print(start.Elapsed < 1s)
+```
+
+Case: [parallel/deadline-nested.kz](../corpus/parallel/deadline-nested.kz)
+```kurz
+bool Spinning() => true
+
+// a `parallel` block in a statement takes on the deadline of the statement's block: its statement stops, the statement it stands in
+// stops with it, and the block around raises `call-timeout` at its line
+within 100ms {
+    m = 1
+    parallel {
+        parallel {
+            while Spinning() {
+            }
+
+            c = 1
+        }
+
+        b = 2
+    }
+
+    print(b + c + m)
+}
 ```

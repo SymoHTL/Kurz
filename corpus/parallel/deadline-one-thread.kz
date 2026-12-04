@@ -1,0 +1,18 @@
+// expect: throws call-timeout at 10
+// | 3
+// threads: 1
+// rules: Z15
+
+// on one thread, which the statement's loop holds, the statement reads the clock at each turn of its loop and stops there
+n = 3
+print(n)
+within 100ms {
+    parallel {
+        for i in 0..<9223372036854775807 {
+        }
+
+        b = n
+    }
+
+    print(b)
+}

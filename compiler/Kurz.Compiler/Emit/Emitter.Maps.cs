@@ -1009,9 +1009,11 @@ public sealed partial class Emitter
             }
             fn.Branch(body);
             fn.Block(body);
-            loops.Push((exit, onward, regions.Count, scopes.Count));
+            var turn = TurnLabel(onward); // Z15
+            loops.Push((exit, turn, regions.Count, scopes.Count));
             EmitBlock(f.Body);
             loops.Pop();
+            Turned(turn, onward, f.Line); // the walk's `onward` follows it
         });
         fn.Block(exit);
     }

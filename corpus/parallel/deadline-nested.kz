@@ -1,0 +1,22 @@
+// expect: throws call-timeout at 10
+// rules: Z15
+
+bool Spinning() => true
+
+// a `parallel` block in a statement takes on the deadline of the statement's block: its statement stops, the statement it stands in
+// stops with it, and the block around raises `call-timeout` at its line
+within 100ms {
+    m = 1
+    parallel {
+        parallel {
+            while Spinning() {
+            }
+
+            c = 1
+        }
+
+        b = 2
+    }
+
+    print(b + c + m)
+}

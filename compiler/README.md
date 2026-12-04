@@ -2305,7 +2305,7 @@ a waiting call's result, is the checker's `pointer-crosses`, as a pointer's cros
 
 A `parallel` block (Z1) is emitted as one child for each statement, made as
 an `attempt`'s child is (`ParallelNew`, U46), in `Emit/Emitter.Parallel.cs`: each statement is a function
-of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out)`, which gives the result of the function
+of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out, i64 %stop)`, which gives the result of the function
 around the block where that is a union, so that a case the statement does not keep leaves through it,
 and else nothing, and which writes the values the statement declares into `%out`. Its message runs it
 on the child's stack in a heap of its own (`ParallelHeapNew`), into which what the statement takes is
@@ -2335,6 +2335,29 @@ block splits no work: alone, it makes a program read no `KURZ_THREADS` (U35). Wh
 fall finds unstarted, or answered and not taken, is not freed; and the trace of a statement's crash
 names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
 2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").
+
+The deadline of a `within` block around a `parallel` block stops its statements (Z15; issue 39, the owner,
+2026-12-04, comment 7406997097, Q22a to Q22c). The code around the block reads that deadline once
+(`ParallelDeadline`): the top-level code's block, or the running message's with its chain's, or, in a
+statement, the statement's own, 0 for none; each statement's child holds it (`ParallelNew`), and the
+function of its message gives it to the statement's function as `%stop` (`StatementStop`). Each loop written
+in the statement's function, a `while`, a `loop`, a range, a list's, a map's and a file's lines, tests
+`%stop` at its turn, the block a `continue` reaches too, and only where it is not 0 calls `ParallelTurn`,
+which reads the clock and raises `call-timeout` past it; a turn with no deadline is a compare of a
+parameter and a branch, which calls nothing but keeps the loop from being folded away, so that a sum of a
+range that a build without the test computes at once runs each of its turns, and no loop of another
+function tests anything. A call's wait, a call queued past
+its deadline and a sleep (`Slept`, which a statement's deadline cuts short) raise through `TimedOut`, which
+marks the statement's child stopped where the deadline that passed is the statement's own; the crash of
+that child carries the mark into the reply beside the crash (`StopMarked`, in `Fell` and `FallAnswering`),
+and the code around the block, where the statement written first that did not end has the mark, or was
+dropped or met at its queueing with a deadline set, frees the crash and raises `call-timeout` at the
+block's line through `TimedOut` too, so that a block in a statement stops that statement. What this build
+leaves: a loop of a function a statement calls, of a lambda, of a guarded block or of an `attempt` in it,
+of `std/` and of the runtime tests no deadline, so that a statement stuck there stops at its first wait
+or at the turn of its own loop after it, if any; a socket's wait keeps its own bound (S9); and the deadline
+of a `within` block around an `attempt` or a call reaches the code inside it as its chain's deadline,
+which bounds its calls and waits and no turn of its loops.
 
 A parallel view (Z9) is emitted where it is read (Z10), as its members one after another on the caller's
 thread (`Emit/Emitter.ParallelView.cs`): `Where` makes the list of the items its test keeps and `OrderBy`
