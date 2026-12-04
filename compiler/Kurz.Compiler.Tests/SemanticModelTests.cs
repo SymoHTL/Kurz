@@ -591,6 +591,11 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
         Assert.Contains("line 9", thrown.Message, StringComparison.Ordinal);
         Assert.Throws<InvalidOperationException>(() => model.VariableOf(stray));
         Assert.False(model.HasType(stray));
+
+        // C12: a jump with a label the checker did not count, and the positive control, one without a label, which takes the loop around it
+        Assert.Contains("line 9", Assert.Throws<InvalidOperationException>(() => model.JumpDepth(new BreakStatement(9) { Label = "outer" })).Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => model.JumpDepth(new ContinueStatement(9) { Label = "outer" }));
+        Assert.Equal(0, model.JumpDepth(new BreakStatement(9)));
     }
 
     [Fact]
@@ -910,6 +915,17 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                         }
 
                         Statement(method);
+                    }
+
+                    break;
+                case TypeDeclaration { Kind: TypeDeclarationKind.Union } t:
+                    Need(Try(() => model.UnionOf(t)), t.Line, $"union `{t.Name}`");
+                    if (Try(() => model.UnionOf(t)))
+                    {
+                        foreach (var method in model.UnionOf(t).Methods.Values.SelectMany(m => m))
+                        {
+                            Statement(method.Real!.Declaration!); // D24: as a data type's method, the function it is checked as
+                        }
                     }
 
                     break;

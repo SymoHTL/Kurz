@@ -29,6 +29,9 @@ internal sealed class LoopExits
     /// <summary>C11: a <c>loop</c>, the one loop whose <c>break</c> takes a value.</summary>
     public bool Valued { get; init; }
 
+    /// <summary>C12: the label the loop carries, which a <c>break</c> or a <c>continue</c> inside it names; null without one.</summary>
+    public string? Label { get; init; }
+
     /// <summary>C11: the type written or expected around a <c>loop</c> used as a value, which each <c>break</c>'s value fits.</summary>
     public KurzType? Expected { get; init; }
 
@@ -339,14 +342,15 @@ public sealed partial class Checker
     /// own that can be reached, as the end point of C#'s <c>while (true)</c> is reached only through one (F3), and the same constant decides
     /// both; the body of one whose condition is the constant <c>false</c> is never reached, as in C#.
     /// </summary>
-    private bool CheckLoop(Expression? condition, Block body, Action? round = null) => CheckLoop(condition, body, round, endless: false, expected: null, out _);
+    private bool CheckLoop(Expression? condition, Block body, Action? round = null, string? label = null) => CheckLoop(condition, body, round, endless: false, expected: null, out _, label: label);
 
     /// <summary>
-    /// <see cref="CheckLoop(Expression?, Block, Action?)"/>, and for a <c>loop</c> (C11, <paramref name="endless"/>), which has no
+    /// <see cref="CheckLoop(Expression?, Block, Action?, string?)"/>, and for a <c>loop</c> (C11, <paramref name="endless"/>), which has no
     /// condition and ends only through a <c>break</c> of its own that can be reached, as a <c>while true</c> does; <paramref name="final"/>
-    /// is what the reading that stands found at its <c>break</c>s, their values among them.
+    /// is what the reading that stands found at its <c>break</c>s, their values among them; <paramref name="label"/> is the label the loop
+    /// carries (C12), whose <c>break</c>s and <c>continue</c>s inside loops within it count as its own.
     /// </summary>
-    private bool CheckLoop(Expression? condition, Block body, Action? round, bool endless, KurzType? expected, out LoopExits final, bool dropped = false)
+    private bool CheckLoop(Expression? condition, Block body, Action? round, bool endless, KurzType? expected, out LoopExits final, bool dropped = false, string? label = null)
     {
         var head = frame.Known;
         var before = frame.Moves; // U12: a round starts with what the rounds before it may have moved, which a read meets as moved in an earlier round
@@ -372,7 +376,7 @@ public sealed partial class Checker
                 (whenTrue, whenFalse) = ConditionTests(condition, calls);
             }
 
-            var exits = new LoopExits { Valued = endless, Expected = expected, Dropped = dropped };
+            var exits = new LoopExits { Valued = endless, Expected = expected, Dropped = dropped, Label = label };
             frame.Loops.Add(exits);
             frame.Known = tested.Union(whenTrue);
             frame.LoopDepth++;

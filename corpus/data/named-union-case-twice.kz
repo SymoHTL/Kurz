@@ -1,0 +1,11 @@
+// expect: error union-case-twice at 10
+// rules: D22
+
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(
+    Cat,
+    Dog,
+    Cat
+)

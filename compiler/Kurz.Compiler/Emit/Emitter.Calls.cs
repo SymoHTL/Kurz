@@ -197,9 +197,45 @@ public sealed partial class Emitter
     private Dictionary<TypeParameterSymbol, KurzType> InstanceMap(FunctionSymbol f, IReadOnlyDictionary<TypeParameterSymbol, KurzType> callMap) =>
         f.TypeParameters.ToDictionary(p => p, p => Sub(callMap.TryGetValue(p, out var t) ? t : throw new InvalidOperationException($"`{p.Name}` of `{f.Name}` is unbound")));
 
+    /// <summary>
+    /// The function of std's <c>LeadingZeros(ulong)</c>, a name the compiler knows (<c>EmitFunctionCall</c>): null until the first call of
+    /// a function is emitted.
+    /// </summary>
+    private FunctionSymbol? leadingZeros;
+
+    /// <summary>
+    /// The one top-level <c>LeadingZeros</c> of std whose parameters are one <c>ulong</c>, so that an overload for another type is a
+    /// function of its own; none, or more than one, is the compiler's own error, which names <c>LeadingZeros(ulong)</c>.
+    /// </summary>
+    private FunctionSymbol StdLeadingZeros()
+    {
+        var found = std.Tree.Statements.OfType<FunctionDeclaration>()
+            .Where(d => d.Name == "LeadingZeros")
+            .Select(d => std.Model.FunctionOf(d))
+            .Where(f => f.Parameters is [{ Type: PrimitiveType { Kind: Primitive.ULong } }])
+            .ToList();
+        return found.Count == 1
+            ? found[0]
+            : throw new InvalidOperationException($"{std.File} has {found.Count} functions `LeadingZeros(ulong)` where the emitter needs one, whose call it makes LLVM's `ctlz`");
+    }
+
     private string EmitFunctionCall(CallExpression c, CallInfo info)
     {
         var f = info.Function!;
+        if (ReferenceEquals(f, leadingZeros ??= StdLeadingZeros()))
+        {
+            // #694: a call of std's `LeadingZeros` is LLVM's `ctlz` of its 64 bits, as .NET's JIT turns a call of a method marked
+            // [Intrinsic] into its instruction; std keeps the Kurz body, which no build emits (the owner, 2026-12-03, issue 694, comment
+            // 7381534479, "Name compiler knows"). `i1 false` keeps the result defined at 0, 64 as the body gives: one instruction where
+            // the target has `lzcnt`, and on Arm64, whose `clz` every Arm64 CPU has, and three on the baseline x86-64 CPU, `mov`, `bsr`
+            // and `xor`, since `bsr` leaves its target as it was at 0. The argument is converted to the parameter's `ulong` as
+            // `Arguments` converts the argument of every call, so that a narrower one reaches `ctlz` widened.
+            module.Declare("declare i64 @llvm.ctlz.i64(i64, i1)");
+            var a = c.Arguments[0].Value;
+            var w = Convert(EmitExpression(a), TypeOf(a), f.Parameters[0].Type, a.Line);
+            return fn.Value($"trunc i64 {fn.Value($"call i64 @llvm.ctlz.i64(i64 {w}, i1 false)")} to i32");
+        }
+
         var instanceMap = InstanceMap(f, info.Map);
         var name = Instance(f, instanceMap);
         var arguments = Arguments(

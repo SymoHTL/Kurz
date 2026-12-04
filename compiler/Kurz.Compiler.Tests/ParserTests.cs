@@ -921,6 +921,57 @@ public sealed class ParserTests
     }
 
     [Fact]
+    public void A_label_stands_on_the_loop_after_it_and_a_jump_names_it()
+    {
+        // C12 (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"): a label on a `for`, a `while`, a `loop` used as a statement and one
+        // that gives a value, and `break outer`, `break outer v` and `continue outer`
+        Assert.Equal(
+            "(outer: for i in (.. (int 1) (int 3)) {(for j in (.. (int 1) (int 3)) {(continue label:outer) (break label:outer)})})",
+            Tree("outer: for i in 1..3 {\n    for j in 1..3 {\n        continue outer\n        break outer\n    }\n}"));
+        Assert.Equal("(rows: while (< i (int 3)) {(break label:rows)})", Tree("rows: while i < 3 {\n    break rows\n}"));
+        Assert.Equal("(again: loop {(break label:again)})", Tree("again: loop {\n    break again\n}"));
+        Assert.Equal("(assign-or-declare x (outer: loop {(loop {(break label:outer (int 1))})}))", Tree("x = outer: loop {\n    loop {\n        break outer 1\n    }\n}"));
+
+        // after `break` a name that a loop around it carries, in the function or the lambda being read, is the label, and any other name
+        // starts the value (C12, assumed: the build's reading); a lambda's or a function's body starts with no label, since no loop around
+        // it is one a jump in it names (C7), so that `outer` there is the lambda's or the function's own variable
+        Assert.Equal("(assign-or-declare x (loop {(break n)}))", Tree("x = loop {\n    break n\n}"));
+        Assert.Equal(
+            "(outer: loop {(assign-or-declare f (lambda () {(assign-or-declare outer (int 7)) (assign-or-declare x (loop {(break outer)}))}))})",
+            Tree("outer: loop {\n    f = () => {\n        outer = 7\n        x = loop {\n            break outer\n        }\n    }\n}"));
+        Assert.Equal(
+            "(outer: loop {(function int F(int outer) {(assign-or-declare x (loop {(break outer)})) (return x)})})",
+            Tree("outer: loop {\n    int F(int outer) {\n        x = loop {\n            break outer\n        }\n\n        return x\n    }\n}"));
+        Assert.Equal(
+            "(outer: loop {(assign-or-declare f (lambda () {(outer: loop {(break label:outer)})}))})",
+            Tree("outer: loop {\n    f = () => {\n        outer: loop {\n            break outer\n        }\n    }\n}"));
+
+        // a label before what is no loop is `label-not-loop`, at its line, and the statement is read without it; so is a label before a
+        // `loop` that starts a longer expression (assumed: the product pass of issue 39, comment 7394845821, Q7)
+        Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer: if true {\n    print(1)\n}"));
+        Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer: print(1)"));
+        Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("x = outer: loop {\n    break 1\n} + 1"));
+        Assert.Equal([(ErrorIds.LabelNotLoop, 2)], Errors("x = 0\nouter: loop {\n    break 1\n} + x"));
+
+        // the build's readings (assumed: the product pass of issue 39, comment 7394845821, Q7 and Q8): a label that ends its line is
+        // `label-not-loop` alone; a label before a `loop` used as a value elsewhere than as the whole value after `name =` is `syntax`, as is
+        // one after `name =` before what is no `loop`; after
+        // the label of a `break` the rest of the statement is its value, so that a name a loop carries, a variable or a function too, is the
+        // label and `(3)` and `- 1` the value, while what starts no value is `syntax`, as anything after the label of a `continue` is
+        Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer:\nfor i in 1..3 {\n    print(i)\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("int F() {\n    return outer: loop {\n        break outer 1\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = 1 + outer: loop {\n    break outer 1\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("n = outer: if true {\n    print(1)\n}"));
+        Assert.Equal(
+            "(assign-or-declare x (outer: loop {(loop {(break label:outer (paren (int 3)))})})) (assign-or-declare y (n: loop {(break label:n n)}))",
+            Tree("x = outer: loop {\n    loop {\n        break outer(3)\n    }\n}\ny = n: loop {\n    break n n\n}"));
+        Assert.Equal("(assign-or-declare x (outer: loop {(loop {(break label:outer (- (int 1)))})}))", Tree("x = outer: loop {\n    loop {\n        break outer - 1\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("x = outer: loop {\n    loop {\n        break outer + 1\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("x = outer: loop {\n    loop {\n        break outer.x\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("outer: for i in 1..3 {\n    for j in 1..3 {\n        continue outer 5\n    }\n}"));
+    }
+
+    [Fact]
     public void An_arm_after_else_is_syntax_at_its_line()
     {
         // C9: `else` is the last arm, so an arm after it is text no rule gives a meaning (E4) at its line, after `else v` too (issue 706)
@@ -1272,12 +1323,34 @@ public sealed class ParserTests
     [InlineData("enum Plan { Free = 1, Pro = 2 }", "(enum Plan {Free = (int 1), Pro = (int 2)})")]
     [InlineData("flags Access { Read, Write, Run }", "(flags Access {Read, Write, Run})")]
     [InlineData("interface Shape {\n    int Area()\n    string Text()\n}", "(interface Shape {(function int Area()) (function string Text())})")]
+    [InlineData("union Pet(Cat, Dog, Bird)", "(union Pet(Cat, Dog, Bird))")]
+    [InlineData("pub union Code(int, string) {\n    pub int Size() => 1\n}", "(union pub Code(int, string) {(function pub int Size() => (int 1))})")]
+    [InlineData("union StoreError(\n    NotFound,\n    List<string>\n)", "(union StoreError(NotFound, List<string>))")]
+    [InlineData("union Option<T>(T, None)", "(union Option<T>(T, None))")]
     public void A_type_declaration_takes_its_form(string program, string tree)
     {
         // D1: `data` with its primary constructor; D7: its base; D8: `data` without fields; D11: a default value; T19: type parameters; R6: a
         // recursive `data` type; K1: `class`; K10: a base with arguments; K6: a base and interfaces; K8 and K15: `equal by`; R5: `weak T?`;
-        // F11: a field of function type; D12: `enum`, D18: its numbers; D13: `flags`; K7: an interface with bodiless members
+        // F11: a field of function type; D12: `enum`, D18: its numbers; D13: `flags`; K7: an interface with bodiless members; D22: a named
+        // union, its cases in parentheses, on lines of their own too, with a body of methods (D24) and with type parameters, which the
+        // checker refuses
         Assert.Equal(tree, Tree(program));
+    }
+
+    [Fact]
+    public void The_word_union_starts_a_declaration_of_a_named_union_and_is_a_name_elsewhere()
+    {
+        // D22 with L18 (the owner, 2026-12-03, issue 720, comment 7374070073, Q5, "Words only in their forms"): `union` is a word at the start
+        // of a declaration, a name and a parenthesis of types after it, and a name everywhere else, as `thread` is before `static`; a
+        // function whose result is a type named `union` keeps its reading, since a parameter has a name after its type
+        Assert.Equal("(assign-or-declare union (int 1)) (call print union)", Tree("union = 1\nprint(union)"));
+        Assert.Equal("(declare int union (int 2))", Tree("int union = 2"));
+        Assert.Equal("(call print (. union Count))", Tree("print(union.Count)"));
+        Assert.Equal("(call union (int 1))", Tree("union(1)"));
+        Assert.Equal("(function union F(int x) => x)", Tree("union F(int x) => x"));
+        Assert.Equal("(function union F() => (int 1))", Tree("union F() => 1"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("union Pet(Cat, )"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("union Pet(Cat,\n    Dog Bird)"));
     }
 
     [Fact]
@@ -1830,11 +1903,22 @@ public sealed class ParserTests
         Assert.Empty(Errors("requires = 1\nensures = requires\nprint(ensures)"));
         Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("int Half(int n) requires n >= 0\n{\n    return n / 2\n}"));
 
+        // a clause on a line of its own after the parameters is no clause, the body `braces-required` at the signature's first line, and
+        // a condition runs on past a line that ends in an operator (L4), the body opening on its last line (C1; assumed: the build's)
+        Assert.Equal((ErrorIds.BracesRequired, 1), Errors("int Half(int n)\n    requires n >= 0 {\n    return n / 2\n}")[0]);
+        Assert.Empty(Errors("int Half(int n) requires n >= 0 &&\n    n < 9 ensures result >= 0 {\n    return n / 2\n}"));
+
         // a constructor's clauses stand before its body, after `: this(...)` or `: base(...)` (I4)
         var (classes, refused) = Parse("class Point(int X) {\n    pub Point() : this(0) requires true {\n    }\n}");
         Assert.Empty(refused.Items);
         var constructor = classes.Statements.OfType<TypeDeclaration>().Single().Members!.OfType<ConstructorDeclaration>().Single();
         Assert.Equal([("requires", 2, "true")], constructor.Contracts!.Select(c => (c.Word, c.Line, c.Check.Text)));
+
+        // in a type body, a constructor's clauses before its `:` and its `{` on the line after them are `braces-required` at its first
+        // line, and a method's `{` there is `syntax`, its signature the bodiless form of an interface member (C1, K7; assumed: the build's)
+        Assert.Equal([(ErrorIds.BracesRequired, 2)], Errors("class Point(int X) {\n    pub Point() requires true : this(0) {\n    }\n}"));
+        Assert.Equal([(ErrorIds.BracesRequired, 2)], Errors("class P {\n    pub P(int n) requires n > 0\n    {\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("class P {\n    pub int F(int n) requires n > 0\n    {\n        return n\n    }\n}"));
     }
 
     [Fact]

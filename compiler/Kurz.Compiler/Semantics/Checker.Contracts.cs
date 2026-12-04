@@ -17,7 +17,7 @@ public sealed partial class Checker
     internal static KurzType Ensured(KurzType result) => Outcomes(result)?.Cases[0] ?? result;
 
     /// <summary>I4 with O1 and N8: the result of a function with outcomes, a union written as its result that is no <c>T?</c>; null for any other.</summary>
-    internal static UnionType? Outcomes(KurzType result) => result is UnionType u && Types.NonNull(u) is null ? u : null;
+    internal static UnionType? Outcomes(KurzType result) => result is UnionType { Named: null } u && Types.NonNull(u) is null ? u : null; // D23: a named union is one value
 
     /// <summary>I1 to I4: the clauses of a function of the file or of a method, once its parameters are declared, <c>this</c> among them.</summary>
     private void CheckContracts(FunctionSymbol f, FunctionDeclaration d) => CheckClauses(d.Name, d.Contracts, f.ReturnType, f.Parameters);
@@ -98,6 +98,75 @@ public sealed partial class Checker
 
     // I4: the methods RefuseAddedRequires reported, each once
     private readonly HashSet<FunctionDeclaration> addedRequires = new(ReferenceEqualityComparer.Instance);
+
+    // I4: each method of an interface with clauses that a class implements by a method it inherits, with that method and the first clause
+    private readonly List<(ClassSymbol Symbol, InterfaceSymbol Face, FunctionSymbol Method, FunctionSymbol Inherited, ContractClause Clause)> inheritedImplementations = [];
+
+    /// <summary>
+    /// I4, once every method of every class has the methods it implements and overrides. A contract on a method of an interface that a
+    /// class implements by a method it inherits is <c>not supported</c> where that method takes no clause of the interface's method, at
+    /// any depth, since its code does not check them; a method a base declares for the same interface takes them, and checks them where
+    /// it runs. And a method that stands for more than one method that writes a <c>requires</c>, of two interfaces or of an interface
+    /// and a base, would ask a caller who reaches it through one of them to meet the <c>requires</c> of the others: it is
+    /// <c>several-requires</c> at its line, at the method where they meet, one none of whose methods at first hand takes them all; so is
+    /// one that stands at first hand for a method that takes a <c>requires</c> and for one that takes none, whose caller would meet a
+    /// <c>requires</c> the method it called does not write (the owner, 2026-12-04, issue 39, comment 7406616704, Q2 of the product pass
+    /// of comment 7394845821, "Refuse any difference", against Eiffel's <c>require else</c>).
+    /// </summary>
+    private void CheckTakenContracts()
+    {
+        foreach (var (symbol, face, method, inherited, clause) in inheritedImplementations)
+        {
+            if (!Taken(inherited).Contains(method))
+            {
+                NotSupported(clause.Line, $"a contract on a method of `{face.Name}` that `{symbol.Name}` implements by a method it inherits, whose code does not check it (I4)");
+            }
+        }
+
+        foreach (var symbol in classDeclared)
+        {
+            foreach (var method in symbol.Methods.Values.SelectMany(list => list).Where(m => !m.IsStatic && !m.IsProperty))
+            {
+                var sources = TakesFrom(method).ToList();
+                var requiring = sources.SelectMany(Requiring).Distinct<FunctionSymbol>(ReferenceEqualityComparer.Instance).ToList();
+                if (requiring.Count > 1 && !sources.Any(s => Requiring(s).Count == requiring.Count))
+                {
+                    var named = string.Join(" and ", requiring.Select(g => $"`{(g.Owner?.Name ?? g.Interface?.Name)}.{g.Name}`"));
+                    Report(ErrorIds.SeveralRequires, method.Line, $"`{method.Name}` of `{symbol.Name}` stands for {named}, each with a `requires`, which a caller that reaches it through one of them would have to meet all of: a method stands for at most one method with a `requires` (I4)");
+                }
+                else if (requiring.Count > 0 && sources.FirstOrDefault(s => Requiring(s).Count == 0) is { } plain)
+                {
+                    var named = string.Join(" and ", requiring.Select(g => $"`{(g.Owner?.Name ?? g.Interface?.Name)}.{g.Name}`"));
+                    Report(ErrorIds.SeveralRequires, method.Line, $"`{method.Name}` of `{symbol.Name}` stands for {named}, with a `requires`, and for `{(plain.Owner?.Name ?? plain.Interface?.Name)}.{plain.Name}`, with none, whose caller would have to meet a `requires` it does not see: a method that stands for a method with a `requires` stands for none without one (I4)");
+                }
+            }
+        }
+    }
+
+    /// <summary>I4: the methods whose clauses a method takes at first hand, those of the interfaces it implements and the one it overrides.</summary>
+    private IEnumerable<FunctionSymbol> TakesFrom(FunctionSymbol f) => f.Overridden is { } overridden ? [.. model.InheritsOf(f), overridden] : model.InheritsOf(f);
+
+    /// <summary>I4: a method and the methods whose clauses it takes, at any depth, each once.</summary>
+    private HashSet<FunctionSymbol> Taken(FunctionSymbol f)
+    {
+        var seen = new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance);
+        var pending = new Queue<FunctionSymbol>([f]);
+        while (pending.TryDequeue(out var g))
+        {
+            if (seen.Add(g))
+            {
+                foreach (var source in TakesFrom(g))
+                {
+                    pending.Enqueue(source);
+                }
+            }
+        }
+
+        return seen;
+    }
+
+    /// <summary>I4: of a method and the methods whose clauses it takes, those that write a <c>requires</c> of their own.</summary>
+    private List<FunctionSymbol> Requiring(FunctionSymbol f) => [.. Taken(f).Where(g => g.Declaration?.Contracts?.Any(c => !c.Ensures) == true)];
 
     /// <summary>
     /// I4: the clauses of each method of each interface of the file, read in a frame of the method's parameters alone, where an

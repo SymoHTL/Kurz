@@ -4,10 +4,14 @@ namespace Kurz.Compiler.Syntax;
 /// J6, J7: a walk of a keyword's template, or of a block a use gives, that shows <paramref name="statement"/> each statement with the
 /// loops around it inside the walk and whether a lambda, a function's body or an <c>attempt</c>'s block stands between it and the walk's
 /// start (a loop around it is none for the statement), <paramref name="expression"/> each expression, and <paramref name="pattern"/>
-/// the pattern of each arm.
+/// the pattern of each arm. A <c>break</c> or a <c>continue</c> with a label is shown with the loops around it inside the walk where one
+/// of them carries its label, and with none where none does, since it then leaves the walk (C12).
 /// </summary>
 internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action<Expression>? expression = null, Action<Pattern>? pattern = null)
 {
+    /// <summary>C12: the labels of the loops around the statement being shown, inside the walk, null for a loop without one.</summary>
+    private readonly List<string?> labels = [];
+
     public void Statements(IEnumerable<Statement> statements)
     {
         foreach (var s in statements)
@@ -18,7 +22,8 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
 
     private void Statement(Statement s, int loops, bool lambda)
     {
-        statement(s, loops, lambda);
+        var label = s switch { BreakStatement b => b.Label, ContinueStatement c => c.Label, _ => null };
+        statement(s, label is null || labels.Contains(label) ? loops : 0, lambda);
         switch (s)
         {
             case Block b:
@@ -55,11 +60,11 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
                 break;
             case WhileStatement w:
                 Expression(w.Condition, loops, lambda);
-                Block(w.Body, loops + 1, lambda);
+                Loop(w.Label, w.Body, loops, lambda);
                 break;
             case ForInStatement f:
                 Expression(f.Collection, loops, lambda);
-                Block(f.Body, loops + 1, lambda);
+                Loop(f.Label, f.Body, loops, lambda);
                 Arms(f.Arms ?? [], loops, lambda);
                 break;
             case MatchStatement m:
@@ -101,15 +106,48 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
 
                 break;
             case FunctionDeclaration f:
-                Optional(f.ExpressionBody, 0, true); // a function's body is read as a lambda's: a jump there is the function's
-                if (f.BlockBody is { } functionBody)
+                Detached(() =>
                 {
-                    Block(functionBody, 0, true);
-                }
+                    Optional(f.ExpressionBody, 0, true); // a function's body is read as a lambda's: a jump there is the function's
+                    if (f.BlockBody is { } functionBody)
+                    {
+                        Block(functionBody, 0, true);
+                    }
+                });
 
                 break;
 
             // a break, a continue, a decision, a mock and a type's declaration hold nothing the walk reads
+        }
+    }
+
+    /// <summary>The body of a loop, which carries <paramref name="label"/> for the statements inside it (C12).</summary>
+    private void Loop(string? label, Block body, int loops, bool lambda)
+    {
+        labels.Add(label);
+        try
+        {
+            Block(body, loops + 1, lambda);
+        }
+        finally
+        {
+            labels.RemoveAt(labels.Count - 1);
+        }
+    }
+
+    /// <summary>A body no loop around it reaches into, so no label of one either (C12).</summary>
+    private void Detached(Action walk)
+    {
+        var around = labels.ToList();
+        labels.Clear();
+        try
+        {
+            walk();
+        }
+        finally
+        {
+            labels.Clear();
+            labels.AddRange(around);
         }
     }
 
@@ -195,11 +233,14 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
                 Expression(r.End, loops, lambda);
                 break;
             case LambdaExpression l:
-                Optional(l.ExpressionBody, 0, true); // a jump in a lambda's body is the lambda's, and no loop around it reaches in
-                if (l.BlockBody is { } body)
+                Detached(() =>
                 {
-                    Block(body, 0, true);
-                }
+                    Optional(l.ExpressionBody, 0, true); // a jump in a lambda's body is the lambda's, and no loop around it reaches in
+                    if (l.BlockBody is { } body)
+                    {
+                        Block(body, 0, true);
+                    }
+                });
 
                 break;
             case MatchExpression m:
@@ -235,10 +276,10 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
             case AttemptExpression a:
                 // a `return` in an attempt's block ends the block (section 6), so the walk reads it as a lambda's (record section 9, the
                 // owner, 2026-11-28, issue 667, comment 7240123573, Q24 (a))
-                Block(a.Body, 0, true);
+                Detached(() => Block(a.Body, 0, true));
                 break;
             case LoopExpression l:
-                Block(l.Body, loops + 1, lambda);
+                Loop(l.Label, l.Body, loops, lambda);
                 break;
             case KeywordExpression k:
                 Statement(k.Expansion, loops, lambda); // J11: the block a use fills, as the block of a use that stands as a statement

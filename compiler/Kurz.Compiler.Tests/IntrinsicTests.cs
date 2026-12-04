@@ -475,6 +475,22 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
     }
 
     [Fact]
+    public void A_jump_with_a_label_out_of_a_guarded_block_reaches_the_loop_around_it_and_no_loop_further_out()
+    {
+        // C12: a guarded block's function holds the loop around its call as one entry, so that `continue inner` and `break inner` to that
+        // loop build and run under the fenced allocator, and a jump to a loop further out is `not supported` at the jump, a form the build
+        // does not lower (compiler/README.md)
+        const string text = "outer: for i in 1..2 {\n    inner: for j in 1..4 {\n        if X86.Sse41.IsSupported {\n            if j == 2 {\n                continue inner\n            }\n\n            if j == 4 {\n                break inner\n            }\n        }\n\n        print(i * 10 + j)\n    }\n}\n";
+        HasTheSets();
+        Ran(BuildAndRun(text, ListTests.Fenced, "label-guarded"), 0, ["11", "13", "21", "23"], "");
+        var refused = Compile(text.Replace("break inner", "break outer", StringComparison.Ordinal), toolchain.For(Cpu.Baseline), Cpu.Baseline);
+        Assert.Null(refused.Program);
+        var d = Assert.Single(refused.Diagnostics.Items);
+        Assert.Equal((DiagnosticKind.NotSupported, 9), (d.Kind, d.Line));
+        Assert.Contains("(C12)", d.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_guarded_block_leaves_by_return_break_and_continue_and_holds_what_it_reads_under_the_fenced_allocator()
     {
         // `Pick` breaks and continues its loop from the block; `Name` returns a string it made after a test that leaves; the right

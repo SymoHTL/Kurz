@@ -617,7 +617,14 @@ use as syntax, and `extern`, which the boundary with C uses (§2, §13, R16, R17
 (R11), are words inside an `asm` alone (§3, the owner, 2026-10-21), as are `inlateout`, `const`,
 `sym`, `label` and `options` *(assumed: as §3 marks them)*; `in` is a core word already. `thread` is
 a word only before `static` in R13's declaration and a name everywhere else (§3, the owner,
-2026-10-21). `const` is a word only before the type of a type parameter that holds a constant (T35) and before
+2026-10-21). `union` is a word only at the start of a declaration of a named union, before its name
+(D22), and a name everywhere else, as `thread` is before `static` (§4, the owner, 2026-12-03, issue
+720, comment 7374070073, Q5, "Words only in their forms", against a core word). Such a word stands at
+the start of its line or after a `pub` there *(assumed, §4: the build's reading, Q4 of the product
+pass of issue 39, comment 7394845821)*, and the parentheses after the name list types alone, a case
+being a type and a parameter a type and a name, so that a line whose parentheses hold a parameter or
+nothing, `union Make(int v) => union(v)` or `union Pet() => union(2)`, declares a function whose type
+is named `union` *(assumed, §4: the build's reading, which no answer named)*. `const` is a word only before the type of a type parameter that holds a constant (T35) and before
 `assert(` at the start of a statement, where `assert` is a word too (T37), but not where the `)` that
 closes that `(` is followed by `=>` or `{`, the shape of a function's body, so that
 `const assert(int x) => const(x)` declares a function named `assert` whose type is named `const`
@@ -653,6 +660,24 @@ Case: [source/thread-as-name.kz](../corpus/source/thread-as-name.kz)
 ```kurz
 thread = 1
 print(thread)
+```
+
+Case: [source/union-as-name.kz](../corpus/source/union-as-name.kz)
+```kurz
+union = 1
+print(union)
+```
+
+Case: [source/union-as-type-name.kz](../corpus/source/union-as-type-name.kz)
+```kurz
+data union(int V)
+
+union Make(int v) => union(v)
+
+union Pet() => union(2)
+
+print(Make(1))
+print(Pet())
 ```
 
 Case: [source/core-word-sizeof.kz](../corpus/source/core-word-sizeof.kz)

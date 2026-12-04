@@ -258,18 +258,20 @@ public sealed record ParallelViewType(KurzType Element) : KurzType
 /// <c>List&lt;A | C | B&gt;</c> are one type, and <c>List&lt;int | string&gt;</c> and
 /// <c>List&lt;string | int&gt;</c> two. A value of one union stands where another is required when
 /// its first case goes to the first case and each other case to one case after the first (D9 with O1,
-/// <see cref="Types.Assignable"/>).
+/// <see cref="Types.Assignable"/>). <paramref name="Named"/> is the symbol of a named union (D22, <see cref="UnionSymbol"/>),
+/// whose cases are its symbol's and which is one type by its name alone, one value and one case of a
+/// union that lists it (D23); null for a union written with <c>|</c>.
 /// </summary>
-public sealed record UnionType(IReadOnlyList<KurzType> Cases) : KurzType
+public sealed record UnionType(IReadOnlyList<KurzType> Cases, UnionSymbol? Named = null) : KurzType
 {
-    /// <summary>A nullable type is written with its <c>?</c>, <c>string?</c> (N1); any other union with its cases.</summary>
-    public override string Text => Types.NonNull(this) is { } inner
-        ? (inner is FunctionType or CFunctionType or UnionType ? "(" + inner.Text + ")?" : inner.Text + "?")
-        : string.Join(" | ", Cases.Select(c => c is FunctionType or UnionType or CFunctionType ? "(" + c.Text + ")" : c.Text));
+    /// <summary>A named union is written with its name (D22); a nullable type with its <c>?</c>, <c>string?</c> (N1); any other union with its cases.</summary>
+    public override string Text => Named is { } named ? named.Name : Types.NonNull(this) is { } inner
+        ? (inner is FunctionType or CFunctionType or UnionType { Named: null } ? "(" + inner.Text + ")?" : inner.Text + "?")
+        : string.Join(" | ", Cases.Select(c => c is FunctionType or UnionType { Named: null } or CFunctionType ? "(" + c.Text + ")" : c.Text));
 
     public bool Equals(UnionType? other) => other is not null && Types.Same(this, other);
 
-    public override int GetHashCode() => HashCode.Combine(Cases[0], Cases.Count);
+    public override int GetHashCode() => Named is { } named ? HashCode.Combine(nameof(UnionType), named.Name) : HashCode.Combine(Cases[0], Cases.Count);
 }
 
 /// <summary>
@@ -279,7 +281,7 @@ public sealed record UnionType(IReadOnlyList<KurzType> Cases) : KurzType
 /// </summary>
 public sealed record FunctionType(IReadOnlyList<KurzType> Parameters, KurzType Result, IReadOnlyList<bool>? Moves = null) : KurzType
 {
-    public override string Text => $"({string.Join(", ", Parameters.Select((p, i) => (MovesAt(i) ? "move " : "") + p.Text))}) => {(Result is UnionType ? "(" + Result.Text + ")" : Result.Text)}";
+    public override string Text => $"({string.Join(", ", Parameters.Select((p, i) => (MovesAt(i) ? "move " : "") + p.Text))}) => {(Result is UnionType { Named: null } ? "(" + Result.Text + ")" : Result.Text)}";
 
     /// <summary>U12: whether the parameter at <paramref name="index"/> is written <c>move</c>.</summary>
     public bool MovesAt(int index) => Moves is { } moves && index < moves.Count && moves[index];
@@ -461,7 +463,7 @@ public static class Types
     /// </summary>
     public static KurzType? NonNull(KurzType type)
     {
-        if (type is not UnionType u || !u.Cases.Skip(1).Any(c => c is NullType))
+        if (type is not UnionType { Named: null } u || !u.Cases.Skip(1).Any(c => c is NullType))
         {
             return null;
         }
@@ -477,11 +479,12 @@ public static class Types
     /// like a variable", a constructor's field, "Keep, as any parameter", a list literal's items, "Keep, as the item type", and a
     /// written union that holds a type parameter, "Keep, infer T = int"; at the other places the reading section 5 marks as assumed), or any union while that result is not read yet; a <c>T?</c> of one type is no list of cases (N8),
     /// and a union that names none of the call's other cases, <c>int | string</c> for an <c>int | NotFound</c> call, is a type the
-    /// success converts to (D9), so the call stands for its success there, as for any other such type. The one test of every place
-    /// that keeps a call's cases.
+    /// success converts to (D9), so the call stands for its success there, as for any other such type. A named union as the whole is
+    /// one value and no list of cases (D23), so a written type keeps none of its cases. The one test of every place that keeps a call's
+    /// cases.
     /// </summary>
     public static bool KeepsCases(KurzType? written, KurzType? whole = null) =>
-        written is UnionType && (NonNull(written) ?? written) is UnionType kept
+        written is UnionType { Named: null } && (NonNull(written) ?? written) is UnionType { Named: null } kept && whole is not UnionType { Named: not null }
         && (whole is not UnionType u || u.Cases.Skip(1).Any(c => kept.Cases.Any(w => Same(w, c))));
 
     /// <summary>
@@ -496,7 +499,7 @@ public static class Types
     /// that is nullable already, that type (section 4, "Flatten, as C#").
     /// </summary>
     public static UnionType Nullable(KurzType inner) =>
-        NonNull(inner) is not null ? (UnionType)inner : new(inner is UnionType u ? [.. u.Cases, Null] : [inner, Null]);
+        NonNull(inner) is not null ? (UnionType)inner : new(inner is UnionType { Named: null } u ? [.. u.Cases, Null] : [inner, Null]);
 
     public static bool IsInteger(KurzType type) => type is PrimitiveType { Kind: <= Primitive.ULong };
 
@@ -600,6 +603,8 @@ public static class Types
             (HasherType x, HasherType y) => x.Kind == y.Kind,
             (CommandType, CommandType) => true,
             (ChildProcessType, ChildProcessType) => true,
+            (UnionType { Named: not null } x, UnionType y) => ReferenceEquals(x.Named, y.Named), // D23: a named union is the same type by its name alone
+            (UnionType, UnionType { Named: not null }) => false,
             (UnionType x, UnionType y) => x.Cases.Count == y.Cases.Count && Same(x.Cases[0], y.Cases[0]) && x.Cases.Skip(1).All(c => y.Cases.Skip(1).Any(d => Same(c, d))),
             (FunctionType x, FunctionType y) => AllSame(x.Parameters, y.Parameters) && Same(x.Result, y.Result) && SameMoves(x, y),
             (PointerType x, PointerType y) => Same(x.Pointee, y.Pointee),
@@ -643,7 +648,7 @@ public static class Types
         var flat = new List<KurzType>();
         foreach (var c in cases)
         {
-            foreach (var one in c is UnionType u ? u.Cases : [c])
+            foreach (var one in c is UnionType { Named: null } u ? u.Cases : [c]) // D23: a named union stays one case (Q9 of the product pass of issue 720, comment 7373853594, assumed)
             {
                 if (!flat.Any(f => Same(f, one)))
                 {
@@ -696,13 +701,17 @@ public static class Types
             return from is NullType || (from is WeakRefType fw && Assignable(fw.Target, weak.Target)) || Assignable(from, Read(weak));
         }
 
-        if (from is UnionType fu)
+        if (from is UnionType { Named: null } fu)
         {
             // D9 with O1 (the owner, 2026-10-21): the first case goes to the first case, the success, and each other case to a case after
             // the first, so that no case becomes a success it was not; one that is a case there goes to it (the owner, 2026-10-21), and that
-            // one that would otherwise go to two is no fit is the record's reading
-            return to is UnionType tu && Assignable(fu.Cases[0], tu.Cases[0]) && fu.Cases.Skip(1).All(c => CasesFor(c, tu.Cases.Skip(1).ToList()).Count == 1);
+            // one that would otherwise go to two is no fit is the record's reading; never into a named union, which takes a value of a
+            // case and no union (D23, the owner, 2026-12-03, issue 720, Q4, "Strictly nominal")
+            return to is UnionType { Named: null } tu && Assignable(fu.Cases[0], tu.Cases[0]) && fu.Cases.Skip(1).All(c => CasesFor(c, tu.Cases.Skip(1).ToList()).Count == 1);
         }
+
+        // D23: a named union is one value, so it stands where it is required and where a union that lists it is required (the case
+        // below), and nowhere its cases are (the owner, 2026-12-03, issue 720, Q4, "Strictly nominal", and Q5, "One value")
 
         if (to is UnionType union)
         {
@@ -940,6 +949,8 @@ public static class Types
                     return arguments.Any(a => a is ErrorType) ? Error : new DataType(d.Symbol, arguments);
                 }
 
+            case UnionType { Named: not null }:
+                return type; // D22: the build refuses a named union with type parameters (`not supported`), so one it reads holds none
             case UnionType u:
                 return Union(u.Cases.Select(c => Substitute(c, map)));
             case FunctionType f:

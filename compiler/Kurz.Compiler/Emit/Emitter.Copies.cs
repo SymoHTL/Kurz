@@ -533,7 +533,10 @@ public sealed partial class Emitter
     /// items on the work list (<see cref="AdoptFillClass"/>, <see cref="AdoptFillList"/>); a constant list and a literal stay as they are; a
     /// block that another value also holds is copied into the statement's heap in the walk's session and the slot's count of it let go of,
     /// so that no count the statement changes is a count another thread reads. An instance of a class with derived classes, a map, a
-    /// <c>data</c> block and a <c>weak</c> reference are copied whole.
+    /// <c>data</c> block and a <c>weak</c> reference are copied whole, the copy of a <c>weak</c> reference pointing at the copy of its target,
+    /// null where the moved value does not hold its target (U12); the other counted values the default branch would copy whole, a function value,
+    /// an interface's value and a handle, reach no moved value, since the checker says <c>not supported</c> to a statement that takes one
+    /// (Z5, U12).
     /// </summary>
     private void AdoptAt(string slot, KurzType type)
     {
@@ -673,7 +676,7 @@ public sealed partial class Emitter
     }
 
     /// <summary>Z5: the walk of the fields of the instance <c>%a0</c> of the class that stays where it is (<see cref="AdoptAt"/>), in their order.</summary>
-    private string AdoptFillClass(ClassSymbol symbol) => Helper($"adopt.fill.class.{symbol.Name}", "void", ["ptr", "ptr"], () =>
+    private string AdoptFillClass(ClassSymbol symbol) => Helper($"adopt.fill.class.{Lower.Mangle(new ClassType(symbol))}", "void", ["ptr", "ptr"], () =>
     {
         for (var i = 0; i < symbol.Fields.Count; i++)
         {

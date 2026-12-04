@@ -2065,19 +2065,67 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>
-    /// Two actors that call each other <paramref name="depth"/> deep in one chain, each call reaching an actor that waits in it, so that
-    /// every call runs on a stack of its own (Q6 of comment 6892835500); on Linux the deepest call gives the count of the process's mappings
-    /// and the top-level code prints that count and the count after the chain ended, each less the count before the first message.
+    /// The lines of <c>/proc/self/maps</c> that map no access on Linux, each read as the guard page at the foot of a stack, an actor's or
+    /// a thread's: in the probes of the pool's stacks of 2026-12-03 and 2026-12-04 every such line the process gained was one, while a
+    /// mapping with no access that another part of the process makes between two reads counts too; and its threads, the line
+    /// <c>Threads:</c> of <c>/proc/self/status</c>.
+    /// </summary>
+    private const string Guarded = """
+        long Guards() {
+            bytes = File.ReadAll("/proc/self/maps") else {
+                IoError => List<byte>()
+            }
+
+            text = string.FromUtf8(bytes) else {
+                InvalidUtf8 => ""
+            }
+
+            mut long n = 0
+            for line in text.Split('\n') {
+                if line.Contains(" ---p ") {
+                    n = n + 1
+                }
+            }
+
+            return n
+        }
+
+        long Threads() {
+            bytes = File.ReadAll("/proc/self/status") else {
+                IoError => List<byte>()
+            }
+
+            text = string.FromUtf8(bytes) else {
+                InvalidUtf8 => ""
+            }
+
+            for line in text.Split('\n') {
+                if line.StartsWith("Threads:") {
+                    return long.Parse(line.Replace("Threads:", "").Trim()) else {
+                        ParseError => -1
+                    }
+                }
+            }
+
+            return -1
+        }
+        """;
+
+    /// <summary>
+    /// Two actors that call each other in one chain, <c>Down</c> from <paramref name="depth"/> to 0, <paramref name="depth"/> + 1 calls,
+    /// each reaching an actor that waits in it, so that every call runs on a stack of its own (Q6 of comment 6892835500); on Linux the
+    /// deepest call gives the count of the process's guard pages (<see cref="Guarded"/>) less its threads, which it reads first, and the
+    /// top-level code prints that count less the same count before the first message, and the count after the chain ended less the count
+    /// before and less one for each thread the process gained.
     /// </summary>
     private static string PingPong(int depth, bool maps) => $$"""
-        long Mappings() {
-            {{(maps ? "bytes = File.ReadAll(\"/proc/self/maps\") else {\n        IoError => List<byte>()\n    }\n\n    text = string.FromUtf8(bytes) else {\n        InvalidUtf8 => \"\"\n    }\n\n    return long(text.Split('\\n').Count)" : "return 0")}}
-        }
+        {{(maps ? Guarded : "long Guards() {\n    return 0\n}\n\nlong Threads() {\n    return 0\n}")}}
 
         actor Ping {
             pub long Down(Pong other, int n) {
                 if n == 0 {
-                    return Mappings()
+                    running = Threads()
+                    return Guards() - running
                 }
 
                 return other.Down(this, n - 1)
@@ -2087,27 +2135,41 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         actor Pong {
             pub long Down(Ping other, int n) {
                 if n == 0 {
-                    return Mappings()
+                    running = Threads()
+                    return Guards() - running
                 }
 
                 return other.Down(this, n - 1)
             }
         }
 
-        before = Mappings()
+        before = Guards()
+        threads = Threads()
         a = spawn Ping()
         b = spawn Pong()
         deep = a.Down(b, {{depth}})
-        after = Mappings()
-        print("{deep - before} {after - before}")
+        after = Guards()
+        gained = Threads() - threads
+        print("{deep - (before - threads)} {after - before - gained}")
 
         """;
 
     [Fact]
     public void A_chain_of_calls_past_the_pool_takes_a_stack_for_each_and_the_pool_keeps_64_of_them()
     {
-        // section 6, "Bound pool + trim deep" and Q12 of comment 6880404917: 200 calls of one chain hold 200 stacks at once, two mappings
-        // each on Linux, and once the chain ended the thread's pool keeps 64 of them and gives the rest back to the system
+        // section 6, "Bound pool + trim deep" and Q12 of comment 6880404917: a chain of 201 calls, `Down` from 200 to 0, holds 201 stacks
+        // at once, and once the chain ended the thread's pool keeps 64 of them and gives the rest back to the system. On Linux a stack is
+        // counted by its guard page, to which an actor's stack joins its closed pages, one mapping with no access; a thread of the C
+        // library has one too, at the foot of its own stack, so each count is less the threads the process gained: a read in a message
+        // goes to the pool of threads for blocking calls, which starts a thread where none is idle (issue 661; `BlockingOffloads` in
+        // runtime/common/runtime.kz, `Submit` in runtime/linux/linux.kz), one for the two reads of the deepest call, or two where the
+        // first thread signalled its job done and had not counted itself idle (`PoolThread`). The deepest call reads the threads first,
+        // so a thread started between its reads raises its count by one and never lowers it, as it did in 1 of 600 runs at once, and the
+        // count is held to 201 at least. The top-level code reads the guards and the threads after the chain with no actor left to run,
+        // so it makes both reads in place (`BlockingOffloads`) and no thread starts between them, and a thread of the pool ends only
+        // after 10 s with no job (`PoolThread`). A count of every mapping, held to 128 to 140, read 141 to 144 in the `gates` job: the
+        // mappings of the allocator and of a thread change with the layout of the process
+        // (knowledge/a-count-of-every-mapping-counts-the-allocators-too.md)
         var linux = OperatingSystem.IsLinux();
         var run = BuildAndRun(PingPong(200, linux), toolchain.Runtime, "actor-pool");
         Assert.True((run.Code, run.Error) == (0, ""), $"exit code {run.Code}, error: {run.Error}");
@@ -2118,8 +2180,8 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
 
         var counts = run.Output.Single().Split(' ').Select(long.Parse).ToList();
-        Assert.True(counts[0] >= 400, $"{counts[0]} mappings more while 200 stacks are held"); // the stacks are mappings of their own
-        Assert.InRange(counts[1], 128, 140); // 64 stacks of two mappings, and room for the allocator's own
+        Assert.True(counts[0] >= 201, $"{counts[0]} guard pages more, less the threads, while 201 stacks are held"); // each stack has a guard page
+        Assert.Equal(64, counts[1]); // the stacks the pool keeps
     }
 
     /// <summary>

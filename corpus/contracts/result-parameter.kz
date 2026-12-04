@@ -1,6 +1,8 @@
-// expect: error redeclared at 4
+// expect: error redeclared at 6
 // rules: I1
 
-int Twice(int result) ensures result > 0 => result * 2
+int Twice(
+    int result
+) ensures result > 0 => result * 2
 
 print(Twice(2))

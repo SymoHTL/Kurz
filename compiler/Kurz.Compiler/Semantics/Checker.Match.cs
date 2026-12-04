@@ -89,7 +89,9 @@ public sealed partial class Checker
                             {
                                 // over an interface case, an arm's class can also implement it (I6); an arm of an interface, of a class or of a
                                 // `data` type takes the cases that implement it or derive from it, and an arm of an interface tests an interface case
-                                Report(ErrorIds.TypeMismatch, arm.Line, type is InterfaceType && cases.Any(c => c is InterfaceType)
+                                Report(ErrorIds.TypeMismatch, arm.Line, cases.OfType<UnionType>().FirstOrDefault(c => c.Named is not null && c.Cases.Any(x => Types.Same(x, type))) is { } holder
+                                    ? $"`{type}` is a case of `{holder}`, which is one case of `{subjectType}`: an arm of `{holder}` takes it, and a `match` on that arm's value reaches `{type}` (C4, D23)" // the owner, 2026-12-03, issue 720, Q7, "One case, Rust's nesting"
+                                    : type is InterfaceType && cases.Any(c => c is InterfaceType)
                                     ? $"`{type}` is no case of `{subjectType}`, no case implements it, and no class implements both it and an interface that is a case (C4, K6, T1)"
                                     : type is InterfaceType
                                     ? $"`{type}` is no case of `{subjectType}`, and no case implements it (C4, K6, T1)"
@@ -430,7 +432,8 @@ public sealed partial class Checker
     /// </summary>
     private (Typed Type, bool Ends) CheckLoopExpression(LoopExpression l, KurzType? expected, bool statement)
     {
-        var ends = CheckLoop(null, l.Body, round: null, endless: true, expected: statement ? null : expected, out var exits, dropped: statement);
+        CheckLabel(l.Label, l.Line); // C12
+        var ends = CheckLoop(null, l.Body, round: null, endless: true, expected: statement ? null : expected, out var exits, dropped: statement, label: l.Label);
         loopExits[l] = exits;
         if (exits.Reported)
         {
@@ -448,13 +451,51 @@ public sealed partial class Checker
             return (new Typed(Types.Void), ends);
         }
 
-        foreach (var bare in exits.Bare)
+        foreach (var bare in exits.Bare.Distinct()) // C12: a `break outer` in a loop inside, met by each reading of that loop's body (N3), is one `break`
         {
             Report(ErrorIds.BreakValue, bare, "a `break` with no value in a `loop` whose other breaks give one: each `break` of it gives a value (C11)");
         }
 
         var type = ArmsType(exits.Values, statement ? null : expected, breaks: true);
         return (exits.Bare.Count > 0 ? Typed.Error : new Typed(type), ends);
+    }
+
+    /// <summary>
+    /// C12: a label that a loop around it carries already, in the function or the lambda being read, is <c>duplicate-label</c>, as C#'s
+    /// CS0158 refuses a label that one of a scope around it has (assumed: Q6 of the product pass of issue 720, comment 7373853594); a loop
+    /// around a lambda is none of the lambda's, as for a <c>break</c> (C7).
+    /// </summary>
+    private void CheckLabel(string? label, int line)
+    {
+        if (label is not null && frame.Loops.Any(l => l.Label == label))
+        {
+            Report(ErrorIds.DuplicateLabel, line, $"a loop around this one carries the label `{label}` already (C12)");
+        }
+    }
+
+    /// <summary>
+    /// C7, C12: the loop a <c>break</c> or a <c>continue</c> leaves or goes on with, among the loops around it in the function or the lambda
+    /// being read: the innermost, or the one that carries <paramref name="label"/>; null where none carries it, <c>unknown-label</c>, and
+    /// where the jump leaves a loop over <c>T.Fields</c>, which is unrolled, <c>not supported</c> (T33). The model keeps how many loops the
+    /// jump crosses, which the emitter reads.
+    /// </summary>
+    private LoopExits? Jumped(Statement jump, string? label, string word)
+    {
+        var at = label is null ? frame.Loops.Count - 1 : frame.Loops.FindLastIndex(l => l.Label == label);
+        if (at < 0)
+        {
+            Report(ErrorIds.UnknownLabel, jump.Line, $"`{word} {label}` names a label that no loop around it carries (C12)");
+            return null;
+        }
+
+        if (frame.Loops.Skip(at).Any(l => l.Unrolled))
+        {
+            NotSupported(jump.Line, $"`{word}` in a loop over `T.Fields`, which is unrolled (T33)");
+            return null;
+        }
+
+        model.RecordJumpDepth(jump, frame.Loops.Count - 1 - at);
+        return frame.Loops[at];
     }
 
     /// <summary>
@@ -559,7 +600,7 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        var cases = result.Type is UnionType u && Types.NonNull(u) is null ? u.Cases.ToList() : [result.Type]; // N8: a `T?` is no outcome list
+        var cases = result.Type is UnionType { Named: null } u && Types.NonNull(u) is null ? u.Cases.ToList() : [result.Type]; // N8: a `T?` is no outcome list; D23: nor is a named union
         var success = cases[0];
         var rest = cases.Skip(1).ToList();
         CheckElseArms(e.Arms, success, rest, e.Line, e.Line, "a call with no case beside its success (O5, C4)", "the call can return beside its success (O5, T1)", e.Call); // `e.Line` is the `else` keyword's

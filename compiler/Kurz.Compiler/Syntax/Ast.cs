@@ -182,7 +182,11 @@ public sealed record AttemptExpression(int Line, string Word, Block Body) : Expr
 /// <c>loop { ... }</c>, the block that repeats until a <c>break</c> leaves it, whose <c>break</c> may give it a value (C11), as Rust's
 /// <c>loop</c>; it stands as a statement and where a value does.
 /// </summary>
-public sealed record LoopExpression(int Line, Block Body) : Expression(Line);
+public sealed record LoopExpression(int Line, Block Body) : Expression(Line)
+{
+    /// <summary>The label written before it on its line, <c>outer: loop { }</c>, which a <c>break</c> or a <c>continue</c> names (C12); null without one.</summary>
+    public string? Label { get; init; }
+}
 
 /// <summary>
 /// J11: a use of a keyword where an expression stands, <paramref name="Expansion"/> the block its template fills (J4), whose last
@@ -238,11 +242,18 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
     public bool Parallel { get; init; }
 
     /// <summary>
-    /// J14: a block that a use in the file's own code writes, outside every template being read, placed where its slot stands in the
-    /// use's expansion, so that a message its code sends inside a use of <c>retry</c> is the use's, and one the template's own code sends
-    /// is the declaration's (record section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2); false for any other block.
+    /// J14: a block that a use writes in code read from its own text, the file's own or a keyword's template read where it is declared,
+    /// outside every expansion, placed where its slot stands in the use's expansion, so that a message its code sends inside a use of
+    /// <c>retry</c> is that code's, the use's or the declaration's, and one an expanded template's own code sends is that template's
+    /// declaration's (record section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2); false for any other block.
     /// </summary>
     public bool Written { get; init; }
+
+    /// <summary>
+    /// J5: the fresh names the type slots of the keyword take in the block a use fills, <c>K_3</c> for <c>&lt;type K&gt;</c>, each the type the
+    /// checker infers there from the expression slots whose types name it (record section 9, issue 713, Q9 (a)); empty for any other block.
+    /// </summary>
+    public IReadOnlyList<string> TypeSlots { get; init; } = [];
 }
 
 /// <summary>
@@ -278,14 +289,22 @@ public sealed record ExpressionStatement(int Line, Expression Expression) : Stat
 public sealed record IfStatement(int Line, Expression Condition, Block Then, Statement? Else) : Statement(Line);
 
 /// <summary><c>while condition { }</c> (C5).</summary>
-public sealed record WhileStatement(int Line, Expression Condition, Block Body) : Statement(Line);
+public sealed record WhileStatement(int Line, Expression Condition, Block Body) : Statement(Line)
+{
+    /// <summary>The label written before it on its line, <c>outer: while ... { }</c> (C12); null without one.</summary>
+    public string? Label { get; init; }
+}
 
 /// <summary>
 /// <c>for name in collection { }</c> (C6, C8), and <c>for key, value in map { }</c>, whose second name is <paramref name="Second"/> (C6);
 /// <paramref name="Arms"/> are those of an <c>else</c> after the block, which handles the cases its collection fails with (S16), null without one,
 /// and <paramref name="ElseLine"/> is the line of that <c>else</c> keyword, 0 without one.
 /// </summary>
-public sealed record ForInStatement(int Line, string Variable, int VariableLine, Expression Collection, Block Body, LoopName? Second = null, IReadOnlyList<MatchArm>? Arms = null, int ElseLine = 0) : Statement(Line);
+public sealed record ForInStatement(int Line, string Variable, int VariableLine, Expression Collection, Block Body, LoopName? Second = null, IReadOnlyList<MatchArm>? Arms = null, int ElseLine = 0) : Statement(Line)
+{
+    /// <summary>The label written before it on its line, <c>outer: for ... in ... { }</c> (C12); null without one.</summary>
+    public string? Label { get; init; }
+}
 
 /// <summary>The second name of <c>for key, value in map { }</c>, which takes an entry's value (C6).</summary>
 public sealed record LoopName(int Line, string Name) : Node(Line);
@@ -298,10 +317,17 @@ public sealed record BreakStatement(int Line) : Statement(Line)
 {
     /// <summary>The value of <c>break v</c>, written on the line of <c>break</c>; null for a <c>break</c> alone.</summary>
     public Expression? Value { get; init; }
+
+    /// <summary>The label of <c>break outer</c>, the loop around it that carries it, which it leaves (C12); null for the innermost loop.</summary>
+    public string? Label { get; init; }
 }
 
-/// <summary><c>continue</c> (C7).</summary>
-public sealed record ContinueStatement(int Line) : Statement(Line);
+/// <summary><c>continue</c> (C7), or <c>continue outer</c>, which goes on with the loop around it that carries <see cref="Label"/> (C12).</summary>
+public sealed record ContinueStatement(int Line) : Statement(Line)
+{
+    /// <summary>The label of <c>continue outer</c>; null for the innermost loop.</summary>
+    public string? Label { get; init; }
+}
 
 /// <summary><c>return</c> with or without a value (F3).</summary>
 public sealed record ReturnStatement(int Line, Expression? Value) : Statement(Line);
@@ -480,6 +506,7 @@ public enum TypeDeclarationKind
     Enum,
     Flags,
     Actor, // U1: a class's body behind `actor`
+    Union, // D22: `union Pet(Cat, Dog, Bird)`, a named union of existing types
 }
 
 /// <summary>
@@ -498,12 +525,13 @@ public sealed record BaseSpecifier(int Line, TypeSyntax Type, IReadOnlyList<Argu
 public sealed record EnumMember(int Line, string Name, Expression? Number);
 
 /// <summary>
-/// <c>data</c>, <c>class</c>, <c>interface</c>, <c>enum</c>, <c>flags</c> or <c>actor</c>. The primary constructor is
+/// <c>data</c>, <c>class</c>, <c>interface</c>, <c>enum</c>, <c>flags</c>, <c>actor</c> or <c>union</c>. The primary constructor is
 /// null when none is written (a class without one, D8's bare <c>data</c> name). Members are the
 /// fields, methods and constructors of the body, null where no body is written and an empty list
 /// for <c>{ }</c>; values are the members of an enum or flags type. The modifiers written in
 /// front of the declaration stay on it for the checker to judge. <paramref name="Clauses"/> are the
 /// clauses an actor writes after its name and before its body (U1), null for every other kind.
+/// <paramref name="Cases"/> are the types a named union lists in its parentheses (D22), null for every other kind.
 /// </summary>
 public sealed record TypeDeclaration(
     int Line,
@@ -516,7 +544,8 @@ public sealed record TypeDeclaration(
     IReadOnlyList<string> EqualBy,
     IReadOnlyList<Statement>? Members,
     IReadOnlyList<EnumMember> Values,
-    IReadOnlyList<ActorClause>? Clauses = null) : Statement(Line);
+    IReadOnlyList<ActorClause>? Clauses = null,
+    IReadOnlyList<TypeSyntax>? Cases = null) : Statement(Line);
 
 /// <summary>A part of a keyword's pattern (J2): a fixed word, a slot, or an optional part.</summary>
 public abstract record KeywordElement(int Line);
@@ -538,6 +567,9 @@ public enum KeywordSlotKind
 
     /// <summary><c>&lt;name attempt&gt;</c>: a name the use gives to a variable of the template (J7).</summary>
     Name,
+
+    /// <summary><c>&lt;type K&gt;</c>: a type the use writes nowhere, which the expression slots whose types name it give at each use (J2, J5).</summary>
+    Type,
 }
 
 /// <summary>A slot of a pattern (J2); <paramref name="Type"/> is the type of an expression slot, and null for the other kinds.</summary>
@@ -559,10 +591,12 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
     public bool Fills { get; init; }
 
     /// <summary>
-    /// J2: the template read with each set of its groups left out, the parts that set leaves out named as an error names them, for each set
-    /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)).
+    /// J2: the template read with each set of its parts left out, the parts a group names or that hold an expression slot, the parts that set
+    /// leaves out named as an error names them, for each set
+    /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)), binding no expression slot
+    /// of a part the set leaves out, <c>Unbound</c> (the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
     /// </summary>
-    public IReadOnlyList<(string LeftOut, Block Template)> Omissions { get; init; } = [];
+    public IReadOnlyList<(string LeftOut, IReadOnlySet<string> Unbound, Block Template)> Omissions { get; init; } = [];
 
     /// <summary>E1: an error of the declaration was reported, so that the checker reads its template no further and a use stands as an empty block.</summary>
     public bool Broken { get; init; }

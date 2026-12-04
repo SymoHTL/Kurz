@@ -1,0 +1,13 @@
+// expect: error unknown-name at 10
+// allow: keywords
+// rules: J2
+
+int g() => 10
+
+// read with the part `gap` left out, the template's `g` outside a group of `gap` binds no slot, and is `unknown-name` at its line in
+// the template whatever the file declares of that name, its function `g` among them: the declaration's error (Q12, issue 713)
+keyword show <int a> [gap <int g>] {
+    print(a + g)
+}
+
+show 2 gap 3
