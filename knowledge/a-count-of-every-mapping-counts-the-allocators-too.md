@@ -22,7 +22,7 @@ The `gates` job read more on three heads that did not reach the test, each green
 Measured on 2026-12-03 and 2026-12-04 on Linux x86-64 with pages of 4 KiB, with probes of the test's program built by the compiler
 of `main` and run with `KURZ_THREADS` set to 1, as the test runs it:
 
-- The total gained after the chain was 131 to 134, in 200 runs alone and in four runs of 150 at once; the counts of the `gates`
+- The total gained after the chain was 131 to 134, in 200 runs one at a time and in four runs of 150 at once; the counts of the `gates`
   job were not reproduced.
 - The mappings with no access (` ---p `): 1 before the chain; 203 while it was deep, 201 stacks (one for each call, from 200 to 0)
   and the guard page of the thread that the pool of threads for blocking calls started for the read of the deepest call; 66 after
@@ -32,8 +32,8 @@ of `main` and run with `KURZ_THREADS` set to 1, as the test runs it:
   for reading and writing, the 64 stacks; one of a page with no access and one of 2 MiB for reading and writing, the pool thread's
   stack and its guard page, which the C library maps; one of 20 KiB for reading and writing, the allocator's. A mapping of the
   allocator or of a thread joins a neighbour whose access matches, so their count depends on where the system places them.
-- A probe whose ten actors each kept a list of 100000 numbers between the reads gained 149 to 150 mappings, out of the old range,
-  in 100 of 100 runs; its guard pages less its threads gained were 64 in each.
+- A probe whose ten actors each kept a list of 100000 numbers between the reads gained 149 to 153 mappings, out of the old range,
+  in 200 of 200 runs, two runs of 100; its guard pages less its threads gained were 64 in each.
 - A probe that read the counts in a message whose stack stays held, one stack more than the pool keeps, read 65 in 100 of 100 runs.
 
 ## What to do
