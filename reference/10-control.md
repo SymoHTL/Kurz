@@ -1536,6 +1536,8 @@ print(Twice(outer: loop {
 
 Case: [control/label-shared-name.kz](../corpus/control/label-shared-name.kz)
 ```kurz
+// the label wins (C12, assumed: Q7): `break n` names the label `n`, not the variable, so the loop gives no value, and a
+// loop with a label and no break that gives one is `syntax` where it is used as a value; were the variable read, `x` would be 4
 n = 4
 x = n: loop {
     break n

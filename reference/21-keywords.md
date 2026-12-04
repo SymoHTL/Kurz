@@ -123,8 +123,10 @@ groups left out reports no error of the read (J8) a second time; and where sets 
 its text names the first of them, the sets of one size taken in the order of the numbers their parts make,
 each part a bit, the part that a group of the template names first the lowest *(assumed: the build's
 readings)*. The read of a slot of a part the set leaves out is `unknown-name` at its line in the template
-whatever the file declares of that name, a function, a variable of the top-level code, a type or nothing
-(§9, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"). An error that the check of the code with every group finds, such as a type error in the
+(§9, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"), whatever the file
+declares of that name, a function, a variable of the top-level code, a type or nothing *(assumed: the
+build's reading of Q12, whose sentence names the read of such a slot and no name of the file; Q29 of issue
+713 asks the owner)*. An error that the check of the code with every group finds, such as a type error in the
 template's own code, is the declaration's too, once, at its line in the template, whether a file uses the
 keyword or not, and each use reports nothing more (E1): the check takes all 2^n sets of the parts, the set
 with every group among them (§9, the owner, 2026-12-02, issue 39, comment 7352165437, "The declaration's,
