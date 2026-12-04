@@ -42,13 +42,19 @@ attempted by that day, because the default branch has no review workflow before 
 - A Ready's run can appear minutes after the Ready. On 2026-12-04 pull request 728 was marked
   Ready at 00:45:50 UTC (the `ready_for_review` event of its timeline), and the forge created the
   `review` run of that event, 47239136025, at 00:51:55, with `gates`, `compiler-windows` and
-  `compiler-arm` on the same head at 00:51:54, six minutes after it; no push came between, and the
-  `pull_request_target` trigger of `review.yml` does not list `edited`
+  `compiler-arm` on the same head at 00:51:54, six minutes after it. The run is the Ready's:
+  `review.yml` lists `types: [opened, synchronize, reopened, ready_for_review]` for
+  `pull_request_target`, every run of that half hour stands on the head `628ba84f`, whose commit
+  of 00:40:01 is the last the timeline holds, and its push's run of `review`, 47238387353 at
+  00:45:00, ended with its job skipped, the pull request still a Draft. A set of `gates`,
+  `compiler-windows` and `compiler-arm` with no `review` came at 00:51:37: of the types `gates.yml`
+  lists, `[opened, synchronize, reopened, ready_for_review, edited]`, only `edited` is left for it,
+  the edit of the description sent before the Ready, late by as much
   ([[an-edit-runs-the-checks-again]]). The same day pull request 730's Ready at 02:54:45 had its
-  `review` run, 47255208106, at 02:54:48 (both read 2026-12-04 with `gh api` on the timeline and on
-  `actions/runs`). So a Ready with no `review` run is read as no run only ten minutes after the
-  Ready: a dispatch before the late run appears starts a second review, and a run that started is
-  a bill ([[a-cancel-does-not-beat-the-runner]]).
+  `review` run, 47255208106, at 02:54:48 (all read 2026-12-04 with `gh api` on the timeline, on
+  `actions/runs` and on the runs' jobs). So a Ready with no `review` run is read as no run only
+  ten minutes after the Ready: a dispatch before the late run appears starts a second review, and a
+  run that started is a bill ([[a-cancel-does-not-beat-the-runner]]).
 - The default rule names `pull_request_target` only. By that wording a `workflow_dispatch` run
   is not blocked: `gh workflow run review.yml -f pr=N` reviews one head on demand. Not tried
   here by 2026-10-02.
