@@ -1179,6 +1179,11 @@ public sealed partial class Checker
     /// </summary>
     private Typed CheckListLiteral(ListLiteral l, KurzType? expected)
     {
+        if (l.Items.Count == 0 && expected is ErrorType)
+        {
+            return Typed.Error; // E1: the error type stands where an error was reported, a type slot that `[[]]` gave none among them (J5)
+        }
+
         var parameter = new TypeParameterSymbol("T", l.Line);
         var item = new TypeParameterType(parameter);
         var target = ListTarget(expected);

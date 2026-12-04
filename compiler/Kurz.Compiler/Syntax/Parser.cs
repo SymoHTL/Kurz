@@ -647,8 +647,9 @@ public sealed partial class Parser
 
     /// <summary>
     /// C12: a label before a <c>loop</c> that starts a longer expression, <c>outer: loop { ... } + 1</c>, which no jump can name:
-    /// <c>label-not-loop</c> at the label's line, and the code read without it (assumed: the product pass of issue 39, comment 7394845821,
-    /// Q7, the limit stated).
+    /// <c>label-not-loop</c> at the label's line, and the code read without it (C12, the owner, 2026-12-04, issue 39, comment 7406616704,
+    /// Q7a, "Limit in C12, as built"). Only code that starts with <c>for</c>, <c>while</c> or <c>loop {</c> reaches it: <see cref="Labelled{T}"/>
+    /// reports every other label, one alone on its line among them, with its own text and never calls it.
     /// </summary>
     private T Unlabelled<T>(T read, string label, int line)
     {
@@ -662,8 +663,9 @@ public sealed partial class Parser
         if (token.Kind == TokenKind.Name && Peek().Kind == TokenKind.Colon)
         {
             // C12: `outer: for ... { }`, a label before a loop on its line (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"); a label
-            // that ends its line stands before nothing, `label-not-loop` alone (assumed: the build's id, the product pass of issue 39, comment
-            // 7394845821, Q8)
+            // alone on its line stands before nothing, `label-not-loop` alone, reported by `Labelled` before the arms below are read (the
+            // owner, 2026-12-04, issue 39, comment 7406616704, Q8, "One id each, with a case"); the last arm takes a statement that starts
+            // with `for`, `while` or `loop {` and is none of them, a `loop` that starts a longer expression
             return Labelled(() => EndsStatement() ? new Block(token.Line, [], token.Line) : ParseOneStatement(), (s, label) => s switch
             {
                 WhileStatement w => w with { Label = label },

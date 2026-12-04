@@ -495,13 +495,20 @@ public sealed partial class Checker
     /// <summary>
     /// C12: a label that a loop around it carries already, in the function or the lambda being read, is <c>duplicate-label</c>, as C#'s
     /// CS0158 refuses a label that one of a scope around it has (assumed: Q6 of the product pass of issue 720, comment 7373853594); a loop
-    /// around a lambda is none of the lambda's, as for a <c>break</c> (C7).
+    /// around a lambda is none of the lambda's, as for a <c>break</c> (C7). A label that shares its name with a variable in scope or a
+    /// function is <c>label-shares-name</c> at the label, so that <c>break outer - 1</c> reads one way (record section 8, the owner,
+    /// 2026-12-04, issue 39, comment 7406616704, Q7b, "Refused, an id of its own").
     /// </summary>
     private void CheckLabel(string? label, int line)
     {
         if (label is not null && frame.Loops.Any(l => l.Label == label))
         {
             Report(ErrorIds.DuplicateLabel, line, $"a loop around this one carries the label `{label}` already (C12)");
+        }
+        else if (label is not null && (Lookup(label, capture: false).Variable is not null || functions.ContainsKey(label)))
+        {
+            var what = functions.ContainsKey(label) ? "function" : "variable";
+            Report(ErrorIds.LabelSharesName, line, $"the label `{label}` shares its name with a {what}, so that `break {label} - 1` would read two ways: give the label a name of its own (C12)");
         }
     }
 

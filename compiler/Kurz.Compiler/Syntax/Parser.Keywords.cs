@@ -505,12 +505,14 @@ public sealed partial class Parser
 
                 if (optional && kind == KeywordSlotKind.Type)
                 {
-                    // assumed: Q17 of the product pass, comment 7397062869
+                    // J2: a type slot in an optional part is `not supported` at the line of the pattern (record section 9, the owner,
+                    // 2026-12-04, issue 713, comment 7406714338, Q17 of the product pass, comment 7397062869, "`not supported`")
                     Unsupported(token.Line, $"a type slot in an optional part of a keyword's pattern: write `<type {name.Text}>` among the slots outside the part (J2)");
                 }
 
-                // J2: a slot of an optional part is of any kind, an expression slot among them (record section 9, the owner, 2026-12-03,
-                // issue 713, comment 7383735208, Q9 (a), "Grow mechanism")
+                // J2: a slot of an optional part is of any kind but a type slot, refused just before, an expression slot among them
+                // (record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a), "Grow mechanism"; for the type slot,
+                // Q17 of comment 7406714338)
                 elements.Add(new KeywordSlot(token.Line, kind, type, name.Text));
             }
             else if (Match(TokenKind.LeftBracket))
@@ -965,24 +967,19 @@ public sealed partial class Parser
                 }
             }).Statements(keyword.Template!.Statements);
 
-        // J2: a type slot is named where the template writes its name as a type, `K x` or `List<K>`, which no walk of the statements and
-        // the expressions shows (assumed: Q19 of the product pass, comment 7397062869)
-        for (var i = 0; i < keyword.TemplateTokens.Count; i++)
+        // J2: a type slot is named where an expression slot's type names it, `<type K> <K x>`, as every type slot of a pattern read here
+        // is (ReadPattern), and the template need not write it (record section 9, the owner, 2026-12-04, issue 713, comment 7406714338,
+        // Q24, "Counts as named")
+        foreach (var typeSlot in slots.Values.Where(t => t.Kind == KeywordSlotKind.Type))
         {
-            if (keyword.TemplateTokens[i] is { Kind: TokenKind.Name } token && slots.TryGetValue(token.Text, out var typeSlot) && typeSlot.Kind == KeywordSlotKind.Type
-                && !NamedByItsPlace(keyword.TemplateTokens, i, inWith: false))
-            {
-                named.Add(token.Text);
-            }
+            named.Add(typeSlot.Name);
         }
 
         foreach (var slot in slots.Values)
         {
             if (!named.Contains(slot.Name))
             {
-                Declared(ErrorIds.Syntax, slot.Line, slot.Kind == KeywordSlotKind.Type
-                    ? $"the type slot `{slot.Name}` is named nowhere in the template of `{keyword.Word.Text}`, its name in the type of an expression slot aside: write `{slot.Name}` where the template writes a type, `{slot.Name} x` or `List<{slot.Name}>` (J2)"
-                    : $"the slot `{slot.Name}` is named nowhere in the template of `{keyword.Word.Text}` (J2)");
+                Declared(ErrorIds.Syntax, slot.Line, $"the slot `{slot.Name}` is named nowhere in the template of `{keyword.Word.Text}` (J2)");
                 keyword.Broken = true;
             }
             else if (seen.GetValueOrDefault(slot.Name) != alone.GetValueOrDefault(slot.Name))
@@ -1292,7 +1289,8 @@ public sealed partial class Parser
                     // J5: evaluated once, where the keyword stands, as an argument is (record section 9, Q2); a slot of an optional part the
                     // use leaves out is evaluated not at all and binds nothing, its name a fresh one that no code declares, so that no name
                     // around the use reaches the template (J5, J7; record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a),
-                    // and comment 7385487426, Q12, "At the declaration")
+                    // and comment 7385487426, Q12, "At the declaration"; for a name the file declares, 2026-12-04, comment 7406714338, Q29,
+                    // "The slot's name always")
                     var bound = table.Fresh(slot.Name);
                     renames[slot.Name] = bound;
                     if (value is Expression given)
@@ -1308,7 +1306,7 @@ public sealed partial class Parser
                     renames[slot.Name] = marker;
                     var block = value as Block ?? new Block(line, [], line); // an optional part the use does not write runs nothing (assumed)
                     Jumps(keyword, slot, block);
-                    blocks[marker] = expansion is null ? block with { Written = true } : block; // J14, QB2: code read from its own text, the file's or a template's where it is declared
+                    blocks[marker] = (expansion is null ? block with { Written = true } : block) with { Given = true }; // J14, QB2: code read from its own text, the file's or a template's where it is declared; J7, Q29: code around the use
                     break;
                 default:
                     renames[slot.Name] = value is Token name ? name.Text : table.Fresh(slot.Name); // J7: a name the use does not give is the template's own
