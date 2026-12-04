@@ -269,6 +269,36 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
+    // a function `g` of the file, which was `syntax` at the read, a function standing where a value does (F11)
+    [InlineData("int g() => 10\n\nkeyword show <int a> [gap <int g>] {\n    print(a + g)\n}\n\nshow 2 gap 3\n", 4, "g")]
+    // a variable `g` of the top-level code
+    [InlineData("int g = 10\nprint(g)\n\nkeyword show <int a> [gap <int g>] {\n    print(a + g)\n}\n\nshow 2 gap 3\n", 5, "g")]
+    // a class `G` of the file, which was `syntax` at the read, a class standing where a value does (K1)
+    [InlineData("class G(int N)\n\nkeyword show <int a> [gap <int G>] {\n    print(a + G)\n}\n\nshow 2 gap 3\n", 4, "G")]
+    // the control: nothing of the file named `g`
+    [InlineData("keyword show <int a> [gap <int g>] {\n    print(a + g)\n}\n\nshow 1\n", 2, "g")]
+    // a member of the slot, read and called, beside a function `g` of the file, which had no such member (V10)
+    [InlineData("data Point(int X)\n\nint g() => 10\n\nkeyword show <int a> [gap <Point g>] {\n    print(a + g.X)\n}\n\nshow 2 gap Point(3)\n", 6, "g")]
+    [InlineData("data Point(int X) {\n    pub int Twice() => X * 2\n}\n\nint g() => 10\n\nkeyword show <int a> [gap <Point g>] {\n    print(a + g.Twice())\n}\n\n"
+        + "show 2 gap Point(3)\n", 8, "g")]
+    // a call of the slot, a function value, beside a function `h` of the file, which the call took
+    [InlineData("int h(int n) => n\n\nkeyword show <int a> [gap <(int) => int h>] {\n    print(a + h(a))\n}\n\nshow 2 gap x => x + 1\n", 4, "h")]
+    public void A_slot_of_a_part_left_out_read_outside_a_group_of_its_part_is_unknown_name_whatever_the_file_declares(string program, int line, string slot)
+    {
+        // J2, J5: the check of each set of parts left out binds no slot of a part it leaves out, so that the template's read of such a slot
+        // outside a group of its part is `unknown-name` at its line in the template, once, its text naming the slot and its part, whatever
+        // the file declares of the slot's name, and each use reports nothing more (record section 9, the owner, 2026-12-03, issue 713,
+        // comment 7385487426, Q12, "At the declaration"); the positive control is the slot read inside the group of its part, beside a
+        // function of the file of its name, which builds
+        var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("unknown-name", line), (error.Id, error.Line));
+        Assert.StartsWith($"`{slot}` is a slot of the optional part `gap`, which a use may leave out: read it inside a group of that part, `[gap ...]`", error.Message, StringComparison.Ordinal);
+        Assert.EndsWith(", where a use leaves out the part `gap` (J2)", error.Message, StringComparison.Ordinal);
+        var control = "int g() => 10\n\nvoid gap(int n) {\n    print(n)\n}\n\nkeyword show <int a> [gap <int g>] {\n    print(a)\n    [gap(a + g)]\n}\n\nshow 2 gap 3\nshow 1\n";
+        Assert.DoesNotContain(Compile(control).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+    }
+
+    [Theory]
     // a group, and two uses, one that writes its part and one that leaves it out: the error is found with every group in the template, and
     // was each use's, at the use's line, twice
     [InlineData("void note(int n) {\n    print(n)\n}\n\nkeyword act <block body> [note <block extra>] {\n    int x = \"a\"\n    print(x)\n    body\n"

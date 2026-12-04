@@ -213,6 +213,13 @@ public sealed partial class Checker
         {
             case NameExpression n:
                 {
+                    if (LeftOutSlot(n.Name, out _))
+                    {
+                        CheckName(n); // J2, J5: a call of a slot of a part left out reads it, whatever function of the file has its name
+                        CheckArgumentsLoosely(c);
+                        return Typed.Error;
+                    }
+
                     var (variable, _) = Lookup(n.Name);
                     if (variable is not null)
                     {
@@ -1640,7 +1647,7 @@ public sealed partial class Checker
             return view; // R19: `AtomicLong.FromPtr(p)`
         }
 
-        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false))
+        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _))
         {
             if (IsUnreadName(n.Name) || ProcessNameAsValue(n.Name, n.Line) || UnreadTypeMember(n.Name, m.Member, m.Line) || TypeParameterMember(n.Name, m.Member, m.Line))
             {
