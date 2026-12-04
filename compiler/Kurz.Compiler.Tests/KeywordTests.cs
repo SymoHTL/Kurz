@@ -243,6 +243,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword shout <type K> <K x> {\n    K y = x\n    print(y.ToUpper())\n}\n\nshout \"abc\"\n", "unknown-name", 3, "`K` has no member `ToUpper`")]
     // assumed: Q16: so `==` takes no two values of `K` (T18), and a map keyed by `K` is not supported (M9), at the template's line
     [InlineData("keyword same <type K> <K x> {\n    K y = x\n    print(y == x)\n}\n\nsame 1\n", "type-mismatch", 3, "`==` takes no `K` and `K`")]
+    // assumed: Q16: nor do `print` and a string's hole take a value of `K`, `no-text` (A4), at the template's line, though the use's `int` has a text
+    [InlineData("keyword say <type K> <K x> {\n    K y = x\n    print(y)\n}\n\nsay 1\n", "no-text", 3, "a `K` has no text to print")]
+    [InlineData("keyword say <type K> <K x> {\n    K y = x\n    print(\"got {y}\")\n}\n\nsay 1\n", "no-text", 3, "a `K` has no text to put into a string")]
     [InlineData("keyword index <type K> <K x> {\n    mut m = Map<K, int>()\n    m[x] = 1\n    print(m.Count)\n}\n\nindex 1\n", "not supported", 2,
         "a map with keys of type `K`")]
     // J7: a variable of the template that takes the type slot's name, at its line (V9; Q28 of issue 713, comment 7398321535)
