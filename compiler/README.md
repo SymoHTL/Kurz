@@ -3072,6 +3072,14 @@ the checker and the emitter read as code written by hand (J3, J4):
   where the use writes the part, and where the use leaves the part out it is evaluated not at all and
   bound to no variable, its name taking a fresh name that no code declares, the template reading it only
   inside a group of its own part, which the check at the declaration holds (J2, J5);
+- each type slot, `<type K>`, which the use writes nowhere, takes a fresh name in the template's tokens
+  and in the types of the expression slots (`Block.TypeSlots`), which the checker binds at the use to the
+  type it infers from the expression slots whose types name it, read again as the arguments of a call
+  whose type parameters are the type slots, as T27 infers a call's (`BindTypeSlots`): two types for one
+  slot are `type-mismatch` and none, `[]` or `null` alone, `cannot-infer` at the use, and the read at the
+  declaration takes it as a type parameter with no limit (`TypeSlotParameters`, T19); a type slot that the
+  type of no expression slot names, or that the template names nowhere, is `syntax` at the slot (J2, J5,
+  J7; issue 713, Q9 (a); assumed: the product pass's defaults, comment 7397062869);
 - the statement that names a block slot is the use's block, and a second statement that names it gets
   a copy; an optional part the use leaves out puts an empty block in the place of its block slot;
 - a group of the template, a `[` whose first word is the first fixed word of an optional part of the
@@ -3164,7 +3172,8 @@ An entry that converts into the item type, or a field's, other than as a constan
 another among them, is `not supported` at the entry.
 
 The parser says `not supported` to a repeated part of a
-pattern, an optional part inside another and a group inside a group (J2), and to a
+pattern, an optional part inside another, a group inside a group, a type slot inside an optional part
+and a limit on a type slot (J2), and to a
 `break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). The
 command has no `expand` (J13), `std/` declares no keyword with `into` and the build reads no package (J14), so the
 entries of a list are the uses of the one file the build reads (J12, Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to
