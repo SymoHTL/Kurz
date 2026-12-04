@@ -800,6 +800,343 @@ items.Add(C(2))
 Count(items)
 ```
 
+### D22 (decided, §4) Named unions
+
+`union Pet(Cat, Dog, Bird)` declares a named union: one type by its name, whose value is a value of
+one of the types it lists, its cases, held in place with its tag as a union written with `|` holds it
+(D9), and whose body, after its cases or none, holds methods (D24), as C# 15's union declaration. The
+owner chose this on 2026-12-03 (issue 720, Q1, "Nominal, with methods"), against an alias for the
+same type, `type Pet = Cat | Dog | Bird`, and against no change. The cases are types declared
+elsewhere, which the union lists by their names, and none is declared inside it (§4, the owner,
+2026-12-03, issue 720, Q6, "Existing types, as C# 15", against cases declared inline too, as Rust's
+enum variants). `union` is a word only at the start of the declaration, before its name, and a name
+everywhere else (L18). A case that names no type is `unknown-name` (V10). A union lists two or more
+types, each once: a case listed twice is the compile error `union-case-twice` at its second listing,
+and a union of one case is `union-one-case` at its declaration, since that case stands for itself. A
+union that lists itself as a case, directly or through other named unions, is `union-cycle` at the
+declaration of the one of them read last, as a value of it would hold itself in place, and a union
+that lists only such a union gets no error of its own, while a union reached again through a field of
+a `data` type is no such cycle *(assumed, §4: Q1 of the product pass of issue 720, comment
+7373853594, and the ids, their lines and the one error of a cycle, which no answer named)*.
+
+Case: [data/named-union.kz](../corpus/data/named-union.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+data Bird(string Song)
+
+union Pet(Cat, Dog, Bird)
+
+string Describe(Pet pet) => match pet {
+    Cat c => "cat {c.Name}"
+    Dog d => "dog {d.Name}"
+    Bird b => "bird {b.Song}"
+}
+
+print(Describe(Cat("Tom")))
+print(Describe(Dog("Rex")))
+print(Describe(Bird("tweet")))
+```
+
+Case: [data/named-union-unknown-case.kz](../corpus/data/named-union-unknown-case.kz)
+```kurz
+data Cat(string Name)
+
+union Pet(Cat, Dgo)
+```
+
+Case: [data/named-union-case-twice.kz](../corpus/data/named-union-case-twice.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog, Cat)
+```
+
+Case: [data/named-union-one-case.kz](../corpus/data/named-union-one-case.kz)
+```kurz
+data Cat(string Name)
+
+union Pet(Cat)
+```
+
+Case: [data/named-union-cycle.kz](../corpus/data/named-union-cycle.kz)
+```kurz
+data Cat(string Name)
+
+union Pet(Cat, Herd)
+union Herd(Pet, Cat)
+```
+
+### D23 (decided, §4, §5) A named union is one type
+
+A named union is a type of its own, by its name. A value of one of its cases goes into it without a
+word wherever the union is required, as a value goes into a union written with `|` (D9), and so does
+a case that a call passes on (O2) into a union that lists the named union, a `NotFound` into
+`User | StoreError` where `StoreError` lists `NotFound`, as Rust's `?` puts an error into an error
+enum through `From` (§5, the owner, 2026-12-03, issue 720, comment 7378527000, "One form", against
+two forms, the name of 2026-10-30 as an alias spread in a signature beside the nominal type). The
+union itself goes only where it is required or into a union that lists it as a case: a
+`Cat | Dog | Bird` where a `Pet` is required, a `Pet` where a `Cat | Dog | Bird` or a `Cat` is
+required, and one named union where another of the same cases is required are `type-mismatch` (T1).
+The owner chose this on 2026-12-03 (issue 720, Q4, "Strictly nominal"), as in C# 15 and Rust,
+against case by case, by D9's rules. A call whose result is a named union gives it whole, one value
+as a `data` value is, and never a list of outcomes whose first case is the success (O1): the outcomes
+beside it are written with `|`, `Pet | NotFound` (§4, the owner, 2026-12-03, issue 720, Q5, "One
+value", against a list of outcomes). A variable whose written type lists a named union keeps of a call's
+cases only those it names (O4): `User | StoreError v = Find(1)`, where `Find` gives `User | NotFound`, keeps
+the `User` and passes the `NotFound` on to the caller (§4, the owner, 2026-12-03, issue 720, comment
+7381775391, "Passed on", against keeping it inside `StoreError`). To use it as one of its cases, `match` it (C4), and the `match`
+lists every case (O8). Over a union that lists a named union, the named union is one case: its arm
+names it and a `match` on the arm's value reaches its cases, `StoreError e => match e { ... }`, and
+an arm of one of its cases there is `type-mismatch` (§4, the owner, 2026-12-03, issue 720, Q7, "One
+case, Rust's nesting", against arms that look through it). `==` between two values of one named union
+compares as between two values of a union (D3), the case and then the value of the case, and between
+a named union and a value of one of its cases is `type-mismatch`, as for a union written with `|`;
+the text of its value is the text of its case (A4); a union that lists a named union keeps it as one
+case; and `Pet?` and `List<Pet>` are as of any type (N1, T17) *(assumed, §4: Q3, Q8, Q9 and Q11 of
+the product pass of issue 720, comment 7373853594)*.
+
+Case: [data/named-union-case-goes-in.kz](../corpus/data/named-union-case-goes-in.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog)
+
+Pet Adopt(bool quiet) {
+    if quiet {
+        return Cat("Tom")
+    }
+
+    return Dog("Rex")
+}
+
+Pet first = Cat("Kit")
+List<Pet> pets = [first, Adopt(true), Adopt(false), Dog("Max")]
+for pet in pets {
+    match pet {
+        Cat c => print("cat {c.Name}")
+        Dog d => print("dog {d.Name}")
+    }
+}
+```
+
+Case: [data/named-union-passed-on.kz](../corpus/data/named-union-passed-on.kz)
+```kurz
+data User(string Name)
+data NotFound
+data Rejected(string Why)
+
+union StoreError(NotFound, Rejected)
+
+User | NotFound Find(int key) {
+    if key == 1 {
+        return User("ann")
+    }
+
+    return NotFound
+}
+
+// the `NotFound` that `Find` gives is passed on into `StoreError` without a word (D23)
+User | StoreError Get(int key) {
+    if key < 0 {
+        return Rejected("negative")
+    }
+
+    user = Find(key)
+    return user
+}
+
+for id in [1, 2, -1] {
+    match Get(id) {
+        User u => print(u.Name)
+        StoreError e => match e {
+            NotFound => print("not found")
+            Rejected r => print("rejected: {r.Why}")
+        }
+    }
+}
+```
+
+Case: [data/named-union-kept-by-name.kz](../corpus/data/named-union-kept-by-name.kz)
+```kurz
+data User(string Name)
+data NotFound
+data Rejected(string Why)
+
+union StoreError(NotFound, Rejected)
+
+User | NotFound Find(int key) {
+    if key == 1 {
+        return User("ann")
+    }
+
+    return NotFound
+}
+
+// `v` names `User` of `Find`'s cases, so a `NotFound` goes on to the caller of `Load` (D23, O4)
+User | StoreError Load(int key) {
+    User | StoreError v = Find(key)
+    print("kept {key}")
+    return v
+}
+
+for id in [1, 2] {
+    match Load(id) {
+        User u => print(u.Name)
+        StoreError e => match e {
+            NotFound => print("passed on")
+            Rejected r => print(r.Why)
+        }
+    }
+}
+```
+
+Case: [data/named-union-equal-text.kz](../corpus/data/named-union-equal-text.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog)
+
+Pet a = Cat("Tom")
+Pet b = Cat("Tom")
+Pet c = Dog("Tom")
+print(a == b)
+print(a == c)
+print(a)
+print("held: {c}")
+```
+
+Case: [data/named-union-nominal.kz](../corpus/data/named-union-nominal.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog)
+
+Cat | Dog loose = Cat("Tom")
+Pet pet = loose
+print(pet)
+```
+
+Case: [data/named-union-arm-of-a-case.kz](../corpus/data/named-union-arm-of-a-case.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+data NotFound
+
+union Pet(Cat, Dog)
+
+Pet | NotFound Find(bool found) {
+    if found {
+        return Cat("Tom")
+    }
+
+    return NotFound
+}
+
+match Find(true) {
+    Dog d => print(d.Name)
+    Pet p => print(p)
+    NotFound => print("none")
+}
+```
+
+Case: [data/named-union-equal-case.kz](../corpus/data/named-union-equal-case.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog)
+
+Pet pet = Cat("Tom")
+print(pet == Cat("Tom"))
+```
+
+### D24 (decided, §4) The methods of a named union
+
+The body of a named union holds methods, `pub` or seen inside the union alone as any member is (F9),
+and a method reaches the case of the union's value by a `match` on `this`, which lists every case
+(O8); inside the body a method calls another by its name alone, as in a class body (K7). A member
+that every case has is no member of the union: `pet.Name`, where each case has a `Name`, is a
+compile error (§4, the owner, 2026-12-03, issue 720, comment 7374070073, Q2, "match on this", as
+Rust's `match self` and C# 15's `switch` over the union's value, against a member common to every
+case called on the union itself), `type-mismatch` *(assumed, §4: the id, which no answer named)*. A named union has no field, so a field in its body is the compile
+error `syntax`, and its methods read `this` and never change it *(assumed, §4: no field, as the body
+of a C# 15 union has no instance field, and the id, as for text no rule gives a meaning (E4), which
+no answer named)*.
+
+Case: [data/named-union-method.kz](../corpus/data/named-union-method.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name, int Age)
+
+union Pet(Cat, Dog) {
+    pub string Describe() => match this {
+        Cat c => "cat {c.Name}"
+        Dog d => "dog {d.Name} of {d.Age}"
+    }
+
+    pub string Twice() => "{Describe()} and {this.Describe()}"
+}
+
+Pet dog = Dog("Rex", 3)
+Pet cat = Cat("Tom")
+print(dog.Describe())
+print(cat.Twice())
+```
+
+Case: [data/named-union-common-member.kz](../corpus/data/named-union-common-member.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog)
+
+Pet pet = Cat("Tom")
+print(pet.Name)
+```
+
+Case: [data/named-union-private-method.kz](../corpus/data/named-union-private-method.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog) {
+    string Secret() => match this {
+        Cat c => c.Name
+        Dog d => d.Name
+    }
+}
+
+Pet pet = Cat("Tom")
+print(pet.Secret())
+```
+
+Case: [data/named-union-field.kz](../corpus/data/named-union-field.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog) {
+    int Legs = 4
+}
+```
+
+Case: [data/named-union-match-this-not-exhaustive.kz](../corpus/data/named-union-match-this-not-exhaustive.kz)
+```kurz
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog) {
+    pub string Describe() => match this {
+        Cat c => "cat {c.Name}"
+    }
+}
+```
+
 ### D10 (assumed, §4) Small values are plain values
 
 A small `data` value is compiled as a plain value without a reference count, automatically.

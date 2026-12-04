@@ -196,6 +196,9 @@ public static class ErrorIds
     public const string ThrowNeedsValue = "throw-needs-value";
     public const string BreakOutsideLoop = "break-outside-loop";
     public const string BreakValue = "break-value";
+    public const string UnknownLabel = "unknown-label";
+    public const string LabelNotLoop = "label-not-loop";
+    public const string DuplicateLabel = "duplicate-label";
     public const string UnknownEscape = "unknown-escape";
     public const string StaticState = "static-state";
     public const string StaticMismatch = "static-mismatch";
@@ -215,6 +218,9 @@ public static class ErrorIds
     public const string OverrideMut = "override-mut";
     public const string DefaultNotConstant = "default-not-constant";
     public const string BaseCycle = "base-cycle";
+    public const string UnionCaseTwice = "union-case-twice"; // D22
+    public const string UnionOneCase = "union-one-case"; // D22
+    public const string UnionCycle = "union-cycle"; // D22
     public const string KindNotRead = "kind-not-read";
     public const string ConstAssertFailed = "const-assert-failed";
     public const string VoidTypeArgument = "void-type-argument";

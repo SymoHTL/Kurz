@@ -1,0 +1,15 @@
+// expect: error not-visible at 15
+// rules: D24
+
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog) {
+    string Secret() => match this {
+        Cat c => c.Name
+        Dog d => d.Name
+    }
+}
+
+Pet pet = Cat("Tom")
+print(pet.Secret())

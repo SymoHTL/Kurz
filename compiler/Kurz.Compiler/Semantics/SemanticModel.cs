@@ -558,10 +558,12 @@ public sealed class SemanticModel
     private readonly HashSet<VariableSymbol> movedVariables = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<ForInStatement> takingLoops = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<LoopName, ForInStatement> secondNames = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Statement, int> jumpDepths = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypePattern, KurzType> patterns = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<FunctionDeclaration, FunctionSymbol> functions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<ExternFunction, FunctionSymbol> cFunctions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypeDeclaration, DataSymbol> dataTypes = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<TypeDeclaration, UnionSymbol> unions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<MemberAccess, KurzType> chainMembers = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<CallExpression, ChainCall> chainCalls = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TestDeclaration, FunctionSymbol> tests = new(ReferenceEqualityComparer.Instance);
@@ -745,6 +747,12 @@ public sealed class SemanticModel
         _ => null,
     };
 
+    /// <summary>
+    /// C12: how many loops a <c>break</c> or a <c>continue</c> crosses before the loop it leaves or goes on with, which its label names:
+    /// 0 for the loop around it, which a jump without a label takes.
+    /// </summary>
+    public int JumpDepth(Statement jump) => jumpDepths.GetValueOrDefault(jump);
+
     /// <summary>The arguments written after <c>move</c> that the check passed, for a reader of the model.</summary>
     public IReadOnlyCollection<Expression> Moves => moves;
 
@@ -772,6 +780,12 @@ public sealed class SemanticModel
 
     /// <summary>The symbol of every data type the file declares.</summary>
     internal IEnumerable<DataSymbol> DataTypes => dataTypes.Values;
+
+    /// <summary>The symbol of a declaration of a named union (D22).</summary>
+    public UnionSymbol UnionOf(TypeDeclaration declaration) => unions.TryGetValue(declaration, out var u) ? u : throw Missing($"union `{declaration.Name}`", declaration.Line);
+
+    /// <summary>The symbol of every named union the file declares (D22).</summary>
+    internal IEnumerable<UnionSymbol> Unions => unions.Values;
 
     /// <summary>The statements of the file's top level, in their order: the code of the root actor (O6), declarations among them.</summary>
     internal IReadOnlyList<Statement> TopLevel { get; private set; } = [];
@@ -834,6 +848,18 @@ public sealed class SemanticModel
 
     /// <summary>J2: a <c>parallel</c> block of such a copy, which sets no <see cref="Splits"/>, while one of a use's expansion sets it.</summary>
     internal void RecordStandIn(Block block) => standInBlocks.Add(block);
+
+    private readonly HashSet<CallExpression> rootJobs = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// J15: the construction of the job of a use of <c>every</c>, which its template spawns, the root its supervisor wherever the code
+    /// that spawns it runs, the child of an <c>attempt</c> or of a statement of a <c>parallel</c> block among it, so that the job outlives
+    /// that child (record section 10, the owner, 2026-12-03, issue 39, comment 7372074277, B1, "Root's job"; <c>Emitter.EmitActorSpawn</c>).
+    /// </summary>
+    internal void RecordRootJob(CallExpression construction) => rootJobs.Add(construction);
+
+    /// <summary>J15: whether <paramref name="construction"/> builds such a job (<see cref="RecordRootJob"/>).</summary>
+    public bool IsRootJob(CallExpression construction) => rootJobs.Contains(construction);
 
     /// <summary>K18: whether the expression, a name inside the class or <c>T.F</c>, reads a <c>static</c> field, whose constant a read gives.</summary>
     public bool IsStaticField(Expression read, out StaticFieldSymbol field) => staticFields.TryGetValue(read, out field!);
@@ -946,6 +972,8 @@ public sealed class SemanticModel
 
     internal void RecordSecondName(ForInStatement loop) => secondNames[loop.Second!] = loop;
 
+    internal void RecordJumpDepth(Statement jump, int depth) => jumpDepths[jump] = depth;
+
     internal void RecordPattern(TypePattern pattern, KurzType type) => patterns[pattern] = type;
 
     internal void RecordFunction(FunctionDeclaration declaration, FunctionSymbol symbol) => functions[declaration] = symbol;
@@ -974,6 +1002,8 @@ public sealed class SemanticModel
     internal void RecordCFunction(ExternFunction declaration, FunctionSymbol symbol) => cFunctions[declaration] = symbol;
 
     internal void RecordDataType(TypeDeclaration declaration, DataSymbol symbol) => dataTypes[declaration] = symbol;
+
+    internal void RecordUnion(TypeDeclaration declaration, UnionSymbol symbol) => unions[declaration] = symbol;
 
     internal void RecordChainMember(MemberAccess access, KurzType member) => chainMembers[access] = member;
 

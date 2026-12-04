@@ -1104,10 +1104,12 @@ public sealed partial class Emitter
 
         if (to is UnionType union)
         {
-            if (from is UnionType source)
+            if (from is UnionType { Named: null } source)
             {
                 return ConvertUnion(value, source, union, line);
             }
+
+            // D23: a value of a case goes into its case, a named union whole into the case that is it, as Rust's `From` wraps it
 
             var c = Types.CasesFor(from, union.Cases).Single();
             return MakeUnion(union, c, Convert(value, from, c, line));

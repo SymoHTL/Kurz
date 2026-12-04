@@ -110,9 +110,9 @@ public sealed partial class Checker
 
         var result = CallResult(c, expected);
         CallRan(c); // N9: a call can assign a `mut` field through another reference (K2) and free the target of a `weak` one (R3)
-        if (result.IsError || result.Type is not UnionType u || Types.NonNull(u) is not null || keepCases && (expected is null || Types.KeepsCases(expected, u)))
+        if (result.IsError || result.Type is not UnionType { Named: null } u || Types.NonNull(u) is not null || keepCases && (expected is null || Types.KeepsCases(expected, u)))
         {
-            return result; // N8: a `T?` is no outcome list, and a call that returns one yields it whole
+            return result; // N8: a `T?` is no outcome list, and a call that returns one yields it whole; D23: so does a named union, one value
         }
 
         if (model.HasCall(c) && model.CallOf(c).Kind is CallKind.FileLines or CallKind.StdinLines)
@@ -576,6 +576,22 @@ public sealed partial class Checker
     }
 
     /// <summary>
+    /// J15: whether a use of <c>every</c> in the code that <paramref name="f"/> reads starts a job: the top-level code, a block of it among
+    /// it (record section 10, the owner, 2026-12-03, issue 39, comment 7372015498, F1, "Builds"); the block of an <c>attempt</c> that
+    /// stands where a use starts a job, the block of another such <c>attempt</c> among them, whose job the root supervises as it does
+    /// the top-level code's (B1 there, "Top-level code", and comment 7372074277, "Root's job"; assumed: the build's reading of a block
+    /// in a block), but for the block of an <c>attempt</c> of <c>retry</c>'s template, which runs the body of a use up to its count of
+    /// times (comment 7356547731, "Top level only"); and a keyword's template read where the keyword is declared, whose every use
+    /// decides it where the use stands (B1).
+    /// </summary>
+    private bool StartsJobs(Frame f) => f switch
+    {
+        { IsTopLevel: true, Class: null } or { Template: true } => true,
+        { Attempt: { } a, Outer: { } outer } => !retryFirsts.ContainsKey(a) && StartsJobs(outer),
+        _ => false,
+    };
+
+    /// <summary>
     /// J14: the call of <c>RetryCount(times)</c> that the template of <c>retry</c> makes, a function of <c>std/</c> with no <c>pub</c>, which
     /// no file names and which its keyword's template reaches all the same (record section 9, the owner, issue 667, comment 7338241330,
     /// Q9, "No `pub`"), lowered where it stands, so that a count under 1 is <c>retry-count</c> at the use's file and line (section 9, the
@@ -598,7 +614,7 @@ public sealed partial class Checker
 
         if (std.classes.TryGetValue(name, out var actor) && actor.IsActor)
         {
-            if (frame is not { IsTopLevel: true, Class: null })
+            if (!StartsJobs(frame))
             {
                 // section 10: a use stands in the top-level code alone, so that one in a function, a method, a lambda or a block that runs
                 // apart, the body of another `every` or of `retry` among them, is not read (the owner, 2026-12-02, issue 39, comment
@@ -609,6 +625,7 @@ public sealed partial class Checker
                 return Typed.Error;
             }
 
+            model.RecordRootJob(c); // B1: the root supervises the job wherever the code that spawns it runs
             return SpawnRequired(actor, c) ? Typed.Error : CheckClassConstruction(actor, c, expected); // U2: the job of `every`
         }
 
@@ -1806,6 +1823,11 @@ public sealed partial class Checker
             return CallDataMethod(dataType, m, c, null); // D16
         }
 
+        if (target.Type is UnionType { Named: { } namedUnion } && UnionDeclares(namedUnion, m.Member))
+        {
+            return CallUnionMethod(namedUnion, m, c, null); // D24
+        }
+
         if (target.Type is InterfaceType face)
         {
             return CallInterfaceMethod(face, m, c); // K6, K7
@@ -2723,7 +2745,7 @@ public sealed partial class Checker
             var call = a.Mut ? null : Unwrap(a.Value) as CallExpression;
             var typed = CheckExpression(a.Value, null, keepCases: call is not null);
             UnionType? whole = null;
-            if (call is not null && !typed.IsError && typed.Type is UnionType u && Types.NonNull(u) is null)
+            if (call is not null && !typed.IsError && typed.Type is UnionType { Named: null } u && Types.NonNull(u) is null)
             {
                 // O4: the call's whole result, which Commit keeps where the parameter picked is a written union and unwraps elsewhere (O2)
                 whole = u;
@@ -2860,7 +2882,7 @@ public sealed partial class Checker
                 Push();
                 var typed = CheckExpression(item, null, keepCases: true);
                 Pop(commit: false);
-                if (!typed.IsError && typed.Type is UnionType u && Types.NonNull(u) is null && !Types.IsVoid(u.Cases[0]))
+                if (!typed.IsError && typed.Type is UnionType { Named: null } u && Types.NonNull(u) is null && !Types.IsVoid(u.Cases[0]))
                 {
                     whole = u;
                 }
@@ -3312,7 +3334,7 @@ public sealed partial class Checker
                     // type parameter, is read through that case first (the owner, 2026-11-01, "Same shape first"; every shape read here,
                     // assumed, section 5)
                     var bare = (TypeParameterType)u.Cases.First(c => c is TypeParameterType);
-                    IEnumerable<KurzType> cases = argument is UnionType ua ? ua.Cases : [argument];
+                    IEnumerable<KurzType> cases = argument is UnionType { Named: null } ua ? ua.Cases : [argument]; // D23: a named union is one value
                     var rest = new List<KurzType>();
                     foreach (var c in cases.Where(c => !u.Cases.Any(w => Types.Same(w, c))))
                     {

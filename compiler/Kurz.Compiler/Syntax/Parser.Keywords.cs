@@ -1226,7 +1226,7 @@ public sealed partial class Parser
                     renames[slot.Name] = marker;
                     var block = value as Block ?? new Block(line, [], line); // an optional part the use does not write runs nothing (assumed)
                     Jumps(keyword, slot, block);
-                    blocks[marker] = block;
+                    blocks[marker] = expansionDepth == 0 ? block with { Written = true } : block; // J14, QB2: the file's own code
                     break;
                 default:
                     renames[slot.Name] = value is Token name ? name.Text : table.Fresh(slot.Name); // J7: a name the use does not give is the template's own

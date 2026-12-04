@@ -17,7 +17,7 @@ public sealed partial class Checker
     internal static KurzType Ensured(KurzType result) => Outcomes(result)?.Cases[0] ?? result;
 
     /// <summary>I4 with O1 and N8: the result of a function with outcomes, a union written as its result that is no <c>T?</c>; null for any other.</summary>
-    internal static UnionType? Outcomes(KurzType result) => result is UnionType u && Types.NonNull(u) is null ? u : null;
+    internal static UnionType? Outcomes(KurzType result) => result is UnionType { Named: null } u && Types.NonNull(u) is null ? u : null; // D23: a named union is one value
 
     /// <summary>I1 to I4: the clauses of a function of the file or of a method, once its parameters are declared, <c>this</c> among them.</summary>
     private void CheckContracts(FunctionSymbol f, FunctionDeclaration d) => CheckClauses(d.Name, d.Contracts, f.ReturnType, f.Parameters);

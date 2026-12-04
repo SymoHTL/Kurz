@@ -73,7 +73,11 @@ public sealed partial class Emitter
     /// <c>ActorNew</c> takes the actor's number, its slot and its place under its supervisor, so that such a raise takes none of them
     /// (section 6, the owner, 2026-11-21, #519, comment 7060155980, "T82 1", the heap freed whole and the arguments that can wait
     /// assumed there, and "T87 3", the first crossing argument's own raise assumed there); a case propagated out of a later argument
-    /// frees it as a message's heap of its own (<see cref="EndHeaps"/>).
+    /// frees it as a message's heap of its own (<see cref="EndHeaps"/>). The job of a use of <c>every</c> is the root's wherever the
+    /// code that spawns it runs (J15, <see cref="SemanticModel.IsRootJob"/>): its block of a restart stands in the heap the runtime's
+    /// <c>JobSideHeap</c> gives, which outlives the child of an <c>attempt</c> or of a statement of a <c>parallel</c> block that spawns
+    /// it, and the root becomes its supervisor once its constructor ran (the runtime's <c>PerBuilt</c>), so that the end of that child
+    /// ends no job (record section 10, the owner, 2026-12-03, issue 39, comment 7372074277, B1, "Root's job").
     /// </summary>
     private string EmitActorSpawn(SpawnExpression s)
     {
@@ -81,7 +85,8 @@ public sealed partial class Emitter
         var symbol = ((ClassType)info.Target!).Symbol;
         var block = layout.ClassBlock(symbol);
         var stack = StackOf(symbol);
-        var supervisor = fn.Value($"call ptr {StdFunction("HeapCurrent")}()");
+        var job = Model.IsRootJob(s.Call);
+        var supervisor = fn.Value($"call ptr {(job ? RuntimeFunction("JobSideHeap") : StdFunction("HeapCurrent"))}()");
         string? heap = null;
         string? left = null;
         var listed = false;
@@ -125,7 +130,7 @@ public sealed partial class Emitter
             _ => "null",
         });
         fn.Emit($"call ptr {RuntimeFunction("Building")}(ptr {fn.Value($"load ptr, ptr {building}")})");
-        fn.Emit($"call void {RuntimeFunction("ActorBuilt")}(ptr {state})");
+        fn.Emit($"call void {RuntimeFunction(job ? "PerBuilt" : "ActorBuilt")}(ptr {state})");
         fn.Emit($"call ptr {StdFunction("HeapUse")}(ptr {fn.Value($"load ptr, ptr {spawner}")})");
         return Reference(state);
     }

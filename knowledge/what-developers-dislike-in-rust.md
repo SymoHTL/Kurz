@@ -69,7 +69,7 @@ Before a design change, name the finding it meets (knowledge/diagram-design-chan
 ## 9. Error handling needs two crates and a choice in every crate
 
 - Evidence: the charter of the Rust Error Handling Project Group (https://github.com/rust-lang/project-error-handling/blob/master/CHARTER.md): "Use enums for types representing multiple failure cases that may need to be handled." and "Convert to a reporting type when the error is no longer expected to be handled beyond reporting e.g. `anyhow::Error` or `eyre::Report` or when trait object + downcast error handling is preferable."
-- Kurz: answered: "Named unions", section 5 of the record. Before the answers: OPEN.
+- Kurz: answered: "Named unions" (2026-10-30), replaced by "One form" (2026-12-03, issue 720, comment 7378527000): a named union of section 4 names the cases that pass through a function, section 5 of the record. Before the answers: OPEN.
 
 ## 10. A small standard library, crates for everything, and the supply-chain risk
 
