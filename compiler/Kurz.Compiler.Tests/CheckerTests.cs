@@ -2019,14 +2019,20 @@ public sealed class CheckerTests
         Clean("void Note() {\n}\nmut n = 0\nloop {\n    n = n + 1\n    if n == 2 {\n        break Note()\n    }\n    break n\n}");
 
         // a `Crashed` that such a `break` of an `attempt` with no `else` leaves stays a case no arm lists, `unlisted-case` at the `break`,
-        // in a function of any success type whose return type does not list it (O3, O1), while a function whose return type lists it, a
-        // `void` one among them, passes it on (O2) (assumed: the build's reading beyond the top level and the `void` function with no case
-        // listed that Q3 of that comment named)
+        // in a `void` function, one that lists other cases and not that `Crashed` among them (O3, O1; Q3 of that comment), and in a function
+        // of any other success type whose return type does not list it (O3, O1; assumed: the build's reading beyond the top level and the
+        // `void` function that Q3 named), while a function whose return type lists it passes it on (O2), a `void | Crashed<...>` one among
+        // them, which narrows Q3's `void` function (assumed: the build's reading), and a `Crashed` listed with other type arguments,
+        // narrower or wider, is no case that is its type, widens into it or derives from it (O3; assumed: Q13 of the product pass, issue
+        // 39, comment 7394845821)
         const string boom = "data Bad(string Why)\n\nvoid Boom() {\n    throw Bad(\"boom\")\n}\n\n";
         Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "int Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nprint(Count())\n"));
         Assert.Empty(ErrorsSeeingStd(boom + "int | Crashed<Bad | RuntimeError> Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nr = Count() else {\n    Crashed<Bad | RuntimeError> c => 0\n}\nprint(r)\n"));
         Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "void Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun()\n"));
         Assert.Empty(ErrorsSeeingStd(boom + "void | Crashed<Bad | RuntimeError> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad | RuntimeError> c => print(0)\n}\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 11)], ErrorsSeeingStd(boom + "data NotFound\n\nvoid | NotFound Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    NotFound => print(0)\n}\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "void | Crashed<Bad> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad> c => print(0)\n}\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 11)], ErrorsSeeingStd(boom + "data Other\n\nvoid | Crashed<Bad | RuntimeError | Other> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad | RuntimeError | Other> c => print(0)\n}\n"));
     }
 
     [Fact]
@@ -2217,18 +2223,21 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Syntax, 12)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => {\n            print(1)\n        }\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
 
         // with another success type and one arm an expression, the `match` is a value, and each arm that gives none is `syntax` at that
-        // arm: a call with a `void` success (O10), so that every arm of a `match` of such calls is, and a block (C9)
+        // arm: a call with a `void` success (O10), so that every arm of a `match` of such calls is, a block and a statement, an assignment
+        // here (C9)
         Assert.Equal([(ErrorIds.Syntax, 13), (ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => print(1)\n        else => print(2)\n    }\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => print(2)\n    }\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "mut k = 0\nx = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => k = 2\n    }\n}\nprint(x + k)"));
 
         // B4 (the owner, 2026-12-03, issue 39, comment 7372015498, "Every depth"): a `match` that opens an arm of that `match` reads the
         // same at depth two: with a `void` success, an arm of it that is a value is `syntax` at that arm; with another success type and
         // blocks at every depth, `syntax` at the line of the outer `match`; and an inner `match` with one arm a value is a value, whose
-        // block arm is `syntax` at that arm (C9)
+        // block arm is `syntax` at that arm (C9), and so is its arm that is a call with a `void` success (O10)
         Assert.Equal([(ErrorIds.Syntax, 14)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => print(2)\n        }\n        else => print(3)\n    }\n}"));
         Assert.Equal([(ErrorIds.Syntax, 12)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => {\n                print(1)\n            }\n            else => {\n                print(2)\n            }\n        }\n        else => {\n            print(3)\n        }\n    }\n}\nprint(x)"));
         Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => {\n                print(2)\n            }\n        }\n        else => 7\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => print(2)\n        }\n        else => 7\n    }\n}\nprint(x)"));
 
         // the positive controls: every arm a value of the success type, at depth one and at depth two
         Clean(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => 6\n    }\n}\nprint(x)");

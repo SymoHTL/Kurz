@@ -1,6 +1,6 @@
 ---
 name: an-edit-runs-the-checks-again
-description: Trap of 2026-12-02 and 2026-12-03 - an edit of a pull request's title or description starts gates, compiler-windows and compiler-arm again on the same head, since the pull_request types of each hold edited; a cancel of such a set, the latest on its head, left cancelled runs of gates and compiler-windows on a head whose first runs of both had passed, and the merge read them red, while two sets that an edit and a Ready start in one second are ordered one way by their run numbers and the other by their check runs' ids. Let the set an edit starts run where no later second's set follows it, and cancel none of two sets of one second
+description: Trap of 2026-12-02 and 2026-12-03 - an edit of a pull request's title or description starts gates, compiler-windows and compiler-arm again on the same head, since the pull_request types of each hold edited; a cancel of such a set, the latest on its head, left cancelled runs of gates and compiler-windows on a head whose first runs of both had passed, and the merge read them red, while for two sets that an edit and a Ready start in one second no record shows which the merge reads as the latest (on 716 their run numbers and their check runs' ids ordered them in opposite ways). Let the set an edit starts run where no later second's set follows it, and cancel none of two sets of one second
 metadata:
   type: feedback
 ---
@@ -39,7 +39,7 @@ every cancelled set. On 2026-12-03 an edit of pull request 719's description sta
 merge, read at 06:43, read `gates` from the Ready's run (`gates=failed`, its one FAIL `pr-findings`),
 not from the cancel.
 
-Two sets can start in one second, and then the forge's orders disagree. On 2026-12-03 at 02:36:00 an
+Two sets can start in one second, and then the forge's orders can disagree. On 2026-12-03 at 02:36:00 an
 edit of pull request 716's description and its Ready, sent back to back, started `gates`,
 `compiler-windows` and `compiler-arm` twice on head `182277d8`: `gates` runs 47021004314 and
 47021004332 are both of the event `pull_request`, on the same head, with the same title, at
@@ -47,8 +47,14 @@ attempt 1, created in the same second, and the runs API names no action of the e
 `ready_for_review`. Their run numbers, 3743 and 3744, and their run ids put 47021004332 last, while
 the ids of their check runs put it first, 143962379970 against 143962380073, both started at
 02:36:03 (read 2026-12-03 with `gh api repos/SymoHTL/Kurz/actions/runs/<id>` and `gh api
-repos/SymoHTL/Kurz/commits/182277d8/check-runs?check_name=gates`). Which of the two the merge reads
-as the latest is shown by neither list, so a cancel risks the trap of 711. Neither was cancelled,
+repos/SymoHTL/Kurz/commits/182277d8/check-runs?check_name=gates`). The one record of the order the
+merge reads is 719's: its dry run read the `gates` check run created last, 144040673767 of the Ready's
+run 47044462621, started at 05:41:55, five seconds after 144040637318 of the edit's run 47044451737,
+and there the run numbers, the run ids and the ids of the check runs all put the Ready's run last
+(read 2026-12-04 with `gh api repos/{owner}/{repo}/commits/90df03c1/check-runs?check_name=gates&filter=all`),
+so that record does not show which of those orders the merge follows where they disagree. On 716
+the ids of the check runs would make 47021004314 the latest and the run numbers 47021004332, so a
+cancel of either risks the trap of 711. Neither was cancelled,
 and both ran to their end, which cost runner time alone.
 
 What starts a set (read 2026-12-03): the `pull_request` trigger of `gates.yml`, `compiler-windows.yml`
@@ -60,15 +66,17 @@ review cap needs it green (`CLAUDE.md`, the rule on merging over red), and the d
 
 **How to apply:**
 
-- After an edit of the title or the description that no Ready, reopen or push follows, let the set
-  it starts run: it is the latest set on the head, and a cancel of it leaves cancelled runs where the
-  merge reads the head's checks. Where such an event starts a set in a later second, as on 712 and
-  719, the edit's set may be cancelled: the merge reads the later set.
-- Two sets on one head in one second, an edit's and a Ready's: cancel neither, since the run numbers
-  and the ids of the check runs order them in opposite ways.
+- After an edit of the title or the description that no later second's set follows, one that a
+  Ready, a reopen, a push or another edit starts, let the set it starts run: it is the latest set on
+  the head, and a cancel of it leaves cancelled runs where the merge reads the head's checks. Where
+  such a set starts in a later second, as on 712 and 719, the edit's set may be cancelled: the merge
+  reads the later set.
+- Two sets on one head in one second, an edit's and a Ready's: cancel neither, since for sets of one
+  second no record shows which order the merge reads, the one record, 719's, being of sets whose
+  orders agreed; on 716 (2026-12-03) the run numbers and the ids of the check runs ordered that one
+  pair in opposite ways.
 - A cancelled run of `gates` or `compiler-windows` on a head whose earlier run of the same name
   passed: run `gh run rerun <id>` once for each cancelled run, and read each run's end before the
   merge. On 711 both such runs ended cancelled again, for a cause no record names, and the pull
-  request merged at a new head after it took `main` again: where a rerun ends cancelled, look for a
-  newer head or a newer set on the same head first (`gh run list --commit <sha>`), and where there is
-  neither, take `main` again, as 711 did, rather than a second rerun.
+  request merged at a new head after it took `main` again: where a rerun ends cancelled, read what
+  cancelled it before a second rerun.
