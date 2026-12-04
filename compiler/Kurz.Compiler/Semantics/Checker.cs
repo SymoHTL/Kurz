@@ -2422,13 +2422,18 @@ public sealed partial class Checker
 
         if (unions.TryGetValue(n.Name, out var union))
         {
+            if (union.Refused)
+            {
+                return Types.Error; // D22: a union whose declaration was refused carries no error of its own, its type arguments none (E1)
+            }
+
             if (n.TypeArguments.Count > 0)
             {
                 Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (D22, T19)");
                 return Types.Error;
             }
 
-            return union.Refused ? Types.Error : union.Type; // D22; a union whose declaration was refused carries no error of its own (E1)
+            return union.Type; // D22
         }
 
         if (IsUnreadType(n.Name))

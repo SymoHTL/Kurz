@@ -3690,7 +3690,8 @@ not declare is `unknown-name` as after a type without a body (V10), and a method
 call, and `equal by` (K8); of a named union (D22, D24), type parameters, whose reading follows T17's, a case that
 is `void`, a nullable type, a `weak` type or a union written with `|`, which no answer names, and of its body a
 constructor, a property, a method marked `mut`, `static` or another modifier but `pub`, a method with type parameters of
-its own, one named `Text`, `Equals` or `GetHashCode`, and a method named without a call, each as of a `data` body, and
+its own and one named `Text`, `Equals` or `GetHashCode`, which section 14 leaves open, and a method named without a call,
+as of a `data` body, and
 of `attempt { ... }` a block whose value is a named union, as one whose value is a union; among the bases of a `data` type a class or an interface
 (chapter 7, K10), the explicit form of inheritance (K17) and a
 generic data type (T19), each of which leaves the data type, and every data type derived from it,

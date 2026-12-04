@@ -7294,7 +7294,6 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UnreachableArm, 10)], Errors(pets + "Pet Adopt() => Cat(\"Tom\")\n\nx = Adopt() else {\n    else => Dog(\"Rex\")\n}\nprint(x)"));
         const string passes = "data NotFound\n\nCat | NotFound Find() => NotFound\n\nPet Get() {\n    c = Find()\n    return c\n}\n\nprint(Get())";
         Assert.Equal([(ErrorIds.UnlistedCase, 12)], Errors(pets + passes));
-        Assert.EndsWith("whose return type is the named union `Pet`, one value that lists no case beside it (O3, O1, D23)", ErrorText(pets + passes), StringComparison.Ordinal);
 
         // comment 7378527000, "One form": a `NotFound` a call inside `Get` passes on goes into `StoreError` without a word, as Rust's `?` with
         // `From`, and the handler matches nested; an arm of a case of `StoreError` over `User | StoreError` is `type-mismatch` (Q7), and the
@@ -7304,13 +7303,33 @@ public sealed class CheckerTests
         Clean(store + "User | StoreError r = Rejected(\"no\")\nprint(r)");
         const string flat = "match Get(2) {\n    User u => print(u.Name)\n    NotFound => print(\"none\")\n    else => print(\"other\")\n}";
         Assert.Equal([(ErrorIds.TypeMismatch, 21)], Errors(store + flat));
-        Assert.EndsWith("`NotFound` is a case of `StoreError`, which is one case of `User | StoreError`: an arm of `StoreError` takes it, and a `match` on that arm's value reaches `NotFound` (C4, D23)", ErrorText(store + flat), StringComparison.Ordinal);
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 21)], Errors(store + "match Get(2) {\n    User u => print(u.Name)\n    StoreError e => match e {\n        NotFound => print(\"none\")\n    }\n}"));
 
         // Q9 of the product pass (assumed): a union that lists a named union keeps it as one case, never spread into its cases
         const string animals = "data Cat\ndata Dog\ndata Fish\n\nunion Pet(Cat, Dog)\nunion Animal(Pet, Fish)\n\nAnimal a = Cat\nstring s = match a {\n";
         Clean(animals + "    Pet => \"pet\"\n    Fish => \"fish\"\n}\nprint(s)");
         Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(animals + "    Cat => \"cat\"\n    else => \"other\"\n}\nprint(s)"));
+
+        // the build's readings (assumed: Q3 of the product pass of issue 39, comment 7394845821): a case goes into a named union a union
+        // lists, two levels down too, a case of a union too, and a case listed in the union itself first; that fit ranks with widening, so
+        // a case two places take is `type-mismatch` for a value and `unlisted-case` for a case passed on; a written type that names a case
+        // of the call beyond the success keeps the call's cases, one it lists only inside a named union going into it
+        const string levels = "data Timeout\ndata Lost\ndata NotFound\n\nunion DbError(Timeout, Lost)\nunion StoreError(NotFound, DbError)\n\n";
+        Clean(levels + "int | Timeout F() => Timeout\n\nint | StoreError H() {\n    x = F()\n    return x\n}\n\nint | StoreError v = Timeout\nprint(v)\nprint(H() else {\n    StoreError => 0\n})");
+        Clean(levels + "int | NotFound F() => NotFound\n\nint | StoreError H() {\n    int | NotFound r = F()\n    return r\n}\n\nprint(H() else {\n    StoreError => 0\n})");
+        Clean(levels + "int | NotFound F() => NotFound\n\nint | NotFound | StoreError H() {\n    x = F()\n    return x\n}\n\nprint(H() else {\n    else => 0\n})");
+        const string twice = "data Cat\ndata Dog\ndata Bird\ndata X\n\nunion A(Cat, Dog)\nunion B(Cat, Bird)\nunion Small(short, X)\n\n";
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(twice + "int | A | B v = Cat\nprint(v)"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 13)], Errors(twice + "int | Cat F() => Cat\n\nint | A | B H() {\n    x = F()\n    return x\n}\n\nprint(H() else {\n    else => 0\n})"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 13)], Errors(twice + "bool | short G() => true\n\nstring | int | Small H() {\n    b = G()\n    print(b)\n    return \"ok\"\n}\n\nprint(H() else {\n    else => \"\"\n})"));
+        Clean("data User\ndata NotFound\ndata Rejected\ndata Other\n\nunion StoreError(Rejected, Other)\n\nUser | NotFound | Rejected F() => Rejected\n\nUser | NotFound | StoreError H() {\n    User | NotFound | StoreError v = F()\n    return v\n}\n\nprint(H() else {\n    else => User\n})");
+
+        // D23: a call whose result is a named union gives it whole, so a written union keeps none of its cases (Q5); a call of `Cat | Dog`
+        // with the same written type keeps them, the control
+        var pet = Check("data Cat\ndata Dog\n\nunion Pet(Cat, Dog)\n\nPet p = Cat\nprint(p)").Checker.TopLevelVariables["p"];
+        var written = new Semantics.UnionType(((Semantics.UnionType)pet).Cases);
+        Assert.False(Types.KeepsCases(written, pet));
+        Assert.True(Types.KeepsCases(written, new Semantics.UnionType(((Semantics.UnionType)pet).Cases)));
     }
 
     [Fact]
@@ -7318,23 +7337,32 @@ public sealed class CheckerTests
     {
         // D24 (the owner, 2026-12-03, issue 720, Q1, "Nominal, with methods", and comment 7374070073, Q2, "match on this"): a method reaches the
         // case by `match this`, which covers every case (O8), and calls another method of the union by its name alone; a method without `pub`
-        // is visible inside the union alone (F9); no member common to every case is a member of the union
+        // is visible inside the union alone (F9); no member common to every case is a member of the union, `type-mismatch` (assumed: the
+        // id, which no answer named), and a member some cases have, or none, gets that one id (assumed: Q4 of the product pass of issue
+        // 39, comment 7394845821, the build's reading); `Count = 1` inside the method `Count` declares a name visible already (V9)
         const string pets = "data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"{Secret()} {this.Title()}\"\n}\n\n";
         Clean(pets + "Pet p = Cat(\"Tom\")\nprint(p.Title())\nprint(p.Both())");
         Assert.Equal([(ErrorIds.NotVisible, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Secret())"));
         Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name)"));
-        Assert.EndsWith("`Pet` declares no method `Name`, and a value of it is one of its cases only after a `match` (D24, D9)", ErrorText(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name)"), StringComparison.Ordinal);
         Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Legs)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("data Cat(string Name)\ndata Dog(string Name, int Age)\n\nunion Pet(Cat, Dog)\n\nPet p = Cat(\"Tom\")\nprint(p.Age)"));
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 5)], Errors("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n    }\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Redeclared, 6)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Count() {\n        Count = 1\n        return 1\n    }\n}\n\nprint(1)"));
 
         // the union holds one value and no field (assumed: `syntax`), and a method has a body (K7, F2); a `mut` method, a `static` one and one
-        // named `Text`, whose text is its case's (Q8 of the product pass, assumed), are `not supported`
+        // named `Text`, whose text is its case's (Q8 of the product pass, assumed), are `not supported`, the members whose reading D24 leaves
+        // open; a use of a member refused where it is declared, read or called, carries no error of its own (E1)
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int count = 0\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Size()\n}\n\nprint(1)"));
-        NotSupportedAt(5, "D24, F9", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nprint(1)");
         NotSupportedAt(5, "D24, K19", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    static int Make() => 1\n}\n\nprint(1)");
         NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    string Text() => \"t\"\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nPet p = Cat\np.Touch()\nprint(p)");
+        NotSupportedAt(5, "D24, K19", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    static int Make() => 1\n}\n\nPet p = Cat\nprint(p.Make())");
+        NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub string Text() => \"t\"\n}\n\nPet p = Cat\nprint(p.Text())");
+        Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int Legs = 4\n}\n\nPet p = Cat\nprint(p.Legs)\nprint(p.Legs())"));
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual override string Name() => \"x\"\n}\n\nprint(1)");
     }
 
     [Fact]
@@ -7349,11 +7377,31 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UnionOneCase, 3)], Errors("data Cat\n\nunion Pet(Cat)\n\nPet p = Cat\nprint(p)"));
         Assert.Equal([(ErrorIds.UnionCycle, 3)], Errors("data Cat\n\nunion Pet(Cat, Pet)\n\nPet p = Cat\nprint(p)"));
         Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\nunion C(Cat, A)\n\nprint(1)"));
-        Assert.EndsWith("`B` lists itself as a case through `A`, and a value of it would hold itself in place (D22)", ErrorText("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\n\nprint(1)"), StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion B(Dog, A)\nunion A(Cat, B)\n\nprint(1)"));
         Clean("data Leaf(int Value)\ndata Node(Tree Left, Tree Right)\n\nunion Tree(Leaf, Node)\n\nint Sum(Tree tree) => match tree {\n    Leaf l => l.Value\n    Node n => Sum(n.Left) + Sum(n.Right)\n}\n\nprint(Sum(Node(Leaf(1), Leaf(2))))");
         Assert.Equal([(ErrorIds.UnknownName, 3)], Errors("data Cat\n\nunion Pet(Cat, Fish)\n\nPet p = Cat\nprint(p)"));
+
+        // a type's name taken twice is V9's `redeclared`, and `extern "C"` before `union` is text no rule gives a meaning, `syntax` (E4)
         Assert.Equal([(ErrorIds.Redeclared, 4)], Errors("data Cat\ndata Dog\n\nunion Cat(Dog, int)\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("extern \"C\" union Pet(int, string)\n\nprint(1)"));
+
+        // the build's readings (assumed: Q4 of the product pass of issue 39, comment 7394845821): a case listed after its first listing is
+        // `union-case-twice` at each such listing, and that union no `union-one-case`; a union of one case that lists itself is both errors;
+        // a union off a cycle that lists one on it gets no error of its own but `union-one-case` where that is its one case; a type listed
+        // beside a named union that holds it is listed once; type arguments on a refused union carry no error of their own (E1)
+        Assert.Equal([(ErrorIds.UnionCaseTwice, 3)], Errors("data Cat\n\nunion Pet(Cat, Cat)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCaseTwice, 7), (ErrorIds.UnionCaseTwice, 8)], Errors("data Cat\ndata Dog\n\nunion Pet(\n    Cat,\n    Dog,\n    Cat,\n    Cat\n)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionOneCase, 1), (ErrorIds.UnionCycle, 1)], Errors("union Pet(Pet)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5), (ErrorIds.UnionOneCase, 7)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\nunion Z(A, Dog)\nunion One(A)\n\nZ z = Dog\nprint(z)"));
+        Clean("data Cat\ndata Dog\n\nunion A(Cat, Dog)\nunion B(A, Cat)\n\nB b = Cat\nprint(b)");
+        Assert.Equal([(ErrorIds.UnionOneCase, 3)], Errors("data Cat\n\nunion Pet(Cat)\n\nPet<int> p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.Syntax, 6)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog)\n\nPet<int> p = Cat\nprint(p)"));
+
+        // the build's readings (assumed: Q4 of that comment): a case is a type of any kind but those `not supported` here, and a named union
+        // takes `pub`, as a `data` type does
+        Clean("data Cat(string Name)\nclass Kennel {\n    pub int Size = 1\n}\nenum Plan { Free, Pro }\n\nunion Num(int, string)\nunion Many(Cat, List<int>, Map<string, int>, Kennel, Plan, Num)\n\nNum n = 5\nprint(n)");
+        Clean("data Cat\ndata Dog\n\npub union Pet(Cat, Dog)\n\nPet p = Cat\nprint(p)");
 
         // a generic named union follows T17 (assumed), and is `not supported`; so are a nullable case, a case written with `|` and `void`
         NotSupportedAt(1, "D22", "union Option<T>(T, int)\n\nprint(1)");

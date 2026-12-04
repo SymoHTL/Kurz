@@ -2103,7 +2103,7 @@ public sealed partial class Parser
 
     /// <summary>
     /// D22: <c>union Pet(Cat, Dog, Bird)</c>, the types it lists between its parentheses, with a body of methods where a brace opens on its
-    /// line (D24), tried, so that where no list of types follows the name the line is read as before, <c>union Make(int x) =&gt; ...</c> a
+    /// line or on the line after it, as a <c>data</c> body's (D24), tried, so that where no list of types follows the name the line is read as before, <c>union Make(int x) =&gt; ...</c> a
     /// function whose type is named <c>union</c> (L18): a case is a type alone and a parameter a type and a name, so the declaration is
     /// seen once its first case ends at <c>,</c> or <c>)</c>, and an error after that is the declaration's.
     /// </summary>

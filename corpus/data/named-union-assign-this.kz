@@ -1,0 +1,15 @@
+// expect: error reserved-word at 9
+// rules: D24
+
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog) {
+    pub void Reset() {
+        this = Cat("Tom")
+    }
+}
+
+Pet pet = Dog("Rex")
+pet.Reset()
+print(pet)
