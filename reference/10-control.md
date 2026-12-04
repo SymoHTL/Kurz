@@ -1386,8 +1386,9 @@ around it carries is the label and any other name starts the value, while after 
 a label)* *(assumed, §8: that a jump with no loop around it in its function or its lambda is
 `break-outside-loop`, with a label or without, and `unknown-label` a jump inside such a loop whose
 label none of them carries)* *(assumed, §8: that a label stands before a `loop` used as a value only as
-the whole value after `name =`, so that elsewhere a value stands, `return outer: loop { ... }`, the `:`
-is `syntax`, inside a call's parentheses `outer:` names an argument (F12), and a label before a `loop`
+the whole value after `name =`, so that elsewhere a value stands, `return outer: loop { ... }`, and
+after `name =` before what is no `loop`, `n = outer: if ...`, the `:` is `syntax`, inside a call's
+parentheses `outer:` names an argument (F12), and a label before a `loop`
 that starts a longer expression, `outer: loop { ... } + 1`, is `label-not-loop`; and that a label may
 share its name with a variable or a function, the name after `break` then being the label, so that
 `break n n` gives the variable's value)* *(assumed, §8: that a `break outer` with no value counts among

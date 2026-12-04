@@ -954,12 +954,14 @@ public sealed class ParserTests
         Assert.Equal([(ErrorIds.LabelNotLoop, 2)], Errors("x = 0\nouter: loop {\n    break 1\n} + x"));
 
         // the build's readings (assumed: the product pass of issue 39, comment 7394845821, Q7 and Q8): a label that ends its line is
-        // `label-not-loop` alone; a label before a `loop` used as a value elsewhere than as the whole value after `name =` is `syntax`; after
+        // `label-not-loop` alone; a label before a `loop` used as a value elsewhere than as the whole value after `name =` is `syntax`, as is
+        // one after `name =` before what is no `loop`; after
         // the label of a `break` the rest of the statement is its value, so that a name a loop carries, a variable or a function too, is the
         // label and `(3)` and `- 1` the value, while what starts no value is `syntax`, as anything after the label of a `continue` is
         Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer:\nfor i in 1..3 {\n    print(i)\n}"));
         Assert.Equal([(ErrorIds.Syntax, 2)], Errors("int F() {\n    return outer: loop {\n        break outer 1\n    }\n}"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = 1 + outer: loop {\n    break outer 1\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("n = outer: if true {\n    print(1)\n}"));
         Assert.Equal(
             "(assign-or-declare x (outer: loop {(loop {(break label:outer (paren (int 3)))})})) (assign-or-declare y (n: loop {(break label:n n)}))",
             Tree("x = outer: loop {\n    loop {\n        break outer(3)\n    }\n}\ny = n: loop {\n    break n n\n}"));
