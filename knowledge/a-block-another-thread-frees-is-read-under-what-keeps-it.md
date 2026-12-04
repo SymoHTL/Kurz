@@ -1,12 +1,14 @@
 ---
 name: a-block-another-thread-frees-is-read-under-what-keeps-it
-description: On the worker threads of section 6 (U35), a block that another thread can free, an ended actor's first page, a message's heap of its own, the block of a call's message, is read only under what keeps it, the thread's epoch stored with its fence, the lock of the process or the hold of its actor; the build of pull request 666 met, on 2026-11-27, three reads outside all three and one race in a worker's count of itself as parked, each of which one thread never shows, and the runner and the suite on one thread pass over every one of them
+description: On the worker threads of section 6 (U35), a block that another thread can free, an ended actor's first page, a message's heap of its own, the block of a call's message, is read only under what keeps it, the thread's epoch stored with its fence, the lock of the process or the hold of its actor; the build of pull request 666 met, on 2026-11-27, three reads outside all three and one race in a worker's count of itself as parked, each of which one thread never shows, and the runner and the suite on one thread pass over every one of them; on one thread a turn of the scheduler that a wait lets in frees too: the top-level code's wait read the chain of a `parallel` statement's message whose child had ended during the wait on a statement before it (issue 734, 2026-12-04), and reads it only while the reply has no answer since
 metadata:
   type: feedback
 ---
 
 On one thread nothing frees a block while another part of the runtime reads it: the one thread
-runs the read and the free in some order, and the order is the program's. With worker threads
+runs the read and the free in some order, and the order is the program's, but for a turn of the
+scheduler that a wait lets in, which can end an actor and free its heap before a read the code
+makes after it (section "One thread", issue 734). With worker threads
 (U35, section 6) a block can be freed by another thread between two reads of one function: the
 first page of an ended actor, once every thread passed a turn (T16 2), a message's heap of its own,
 which every message built on worker threads has (U35, assumed in section 6), freed when the message
@@ -56,3 +58,25 @@ A read of a block another thread frees names, in its comment, which of the three
 suite holds the shapes it can run: `ThreadsTests` on four worker threads, and `RunTests`' crash
 cases on four threads (`CrashPathCases`); a race those runs do not meet is read in the code alone,
 and no ThreadSanitizer job runs (section 6, assumed there).
+
+## One thread
+
+One thread keeps no block across a wait either. On 2026-12-04 the job `compiler-windows`, which
+runs every actor on the main thread, ended a case of pull request 732 with the exit code 139 under the
+fenced allocator: a `parallel` block in a statement beside another statement. The top-level code's
+wait (`Answer`) read two words of the chain of a statement's message before it waited, on one thread
+with no keeper, as if a message stood until its wait. It stands in the heap of the statement's child,
+which ends after its one message and frees that heap (`ParallelNew`, `AttemptNew`). The first
+statement's child waited on its own block, so the scheduler ran the second statement's child to its
+end during the top-level code's wait on the first, and the wait on the second read a freed message.
+Without the fence the program printed 3, the bytes of the freed block still in place. The smallest
+program and its controls are on issue 734: a nested block whose outer block holds it alone, and one
+level of `parallel`, end clean, since no statement's child ends before the code waits on it.
+
+What keeps the message on one thread is a reply with no answer: a statement's child answers at its
+end, so an unanswered reply names a message whose heap stands. `Answer` reads the chain only while
+the reply has no answer, and its comment names that keeper. A read of a block that an actor's end
+frees, made after a wait or a call that lets the scheduler run, names its keeper on one thread as on
+worker threads. `RunTests` holds this read: it runs `parallel/nested-beside.kz` on one thread, its
+header's `// threads: 1`, under the fenced allocator; on `main` before the change that program ended
+with the exit code 139 there, and with the change it prints 3 under both allocators.

@@ -492,6 +492,20 @@ Gate: review rule "rules for sessions".
   (`HttpResponseTests.A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_reaches_a_socket`)
   for the three queues; another queue: review rule "compiler"; the line a test's target stands on alone: `judgment step`.
 
+- **A read of a block an actor's end frees names what keeps it, on one thread too.** The runtime frees the
+  heap of an actor that ends, the child of a statement of a `parallel` block after its one message among them,
+  at the turn of the scheduler that ends it, and a wait or a call lets such turns run. The top-level code's
+  wait (`Answer` in `runtime/common/runtime.kz`) read two words of a statement's message before it waited,
+  with nothing that kept the message on one thread: where the first statement's child waited on its own
+  `parallel` block, the second statement's child had ended during the wait on the first, and the job
+  `compiler-windows`, which runs every actor on the main thread, ended the case with the exit code 139 under
+  the fenced allocator, found on 2026-12-04 (issue 734). On worker threads the thread's epoch, the lock of
+  the process or the hold of the actor keeps such a block; on one thread a reply with no answer keeps its
+  message, and `Answer` reads the chain only then
+  ([knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md](knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md)).
+  Gate: `compiler-tests` (`RunTests`, which runs `parallel/nested-beside.kz` on one thread under the fenced
+  allocator) for that read; another read of such a block: review rule "compiler".
+
 ### A public repository
 
 - **Future plans stay out**: what gets built when, steps, milestones, schedules, the order in
