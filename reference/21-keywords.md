@@ -1518,7 +1518,13 @@ breaks out of a `loop` (C11) with the `attempt` of the last run and, at every ot
 (J4), each error of the body reported once for each place the body has it, the copy adding none; a body
 of one expression gives its value, a body of more statements none (U46); and the two `attempt`s are
 found by their place in the template's `loop`, so that an `attempt` or a use of `retry` in the fallback
-is the fallback's code *(assumed: §9, the build's readings)*.
+is the fallback's code *(assumed: §9, the build's readings)*. `move` in the body of a variable from outside
+it reads as `copy`, a copy of the instance for each run, which leaves the variable as it was, and draws the
+warning `move-copies` at the `move`, once, as an error of the body is (U47) (§6, the owner, 2026-12-04,
+issue 519, comment 7406725057, AM4, "A copy for each run" and "The copy warning", against `not supported`
+with a text that names the second run, the first run alone, and a compile error that asks for `copy x`
+written); that `move` is the one site at which the build warns `move-copies` *(assumed: §6, the build's
+reading of AM4's answer with issue 736's option)*.
 
 Case: [keywords/retry-value.kz](../corpus/keywords/retry-value.kz)
 ```kurz
@@ -1703,6 +1709,32 @@ int First() {
 }
 
 print(First())
+```
+
+Case: [actors/attempt-move-retry.kz](../corpus/actors/attempt-move-retry.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c, int run) {
+    print("run {run} reads {c.Items}")
+    c.Items = c.Items + 1
+    if run < 3 {
+        throw "run {run} fails"
+    }
+
+    return c.Items * 10
+}
+
+// `move` in the body of a `retry` of a variable from outside it reads as `copy`: each run takes a copy of the instance, so
+// each run reads `cart` as it was, and `cart` stays; the build warns `move-copies` at the `move`
+cart = Cart(2)
+v = retry 3 as k {
+    Grow(move cart, k)
+} else {
+    -1
+}
+print(v)
+print(cart.Items)
 ```
 
 ### J15 (decided, §10) `every`

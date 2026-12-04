@@ -5746,7 +5746,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         Ran(BuildAndRun(actorMove, fenced, "actor-move-fenced"), 0, ["5", "2", "1346"], "");
-        // U47 with Z5 (assumed: issue 519, AM1 and AM5, comment 7403507816): an instance the block of an `attempt` takes with `move`, read
+        // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow Z5"; the copy of a shared instance draws no warning
+        // in this build, where AM5's answer gives it the warning of issue 736): an instance the block of an `attempt` takes with `move`, read
         // and changed in the child after the caller's variable ended where the block starts and let go of it, from a variable of a function,
         // from one whose list a parameter holds too, which the child takes whole, from a parameter written `move`, and from a variable a loop
         // assigns again after each `attempt`
@@ -5844,6 +5845,81 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         Ran(BuildAndRun(attemptMoveActor, fenced, "attempt-move-actor-fenced"), 0, ["25", "47", "[1, 2]"], "");
+        // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM6 and AM8, "Chained block to block"): an instance handed on
+        // from block to block, read and changed in the inner child after the caller's variable ended where the outer block starts and the
+        // outer child handed it on, through an `attempt` in an `attempt`, whose instance holds the list a parameter holds too, which each
+        // level takes whole, through a statement of a `parallel` block in an `attempt`, and through an `attempt` in a statement; and (AM4, "A
+        // copy for each run") an instance the body of a `retry` reads as `copy`, which the caller's variable keeps and reads after it
+        const string attemptMoveChain = """
+            class Cart(mut int Items, List<int> Marks)
+
+            int Grow(move Cart c) {
+                c.Items = c.Items + 1
+                return c.Items * 10 + c.Marks.Count
+            }
+
+            int Nested(List<int> marks) {
+                cart = Cart(1, marks)
+                n = attempt {
+                    w = attempt { Grow(move cart) } else {
+                        Crashed c => -1
+                    }
+
+                    return w + 100
+                } else {
+                    Crashed c => -1
+                }
+
+                return n + marks.Count
+            }
+
+            int InParallel() {
+                cart = Cart(2, [7])
+                n = attempt {
+                    parallel {
+                        w = Grow(move cart)
+                        z = 1
+                    }
+
+                    return w + z
+                } else {
+                    Crashed c => -1
+                }
+
+                return n
+            }
+
+            int InStatement(move Cart cart) {
+                parallel {
+                    n = attempt { Grow(move cart) } else {
+                        Crashed c => -1
+                    }
+                    m = 5
+                }
+
+                return n + m
+            }
+
+            int Retried() {
+                cart = Cart(5, [1])
+                v = retry 2 as k {
+                    Grow(move cart) + k
+                } else {
+                    -1
+                }
+
+                return v + cart.Items + cart.Marks.Count
+            }
+
+            kept = [1, 2, 3]
+            print(Nested(kept))
+            print(kept)
+            print(InParallel())
+            print(InStatement(move Cart(3, [4, 4])))
+            print(Retried())
+
+            """;
+        Ran(BuildAndRun(attemptMoveChain, fenced, "attempt-move-chain-fenced"), 0, ["126", "[1, 2, 3]", "32", "47", "68"], "");
         // section 3, U12 (the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share big unbuilt"): the results of an actor's
         // methods, a string, a list of strings, a map, a data value and an instance, each a copy in the caller's heap, read after every
         // actor's heap was freed whole (EndingActors), so that no block of a freed heap is reachable from the top-level code

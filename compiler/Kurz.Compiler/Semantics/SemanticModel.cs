@@ -493,7 +493,8 @@ public sealed record LambdaInfo(IReadOnlyList<VariableSymbol> Parameters, IReadO
 /// block's value then <c>Crashed</c> of its <c>Reason</c>, each field of the class whose code runs it that the block names, with the
 /// variable the block reads it through, which the field's value is taken into at the block's start, and <c>this</c> of that code, which
 /// they are read from, null where the block names no field, and the variables around it that the block takes with <c>move</c>, each of
-/// which ends where it starts (U47 with Z5; assumed: issue 519, AM1, comment 7403507816).
+/// which ends where it starts (U47 with Z5; the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow Z5"), none in the body of a
+/// <c>retry</c>, which takes a copy for each run (AM4, "A copy for each run").
 /// </summary>
 public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadOnlyList<(VariableSymbol Variable, FieldSymbol Field)> Fields, VariableSymbol? This, IReadOnlyList<VariableSymbol> Taken);
 

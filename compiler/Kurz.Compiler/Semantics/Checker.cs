@@ -24,8 +24,9 @@ public sealed partial class Checker
     private readonly DiagnosticBag diagnostics;
     private readonly Stack<List<Diagnostic>> sinks = new();
 
-    // H5: the lint of each call, by its node, added once after the whole file was read, since a call can be read more than once (F13, M11)
-    private readonly Dictionary<CallExpression, Diagnostic> lints = new(ReferenceEqualityComparer.Instance);
+    // H5: the lint of each call, by its node, added once after the whole file was read, since a call can be read more than once (F13, M11);
+    // U47, J14: so too the lint of a `move` in the body of a `retry`, by its argument
+    private readonly Dictionary<object, Diagnostic> lints = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, List<FunctionSymbol>> functions = new(StringComparer.Ordinal);
     private readonly List<FunctionSymbol> duplicates = [];
     private readonly List<FunctionSymbol> refused = [];

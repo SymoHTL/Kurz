@@ -1173,7 +1173,9 @@ public sealed partial class Emitter
         {
             // U47 with Z5: a variable the block takes with `move` ends here, its place emptied and its count let go of, once the block's
             // copy of the instance is in the child's heap, as a statement of a `parallel` block copies it outside the top-level code
-            // (TakeMoved), a limit of this build; the environment the copy was made from holds the instance to the statement's end
+            // (TakeMoved), a limit of this build; the environment the copy was made from holds the instance to the statement's end; a place
+            // that is a capture of the block of an `attempt` or of a statement around this one, which hands the instance on to it (AM6, AM8),
+            // is that one's environment's, which lets go of it
             var type = Sub(v.Type);
             if (Counted(type) && EmptyValue(type) is { } empty && v.Kind != VariableKind.Loop && !heldCaptures.Contains(v) && slots.TryGetValue(v, out var slot))
             {
