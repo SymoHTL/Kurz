@@ -1,6 +1,7 @@
-// expect: error unknown-name at 6
+// expect: error unknown-name at 7
 // rules: D22
 
 data Cat(string Name)
+data Dog(string Name)
 
-union Pet(Cat, Dgo)
+union Pet(Cat, Dog, Dgo)

@@ -860,6 +860,8 @@ public sealed partial class Checker
                 CheckActorInterfaces(symbol); // U1, U12: what crosses through each interface the actor implements
             }
         }
+
+        CheckTakenContracts(); // I4: once every method has the methods it implements and overrides
     }
 
     /// <summary>
@@ -906,7 +908,7 @@ public sealed partial class Checker
                 }
                 else if (m.Declaration?.Contracts is [var clause, ..])
                 {
-                    NotSupported(clause.Line, $"a contract on a method of `{face.Name}` that `{symbol.Name}` implements by a method it inherits, whose code does not check it (I4)");
+                    inheritedImplementations.Add((symbol, face, m, found, clause)); // I4: judged once every class's methods have their sources
                 }
             }
         }

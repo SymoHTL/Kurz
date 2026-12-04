@@ -77,7 +77,8 @@ public sealed partial class Emitter
     /// code that spawns it runs (J15, <see cref="SemanticModel.IsRootJob"/>): its block of a restart stands in the heap the runtime's
     /// <c>JobSideHeap</c> gives, which outlives the child of an <c>attempt</c> or of a statement of a <c>parallel</c> block that spawns
     /// it, and the root becomes its supervisor once its constructor ran (the runtime's <c>PerBuilt</c>), so that the end of that child
-    /// ends no job (record section 10, the owner, 2026-12-03, issue 39, comment 7372074277, B1, "Root's job").
+    /// ends no job (record section 10, the owner, 2026-12-03, issue 39, comment 7372074277, B1, "Root's job", for the child of an
+    /// <c>attempt</c>; assumed for the child of a statement of a <c>parallel</c> block: the build's reading, which B1's question did not name).
     /// </summary>
     private string EmitActorSpawn(SpawnExpression s)
     {

@@ -1047,7 +1047,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   (comment 6748445211); an arm of an interface over a case that is another interface compares the
   instance's table for that interface with the one of each class of the program that implements both,
   and its name holds the pair of the address and that class's table for the arm's interface (C4, O5, comment
-  6748445211, "Test at run time, as C#"). The
+  6748445211, "Test at run time, as C#"); a `match` over a `closed` type whose arms take each of its direct
+  descendants tests them as any arms of classes, of `data` types or of actors, and after the last arm nothing runs,
+  since the checker refuses a value of the `closed` type itself, and an `else` after a call whose arms take a `closed`
+  case so leaves the function with it no more (K21). The
   counting is below;
 - actors (chapter 19), on the one thread the runtime runs, as tokio's `current_thread` runtime runs
   its tasks ("What the emitter does not emit" names what of section 6 this does not build): `spawn`
@@ -2316,9 +2319,11 @@ walk at its start (`AdoptInto`) leaving in place each block the instance holds a
 statement's heap a block other code holds too, while a free the statement makes of a block of another heap is
 put off (`HeapDefers`, `Deferred` in `std/`) to the block's end (`HeapDeferred`), before the code around the
 block takes over the statement's heap; in an actor's code, whose fall during the block's wait this build does
-not make wait for the statement, the instance is copied as `copy` copies it and the caller's is let go of; and
-an instance of a class with derived classes, a map, a `data` value held in a block and a `weak` reference that
-the moved instance reaches are copied whole. It ends the child's
+not make wait for the statement, and in a statement's, which runs as an actor's child (a block nested in a
+statement and a function a statement calls among it), the instance is copied as `copy` copies it and the
+caller's is let go of; and an instance of a class with derived classes, a map, a `data` value held in a block
+and a `weak` reference that the moved instance reaches are copied whole, the copy of a `weak` reference
+pointing at the copy of its target, null where the moved instance does not hold its target. It ends the child's
 children before it sets the reply, as an `attempt`'s message does (`ChildrenEnded`). The code around the
 block queues every statement with one clock (`ParallelNow`, `ParallelQueued`) and waits on each in the
 order they are written (`ParallelWaited`), and then, where every statement ran to its end, takes over
@@ -3094,7 +3099,7 @@ the checker and the emitter read as code written by hand (J3, J4):
   with every set of the parts its groups name or that hold an expression slot, 2^n sets, the set with
   every group among them, binding no expression slot of a part a set leaves out (`KeywordDeclaration.Omissions`,
   the owner, 2026-12-03, issue 713, comment 7385487426, Q12), and a template with no
-  group with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
+  such part, with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
   read as a statement (`StandIn`; assumed: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
   reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
   there are more than 8 such parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
@@ -3197,8 +3202,9 @@ the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` i
 `every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
 the use's body, is constructed as an actor of the file is, `not supported` outside the top-level code, in a function, a method,
 a lambda or a block the build runs as a function of its own, the body of another `every` or of `retry` and the block of an
-`attempt` that stands in one of them among them, and built in a block of the top-level code, an `if`'s, a loop's or a `parallel`
-block's (F1), in `retry`'s fallback, an arm of the `else` of the template's `attempt`, in the block of an `attempt` that stands
+`attempt` that stands in one of them among them, and built in a block of the top-level code, an `if`'s or a loop's (F1), in a
+statement of a `parallel` block there (assumed: the build's reading, which the question of F1 did not name), in `retry`'s
+fallback, an arm of the `else` of the template's `attempt`, in the block of an `attempt` that stands
 where a use builds, and in a keyword's template, read where it is declared, whose each use is read where it stands (B1; assumed:
 the build's readings of the fallback, of an `attempt` in such an `attempt`'s block and of a `parallel` block's job). The emitter
 makes its job the root's wherever the code that spawns it runs (`SemanticModel.IsRootJob`): the block of its restart in the heap
@@ -3581,10 +3587,14 @@ scope of its own, the success value of a function with outcomes (I4), and `unkno
 and `redeclared` at an `ensures` that names `result` where a parameter or a declaration of the file has
 that name, the clause reading the result all the same (I1). A condition may call anything (I3). A method
 that implements a method of an interface or overrides one of a base and writes a `requires` is
-`added-requires`; the emitter checks the clauses it takes from those methods, at any depth, in it, through
-its own parameters and its instance as the base's (I4). It says `not supported` to a contract on a `naked`
+`added-requires`, and one that stands for more than one method with a `requires`, or for one with a
+`requires` and one with none, is `several-requires` at the method where they meet; the emitter checks the clauses it takes from those methods, at any depth, in it,
+through its own parameters and its instance as the base's (I4). A field read in a constructor's `requires`,
+which is checked before the constructor assigns any field, is `field-unassigned`, and `this` or a method of
+the instance there `not supported` (I4, K14). It says `not supported` to a contract on a `naked`
 function, to an `ensures` that reads a parameter written `move`, to a contract on a method of an interface
-that a class implements by a method it inherits (I4), and to a `move` argument in a condition (I3).
+that a class implements by a method it inherits that takes no clause of that interface's method (I4), and to
+a `move` argument in a condition (I3).
 
 ### What the checker does not read
 
@@ -3691,7 +3701,9 @@ bound, its outer call makes no further copy, and the copies made before it stay 
 the same outer call that a chain asks for after the bound is not made, and its errors show only in a build where the chain is
 ended; another outer call still makes its copies, and each one whose chain reaches the bound reports its own `not supported`
 (T33, assumed); a type parameter that holds a constant, of a `data` type, which leaves the type unread and a use of it
-with no error of its own, and overloads that hold a type and a constant, or constants of two
+with no error of its own, `closed` on a `data` type with type parameters, from which no type derives (T19), which leaves the
+type unread in the same way (K21), a type of another package that derives from a `closed` type, which no build meets while
+`std/` declares no `closed` type (K21; `CheckerTests.No_type_of_std_is_closed` fails once one does), and overloads that hold a type and a constant, or constants of two
 types, at the place of a type argument a call writes,
 which is read before the overload is picked (T35, F12); a call in a `const assert`, which the build does not evaluate while the
 program compiles, and in its condition or a hole any other value that the checker does not fold, a `float`'s and a `decimal`'s
@@ -3713,7 +3725,8 @@ not declare is `unknown-name` as after a type without a body (V10), and a method
 call, and `equal by` (K8); of a named union (D22, D24), type parameters, whose reading follows T17's, a case that
 is `void`, a nullable type, a `weak` type or a union written with `|`, which no answer names, and of its body a
 constructor, a property, a method marked `mut`, `static` or another modifier but `pub`, a method with type parameters of
-its own, one named `Text`, `Equals` or `GetHashCode`, and a method named without a call, each as of a `data` body, and
+its own and one named `Text`, `Equals` or `GetHashCode`, which section 14 leaves open, and a method named without a call,
+as of a `data` body, and
 of `attempt { ... }` a block whose value is a named union, as one whose value is a union; among the bases of a `data` type a class or an interface
 (chapter 7, K10), the explicit form of inheritance (K17) and a
 generic data type (T19), each of which leaves the data type, and every data type derived from it,

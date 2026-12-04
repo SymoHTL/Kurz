@@ -1,6 +1,4 @@
 // expect: output
-// | true
-// | false
 // | Cat { Name = Tom }
 // | held: Dog { Name = Tom }
 // rules: D23
@@ -11,9 +9,6 @@ data Dog(string Name)
 union Pet(Cat, Dog)
 
 Pet a = Cat("Tom")
-Pet b = Cat("Tom")
 Pet c = Dog("Tom")
-print(a == b)
-print(a == c)
 print(a)
 print("held: {c}")

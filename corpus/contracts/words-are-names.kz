@@ -1,7 +1,8 @@
 // expect: output
-// | 3
+// | 7
 // rules: I1
 
 requires = 1
 ensures = 2
-print(requires + ensures)
+result = 4
+print(requires + ensures + result)

@@ -19,19 +19,19 @@ public sealed partial class Checker
     // D24: each method of a union's body the checker reads: the function it is checked as, and the method as written
     private readonly List<(FunctionSymbol Real, FunctionDeclaration Written)> unionMethods = [];
 
-    // E1, D24: the methods of a union's body whose declaration reported an error, so that a use of one carries no further diagnostic
-    private readonly HashSet<(UnionSymbol Union, string Name)> unionMethodErrors = [];
-
     /// <summary>D24: the named union whose method is being checked, inside its lambdas too; null anywhere else.</summary>
     private UnionSymbol? CurrentUnion() => checking?.UnionOwner;
 
     /// <summary>D24: whether the body of the union declares a method of the name, one the checker refused among them.</summary>
     private static bool UnionDeclares(UnionSymbol symbol, string name) => (symbol.Declaration.Members ?? []).OfType<FunctionDeclaration>().Any(m => m.Name == name);
 
+    /// <summary>E1, D24: whether the body of the union declares a field of the name, which its declaration reported as <c>syntax</c>.</summary>
+    private static bool UnionDeclaresField(UnionSymbol symbol, string name) => (symbol.Declaration.Members ?? []).OfType<FieldDeclaration>().Any(f => f.Name == name);
+
     /// <summary>
     /// D22: the name of a named union, declared with every type's name before any type is resolved (F6); a union with type parameters is
     /// <c>not supported</c>, and a use of its name carries no error of its own (E1), and one whose name was declared already has its cases
-    /// checked all the same.
+    /// checked all the same, but for one with type parameters, whose cases are read nowhere.
     /// </summary>
     private void DeclareUnion(TypeDeclaration d, bool clash)
     {
@@ -99,6 +99,7 @@ public sealed partial class Checker
                 }
             }
 
+            // a declaration lists one case or more: the parser reads `union Pet()` as no union, a function whose type is named `union` (L18)
             if (!defect && cases.Count == 1)
             {
                 Report(ErrorIds.UnionOneCase, symbol.Line, $"`{symbol.Name}` lists one case, `{cases[0]}`, and a union lists two or more: `{cases[0]}` stands for itself (D22)");
@@ -224,10 +225,17 @@ public sealed partial class Checker
         { Property: true } => "a property of a named union (D24, K7)",
         { Name: "Equals" or "GetHashCode" or "Text" } => $"a method named `{f.Name}` of a named union, whose value compares and reads as its case's (D24, D9, A4)",
         _ when (f.Modifiers & Modifiers.Static) != 0 => "a `static` method of a named union (D24, K19)",
-        _ when (f.Modifiers & ~Modifiers.Pub) != 0 => $"the modifier `{(f.Modifiers & ~Modifiers.Pub).ToString().ToLowerInvariant()}` of a method of a named union, whose value its methods read and never change (D24, F9)",
+        _ when (f.Modifiers & ~Modifiers.Pub) != 0 => $"{ModifierWords(f.Modifiers & ~Modifiers.Pub)} of a method of a named union, whose value its methods read and never change (D24)",
         _ when f.TypeParameters.Count > 0 => "a method with type parameters of its own (section 4, T19)",
         _ => null,
     };
+
+    /// <summary>Each modifier of the set by the word the source writes, <c>the modifier `mut`</c> or <c>the modifiers `virtual` and `override`</c>.</summary>
+    private static string ModifierWords(Modifiers set)
+    {
+        var words = Enum.GetValues<Modifiers>().Where(m => m != Modifiers.None && (set & m) == m).Select(m => $"`{m.ToString().ToLowerInvariant()}`").ToList();
+        return words.Count == 1 ? $"the modifier {words[0]}" : $"the modifiers {string.Join(" and ", words)}";
+    }
 
     /// <summary>
     /// D24: a method of a named union's body, declared as a function of the file named <c>Union.Method</c>, which no name a program writes
@@ -238,7 +246,6 @@ public sealed partial class Checker
         if (f.ExpressionBody is null && f.BlockBody is null)
         {
             Report(ErrorIds.Syntax, f.Line, "a method of a named union has a body, as one of a class body has (K7, F2)");
-            unionMethodErrors.Add((symbol, f.Name));
             return;
         }
 
@@ -294,13 +301,8 @@ public sealed partial class Checker
     {
         if (!symbol.Methods.TryGetValue(m.Member, out var methods))
         {
-            if (!unionMethodErrors.Contains((symbol, m.Member)))
-            {
-                NotSupported(m.Line, "a member of the body of a named union that the checker does not read (D24)"); // refused where it is declared
-            }
-
             CheckArgumentsLoosely(c);
-            return Typed.Error;
+            return Typed.Error; // the body declares it and no method of it is read: its declaration reported the error (E1), as for the access without a call
         }
 
         var seen = methods.Where(f => (f.Declaration!.Modifiers & Modifiers.Pub) != 0 || ReferenceEquals(CurrentUnion(), symbol)).ToList();
