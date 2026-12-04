@@ -181,6 +181,19 @@ Environment.Sleep(400ms)
 print("done")
 ```
 
+Case: [parallel/nested-beside.kz](../corpus/parallel/nested-beside.kz)
+```kurz
+// a `parallel` block in a statement beside another statement, on one thread: the second statement runs to its end while the code
+// around the block waits on the first, whose statement waits on its own block, and the wait on the second finds it answered
+parallel {
+    parallel {
+        a = 1
+    }
+    z = 2
+}
+print(a + z)
+```
+
 ### Z2 (assumed, §6) The block is no scope
 
 The block is no scope, unlike every other block (§3, "Lifetimes"): the variables its statements
