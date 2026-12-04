@@ -197,9 +197,31 @@ public sealed partial class Emitter
     private Dictionary<TypeParameterSymbol, KurzType> InstanceMap(FunctionSymbol f, IReadOnlyDictionary<TypeParameterSymbol, KurzType> callMap) =>
         f.TypeParameters.ToDictionary(p => p, p => Sub(callMap.TryGetValue(p, out var t) ? t : throw new InvalidOperationException($"`{p.Name}` of `{f.Name}` is unbound")));
 
+    /// <summary>
+    /// The function of std's <c>LeadingZeros(ulong)</c>, a name the compiler knows (<c>EmitFunctionCall</c>): null until the first call of
+    /// a function is emitted.
+    /// </summary>
+    private FunctionSymbol? leadingZeros;
+
+    private FunctionSymbol StdLeadingZeros() =>
+        std.Tree.Statements.OfType<FunctionDeclaration>()
+            .Where(d => d.Name == "LeadingZeros")
+            .Select(d => std.Model.FunctionOf(d))
+            .SingleOrDefault() ?? throw new InvalidOperationException($"{std.File} has no function `LeadingZeros`, whose call the emitter makes LLVM's `ctlz`");
+
     private string EmitFunctionCall(CallExpression c, CallInfo info)
     {
         var f = info.Function!;
+        if (ReferenceEquals(f, leadingZeros ??= StdLeadingZeros()))
+        {
+            // #694: a call of std's `LeadingZeros` is LLVM's `ctlz` of its 64 bits, one instruction where the target has one, as .NET's
+            // JIT turns a call of a method marked [Intrinsic] into its instruction; std keeps the Kurz body, which no build emits (the
+            // owner, 2026-12-03, issue 694, comment 7381534479, "Name compiler knows"). Its callers never pass 0, for which `ctlz` gives
+            // 64 and the body 63.
+            module.Declare("declare i64 @llvm.ctlz.i64(i64, i1)");
+            return fn.Value($"trunc i64 {fn.Value($"call i64 @llvm.ctlz.i64(i64 {EmitExpression(c.Arguments[0].Value)}, i1 false)")} to i32");
+        }
+
         var instanceMap = InstanceMap(f, info.Map);
         var name = Instance(f, instanceMap);
         var arguments = Arguments(
