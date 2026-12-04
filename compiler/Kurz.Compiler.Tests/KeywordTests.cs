@@ -297,6 +297,19 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(["7"], Printed(program, "keyword-label-out"));
     }
 
+    [Fact]
+    public void A_label_of_a_loop_of_a_template_is_the_loop_s_as_written()
+    {
+        // C12, J6: a template's labels are not renamed as its names are: a loop of the use's block that carries one, and the template's loop
+        // at a use inside a loop that carries its label, are `duplicate-label` at the use's line, and a jump of the block that names one is
+        // `not supported` (assumed: the build's readings, the product pass of issue 39, comment 7394845821, Q8)
+        const string labelled = "keyword rep <block body> {\n    outer: for i in [1, 2] {\n        body\n    }\n}\n\n";
+        Assert.Equal((ErrorIds.DuplicateLabel, 8), Error(labelled + "rep {\n    outer: for j in [1] {\n        print(j)\n    }\n}\n"));
+        Assert.Equal((ErrorIds.DuplicateLabel, 8), Error(labelled + "outer: for x in [1] {\n    rep {\n        print(x)\n    }\n}\n"));
+        Assert.Equal(("not supported", 8), Error(labelled + "rep {\n    continue outer\n}\n"));
+        Assert.Equal(["1", "1"], Printed(labelled + "rep {\n    inner: for j in [1] {\n        print(j)\n    }\n}\n", "keyword-label-own-loop")); // the positive control
+    }
+
     [Theory]
     [InlineData("int F() {\n    apart {\n        return 1\n    }\n\n    return 0\n}\n\nprint(F())\n", 13)]
     [InlineData("for x in [1] {\n    apart {\n        break\n    }\n}\n", 13)]

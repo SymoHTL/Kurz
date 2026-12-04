@@ -27,8 +27,8 @@ internal static class SyntaxPrinter
         WhileStatement w => $"({Label(w.Label)}while {Print(w.Condition)} {Print(w.Body)})",
         ForInStatement f => $"({Label(f.Label)}for {f.Variable}{(f.Second is null ? "" : ", " + f.Second.Name)} in {Print(f.Collection)} {Print(f.Body)}{(f.Arms is null ? "" : " else " + Arms(f.Arms))})",
         MatchStatement m => $"(match {Print(m.Subject)} {Arms(m.Arms)})",
-        BreakStatement b => $"(break{(b.Label is null ? "" : " " + b.Label)}{(b.Value is null ? "" : " " + Print(b.Value))})",
-        ContinueStatement c => c.Label is null ? "(continue)" : $"(continue {c.Label})",
+        BreakStatement b => $"(break{Jump(b.Label)}{(b.Value is null ? "" : " " + Print(b.Value))})",
+        ContinueStatement c => $"(continue{Jump(c.Label)})",
         ReturnStatement r => r.Value is null ? "(return)" : $"(return {Print(r.Value)})",
         ThrowStatement t => t.Value is null ? "(throw)" : $"(throw {Print(t.Value)})",
         RawBlock r => $"(raw {Print(r.Body)})",
@@ -134,6 +134,9 @@ internal static class SyntaxPrinter
 
     /// <summary>C12: the label a loop carries, printed before its word.</summary>
     private static string Label(string? label) => label is null ? string.Empty : label + ": ";
+
+    /// <summary>C12: the label a <c>break</c> or a <c>continue</c> names, in a form of its own, so that a label and a value that is a name print apart.</summary>
+    private static string Jump(string? label) => label is null ? string.Empty : " label:" + label;
 
     private static string Arms(IReadOnlyList<MatchArm> arms) => "[" + string.Join(" ", arms.Select(a => $"({Pattern(a.Pattern)} => {Print(a.Body)})")) + "]";
 

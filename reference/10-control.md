@@ -1404,8 +1404,8 @@ print(x)
 
 A `for`, a `while` or a `loop` (C5, C6, C11) may carry a label, a name and a `:` before it on its
 line, `outer: for row in rows { ... }`, and a `break` or a `continue` that names it leaves that loop
-or goes on with it, `break outer`, `continue outer`, through the loops inside it, as in C# 15, where a
-jump without a label takes the innermost loop (C7). A `loop` that carries a label takes the value of
+or goes on with it, `break outer`, `continue outer`, through the loops inside it, the label spelled as
+in C# 15, while a jump without a label takes the innermost loop (C7). A `loop` that carries a label takes the value of
 `break outer v` as of `break v` (C11), and `break outer v` to a `while` or a `for` is `break-value`
 (§8, the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"). The jump lets go of what the loops it
 leaves hold, as a `return` lets go of what it leaves, and is one branch, as a jump without a label
@@ -1417,8 +1417,25 @@ on the line of its loop; that a jump with a label crosses nothing a jump without
 no loop around a lambda is one a jump in the lambda names, and a jump with a label that leaves a
 statement of a `parallel` block is `not supported` (Z1); and that after `break` a name that a loop
 around it carries is the label and any other name starts the value, while after `continue` a name is
-a label)* The build says `not supported` to a jump with a label out of a guarded block (R18) to a
-loop around the loop the block stands in, and, as to a jump without one, to a jump in the block of a
+a label)* *(assumed, §8: that a jump with no loop around it in its function or its lambda is
+`break-outside-loop`, with a label or without, and `unknown-label` a jump inside such a loop whose
+label none of them carries)* *(assumed, §8: that a label stands before a `loop` used as a value only as
+the whole value after `name =`, so that elsewhere a value stands, `return outer: loop { ... }`, and
+after `name =` before what is no `loop`, `n = outer: if ...`, the `:` is `syntax`, inside a call's
+parentheses `outer:` names an argument (F12), and a label before a `loop`
+that starts a longer expression, `outer: loop { ... } + 1`, is `label-not-loop`; and that a label may
+share its name with a variable or a function, the name after `break` then being the label, so that
+`break n n` gives the variable's value)* *(assumed, §8: that a `break outer` with no value counts among
+the breaks of the loop it names, `break-value` where the others give values (C11); that a label that
+ends its line is `label-not-loop`; that after the label of a `break` the rest of the statement is its
+value, `break outer(3)` giving 3 and `break outer - 1` giving -1 where `outer` is a function or a
+variable too, while `break outer + 1` and `break outer.x` are `syntax`, as is anything after the label
+of a `continue`, `continue outer 5`; and that the labels of a keyword's template are its loops' as
+written, so that a loop of the use's block that carries one, and the template's loop at a use inside a
+loop that carries its label, are `duplicate-label`, and a jump of the block that names one leaves the
+block from inside a loop of the template, `not supported` (J6))* The build says `not supported` to a
+jump with a label out of a guarded block (R18) to a loop around the loop the block stands in, and, as
+to a jump without one, to a jump in the block of a
 keyword's use that leaves it from inside a loop of its template (J6).
 
 Case: [control/label-continue.kz](../corpus/control/label-continue.kz)
@@ -1431,6 +1448,7 @@ outer: for row in rows {
         }
         print(x)
     }
+    print(0)
 }
 ```
 
@@ -1467,8 +1485,8 @@ print(total)
 Case: [control/label-break-value-in-for.kz](../corpus/control/label-break-value-in-for.kz)
 ```kurz
 outer: for i in 1..3 {
-    for j in 1..3 {
-        break outer i + j
+    loop {
+        break outer i
     }
 }
 ```
@@ -1495,6 +1513,73 @@ Case: [control/label-duplicate.kz](../corpus/control/label-duplicate.kz)
 outer: for i in 1..2 {
     outer: for j in 1..2 {
         print(i + j)
+    }
+}
+```
+
+Case: [control/label-lambda.kz](../corpus/control/label-lambda.kz)
+```kurz
+outer: for i in 1..3 {
+    f = () => { continue outer }
+    f()
+}
+```
+
+Case: [control/label-named-argument.kz](../corpus/control/label-named-argument.kz)
+```kurz
+int Twice(int n) => n * 2
+
+print(Twice(outer: loop {
+    break 3
+}))
+```
+
+Case: [control/label-shared-name.kz](../corpus/control/label-shared-name.kz)
+```kurz
+n = 4
+x = n: loop {
+    break n
+}
+print(x)
+print(n)
+```
+
+Case: [control/label-bare-break.kz](../corpus/control/label-bare-break.kz)
+```kurz
+mut n = 0
+total = outer: loop {
+    for i in 1..5 {
+        n = n + i
+        if n > 5 {
+            break outer n
+        }
+        if n == 3 {
+            break outer
+        }
+    }
+}
+print(total)
+```
+
+Case: [control/label-own-line.kz](../corpus/control/label-own-line.kz)
+```kurz
+outer:
+for i in 1..3 {
+    print(i)
+}
+```
+
+Case: [control/label-template.kz](../corpus/control/label-template.kz)
+```kurz
+keyword twice <block body> {
+    outer: for i in [1, 2] {
+        body
+    }
+}
+
+twice {
+    outer: for j in [1] {
+        print(j)
     }
 }
 ```

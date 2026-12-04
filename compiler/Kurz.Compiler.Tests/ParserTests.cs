@@ -926,19 +926,49 @@ public sealed class ParserTests
         // C12 (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"): a label on a `for`, a `while`, a `loop` used as a statement and one
         // that gives a value, and `break outer`, `break outer v` and `continue outer`
         Assert.Equal(
-            "(outer: for i in (.. (int 1) (int 3)) {(for j in (.. (int 1) (int 3)) {(continue outer) (break outer)})})",
+            "(outer: for i in (.. (int 1) (int 3)) {(for j in (.. (int 1) (int 3)) {(continue label:outer) (break label:outer)})})",
             Tree("outer: for i in 1..3 {\n    for j in 1..3 {\n        continue outer\n        break outer\n    }\n}"));
-        Assert.Equal("(rows: while (< i (int 3)) {(break rows)})", Tree("rows: while i < 3 {\n    break rows\n}"));
-        Assert.Equal("(again: loop {(break again)})", Tree("again: loop {\n    break again\n}"));
-        Assert.Equal("(assign-or-declare x (outer: loop {(loop {(break outer (int 1))})}))", Tree("x = outer: loop {\n    loop {\n        break outer 1\n    }\n}"));
+        Assert.Equal("(rows: while (< i (int 3)) {(break label:rows)})", Tree("rows: while i < 3 {\n    break rows\n}"));
+        Assert.Equal("(again: loop {(break label:again)})", Tree("again: loop {\n    break again\n}"));
+        Assert.Equal("(assign-or-declare x (outer: loop {(loop {(break label:outer (int 1))})}))", Tree("x = outer: loop {\n    loop {\n        break outer 1\n    }\n}"));
 
-        // after `break` a name that no loop around it carries starts the value (C11), one that a loop around a lambda carries is the label
+        // after `break` a name that a loop around it carries, in the function or the lambda being read, is the label, and any other name
+        // starts the value (C12, assumed: the build's reading); a lambda's or a function's body starts with no label, since no loop around
+        // it is one a jump in it names (C7), so that `outer` there is the lambda's or the function's own variable
         Assert.Equal("(assign-or-declare x (loop {(break n)}))", Tree("x = loop {\n    break n\n}"));
-        Assert.Equal("(outer: loop {(assign-or-declare f (lambda () {(break outer)}))})", Tree("outer: loop {\n    f = () => { break outer }\n}"));
+        Assert.Equal(
+            "(outer: loop {(assign-or-declare f (lambda () {(assign-or-declare outer (int 7)) (assign-or-declare x (loop {(break outer)}))}))})",
+            Tree("outer: loop {\n    f = () => {\n        outer = 7\n        x = loop {\n            break outer\n        }\n    }\n}"));
+        Assert.Equal(
+            "(outer: loop {(function int F(int outer) {(assign-or-declare x (loop {(break outer)})) (return x)})})",
+            Tree("outer: loop {\n    int F(int outer) {\n        x = loop {\n            break outer\n        }\n\n        return x\n    }\n}"));
+        Assert.Equal(
+            "(outer: loop {(assign-or-declare f (lambda () {(outer: loop {(break label:outer)})}))})",
+            Tree("outer: loop {\n    f = () => {\n        outer: loop {\n            break outer\n        }\n    }\n}"));
 
-        // a label before what is no loop is `label-not-loop`, at its line, and the statement is read without it
+        // a label before what is no loop is `label-not-loop`, at its line, and the statement is read without it; so is a label before a
+        // `loop` that starts a longer expression (assumed: the product pass of issue 39, comment 7394845821, Q7)
         Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer: if true {\n    print(1)\n}"));
         Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer: print(1)"));
+        Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("x = outer: loop {\n    break 1\n} + 1"));
+        Assert.Equal([(ErrorIds.LabelNotLoop, 2)], Errors("x = 0\nouter: loop {\n    break 1\n} + x"));
+
+        // the build's readings (assumed: the product pass of issue 39, comment 7394845821, Q7 and Q8): a label that ends its line is
+        // `label-not-loop` alone; a label before a `loop` used as a value elsewhere than as the whole value after `name =` is `syntax`, as is
+        // one after `name =` before what is no `loop`; after
+        // the label of a `break` the rest of the statement is its value, so that a name a loop carries, a variable or a function too, is the
+        // label and `(3)` and `- 1` the value, while what starts no value is `syntax`, as anything after the label of a `continue` is
+        Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer:\nfor i in 1..3 {\n    print(i)\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("int F() {\n    return outer: loop {\n        break outer 1\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = 1 + outer: loop {\n    break outer 1\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("n = outer: if true {\n    print(1)\n}"));
+        Assert.Equal(
+            "(assign-or-declare x (outer: loop {(loop {(break label:outer (paren (int 3)))})})) (assign-or-declare y (n: loop {(break label:n n)}))",
+            Tree("x = outer: loop {\n    loop {\n        break outer(3)\n    }\n}\ny = n: loop {\n    break n n\n}"));
+        Assert.Equal("(assign-or-declare x (outer: loop {(loop {(break label:outer (- (int 1)))})}))", Tree("x = outer: loop {\n    loop {\n        break outer - 1\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("x = outer: loop {\n    loop {\n        break outer + 1\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("x = outer: loop {\n    loop {\n        break outer.x\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("outer: for i in 1..3 {\n    for j in 1..3 {\n        continue outer 5\n    }\n}"));
     }
 
     [Fact]
