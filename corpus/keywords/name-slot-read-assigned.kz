@@ -1,0 +1,13 @@
+// expect: error syntax at 8
+// allow: keywords
+// rules: J7
+
+// the template reads `c` before any declaration of it, so `c` reads the use's name, and `c = 1` after it would assign that name
+keyword bump <name c> {
+    print(c)
+    c = 1
+}
+
+mut x = 7
+bump x
+print(x)

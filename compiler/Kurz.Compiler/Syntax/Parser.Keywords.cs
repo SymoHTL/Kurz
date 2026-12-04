@@ -183,13 +183,15 @@ public sealed partial class Parser
 
         public HashSet<string> Binders { get; } = new(StringComparer.Ordinal); // the names the template declares, renamed at each use (J7)
 
+        public HashSet<string> Reads { get; } = new(StringComparer.Ordinal); // the name slots the template reads and does not declare (J7, Q11)
+
         public HashSet<string> InLoop { get; } = new(StringComparer.Ordinal); // the block slots the template puts inside a loop of its own (J6)
 
         public List<(int Open, int Close, KeywordOptional Part)> Groups { get; } = []; // J2: the template's groups, by the indexes of their `[` and `]`
 
         public List<(string LeftOut, IReadOnlySet<string> Unbound, Block Template)> Omissions { get; } = []; // J2: the template read with each set of parts left out (Q-G3 (a), Q12)
 
-        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Fills = Into is not null, Omissions = Omissions, Broken = Broken || Unread };
+        public KeywordDeclaration Declaration => new(Word.Line, Word.Text, Pattern, Template ?? new Block(Open.Line, [], CloseToken.Line)) { Free = Free, Reads = Reads, Fills = Into is not null, Omissions = Omissions, Broken = Broken || Unread };
     }
 
     internal static IEnumerable<KeywordSlot> Slots(IReadOnlyList<KeywordElement> pattern) =>
@@ -522,6 +524,12 @@ public sealed partial class Parser
 
                 var inner = PatternElements(keyword, names, optional: true);
                 Expect(TokenKind.RightBracket, "`]`");
+                if (inner is [KeywordToken first, ..])
+                {
+                    // J2: a quoted token starts no optional part (the owner, 2026-12-04, issue 713, comment 7406714338, Q30, "No, a part starts with a word")
+                    throw new ParseError(token.Line, $"an optional part of a pattern starts with a fixed word, which tells a use that the part is written, and the quoted token \"{first.Text}\" is none: write a word before it (J2)");
+                }
+
                 if (inner is not [KeywordWord, ..])
                 {
                     throw new ParseError(token.Line, "an optional part of a pattern starts with a fixed word, which tells a use that the part is written (J2)");
@@ -534,9 +542,14 @@ public sealed partial class Parser
                 Advance();
                 elements.Add(new KeywordWord(token.Line, token.Text));
             }
+            else if (token.Kind == TokenKind.StringLiteral)
+            {
+                Advance();
+                elements.Add(Quoted(token));
+            }
             else
             {
-                throw new ParseError(token.Line, $"a pattern holds fixed words, slots between `<` and `>` and optional parts between `[` and `]`; found {token} (J2)");
+                throw new ParseError(token.Line, $"a pattern holds fixed words, quoted tokens, slots between `<` and `>` and optional parts between `[` and `]`; found {token} (J2)");
             }
         }
 
@@ -565,6 +578,31 @@ public sealed partial class Parser
         _ => type,
     };
 
+    /// <summary>
+    /// J2: a quoted token, a string of the pattern that holds one token of the language, which a use writes bare, as Rust's
+    /// <c>macro_rules!</c> matches the tokens its matcher writes (record section 9, the owner, 2026-12-03, issue 713, comment 7384769342,
+    /// Q10, "Quoted tokens"). A string that holds no token, <c>""</c> among them, or more than one is <c>syntax</c> at the declaration (assumed:
+    /// the defaults of that comment), and a quoted word is that word, a fixed word as a bare one is (assumed: issue 713, Q31, comment
+    /// 7399211727, default (a)).
+    /// </summary>
+    private KeywordElement Quoted(Token quoted)
+    {
+        var text = ((StringLiteralValue)quoted.Value!).PlainText;
+        var bag = new DiagnosticBag();
+        var lexed = text is null ? null : new Lexer(SourceText.FromString(source.Name, text), bag).Lex().Where(t => t.Kind is not (TokenKind.Newline or TokenKind.EndOfFile)).ToList();
+        if (lexed is not null && (lexed.Count == 0 || bag.Items.Count > 0 || lexed.Any(t => t.Kind == TokenKind.Bad)))
+        {
+            throw new ParseError(quoted.Line, $"a quoted token holds one token of the language, and {quoted.Text} holds none: write the token a use writes, as \"[\" (J2)");
+        }
+
+        if (lexed is not [var token])
+        {
+            throw new ParseError(quoted.Line, $"a quoted token holds one token of the language, and {quoted.Text} holds more: write one quoted token for each (J2)");
+        }
+
+        return token.Kind is TokenKind.Name or TokenKind.Keyword ? new KeywordWord(quoted.Line, token.Text) : new KeywordToken(quoted.Line, token.Kind, token.Text);
+    }
+
     /// <summary>A form of a pattern the record names and this build does not read: <c>not supported</c>, and the declaration is given up.</summary>
     private void Unsupported(int line, string construct)
     {
@@ -574,7 +612,8 @@ public sealed partial class Parser
 
     /// <summary>
     /// J2: where an expression slot ends, a use must see it end: after it stands no other expression slot, also past an optional part,
-    /// and no fixed word that goes on from an expression, <c>else</c> after a call or <c>with</c>. A slot of an optional part is followed
+    /// and no fixed word that goes on from an expression, <c>else</c> after a call or <c>with</c>, nor a quoted token that goes on from
+    /// one (<see cref="GoesOn"/>; the owner, 2026-12-04, issue 713, comment 7406714338, Q49). A slot of an optional part is followed
     /// by the rest of its part and, where it ends the part, by what follows the part, <paramref name="after"/> (record section 9, the owner,
     /// 2026-12-03, issue 713, comment 7383735208, Q9 (a); assumed: the build's reading of J2's end of a slot).
     /// </summary>
@@ -612,6 +651,14 @@ public sealed partial class Parser
                     throw new ParseError(word.Line, $"the fixed word `{word.Word}` after the expression slot `{slot.Name}` goes on from an expression, so the slot would not end there (J2)");
                 }
 
+                // J2: a quoted token that goes on from an expression ends no expression slot, as `else` ends none (the owner, 2026-12-04,
+                // issue 713, comment 7406714338, Q49, "J2's list takes every token that continues an expression"; assumed: issue 713, Q33,
+                // comment 7399211727, its text)
+                if (next is KeywordToken token && GoesOn(token.Kind) is { } how)
+                {
+                    throw new ParseError(token.Line, $"the quoted token \"{token.Text}\" after the expression slot `{slot.Name}` goes on from an expression {how}, so the slot would not end there: put a fixed word between them (J2)");
+                }
+
                 if (row[j] is not KeywordOptional)
                 {
                     break; // past an optional part, the part after it may follow the slot too
@@ -619,6 +666,22 @@ public sealed partial class Parser
             }
         }
     }
+
+    /// <summary>
+    /// J2: how a token goes on from an expression that stands before it, as the parser reads an expression: <c>(</c> as a call,
+    /// <c>.</c> and <c>?.</c> as a member, <c>[</c> as an index and each binary operator, <c>??</c> among them, as an operator (the owner,
+    /// 2026-12-04, issue 713, comment 7406714338, Q49), and <c>?</c> as <c>c ? a : b</c> (assumed: the build's reading of Q49's "every
+    /// token that continues an expression"); null for a token that goes on from none.
+    /// </summary>
+    private static string? GoesOn(TokenKind kind) => kind switch
+    {
+        TokenKind.LeftParen => "as a call",
+        TokenKind.Dot or TokenKind.QuestionDot => "as a member",
+        TokenKind.LeftBracket => "as an index",
+        TokenKind.Question => "as `c ? a : b`",
+        TokenKind.QuestionQuestion => "as an operator",
+        _ => BinaryLevels.Any(level => Array.IndexOf(level, kind) >= 0) ? "as an operator" : null,
+    };
 
     /// <summary>
     /// J4: the template read once at its declaration, its lines its own, to report its errors there and to learn what it declares and
@@ -666,7 +729,8 @@ public sealed partial class Parser
     /// of such a use is read where the keyword is declared (record section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a),
     /// "Every combination"): 2^n - 1 reads for n parts that groups name or that hold an expression slot, the smallest sets first, the
     /// checker binding no expression slot of a part a set leaves out (the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the
-    /// declaration"). An error that a read finds is the
+    /// declaration"), nor a name slot of such a part that the template reads, whose parts the sets take too (the owner, 2026-12-04, issue
+    /// 713, comment 7406714338, Q50, "Read where the use gives the part"). An error that a read finds is the
     /// declaration's, at its line in the template, once, naming the parts of the first set that found it, and the template is broken (E1);
     /// each read that finds none is kept for the checker, which reads it as it reads the template (<see cref="KeywordDeclaration.Omissions"/>).
     /// The language sets no bound on the parts; this build says <c>not supported</c> at the declaration where there are more than
@@ -676,12 +740,13 @@ public sealed partial class Parser
     /// </summary>
     private void ReadOmissions(Keyword keyword)
     {
+        bool Unbound(KeywordSlot s) => s.Kind == KeywordSlotKind.Expression || keyword.Reads.Contains(s.Name); // a slot no left-out part binds
         var parts = keyword.Groups.Select(g => g.Part)
-            .Concat(keyword.Pattern.OfType<KeywordOptional>().Where(p => Slots(p.Elements).Any(s => s.Kind == KeywordSlotKind.Expression)))
+            .Concat(keyword.Pattern.OfType<KeywordOptional>().Where(p => Slots(p.Elements).Any(Unbound)))
             .Distinct<KeywordOptional>(ReferenceEqualityComparer.Instance).ToList();
         if (parts.Count > OmittedPartsLimit)
         {
-            diagnostics.Add(Diagnostic.NotSupported(keyword.Word.Line, $"a template with {parts.Count} optional parts that its groups name or that hold an expression slot, where this build checks every set of at most {OmittedPartsLimit} (J2)"));
+            diagnostics.Add(Diagnostic.NotSupported(keyword.Word.Line, $"a template with {parts.Count} optional parts that its groups name or that hold an expression slot or a name slot the template reads, where this build checks every set of at most {OmittedPartsLimit} (J2)"));
             keyword.Broken = true;
             return;
         }
@@ -700,7 +765,7 @@ public sealed partial class Parser
             var errors = bag.Items.Where(d => d.IsError || d.IsNotSupported).ToList();
             if (errors.Count == 0)
             {
-                keyword.Omissions.Add((leftOut, left.SelectMany(p => Slots(p.Elements)).Where(s => s.Kind == KeywordSlotKind.Expression).Select(s => s.Name).ToHashSet(StringComparer.Ordinal), template));
+                keyword.Omissions.Add((leftOut, left.SelectMany(p => Slots(p.Elements)).Where(Unbound).Select(s => s.Name).ToHashSet(StringComparer.Ordinal), template));
                 continue;
             }
 
@@ -882,6 +947,9 @@ public sealed partial class Parser
         var alone = new Dictionary<string, int>(StringComparer.Ordinal);
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
         var inLambda = new HashSet<string>(StringComparer.Ordinal);
+        var declaredSlots = new HashSet<string>(StringComparer.Ordinal); // J7: the name slots the template declares (Q32)
+        var readFirst = new HashSet<string>(StringComparer.Ordinal); // J7: the name slots the template reads before it declares them
+        var assigned = new Dictionary<string, int>(StringComparer.Ordinal); // J7: a `c = ...` of a name slot after its first read, at its line (Q34)
 
         void Declare(string name)
         {
@@ -890,15 +958,25 @@ public sealed partial class Parser
             {
                 keyword.Binders.Add(name);
             }
+            else
+            {
+                declaredSlots.Add(name);
+            }
         }
 
         bool IsBlock(string name) => slots.TryGetValue(name, out var slot) && slot.Kind is KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock;
+
+        bool IsName(string name) => slots.TryGetValue(name, out var slot) && slot.Kind == KeywordSlotKind.Name;
 
         new KeywordWalk(
             (s, loops, lambda) =>
             {
                 switch (s)
                 {
+                    case AssignOrDeclare a when IsName(a.Name) && readFirst.Contains(a.Name) && !declaredSlots.Contains(a.Name):
+                        named.Add(a.Name); // an assignment of the name the template read, which declares nothing (V1, V8)
+                        assigned.TryAdd(a.Name, a.Line);
+                        break;
                     case AssignOrDeclare a:
                         Declare(a.Name);
                         break;
@@ -947,6 +1025,11 @@ public sealed partial class Parser
                             seen[n.Name] = seen.GetValueOrDefault(n.Name) + 1;
                         }
 
+                        if (IsName(n.Name) && !declaredSlots.Contains(n.Name))
+                        {
+                            readFirst.Add(n.Name);
+                        }
+
                         break;
                     case LambdaExpression l:
                         foreach (var parameter in l.Parameters)
@@ -993,6 +1076,24 @@ public sealed partial class Parser
             else if (inLambda.Contains(slot.Name))
             {
                 Declared(ErrorIds.KeywordJump, slot.Line, $"the block `{slot.Name}` stands in a lambda, a function or an `attempt` of the template of `{keyword.Word.Text}`, where a `return` in it would leave that code: a block the template runs apart is `<detached block {slot.Name}>` (J6)");
+                keyword.Broken = true;
+            }
+        }
+
+        // J7: a name slot that the template reads and does not declare reads what the use's name names where the use stands (record
+        // section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q11); the template declares it where it declares its name, with a
+        // type or `mut`, as a parameter, a loop variable or a binding, or with `c = ...` before its first read, which declares where nothing
+        // is read (V1), and reads it otherwise, a template that does both declaring it (the owner, 2026-12-04, issue 713, comment
+        // 7406714338, Q32, "From the template", and Q51, "The order rule, kept"); its `c = ...` after a read assigns the use's name, `syntax`
+        // at the declaration (Q34 of that comment, "No, `syntax` at the declaration"); one of an optional part is read where the use writes
+        // the part, and the check of the template with the part left out binds it to nothing (ReadOmissions; Q50 of that comment, "Read
+        // where the use gives the part")
+        foreach (var slot in slots.Values.Where(s => s.Kind == KeywordSlotKind.Name && named.Contains(s.Name) && !declaredSlots.Contains(s.Name)))
+        {
+            keyword.Reads.Add(slot.Name);
+            if (assigned.TryGetValue(slot.Name, out var line))
+            {
+                Declared(ErrorIds.Syntax, line, $"the template of `{keyword.Word.Text}` assigns `{slot.Name}`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: declare `{slot.Name}` before its first read to make it the template's own (J7)");
                 keyword.Broken = true;
             }
         }
@@ -1194,6 +1295,16 @@ public sealed partial class Parser
 
                     Advance();
                     break;
+                case KeywordToken quoted:
+                    // J3: a quoted token of the pattern is matched against the token the use writes bare (record section 9, the owner,
+                    // 2026-12-03, issue 713, comment 7384769342, Q10), so that the token written in quotes is another token and no match
+                    if (Current.Kind != quoted.Kind || Current.Text != quoted.Text)
+                    {
+                        throw NoMatch(keyword, $"the token `{quoted.Text}` was expected, and {Current} stands there");
+                    }
+
+                    Advance();
+                    break;
                 case KeywordOptional optional:
                     if (AtWord(((KeywordWord)optional.Elements[0]).Word))
                     {
@@ -1283,6 +1394,8 @@ public sealed partial class Parser
 
         var front = new List<Statement>();
         var blocks = new Dictionary<string, Block>(StringComparer.Ordinal);
+        var reads = new Dictionary<string, string>(StringComparer.Ordinal); // J7: the use's name of each name slot the template reads, to the slot (Q11)
+        var gives = new Dictionary<string, string>(StringComparer.Ordinal); // J7: the use's name of each name slot the template declares, to the slot (Q52)
         foreach (var slot in Slots(keyword.Pattern))
         {
             values.TryGetValue(slot.Name, out var value);
@@ -1312,6 +1425,15 @@ public sealed partial class Parser
                     break;
                 default:
                     renames[slot.Name] = value is Token name ? name.Text : table.Fresh(slot.Name); // J7: a name the use does not give is the template's own
+                    if (value is Token read && keyword.Reads.Contains(slot.Name))
+                    {
+                        reads[read.Text] = slot.Name; // J7: the use's name stands where the template reads the slot, read where the use stands (Q11)
+                    }
+                    else if (value is Token own)
+                    {
+                        gives[own.Text] = slot.Name; // J7: the name the template declares, which nothing where the use stands may name (Q52)
+                    }
+
                     break;
             }
         }
@@ -1336,7 +1458,7 @@ public sealed partial class Parser
             s is ExpressionStatement { Expression: NameExpression n } && blocks.TryGetValue(n.Name, out var b)
                 ? placed.Add(b) ? b : SyntaxCopy.Copy(b, (_, _) => null)
                 : null);
-        return new Block(line, [.. front, .. filled.Statements], last) { Expands = keyword.Word.Text, TypeSlots = [.. types.Values] }; // J7: the checker reads its free names
+        return new Block(line, [.. front, .. filled.Statements], last) { Expands = keyword.Word.Text, TypeSlots = [.. types.Values], Reads = reads.Count == 0 ? null : reads, Gives = gives.Count == 0 ? null : gives }; // J7: the checker reads its free names, its read names and its given names
     }
 
     /// <summary>

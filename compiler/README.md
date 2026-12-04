@@ -3060,7 +3060,14 @@ another keyword's template (J1, J8). A declaration stands in the tree's list of 
 (`ProgramSyntax.Keywords`) and in no list of statements: the checker reads that list for the grant
 `keywords` (J10) and for the names each template reads and does not declare (`KeywordDeclaration.Free`),
 of which one that is a variable of the file is `unknown-name` at the line of the template (J7), and the
-emitter meets no declaration.
+emitter meets no declaration. A string of a pattern is a quoted token (J2, `Quoted`): the parser lexes its
+text, reads a name or a core word as that fixed word (`KeywordWord`) and any other one token as a
+`KeywordToken`, which a use matches by its kind and text, so that a use that writes it in quotes leaves the
+pattern there, `keyword-no-match` (J3); a string that holds no token or more than one, a quoted token
+right after an expression slot that goes on from an expression, `"("`, `"."`, `"?."`, `"["`, `"?"` and
+each binary operator of the parser's levels (`Adjacent`, `GoesOn`, the owner, 2026-12-04, issue 713,
+comment 7406714338, Q49), and an optional part that starts with a quoted token (`PatternElements`, Q30
+of that comment) are `syntax` at the line of the pattern.
 
 A use where a statement stands is matched against its pattern and stands in the tree as a block, which
 the checker and the emitter read as code written by hand (J3, J4):
@@ -3090,9 +3097,10 @@ the checker and the emitter read as code written by hand (J3, J4):
   nothing of the others (`ReadGroups`, `Grouped`); a `[` whose first word is a core word that starts no
   expression and starts no optional part, a word that two parts start with, and a group that no `]`
   closes are `syntax` at the line of the `[` (J2); the checker checks the template at its declaration
-  with every set of the parts its groups name or that hold an expression slot, 2^n sets, the set with
-  every group among them, binding no expression slot of a part a set leaves out (`KeywordDeclaration.Omissions`,
-  the owner, 2026-12-03, issue 713, comment 7385487426, Q12), and a template with no
+  with every set of the parts its groups name or that hold an expression slot or a name slot the template
+  reads, 2^n sets, the set with every group among them, binding no such slot of a part a set leaves out
+  (`KeywordDeclaration.Omissions`, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, and for the
+  read name slot 2026-12-04, comment 7406714338, Q50), and a template with no
   such part, with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
   read as a statement (`StandIn`; assumed: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
   reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
@@ -3103,6 +3111,19 @@ the checker and the emitter read as code written by hand (J3, J4):
   a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
   of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use
   writes none (J7);
+- a name slot that the template reads and declares nowhere, a `c = ...` before every read of `c` being
+  its declaration, is read (`KeywordDeclaration.Reads`, filled by `Learn`): the use's name stands in its
+  place, the block of the use records which name stands for which slot (`Block.Reads`), the check at the
+  declaration declares the slot as a name of no type (`StandIn`), and where the use's name names nothing
+  the checker says so at the use, once, naming the slot, `unknown-name` (`NothingVisible`); a template
+  that assigns such a slot after a read of it is `syntax` at that line in the template, and such a slot
+  of an optional part reads the use's name where the use writes the part, the check at the declaration
+  binding it in no set that leaves its part out (J7, J2);
+- a name slot the template declares records the use's name (`Block.Gives`), and where that name names a
+  variable visible at the use, a parameter among them, or a field the method reads by its name alone, the
+  template's declaration of it is `redeclared` at the use, once, naming the keyword and the slot
+  (`RedeclaredByUse`, the owner, 2026-12-04, issue 713, comment 7406714338, Q52; the field the build's
+  reading) (J7);
 - the block of a use carries its keyword's word (`Block.Expands`), and the checker reads a name the
   template reads and does not declare, where a variable or a member around the use takes it, as
   `unknown-name` at the line of the template, which the check at the declaration finds (`CheckTemplates`,

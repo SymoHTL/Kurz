@@ -829,7 +829,8 @@ public sealed partial class Checker
     /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)). An expression slot of a
     /// part the set leaves out, <paramref name="unbound"/>, is no variable, as a use that leaves the part out binds none, so that the
     /// template's read of it outside a group of its part is <c>unknown-name</c> here, whatever the file declares of its name
-    /// (<see cref="LeftOutSlot"/>; the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
+    /// (<see cref="LeftOutSlot"/>; the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"), and so is a name slot of such a part that the template reads (the owner, 2026-12-04, issue 713, comment
+    /// 7406714338, Q50).
     /// </summary>
     private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template, IReadOnlySet<string>? unbound = null)
     {
@@ -875,6 +876,15 @@ public sealed partial class Checker
             foreach (var slot in slots.Where(s => s.Kind == KeywordSlotKind.Expression && !(unbound?.Contains(s.Name) ?? false)))
             {
                 Declare(slot.Name, Resolve(slot.Type!), false, VariableKind.Parameter, slot.Line, slot);
+            }
+
+            foreach (var slot in slots.Where(s => keyword.Reads.Contains(s.Name) && !(unbound?.Contains(s.Name) ?? false)))
+            {
+                // J7: a name slot the template reads names what the use's name names, which no declaration knows, so that what the template
+                // does with it is checked at each use (J4; record section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q11, and
+                // 2026-12-04, comment 7406714338, Q53, "Kept"); one of a part the set leaves out names nothing, as an expression slot's
+                // does (Q50 of that comment, "Read where the use gives the part")
+                DeclareUnreadable(slot.Name, VariableKind.Parameter, slot.Line, slot);
             }
 
             foreach (var s in value is null ? read.Statements : read.Statements.SkipLast(1))
@@ -1058,14 +1068,120 @@ public sealed partial class Checker
 
         ReadsNoVariable(b, keyword);
         BindTypeSlots(b);
-        if (!RetryUse(b, keyword))
+        var restore = ReadSlots(b, keyword);
+        try
         {
-            return CheckBlock(b);
+            if (!RetryUse(b, keyword))
+            {
+                return CheckBlock(b);
+            }
+
+            var flow = CheckBlock(b);
+            Once();
+            return flow;
+        }
+        finally
+        {
+            restore();
+        }
+    }
+
+    /// <summary>J7: a name a use gives a name slot that its template reads, while the use's block is read, with the slot, the keyword's word and the use's line (Q11).</summary>
+    private sealed record SlotRead(string Slot, string Word, int Line)
+    {
+        public bool Reported { get; set; }
+    }
+
+    /// <summary>J7: the names the uses whose blocks are being read give the name slots their templates read, by the use's name (Q11).</summary>
+    private readonly Dictionary<string, SlotRead> slotReads = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// J7: takes the names that the use <paramref name="b"/> gives the name slots its template reads into <see cref="slotReads"/>, so that
+    /// a name of them that names nothing where the use stands is named with its slot (<see cref="NothingVisible"/>), and the names it gives
+    /// the name slots its template declares into <see cref="slotGives"/>, with what each names where the use stands (<see cref="RedeclaredByUse"/>);
+    /// the action puts back what stood there before (record section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q11, and
+    /// 2026-12-04, comment 7406714338, Q52).
+    /// </summary>
+    private Action ReadSlots(Block b, KeywordDeclaration keyword)
+    {
+        var before = new List<(string Name, SlotRead? Read)>();
+        foreach (var (name, slot) in b.Reads ?? new Dictionary<string, string>())
+        {
+            before.Add((name, slotReads.GetValueOrDefault(name)));
+            slotReads[name] = new SlotRead(slot, keyword.Word, b.Line);
         }
 
-        var flow = CheckBlock(b);
-        Once();
-        return flow;
+        var given = new List<(string Name, SlotGiven? Given)>();
+        foreach (var (name, slot) in b.Gives ?? new Dictionary<string, string>())
+        {
+            // J7: what the use's name names where the use stands, before the template declares it (Q52)
+            var met = Lookup(name, capture: false).Variable;
+            var names = met is not null || ImplicitField(name) is not null || ImplicitPropertyOf(name) is { Owner: not null } || ImplicitStaticField(name) is not null;
+            given.Add((name, slotGives.GetValueOrDefault(name)));
+            slotGives[name] = new SlotGiven(slot, keyword.Word, b.Line, names ? met : null) { Names = names };
+        }
+
+        return () =>
+        {
+            foreach (var (name, read) in before)
+            {
+                if (read is null)
+                {
+                    slotReads.Remove(name);
+                }
+                else
+                {
+                    slotReads[name] = read;
+                }
+            }
+
+            foreach (var (name, was) in given)
+            {
+                if (was is null)
+                {
+                    slotGives.Remove(name);
+                }
+                else
+                {
+                    slotGives[name] = was;
+                }
+            }
+        };
+    }
+
+    /// <summary>
+    /// J7: a name a use gives a name slot that its template declares, while the use's block is read: the slot, the keyword's word, the use's
+    /// line, whether the name names something where the use stands and the variable it names there, and whether the template's
+    /// declaration of it was met (record section 9, the owner, 2026-12-04, issue 713, comment 7406714338, Q52).
+    /// </summary>
+    private sealed record SlotGiven(string Slot, string Word, int Line, VariableSymbol? Before)
+    {
+        public bool Names { get; init; }
+
+        public bool Met { get; set; }
+    }
+
+    /// <summary>J7: the names the uses whose blocks are being read give the name slots their templates declare, by the use's name (Q52).</summary>
+    private readonly Dictionary<string, SlotGiven> slotGives = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// J7, V9: a template's <c>c = ...</c> that declares its name slot <c>c</c>, where the name the use gives it names something where the
+    /// use stands: <c>redeclared</c> at the use, as C#'s <c>out var x</c> is CS0128 where <c>x</c> is declared, and the name is declared
+    /// for the rest of the use with no value to read, so that nothing more is reported (E1); false for any other assignment (record section
+    /// 9, the owner, 2026-12-04, issue 713, comment 7406714338, Q52, "`redeclared` at the use").
+    /// </summary>
+    private bool RedeclaredByUse(AssignOrDeclare a, VariableSymbol? variable)
+    {
+        if (!slotGives.TryGetValue(a.Name, out var given) || given.Met || !given.Names || given.Line != a.Line || !ReferenceEquals(variable, given.Before))
+        {
+            return false;
+        }
+
+        given.Met = true;
+        Report(ErrorIds.Redeclared, a.Line, $"`{a.Name}` is visible already where this use of `{given.Word}` stands, and its template declares the slot `{given.Slot}`, which takes that name: give a name that is not visible there (J7, V9)");
+        DeclareUnreadable(a.Name, VariableKind.Local, a.Line, a);
+        CheckExpression(a.Value, null);
+        return true;
     }
 
     /// <summary>
@@ -1377,6 +1493,7 @@ public sealed partial class Checker
 
         var refused = keywordsRefused.Contains(keyword.Word) || WithoutStd(k.Line, keyword);
         var retry = false;
+        Action? restore = null;
         if (refused)
         {
             Push(drops: true);
@@ -1385,6 +1502,7 @@ public sealed partial class Checker
         {
             ReadsNoVariable(b, keyword);
             BindTypeSlots(b);
+            restore = ReadSlots(b, keyword);
             retry = RetryUse(b, keyword);
         }
 
@@ -1415,6 +1533,7 @@ public sealed partial class Checker
         blockDepth--;
         PopNested();
         PopScope();
+        restore?.Invoke();
         if (retry)
         {
             Once();
@@ -3849,6 +3968,11 @@ public sealed partial class Checker
         // Z2: a stand-in of a `parallel` block, of a name a statement written after this one declares, gives way, and the name declares a
         // variable of this scope, the statement's own (assumed, section 6: the build's reading, which Z2 states)
         var (variable, captured) = Lookup(a.Name, capture: false).Variable is { } met && StandsIn(met) ? ((VariableSymbol?)null, false) : Lookup(a.Name);
+        if (RedeclaredByUse(a, variable))
+        {
+            return; // J7, V9: a template's declaration of a name slot whose name names something where the use stands (Q52)
+        }
+
         if (variable is not null && ReferenceEquals(variable, model.Arguments))
         {
             // S13: the top-level code's own `args`; the reads after it read the program's arguments (E1). `redeclared` is one reading of

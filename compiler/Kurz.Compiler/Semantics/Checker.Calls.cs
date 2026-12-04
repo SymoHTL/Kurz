@@ -397,7 +397,7 @@ public sealed partial class Checker
                         return Typed.Error;
                     }
 
-                    Report(ErrorIds.UnknownName, n.Line, $"no `{n.Name}` is visible here (V10)");
+                    NothingVisible(n);
                     CheckArgumentsLoosely(c);
                     return Typed.Error;
                 }
