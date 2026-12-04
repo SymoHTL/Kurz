@@ -118,6 +118,12 @@ public sealed class FunctionSymbol(string name, FunctionDeclaration? declaration
     /// <summary>K6, K7: the interface whose method this is, a signature with no body; null for any other function.</summary>
     public InterfaceSymbol? Interface { get; init; }
 
+    /// <summary>
+    /// Section 4 with K21: the interface whose <c>impl</c> block for <see cref="Owner"/> holds this method, which a value of that interface
+    /// calls and a call on the class does not reach in the build; null for any other function.
+    /// </summary>
+    public InterfaceSymbol? ImplFace { get; init; }
+
     /// <summary>K7: the method of a base class this <c>override</c> overrides; null for any other function.</summary>
     public FunctionSymbol? Overridden { get; set; }
 
@@ -385,6 +391,12 @@ public sealed class InterfaceSymbol(string name, TypeDeclaration declaration)
 
     /// <summary>K21: the interface is written <c>closed</c>, so that the classes and actors that name it are every value it holds.</summary>
     public bool IsClosed => (Declaration.Modifiers & Modifiers.Closed) != 0;
+
+    /// <summary>K21: the <c>closed</c> interface this one extends, whose direct descendant it is; null for one that extends none.</summary>
+    public InterfaceSymbol? Base { get; set; }
+
+    /// <summary>K21: the interfaces that extend this one, each a direct descendant of it, in the order they are declared.</summary>
+    public List<InterfaceSymbol> ExtendedBy { get; } = [];
 
     public int Line => Declaration.Line;
 
