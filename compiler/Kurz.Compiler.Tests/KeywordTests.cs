@@ -191,6 +191,70 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal((id, line), Error(Span + use));
     }
 
+    /// <summary>J2, J5: a keyword with a type slot whose template declares a list of its type and gives it as its value, on lines 1 to 5, the program's own lines from 6.</summary>
+    private const string Twice = """
+        keyword twice <type K> <K x> {
+            List<K> xs = [x, x]
+            xs
+        }
+
+        """;
+
+    [Fact]
+    public void A_type_slot_takes_at_each_use_the_type_its_expression_slots_give()
+    {
+        // J2, J5: `K` is the type of the value at each use, `int` at the first and `string` at the second, and so is the item type of each
+        // list; a slot whose type holds `K`, `List<K>`, gives it too, and a literal takes the type another slot fixes, as T27 infers a call's
+        // type arguments (record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a); assumed: Q15 of the product pass,
+        // comment 7397062869); a generic call in the template takes `K` as its type argument
+        var program = Twice + "ys = twice 3\nprint(ys[0] + 1)\nzs = twice \"a\"\nprint(\"{zs[1]}!\")\n\n"
+            + "T Same<T>(T a) => a\n\nkeyword count <type K> <List<K> keys> and <K one> {\n    List<K> more = [Same(one)]\n    print(keys.Count + more.Count)\n}\n\n"
+            + "byte small = 1\ncount [small] and 1\ncount [\"a\", \"b\"] and \"c\"\n";
+        Assert.Equal(["4", "a!", "2", "3"], Printed(program, "keyword-type-slot"));
+    }
+
+    [Fact]
+    public void The_name_of_a_type_slot_is_the_template_s_and_hides_no_type_of_the_use_s_block()
+    {
+        // J7: the template's `K` takes a fresh name at the use, `int` there, while the block the use writes reads the file's data type `K`;
+        // and `type` is a name outside a slot (assumed: Q13 and Q18 of the product pass, comment 7397062869)
+        var program = "data K(int n)\n\nkeyword keep <type K> <K x> <block body> {\n    List<K> xs = [x]\n    body\n    print(xs.Count)\n}\n\n"
+            + "type = 5\nkeep type {\n    k = K(7)\n    print(k.n)\n}\n";
+        Assert.Equal(["7", "1"], Printed(program, "keyword-type-slot-names"));
+    }
+
+    [Theory]
+    // assumed: Q14 of the product pass, comment 7397062869: a type slot that the type of no expression slot names, at the slot
+    [InlineData("keyword show <type K> <int x> {\n    List<K> xs = []\n    print(x + xs.Count)\n}\n\nshow 1\n", "syntax", 1)]
+    // assumed: Q19: a type slot the template names nowhere, at the slot, its name in the type of `<K x>` aside
+    [InlineData("keyword show <type K> <K x> {\n    xs = [x]\n    print(xs.Count)\n}\n\nshow 1\n", "syntax", 1)]
+    // assumed: Q16 and Q17: a limit on a type slot and a type slot in an optional part, at the slot
+    [InlineData("keyword show <type K: Shape> <K x> {\n    List<K> xs = [x]\n    print(xs.Count)\n}\n", "not supported", 1)]
+    [InlineData("keyword show <int n> [as <type K>] <K x> {\n    List<K> xs = [x]\n    print(n + xs.Count)\n}\n", "not supported", 1)]
+    // J2: a use writes nothing for a type slot, so the expression slots on its two sides follow each other
+    [InlineData("keyword show <K a> <type K> <K b> {\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\n", "syntax", 1)]
+    // assumed: Q16: at the declaration `K` is a type parameter with no limit, which has no member, though the use's `string` has `ToUpper`
+    [InlineData("keyword shout <type K> <K x> {\n    K y = x\n    print(y.ToUpper())\n}\n\nshout \"abc\"\n", "unknown-name", 3)]
+    // assumed: Q16: so `==` takes no two values of `K` (T18), and a map keyed by `K` is not supported (M9), at the template's line
+    [InlineData("keyword same <type K> <K x> {\n    K y = x\n    print(y == x)\n}\n\nsame 1\n", "type-mismatch", 3)]
+    [InlineData("keyword index <type K> <K x> {\n    mut m = Map<K, int>()\n    m[x] = 1\n    print(m.Count)\n}\n\nindex 1\n", "not supported", 2)]
+    // J7: a variable of the template that takes the type slot's name, at its line (V9)
+    [InlineData("keyword show <type K> <K x> {\n    K = 1\n    List<K> xs = [x]\n    print(xs.Count + K)\n}\n\nshow 1\n", "redeclared", 2)]
+    // assumed: Q15: two types for one type slot, at the use
+    [InlineData("keyword both <type K> <K a> and <K b> {\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\n\nboth 1 and \"a\"\n", "type-mismatch", 6)]
+    // assumed: Q14: `[]` and `null` give a type slot no type, and nor does `5` in `List<K>`, as T27 reads `Take(5)`, at the use
+    [InlineData("keyword count <type K> <List<K> keys> {\n    List<K> more = keys\n    print(more.Count)\n}\n\ncount []\n", "cannot-infer", 6)]
+    [InlineData("keyword hold <type K> <K? x> {\n    List<K?> more = [x]\n    print(more.Count)\n}\n\nhold null\n", "cannot-infer", 6)]
+    [InlineData("keyword count <type K> <List<K> keys> {\n    List<K> more = keys\n    print(more.Count)\n}\n\ncount 5\n", "cannot-infer", 6)]
+    // a type slot that only the expression slot of an optional part gives has no type at a use that leaves the part out, at the use
+    [InlineData("keyword pair <type K> <int n> [xs <K b>] {\n    mut List<K> xs = []\n    [xs = [b]]\n    print(n + xs.Count)\n}\n\npair 1 xs 2\npair 1\n", "cannot-infer", 8)]
+    public void A_type_slot_is_held_to_its_rules(string program, string id, int line)
+    {
+        // J2, J5, J8: a type slot, `<type K>`, which a use's expression slots give (record section 9, the owner, 2026-12-03, issue 713,
+        // comment 7383735208, Q9 (a), with the defaults of comment 7383088207), each reading of the product pass's defaults marked
+        Assert.Equal((id, line), Error(program));
+    }
+
     [Fact]
     public void A_bracket_of_the_template_that_starts_no_group_is_a_list_or_an_index()
     {
