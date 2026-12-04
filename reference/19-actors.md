@@ -9399,7 +9399,7 @@ print(c.Get())
 A `vouch` whose call is on no loop of U56's graph read with every `vouch` left out, so that two on one loop keep each other,
 or whose call U57 takes out, is the lint `vouch-unneeded`: a warning at the word, in the program's own files, which stops
 no build, written as H5 writes `md5-insecure`, `app.kz:3: warning: vouch-unneeded: <text>`, as rustc warns of an
-`unsafe` block that holds no unsafe operation; nothing silences it, as H5's lint, it stands beside the program's other
+`unsafe` block that holds no unsafe operation; a mark at the site, `allow vouch-unneeded`, silences it, as it does H5's lint (E5), it stands beside the program's other
 errors, and a program with a `not supported` gets none, since an unread construct can hide an edge (the owner, 2026-11-20, #519, comment 7051071630, T51 (b), T54 (a), T55 (a)).
 
 No case: a warning changes neither what a program prints nor whether it compiles, and a corpus header cannot expect one (V12).
