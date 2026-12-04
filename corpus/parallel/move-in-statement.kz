@@ -1,5 +1,5 @@
 // expect: output
-// | 6
+// | 4
 // rules: Z5
 
 class Cart(mut int Items)
@@ -16,6 +16,5 @@ parallel {
         grown = Grow(move cart)
         m = 1
     }
-    z = 2
 }
-print(grown.Items + m + z)
+print(grown.Items + m)

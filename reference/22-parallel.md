@@ -525,9 +525,8 @@ parallel {
         grown = Grow(move cart)
         m = 1
     }
-    z = 2
 }
-print(grown.Items + m + z)
+print(grown.Items + m)
 ```
 
 Case: [parallel/actor-before.kz](../corpus/parallel/actor-before.kz)
