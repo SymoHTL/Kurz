@@ -247,6 +247,12 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
     /// is the declaration's (record section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2); false for any other block.
     /// </summary>
     public bool Written { get; init; }
+
+    /// <summary>
+    /// J5: the fresh names the type slots of the keyword take in the block a use fills, <c>K_3</c> for <c>&lt;type K&gt;</c>, each the type the
+    /// checker infers there from the expression slots whose types name it (record section 9, issue 713, Q9 (a)); empty for any other block.
+    /// </summary>
+    public IReadOnlyList<string> TypeSlots { get; init; } = [];
 }
 
 /// <summary>
@@ -560,6 +566,9 @@ public enum KeywordSlotKind
 
     /// <summary><c>&lt;name attempt&gt;</c>: a name the use gives to a variable of the template (J7).</summary>
     Name,
+
+    /// <summary><c>&lt;type K&gt;</c>: a type the use writes nowhere, which the expression slots whose types name it give at each use (J2, J5).</summary>
+    Type,
 }
 
 /// <summary>A slot of a pattern (J2); <paramref name="Type"/> is the type of an expression slot, and null for the other kinds.</summary>
