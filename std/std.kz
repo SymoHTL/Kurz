@@ -4255,9 +4255,14 @@ int Nearest(ulong mantissa, long exponent, bool many, byte* text, long from, lon
     return e
 }
 
-// The count of the zero bits above the first bit that is set, of a number that is not 0. The emitter turns a call of it
-// into LLVM's `ctlz`, as .NET's JIT does with a method marked [Intrinsic], so no build runs this body (issue 694).
+// The count of the leading zero bits of `w`, 64 where `w` is 0, as Rust's `u64::leading_zeros` counts them and LLVM's
+// `ctlz` with `i1 false` does. The emitter turns a call of it into that `ctlz`, as .NET's JIT does with a method marked
+// [Intrinsic], so no build runs this body (issue 694).
 int LeadingZeros(ulong w) {
+    if w == 0UL {
+        return 64
+    }
+
     mut int n = 0
     mut ulong v = w
     if v >> 32 == 0UL {

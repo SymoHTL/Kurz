@@ -345,7 +345,7 @@ public sealed partial class Checker
     private bool CheckLoop(Expression? condition, Block body, Action? round = null, string? label = null) => CheckLoop(condition, body, round, endless: false, expected: null, out _, label: label);
 
     /// <summary>
-    /// <see cref="CheckLoop(Expression?, Block, Action?)"/>, and for a <c>loop</c> (C11, <paramref name="endless"/>), which has no
+    /// <see cref="CheckLoop(Expression?, Block, Action?, string?)"/>, and for a <c>loop</c> (C11, <paramref name="endless"/>), which has no
     /// condition and ends only through a <c>break</c> of its own that can be reached, as a <c>while true</c> does; <paramref name="final"/>
     /// is what the reading that stands found at its <c>break</c>s, their values among them; <paramref name="label"/> is the label the loop
     /// carries (C12), whose <c>break</c>s and <c>continue</c>s inside loops within it count as its own.

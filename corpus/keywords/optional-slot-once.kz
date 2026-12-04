@@ -1,0 +1,30 @@
+// expect: output
+// | gap
+// | total 5
+// | idle 2
+// | idle 3
+// | a
+// allow: keywords
+// rules: J5
+
+void idle(int gap) {
+    print("idle {gap}")
+}
+
+int Gap() {
+    print("gap")
+    return 2
+}
+
+// the use writes the part `idle`, so its slot `gap` is evaluated once, where the keyword stands, before the template's code, and the
+// group reads it twice: `Gap()` prints once
+keyword hold <int total> [idle <int gap>] <block body> {
+    print("total {total}")
+    [idle(gap)
+    idle(gap + 1)]
+    body
+}
+
+hold 5 idle Gap() {
+    print("a")
+}

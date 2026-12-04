@@ -242,11 +242,18 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
     public bool Parallel { get; init; }
 
     /// <summary>
-    /// J14: a block that a use in the file's own code writes, outside every template being read, placed where its slot stands in the
-    /// use's expansion, so that a message its code sends inside a use of <c>retry</c> is the use's, and one the template's own code sends
-    /// is the declaration's (record section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2); false for any other block.
+    /// J14: a block that a use writes in code read from its own text, the file's own or a keyword's template read where it is declared,
+    /// outside every expansion, placed where its slot stands in the use's expansion, so that a message its code sends inside a use of
+    /// <c>retry</c> is that code's, the use's or the declaration's, and one an expanded template's own code sends is that template's
+    /// declaration's (record section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2); false for any other block.
     /// </summary>
     public bool Written { get; init; }
+
+    /// <summary>
+    /// J5: the fresh names the type slots of the keyword take in the block a use fills, <c>K_3</c> for <c>&lt;type K&gt;</c>, each the type the
+    /// checker infers there from the expression slots whose types name it (record section 9, issue 713, Q9 (a)); empty for any other block.
+    /// </summary>
+    public IReadOnlyList<string> TypeSlots { get; init; } = [];
 }
 
 /// <summary>
@@ -561,6 +568,9 @@ public enum KeywordSlotKind
 
     /// <summary><c>&lt;name attempt&gt;</c>: a name the use gives to a variable of the template (J7).</summary>
     Name,
+
+    /// <summary><c>&lt;type K&gt;</c>: a type the use writes nowhere, which the expression slots whose types name it give at each use (J2, J5).</summary>
+    Type,
 }
 
 /// <summary>A slot of a pattern (J2); <paramref name="Type"/> is the type of an expression slot, and null for the other kinds.</summary>
@@ -582,10 +592,12 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
     public bool Fills { get; init; }
 
     /// <summary>
-    /// J2: the template read with each set of its groups left out, the parts that set leaves out named as an error names them, for each set
-    /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)).
+    /// J2: the template read with each set of its parts left out, the parts a group names or that hold an expression slot, the parts that set
+    /// leaves out named as an error names them, for each set
+    /// whose read found no error; the checker reads each as it reads the template (record section 9, Q-G3 (a)), binding no expression slot
+    /// of a part the set leaves out, <c>Unbound</c> (the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
     /// </summary>
-    public IReadOnlyList<(string LeftOut, Block Template)> Omissions { get; init; } = [];
+    public IReadOnlyList<(string LeftOut, IReadOnlySet<string> Unbound, Block Template)> Omissions { get; init; } = [];
 
     /// <summary>E1: an error of the declaration was reported, so that the checker reads its template no further and a use stands as an empty block.</summary>
     public bool Broken { get; init; }

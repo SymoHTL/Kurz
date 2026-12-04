@@ -12,4 +12,5 @@ outer: for row in rows {
         }
         print(x)
     }
+    print(0)
 }

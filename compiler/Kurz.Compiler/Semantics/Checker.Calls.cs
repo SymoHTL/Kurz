@@ -213,6 +213,13 @@ public sealed partial class Checker
         {
             case NameExpression n:
                 {
+                    if (LeftOutSlot(n.Name, out _))
+                    {
+                        CheckName(n); // J2, J5: a call of a slot of a part left out reads it, whatever function of the file has its name
+                        CheckArgumentsLoosely(c);
+                        return Typed.Error;
+                    }
+
                     var (variable, _) = Lookup(n.Name);
                     if (variable is not null)
                     {
@@ -577,7 +584,9 @@ public sealed partial class Checker
 
     /// <summary>
     /// J15: whether a use of <c>every</c> in the code that <paramref name="f"/> reads starts a job: the top-level code, a block of it among
-    /// it (record section 10, the owner, 2026-12-03, issue 39, comment 7372015498, F1, "Builds"); the block of an <c>attempt</c> that
+    /// it, an <c>if</c>'s or a loop's (record section 10, the owner, 2026-12-03, issue 39, comment 7372015498, F1, "Builds"), and a
+    /// statement of a <c>parallel</c> block there (assumed: the build's reading, which the question of F1, comment 7359728864, did not
+    /// name); the block of an <c>attempt</c> that
     /// stands where a use starts a job, the block of another such <c>attempt</c> among them, whose job the root supervises as it does
     /// the top-level code's (B1 there, "Top-level code", and comment 7372074277, "Root's job"; assumed: the build's reading of a block
     /// in a block), but for the block of an <c>attempt</c> of <c>retry</c>'s template, which runs the body of a use up to its count of
@@ -616,10 +625,10 @@ public sealed partial class Checker
         {
             if (!StartsJobs(frame))
             {
-                // section 10: a use stands in the top-level code alone, so that one in a function, a method, a lambda or a block that runs
-                // apart, the body of another `every` or of `retry` among them, is not read (the owner, 2026-12-02, issue 39, comment
-                // 7356547731, "Top level only"), and one inside an actor, whose job belongs to each instance, with it (E4 of issue 667,
-                // comment 7350253807)
+                // section 10: a use starts no job in a function, a method, a lambda, the body of another `every` or of `retry`, or the block
+                // of an `attempt` that stands in one of them (StartsJobs), so that one there is not read (the owner, 2026-12-02, issue 39,
+                // comment 7356547731, "Top level only"; F1 and B1 of comment 7372015498 for where it builds), and one inside an actor, whose
+                // job belongs to each instance, with it (E4 of issue 667, comment 7350253807)
                 NotSupported(c.Line, "`every` outside the top-level code, which alone starts a job of `every` (section 10, J15)");
                 CheckArgumentsLoosely(c);
                 return Typed.Error;
@@ -1640,7 +1649,7 @@ public sealed partial class Checker
             return view; // R19: `AtomicLong.FromPtr(p)`
         }
 
-        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false))
+        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _))
         {
             if (IsUnreadName(n.Name) || ProcessNameAsValue(n.Name, n.Line) || UnreadTypeMember(n.Name, m.Member, m.Line) || TypeParameterMember(n.Name, m.Member, m.Line))
             {

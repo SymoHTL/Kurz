@@ -483,6 +483,60 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void The_LeadingZeros_the_emitter_makes_ctlz_is_std_s_one_of_one_ulong_and_a_narrower_argument_reaches_it_widened()
+    {
+        // #694: the function whose call is `ctlz` is the one top-level `LeadingZeros` of std whose parameters are one `ulong`, so that an
+        // overload for another type leaves the build as it was, where the lookup by the name alone found two, and none or two such are the
+        // compiler's own error, which names `LeadingZeros(ulong)`; the argument is converted to the parameter's `ulong` as the argument of
+        // every call is, where a `uint` reached `ctlz` as an `i32` written as an `i64`. A program cannot call `LeadingZeros`, so each case
+        // edits std and parses a `double`, which reaches `Lemire`
+        const string path = "std/std.kz";
+        var program = SourceText.FromString("program.kz", "match double.Parse(\"1.5\") {\n    double d => print(d)\n    ParseError e => print(e)\n}\n");
+        var std = Encoding.UTF8.GetString(Runtime.Files.Single(f => f.Path == path).Bytes).ReplaceLineEndings("\n");
+        CheckedRuntime Edited(Func<string, string> edit, List<string> errors)
+        {
+            var files = Runtime.Files.Select(f => f.Path == path ? new RuntimeFile(f.Path, Encoding.UTF8.GetBytes(edit(std))) : f).ToList();
+            Assert.NotEqual(Runtime.Files.Select(f => f.Bytes), files.Select(f => f.Bytes)); // std did change
+            return Runtime.Check(files, Target.Linux, Arch.X64, errors);
+        }
+
+        string Lemire(CheckedRuntime runtime)
+        {
+            var compilation = Builder.Compile(program, [], runtime, true, cpu: () => Cpu.Baseline);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var body = Regex.Match(compilation.Program.Ir, @"^define [^\n]*@""?std\.Lemire\b[^\n]*\n(.*?)\n\}", RegexOptions.Multiline | RegexOptions.Singleline);
+            Assert.True(body.Success, "no function of `Lemire` in the IR");
+            return body.Groups[1].Value;
+        }
+
+        var overloadErrors = new List<string>();
+        var overload = Lemire(Edited(t => t + "\nint LeadingZeros(uint w) => 32\n", overloadErrors));
+        Assert.Empty(overloadErrors);
+        Assert.Matches(@"call i64 @llvm\.ctlz\.i64\(i64 %[\w.]+, i1 false\)", overload);
+        Assert.DoesNotContain("LeadingZeros", overload);
+
+        var narrowErrors = new List<string>();
+        var narrow = Lemire(Edited(t => t.Replace("LeadingZeros(w)", "LeadingZeros(uint(w))", StringComparison.Ordinal), narrowErrors));
+        Assert.Empty(narrowErrors);
+        var zeros = Regex.Match(narrow, @"call i64 @llvm\.ctlz\.i64\(i64 (%[\w.]+), i1 false\)");
+        Assert.True(zeros.Success, narrow);
+        Assert.Matches($@"{Regex.Escape(zeros.Groups[1].Value)} = zext i32 %[\w.]+ to i64", narrow);
+
+        var noneErrors = new List<string>();
+        var none = Edited(t => t.Replace("int LeadingZeros(ulong w)", "int LeadingZeros(uint w)", StringComparison.Ordinal).Replace("LeadingZeros(w)", "LeadingZeros(uint(w))", StringComparison.Ordinal), noneErrors);
+        Assert.Empty(noneErrors);
+        var noneThrown = Assert.Throws<InvalidOperationException>(() => Builder.Compile(program, [], none, true, cpu: () => Cpu.Baseline));
+        Assert.Contains("has 0 functions `LeadingZeros(ulong)`", noneThrown.Message, StringComparison.Ordinal);
+
+        var twoErrors = new List<string>();
+        var two = Edited(t => t + "\nint LeadingZeros(ulong v) => 64\n", twoErrors);
+        var again = std.Split('\n').Length + 1;
+        Assert.Contains(twoErrors, e => e.StartsWith($"{path}:{again}: duplicate-function: ", StringComparison.Ordinal)); // the check refuses it
+        var twoThrown = Assert.Throws<InvalidOperationException>(() => Builder.Compile(program, [], two, true, cpu: () => Cpu.Baseline));
+        Assert.Contains("has 2 functions `LeadingZeros(ulong)`", twoThrown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_lock_word_s_wait_and_wake_call_futex_by_its_number_on_each_architecture_and_windows_waits_on_the_address()
     {
         // section 2, round 20, "Dir per arch": `futex` is 202 on x86-64, and 98 on AArch64, where 202 is `accept`, so each Linux

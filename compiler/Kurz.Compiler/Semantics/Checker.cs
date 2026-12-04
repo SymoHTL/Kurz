@@ -56,6 +56,8 @@ public sealed partial class Checker
     private readonly HashSet<List<Diagnostic>> droppedLists = new(ReferenceEqualityComparer.Instance); // E1: each list of diagnostics its caller dropped whole (Pop, Dropped)
     private readonly Dictionary<Block, KeywordDeclaration> retryDeclared = new(ReferenceEqualityComparer.Instance); // J14, QB2: each use of `retry` in a template of the file read at its declaration (StandIn), by the block it fills, with that keyword
     private KeywordDeclaration? standingIn; // J2, QB2: the keyword whose template StandIn reads, null elsewhere
+    private Dictionary<string, string>? leftOutSlots; // J2, J5, Q12: in StandIn's check of a set of parts left out, each expression slot of a part the set leaves out, to the first word of its part; null elsewhere
+    private readonly Dictionary<string, KurzType> typeSlots = new(StringComparer.Ordinal); // J5: the type each type slot of a use took, by the fresh name it takes in the block the use fills (Block.TypeSlots)
     private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
     private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
     private readonly HashSet<Diagnostic> retryBody = new(ReferenceEqualityComparer.Instance); // J4, J14: what the body of a use of `retry` reported, which Once keeps as it stands
@@ -754,7 +756,7 @@ public sealed partial class Checker
         });
 
         var around = frame;
-        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel };
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel, TypeParameters = TypeSlotParameters(keyword) };
         Push(drops: true);
         try
         {
@@ -802,9 +804,9 @@ public sealed partial class Checker
                 keywordsRefused.Add(keyword.Word);
             }
 
-            foreach (var (leftOut, template) in keyword.Omissions)
+            foreach (var (leftOut, unbound, template) in keyword.Omissions)
             {
-                foreach (var d in StandIn(keyword, template).Where(reported.Add))
+                foreach (var d in StandIn(keyword, template, unbound).Where(reported.Add))
                 {
                     Add(d with { Message = $"{d.Message}, where a use leaves out {leftOut} (J2)" });
                     keywordsRefused.Add(keyword.Word);
@@ -815,7 +817,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// J2: the errors and the forms not supported of a template read where its keyword is declared, in a capture of its own: its expression
-    /// slots variables of their types, as a function's parameters are (<see cref="TemplateValue"/>), each block slot an empty block, the
+    /// slots variables of their types, as a function's parameters are (<see cref="TemplateValue"/>), its type slots type parameters with no
+    /// limit (<see cref="TypeSlotParameters"/>), each block slot an empty block, the
     /// block of a use that writes nothing, and a name slot's variable never <c>unused-variable</c>, since the block of a use may read it
     /// (Q-G3 (a), "Every combination"; assumed: the build's readings of each slot). A template that ends in an expression ends in its value
     /// (J11), read as <see cref="TemplateValue"/> reads it, and a statement that is a call, an <c>else</c>, an <c>attempt</c>, a
@@ -823,9 +826,12 @@ public sealed partial class Checker
     /// as <c>retry</c>'s are, and a use of another keyword whose template ends in one of them as that use as a statement (assumed: the
     /// build's readings of the template's end, J2 and record section 9, beside C11's <c>loop</c> used as a statement). The
     /// names the template declares are its own, fresh at each use (J7), so that no name of the top-level
-    /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)).
+    /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)). An expression slot of a
+    /// part the set leaves out, <paramref name="unbound"/>, is no variable, as a use that leaves the part out binds none, so that the
+    /// template's read of it outside a group of its part is <c>unknown-name</c> here, whatever the file declares of its name
+    /// (<see cref="LeftOutSlot"/>; the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration").
     /// </summary>
-    private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template)
+    private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template, IReadOnlySet<string>? unbound = null)
     {
         var slots = Parser.Slots(keyword.Pattern).ToList();
         var blocks = slots.Where(s => s.Kind is KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
@@ -855,15 +861,18 @@ public sealed partial class Checker
                     model.RecordStandIn(block); // nor do its `parallel` blocks
                 }
             });
-        var around = (frame, readByUse, standingIn);
-        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Template = true };
+        var around = (frame, readByUse, standingIn, leftOutSlots);
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Template = true, TypeParameters = TypeSlotParameters(keyword) };
         readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
         standingIn = keyword;
+        leftOutSlots = unbound is null ? null : keyword.Pattern.OfType<KeywordOptional>()
+            .SelectMany(p => Parser.Slots(p.Elements).Where(s => unbound.Contains(s.Name)).Select(s => (s.Name, Part: ((KeywordWord)p.Elements[0]).Word)))
+            .ToDictionary(e => e.Name, e => e.Part, StringComparer.Ordinal);
         Push(drops: true);
         try
         {
             PushScope();
-            foreach (var slot in slots.Where(s => s.Kind == KeywordSlotKind.Expression))
+            foreach (var slot in slots.Where(s => s.Kind == KeywordSlotKind.Expression && !(unbound?.Contains(s.Name) ?? false)))
             {
                 Declare(slot.Name, Resolve(slot.Type!), false, VariableKind.Parameter, slot.Line, slot);
             }
@@ -882,10 +891,112 @@ public sealed partial class Checker
         }
         finally
         {
-            (frame, readByUse, standingIn) = around;
+            (frame, readByUse, standingIn, leftOutSlots) = around;
         }
 
         return [.. Pop(commit: false).Where(d => d.IsError || d.IsNotSupported)];
+    }
+
+    /// <summary>
+    /// J2, J5: in the check of a set of parts left out (<see cref="StandIn"/>), a name that is an expression slot of a part the set leaves
+    /// out and that no variable of the template's own takes, so that its read, as a value, before a member or before a call of a member,
+    /// is <c>unknown-name</c> at its line in the template whatever the file declares of that name, a function, a variable of the top-level
+    /// code or state, a type or nothing, as a use that leaves the part out binds no variable for it (record section 9, the owner,
+    /// 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"); <paramref name="part"/> is the first word of its part. False
+    /// elsewhere.
+    /// </summary>
+    private bool LeftOutSlot(string name, out string part)
+    {
+        part = leftOutSlots is not null && leftOutSlots.TryGetValue(name, out var word) && Lookup(name, capture: false).Variable is null or { Kind: VariableKind.Static } ? word : string.Empty;
+        return part.Length > 0;
+    }
+
+    /// <summary>
+    /// J2, J8: the type slots of a keyword, <c>&lt;type K&gt;</c>, read where the template is read at its declaration as type parameters with
+    /// no limit, as T19 reads a generic function's body once on its text, so that the template reaches no member of <c>K</c> (record section 9,
+    /// issue 713, Q9 (a); assumed: Q16 of the product pass, comment 7397062869).
+    /// </summary>
+    private static List<TypeParameterSymbol> TypeSlotParameters(KeywordDeclaration keyword) =>
+        [.. Parser.Slots(keyword.Pattern).Where(s => s.Kind == KeywordSlotKind.Type).Select(s => new TypeParameterSymbol(s.Name, s.Line))];
+
+    /// <summary>
+    /// J5: the types the type slots of a use take in the block it fills (<see cref="Block.TypeSlots"/>), inferred from the expression slots
+    /// whose types name them as T27 infers a call's type arguments from its arguments: the values are read again, on copies whose
+    /// diagnostics are dropped, as the arguments of a call whose type parameters are the type slots and whose parameters are those
+    /// expression slots, so that a literal takes the type the other values fix, and each value is then read once more by its slot's variable,
+    /// whose type is the one inferred (record section 9, issue 713, comment 7383735208, Q9 (a), with the default of comment 7383088207 that
+    /// a use writes no type). Two types for one type slot are <c>type-mismatch</c> at the use, and a type slot no value gives a type,
+    /// <c>[]</c> and <c>null</c> among them, <c>cannot-infer</c> there; the type slot then takes the error type, as one whose value has an
+    /// error of its own does, so that the use reports nothing more (E1) (assumed: Q14 and Q15 of the product pass, comment 7397062869).
+    /// </summary>
+    private void BindTypeSlots(Block b)
+    {
+        if (b.TypeSlots.Count == 0)
+        {
+            return;
+        }
+
+        var parameters = b.TypeSlots.Select(name => new TypeParameterSymbol(name, b.Line)).ToList();
+        foreach (var p in parameters)
+        {
+            typeSlots[p.Name] = new TypeParameterType(p);
+        }
+
+        var given = b.Statements.TakeWhile(s => s is VariableDeclaration { Slot: true }).Cast<VariableDeclaration>().ToList();
+        Push(drops: true);
+        var slots = given.Select(v => new Slot(v.Name, Resolve(v.Type!), false, false, true)).ToList();
+        var positions = Enumerable.Range(0, given.Count).Where(i => parameters.Any(p => Types.Mentions(slots[i].Type, p))).ToList();
+        var candidate = new Candidate { Slots = [.. positions.Select(i => slots[i])], TypeParameters = parameters, Result = Types.Void };
+        var call = new CallExpression(b.Line, new NameExpression(b.Line, b.Expands!), [], [.. positions.Select(i => new Argument(b.Line, null, ArgumentWord.None, SyntaxCopy.Copy(given[i].Value!, (_, _) => null)))]);
+        Call([candidate], call, null, out var picked);
+        (string Id, string Text)? error = null;
+        if (picked is null && candidate.CannotInfer && candidate.Uninferred is { } open)
+        {
+            // the types the values give the type slot each on its own: two of them are two types for one slot (Q15), and so is one value
+            // that gives it two in its own slot's type, `Two<int, string>` in `Two<K, K>`, which the text names whole
+            var own = new List<KurzType>();
+            (string Name, KurzType Written, KurzType Value)? clash = null;
+            var giving = positions.Where(i => Types.Mentions(slots[i].Type, open)).ToList();
+            foreach (var i in giving)
+            {
+                var map = new Dictionary<TypeParameterSymbol, KurzType>();
+                var value = CheckExpression(SyntaxCopy.Copy(given[i].Value!, (_, _) => null), null).Type;
+                if (!Unify(slots[i].Type, value, map))
+                {
+                    clash ??= (given[i].Name, slots[i].Type, value);
+                }
+
+                if (map.TryGetValue(open, out var type) && !Types.IsError(type) && !own.Any(t => Types.Same(t, type)))
+                {
+                    own.Add(type);
+                }
+            }
+
+            // each text says what the use can do: a use writes no type, so its values are what give the type slot one
+            error = own.Count > 1
+                ? (ErrorIds.TypeMismatch, $"the expression slots of this use of `{b.Expands}` give its type slot `{open.Name}` two types, `{own[0].Text}` and `{own[1].Text}`, where it takes one: give them values of one type (J5)")
+                : clash is { } c
+                ? (ErrorIds.TypeMismatch, $"the value of the expression slot `{c.Name}` of this use of `{b.Expands}` is {Types.A(c.Value)}, which gives its type slot `{open.Name}` two types in `{c.Written.Text}`, where it takes one: give the slot a value whose parts that `{open.Name}` types are of one type (J5)")
+                : giving.Count > 0
+                ? (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: give a slot whose type names `{open.Name}` a value whose type fits that slot's, not `[]` or `null` (J5, T27)")
+                : (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: write the optional part whose expression slot names `{open.Name}` in its type, with a value of a type, not `[]` or `null` (J5, T27)");
+        }
+        else if (picked is not null && parameters.FirstOrDefault(p => Types.IsError(picked.Map.GetValueOrDefault(p) ?? Types.Error)
+            && positions.Where(i => Types.Mentions(slots[i].Type, p)).All(i => Unwrap(given[i].Value!) is NullLiteral or ListLiteral { Items.Count: 0 })) is { } untyped)
+        {
+            error = (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{untyped.Name}` a type, since `[]` and `null` give none and a use writes none: give a slot whose type names `{untyped.Name}` a value of a type, a list with an item or a value that is not `null` (J5, T27, M11)");
+        }
+
+        Pop(commit: false);
+        if (error is { } e)
+        {
+            Report(e.Id, b.Line, e.Text);
+        }
+
+        foreach (var p in parameters)
+        {
+            typeSlots[p.Name] = error is null ? (picked ?? candidate).Map.GetValueOrDefault(p) ?? Types.Error : Types.Error;
+        }
     }
 
     /// <summary>
@@ -911,6 +1022,32 @@ public sealed partial class Checker
     /// </summary>
     private Flow CheckExpansion(Block b, KeywordDeclaration keyword)
     {
+        var around = leftOutSlots;
+        leftOutSlots = SlotsAround(keyword);
+        try
+        {
+            return CheckExpansionOf(b, keyword);
+        }
+        finally
+        {
+            leftOutSlots = around;
+        }
+    }
+
+    /// <summary>
+    /// J7, Q12: the expression slots of parts left out (<see cref="leftOutSlots"/>) that a use of <paramref name="keyword"/> in a template
+    /// read at its declaration sees: those that no free name of its own template takes. That template reads no variable around its use,
+    /// and its free names read the functions and the types of the file, so that a function of the file it calls, named like a slot of a
+    /// part the set leaves out, stays that function in this set as in every other; in the set that writes the part, the slot is a variable
+    /// around the use, the use's <c>unknown-name</c> (<see cref="ReadsNoVariable"/>). A name the use writes in its own slots that such a free
+    /// name takes reads as that free name does.
+    /// </summary>
+    private Dictionary<string, string>? SlotsAround(KeywordDeclaration keyword) =>
+        leftOutSlots is null || !keyword.Free.Keys.Any(leftOutSlots.ContainsKey) ? leftOutSlots
+            : leftOutSlots.Where(e => !keyword.Free.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
+
+    private Flow CheckExpansionOf(Block b, KeywordDeclaration keyword)
+    {
         if (keywordsRefused.Contains(keyword.Word) || WithoutStd(b.Line, keyword))
         {
             Push(drops: true);
@@ -920,6 +1057,7 @@ public sealed partial class Checker
         }
 
         ReadsNoVariable(b, keyword);
+        BindTypeSlots(b);
         if (!RetryUse(b, keyword))
         {
             return CheckBlock(b);
@@ -1017,8 +1155,10 @@ public sealed partial class Checker
     /// read, and a lambda value that is no literal, passed to such a call, is refused as a call of it; and a function of <c>std/</c> is not
     /// read (assumed: the build's readings). A use of <c>retry</c> in a template of the file is read where the template is declared (J2): a
     /// message the template's own code sends is <c>not supported</c> there, at its line in the template, once, whether or not a use stands,
-    /// and at no use, while one that a block a use writes sends (<see cref="Block.Written"/>) is the use's, at its line (record section 9,
-    /// the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once", as "The declaration's, once" of comment 7352165437).
+    /// and at no use, while one that a block a use writes sends (<see cref="Block.Written"/>) is the use's, at its line, and one that the
+    /// template of another keyword of the file sends, where this template uses that keyword, is that keyword's declaration's alone (record
+    /// section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once", as "The declaration's, once" of comment
+    /// 7352165437).
     /// </summary>
     private void RefuseRetryMessages()
     {
@@ -1056,12 +1196,12 @@ public sealed partial class Checker
                 continue; // E1: a use whose every read was dropped reports nothing, but for the one a template's declaration reads (QB2)
             }
 
-            var written = template is null ? Written(first.Body) : null;
+            var written = Written(first.Body);
             foreach (var call in Runs(first.Body))
             {
-                if (written?.Contains(call) == false)
+                if (!written.Contains(call))
                 {
-                    continue; // QB2: the code of a template at a use, whose message the template's declaration reports
+                    continue; // QB2: the code of a template of the file that wrote this use, whose message that template's declaration reports
                 }
 
                 if (Refused(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is not { } found)
@@ -1078,8 +1218,10 @@ public sealed partial class Checker
             }
         }
 
-        // QB2: the calls inside the blocks a use in the file's own code writes, at any depth: the use's own, of a use of `retry` there or
-        // of a keyword of the file whose template holds one
+        // QB2: the calls inside the blocks that code read from its own text writes, the file's or a template's where it is declared, at any
+        // depth: the use's own, of a use of `retry` there or of a keyword of the file whose template holds one, and those of the expansions
+        // inside them, whose templates hold no use around them; the code outside them is a template's that wrote the use of `retry`, which
+        // that template's declaration reads once, a template of `std/` holding no use of `retry`
         static HashSet<CallExpression> Written(Block body)
         {
             var calls = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
@@ -1242,9 +1384,12 @@ public sealed partial class Checker
         else
         {
             ReadsNoVariable(b, keyword);
+            BindTypeSlots(b);
             retry = RetryUse(b, keyword);
         }
 
+        var aroundSlots = leftOutSlots;
+        leftOutSlots = SlotsAround(keyword); // J7, Q12: as a use as a statement reads them (CheckExpansion)
         PushScope();
         PushNested(b.Statements);
         blockDepth++;
@@ -1260,6 +1405,7 @@ public sealed partial class Checker
         }
 
         var typed = CheckExpression(last.Expression, expected, keepCases, given);
+        leftOutSlots = aroundSlots;
         frame.Unreached = unreached;
         if (ends || EndsAlways(last.Expression))
         {
@@ -2229,6 +2375,11 @@ public sealed partial class Checker
             return ResolveDotted(n); // T33: `f.Type`
         }
 
+        if (n.TypeArguments.Count == 0 && typeSlots.TryGetValue(n.Name, out var slotType))
+        {
+            return slotType; // J5: in the block a use fills, the type its type slot took (BindTypeSlots)
+        }
+
         if (Types.ByName.TryGetValue(n.Name, out var primitive))
         {
             if (n.TypeArguments.Count > 0)
@@ -2435,13 +2586,18 @@ public sealed partial class Checker
 
         if (unions.TryGetValue(n.Name, out var union))
         {
+            if (union.Refused)
+            {
+                return Types.Error; // D22: a union whose declaration was refused carries no error of its own, its type arguments none (E1)
+            }
+
             if (n.TypeArguments.Count > 0)
             {
                 Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (D22, T19)");
                 return Types.Error;
             }
 
-            return union.Refused ? Types.Error : union.Type; // D22; a union whose declaration was refused carries no error of its own (E1)
+            return union.Type; // D22
         }
 
         if (IsUnreadType(n.Name))

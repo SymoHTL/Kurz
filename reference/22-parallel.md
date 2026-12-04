@@ -15,7 +15,7 @@ of section 6 are (§6, 2026-11-13, issue 519, Q10); a keyword named `parallel` i
 block stands wherever a statement does *(assumed: the record's "its statements", read in the product
 pass of issue 525, comment 7249734733)*. Each statement of the block, the one statement of a block of
 one among them, runs as the block of an `attempt` runs (U46), on the scheduler's threads, with a heap of its own into which what it takes
-is deep-copied at its start, an instance it takes with `move` excepted (Z5), and the caller's heap takes over that heap at the block's end, so that
+is deep-copied at its start, an instance it takes with `move` handed over as Z5 says, and the caller's heap takes over that heap at the block's end, so that
 the values the statements declare stand after it with no copy (§6, "Reads and memory", the owner,
 2026-11-29, issue 525, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)");
 the caller waits on the statements in the order they are written. An actor a statement spawns is the
@@ -181,6 +181,19 @@ Environment.Sleep(400ms)
 print("done")
 ```
 
+Case: [parallel/nested-beside.kz](../corpus/parallel/nested-beside.kz)
+```kurz
+// a `parallel` block in a statement beside another statement, on one thread: the second statement runs to its end while the code
+// around the block waits on the first, whose statement waits on its own block, and the wait on the second finds it answered
+parallel {
+    parallel {
+        a = 1
+    }
+    z = 2
+}
+print(a + z)
+```
+
 ### Z2 (assumed, §6) The block is no scope
 
 The block is no scope, unlike every other block (§3, "Lifetimes"): the variables its statements
@@ -270,19 +283,42 @@ hands the one statement it stands in the instance the caller held, with no copy,
 the block: a read of it after the block is `used-after-move`, naming the line of the `move` (§6, "What a
 body may change" and "Reads and memory", the owner, 2026-12-03, issue 717, comment 7372016977, "No copy,
 as Rust"), and so is a read of it in another statement of the block, written before the moving one or
-after it *(assumed, §6: Q2 of the product pass of issue 717, comment 7373993787)*. A block the moved
+after it *(assumed, §6: Q2 of the product pass of issue 717, comment 7373993787)*, while in the moving
+statement a read with neither word before its `move` is `capture-needs-word`, the word standing at each
+use *(assumed, §6: item 6 of the product pass of issue 717, comment 7373993787, a reading of the build)*.
+A read with neither word in a statement written before the moving one is `capture-needs-word` and
+`used-after-move` at that read, in that order, and of two statements that write `move` of one variable
+the one written first takes it, each other `move` being `used-after-move` at its line, naming the
+`move`s written before it *(assumed: the build's order, read by a probe, Q10 of the product pass of issue
+39, comment 7394845821)*. A block the moved
 instance shares with other code, its count above one, is deep-copied into the statement's heap at the
 block's start, what the instance holds alone moving with no copy (§6, "Reads and memory", comment
-7374631941, "Walk at start"), and a fall of the caller's actor while the statement runs waits for the
-statement's end (§6, "Reads and memory", comment 7374069728, "Fall waits, as Rust"). Apart from the rule
+7374631941, "Walk at start"). The moved instance's own block is such a block where its strong or weak
+count is more than one, held by a list, a field or a `weak` reference too: the statement changes a copy, the other
+holder keeps the instance as it was, and a holder the moved value's region reaches is ended with the
+variable, so that a read of it after the block is `used-after-move` (U12) (§6, the owner, 2026-12-04,
+issue 39, comment 7406616704, Q14 of the product pass of comment 7394845821, "Copied whole, as built",
+against refused and kept in place). In such a copy a `weak` reference of the moved instance points at the
+copy of its target, and reads `null` in the statement where the moved instance does not hold its target,
+while the target stays where it was (§6, the same comment, Q23 of comment 7396567255, "`null`, a rule of
+Z5", against a walk of the weak references in place). A fall of the caller's actor while the statement runs waits for the statement's end (§6,
+"Reads and memory", comment 7374069728, "Fall waits, as Rust"), at the cost of a restart delayed by the
+rest of the statement's run, the actor running nothing meanwhile, and of `callee-crashed` for a call of
+the crashed actor from the statement (comment 7374116490); a statement that does not end holds the fall
+and the restart for as long as it runs, the rule naming no bound *(assumed: what "Fall waits" gives a
+statement that does not end, which no answer named)*. Apart from the rule
 stand the limits of this build: it says `not supported` to a statement that names `this`, a
 field, a method or a property of the type around it, to a value that reaches a pointer or a view, and to
 a value no word makes cross or that the build does not copy, as it does for the block of an `attempt`
-(U47), and to `move` of the variable of a loop; it hands the instance with no copy in the top-level code
-alone, and in the code of an actor, whose fall's wait it does not build, it deep-copies what `move` takes
-into the statement's heap and lets go of the caller's instance, the variable ended as the rule says; and
-it deep-copies an instance of a class with derived classes, a map, a `data` value held in a block and a
-`weak` reference that the moved instance reaches, as it copies a block another value holds.
+(U47), and to `move` of the variable a `for` loop around the block declares, a variable declared before
+such a loop being `used-after-move` in a round after the first (U12); it hands the instance with no copy
+in the top-level code alone, and in the code of an actor or of a statement of a `parallel` block, which
+runs as an actor's child, a block nested in a statement and a function a statement calls among it, whose
+fall's wait it does not build, it deep-copies what `move` takes into the statement's heap and lets go of
+the caller's instance, the variable ended as the rule says; and it deep-copies an instance of a class
+with derived classes, a map, a `data` value held in a block and a `weak` reference that the moved
+instance reaches, as it copies a block another value holds, a `weak` reference copied as the rule
+says (U12).
 
 Case: [parallel/needs-copy.kz](../corpus/parallel/needs-copy.kz)
 ```kurz
@@ -379,7 +415,7 @@ Case: [parallel/move-sibling-read.kz](../corpus/parallel/move-sibling-read.kz)
 ```kurz
 int Total(move List<int> items) => items.Count
 
-// one statement takes `xs` with `move`, and another statement of the block reads it
+// one statement takes `xs` with `move`, and another statement of the block reads it: a list of numbers reaches no mutable instance and needs no word, so the read's one error is `used-after-move`
 xs = [1, 2, 3]
 parallel {
     n = Total(move xs)
@@ -429,13 +465,84 @@ int Grow(Bag b) {
     return b.Items.Count + first.Items
 }
 
-// the statement grows the list of the instance it took with `move`, past the room the list had, and changes its first item
+// the statement grows the list of the instance it took with `move`, past the room the list had, and changes its first item, through a parameter and a variable with no `mut`, as a `mut` field changes through every reference (K2)
 bag = Bag([Cart(1)])
 parallel {
     n = Grow(move bag)
     m = 0
 }
 print(n + m)
+```
+
+Case: [parallel/move-shared-block.kz](../corpus/parallel/move-shared-block.kz)
+```kurz
+class Owner(string Name)
+
+class Tool(mut int Uses)
+
+class Hammer(int Weight) : Tool
+
+data Tree(int Key, Tree? Left)
+
+class Bag(mut List<int> Numbers, mut Map<string, int> Counts, mut Tool Kit, Tree Shape, Owner Boss, mut weak Owner? Keeper)
+
+int Use(move Bag b) {
+    b.Numbers.Add(9)
+    b.Counts["a"] = (b.Counts["a"] ?? 0) + 5
+    b.Kit.Uses = b.Kit.Uses + 1
+    return b.Numbers.Count + (b.Counts["a"] ?? 0) + b.Kit.Uses + b.Shape.Key + (b.Keeper?.Name.Bytes.Count ?? 0)
+}
+
+// the statement changes its copy of the list `xs` holds too, which keeps its items, and a map, an instance of a class with derived classes, a tree and a `weak` reference move with the instance
+xs = [1, 2]
+bag = Bag(xs, Map<string, int>(), Hammer(1, 4), Tree(7, null), Owner("ann"), null)
+bag.Keeper = bag.Boss
+parallel {
+    n = Use(move bag)
+    m = 0
+}
+print(n + m)
+print(xs)
+```
+
+Case: [parallel/move-weak-outside.kz](../corpus/parallel/move-weak-outside.kz)
+```kurz
+class Owner(string Name)
+
+class Bag(mut int N, mut weak Owner? Keeper)
+
+int Use(move Bag b) => b.N + (b.Keeper?.Name.Bytes.Count ?? 0)
+
+// a `weak` reference of the moved instance whose target the instance does not hold reads `null` in the statement, and the target stays where it is
+boss = Owner("ann")
+bag = Bag(1, null)
+bag.Keeper = boss
+parallel {
+    n = Use(move bag)
+    m = 0
+}
+print(n + m)
+print(boss.Name)
+```
+
+Case: [parallel/move-in-statement.kz](../corpus/parallel/move-in-statement.kz)
+```kurz
+class Cart(mut int Items)
+
+Cart Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c
+}
+
+// a block inside a statement takes the instance with `move` from the statement, which takes it from the code around the block, and gives it back changed
+cart = Cart(2)
+parallel {
+    parallel {
+        grown = Grow(move cart)
+        m = 1
+    }
+}
+print(grown.Items + m)
 ```
 
 Case: [parallel/actor-before.kz](../corpus/parallel/actor-before.kz)
