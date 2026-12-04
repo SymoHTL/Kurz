@@ -459,6 +459,30 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_call_of_std_s_LeadingZeros_is_llvm_s_ctlz_and_no_function_of_it_is_emitted()
+    {
+        // #694, the owner, 2026-12-03, comment 7381534479, "Name compiler knows": the parse of a `double` and of a `float` reaches
+        // `Lemire` and `LemireFloat`, which call std's `LeadingZeros`; each call is LLVM's `ctlz` of the 64 bits with `i1 false`,
+        // truncated to an `int`, and no function of `LeadingZeros` is defined, for each system and architecture the build emits for
+        const string program = "match double.Parse(\"1.5\") {\n    double d => print(d)\n    ParseError e => print(e)\n}\n\nmatch float.Parse(\"2.5\") {\n    float f => print(f)\n    ParseError e => print(e)\n}\n";
+        foreach (var (target, arch) in new[] { (Target.Linux, Arch.X64), (Target.Windows, Arch.X64), (Target.Linux, Arch.Arm64), (Target.Windows, Arch.Arm64) })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", program), [], Builder.CheckRuntime(target, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, $"{target} {arch}: " + string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir;
+            Assert.DoesNotMatch(new Regex(@"^define [^\n]*@""?std\.LeadingZeros\b", RegexOptions.Multiline), ir);
+            foreach (var lemire in new[] { "Lemire", "LemireFloat" })
+            {
+                var body = Regex.Match(ir, $@"^define [^\n]*@""?std\.{lemire}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(body.Success, $"{target} {arch}: no function of `{lemire}` in the IR");
+                Assert.Matches(@"(%[\w.]+) = call i64 @llvm\.ctlz\.i64\(i64 %[\w.]+, i1 false\)[^\n]*\n\s*%[\w.]+ = trunc i64 \1 to i32", body.Groups[1].Value); // a line may end in its `!dbg`
+                Assert.DoesNotContain("LeadingZeros", body.Groups[1].Value);
+            }
+        }
+    }
+
+    [Fact]
     public void The_lock_word_s_wait_and_wake_call_futex_by_its_number_on_each_architecture_and_windows_waits_on_the_address()
     {
         // section 2, round 20, "Dir per arch": `futex` is 202 on x86-64, and 98 on AArch64, where 202 is `accept`, so each Linux
