@@ -808,7 +808,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `parse_partial_number` reads them again, but 8 at a time where Rust reads one at a time, where fewer than 19
   significant digits stand before the point only the fraction's digits that make up the 19, added to the sum the first read made of those
   before it, and where a `,` stands among 19 or more before the point one at a time, then Clinger's fast path, Eisel-Lemire's with the 128-bit powers of five the emitter computes
-  as fast_float's table holds them and writes into the program once, `parse.fives`, and the slow path over at most 768
+  as fast_float's table holds them and writes into the program once, `parse.fives`, and its count of leading zeros LLVM's
+  `ctlz`, into which the emitter turns a call of std's `LeadingZeros` (issue 694), and the slow path over at most 768
   digits in a buffer the emitter's helper `parse.double` or `parse.float` takes on the stack, the result the nearest
   value, ties to the even one, with .NET's forms but a NUL after the number, which is `invalid digit`, as Rust reads
   it (X7); `decimal.Parse(s)`,
