@@ -2042,11 +2042,18 @@ public sealed class CheckerTests
         // a value to a `while` or a `for` is `break-value`, as one without a label (C11)
         Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("outer: for i in 1..3 {\n    loop {\n        break outer i\n    }\n}"));
 
-        // `unknown-label`: no loop around the jump carries the label, and a loop around a lambda is none of the lambda's (C7)
+        // a `break outer` with no value counts among the breaks of the `loop` it names, once, from a loop inside whose body is read more than
+        // once (N3), and with the others giving values it is `break-value` (C11; assumed: the build's reading, the product pass of issue 39,
+        // comment 7394845821, Q8)
+        Assert.Equal([(ErrorIds.BreakValue, 6)], Errors("mut n = 0\nx = outer: loop {\n    for i in 1..5 {\n        n = n + i\n        if n == 3 {\n            break outer\n        }\n        if n > 5 {\n            break outer n\n        }\n    }\n}\nprint(x)"));
+
+        // `unknown-label`: no loop around the jump carries the label, and a loop around a lambda is none of the lambda's (C7); a jump with
+        // no loop of the function or the lambda around it is `break-outside-loop`, its label or none, and `unknown-label` needs such a loop
+        // (C12, assumed: the build's order, the product pass of issue 39, comment 7394845821, Q10)
         Assert.Equal([(ErrorIds.UnknownLabel, 3)], Errors("for i in 1..3 {\n    if i == 2 {\n        continue cols\n    }\n}"));
-        Assert.Equal([(ErrorIds.UnknownLabel, 4)], Errors("outer: for i in 1..3 {\n    f = () => {\n        for j in 1..2 {\n            break outer\n        }\n    }\n    f()\n}"));
+        Assert.Equal([(ErrorIds.UnknownLabel, 4)], Errors("outer: for i in 1..3 {\n    f = () => {\n        for j in 1..2 {\n            continue outer\n        }\n    }\n    f()\n}"));
         Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("outer: for i in 1..3 {\n    f = () => { continue outer }\n    f()\n}"));
-        Assert.Equal("`continue cols` names a label that no loop around it carries (C12)", ErrorText("for i in 1..3 {\n    continue cols\n}"));
+        Assert.Equal([(ErrorIds.BreakOutsideLoop, 1)], Errors("continue cols"));
 
         // `duplicate-label` in the function or the lambda being read alone (assumed: Q6 of the product pass); `label-not-loop` is the
         // parser's (ParserTests)
@@ -2054,8 +2061,10 @@ public sealed class CheckerTests
         Clean("outer: for i in 1..2 {\n    f = () => {\n        outer: for j in 1..2 {\n            print(j)\n        }\n    }\n    f()\n}");
         Clean("outer: for i in 1..2 {\n    print(i)\n}\nouter: for j in 1..2 {\n    print(j)\n}");
 
-        // after `break` a name that no loop around it carries starts the value (C11)
+        // after `break` a name that no loop around it carries, in the function or the lambda being read, starts the value (C12, assumed:
+        // the build's reading), the lambda's own variable `outer` under a loop outside it that carries the label `outer` among them (C7)
         Clean("n = 4\nx = loop {\n    break n\n}\nprint(x)");
+        Clean("outer: for i in 1..2 {\n    f = () => {\n        outer = i * 10\n        x = loop {\n            break outer\n        }\n        print(x)\n    }\n    f()\n}");
 
         // Z1: a jump with a label that leaves a statement of a `parallel` block is `not supported`, as one without a label is, while one
         // whose loop stands inside the statement is the loop's (assumed: Q7 of the product pass)

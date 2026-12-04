@@ -1,0 +1,8 @@
+// expect: error argument-mismatch at 6
+// rules: C12
+
+int Twice(int n) => n * 2
+
+print(Twice(outer: loop {
+    break 3
+}))

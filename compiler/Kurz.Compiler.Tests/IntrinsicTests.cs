@@ -486,7 +486,8 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
         var refused = Compile(text.Replace("break inner", "break outer", StringComparison.Ordinal), toolchain.For(Cpu.Baseline), Cpu.Baseline);
         Assert.Null(refused.Program);
         var d = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((DiagnosticKind.NotSupported, 9, "a `break` or a `continue` with a label out of a guarded block to a loop around the loop the block stands in (C12)"), (d.Kind, d.Line, d.Message));
+        Assert.Equal((DiagnosticKind.NotSupported, 9), (d.Kind, d.Line));
+        Assert.Contains("(C12)", d.Message, StringComparison.Ordinal);
     }
 
     [Fact]

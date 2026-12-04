@@ -749,9 +749,12 @@ public sealed class SemanticModel
 
     /// <summary>
     /// C12: how many loops a <c>break</c> or a <c>continue</c> crosses before the loop it leaves or goes on with, which its label names:
-    /// 0 for the loop around it, which a jump without a label takes.
+    /// 0 for the loop around it, which a jump without a label takes. A jump with a label that the checker did not count throws, as any
+    /// node it did not read does, so that a path it missed fails where it is read and is not lowered as a jump to the loop around it.
     /// </summary>
-    public int JumpDepth(Statement jump) => jumpDepths.GetValueOrDefault(jump);
+    public int JumpDepth(Statement jump) => jumpDepths.TryGetValue(jump, out var depth) ? depth
+        : jump is BreakStatement { Label: not null } or ContinueStatement { Label: not null } ? throw Missing("jump with a label", jump.Line)
+        : 0;
 
     /// <summary>The arguments written after <c>move</c> that the check passed, for a reader of the model.</summary>
     public IReadOnlyCollection<Expression> Moves => moves;

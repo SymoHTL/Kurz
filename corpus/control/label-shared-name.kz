@@ -1,0 +1,9 @@
+// expect: error syntax at 5
+// rules: C12
+
+n = 4
+x = n: loop {
+    break n
+}
+print(x)
+print(n)

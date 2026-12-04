@@ -451,7 +451,7 @@ public sealed partial class Checker
             return (new Typed(Types.Void), ends);
         }
 
-        foreach (var bare in exits.Bare)
+        foreach (var bare in exits.Bare.Distinct()) // C12: a `break outer` in a loop inside, met by each reading of that loop's body (N3), is one `break`
         {
             Report(ErrorIds.BreakValue, bare, "a `break` with no value in a `loop` whose other breaks give one: each `break` of it gives a value (C11)");
         }
