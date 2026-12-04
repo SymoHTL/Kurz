@@ -9968,31 +9968,15 @@ public sealed class CheckerTests
         NotSupportedSeeingStdAt(3, "U46", "int? Maybe() => null\n\nv = attempt { Maybe() } else {\n    Crashed c => 0\n}\nprint(v)\n");
 
         // U47 with Z5: a `move` in the block of what the build does not hand it, each at the `move`, with a text that names the form: a field
-        // of the actor that runs the `attempt` (the owner, 2026-12-04, issue 519, comment 7406725057, AM2, "`not supported`"), the variable
-        // of a loop, whose list holds the instance too (Z5), and, as the build's narrowest readings of AM4, AM6 and AM8, a chain of three
-        // blocks, of `attempt`s alone, through a statement of a `parallel` block and through two of them, a `retry` inside a block that takes
-        // the variable from around it, the block of an `attempt` and a statement, and an `attempt` inside the body of a `retry`
+        // of the actor that runs the `attempt` (the owner, 2026-12-04, issue 519, comment 7406725057, AM2, "`not supported`") and the variable
+        // of a loop, whose list holds the instance too (Z5)
         const string grow = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\n";
-        const string chain = "`move cart` in the innermost of 3 blocks nested one in another, each the block of an `attempt` or a statement of a `parallel` block, of a variable from around the outermost, which this build hands on from a block to one block inside it alone";
-        const string retryAround = "`move cart` in the body of a `retry` inside the block of an `attempt` or a statement of a `parallel` block, of a variable from around that block, which this build neither copies for each run nor hands on from block to block";
         (int Line, string Rule, string Text, string Program)[] moves =
         [
             (12, "U47", "`move box` of the field `box` of `Shop`, whose code runs the `attempt`, which the block takes by value at its start and this build does not take out of the instance",
                 "actor Shop {\n    mut Cart box = Cart(1)\n\n    pub int Go() {\n        n = attempt { Grow(move box) } else {\n            Crashed c => 0\n        }\n\n        return n\n    }\n}\n\ns = spawn Shop()\nprint(s.Go())\n"),
             (9, "U47, Z5, U12", "`move cart` of the variable of a loop in the block of an `attempt`, whose list holds the instance too",
                 "for cart in [Cart(1)] {\n    n = attempt { Grow(move cart) } else {\n        Crashed c => 0\n    }\n    print(n)\n}\n"),
-            (11, "U47, Z5", chain,
-                "cart = Cart(2)\nv = attempt {\n    w = attempt {\n        u = attempt { Grow(move cart) } else {\n            Crashed c => 0\n        }\n\n        return u\n    } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"),
-            (11, "U47, Z5", chain,
-                "cart = Cart(2)\nparallel {\n    n = attempt {\n        w = attempt { Grow(move cart) } else {\n            Crashed c => 0\n        }\n\n        return w\n    } else {\n        Crashed c => 0\n    }\n    m = 1\n}\nprint(n + m)\n"),
-            (12, "U47, Z5", chain,
-                "cart = Cart(2)\nv = attempt {\n    parallel {\n        parallel {\n            w = Grow(move cart)\n            z = 1\n        }\n        y = 2\n    }\n\n    return w + z + y\n} else {\n    Crashed c => 0\n}\nprint(v)\n"),
-            (10, "J14, U47, Z5", retryAround,
-                "cart = Cart(2)\nv = attempt {\n    w = retry 2 { Grow(move cart) } else { 0 }\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"),
-            (10, "J14, U47, Z5", retryAround,
-                "cart = Cart(2)\nparallel {\n    n = retry 2 { Grow(move cart) } else { 0 }\n    m = 1\n}\nprint(n + m)\n"),
-            (10, "J14, U47, Z5", "`move cart` in an `attempt` or a `parallel` block inside the body of a `retry`, of a variable from outside the `retry`, which this build neither copies for each run nor hands on from block to block",
-                "cart = Cart(2)\nv = retry 2 {\n    attempt { Grow(move cart) } else {\n        Crashed c => 0\n    }\n} else {\n    0\n}\nprint(v)\n"),
         ];
         foreach (var (line, rule, text, program) in moves)
         {
@@ -10042,7 +10026,7 @@ public sealed class CheckerTests
     }
 
     [Fact]
-    public void A_move_of_a_variable_from_around_two_blocks_is_handed_on_from_the_outer_block_to_the_inner()
+    public void A_move_of_a_variable_from_around_nested_blocks_is_handed_on_from_block_to_block_at_any_depth()
     {
         // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM6 and AM8, "Chained block to block"): `move` in an `attempt`
         // or a statement of a `parallel` block inside the block of an `attempt`, and in the block of an `attempt` inside a statement of a
@@ -10076,14 +10060,37 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UsedAfterMove, 15)], ErrorsSeeingStd(With(inStatement, "move", "0", "cart.Items")));
         Assert.Equal([(ErrorIds.UsedAfterMove, 11)], ErrorsSeeingStd(With(inStatement, "move", "cart.Items", "1")));
 
-        // `capture-needs-word` in the inner block names `move`, which the chain takes (AM3), and `copy` alone where a third block would hand it on
+        // so at any depth (comment 7408462055, Q1, "Chain at any depth"): three `attempt`s, a statement around two `attempt`s, an `attempt`
+        // around two statements, and four blocks, statements and `attempt`s by turns; a read after the outermost block, and one in a block
+        // after the block inside it, is `used-after-move`, and `copy` keeps the variable
+        string[] deep =
+        [
+            "cart = Cart(2)\nv = attempt {\n    w = attempt {\n        u = attempt { Grow(@ cart) } else {\n            Crashed c => 0\n        }\n\n        return u\n    } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n",
+            "cart = Cart(2)\nparallel {\n    n = attempt {\n        w = attempt { Grow(@ cart) } else {\n            Crashed c => 0\n        }\n\n        return w\n    } else {\n        Crashed c => 0\n    }\n    m = 1\n}\nprint(n + m)\n",
+            "cart = Cart(2)\nv = attempt {\n    parallel {\n        parallel {\n            w = Grow(@ cart)\n            z = 1\n        }\n        y = 2\n    }\n\n    return w + z + y\n} else {\n    Crashed c => 0\n}\nprint(v)\n",
+            "cart = Cart(2)\nparallel {\n    k = attempt {\n        parallel {\n            j = attempt { Grow(@ cart) } else {\n                Crashed c => 0\n            }\n            i = 0\n        }\n\n        return j + i\n    } else {\n        Crashed c => 0\n    }\n    h = 0\n}\nprint(k + h)\n",
+        ];
+        foreach (var program in deep)
+        {
+            Assert.Empty(ErrorsSeeingStd(grow + program.Replace("@", "move", StringComparison.Ordinal)));
+            Assert.Empty(ErrorsSeeingStd(grow + program.Replace("@", "copy", StringComparison.Ordinal)));
+        }
+
+        var three = grow + deep[0].Replace("@", "move", StringComparison.Ordinal);
+        error = Assert.Single(CheckSeeingStd(three.Replace("print(v)", "print(v + cart.Items)", StringComparison.Ordinal)).Diagnostics.Items);
+        Assert.Equal((ErrorIds.UsedAfterMove, 24), (error.Id, error.Line));
+        Assert.StartsWith("`cart` is used after `move cart` at line 11, in the block of an `attempt`", error.Message, StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.UsedAfterMove, 15)], ErrorsSeeingStd(three.Replace("return u\n", "return u + cart.Items\n", StringComparison.Ordinal)));
+        Assert.Empty(ErrorsSeeingStd(grow + deep[0].Replace("@", "copy", StringComparison.Ordinal).Replace("print(v)", "print(v + cart.Items)", StringComparison.Ordinal)));
+
+        // `capture-needs-word` in an inner block names `move`, which the chain takes (AM3), at any depth
         const string bare = "cart = Cart(2)\nv = attempt {\n    w = attempt { cart.Items } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n";
         error = Assert.Single(CheckSeeingStd(grow + bare).Diagnostics.Items);
         Assert.Equal((ErrorIds.CaptureNeedsWord, 10), (error.Id, error.Line));
         Assert.EndsWith("only with `copy` before it, for a deep copy, or with `move` before it, which hands it the instance and ends the variable at the block (U47, U12)", error.Message, StringComparison.Ordinal);
         error = Assert.Single(CheckSeeingStd(grow + bare.Replace("attempt { cart.Items }", "attempt { attempt { cart.Items } else {\n        Crashed d => 0\n    } }", StringComparison.Ordinal)).Diagnostics.Items);
         Assert.Equal((ErrorIds.CaptureNeedsWord, 10), (error.Id, error.Line));
-        Assert.EndsWith("only with `copy` before it, for a deep copy (U47, U12)", error.Message, StringComparison.Ordinal);
+        Assert.EndsWith("only with `copy` before it, for a deep copy, or with `move` before it, which hands it the instance and ends the variable at the block (U47, U12)", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -10106,6 +10113,29 @@ public sealed class CheckerTests
 
         var loop = Assert.Single(CheckSeeingStd(grow + "for cart in [Cart(1)] {\n    v = retry 2 { Grow(move cart) } else { 0 }\n    print(v + cart.Items)\n}\n").Diagnostics.Items);
         Assert.Equal((DiagnosticKind.Warning, LintIds.MoveCopies, 11), (loop.Kind, loop.Id, loop.Line));
+
+        // Q2 (comment 7408462055, "Copy per run from the block"): the body of a `retry` inside the block of an `attempt` or a statement of a
+        // `parallel` block copies from the instance the block took, which ends the variable where the block starts; Q3 ("Copy per run,
+        // chain inward"): the block of an `attempt` or a statement of a `parallel` block inside the body takes that run's copy, of the
+        // variable of a loop too; each warns at the `move`, with the same text, and `copy` draws no warning
+        (int Line, string Program)[] sites =
+        [
+            (12, "cart = Cart(2)\nv = attempt {\n    w = retry 2 { Grow(@ cart) } else { 0 }\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"),
+            (12, "cart = Cart(2)\nparallel {\n    n = retry 2 { Grow(@ cart) } else { 0 }\n    m = 1\n}\nprint(n + m)\n"),
+            (12, "cart = Cart(2)\nv = retry 2 {\n    attempt { Grow(@ cart) } else {\n        Crashed c => 0\n    }\n} else {\n    0\n}\nprint(v + cart.Items)\n"),
+            (13, "cart = Cart(2)\nretry 2 {\n    parallel {\n        n = Grow(@ cart)\n        m = 1\n    }\n\n    print(n + m)\n} else {\n    print(0)\n}\nprint(cart.Items)\n"),
+            (12, "for cart in [Cart(1)] {\n    retry 2 {\n        n = attempt { Grow(@ cart) } else {\n            Crashed c => 0\n        }\n        print(n)\n    } else {\n        print(0)\n    }\n    print(cart.Items)\n}\n"),
+        ];
+        foreach (var (line, program) in sites)
+        {
+            var warning = Assert.Single(CheckSeeingStd(grow + program.Replace("@", "move", StringComparison.Ordinal)).Diagnostics.Items);
+            Assert.Equal((DiagnosticKind.Warning, LintIds.MoveCopies, line), (warning.Kind, warning.Id, warning.Line));
+            Assert.Equal("`move cart` in the body of a `retry` reads as `copy cart`, a copy of the instance for each run, since each run reads `cart` from outside the body: write `copy cart` (J14, U47)", warning.Message);
+            Assert.Empty(CheckSeeingStd(grow + program.Replace("@", "copy", StringComparison.Ordinal)).Diagnostics.Items);
+        }
+
+        // Q2: the block took the variable with `move`, which ends where the block starts
+        Assert.Equal([(LintIds.MoveCopies, 12), (ErrorIds.UsedAfterMove, 17)], ErrorsSeeingStd(grow + sites[0].Program.Replace("@", "move", StringComparison.Ordinal).Replace("print(v)", "print(v + cart.Items)", StringComparison.Ordinal)));
     }
 
     [Fact]

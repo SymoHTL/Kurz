@@ -1517,10 +1517,12 @@ public sealed partial class Checker
     /// <summary>
     /// U47 with Z5: the variables around the block of <paramref name="a"/> that a <c>move</c> in the block names, each with the first such
     /// argument, which the block takes as the statement of a <c>parallel</c> block does (<see cref="EndTaken"/>), a <c>move</c> in the
-    /// block of an <c>attempt</c> or in a statement of a <c>parallel</c> block inside it among them, to which the block hands the instance
-    /// on, as a block that a statement of a <c>parallel</c> block or the block of an <c>attempt</c> holds takes it from them (the owner,
-    /// 2026-12-04, issue 519, comment 7406725057, AM6 and AM8, "Chained block to block"); the body of a <c>retry</c> takes each as
-    /// <c>copy</c> for each run, with the warning <c>move-copies</c> at its <c>move</c> (AM4, "A copy for each run" and "The copy warning").
+    /// block of an <c>attempt</c> or in a statement of a <c>parallel</c> block inside it among them, at any depth, to which the block hands
+    /// the instance on, as a block that a statement of a <c>parallel</c> block or the block of an <c>attempt</c> holds takes it from them
+    /// (the owner, 2026-12-04, issue 519, comment 7406725057, AM6 and AM8, "Chained block to block", and comment 7408462055, Q1, "Chain at
+    /// any depth"); the body of a <c>retry</c> takes each as <c>copy</c> for each run, with the warning <c>move-copies</c> at its
+    /// <c>move</c>, from the code around it, a block that took the variable among it, and for a block inside the body, which takes that
+    /// run's copy (AM4, "A copy for each run" and "The copy warning"; Q2, "Copy per run from the block"; Q3, "Copy per run, chain inward").
     /// A <c>move</c> in a lambda of the block is that lambda's, <c>move-reachable</c> as any lambda's of what it captures (U12). Null after
     /// a <c>not supported</c> at the first <c>move</c> of a form this build does not take: of a field of the class whose code runs the
     /// <c>attempt</c> (AM2, "<c>not supported</c>"), and those <see cref="MoveLimit"/> names. Where it says one, each variable around the
@@ -1530,7 +1532,6 @@ public sealed partial class Checker
     {
         var moves = new List<Argument>();
         var named = new List<VariableSymbol>();
-        var inner = new Dictionary<NameExpression, int>(ReferenceEqualityComparer.Instance); // the blocks in the block that hold a `move`, of an `attempt` or a statement of a `parallel` block
         var lambdas = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance); // a `move` in a lambda of the block
         void Moved(Statement s, Action<NameExpression> found) => SyntaxCopy.Walk(s, e =>
         {
@@ -1552,23 +1553,11 @@ public sealed partial class Checker
                 case CallExpression c:
                     moves.AddRange(c.Arguments.Where(x => x.Word == ArgumentWord.Move && Unwrap(x.Value) is NameExpression));
                     break;
-                case AttemptExpression nested:
-                    Moved(nested.Body, n => inner[n] = inner.GetValueOrDefault(n) + 1);
-                    break;
                 case LambdaExpression l:
                     Moved(new ExpressionStatement(l.Line, l), n => lambdas.Add(n));
                     break;
                 default:
                     break;
-            }
-        }, s =>
-        {
-            if (s is Block { Parallel: true } p)
-            {
-                foreach (var statement in p.Statements)
-                {
-                    Moved(statement, n => inner[n] = inner.GetValueOrDefault(n) + 1);
-                }
             }
         });
 
@@ -1587,7 +1576,7 @@ public sealed partial class Checker
             }
             else
             {
-                limit = MoveLimit(a, variable, inner.GetValueOrDefault(n));
+                limit = MoveLimit(a, variable);
                 if (limit is null && takes.All(t => !ReferenceEquals(t.Variable, variable)))
                 {
                     takes.Add((variable, x));
@@ -1611,28 +1600,28 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// U47 with Z5: why this build does not take <c>move</c> of <paramref name="variable"/>, from around the block of <paramref name="a"/>,
-    /// in that block or in the innermost of <paramref name="inner"/> blocks nested in it, each the block of an <c>attempt</c> or a statement
-    /// of a <c>parallel</c> block; null where it takes it. A chain of two blocks, the blocks around that take the variable too
-    /// (<see cref="TakersAround"/>) among them, hands it on from the outer block to the inner one (the owner, 2026-12-04, issue 519, comment
-    /// 7406725057, AM6 and AM8, "Chained block to block"), and a chain of more blocks is a limit of this build; the body of a <c>retry</c>
-    /// takes it as <c>copy</c> for each run (AM4, "A copy for each run"), alone and as no part of a chain, the variable of a loop among them;
-    /// and no other block takes the variable of a loop, whose list holds the instance too (Z5) (assumed: the build's narrowest reading of
-    /// those answers).
+    /// U47 with Z5: why this build does not take <c>move</c> of <paramref name="variable"/> in the block of <paramref name="a"/>; null where
+    /// it takes it. No block but the body of a <c>retry</c>, which takes a copy for each run, takes the variable of a loop, whose list holds
+    /// the instance too (Z5), but a block inside the body of a <c>retry</c> that took it, which takes that run's copy (the owner,
+    /// 2026-12-04, issue 519, comment 7408462055, Q3, "Copy per run, chain inward").
     /// </summary>
-    private string? MoveLimit(AttemptExpression a, VariableSymbol variable, int inner)
+    private string? MoveLimit(AttemptExpression a, VariableSymbol variable) =>
+        !retryFirsts.ContainsKey(a) && model.LoopOf(variable) is not null && !RetryCopies(variable)
+            ? "of the variable of a loop in the block of an `attempt`, whose list holds the instance too (U47, Z5, U12)"
+            : null;
+
+    /// <summary>J14 with U47: whether the body of a <c>retry</c> around the code being read took <paramref name="variable"/> from outside it, a copy for each run (Q3).</summary>
+    private bool RetryCopies(VariableSymbol variable)
     {
-        var around = TakersAround(variable) ?? 0;
-        if (retryFirsts.ContainsKey(a))
+        for (var f = frame; f.IsLambda && f.Outer is not null; f = f.Outer)
         {
-            return around > 0 ? "in the body of a `retry` inside the block of an `attempt` or a statement of a `parallel` block, of a variable from around that block, which this build neither copies for each run nor hands on from block to block (J14, U47, Z5)"
-                : inner > 0 ? "in an `attempt` or a `parallel` block inside the body of a `retry`, of a variable from outside the `retry`, which this build neither copies for each run nor hands on from block to block (J14, U47, Z5)"
-                : null;
+            if (f.Attempt is { } a && retryFirsts.ContainsKey(a) && f.Takes?.Contains(variable) == true)
+            {
+                return true;
+            }
         }
 
-        return model.LoopOf(variable) is not null ? "of the variable of a loop in the block of an `attempt`, whose list holds the instance too (U47, Z5, U12)"
-            : around + inner > 1 ? $"in the innermost of {around + inner + 1} blocks nested one in another, each the block of an `attempt` or a statement of a `parallel` block, of a variable from around the outermost, which this build hands on from a block to one block inside it alone (U47, Z5)"
-            : null;
+        return false;
     }
 
     /// <summary>
@@ -1778,7 +1767,7 @@ public sealed partial class Checker
                 // comment 7406725057, AM3, "It names `move` too"): not for a field, taken through a variable of the block's own, a variable a
                 // lambda around the `attempt` captures, one the body of a `retry` takes as `copy`, and one `MoveLimit` names
                 var hands = fields.All(f => !ReferenceEquals(f.Variable, v)) && TakersAround(v) is not null && !retryFirsts.ContainsKey(a)
-                    && MoveLimit(a, v, 0) is null ? HandsWithMove : "";
+                    && MoveLimit(a, v) is null ? HandsWithMove : "";
                 Report(ErrorIds.CaptureNeedsWord, bare.Line, $"the block of `attempt` takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy{hands} (U47, U12)");
                 return true;
             }

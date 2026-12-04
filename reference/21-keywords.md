@@ -1523,8 +1523,12 @@ it reads as `copy`, a copy of the instance for each run, which leaves the variab
 warning `move-copies` at the `move`, once, as an error of the body is (U47) (§6, the owner, 2026-12-04,
 issue 519, comment 7406725057, AM4, "A copy for each run" and "The copy warning", against `not supported`
 with a text that names the second run, the first run alone, and a compile error that asks for `copy x`
-written); that `move` is the one site at which the build warns `move-copies` *(assumed: §6, the build's
-reading of AM4's answer with issue 736's option)*.
+written). A body inside the block of an `attempt` or a statement of a `parallel` block copies so from the
+instance the block took, and the block of an `attempt` or a statement of a `parallel` block inside the body
+takes that run's copy with `move`, the warning at that `move` (§6, the owner, 2026-12-04, issue 519,
+comment 7408462055, Q2, "Copy per run from the block", and Q3, "Copy per run, chain inward", each against
+the refusal the build gave). A `move` in the body is the one site at which the build warns `move-copies`
+*(assumed: §6, the build's reading of AM4's answer with issue 736's option)*.
 
 Case: [keywords/retry-value.kz](../corpus/keywords/retry-value.kz)
 ```kurz
@@ -1735,6 +1739,95 @@ v = retry 3 as k {
 }
 print(v)
 print(cart.Items)
+```
+
+Case: [actors/attempt-move-retry-in-block.kz](../corpus/actors/attempt-move-retry-in-block.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c, int run) {
+    print("run {run} reads {c.Items}")
+    c.Items = c.Items + 1
+    if run < 2 {
+        throw "run {run} fails"
+    }
+
+    return c.Items * 100
+}
+
+// `move` in the body of a `retry` inside the block of an `attempt`, of a variable from around the block: the block takes
+// `cart` where it starts, and each run copies from the instance the block took; the build warns `move-copies` at the `move`
+cart = Cart(2)
+v = attempt {
+    w = retry 2 as k {
+        Grow(move cart, k)
+    } else {
+        -1
+    }
+
+    return w
+} else {
+    Crashed c => 0
+}
+print(v)
+
+// so too in a statement of a `parallel` block
+other = Cart(4)
+parallel {
+    n = retry 2 as k {
+        Grow(move other, k)
+    } else {
+        -1
+    }
+    m = 1
+}
+print(n + m)
+```
+
+Case: [actors/attempt-move-in-retry.kz](../corpus/actors/attempt-move-in-retry.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c, int run) {
+    print("run {run} reads {c.Items}")
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+int Check(int n, int run) {
+    if run < 2 {
+        throw "run {run} fails"
+    }
+
+    return n * 100
+}
+
+// the block of an `attempt` inside the body of a `retry` takes with `move` the copy of `cart` that each run took; the build
+// warns `move-copies` at the `move`, and `cart` stays
+cart = Cart(2)
+retry 2 as k {
+    n = attempt { Grow(move cart, k) } else {
+        Crashed c => 0
+    }
+    print(Check(n, k))
+} else {
+    print(-1)
+}
+print(cart.Items)
+
+// so too a statement of a `parallel` block inside the body
+other = Cart(4)
+retry 2 as k {
+    parallel {
+        x = Grow(move other, k)
+        y = 10
+    }
+
+    print(Check(x + y, k))
+} else {
+    print(-1)
+}
+print(other.Items)
 ```
 
 ### J15 (decided, §10) `every`

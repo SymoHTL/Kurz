@@ -5849,7 +5849,9 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // from block to block, read and changed in the inner child after the caller's variable ended where the outer block starts and the
         // outer child handed it on, through an `attempt` in an `attempt`, whose instance holds the list a parameter holds too, which each
         // level takes whole, through a statement of a `parallel` block in an `attempt`, and through an `attempt` in a statement; and (AM4, "A
-        // copy for each run") an instance the body of a `retry` reads as `copy`, which the caller's variable keeps and reads after it
+        // copy for each run") an instance the body of a `retry` reads as `copy`, which the caller's variable keeps and reads after it; and
+        // (comment 7408462055, Q1, Q2 and Q3) through three `attempt`s, in the body of a `retry` inside the block of an `attempt`, which
+        // copies from the instance the block took, and in an `attempt` inside the body of a `retry`, which takes that run's copy
         const string attemptMoveChain = """
             class Cart(mut int Items, List<int> Marks)
 
@@ -5911,15 +5913,70 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 return v + cart.Items + cart.Marks.Count
             }
 
+            int Deep(List<int> marks) {
+                cart = Cart(1, marks)
+                n = attempt {
+                    w = attempt {
+                        u = attempt { Grow(move cart) } else {
+                            Crashed c => -1
+                        }
+
+                        return u + 1000
+                    } else {
+                        Crashed c => -1
+                    }
+
+                    return w + 100
+                } else {
+                    Crashed c => -1
+                }
+
+                return n + marks.Count
+            }
+
+            int RetriedInBlock() {
+                cart = Cart(4, [1, 2])
+                n = attempt {
+                    w = retry 2 as k {
+                        Grow(move cart) + k
+                    } else {
+                        -1
+                    }
+
+                    return w
+                } else {
+                    Crashed c => -1
+                }
+
+                return n
+            }
+
+            int BlockInRetry() {
+                cart = Cart(6, [3])
+                v = retry 2 as k {
+                    attempt { Grow(move cart) + k } else {
+                        Crashed c => -1
+                    }
+                } else {
+                    -1
+                }
+
+                return v + cart.Items + cart.Marks.Count
+            }
+
             kept = [1, 2, 3]
             print(Nested(kept))
             print(kept)
             print(InParallel())
             print(InStatement(move Cart(3, [4, 4])))
             print(Retried())
+            print(Deep(kept))
+            print(kept)
+            print(RetriedInBlock())
+            print(BlockInRetry())
 
             """;
-        Ran(BuildAndRun(attemptMoveChain, fenced, "attempt-move-chain-fenced"), 0, ["126", "[1, 2, 3]", "32", "47", "68"], "");
+        Ran(BuildAndRun(attemptMoveChain, fenced, "attempt-move-chain-fenced"), 0, ["126", "[1, 2, 3]", "32", "47", "68", "1126", "[1, 2, 3]", "53", "79"], "");
         // section 3, U12 (the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share big unbuilt"): the results of an actor's
         // methods, a string, a list of strings, a map, a data value and an instance, each a copy in the caller's heap, read after every
         // actor's heap was freed whole (EndingActors), so that no block of a freed heap is reachable from the top-level code

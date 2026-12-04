@@ -565,7 +565,8 @@ public sealed partial class Checker
         {
             var site = new MoveSite(a.Line, MovedText(a.Value), a.Value, false);
             var moved = frame.Moves.Moved;
-            var list = TakenList(variable);
+            var copy = variable is not null && frame.Takes?.Contains(variable) == true; // U47, J14: what the block took, of a loop's variable the copy a `retry`'s run took, whose loop takes nothing
+            var list = copy ? null : TakenList(variable);
             foreach (var (v, tags) in frame.Moves.Tags)
             {
                 if (ReferenceEquals(v, variable) || ReferenceEquals(v, list) || tags.Overlaps(ends))
@@ -575,7 +576,7 @@ public sealed partial class Checker
             }
 
             frame.Moves = frame.Moves.With(moved: moved);
-            model.RecordMove(a.Value, variable);
+            model.RecordMove(a.Value, variable, copy);
         }
     }
 

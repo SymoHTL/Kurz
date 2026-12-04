@@ -7846,27 +7846,31 @@ Z5", against a rule of its own in which the `else` arm reads the variable); the 
 `not supported`, as Z5 refuses a field (§6, the owner, 2026-12-04, issue 519, comment 7406725057, AM2, "`not
 supported`", against the field taken and ended). `move`, in an `attempt` or a statement of a `parallel` block nested in
 the block, or in the block of an `attempt` inside a statement of a `parallel` block, of a variable from before the outer
-block, is handed on from block to block, as Z5 hands a value to a block inside a statement, one mechanism for both: the
-variable ends where the outer block starts, the inner block takes the instance from the outer one, and a read of it in
-the outer block after the inner one is `used-after-move` too (§6, the owner, 2026-12-04, issue 519, comment 7406725057,
-AM6 and AM8, "Chained block to block", against `not supported`). `move` in the body of a `retry` (J14) of a variable
+block, is handed on from block to block, as Z5 hands a value to a block inside a statement, one mechanism for both, at
+any depth: the variable ends where the outermost block starts, each block takes the instance from the one around it,
+and a read of it in a block after the block inside it that took it is `used-after-move` too (§6, the owner, 2026-12-04,
+issue 519, comment 7406725057, AM6 and AM8, "Chained block to block", against `not supported`; comment 7408462055, Q1,
+"Chain at any depth", against the refusal from the third level on). `move` in the body of a `retry` (J14) of a variable
 from outside it reads as `copy`, a copy of the instance for each run, which leaves the variable as it was after the
 `retry`, and draws the warning `move-copies` at the `move`, whose text names the `retry` and the copy for each run and
 says to write `copy` (§6, §3, the owner, 2026-12-04, issue 519, comment 7406725057, AM4, "A copy for each run" and "The
 copy warning", against `not supported` with a text that names the second run, the first run alone, and a compile error
-that asks for `copy x` written); that `move` is the one site at which the build warns `move-copies` *(assumed: the
-build's reading of AM4's answer with issue 736's option)*. A `move` whose instance the checker proves is held elsewhere
-warns too, with that id, its copy standing in the build's report of copies *(assumed: the reading of the owner's answer
-on copies of the same day, said back in comment 7406725057, AM5, the warning standing for issue 736)*. Apart from the
-rule stand the limits of this build: it copies such an instance with no warning; as for a statement of a `parallel`
-block, it says `not supported` to `move` of the variable of a `for` loop around the block, a variable declared before
-such a loop being `used-after-move` in a round after the first (U12), and it deep-copies what `move` takes into the
-child's heap and lets go of the caller's instance, the variable ended as the rule says, as Z5's build does outside the
-top-level code; and it says `not supported` to `move` of a variable from around three blocks or more nested one in
-another, each the block of an `attempt` or a statement of a `parallel` block, to `move` in the body of a `retry` inside
-such a block of a variable from around that block, and to `move` in such a block inside the body of a `retry` of a
-variable from outside the `retry` *(assumed: limits of this build, its narrowest readings of what the answers leave
-open)*.
+that asks for `copy x` written). So it does in the body of a `retry` inside the block of an `attempt` or a statement of
+a `parallel` block, of a variable from around that block, each run copying from the instance the block took, which
+ends the variable where the block starts (§6, the owner, 2026-12-04, issue 519, comment 7408462055, Q2, "Copy per run
+from the block", against the refusal the build gave); and the block of an `attempt` or a statement of a `parallel` block
+inside the body of a `retry`, moving a variable from outside the `retry`, takes that run's copy with `move`, each run
+copying the variable with the warning `move-copies` at that `move` (§6, the owner, 2026-12-04, issue 519, comment
+7408462055, Q3, "Copy per run, chain inward", against the refusal the build gave). A `move` in the body of a `retry` is
+the one site at which the build warns `move-copies` *(assumed: the build's reading of AM4's answer with issue 736's
+option)*. A `move` whose instance the checker proves is held elsewhere warns too, with that id, its copy standing in the
+build's report of copies *(assumed: the reading of the owner's answer on copies of the same day, said back in comment
+7406725057, AM5, the warning standing for issue 736)*. Apart from the rule stand the limits of this build: it copies
+such an instance with no warning; as for a statement of a `parallel` block, it says `not supported` to `move` of the
+variable of a `for` loop around the block, but in the body of a `retry` and in a block inside such a body, which take a
+copy for each run, a variable declared before such a loop being `used-after-move` in a round after the first (U12); and
+it deep-copies what `move` takes into the child's heap and lets go of the caller's instance, the variable ended as the
+rule says, as Z5's build does outside the top-level code *(assumed: limits of this build)*.
 
 Case: [actors/attempt-capture-needs-word.kz](../corpus/actors/attempt-capture-needs-word.kz)
 ```kurz
@@ -8118,6 +8122,143 @@ v = retry 3 as k {
 }
 print(v)
 print(cart.Items)
+```
+
+Case: [actors/attempt-move-chain-deep.kz](../corpus/actors/attempt-move-chain-deep.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// `move` in the innermost of three blocks of `attempt` hands the instance on from each block to the one inside it
+cart = Cart(2)
+v = attempt {
+    w = attempt {
+        u = attempt { Grow(move cart) } else {
+            Crashed c => 0
+        }
+
+        return u * 10
+    } else {
+        Crashed c => 0
+    }
+
+    return w * 10
+} else {
+    Crashed c => 0
+}
+print(v)
+
+// so too through statements of `parallel` blocks and blocks of `attempt`s by turns, four deep
+other = Cart(4)
+parallel {
+    k = attempt {
+        parallel {
+            j = attempt { Grow(move other) } else {
+                Crashed c => 0
+            }
+            i = 0
+        }
+
+        return j + i
+    } else {
+        Crashed c => 0
+    }
+    h = 0
+}
+print(k + h)
+```
+
+Case: [actors/attempt-move-retry-in-block.kz](../corpus/actors/attempt-move-retry-in-block.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c, int run) {
+    print("run {run} reads {c.Items}")
+    c.Items = c.Items + 1
+    if run < 2 {
+        throw "run {run} fails"
+    }
+
+    return c.Items * 100
+}
+
+// `move` in the body of a `retry` inside the block of an `attempt`, of a variable from around the block: the block takes
+// `cart` where it starts, and each run copies from the instance the block took; the build warns `move-copies` at the `move`
+cart = Cart(2)
+v = attempt {
+    w = retry 2 as k {
+        Grow(move cart, k)
+    } else {
+        -1
+    }
+
+    return w
+} else {
+    Crashed c => 0
+}
+print(v)
+
+// so too in a statement of a `parallel` block
+other = Cart(4)
+parallel {
+    n = retry 2 as k {
+        Grow(move other, k)
+    } else {
+        -1
+    }
+    m = 1
+}
+print(n + m)
+```
+
+Case: [actors/attempt-move-in-retry.kz](../corpus/actors/attempt-move-in-retry.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c, int run) {
+    print("run {run} reads {c.Items}")
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+int Check(int n, int run) {
+    if run < 2 {
+        throw "run {run} fails"
+    }
+
+    return n * 100
+}
+
+// the block of an `attempt` inside the body of a `retry` takes with `move` the copy of `cart` that each run took; the build
+// warns `move-copies` at the `move`, and `cart` stays
+cart = Cart(2)
+retry 2 as k {
+    n = attempt { Grow(move cart, k) } else {
+        Crashed c => 0
+    }
+    print(Check(n, k))
+} else {
+    print(-1)
+}
+print(cart.Items)
+
+// so too a statement of a `parallel` block inside the body
+other = Cart(4)
+retry 2 as k {
+    parallel {
+        x = Grow(move other, k)
+        y = 10
+    }
+
+    print(Check(x + y, k))
+} else {
+    print(-1)
+}
+print(other.Items)
 ```
 
 ### U48 (assumed, §6) `return` in an `attempt`

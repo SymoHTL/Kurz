@@ -964,13 +964,14 @@ public sealed class SemanticModel
 
     internal void RecordCrossingLambda(Expression expression, LambdaExpression lambda) => crossingLambdas[expression] = lambda;
 
-    internal void RecordMove(Expression value, VariableSymbol? variable)
+    /// <summary>A <c>move</c> of <paramref name="value"/>; the loop of a variable it names takes its list, but where the block of an <c>attempt</c> that took a copy of the variable moves that <paramref name="copy"/> (J14, U47).</summary>
+    internal void RecordMove(Expression value, VariableSymbol? variable, bool copy = false)
     {
         moves.Add(value);
         if (variable is not null)
         {
             movedVariables.Add(variable);
-            if (LoopOf(variable) is { } loop)
+            if (!copy && LoopOf(variable) is { } loop)
             {
                 takingLoops.Add(loop);
             }
