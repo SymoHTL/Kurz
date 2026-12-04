@@ -9883,12 +9883,24 @@ public sealed class CheckerTests
         // a read inside an `attempt` in the block is the inner block's, which reports it once
         Assert.Equal([(ErrorIds.CaptureNeedsWord, 8)], ErrorsSeeingStd(box + "b = Box(1)\nv = attempt {\n    w = attempt { b.N } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"));
 
-        // the text names `copy` alone, where a statement of a `parallel` block's names `move` too (Z5), since the build says `not supported`
-        // to `move` of a variable around the block (U47, issue 683; `What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported`)
+        // the text names `copy` and `move`, in the words of a statement of a `parallel` block (Z5; assumed: issue 519, AM3, comment
+        // 7403507816), where the build takes `move`; for a variable of a loop, a field of the actor and a `retry`'s body, which the build
+        // takes with `copy` alone (`What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported`), it names `copy` alone
         var error = Assert.Single(CheckSeeingStd(box + "b = Box(1)\nv = attempt { b.N } else {\n    Crashed c => 0\n}\nprint(v)\n").Diagnostics.Items);
         Assert.Equal((ErrorIds.CaptureNeedsWord, 7), (error.Id, error.Line));
-        Assert.Contains("`copy`", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("`move`", error.Message, StringComparison.Ordinal);
+        Assert.Contains("only with `copy` before it, for a deep copy, or with `move` before it, which hands it the instance and ends the variable at the block (U47, U12)", error.Message, StringComparison.Ordinal);
+        string[] copyAlone =
+        [
+            box + "for b in [Box(1)] {\n    v = attempt { b.N } else {\n        Crashed c => 0\n    }\n    print(v)\n}\n",
+            box + "actor A {\n    mut Box box = Box(1)\n\n    pub int Go() {\n        v = attempt { box.N } else {\n            Crashed c => 0\n        }\n\n        return v\n    }\n}\n\na = spawn A()\nprint(a.Go())\n",
+            box + "b = Box(1)\nv = retry 2 {\n    b.N\n} else {\n    0\n}\nprint(v)\n",
+        ];
+        foreach (var program in copyAlone)
+        {
+            var only = Assert.Single(CheckSeeingStd(program).Diagnostics.Items);
+            Assert.Equal(ErrorIds.CaptureNeedsWord, only.Id);
+            Assert.EndsWith("only with `copy` before it, for a deep copy (U47, U12)", only.Message, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>The functions of a pointer, of a view and of a value that holds a pointer; the program's next line is 11.</summary>
@@ -9948,16 +9960,75 @@ public sealed class CheckerTests
     [Fact]
     public void What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported()
     {
-        // U47: `this`, a method or a property of the class whose method runs the `attempt`, and a `move` of what it takes; U46: a block whose
-        // value is a union
+        // U47: `this`, a method or a property of the class whose method runs the `attempt`; U46: a block whose value is a union
         const string actor = "actor A {\n    pub int Get() => 1\n\n    pub int Go() {\n        v = attempt { @ } else {\n            Crashed c => 0\n        }\n\n        return v\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
         NotSupportedSeeingStdAt(5, "U47", actor.Replace("@", "this.Get()", StringComparison.Ordinal));
         NotSupportedSeeingStdAt(5, "U47", actor.Replace("@", "Get()", StringComparison.Ordinal));
-        NotSupportedSeeingStdAt(6, "U47", "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nb = Box(1)\nv = attempt { Take(move b) } else {\n    Crashed c => 0\n}\nprint(v)\n");
         NotSupportedSeeingStdAt(3, "U46", "int? Maybe() => null\n\nv = attempt { Maybe() } else {\n    Crashed c => 0\n}\nprint(v)\n");
+
+        // U47 with Z5: a `move` in the block of what the build does not hand it, each at the `move`, with a text that names the form: a field
+        // of the actor that runs the `attempt` (assumed: issue 519, AM2, comment 7403507816), a variable from outside a `retry`'s body (J14;
+        // AM4), one from around the block in an `attempt` or a `parallel` block nested in it (AM6), the variable of a loop, whose list holds
+        // the instance too (Z5), and one from before a `parallel` block whose statement holds the `attempt`
+        const string grow = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\n";
+        (int Line, string Rule, string Text, string Program)[] moves =
+        [
+            (12, "U47", "`move box` of the field `box` of `Shop`, whose code runs the `attempt`, which the block takes by value at its start and this build does not take out of the instance",
+                "actor Shop {\n    mut Cart box = Cart(1)\n\n    pub int Go() {\n        n = attempt { Grow(move box) } else {\n            Crashed c => 0\n        }\n\n        return n\n    }\n}\n\ns = spawn Shop()\nprint(s.Go())\n"),
+            (10, "J14, U47", "`move cart` in the body of a `retry`, of a variable from outside it, which the body's second run would read after its first run moved it",
+                "cart = Cart(2)\nv = retry 2 {\n    Grow(move cart)\n} else {\n    0\n}\nprint(v)\n"),
+            (10, "U47", "`move cart` in an `attempt` inside the block of an `attempt`, of a variable from around the outer block, which this build does not hand on from block to block",
+                "cart = Cart(2)\nv = attempt {\n    w = attempt { Grow(move cart) } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"),
+            (11, "U47", "`move cart` in a `parallel` block inside the block of an `attempt`, of a variable from around the outer block, which this build does not hand on from block to block",
+                "cart = Cart(2)\nv = attempt {\n    parallel {\n        w = Grow(move cart)\n        z = 1\n    }\n\n    return w + z\n} else {\n    Crashed c => 0\n}\nprint(v)\n"),
+            (9, "U47, Z5, U12", "`move cart` of the variable of a loop in the block of an `attempt`, whose list holds the instance too",
+                "for cart in [Cart(1)] {\n    n = attempt { Grow(move cart) } else {\n        Crashed c => 0\n    }\n    print(n)\n}\n"),
+            (10, "U47, Z5", "`move cart` in the block of an `attempt` inside a statement of a `parallel` block, of a variable from before that block, which this build does not hand on from block to block",
+                "cart = Cart(2)\nparallel {\n    n = attempt { Grow(move cart) } else {\n        Crashed c => 0\n    }\n    m = 1\n}\nprint(n + m)\n"),
+        ];
+        foreach (var (line, rule, text, program) in moves)
+        {
+            NotSupportedSeeingStdAt(line, rule, grow + program);
+            Assert.Contains(text, Assert.Single(CheckSeeingStd(grow + program).Diagnostics.Items).Message, StringComparison.Ordinal);
+
+            // the positive control of each: the same block with `copy` in place of `move`
+            Assert.Empty(ErrorsSeeingStd(grow + program.Replace("(move ", "(copy ", StringComparison.Ordinal)));
+        }
 
         // the positive control: the same actor whose block names a value of its own
         Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "1", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void The_block_of_an_attempt_takes_a_variable_with_move_and_ends_it_at_the_attempt()
+    {
+        // U47 with Z5 (assumed: issue 519, AM1, comment 7403507816): `move` of a variable around the block hands the block its instance, for
+        // a parameter written `move`, for one not written so and in a message, and a parameter written `move` of the function around it is
+        // the block's to take; `copy` keeps the variable
+        const string grow = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\nint Count(Cart c) => c.Items\n\n";
+        Assert.Empty(ErrorsSeeingStd(grow + "a = Cart(1)\nb = Cart(2)\nv = attempt { Grow(move a) + Count(move b) } else {\n    Crashed c => 0\n}\nprint(v)\n"));
+        Assert.Empty(ErrorsSeeingStd(grow + "actor Shop {\n    pub int Take(Cart c) => c.Items\n}\n\nshop = spawn Shop()\ncart = Cart(2)\nv = attempt { shop.Take(move cart) } else {\n    Crashed c => 0\n}\nprint(v)\n"));
+        Assert.Empty(ErrorsSeeingStd(grow + "int F(move Cart p) {\n    v = attempt { Grow(move p) } else {\n        Crashed c => 0\n    }\n\n    return v\n}\n\nprint(F(move Cart(1)))\n"));
+        const string after = "cart = Cart(2)\nv = attempt { Grow(@ cart) } else {\n    Crashed c => #\n}\nprint(v + cart.Items)\n";
+        Assert.Empty(ErrorsSeeingStd(grow + after.Replace("@", "copy", StringComparison.Ordinal).Replace("#", "cart.Items", StringComparison.Ordinal)));
+
+        // the variable ends where the block starts: a read after the `attempt`, and in its `else` arm, is `used-after-move`, whose text names
+        // the `move` and the block, and a read of a value that reaches the instance is too (Z5, U12)
+        var moved = after.Replace("@", "move", StringComparison.Ordinal);
+        var error = Assert.Single(CheckSeeingStd(grow + moved.Replace("#", "0", StringComparison.Ordinal)).Diagnostics.Items);
+        Assert.Equal((ErrorIds.UsedAfterMove, 14), (error.Id, error.Line));
+        Assert.Equal("`cart` is used after `move cart` at line 11, in the block of an `attempt`, which takes `cart` where the block starts; `copy` in place of `move` keeps `cart`, or `cart` is assigned again before this use (U47, U12)", error.Message);
+        Assert.Equal([(ErrorIds.UsedAfterMove, 12)], ErrorsSeeingStd(grow + "cart = Cart(2)\nv = attempt { Grow(move cart) } else {\n    Crashed c => cart.Items\n}\nprint(v)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 18)], ErrorsSeeingStd(grow + "class Holder(Cart C)\n\ncart = Cart(2)\nholder = Holder(cart)\nv = attempt { Grow(move cart) } else {\n    Crashed c => 0\n}\nprint(v)\nprint(holder.C.Items)\n"));
+
+        // a loop around the `attempt` reaches the `move` of an earlier round, and a read in the block before the `move` is `capture-needs-word`
+        Assert.Equal([(ErrorIds.UsedAfterMove, 12)], ErrorsSeeingStd(grow + "cart = Cart(2)\nfor i in 0..<2 {\n    n = attempt { Grow(move cart) } else {\n        Crashed c => 0\n    }\n    print(n + i)\n}\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 12)], ErrorsSeeingStd(grow + "cart = Cart(2)\nn = attempt {\n    x = cart.Items\n    return Grow(move cart) + x\n} else {\n    Crashed c => 0\n}\nprint(n)\n"));
+
+        // a parameter not written `move` is the caller's: `move-reachable`, whose text names the block (U12)
+        error = Assert.Single(CheckSeeingStd(grow + "int F(Cart p) {\n    v = attempt { Grow(move p) } else {\n        Crashed c => 0\n    }\n\n    return v\n}\n\nprint(F(Cart(1)))\n").Diagnostics.Items);
+        Assert.Equal((ErrorIds.MoveReachable, 11), (error.Id, error.Line));
+        Assert.Equal("`move p` cannot hand the block of an `attempt` what it names: `p` is a parameter not written `move`, which the function's caller still holds; `copy` in place of `move` gives the block a copy (U47, U12)", error.Message);
     }
 
     [Fact]

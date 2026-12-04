@@ -492,9 +492,10 @@ public sealed record LambdaInfo(IReadOnlyList<VariableSymbol> Parameters, IReadO
 /// U46, U47: an <c>attempt</c> as the checker read it: the lambda of no parameter its block is read as, the union of its value, the
 /// block's value then <c>Crashed</c> of its <c>Reason</c>, each field of the class whose code runs it that the block names, with the
 /// variable the block reads it through, which the field's value is taken into at the block's start, and <c>this</c> of that code, which
-/// they are read from, null where the block names no field.
+/// they are read from, null where the block names no field, and the variables around it that the block takes with <c>move</c>, each of
+/// which ends where it starts (U47 with Z5; assumed: issue 519, AM1, comment 7403507816).
 /// </summary>
-public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadOnlyList<(VariableSymbol Variable, FieldSymbol Field)> Fields, VariableSymbol? This);
+public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadOnlyList<(VariableSymbol Variable, FieldSymbol Field)> Fields, VariableSymbol? This, IReadOnlyList<VariableSymbol> Taken);
 
 /// <summary>
 /// Z1, Z5: a statement of a <c>parallel</c> block as the checker read it, which runs as the block of an <c>attempt</c> runs: the
@@ -688,6 +689,9 @@ public sealed class SemanticModel
 
     /// <summary>Whether the checker read the lambda.</summary>
     public bool HasLambda(LambdaExpression lambda) => lambdas.ContainsKey(lambda);
+
+    /// <summary>U46, U47: whether the lambda is the block of an <c>attempt</c>, which holds what it captures in its environment alone.</summary>
+    public bool IsAttemptLambda(LambdaExpression lambda) => attemptLambdas.Contains(lambda);
 
     /// <summary>U46: the <c>attempt</c> as the checker read it.</summary>
     public AttemptInfo AttemptOf(AttemptExpression attempt) => attempts.TryGetValue(attempt, out var a) ? a : throw Missing("attempt", attempt.Line);
@@ -972,7 +976,7 @@ public sealed class SemanticModel
         }
     }
 
-    /// <summary>Z5: a variable a statement of a <c>parallel</c> block takes with <c>move</c>, whose place the block empties (<see cref="IsMoved"/>).</summary>
+    /// <summary>Z5, U47: a variable a statement of a <c>parallel</c> block or the block of an <c>attempt</c> takes with <c>move</c>, whose place the block empties (<see cref="IsMoved"/>).</summary>
     internal void RecordTaken(VariableSymbol variable) => movedVariables.Add(variable);
 
     internal void RecordSecondName(ForInStatement loop) => secondNames[loop.Second!] = loop;

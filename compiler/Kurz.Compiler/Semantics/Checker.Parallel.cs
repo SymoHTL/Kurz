@@ -205,6 +205,12 @@ public sealed partial class Checker
     /// <summary>Z5: the words of a statement of a <c>parallel</c> block, which takes the instance a <c>move</c> names (issue 717, comment 7372016977).</summary>
     private static readonly CrossingWords BlockWords = new("a statement of a `parallel` block", "statement", "Z5", null);
 
+    /// <summary>U47 with Z5: the words of the block of an <c>attempt</c>, which takes the instance a <c>move</c> names (<see cref="TakenAtBlock"/>).</summary>
+    private static readonly CrossingWords AttemptWords = new("the block of an `attempt`", "block", "U47", null);
+
+    /// <summary>Z5, U47: the words of <c>capture-needs-word</c> where the taker takes the instance a <c>move</c> names.</summary>
+    private const string HandsWithMove = ", or with `move` before it, which hands it the instance and ends the variable at the block";
+
     /// <summary>
     /// Z5, Z12, U12: what the code <paramref name="walk"/> visits takes of the variables <paramref name="takes"/> names crosses as a
     /// message's arguments do, the refusals named by <paramref name="words"/>.
@@ -285,7 +291,7 @@ public sealed partial class Checker
             }
             else if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n) && !readsAfterMove.Contains(n)) is { } bare)
             {
-                var hands = words.Moved is null ? ", or with `move` before it, which hands it the instance and ends the variable at the block" : "";
+                var hands = words.Moved is null ? HandsWithMove : "";
                 Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"{words.Taker} takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy{hands} ({words.Rule}, U12)"));
             }
             else if (kind == ActorCrossing.Never || limited is not null)

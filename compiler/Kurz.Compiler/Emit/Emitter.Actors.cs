@@ -1169,6 +1169,20 @@ public sealed partial class Emitter
         module.Global($"{table} = private unnamed_addr constant [3 x ptr] [ptr {AttemptRun(block)}, ptr {AttemptCopy(block, copyInto)}, ptr {AttemptDrop(block)}]");
         fn.Emit($"store ptr {table}, ptr {MessageField(message, queued, 1)}");
         fn.Emit($"store %kz.fn {Crossed(made, block, heap, copyInto)}, ptr {MessageField(message, queued, MessageArguments)}");
+        foreach (var v in attempt.Taken)
+        {
+            // U47 with Z5: a variable the block takes with `move` ends here, its place emptied and its count let go of, once the block's
+            // copy of the instance is in the child's heap, as a statement of a `parallel` block copies it outside the top-level code
+            // (TakeMoved), a limit of this build; the environment the copy was made from holds the instance to the statement's end
+            var type = Sub(v.Type);
+            if (Counted(type) && EmptyValue(type) is { } empty && v.Kind != VariableKind.Loop && !heldCaptures.Contains(v) && slots.TryGetValue(v, out var slot))
+            {
+                var taken = fn.Value($"load {Ir(type)}, ptr {slot}");
+                fn.Emit($"store {Ir(type)} {empty}, ptr {slot}");
+                ReleaseHeld(taken, type);
+            }
+        }
+
         var replyType = AttemptReply(success);
         var reply = fn.Alloca(replyType, "reply");
         fn.Emit($"store i32 0, ptr {reply}");

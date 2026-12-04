@@ -7834,9 +7834,22 @@ or a view of an atomic type (R19) that the block takes, or a value that reaches 
 at its first read in the block, and so is a value of the block that reaches one, at the `attempt`, as for a message's
 argument and result (U12; §6, the owner, 2026-11-21, #582, comment 7062996932, Q25 1). A field of
 an instance of a class that is no actor, whose method runs the `attempt`, is taken so too *(assumed: a reading of the
-build, proposed with this record and not put to the owner)*. This build says `not supported` to `move` of a variable or a
-field around the block, since it does not end the moved value's life where the block starts, as at a statement of a
-`parallel` block (Z5), and the text of `capture-needs-word` names `copy` alone *(assumed: a limit of this build)*.
+build, proposed with this record and not put to the owner)*. `move` hands the block the instance the variable held and
+ends the variable where the block starts, as at a statement of a `parallel` block (Z5): a read of it in the `else` arm or
+after the `attempt` is `used-after-move`, whose text names the line of the `move` and the block and says that `copy`
+keeps the variable, and so is a read of a value that reaches the instance, while an instance other code shares is
+copied whole into the child's heap, with no sign of the copy (Z5, U12) *(assumed: issue 519, AM1, AM5 and AM7, comment
+7403507816)*; the text of `capture-needs-word` names `move` beside `copy`, in the words of Z5 *(assumed: issue 519,
+AM3, comment 7403507816)*. This build says `not supported` to `move` of a field of the actor or the class whose code
+runs the `attempt` *(assumed: issue 519, AM2, comment 7403507816)*, to `move` in the body of a `retry` (J14) of a
+variable from outside it, which the body's second run would read after its first run moved it *(assumed: issue 519,
+AM4, comment 7403507816)*, and to `move`, in an `attempt` or a `parallel` block nested in the block, of a variable from
+around the outer block *(assumed: issue 519, AM6, comment 7403507816)*. As for a statement of a `parallel` block, it
+says `not supported` to `move` of the variable of a `for` loop around the block, a variable declared before such a
+loop being `used-after-move` in a round after the first (U12); it says so to `move` in the block of an `attempt` inside
+a statement of a `parallel` block of a variable from before that block; and it deep-copies what `move` takes into the
+child's heap and lets go of the caller's instance, the variable ended as the rule says, as Z5's build does outside the
+top-level code *(assumed: limits of this build)*.
 
 Case: [actors/attempt-capture-needs-word.kz](../corpus/actors/attempt-capture-needs-word.kz)
 ```kurz
@@ -7911,6 +7924,86 @@ m = attempt { Look(ptr) } else {
 }
 print(n)
 print(m)
+```
+
+Case: [actors/attempt-move.kz](../corpus/actors/attempt-move.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+int Count(Cart c) => c.Items + 1
+
+// `move` hands the block the instance `cart` holds and ends `cart` where the block starts, as at a statement of a
+// `parallel` block (Z5), whether the parameter it is given to is written `move` or not
+cart = Cart(2)
+n = attempt { Grow(move cart) } else {
+    Crashed c => 0
+}
+print(n)
+other = Cart(4)
+m = attempt { Count(move other) } else {
+    Crashed c => 0
+}
+print(m)
+```
+
+Case: [actors/attempt-move-used-after.kz](../corpus/actors/attempt-move-used-after.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// `cart` ends where the block that takes it with `move` starts, and the read after the `attempt` is the error
+cart = Cart(2)
+n = attempt { Grow(move cart) } else {
+    Crashed c => 0
+}
+print(n + cart.Items)
+```
+
+Case: [actors/attempt-move-reachable.kz](../corpus/actors/attempt-move-reachable.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// `p` is a parameter not written `move`, which the caller still holds, and the block cannot take it with `move`
+int Use(Cart p) {
+    n = attempt { Grow(move p) } else {
+        Crashed c => 0
+    }
+
+    return n
+}
+
+print(Use(Cart(1)))
+```
+
+Case: [actors/attempt-move-else.kz](../corpus/actors/attempt-move-else.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// the `else` arm runs after the block took `cart` with `move`, and its read of `cart` is the error
+cart = Cart(2)
+n = attempt { Grow(move cart) } else {
+    Crashed c => cart.Items
+}
+print(n)
 ```
 
 ### U48 (assumed, §6) `return` in an `attempt`

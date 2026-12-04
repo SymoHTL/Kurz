@@ -5746,6 +5746,104 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         Ran(BuildAndRun(actorMove, fenced, "actor-move-fenced"), 0, ["5", "2", "1346"], "");
+        // U47 with Z5 (assumed: issue 519, AM1 and AM5, comment 7403507816): an instance the block of an `attempt` takes with `move`, read
+        // and changed in the child after the caller's variable ended where the block starts and let go of it, from a variable of a function,
+        // from one whose list a parameter holds too, which the child takes whole, from a parameter written `move`, and from a variable a loop
+        // assigns again after each `attempt`
+        const string attemptMove = """
+            class Cart(mut int Items, List<int> Marks)
+
+            int Grow(move Cart c) {
+                c.Items = c.Items + 1
+                return c.Items * 10 + c.Marks.Count
+            }
+
+            int Count(Cart c) => c.Items + c.Marks.Count
+
+            int Local() {
+                cart = Cart(1, [5, 6])
+                n = attempt { Grow(move cart) } else {
+                    Crashed c => -1
+                }
+
+                return n
+            }
+
+            int Shared(List<int> marks) {
+                cart = Cart(3, marks)
+                n = attempt { Count(move cart) } else {
+                    Crashed c => -1
+                }
+
+                return n + marks.Count
+            }
+
+            int Handed(move Cart cart) {
+                n = attempt { Grow(move cart) } else {
+                    Crashed c => -1
+                }
+
+                return n
+            }
+
+            int Rounds() {
+                mut total = 0
+                mut cart = Cart(0, [])
+                for i in 0..<3 {
+                    n = attempt { Grow(move cart) } else {
+                        Crashed c => -1
+                    }
+
+                    total = total + n
+                    cart = Cart(i, [i])
+                }
+
+                return total + cart.Items
+            }
+
+            print(Local())
+            kept = [1, 2, 3]
+            print(Shared(kept))
+            print(kept)
+            print(Handed(move Cart(7, [])))
+            print(Rounds())
+
+            """;
+        Ran(BuildAndRun(attemptMove, fenced, "attempt-move-fenced"), 0, ["22", "9", "[1, 2, 3]", "80", "44"], "");
+        // the same in a method of an actor, whose moved instance holds the list of a field of the actor: the child takes it whole, and the
+        // caller's variable lets go of the instance and not of the list the field holds, which the method reads after the `attempt`
+        const string attemptMoveActor = """
+            class Cart(mut int Items, List<int> Marks)
+
+            int Grow(move Cart c) {
+                c.Items = c.Items + 1
+                return c.Items * 10 + c.Marks.Count
+            }
+
+            actor Shop {
+                mut Cart box = Cart(1, [1, 2])
+                mut int total = 0
+
+                pub int Go() {
+                    cart = Cart(box.Items, box.Marks)
+                    n = attempt { Grow(move cart) } else {
+                        Crashed c => -1
+                    }
+
+                    total = total + n
+                    return total + box.Items + box.Marks.Count
+                }
+
+                pub List<int> Marks() => box.Marks
+            }
+
+            s = spawn Shop()
+            print(s.Go())
+            print(s.Go())
+            print(s.Marks())
+
+            """;
+        Ran(BuildAndRun(attemptMoveActor, fenced, "attempt-move-actor-fenced"), 0, ["25", "47", "[1, 2]"], "");
         // section 3, U12 (the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share big unbuilt"): the results of an actor's
         // methods, a string, a list of strings, a map, a data value and an instance, each a copy in the caller's heap, read after every
         // actor's heap was freed whole (EndingActors), so that no block of a freed heap is reachable from the top-level code

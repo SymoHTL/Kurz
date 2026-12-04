@@ -354,6 +354,9 @@ public sealed partial class Checker
         /// <summary>U46, J15: the <c>attempt</c> whose block this lambda is, which a use of <c>every</c> in it reads (<see cref="StartsJobs"/>).</summary>
         public AttemptExpression? Attempt { get; init; }
 
+        /// <summary>U47 with Z5: the variables from around the block of <see cref="Attempt"/> that the block takes with <c>move</c>, each a region of the block's own (<see cref="TakenAtBlock"/>).</summary>
+        public HashSet<VariableSymbol>? Takes { get; init; }
+
         /// <summary>J2, J15: set for the template of a keyword read where it is declared (<see cref="StandIn"/>), whose use of <c>every</c> each use of the keyword decides (<see cref="StartsJobs"/>).</summary>
         public bool Template { get; init; }
     }
