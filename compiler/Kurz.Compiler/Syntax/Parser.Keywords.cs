@@ -428,7 +428,7 @@ public sealed partial class Parser
             {
                 // J2, J5: a use writes no type, so a type slot that no expression slot's type names would take none (assumed: Q14 of the
                 // product pass, comment 7397062869)
-                throw new ParseError(given.Line, $"the type slot `{given.Name}` of `{keyword.Word.Text}` is named in the type of no expression slot, from which a use would give it its type (J2, J5)");
+                throw new ParseError(given.Line, $"the type slot `{given.Name}` of `{keyword.Word.Text}` is named in the type of no expression slot, from which a use would give it its type: write `{given.Name}` in the type of an expression slot, `<{given.Name} x>` or `<List<{given.Name}> xs>` (J2, J5)");
             }
 
             return pattern;
@@ -494,7 +494,7 @@ public sealed partial class Parser
                 {
                     // J2: a type slot takes no limit, so that the template reaches no member of its type (T19; assumed: Q16 of the product
                     // pass, comment 7397062869)
-                    Unsupported(token.Line, $"a limit on the type slot `{name.Text}` of a keyword's pattern, as T19 writes one on a type parameter (J2, T19)");
+                    Unsupported(token.Line, $"a limit on the type slot `{name.Text}` of a keyword's pattern, as T19 writes one on a type parameter: write `<type {name.Text}>` with no limit, or an expression slot of the limit's type, whose members the template reaches (J2, T19)");
                 }
 
                 ExpectGreater();
@@ -506,7 +506,7 @@ public sealed partial class Parser
                 if (optional && kind == KeywordSlotKind.Type)
                 {
                     // assumed: Q17 of the product pass, comment 7397062869
-                    Unsupported(token.Line, "a type slot in an optional part of a keyword's pattern (J2)");
+                    Unsupported(token.Line, $"a type slot in an optional part of a keyword's pattern: write `<type {name.Text}>` among the slots outside the part (J2)");
                 }
 
                 // J2: a slot of an optional part is of any kind, an expression slot among them (record section 9, the owner, 2026-12-03,
@@ -979,7 +979,9 @@ public sealed partial class Parser
         {
             if (!named.Contains(slot.Name))
             {
-                Declared(ErrorIds.Syntax, slot.Line, $"the slot `{slot.Name}` is named nowhere in the template of `{keyword.Word.Text}` (J2)");
+                Declared(ErrorIds.Syntax, slot.Line, slot.Kind == KeywordSlotKind.Type
+                    ? $"the type slot `{slot.Name}` is named nowhere in the template of `{keyword.Word.Text}`, its name in the type of an expression slot aside: write `{slot.Name}` where the template writes a type, `{slot.Name} x` or `List<{slot.Name}>` (J2)"
+                    : $"the slot `{slot.Name}` is named nowhere in the template of `{keyword.Word.Text}` (J2)");
                 keyword.Broken = true;
             }
             else if (seen.GetValueOrDefault(slot.Name) != alone.GetValueOrDefault(slot.Name))

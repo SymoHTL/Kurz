@@ -934,27 +934,39 @@ public sealed partial class Checker
         (string Id, string Text)? error = null;
         if (picked is null && candidate.CannotInfer && candidate.Uninferred is { } open)
         {
-            // the types the values give the type slot each on its own: two of them are two types for one slot (Q15)
+            // the types the values give the type slot each on its own: two of them are two types for one slot (Q15), and so is one value
+            // that gives it two in its own slot's type, `Two<int, string>` in `Two<K, K>`, which the text names whole
             var own = new List<KurzType>();
-            var contradicts = false;
-            foreach (var i in positions.Where(i => Types.Mentions(slots[i].Type, open)))
+            (string Name, KurzType Written, KurzType Value)? clash = null;
+            var giving = positions.Where(i => Types.Mentions(slots[i].Type, open)).ToList();
+            foreach (var i in giving)
             {
                 var map = new Dictionary<TypeParameterSymbol, KurzType>();
-                contradicts |= !Unify(slots[i].Type, CheckExpression(SyntaxCopy.Copy(given[i].Value!, (_, _) => null), null).Type, map);
+                var value = CheckExpression(SyntaxCopy.Copy(given[i].Value!, (_, _) => null), null).Type;
+                if (!Unify(slots[i].Type, value, map))
+                {
+                    clash ??= (given[i].Name, slots[i].Type, value);
+                }
+
                 if (map.TryGetValue(open, out var type) && !Types.IsError(type) && !own.Any(t => Types.Same(t, type)))
                 {
                     own.Add(type);
                 }
             }
 
-            error = contradicts || own.Count > 1
-                ? (ErrorIds.TypeMismatch, $"the expression slots of this use of `{b.Expands}` give its type slot `{open.Name}` {(own.Count > 1 ? $"two types, `{own[0].Text}` and `{own[1].Text}`" : "two types")}, where it takes one (J5)")
-                : (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type: a use writes none (J5, T27)");
+            // each text says what the use can do: a use writes no type, so its values are what give the type slot one
+            error = own.Count > 1
+                ? (ErrorIds.TypeMismatch, $"the expression slots of this use of `{b.Expands}` give its type slot `{open.Name}` two types, `{own[0].Text}` and `{own[1].Text}`, where it takes one: give them values of one type (J5)")
+                : clash is { } c
+                ? (ErrorIds.TypeMismatch, $"the value of the expression slot `{c.Name}` of this use of `{b.Expands}` is {Types.A(c.Value)}, which gives its type slot `{open.Name}` two types in `{c.Written.Text}`, where it takes one: give the slot a value whose parts that `{open.Name}` types are of one type (J5)")
+                : giving.Count > 0
+                ? (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: give a slot whose type names `{open.Name}` a value whose type fits that slot's, not `[]` or `null` (J5, T27)")
+                : (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: write the optional part whose expression slot names `{open.Name}` in its type, with a value of a type, not `[]` or `null` (J5, T27)");
         }
         else if (picked is not null && parameters.FirstOrDefault(p => Types.IsError(picked.Map.GetValueOrDefault(p) ?? Types.Error)
             && positions.Where(i => Types.Mentions(slots[i].Type, p)).All(i => Unwrap(given[i].Value!) is NullLiteral or ListLiteral { Items.Count: 0 })) is { } untyped)
         {
-            error = (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{untyped.Name}` a type: `[]` and `null` give none, and a use writes none (J5, T27, M11)");
+            error = (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{untyped.Name}` a type, since `[]` and `null` give none and a use writes none: give a slot whose type names `{untyped.Name}` a value of a type, a list with an item or a value that is not `null` (J5, T27, M11)");
         }
 
         Pop(commit: false);
