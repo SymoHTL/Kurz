@@ -458,9 +458,14 @@ show 2
 
 Case: [keywords/name-slot-read-optional-outside.kz](../corpus/keywords/name-slot-read-optional-outside.kz)
 ```kurz
-// read outside the group of its part, the slot `c` names nothing where a use leaves the part `note` out: the declaration's error, at its line in the template
+void note(int v) {
+    print("note {v}")
+}
+
+// read inside the group of its part, the slot `c` reads the use's name; read outside it, `c` names nothing where a use leaves the part `note` out: the declaration's error, at its line in the template
 keyword show <int n> [note <name c>] {
     print(n)
+    [note(c)]
     print(c)
 }
 
@@ -470,22 +475,26 @@ show 1 note x
 
 Case: [keywords/quoted-token.kz](../corpus/keywords/quoted-token.kz)
 ```kurz
-// `"["` and `"]"` are quoted tokens, which a use writes bare, and `"times"` holds a word, the fixed word `times`
+// `"["` and `"]"` are quoted tokens, which a use writes bare
 keyword at "[" <int i> "]" <block body> {
     print(i * 2)
     body
 }
 
+at [3] {
+    print("x")
+}
+```
+
+Case: [keywords/quoted-word.kz](../corpus/keywords/quoted-word.kz)
+```kurz
+// `"times"` holds a word, which is the fixed word `times`
 keyword run <int n> "times" <block body> {
     mut k = 0
     while k < n {
         body
         k = k + 1
     }
-}
-
-at [3] {
-    print("x")
 }
 
 run 2 times {
@@ -532,7 +541,7 @@ Case: [keywords/quoted-token-starts-part.kz](../corpus/keywords/quoted-token-sta
 // an optional part starts with a fixed word, and a quoted token `"["` is none
 keyword pick <block body> ["[" <int i> "]"] {
     body
-    print(i)
+    [print(i)]
 }
 ```
 
@@ -582,7 +591,15 @@ x = retry
 print(x)
 ```
 
-Case: [keywords/quoted-token.kz](../corpus/keywords/quoted-token.kz)
+Case: [keywords/quoted-token-bare.kz](../corpus/keywords/quoted-token-bare.kz)
+```kurz
+// the pattern holds the quoted token `","`, and the use writes the comma bare at its place
+keyword sum <int a> "," <int b> {
+    print(a + b)
+}
+
+sum 1, 2
+```
 
 Case: [keywords/quoted-token-no-match.kz](../corpus/keywords/quoted-token-no-match.kz)
 ```kurz
@@ -830,7 +847,10 @@ The template tells the two readings apart: a slot it declares, as `c = 0` before
 owner, 2026-12-04, issue 713, comment 7406714338, Q32, "From the template"); `c = ...` declares where no
 read of `c` comes before it in the template and assigns after one (§9, the same comment, Q51, "The order
 rule, kept"). A template that assigns a slot it reads, `c = 1` after a read of `c`, is `syntax` at that
-line in the template (§9, the same comment, Q34, "No, `syntax` at the declaration"). A name slot of an
+line in the template (§9, the same comment, Q34, "No, `syntax` at the declaration"). So is an assignment
+to an item or to a field through such a slot, `c[0] = 1` or `c.f = 1`, and such a slot handed to a `mut`
+parameter, each at its line in the template (§9, the owner, 2026-12-08, issue 39, comment 7521864534, "No
+change at all"). A name slot of an
 optional part that the template reads and does not declare reads the use's name where the use writes the
 part, inside a group of that part, and a read of it outside such a group is `unknown-name` at its line in
 the template, once, as an expression slot of a left-out part is (J2; §9, the same comment, Q50, "Read
@@ -958,7 +978,7 @@ keyword call <name f> {
     print(f(6))
 }
 
-keyword get <name c> "[" <int key> "]" {
+keyword get <name c> at <int key> {
     print(c[key])
 }
 
@@ -981,10 +1001,21 @@ show i
 call Twice
 Report(5)
 xs = [10, 20]
-get xs[1]
+get xs at 1
 apart x {
     print("job")
 }
+```
+
+Case: [keywords/name-slot-read-quoted.kz](../corpus/keywords/name-slot-read-quoted.kz)
+```kurz
+// the name slot `c` is read as a list, and the use writes its index between the quoted tokens `"["` and `"]"`, bare
+keyword get <name c> "[" <int key> "]" {
+    print(c[key])
+}
+
+xs = [10, 20]
+get xs[1]
 ```
 
 Case: [keywords/name-slot-read-nothing.kz](../corpus/keywords/name-slot-read-nothing.kz)
@@ -996,6 +1027,34 @@ keyword show <name c> {
 
 // `missing` names nothing where the use stands, so the slot `c` reads nothing: one error, at the use
 show missing
+```
+
+Case: [keywords/name-slot-read-item-assigned.kz](../corpus/keywords/name-slot-read-item-assigned.kz)
+```kurz
+// the template reads `c` and does not declare it, so `c` stands for the use's name, and an assignment to an item through it would change the use's list
+keyword first <name c> {
+    c[0] = 1
+}
+
+mut xs = [7]
+first xs
+print(xs)
+```
+
+Case: [keywords/name-slot-read-mut-argument.kz](../corpus/keywords/name-slot-read-mut-argument.kz)
+```kurz
+void Fill(mut int n) {
+    n = 1
+}
+
+// the template reads `c` and does not declare it, so `c` stands for the use's name, and `mut c` would hand the use's variable to a parameter that changes it
+keyword fill <name c> {
+    Fill(mut c)
+}
+
+mut x = 7
+fill x
+print(x)
 ```
 
 Case: [keywords/name-slot-read-assigned.kz](../corpus/keywords/name-slot-read-assigned.kz)

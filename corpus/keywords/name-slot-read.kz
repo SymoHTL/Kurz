@@ -26,7 +26,7 @@ keyword call <name f> {
     print(f(6))
 }
 
-keyword get <name c> "[" <int key> "]" {
+keyword get <name c> at <int key> {
     print(c[key])
 }
 
@@ -49,7 +49,7 @@ show i
 call Twice
 Report(5)
 xs = [10, 20]
-get xs[1]
+get xs at 1
 apart x {
     print("job")
 }

@@ -1385,7 +1385,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword at \"{1}\" <block body> {\n    body\n}\n", 1, "holds more: write one quoted token for each")]
     [InlineData("keyword pair <int a> \"[\" <int b> \"]\" {\n    print(a + b)\n}\n", 1, "the quoted token \"[\" after the expression slot `a` goes on from an expression as an index")]
     [InlineData("keyword pair <bool a> \"else\" <block b> {\n    print(a)\n    b\n}\n", 1, "the fixed word `else` after the expression slot `a`")]
-    [InlineData("keyword pick <block body> [\"[\" <int i> \"]\"] {\n    body\n    print(i)\n}\n", 1, "the quoted token \"[\" is none: write a word before it")]
+    [InlineData("keyword pick <block body> [\"[\" <int i> \"]\"] {\n    body\n    [print(i)]\n}\n", 1, "the quoted token \"[\" is none: write a word before it")]
     [InlineData("keyword pick <block body> [at \"\"] {\n    body\n}\n", 1, "and \"\" holds none: write the token a use writes")]
     [InlineData("keyword pick <block body> [at <int i> \"[\" <int j> \"]\"] {\n    body\n}\n", 1, "the quoted token \"[\" after the expression slot `i` goes on from an expression as an index")]
     [InlineData("keyword call <int a> \"(\" <int b> \")\" {\n    print(a + b)\n}\n\ncall 1 (2)\n", 1, "the quoted token \"(\" after the expression slot `a` goes on from an expression as a call")]
@@ -1503,6 +1503,23 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var error = Assert.Single(Compile("keyword bump <name c> {\n    print(c)\n    c = 1\n}\n\nmut x = 7\nbump x\nprint(x)\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal(("syntax", 3), (error.Id, error.Line));
         Assert.Contains("assigns `c`, a name slot it reads and does not declare", error.Message, StringComparison.Ordinal);
+
+        // the owner, 2026-12-08, issue 39, comment 7521864534: an assignment to an item or to a field through the slot and the slot
+        // handed to a `mut` parameter are `syntax` at their line in the template, as `c = 1` is; the control of each reads the slot
+        // at the same place and builds
+        foreach (var (line, change, read, use) in new[]
+        {
+            (2, "c[0] = 1", "print(c[0])", "mut x = [7]\nbump x\n"),
+            (2, "c.N = 1", "print(c.N)", "class Box(mut int N)\n\nmut x = Box(7)\nbump x\n"),
+            (6, "Fill(mut c)", "print(c)", "mut x = 7\nbump x\n"),
+        })
+        {
+            var head = line == 6 ? "void Fill(mut int n) {\n    n = 1\n}\n\n" : "";
+            var through = Assert.Single(Compile(head + "keyword bump <name c> {\n    " + change + "\n}\n\n" + use).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+            Assert.Equal(("syntax", line), (through.Id, through.Line));
+            Assert.Contains("`c`, a name slot it reads and does not declare", through.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(Compile(head + "keyword bump <name c> {\n    " + read + "\n}\n\n" + use).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        }
     }
 
     /// <summary>J7: a keyword whose optional part <c>note</c> holds a name slot that the template reads, on lines 1 to 12, a function of the file named by the part's word.</summary>

@@ -694,6 +694,7 @@ class Disc(int R) : Shape, Round {
 
 int Size(Shape s) => match s {
     Dot d => d.Area()
+    Disc c => c.Area()
 }
 
 print(Size(Disc(2)))

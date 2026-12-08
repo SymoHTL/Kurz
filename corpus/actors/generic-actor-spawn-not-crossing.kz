@@ -7,5 +7,5 @@ actor Cell<T: Crosses>(T start) {
     pub int Size() => 1
 }
 
-a = spawn Cell<Bag>(Bag(1))
+a = spawn Cell<Bag>(move Bag(1))
 print(a.Size())

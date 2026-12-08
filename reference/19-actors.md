@@ -2534,6 +2534,21 @@ cart = Cart(1)
 Take(cart)
 ```
 
+Case: [actors/attempt-move-reachable-outside.kz](../corpus/actors/attempt-move-reachable-outside.kz)
+```kurz
+class Cart(mut int Items)
+
+int Count(Cart c) => c.Items
+
+// the control of `attempt-move-reachable.kz`: outside the block of an `attempt` the same `move`, before an argument of a parameter
+// not written `move`, is the error of the call
+int Use(Cart p) {
+    return Count(move p)
+}
+
+print(Use(Cart(1)))
+```
+
 Case: [actors/move-at-call-plain.kz](../corpus/actors/move-at-call-plain.kz)
 ```kurz
 class Cart(mut int Items)
@@ -8067,7 +8082,9 @@ n = attempt { Grow(move cart) } else {
 print(n + cart.Items)
 ```
 
-Case: [actors/attempt-move-reachable.kz](../corpus/actors/attempt-move-reachable.kz)
+Case: [actors/attempt-move-reachable-outside.kz](../corpus/actors/attempt-move-reachable-outside.kz)
+
+Case: [actors/retry-move-loop-variable.kz](../corpus/actors/retry-move-loop-variable.kz)
 ```kurz
 class Cart(mut int Items)
 
@@ -8076,9 +8093,35 @@ int Grow(move Cart c) {
     return c.Items
 }
 
-// `p` is a parameter not written `move`, which the caller still holds, and the block cannot take it with `move`
+// the variable of a `for` loop moved in the body of a `retry`: each run takes a copy of the instance the list holds, and the
+// variable stays; the build warns `move-copies` at the `move` *(assumed: the build's reading)*
+for cart in [Cart(1), Cart(5)] {
+    v = retry 2 { Grow(move cart) } else { 0 }
+    print(v)
+
+    // so too in the block of an `attempt` inside the body of a second `retry`
+    retry 2 {
+        n = attempt { Grow(move cart) } else {
+            Crashed c => 0
+        }
+        print(n)
+    } else {
+        print(0)
+    }
+    print(cart.Items)
+}
+```
+
+Case: [actors/attempt-move-reachable.kz](../corpus/actors/attempt-move-reachable.kz)
+```kurz
+class Cart(mut int Items)
+
+int Count(Cart c) => c.Items
+
+// `p` is a parameter not written `move`, which the caller still holds, and the block cannot take it with `move`; `Count` takes
+// its parameter without `move`, a call the block alone lets a `move` stand before, so the error is the block's
 int Use(Cart p) {
-    n = attempt { Grow(move p) } else {
+    n = attempt { Count(move p) } else {
         Crashed c => 0
     }
 

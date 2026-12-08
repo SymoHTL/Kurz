@@ -1,0 +1,33 @@
+// expect: output
+// | 2
+// | 2
+// | 1
+// | 6
+// | 6
+// | 5
+// rules: U47
+
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// the variable of a `for` loop moved in the body of a `retry`: each run takes a copy of the instance the list holds, and the
+// variable stays; the build warns `move-copies` at the `move` *(assumed: the build's reading)*
+for cart in [Cart(1), Cart(5)] {
+    v = retry 2 { Grow(move cart) } else { 0 }
+    print(v)
+
+    // so too in the block of an `attempt` inside the body of a second `retry`
+    retry 2 {
+        n = attempt { Grow(move cart) } else {
+            Crashed c => 0
+        }
+        print(n)
+    } else {
+        print(0)
+    }
+    print(cart.Items)
+}

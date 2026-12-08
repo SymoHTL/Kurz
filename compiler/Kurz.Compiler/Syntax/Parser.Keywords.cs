@@ -970,6 +970,15 @@ public sealed partial class Parser
 
         bool IsName(string name) => slots.TryGetValue(name, out var slot) && slot.Kind == KeywordSlotKind.Name;
 
+        // the name a path of items and fields starts at, `c` of `c[0].f`; null for a path that starts at no name
+        static string? Root(Expression path) => path switch
+        {
+            NameExpression n => n.Name,
+            IndexExpression i => Root(i.Target),
+            MemberAccess m => Root(m.Target),
+            _ => null,
+        };
+
         new KeywordWalk(
             (s, loops, lambda) =>
             {
@@ -981,6 +990,10 @@ public sealed partial class Parser
                         break;
                     case AssignOrDeclare a:
                         Declare(a.Name);
+                        break;
+                    case Assignment { Target: var target } when Root(target) is { } root && IsName(root) && !declaredSlots.Contains(root):
+                        named.Add(root);
+                        assigned.TryAdd(root, s.Line); // an item or a field assigned through the name the use gives (Q-a of issue 39)
                         break;
                     case VariableDeclaration v:
                         Declare(v.Name);
@@ -1037,6 +1050,16 @@ public sealed partial class Parser
                         foreach (var parameter in l.Parameters)
                         {
                             Declare(parameter.Name);
+                        }
+
+                        break;
+                    case CallExpression c:
+                        foreach (var argument in c.Arguments.Where(a => a.Word == ArgumentWord.Mut))
+                        {
+                            if (Root(argument.Value) is { } root && IsName(root) && !declaredSlots.Contains(root))
+                            {
+                                assigned.TryAdd(root, argument.Line); // the name the use gives, handed to a `mut` parameter
+                            }
                         }
 
                         break;

@@ -436,7 +436,7 @@ allow md5-insecure {
 
 Case: [source/allow-as-name.kz](../corpus/source/allow-as-name.kz)
 ```kurz
-// `allow` is a word only where a lint's id follows it on its line, so that a variable may take the name
+// `allow` is the mark only where a word follows it on its line, a lint's id or another word, so that a variable may take the name
 int Less(int n) {
     mut allow = n
     allow = allow - 1

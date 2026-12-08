@@ -6036,6 +6036,14 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("closed interface Shape {\n    Nope Area()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)"));
         Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("closed interface Shape {\n    int Area(Nope n)\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)"));
         NotSupportedAt(7, "§4, K21", "closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n    pub int Area(int n) => n\n}\n\nprint(Disc(2).R)");
+
+        // F12: two methods of one name and one list of parameters in a block, at the second
+        Assert.Equal([(ErrorIds.DuplicateFunction, 7)], Errors("closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n    pub int Area() => 4\n}\n\nprint(Disc(2).R)"));
+
+        // T27: a construction of a generic class, and a `spawn` of a generic actor, whose type argument no argument gives
+        Assert.Equal([(ErrorIds.CannotInfer, 3)], Errors("class Box<T>(int n)\n\nb = Box(1)\nprint(1)"));
+        Assert.Equal([(ErrorIds.CannotInfer, 5)], Errors("actor Keep<T>(int n) {\n    pub int Size() => 1\n}\n\na = spawn Keep(1)\nprint(1)"));
+        Assert.Empty(Errors("class Box<T>(int N)\n\nb = Box<int>(1)\nprint(b.N)"));
         NotSupportedAt(7, "F6", "closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\n\nif Disc(1).R == 1 {\n    impl Shape for Disc {\n        pub int Area() => 3\n    }\n}\nprint(Disc(2).R)");
 
         // an arm of the interface over a case of the block's class, which section 14 leaves open
