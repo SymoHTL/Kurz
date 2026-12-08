@@ -1050,7 +1050,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   6748445211, "Test at run time, as C#"); a `match` over a `closed` type whose arms take each of its direct
   descendants tests them as any arms of classes, of `data` types or of actors, and after the last arm nothing runs,
   since the checker refuses a value of the `closed` type itself, and an `else` after a call whose arms take a `closed`
-  case so leaves the function with it no more (K21). The
+  case so leaves the function with it no more (K21); the methods of an `impl` block of a `closed` interface fill its class's
+  table for the interface as the class's own methods would, and an arm of an interface that extends a `closed` one tests the
+  instance as an arm of an interface over another interface does (K21). The
   counting is below;
 - actors (chapter 19), on the one thread the runtime runs, as tokio's `current_thread` runtime runs
   its tasks ("What the emitter does not emit" names what of section 6 this does not build): `spawn`
@@ -3703,7 +3705,9 @@ ended; another outer call still makes its copies, and each one whose chain reach
 (T33, assumed); a type parameter that holds a constant, of a `data` type, which leaves the type unread and a use of it
 with no error of its own, `closed` on a `data` type with type parameters, from which no type derives (T19), which leaves the
 type unread in the same way (K21), a type of another package that derives from a `closed` type, which no build meets while
-`std/` declares no `closed` type (K21; `CheckerTests.No_type_of_std_is_closed` fails once one does), and overloads that hold a type and a constant, or constants of two
+`std/` declares no `closed` type (K21; `CheckerTests.No_type_of_std_is_closed` fails once one does), an `impl` block
+and an interface that extends a `closed` one beyond the narrowest form K21 states, and an arm of an interface over a case
+whose class implements it by an `impl` block, which section 14 leaves open (K21, C4), and overloads that hold a type and a constant, or constants of two
 types, at the place of a type argument a call writes,
 which is read before the overload is picked (T35, F12); a call in a `const assert`, which the build does not evaluate while the
 program compiles, and in its condition or a hole any other value that the checker does not fold, a `float`'s and a `decimal`'s

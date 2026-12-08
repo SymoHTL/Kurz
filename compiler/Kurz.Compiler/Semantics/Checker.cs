@@ -298,6 +298,9 @@ public sealed partial class Checker
         /// <summary>K7: the class whose method this frame checks, with its instance as <c>this</c>; a lambda inside the method finds it through <see cref="Outer"/>.</summary>
         public ClassSymbol? Class { get; init; }
 
+        /// <summary>Section 4 with K21: the class and the interface of the <c>impl</c> block whose method this frame checks, which reads no instance in the build; a lambda inside the method finds it through <see cref="Outer"/>.</summary>
+        public (ClassSymbol Class, InterfaceSymbol Face)? Impl { get; init; }
+
         /// <summary>K7: the field of <see cref="Class"/>'s body whose default this frame checks, which reads the fields above it alone.</summary>
         public FieldSymbol? Initializing { get; init; }
 
@@ -392,6 +395,13 @@ public sealed partial class Checker
         {
             // T19 with A10: a limit that a type meets by its text alone holds values of types without the interface (Types.Assignable)
             NotSupported(line, $"a value of `{limited.Symbol.Name}` where its limit `{face.Symbol.Name}` is required, which a type meets by its text alone (A10, T19)");
+            return;
+        }
+
+        if (from is InterfaceType extending && to is InterfaceType extended && ReferenceEquals(extending.Symbol.Base, extended.Symbol))
+        {
+            // K21: the build reads no value of an interface as the `closed` interface it extends (the owner's answer of issue 39, comment 7406616704, Q5, names none)
+            NotSupported(line, $"a value of `{extending.Symbol.Name}` where `{extended.Symbol.Name}`, the `closed` interface it extends, is required (K21)");
             return;
         }
 
@@ -539,11 +549,15 @@ public sealed partial class Checker
         DeclareDataBodies(); // D16: before the signatures, which its methods' functions join
         DeclareUnionBodies(); // D24: as a data type's
 
+        ResolveInterfaceBases(); // K21: before the classes, which name the interfaces
+
         foreach (var symbol in classDeclared)
         {
             ResolveClass(symbol); // K1
         }
 
+        DeclareImpls(); // section 4 with K21: once every class has its base, its fields and the interfaces it names
+        RefuseUnnamedBases(); // K21: once every class has the interfaces of its `impl` blocks
         RefuseUnreadActors(); // U1: once every type is resolved
 
         RefuseChainMembers(); // K6, K7, K18: once every base is known
@@ -1706,6 +1720,12 @@ public sealed partial class Checker
 
     private void DeclareType(TypeDeclaration d)
     {
+        if (d.Kind == TypeDeclarationKind.ImplBlock)
+        {
+            impls.Add(d); // section 4: an `impl` block declares no name, and is read once every class is resolved (DeclareImpls)
+            return;
+        }
+
         var clash = IsDeclaredName(d.Name);
         if (clash)
         {
@@ -3692,7 +3712,7 @@ public sealed partial class Checker
             case TypeDeclaration t:
                 if (blockDepth > 0)
                 {
-                    NotSupported(t.Line, "a type declared inside a block (D1, F6)");
+                    NotSupported(t.Line, t.Kind == TypeDeclarationKind.ImplBlock ? "an `impl` block declared inside a block (F6)" : "a type declared inside a block (D1, F6)");
                     Push(drops: true);
                     ReadNestedType(t);
                     Pop(commit: false);

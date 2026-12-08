@@ -630,10 +630,12 @@ public sealed class ParserTests
     [Fact]
     public void The_core_words_are_the_lists_of_l18_and_l19()
     {
-        // L18 and L19, word for word: the lists are closed, so the sets are pinned whole; `actor`, `spawn` and `send` by U1
+        // L18 and L19, word for word: the lists are closed, so the sets are pinned whole; `actor`, `spawn` and `send` by U1, `impl` by
+        // section 4's block
         string[] words = ["if", "else", "match", "for", "in", "while", "break", "continue", "return", "throw", "mut", "data",
             "class", "interface", "enum", "flags", "with", "equal", "by", "pub", "prot", "internal", "static", "this", "virtual",
-            "override", "weak", "raw", "use", "void", "true", "false", "null", "asm", "naked", "extern", "Ptr", "SizeOf", "actor", "spawn", "send"];
+            "override", "weak", "raw", "use", "void", "true", "false", "null", "asm", "naked", "extern", "Ptr", "SizeOf", "actor", "spawn", "send",
+            "impl"];
         string[] types = ["sbyte", "byte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal",
             "bool", "string", "char", "duration", "timestamp", "longduration", "longtimestamp", "instant"];
         Assert.Equal(words.Order(), CoreWords.Syntax.Order());
@@ -1326,6 +1328,8 @@ public sealed class ParserTests
     [InlineData("closed class Shape", "(class closed Shape)")]
     [InlineData("pub closed data Shape(int X)", "(data pub closed Shape(int X))")]
     [InlineData("closed interface Named {\n    string Name()\n}", "(interface closed Named {(function string Name())})")]
+    [InlineData("interface Round : Shape {\n    int Radius()\n}", "(interface Round : Shape {(function int Radius())})")]
+    [InlineData("impl Shape for Dot {\n    pub int Area() => 1\n}", "(implblock  : Shape for Dot {(function pub int Area() => (int 1))})")]
     [InlineData("union Pet(Cat, Dog, Bird)", "(union Pet(Cat, Dog, Bird))")]
     [InlineData("pub union Code(int, string) {\n    pub int Size() => 1\n}", "(union pub Code(int, string) {(function pub int Size() => (int 1))})")]
     [InlineData("union StoreError(\n    NotFound,\n    List<string>\n)", "(union StoreError(NotFound, List<string>))")]
@@ -1335,8 +1339,10 @@ public sealed class ParserTests
         // D1: `data` with its primary constructor; D7: its base; D8: `data` without fields; D11: a default value; T19: type parameters; R6: a
         // recursive `data` type; K1: `class`; K10: a base with arguments; K6: a base and interfaces; K8 and K15: `equal by`; R5: `weak T?`;
         // F11: a field of function type; D12: `enum`, D18: its numbers; D13: `flags`; K7: an interface with bodiless members; K21: `closed`
-        // right before `class`, `data` or `interface`; D22: a named union, its cases in parentheses, on lines of their own too, with a body
-        // of methods (D24) and with type parameters, which the checker refuses
+        // right before `class`, `data` or `interface`, and an interface's base, which K21 reads as a direct descendant of a `closed` one
+        // (the owner, 2026-12-04, issue 39, comment 7406616704); section 4: an `impl` block, no name of its own, its interface the one base
+        // and its class after `for`; D22: a named union, its cases in parentheses, on lines of their own too, with a body of methods (D24)
+        // and with type parameters, which the checker refuses
         Assert.Equal(tree, Tree(program));
     }
 
