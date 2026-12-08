@@ -1,9 +1,14 @@
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Corpus;
 using Kurz.Compiler.Emit;
 using Kurz.Compiler.Text;
 using Xunit;
+using Xunit.Sdk;
+
+[assembly: Kurz.Compiler.Tests.ProgramsEndWithTheirTest]
 
 namespace Kurz.Compiler.Tests;
 
@@ -39,16 +44,52 @@ public sealed class Toolchain : IDisposable
     /// </summary>
     public CheckedRuntime For(Cpu cpu) => cpu.X86 ? x64.Value : arm64.Value;
 
-    /// <summary>The directory of this run's builds, removed with the fixture.</summary>
+    /// <summary>
+    /// The directory of this run's builds, removed with the fixture; the directory of a program a test built goes when its test
+    /// ends (<see cref="ProgramsEndWithTheirTestAttribute"/>).
+    /// </summary>
     public string Directory { get; }
 
-    /// <summary>Builds the program into an executable under a directory of its own; the executable's path.</summary>
+    /// <summary>
+    /// The directories of the programs the test that runs on this flow built, which <see cref="ProgramsEndWithTheirTestAttribute"/>
+    /// gives each test and removes when it ends; null outside a test, in a fixture's or a class's constructor, where a program's
+    /// directory stays to the fixture's end.
+    /// </summary>
+    internal static readonly AsyncLocal<ConcurrentQueue<string>?> Built = new();
+
+    /// <summary>
+    /// Builds the program into an executable under a directory of its own, which goes at the end of the test that builds it; the
+    /// executable's path.
+    /// </summary>
     public string Build(EmittedProgram program, string name)
     {
         var directory = Path.Combine(Directory, name);
         var executable = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
+        Built.Value?.Enqueue(directory); // before the build, so that a build that fails leaves nothing behind either
         Builder.Build(program, Clang, directory, executable);
         return executable;
+    }
+
+    /// <summary>
+    /// Removes each of the <paramref name="directories"/> that is there; one the system still holds, an executable that still runs on
+    /// Windows, or a name .NET cannot remove (knowledge/dotnet-cannot-remove-a-name-that-is-not-utf-8.md), stays for the fixture's end.
+    /// </summary>
+    internal static void Remove(IEnumerable<string> directories)
+    {
+        foreach (var directory in directories)
+        {
+            try
+            {
+                if (System.IO.Directory.Exists(directory))
+                {
+                    System.IO.Directory.Delete(directory, recursive: true);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // the fixture's end tries it again
+            }
+        }
     }
 
     /// <summary>Whether a built executable carries line tables: on Linux the DWARF section <c>.debug_line</c> in it, on Windows a PDB beside it.</summary>
@@ -111,6 +152,24 @@ public sealed class Toolchain : IDisposable
         {
             // a directory the system still holds is left to it
         }
+    }
+}
+
+/// <summary>
+/// Gives every test of the assembly a list of the programs it builds (<see cref="Toolchain.Built"/>) and removes their directories
+/// when the test ends, passed or failed, so that a run of the suite holds the programs of the tests that run at one moment and not
+/// every program it built: a run built over 1700 and kept each to its end, while each class's fixture held its directory.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+public sealed class ProgramsEndWithTheirTestAttribute : BeforeAfterTestAttribute
+{
+    public override void Before(MethodInfo methodUnderTest) => Toolchain.Built.Value = new ConcurrentQueue<string>();
+
+    public override void After(MethodInfo methodUnderTest)
+    {
+        var built = Toolchain.Built.Value;
+        Toolchain.Built.Value = null;
+        Toolchain.Remove(built ?? []);
     }
 }
 
@@ -179,7 +238,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             ? CrashLine().Replace(written, string.Empty) : written;
 
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on files and sockets, the reads of the command line, the environment and the clock, the calls on processes, the log calls, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 872 : 1067;
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 876 : 1071;
 
     /// <summary>The cases of the calls on files and sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11).</summary>
     private static readonly string[] FileCases =

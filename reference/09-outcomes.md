@@ -1824,7 +1824,8 @@ A `match` on a union lists every case of the union, or ends in an `else` arm (C9
 is the compile error `match-not-exhaustive`, reported at the `match`. Without this, a new case in
 a signature would pass silently through every `match` that was written before. An arm of an interface
 or of a base class covers every case whose class implements it or derives from it (C4), so a new such
-case goes to that arm, as a case goes to `else`.
+case goes to that arm, as a case goes to `else`. The arms of the direct descendants of a `closed` type cover it, so that a new
+direct descendant is a missing case of every `match` that lists them (K21; §4, the owner, 2026-12-03, issue 720, Q2).
 
 Case: [outcomes/match-not-exhaustive.kz](../corpus/outcomes/match-not-exhaustive.kz)
 ```kurz

@@ -332,12 +332,12 @@ public sealed partial class Checker
 
                     if (dataTypes.TryGetValue(n.Name, out var data))
                     {
-                        return CheckConstruction(data, c, expected);
+                        return ClosedMade(data.Name, data.IsClosed, c) ? Typed.Error : CheckConstruction(data, c, expected); // K21, D2
                     }
 
                     if (classes.TryGetValue(n.Name, out var classSymbol))
                     {
-                        return SpawnRequired(classSymbol, c) ? Typed.Error : CheckClassConstruction(classSymbol, c, expected); // U2, K1
+                        return ClosedMade(classSymbol.Name, classSymbol.IsClosed, c) || SpawnRequired(classSymbol, c) ? Typed.Error : CheckClassConstruction(classSymbol, c, expected); // K21, U2, K1
                     }
 
                     if (interfaces.ContainsKey(n.Name))
