@@ -41,7 +41,7 @@ public sealed partial class Emitter
         if (Unwrap(e) is NameExpression n && Model.IsVariable(n) && Model.VariableOf(n) is var variable)
         {
             var type = TypeOf(e);
-            if (takenItems.TryGetValue(variable, out var taken))
+            if (!heldCaptures.Contains(variable) && takenItems.TryGetValue(variable, out var taken)) // J14: a `retry`'s run moves its copy, no item of the loop's list
             {
                 var item = fn.Value($"load {Ir(type)}, ptr {Place(variable, n.Line)}");
                 var at = fn.Value($"sext i32 {fn.Value($"load i32, ptr {taken.Counter}")} to i64");

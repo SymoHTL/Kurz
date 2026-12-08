@@ -208,6 +208,12 @@ public sealed partial class Checker
     /// <summary>Z5: the words of a statement of a <c>parallel</c> block, which takes the instance a <c>move</c> names (issue 717, comment 7372016977).</summary>
     private static readonly CrossingWords BlockWords = new("a statement of a `parallel` block", "statement", "Z5", null);
 
+    /// <summary>U47 with Z5: the words of the block of an <c>attempt</c>, which takes the instance a <c>move</c> names (<see cref="TakenAtBlock"/>).</summary>
+    private static readonly CrossingWords AttemptWords = new("the block of an `attempt`", "block", "U47", null);
+
+    /// <summary>Z5, U47: the words of <c>capture-needs-word</c> where the taker takes the instance a <c>move</c> names.</summary>
+    private const string HandsWithMove = ", or with `move` before it, which hands it the instance and ends the variable at the block";
+
     /// <summary>
     /// Z5, Z12, U12: what the code <paramref name="walk"/> visits takes of the variables <paramref name="takes"/> names crosses as a
     /// message's arguments do, the refusals named by <paramref name="words"/>.
@@ -288,7 +294,7 @@ public sealed partial class Checker
             }
             else if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n) && !readsAfterMove.Contains(n)) is { } bare)
             {
-                var hands = words.Moved is null ? ", or with `move` before it, which hands it the instance and ends the variable at the block" : "";
+                var hands = words.Moved is null ? HandsWithMove : "";
                 Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"{words.Taker} takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy{hands} ({words.Rule}, U12)"));
             }
             else if (kind == ActorCrossing.Never || limited is not null)
@@ -307,7 +313,8 @@ public sealed partial class Checker
     /// 7373993787), and the flow ends it at that <c>move</c>, so that a read in a statement after this one or after the block is
     /// <c>used-after-move</c> as after any <c>move</c> (<see cref="UseOfMoved"/>; the owner, 2026-12-03, issue 717, comment 7372016977,
     /// "No copy, as Rust"). An earlier statement that took it with <c>move</c> took it first, so that this statement's <c>move</c> is the
-    /// read the flow reports, once. <c>move</c> of the variable of a loop, whose list holds the instance too, is <c>not supported</c>.
+    /// read the flow reports, once. <c>move</c> of the variable of a loop, whose list holds the instance too, is <c>not supported</c>, but
+    /// inside the body of a <c>retry</c> that took it, a copy for each run (the owner, 2026-12-04, issue 519, comment 7408462055, Q3).
     /// </summary>
     private HashSet<VariableSymbol> TakenWithMove(List<(VariableSymbol Variable, NameExpression Move)> moves, List<Dictionary<VariableSymbol, NameExpression>> earlier, List<ParallelStatement> takers)
     {
@@ -319,7 +326,7 @@ public sealed partial class Checker
                 continue;
             }
 
-            if (model.LoopOf(v) is not null)
+            if (model.LoopOf(v) is not null && !RetryCopies(v)) // Q3: but that run's copy, inside the body of a `retry` that took it
             {
                 if (parallelReported.Add(at))
                 {

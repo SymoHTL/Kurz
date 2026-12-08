@@ -24,8 +24,9 @@ public sealed partial class Checker
     private readonly DiagnosticBag diagnostics;
     private readonly Stack<List<Diagnostic>> sinks = new();
 
-    // H5: the lint of each call, by its node, added once after the whole file was read, since a call can be read more than once (F13, M11)
-    private readonly Dictionary<CallExpression, Diagnostic> lints = new(ReferenceEqualityComparer.Instance);
+    // H5: the lint of each call, by its node, added once after the whole file was read, since a call can be read more than once (F13, M11);
+    // U47, J14: so too the lint of a `move` in the body of a `retry`, by its argument
+    private readonly Dictionary<object, Diagnostic> lints = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, List<FunctionSymbol>> functions = new(StringComparer.Ordinal);
     private readonly List<FunctionSymbol> duplicates = [];
     private readonly List<FunctionSymbol> refused = [];
@@ -354,6 +355,9 @@ public sealed partial class Checker
 
         /// <summary>U46, J15: the <c>attempt</c> whose block this lambda is, which a use of <c>every</c> in it reads (<see cref="StartsJobs"/>).</summary>
         public AttemptExpression? Attempt { get; init; }
+
+        /// <summary>U47 with Z5: the variables from around the block of <see cref="Attempt"/> that the block takes with <c>move</c>, each a region of the block's own (<see cref="TakenAtBlock"/>).</summary>
+        public HashSet<VariableSymbol>? Takes { get; init; }
 
         /// <summary>J2, J15: set for the template of a keyword read where it is declared (<see cref="StandIn"/>), whose use of <c>every</c> each use of the keyword decides (<see cref="StartsJobs"/>).</summary>
         public bool Template { get; init; }

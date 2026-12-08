@@ -2635,10 +2635,21 @@ issue 684), and the child's crash, taken in `Fell` as a block's is, on worker th
 reply only where the child's fall took it by its swap (`FallAnswering`; issue 685), puts the copy of the crash in that heap, writes the log line, ends the child and wakes
 the waiter, whose code builds `Crashed` as a block's function does and frees the copy
 (`PendingLeft`); an arm of its `else` lets go of the case it takes. A pointer or a view of an atomic type
-that the block takes, or that its value reaches, is `pointer-crosses`, as at a message (U47, U12). What stays `not supported` of
-section 6's supervision: a message to an actor in the body of `retry`, the keyword of `std/` (section 9, J14), sent there or by a function or a method of the file that the body calls; of `attempt { ... }`, a block that names `this`, a method or
-a property of the class whose method runs it, a `move` in the block of a variable or a field around
-it, a block whose value is a union, a nullable value among them, or a value the crossing copy does not
+that the block takes, or that its value reaches, is `pointer-crosses`, as at a message (U47, U12). A variable the
+block takes with `move` ends where the block starts, as at a statement of a `parallel` block (Z5): the checker reads the
+block with the variable's region as the block's own (`TakenAtBlock`) and puts the `move` on every path into the instance
+after the `attempt` (`EndTaken`), and the emitter copies the instance whole into the child's heap with the rest of the
+block's function value, then empties the caller's place and lets go of its instance (U47). An `attempt` or a statement of
+a `parallel` block inside the block, and the block of an `attempt` inside a statement, take the instance from the outer
+block at any depth, whose capture it is: the inner level neither empties that place nor lets go of it (`heldCaptures`),
+the outer block's environment does (U47, Z5). In the body of `retry` a `move` of a variable from outside it reads as
+`copy`, from the code around the `retry` or from a block that took the variable, the checker ends nothing (`AttemptRead`)
+and warns `move-copies` once, at the template's first `attempt`, and a block inside the body takes that run's copy, the
+variable of a loop among it (`RetryCopies`) (U47, J14). What stays
+`not supported` of section 6's supervision: a message to an actor in the body of `retry`, the keyword of `std/` (section 9, J14), sent there or by a function or a method of the file that the body calls; of `attempt { ... }`, a block that names `this`, a method or
+a property of the class whose method runs it, a `move` in the block of a field of the actor or the class
+whose code runs it, and of the variable of a `for` loop around it, but in the body of a `retry` and in a block inside it,
+a block whose value is a union, a nullable value among them, or a value the crossing copy does not
 bring back, a block that takes a value no word makes cross or that the crossing copy does not copy, a
 block that can throw a type the crossing copy does not copy, one in a file read without `std/` and one
 whose `Reason` still grows at the fifth reading; a block of `on crash` whose child can

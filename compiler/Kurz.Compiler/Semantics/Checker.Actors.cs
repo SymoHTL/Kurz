@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Kurz.Compiler.Syntax;
 
 namespace Kurz.Compiler.Semantics;
@@ -1375,8 +1376,9 @@ public sealed partial class Checker
     /// comment): its one expression, where it is one, gives its value, else its <c>return</c>; it takes the variables around it by value
     /// where it starts, and each field of the class whose method runs it that it names through a variable of its own, which the field's
     /// value is taken into at its start, so that an assignment of either is <c>capture-assign</c> (F11); and what it takes crosses into the
-    /// child as a message's arguments do (U12): a value whose type needs a word only after <c>copy</c>, as the argument of a call, else
-    /// <c>capture-needs-word</c> at the name (<see cref="AttemptCaptures"/>); a pointer or a view of an atomic type that it takes, or that
+    /// child as a message's arguments do (U12): a value whose type needs a word only after <c>copy</c> or <c>move</c>, as the argument of a
+    /// call, else <c>capture-needs-word</c> at the name (<see cref="AttemptCaptures"/>), a variable it takes with <c>move</c> ending where
+    /// it starts (<see cref="AttemptTakes"/>, <see cref="EndTaken"/>); a pointer or a view of an atomic type that it takes, or that
     /// its value reaches, is <c>pointer-crosses</c>, as for a message (U12; the owner, 2026-11-21, #582, comment 7062996932, Q25 1).
     /// A block that holds one block alone, the block a keyword's use fills into its template's <c>attempt</c>, <c>retry</c>'s body among
     /// them, is read as that block, so that a body of one expression gives its value (J4, J14; assumed: the build's reading).
@@ -1440,9 +1442,8 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        if (AttemptMove(a.Body) is { } moved)
+        if (AttemptTakes(a) is not { } takes)
         {
-            NotSupported(moved.Line, $"`move {moved.Name}` in the block of an `attempt`, of a variable or a field around it, which this build does not end where the block starts (U47)");
             return Typed.Error;
         }
 
@@ -1481,7 +1482,7 @@ public sealed partial class Checker
             }
         }
 
-        var typed = CheckLambda(block, null, attempt: a);
+        var typed = CheckLambda(block, null, attempt: a, takes: takes);
         frame.Scope = scope;
         if (typed.IsError)
         {
@@ -1495,7 +1496,7 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        if (AttemptCaptures(a, info, names))
+        if (AttemptCaptures(a, info, names, fields))
         {
             return Typed.Error;
         }
@@ -1519,10 +1520,16 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
+        var ended = retryFirsts.ContainsKey(a) ? [] : takes; // AM4: the body of a `retry` takes a copy for each run, and ends nothing
+        if (!EndTaken(ended))
+        {
+            return Typed.Error;
+        }
+
         attemptReads.Add((a, reason));
         var crash = new DataType(crashed, [Types.Union(reason)]);
         var union = (UnionType)Types.Union([value, crash]);
-        model.RecordAttempt(a, new AttemptInfo(block, union, fields, fields.Count > 0 ? ThisVariable() : null)); // `this`, read where the block starts, by the lambdas around it too
+        model.RecordAttempt(a, new AttemptInfo(block, union, fields, fields.Count > 0 ? ThisVariable() : null, [.. ended.Select(t => t.Variable)])); // `this`, read where the block starts, by the lambdas around it too
         model.RecordCrashReason(crash.TypeArguments[0]);
         return new Typed(union);
     }
@@ -1547,54 +1554,235 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// U47: the first <c>move</c> in the block before a name that a variable or a field around the block holds, null for none; where it
-    /// finds one, each variable around the block that the block names counts as read, so that the block left unread reports no
-    /// <c>unused-variable</c> (V5) beside the build's limit.
+    /// U47 with Z5: the variables around the block of <paramref name="a"/> that a <c>move</c> in the block names, each with the first such
+    /// argument, which the block takes as the statement of a <c>parallel</c> block does (<see cref="EndTaken"/>), a <c>move</c> in the
+    /// block of an <c>attempt</c> or in a statement of a <c>parallel</c> block inside it among them, at any depth, to which the block hands
+    /// the instance on, as a block that a statement of a <c>parallel</c> block or the block of an <c>attempt</c> holds takes it from them
+    /// (the owner, 2026-12-04, issue 519, comment 7406725057, AM6 and AM8, "Chained block to block", and comment 7408462055, Q1, "Chain at
+    /// any depth"); the body of a <c>retry</c> takes each as <c>copy</c> for each run, with the warning <c>move-copies</c> at its
+    /// <c>move</c>, from the code around it, a block that took the variable among it, and for a block inside the body, which takes that
+    /// run's copy (AM4, "A copy for each run" and "The copy warning"; Q2, "Copy per run from the block"; Q3, "Copy per run, chain inward").
+    /// A <c>move</c> in a lambda of the block is that lambda's, <c>move-reachable</c> as any lambda's of what it captures (U12). Null after
+    /// a <c>not supported</c> at the first <c>move</c> of a form this build does not take: of a field of the class whose code runs the
+    /// <c>attempt</c> (AM2, "<c>not supported</c>"), and those <see cref="MoveLimit"/> names. Where it says one, each variable around the
+    /// block that the block names counts as read, so that the block left unread reports no <c>unused-variable</c> (V5) beside the build's limit.
     /// </summary>
-    private NameExpression? AttemptMove(Block body)
+    private List<(VariableSymbol Variable, Argument Argument)>? AttemptTakes(AttemptExpression a)
     {
-        NameExpression? moved = null;
+        var moves = new List<Argument>();
         var named = new List<VariableSymbol>();
-        SyntaxCopy.Walk(body, e =>
+        var lambdas = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance); // a `move` in a lambda of the block
+        void Moved(Statement s, Action<NameExpression> found) => SyntaxCopy.Walk(s, e =>
         {
-            if (e is NameExpression name && Lookup(name.Name, capture: false).Variable is { } variable)
+            if (e is CallExpression c)
             {
-                named.Add(variable);
-            }
-
-            if (moved is null && e is CallExpression c && c.Arguments.FirstOrDefault(x => x.Word == ArgumentWord.Move && Unwrap(x.Value) is NameExpression n
-                && (Lookup(n.Name, capture: false).Variable is not null || ImplicitField(n.Name) is not null)) is { } argument)
-            {
-                moved = (NameExpression)Unwrap(argument.Value);
+                foreach (var x in c.Arguments.Where(x => x.Word == ArgumentWord.Move && Unwrap(x.Value) is NameExpression))
+                {
+                    found((NameExpression)Unwrap(x.Value));
+                }
             }
         });
-        if (moved is not null)
+        SyntaxCopy.Walk(a.Body, e =>
         {
-            named.ForEach(v => v.Read = true);
+            switch (e)
+            {
+                case NameExpression name when Lookup(name.Name, capture: false).Variable is { } variable:
+                    named.Add(variable);
+                    break;
+                case CallExpression c:
+                    moves.AddRange(c.Arguments.Where(x => x.Word == ArgumentWord.Move && Unwrap(x.Value) is NameExpression));
+                    break;
+                case LambdaExpression l:
+                    Moved(new ExpressionStatement(l.Line, l), n => lambdas.Add(n));
+                    break;
+                default:
+                    break;
+            }
+        });
+
+        var takes = new List<(VariableSymbol Variable, Argument Argument)>();
+        foreach (var x in moves.OrderBy(x => x.Line))
+        {
+            var n = (NameExpression)Unwrap(x.Value);
+            string? limit;
+            if (Lookup(n.Name, capture: false).Variable is not { } variable)
+            {
+                limit = ImplicitField(n.Name) is null ? null : $"of the field `{n.Name}` of `{CurrentClass()?.Name}`, whose code runs the `attempt`, which the block takes by value at its start and this build does not take out of the instance (U47)";
+            }
+            else if (lambdas.Contains(n) || Types.IsError(variable.Type))
+            {
+                continue;
+            }
+            else
+            {
+                limit = MoveLimit(a, variable);
+                if (limit is null && takes.All(t => !ReferenceEquals(t.Variable, variable)))
+                {
+                    takes.Add((variable, x));
+                    if (retryFirsts.TryGetValue(a, out var first) && ReferenceEquals(first, a))
+                    {
+                        // AM4: once for the body, which the second `attempt` of the template copies (J4)
+                        lints[x] = Diagnostic.Warning(LintIds.MoveCopies, n.Line, $"`move {n.Name}` in the body of a `retry` reads as `copy {n.Name}`, a copy of the instance for each run, since each run reads `{n.Name}` from outside the body: write `copy {n.Name}` (J14, U47)");
+                    }
+                }
+            }
+
+            if (limit is not null)
+            {
+                NotSupported(n.Line, $"`move {n.Name}` {limit}");
+                named.ForEach(v => v.Read = true);
+                return null;
+            }
         }
 
-        return moved;
+        return takes;
+    }
+
+    /// <summary>
+    /// U47 with Z5: why this build does not take <c>move</c> of <paramref name="variable"/> in the block of <paramref name="a"/>; null where
+    /// it takes it. No block but the body of a <c>retry</c>, which takes a copy for each run, takes the variable of a loop, whose list holds
+    /// the instance too (Z5), but a block inside the body of a <c>retry</c> that took it, which takes that run's copy (the owner,
+    /// 2026-12-04, issue 519, comment 7408462055, Q3, "Copy per run, chain inward").
+    /// </summary>
+    private string? MoveLimit(AttemptExpression a, VariableSymbol variable) =>
+        !retryFirsts.ContainsKey(a) && model.LoopOf(variable) is not null && !RetryCopies(variable)
+            ? "of the variable of a loop in the block of an `attempt`, whose list holds the instance too (U47, Z5, U12)"
+            : null;
+
+    /// <summary>J14 with U47: whether the body of a <c>retry</c> around the code being read took <paramref name="variable"/> from outside it, a copy for each run (Q3).</summary>
+    private bool RetryCopies(VariableSymbol variable)
+    {
+        for (var f = frame; f.IsLambda && f.Outer is not null; f = f.Outer)
+        {
+            if (f.Attempt is { } a && retryFirsts.ContainsKey(a) && f.Takes?.Contains(variable) == true)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// U47 with Z5: the blocks around the code being read that hand <paramref name="variable"/> on to it with <c>move</c>: each statement of
+    /// a <c>parallel</c> block that it is declared before, and each block of an <c>attempt</c> that captures it; null where a lambda of
+    /// another kind captures it, whose <c>move</c> of it is <c>move-reachable</c> (U12).
+    /// </summary>
+    private int? TakersAround(VariableSymbol variable)
+    {
+        var count = 0;
+        for (var p = parallel; p is not null; p = p.Outer)
+        {
+            if (p.Around.Contains(variable))
+            {
+                count++;
+            }
+        }
+
+        var f = frame;
+        var scope = f.Scope;
+        while (true)
+        {
+            for (var s = scope; s is not null; s = s.Parent)
+            {
+                if (s.Variables.TryGetValue(variable.Name, out var v) && ReferenceEquals(v, variable))
+                {
+                    return count;
+                }
+            }
+
+            if (!f.IsLambda || f.Outer is null)
+            {
+                return count;
+            }
+
+            if (f.Attempt is null)
+            {
+                return null;
+            }
+
+            count++;
+            scope = f.CapturedScope;
+            f = f.Outer;
+        }
+    }
+
+    /// <summary>U47 with Z5: the regions the block of an <c>attempt</c> starts with, one of its own for each variable it <paramref name="takes"/> with <c>move</c>, none for a value that joins none.</summary>
+    private ImmutableDictionary<VariableSymbol, ImmutableHashSet<int>>? TakenRegions(IReadOnlyList<(VariableSymbol Variable, Argument Argument)>? takes)
+    {
+        if (takes is null)
+        {
+            return null;
+        }
+
+        var tags = ImmutableDictionary<VariableSymbol, ImmutableHashSet<int>>.Empty;
+        foreach (var (variable, argument) in takes)
+        {
+            tags = tags.SetItem(variable, JoinsRegion(variable.Type) ? [RegionTag(argument)] : []);
+        }
+
+        return tags;
+    }
+
+    /// <summary>
+    /// U47 with Z5: each variable the block of an <c>attempt</c> <paramref name="takes"/> with <c>move</c> ends where the block starts, with
+    /// every variable its region reaches, as at a <c>move</c> before a call's argument, so that a read of it in an arm of the
+    /// <c>attempt</c>'s <c>else</c> or after the <c>attempt</c> is <c>used-after-move</c>, naming the line of the <c>move</c> (the owner,
+    /// 2026-12-04, issue 519, comment 7406725057, AM1, "Follow Z5"); a <c>move</c> of what the region outside the function reaches, a parameter not written
+    /// <c>move</c> among it, is <c>move-reachable</c>, as for a statement of a <c>parallel</c> block. Whether all of them ended.
+    /// </summary>
+    private bool EndTaken(List<(VariableSymbol Variable, Argument Argument)> takes)
+    {
+        var ending = new List<(Argument Argument, VariableSymbol Variable, ImmutableHashSet<int> Ends)>();
+        foreach (var (variable, a) in takes)
+        {
+            if (MoveEnds(a, why => Report(ErrorIds.MoveReachable, a.Line, $"`move {MovedText(a.Value)}` cannot hand {AttemptWords.Taker} what it names: {why}; `copy` in place of `move` gives the {AttemptWords.Into} a copy ({AttemptWords.Rule}, U12)")) is not { } ends)
+            {
+                return false;
+            }
+
+            ending.Add((a, variable, ends.Ends));
+        }
+
+        foreach (var (a, variable, ends) in ending)
+        {
+            var site = new MoveSite(a.Line, MovedText(a.Value), a.Value, false, Attempt: true);
+            var moved = frame.Moves.Moved;
+            foreach (var (v, tags) in frame.Moves.Tags)
+            {
+                if (ReferenceEquals(v, variable) || tags.Overlaps(ends))
+                {
+                    moved = moved.SetItem(v, moved.TryGetValue(v, out var sites) ? sites.Add(site) : [site]);
+                }
+            }
+
+            frame.Moves = frame.Moves.With(moved: moved);
+            model.RecordTaken(variable); // its place, which the `attempt` empties (`EmitAttemptValue`)
+        }
+
+        return true;
     }
 
     /// <summary>
     /// U47, U12: what the block of the <c>attempt</c> <paramref name="a"/> takes crosses into its child as a message's arguments do: a
     /// value, an immutable class instance and an actor's reference with no word, and a value that needs a word only where each read of
-    /// it in the block, its <paramref name="names"/>, is the argument of a call after <c>copy</c>, else <c>capture-needs-word</c> at
-    /// the first such name, a read inside an <c>attempt</c> in the block reported by that block alone, whose error leaves this block
-    /// unread (section 6, "What a body may change";
+    /// it in the block, its <paramref name="names"/>, is the argument of a call after <c>copy</c> or <c>move</c>, or a read a
+    /// <c>move</c> before it ended (<c>used-after-move</c>), else <c>capture-needs-word</c> at the first such name, whose text names
+    /// <c>move</c> where this build takes it, not for one of the block's <paramref name="fields"/>, a read inside an <c>attempt</c> in
+    /// the block reported by that block alone, whose error leaves this block unread (section 6, "What a body may change";
     /// assumed: T19 of comment 6980152255); a value that reaches a pointer or a view of an atomic type is <c>pointer-crosses</c> at its
     /// first read, with a word or with none, as a message's argument (U12; the owner, 2026-11-21, #582, comment 7062996932, Q25 1); a
     /// value no word makes cross, and one the build does not copy, is <c>not supported</c>, after the language's error. Whether it
     /// reported one.
     /// </summary>
-    private bool AttemptCaptures(AttemptExpression a, LambdaInfo info, List<NameExpression> names)
+    private bool AttemptCaptures(AttemptExpression a, LambdaInfo info, List<NameExpression> names, List<(VariableSymbol Variable, FieldSymbol Field)> fields)
     {
         var worded = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance);
         SyntaxCopy.Walk(a.Body, e =>
         {
             if (e is CallExpression c)
             {
-                foreach (var x in c.Arguments.Where(x => x.Word == ArgumentWord.Copy && Unwrap(x.Value) is NameExpression))
+                foreach (var x in c.Arguments.Where(x => x.Word is ArgumentWord.Copy or ArgumentWord.Move && Unwrap(x.Value) is NameExpression))
                 {
                     worded.Add((NameExpression)Unwrap(x.Value));
                 }
@@ -1612,11 +1800,14 @@ public sealed partial class Checker
                 return true;
             }
 
-            if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n)) is { } bare)
+            if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n) && !readsAfterMove.Contains(n)) is { } bare)
             {
-                // `copy` alone, as at a statement of a `parallel` block: this build says `not supported` to `move` of a variable or a field
-                // around the block (U47; issue 683)
-                Report(ErrorIds.CaptureNeedsWord, bare.Line, $"the block of `attempt` takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy (U47, U12)");
+                // `move` too, with a statement of a `parallel` block's words (Z5), where this build takes it (the owner, 2026-12-04, issue 519,
+                // comment 7406725057, AM3, "It names `move` too"): not for a field, taken through a variable of the block's own, a variable a
+                // lambda around the `attempt` captures, one the body of a `retry` takes as `copy`, and one `MoveLimit` names
+                var hands = fields.All(f => !ReferenceEquals(f.Variable, v)) && TakersAround(v) is not null && !retryFirsts.ContainsKey(a)
+                    && MoveLimit(a, v) is null ? HandsWithMove : "";
+                Report(ErrorIds.CaptureNeedsWord, bare.Line, $"the block of `attempt` takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy{hands} (U47, U12)");
                 return true;
             }
 

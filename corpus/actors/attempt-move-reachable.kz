@@ -1,0 +1,20 @@
+// expect: error move-reachable at 13
+// rules: U47
+
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// `p` is a parameter not written `move`, which the caller still holds, and the block cannot take it with `move`
+int Use(Cart p) {
+    n = attempt { Grow(move p) } else {
+        Crashed c => 0
+    }
+
+    return n
+}
+
+print(Use(Cart(1)))

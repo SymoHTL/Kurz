@@ -152,6 +152,11 @@ public sealed partial class Emitter
                 slots[pending.Captures[i]] = Capture(pending.Environment!, "%env", i);
             }
 
+            if (Model.IsAttemptLambda(l))
+            {
+                heldCaptures.UnionWith(pending.Captures); // U47: a `move` in the block of what it takes counts it once more, as a statement's (Z5)
+            }
+
             for (var i = 0; i < info.Parameters.Count; i++)
             {
                 var ir = Ir(type.Parameters[i]);

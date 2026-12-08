@@ -1,0 +1,16 @@
+// expect: error used-after-move at 14
+// rules: U47
+
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// the `else` arm runs after the block took `cart` with `move`, and its read of `cart` is the error
+cart = Cart(2)
+n = attempt { Grow(move cart) } else {
+    Crashed c => cart.Items
+}
+print(n)

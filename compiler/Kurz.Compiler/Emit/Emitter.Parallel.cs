@@ -28,7 +28,8 @@ public sealed partial class Emitter
     /// <summary>
     /// Z5: the variables the statement's function being emitted takes from its environment, whose drop lets go of each with no test for the
     /// empty value, so that a <c>move</c> of one neither empties its place (<see cref="MovedValue"/>) nor hands it to a block inside the
-    /// statement (<see cref="TakeMoved"/>), which counts it once more; empty for every other function (<see cref="Begin"/>).
+    /// statement (<see cref="TakeMoved"/>), which counts it once more; so too the variables the block of an <c>attempt</c> takes (U47); empty
+    /// for every other function (<see cref="Begin"/>).
     /// </summary>
     private HashSet<VariableSymbol> heldCaptures = new(ReferenceEqualityComparer.Instance);
 
