@@ -598,7 +598,7 @@ public sealed partial class Checker
         {
             if (!data.HasFields)
             {
-                return new Typed(new DataType(data, []), new UnitConstant()); // D8: the bare name is the one value
+                return ClosedMade(data.Name, data.IsClosed, null, n.Line) ? Typed.Error : new Typed(new DataType(data, []), new UnitConstant()); // D8: the bare name is the one value, K21
             }
 
             Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` is a type, and no value stands here (D2; E4)");

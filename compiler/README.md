@@ -1047,7 +1047,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   (comment 6748445211); an arm of an interface over a case that is another interface compares the
   instance's table for that interface with the one of each class of the program that implements both,
   and its name holds the pair of the address and that class's table for the arm's interface (C4, O5, comment
-  6748445211, "Test at run time, as C#"). The
+  6748445211, "Test at run time, as C#"); a `match` over a `closed` type whose arms take each of its direct
+  descendants tests them as any arms of classes, of `data` types or of actors, and after the last arm nothing runs,
+  since the checker refuses a value of the `closed` type itself, and an `else` after a call whose arms take a `closed`
+  case so leaves the function with it no more (K21). The
   counting is below;
 - actors (chapter 19), on the one thread the runtime runs, as tokio's `current_thread` runtime runs
   its tasks ("What the emitter does not emit" names what of section 6 this does not build): `spawn`
@@ -3740,7 +3743,9 @@ bound, its outer call makes no further copy, and the copies made before it stay 
 the same outer call that a chain asks for after the bound is not made, and its errors show only in a build where the chain is
 ended; another outer call still makes its copies, and each one whose chain reaches the bound reports its own `not supported`
 (T33, assumed); a type parameter that holds a constant, of a `data` type, which leaves the type unread and a use of it
-with no error of its own, and overloads that hold a type and a constant, or constants of two
+with no error of its own, `closed` on a `data` type with type parameters, from which no type derives (T19), which leaves the
+type unread in the same way (K21), a type of another package that derives from a `closed` type, which no build meets while
+`std/` declares no `closed` type (K21; `CheckerTests.No_type_of_std_is_closed` fails once one does), and overloads that hold a type and a constant, or constants of two
 types, at the place of a type argument a call writes,
 which is read before the overload is picked (T35, F12); a call in a `const assert`, which the build does not evaluate while the
 program compiles, and in its condition or a hole any other value that the checker does not fold, a `float`'s and a `decimal`'s
