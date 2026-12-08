@@ -1910,16 +1910,18 @@ of one expression gives its value, a body of more statements none (U46); and the
 found by their place in the template's `loop`, so that an `attempt` or a use of `retry` in the fallback
 is the fallback's code *(assumed: §9, the build's readings)*. `move` in the body of a variable from outside
 it reads as `copy`, a copy of the instance for each run, which leaves the variable as it was, and draws the
-warning `move-copies` at the `move`, once, as an error of the body is (U47) (§6, the owner, 2026-12-04,
+warning `move-copies` at the `move` (U47) (§6, the owner, 2026-12-04,
 issue 519, comment 7406725057, AM4, "A copy for each run" and "The copy warning", against `not supported`
 with a text that names the second run, the first run alone, and a compile error that asks for `copy x`
-written). A body inside the block of an `attempt` or a statement of a `parallel` block copies so from the
+written; for the id: §6, the owner, 2026-12-08, issue 39, comment 7523432942, Q-a, "Decided by Q2/Q3"), once
+for each `move` written, though the template holds the body twice, as an error of the body is reported
+*(assumed: §9, the build's reading, which AM4's answer does not name)*. A body inside the block of an `attempt` or a statement of a `parallel` block copies so from the
 instance the block took, and the block of an `attempt` or a statement of a `parallel` block inside the body
 takes that run's copy with `move`, the warning at that `move` (§6, the owner, 2026-12-04, issue 519,
 comment 7408462055, Q2, "Copy per run from the block", and Q3, "Copy per run, chain inward", each against
 the refusal the build gave). A read of the variable in such a block after the `retry` whose body moved it
 is `used-after-move` at the read, since the block took the variable where it starts (U47) (§6, the owner,
-2026-12-08, issue 39, comment 7523432942). A `move` in the body is the one site at which the build warns `move-copies`
+2026-12-08, issue 39, comment 7523432942, Q-b, "used-after-move at both"). A `move` in the body is the one site at which the build warns `move-copies`
 *(assumed: §6, the build's reading of AM4's answer with issue 736's option)*.
 
 Case: [keywords/retry-move-read-after.kz](../corpus/keywords/retry-move-read-after.kz)

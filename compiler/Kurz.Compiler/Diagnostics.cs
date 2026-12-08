@@ -285,7 +285,7 @@ public static class LintIds
 
     /// <summary>
     /// U47, J14: a <c>move</c> in the body of a <c>retry</c> of a variable from outside it, which the body reads as <c>copy</c> for each
-    /// run (the owner, 2026-12-04, issue 519, comment 7406725057, AM4, "The copy warning"; the id, issue 736), a body inside a block that
+    /// run (the owner, 2026-12-04, issue 519, comment 7406725057, AM4, "The copy warning"; the id decided on 2026-12-08, issue 39, comment 7523432942, "Decided by Q2/Q3"), a body inside a block that
     /// took the variable and a block inside the body among it (comment 7408462055, Q2 and Q3).
     /// </summary>
     public const string MoveCopies = "move-copies";

@@ -1650,7 +1650,7 @@ public sealed partial class Checker
     /// <summary>
     /// U47 with Z5: why this build does not take <c>move</c> of <paramref name="variable"/> in the block of <paramref name="a"/>; null where
     /// it takes it. No block but the body of a <c>retry</c>, which takes a copy for each run, takes the variable of a loop, whose list holds
-    /// the instance too (Z5), but a block inside the body of a <c>retry</c> that took it, which takes that run's copy (the owner,
+    /// the instance too (Z5), but a block inside the body of a <c>retry</c> that took it, which takes that run's copy (assumed for a loop's variable, which the answer does not name: the owner,
     /// 2026-12-04, issue 519, comment 7408462055, Q3, "Copy per run, chain inward").
     /// </summary>
     private string? MoveLimit(AttemptExpression a, VariableSymbol variable) =>

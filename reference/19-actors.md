@@ -7934,8 +7934,9 @@ an instance of a class that is no actor, whose method runs the `attempt`, is tak
 build, proposed with this record and not put to the owner)*. `move` hands the block the instance the variable held and
 ends the variable where the block starts, as at a statement of a `parallel` block (Z5): a read of it in the `else` arm or
 after the `attempt` is `used-after-move`, whose text names the line of the `move` and the block and says that `copy`
-keeps the variable, and so is a read of a value that reaches the instance, while an instance other code shares is
-copied whole into the child's heap (Z5, U12) (§6, the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow
+keeps the variable, and so is a read of a value that reaches the instance, while an instance other code shares, one whose count is more than
+one at run time, is copied whole into the child's heap (Z5), and a `move` of a parameter not written `move`, an instance
+the checker sees the caller hold, is refused at compile time as `move-reachable`, as at a statement of a `parallel` block (U12) (§6, the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow
 Z5", against a rule of its own in which the `else` arm reads the variable); the text of `capture-needs-word` names
 `move` beside `copy`, in the words of Z5 (§6, the owner, 2026-12-04, issue 519, comment 7406725057, AM3, "It names
 `move` too", against `copy` alone); and `move` of a field of the actor or the class whose code runs the `attempt` is
@@ -7951,13 +7952,15 @@ from outside it reads as `copy`, a copy of the instance for each run, which leav
 `retry`, and draws the warning `move-copies` at the `move`, whose text names the `retry` and the copy for each run and
 says to write `copy` (§6, §3, the owner, 2026-12-04, issue 519, comment 7406725057, AM4, "A copy for each run" and "The
 copy warning", against `not supported` with a text that names the second run, the first run alone, and a compile error
-that asks for `copy x` written). So it does in the body of a `retry` inside the block of an `attempt` or a statement of
+that asks for `copy x` written; for the id `move-copies`: §6, the owner, 2026-12-08, issue 39, comment 7523432942, Q-a,
+"Decided by Q2/Q3", against the id kept assumed). So it does in the body of a `retry` inside the block of an `attempt` or a statement of
 a `parallel` block, of a variable from around that block, each run copying from the instance the block took, which
 ends the variable where the block starts (§6, the owner, 2026-12-04, issue 519, comment 7408462055, Q2, "Copy per run
 from the block", against the refusal the build gave); at that site the warning's text names the block that took the
 variable and says to take the value the body needs out of the variable before the block, with no advice to write `copy`,
 and a read of the variable in the block after such a `retry` is `used-after-move` at the read, whose text names the
-`retry` and the block (§6, the owner, 2026-12-08, issue 39, comment 7523432942); and the block of an `attempt` or a
+`retry` and the block (§6, the owner, 2026-12-08, issue 39, comment 7523432942, Q-c, "Own text for the retry site",
+against one text everywhere, and Q-b, "used-after-move at both", against `capture-needs-word` at that read); and the block of an `attempt` or a
 statement of a `parallel` block inside the body of a `retry`, moving a variable from outside the `retry`, takes that run's copy with `move`, each run
 copying the variable with the warning `move-copies` at that `move` (§6, the owner, 2026-12-04, issue 519, comment
 7408462055, Q3, "Copy per run, chain inward", against the refusal the build gave). A `move` in the body of a `retry` is
@@ -7965,9 +7968,10 @@ the one site at which the build warns `move-copies` *(assumed: the build's readi
 option)*. A `move` whose instance the checker proves is held elsewhere warns too, with that id, its copy standing in the
 build's report of copies *(assumed: the reading of the owner's answer on copies of the same day, said back in comment
 7406725057, AM5, the warning standing for issue 736)*. Apart from the rule stand the limits of this build: it copies
-such an instance with no warning; as for a statement of a `parallel` block, it says `not supported` to `move` of the
-variable of a `for` loop around the block, but in the body of a `retry` and in a block inside such a body, which take a
-copy for each run, a variable declared before such a loop being `used-after-move` in a round after the first (U12); and
+such an instance with no warning. As for a statement of a `parallel` block, it says `not supported` to `move` of the
+variable of a `for` loop around the block. In the body of a `retry`, and in a block inside such a body, it takes a copy
+of such a loop's variable for each run. A `move` of a variable declared before a loop whose body holds the block, with
+no `retry` around the `move`, is `used-after-move` at the `move` in a round after the first (U12). And
 it deep-copies what `move` takes into the child's heap and lets go of the caller's instance, the variable ended as the
 rule says, as Z5's build does outside the top-level code *(assumed: limits of this build)*.
 
