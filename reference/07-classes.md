@@ -476,15 +476,22 @@ descendants *(assumed, §4: issue 720's reading of Q2 and the default of Q4 of i
 `closed` interface and an interface that extends a `closed` interface are each a direct descendant of it: the block makes its
 type an arm of the interface, and the extending interface is an arm whose implementers a `match` covers by that interface's
 arm (§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant", against a
-refusal with an id of its own). An extending interface that is not `closed` is open again, so the arms of its implementers one
+refusal with an id of its own). A class that names both interfaces, the `closed` one and the one that extends it, is covered
+by the extending interface's arm and needs no arm of its own *(assumed, §4: a reading of that answer)*. An extending interface that is not `closed` is open again, so the arms of its implementers one
 by one do not cover it, and an arm of an implementer after its arm is `unreachable-arm` *(assumed, §4: issue 720's reading of
 Q2 for a direct descendant that is not `closed`, and C9's and C4's reading of arms that cover every case)*. The build reads the
-narrowest form of both and says `not supported` to the rest *(assumed, §4: the narrowest form of the answer; the rest is open,
-§14)*: a block with no modifier, of a `closed` interface, for a class of the program with no base and no class derived from it
-that does not implement the interface already, holding a `pub` method for each method of the interface and nothing else, whose
+narrowest form of both and says `not supported` to the rest *(assumed, §4: the narrowest form of the answer; of the rest, a
+block in another file than its interface and a block for a class with a base or a derived class, for an actor or for a type
+that is no class are decided by §4's clause on `impl` blocks and `not supported` in this build, and the other forms are open,
+§14, among them an interface that extends two `closed` ones and a `closed` interface that extends another; this split is the
+default of the product pass of issue 39, comment 7529862319, which no answer names)*: a block with no modifier, of a `closed` interface, for a class of the program that has no base, that no class derives from, and that does not implement the
+interface already, by naming it, through an interface that extends it or by another block, holding a method for each method of
+the interface and nothing else, each written `pub`, a method without it being `interface-method-private` and no form of the
+rest, whose
 methods read no instance and are called through the interface alone; and one `closed` interface after the `:` of an interface
 that is not `closed`, whose classes implement the `closed` interface too, by naming it or by a block, and whose values are read
-as its own, not as values of the `closed` one. A method of a block without `pub` is `interface-method-private`, as a class's
+as its own, not as values of the `closed` one. A block of an interface that is not `closed`, and an interface that extends
+one that is not `closed`, are `not supported` too *(assumed, §4: the build's reading)*. A method of a block without `pub` is `interface-method-private`, as a class's
 (K7; §4, the owner, 2026-10-30, "Written pub, as classes"), and arguments after the interface an interface extends are
 `syntax`, as after an interface in a class's list *(assumed, §4: K10's reading)*. `closed` stands on a `data`
 type as on a class *(assumed, §4)*. A `closed` class or `data` type is made by the types derived from it alone: a call of its
