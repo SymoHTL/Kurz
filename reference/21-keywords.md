@@ -1917,8 +1917,31 @@ written). A body inside the block of an `attempt` or a statement of a `parallel`
 instance the block took, and the block of an `attempt` or a statement of a `parallel` block inside the body
 takes that run's copy with `move`, the warning at that `move` (§6, the owner, 2026-12-04, issue 519,
 comment 7408462055, Q2, "Copy per run from the block", and Q3, "Copy per run, chain inward", each against
-the refusal the build gave). A `move` in the body is the one site at which the build warns `move-copies`
+the refusal the build gave). A read of the variable in such a block after the `retry` whose body moved it
+is `used-after-move` at the read, since the block took the variable where it starts (U47) (§6, the owner,
+2026-12-08, issue 39, comment 7523432942). A `move` in the body is the one site at which the build warns `move-copies`
 *(assumed: §6, the build's reading of AM4's answer with issue 736's option)*.
+
+Case: [keywords/retry-move-read-after.kz](../corpus/keywords/retry-move-read-after.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// the body of the `retry` writes `move cart` inside the block of an `attempt`, so the block took `cart` where it starts and each
+// run copies from the instance the block took: the read of `cart` in the block after the `retry` reads what that `move` took
+cart = Cart(2)
+v = attempt {
+    grown = retry 3 { Grow(move cart) } else { 0 }
+    return grown + cart.Items
+} else {
+    Crashed c => 0
+}
+print(v)
+```
 
 Case: [keywords/retry-value.kz](../corpus/keywords/retry-value.kz)
 ```kurz

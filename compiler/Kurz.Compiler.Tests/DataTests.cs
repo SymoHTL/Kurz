@@ -514,6 +514,21 @@ public sealed class DataTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_method_of_an_instance_of_a_generic_class_changes_a_mut_field_and_throws_as_the_class_declares_it()
+    {
+        // T19, T34: the methods of an instance, `Tank<int>`, are the class's own: `Put` changes the `mut` field, which `Get` reads back,
+        // and `Check` gives its value for an argument inside the size and throws for one past it, at the throw's line (O7)
+        const string text = "data Big(int N)\n\nclass Tank<T>(mut T held, int size) {\n    pub void Put(T value) {\n        held = value\n    }\n\n    pub T Get() => held\n\n"
+            + "    pub int Check(int at) {\n        if at >= size {\n            throw Big(at)\n        }\n\n        return at\n    }\n}\n\n"
+            + "t = Tank<int>(1, 2)\nprint(t.Get())\nt.Put(5)\nprint(t.Get())\nprint(t.Check(1))\nprint(t.Check(7))\n";
+        var run = BuildAndRun(text, "instance-methods");
+        Assert.Equal(["1", "5", "1"], run.Output);
+        Assert.NotEqual(0, run.Code);
+        Assert.Contains(":12:", run.Error, StringComparison.Ordinal);
+        Assert.Contains("Big { N = 7 }", run.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_arm_of_an_interface_no_generic_class_implements_runs_beside_a_generic_class_of_the_value_s_interface()
     {
         // C4, T19: the refusal of an arm of an interface is for a generic class that implements both the value's interface and the

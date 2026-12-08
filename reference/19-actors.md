@@ -84,6 +84,19 @@ print(b.Get())
 
 Case: [actors/generic-actor-field.kz](../corpus/actors/generic-actor-field.kz)
 ```kurz
+// a type parameter in a field alone needs no `Crosses`
+actor Keep<T>(T start) {
+    T held = start
+
+    pub int Size() => 1
+}
+
+k = spawn Keep(5)
+print(k.Size())
+```
+
+Case: [actors/generic-actor-limits.kz](../corpus/actors/generic-actor-limits.kz)
+```kurz
 interface Shape {
     int Area()
 }
@@ -92,19 +105,11 @@ class Square(int side) : Shape {
     pub int Area() => side * side
 }
 
-// a type parameter in a field alone needs no `Crosses`; one that a message carries names it, beside another limit
-actor Keep<T>(T start) {
-    T held = start
-
-    pub int Size() => 1
-}
-
+// a type parameter that a message carries names `Crosses`, beside another limit
 actor Measure<T: Shape + Crosses>(T start) {
     pub int Area(T s) => s.Area()
 }
 
-k = spawn Keep(5)
-print(k.Size())
 m = spawn Measure(Square(2))
 print(m.Area(Square(3)))
 ```

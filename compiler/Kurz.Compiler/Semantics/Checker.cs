@@ -1223,7 +1223,7 @@ public sealed partial class Checker
             var met = Lookup(name, capture: false).Variable;
             var names = met is not null || ImplicitField(name) is not null || ImplicitPropertyOf(name) is { Owner: not null } || ImplicitStaticField(name) is not null;
             given.Add((name, slotGives.GetValueOrDefault(name)));
-            slotGives[name] = new SlotGiven(slot, keyword.Word, b.Line, names ? met : null) { Names = names };
+            slotGives[name] = new SlotGiven(slot, keyword.Word, b.Depth, names ? met : null) { Names = names };
         }
 
         return () =>
@@ -1255,11 +1255,11 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// J7: a name a use gives a name slot that its template declares, while the use's block is read: the slot, the keyword's word, the use's
-    /// line, whether the name names something where the use stands and the variable it names there, and whether the template's
+    /// J7: a name a use gives a name slot that its template declares, while the use's block is read: the slot, the keyword's word, how many
+    /// templates deep the template's statements stand, by which its declaration is told from an assignment in a block the use gives, whether the name names something where the use stands and the variable it names there, and whether the template's
     /// declaration of it was met (record section 9, the owner, 2026-12-04, issue 713, comment 7406714338, Q52).
     /// </summary>
-    private sealed record SlotGiven(string Slot, string Word, int Line, VariableSymbol? Before)
+    private sealed record SlotGiven(string Slot, string Word, int Depth, VariableSymbol? Before)
     {
         public bool Names { get; init; }
 
@@ -1277,7 +1277,7 @@ public sealed partial class Checker
     /// </summary>
     private bool RedeclaredByUse(AssignOrDeclare a, VariableSymbol? variable)
     {
-        if (!slotGives.TryGetValue(a.Name, out var given) || given.Met || !given.Names || given.Line != a.Line || !ReferenceEquals(variable, given.Before))
+        if (!slotGives.TryGetValue(a.Name, out var given) || given.Met || !given.Names || given.Depth != a.Depth || !ReferenceEquals(variable, given.Before))
         {
             return false;
         }

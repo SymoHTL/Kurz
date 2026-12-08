@@ -8,7 +8,7 @@ namespace Kurz.Compiler.Tests;
 /// <summary>
 /// The mark that silences a lint (E5 to E7; design record, section 12, the owner, 2026-12-04, issue 736, comments 7407329705 and
 /// 7407383006): <c>allow</c> and the ids of lints before a statement silence those lints on the lines of the statement, before a block on
-/// the lines of the block, every lint by its id, each beside the same program without the mark, which warns; a mark that silences nothing
+/// the lines of the block (assumed: both forms, the reading of an answer that names two options, as section 12 says), every lint by its id, each beside the same program without the mark, which warns; a mark that silences nothing
 /// is <c>allow-unneeded</c>, an id that names no lint <c>unknown-lint</c>, and a variable may be named <c>allow</c>. The forms the answers
 /// give no reading of are <c>not supported</c>, each beside a form that builds. <c>CommandTests</c> holds <c>--warnings-as-errors</c> (E8).
 /// </summary>
@@ -179,7 +179,8 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("allow md5-insecure test \"t\" {\n    check true\n}\n")]
     public void A_mark_before_a_declaration_is_not_supported_where_the_declaration_alone_builds(string marked)
     {
-        // E5: the answers give a mark before a statement and before a block, and no reading of one before a declaration
+        // E5: the answer names a mark before a statement and one before a block, read as both forms (assumed: the reading of an answer
+        // that names two options, as section 12 says), and the answers give no reading of one before a declaration
         Assert.Equal([(DiagnosticKind.NotSupported, "", 1)], Diagnostics(marked));
         Assert.Empty(Diagnostics(marked.Replace("allow md5-insecure ", "", StringComparison.Ordinal)));
     }

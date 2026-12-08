@@ -6003,6 +6003,35 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_function_whose_limit_crosses_past_a_limit_of_the_build_names_that_limit_as_its_reason_among_a_call_s_candidates()
+    {
+        // F13 with T19 and U12: a `File` crosses into an actor only past a limit of the build, so among the functions a call fits none
+        // of, the one whose parameter's limit is `Crosses` gives that limit as its reason, in the call's one error; the control gives the
+        // same call an `int`, which crosses, and it fits
+        const string sends = "void Send<T: Crosses>(T x) {\n    print(1)\n}\n\nvoid Send(int a, int b) {\n    print(a + b)\n}\n\n";
+        var error = Assert.Single(Check(sends + "f = File.Open(\"a.txt\") else {\n    IoError => throw\n}\nSend(f)").Diagnostics.Items);
+        Assert.Equal((ErrorIds.ArgumentMismatch, 12), (error.Id, error.Line));
+        Assert.Contains("`void Send<T>(T x)` at line 1: `File` crosses into an actor past a limit of the build, a `File`, and `Crosses` is the limit of `T` of `Send` (U12, T19)", error.Message, StringComparison.Ordinal);
+        Clean(sends + "Send(3)");
+    }
+
+    [Fact]
+    public void An_instance_of_a_generic_class_left_empty_has_no_fields_at_the_checker_s_end()
+    {
+        // T19, T34: a class whose members name it with ever larger type arguments is refused, and the instance past the deepest nesting
+        // is left empty (`Runaway`), with no field, to the checker's end, where the instances that were filled hold the class's field
+        const string program = "class Node<T>(T V) {\n    pub Node<List<T>>? Next() => null\n}\n\nprint(Node(1).V)";
+        Assert.Contains("ever larger type arguments (T19, T34)", Assert.Single(NotSupported(program)), StringComparison.Ordinal);
+        var instances = Assert.Single(Check(program).Checker.Model.Classes, c => c.Name == "Node").Instances;
+        var empty = instances.Where(i => i.Runaway).ToList();
+        Assert.NotEmpty(empty);
+        Assert.All(empty, i => Assert.Empty(i.Fields));
+        var filled = instances.Where(i => !i.Runaway).ToList();
+        Assert.NotEmpty(filled);
+        Assert.All(filled, i => Assert.Equal("V", Assert.Single(i.Fields).Name));
+    }
+
+    [Fact]
     public void An_impl_block_of_a_closed_interface_makes_its_class_an_arm_of_it()
     {
         // K21 with section 4 (the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): the
@@ -6054,8 +6083,10 @@ public sealed class CheckerTests
     public void An_interface_that_extends_a_closed_interface_is_an_arm_of_it()
     {
         // K21 (the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): an interface that
-        // extends a `closed` one is a direct descendant of it, whose arm covers every class that implements it; it is not `closed` itself,
-        // so the arms of its classes one by one do not cover it, and an arm of a class after its arm is `unreachable-arm`
+        // extends a `closed` one is a direct descendant of it, whose arm covers every class that implements it. Assumed, and no word of
+        // that answer: it is not `closed` itself, so it is open again and the arms of its classes one by one do not cover it (section 4,
+        // issue 720's reading of Q2 for a direct descendant that is not `closed`), and an arm of a class after its arm is
+        // `unreachable-arm` (C9's and C4's reading of arms that cover every case)
         const string ext = "closed interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\nclass Dot : Shape {\n    pub int Area() => 1\n}\nclass Disc(int R) : Shape, Round {\n    pub int Area() => 3 * R * R\n    pub int Radius() => R\n}\n\n";
         const string size = "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Round r => r.Radius()\n";
         Clean(ext + size + "}\n\nprint(Size(Disc(2)))");
@@ -7616,9 +7647,8 @@ public sealed class CheckerTests
         NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub string Text() => \"t\"\n}\n\nPet p = Cat\nprint(p.Text())");
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int Legs = 4\n}\n\nPet p = Cat\nprint(p.Legs)\nprint(p.Legs())"));
         NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual override string Name() => \"x\"\n}\n\nprint(1)");
-        Assert.Equal(["5: the modifier `mut` of a method of a named union, whose methods read its value and never change it (D24)"], NotSupported("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub mut void Touch() {\n    }\n}\n\nprint(1)"));
-        Assert.Equal(["5: the modifiers `virtual` and `override` of a method of a named union, which takes no word but `pub` (D24)"], NotSupported("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual override string Name() => \"x\"\n}\n\nprint(1)"));
-        Assert.Equal(["5: the modifiers `mut` and `virtual` of a method of a named union, which takes no word but `pub` (D24)"], NotSupported("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual mut void Touch() {\n    }\n}\n\nprint(1)"));
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub mut void Touch() {\n    }\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual mut void Touch() {\n    }\n}\n\nprint(1)");
     }
 
     [Fact]

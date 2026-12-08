@@ -1,0 +1,19 @@
+// expect: output
+// | 9
+// rules: U1
+
+interface Shape {
+    int Area()
+}
+
+class Square(int side) : Shape {
+    pub int Area() => side * side
+}
+
+// a type parameter that a message carries names `Crosses`, beside another limit
+actor Measure<T: Shape + Crosses>(T start) {
+    pub int Area(T s) => s.Area()
+}
+
+m = spawn Measure(Square(2))
+print(m.Area(Square(3)))

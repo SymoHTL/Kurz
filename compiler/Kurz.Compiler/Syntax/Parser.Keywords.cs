@@ -474,10 +474,12 @@ public sealed partial class Parser
                     Advance();
                     kind = KeywordSlotKind.Name;
                 }
-                else if (Current is { Kind: TokenKind.Name, Text: "type" } && Peek().Kind == TokenKind.Name)
+                else if (Current is { Kind: TokenKind.Name, Text: "type" } && Peek().Kind is TokenKind.Name or TokenKind.Keyword)
                 {
                     // J2: `type` is a word as the first word of a slot alone, and a name everywhere else, as `block` and `name` are (record
-                    // section 9, issue 713, Q9 (a); assumed: Q13 of the product pass, comment 7397062869)
+                    // section 9, issue 713, Q9 (a); assumed: Q13 of the product pass, comment 7397062869); before a core word too, `<type
+                    // int>`, which the slot's name refuses as `reserved-word` (J7), so that the slot stays a type slot and no second error
+                    // of two expression slots follows
                     Advance();
                     kind = KeywordSlotKind.Type;
                 }
@@ -1479,7 +1481,7 @@ public sealed partial class Parser
             s is ExpressionStatement { Expression: NameExpression n } && blocks.TryGetValue(n.Name, out var b)
                 ? placed.Add(b) ? b : SyntaxCopy.Copy(b, (_, _) => null)
                 : null);
-        return new Block(line, [.. front, .. filled.Statements], last) { Expands = keyword.Word.Text, TypeSlots = [.. types.Values], Reads = reads.Count == 0 ? null : reads, Gives = gives.Count == 0 ? null : gives }; // J7: the checker reads its free names, its read names and its given names
+        return new Block(line, [.. front, .. filled.Statements], last) { Expands = keyword.Word.Text, TypeSlots = [.. types.Values], Reads = reads.Count == 0 ? null : reads, Gives = gives.Count == 0 ? null : gives, Depth = expansionDepth + 1 }; // J7: the checker reads its free names, its read names and its given names
     }
 
     /// <summary>

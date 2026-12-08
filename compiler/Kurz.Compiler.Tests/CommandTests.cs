@@ -996,7 +996,9 @@ public sealed class CommandTests : IDisposable
         Assert.Equal((0, "", $"{source}:2: warning: {lint}"), Kurz("build", source));
         Assert.True(File.Exists(executable));
         Assert.Equal((1, "", $"{source}:2: {lint}"), KurzWithPlaces("run", "--warnings-as-errors", source));
+        Assert.Equal((0, "16\n16\n", $"{source}:2: warning: {lint}"), KurzWithPlaces("run", source));
         Assert.Equal((1, "", $"exec:2: {lint}"), KurzWithPlaces("exec", "--release", "--warnings-as-errors", text));
+        Assert.Equal((0, "16\n16\n", $"exec:2: warning: {lint}"), KurzWithPlaces("exec", text));
         Assert.Equal((0, "16\n", ""), KurzWithPlaces("exec", "--warnings-as-errors", "allow md5-insecure print(Md5.Hash(Bytes()).Count)"));
         var tests = Path.Combine(root, "digests.kz");
         File.WriteAllText(tests, "test \"digest\" {\n    check Md5.Hash(Bytes()).Count == 16\n}\n");

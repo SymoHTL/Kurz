@@ -1,28 +1,13 @@
 // expect: output
 // | 1
-// | 9
 // rules: U1
 
-interface Shape {
-    int Area()
-}
-
-class Square(int side) : Shape {
-    pub int Area() => side * side
-}
-
-// a type parameter in a field alone needs no `Crosses`; one that a message carries names it, beside another limit
+// a type parameter in a field alone needs no `Crosses`
 actor Keep<T>(T start) {
     T held = start
 
     pub int Size() => 1
 }
 
-actor Measure<T: Shape + Crosses>(T start) {
-    pub int Area(T s) => s.Area()
-}
-
 k = spawn Keep(5)
 print(k.Size())
-m = spawn Measure(Square(2))
-print(m.Area(Square(3)))
