@@ -78,7 +78,7 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
   name that is no UTF-8, which a test's program leaves in its place and .NET's own removal cannot take); a file a
   test writes itself, outside `Toolchain.Build`, which stays to its class's end, the IR texts that `EmitterTests`,
   `ListTests` and `ThreadsTests` write for their own reads among them, and the handler of the signals, which no test
-  sends and three stopped runs of 2026-12-08 showed: `judgment step`.
+  sends and three runs of 2026-12-08 showed, one stopped by each signal: `judgment step`.
 - `py -3 tools/lint_reference.py --sync` rewrites every sample in `reference/` from its corpus
   file. Change the `.kz` file, then sync: a sample edited by hand is red until it is overwritten.
   Gate: `reference`.

@@ -175,11 +175,11 @@ public sealed class Place : IDisposable
     /// </summary>
     private static void Remove(string place)
     {
-        if (OperatingSystem.IsLinux())
+        if (OperatingSystem.IsLinux() && Environment.Is64BitProcess) // the offset of a name in what readdir gives is 64-bit Linux's
         {
             var path = System.Text.Encoding.UTF8.GetBytes(place);
             var lockName = System.Text.Encoding.UTF8.GetBytes(LockName);
-            foreach (var name in Names(path))
+            foreach (var name in Names(path) ?? [])
             {
                 if (!name.AsSpan().SequenceEqual(lockName))
                 {
@@ -187,7 +187,7 @@ public sealed class Place : IDisposable
                 }
             }
 
-            if (Names(path).All(name => name.AsSpan().SequenceEqual(lockName)))
+            if (Names(path) is { } left && left.All(name => name.AsSpan().SequenceEqual(lockName))) // a place that cannot be read keeps its lock file
             {
                 _ = Native.Unlink(Terminated(Child(path, lockName))); // last, and only once nothing else is left: a start finds a place by its lock file
                 _ = Native.RemoveDirectory(Terminated(path));
@@ -232,7 +232,7 @@ public sealed class Place : IDisposable
             return; // removed, or not there, or not to be removed: a link went as a link, since unlink follows none
         }
 
-        foreach (var name in Names(path))
+        foreach (var name in Names(path) ?? [])
         {
             RemoveTree(Child(path, name));
         }
@@ -240,14 +240,14 @@ public sealed class Place : IDisposable
         _ = Native.RemoveDirectory(Terminated(path));
     }
 
-    /// <summary>The names in a directory, each as the bytes the system holds, without <c>.</c> and <c>..</c>; none where it cannot be read.</summary>
-    private static List<byte[]> Names(byte[] directory)
+    /// <summary>The names in a directory, each as the bytes the system holds, without <c>.</c> and <c>..</c>; null where it cannot be read.</summary>
+    private static List<byte[]>? Names(byte[] directory)
     {
         var names = new List<byte[]>();
         var stream = Native.OpenDirectory(Terminated(directory));
         if (stream == IntPtr.Zero)
         {
-            return names;
+            return null;
         }
 
         try

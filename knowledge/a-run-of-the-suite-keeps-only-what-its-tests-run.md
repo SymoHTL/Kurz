@@ -34,24 +34,29 @@ written, and a file removed before the kernel writes it out, which the process's
 
 - Each `Toolchain` builds into a place of its own under `kurz-tests` in the temp path (`Place`, the
   places of `kurz run`), holds the place's lock while it lives and removes the place at its end.
-  `SIGTERM`, `SIGINT` and `SIGQUIT` remove it too and then end the process as they would have, and a
-  build after such a signal is refused. A run killed outright leaves its places with free locks, and
+  `SIGTERM`, `SIGINT` and `SIGQUIT` remove it too, and the handler leaves the signal as it is, so
+  that .NET goes on to end the process; a build after such a signal is refused. A run killed outright leaves its places with free locks, and
   a new `Toolchain` removes every such place when it starts.
-- `Place` removes a place on Linux by the bytes of each name. A test of the calls on processes gives a
+- `Place` removes a place on 64-bit Linux by the bytes of each name, and takes the lock file only
+  once it read the place and found nothing else in it. A test of the calls on processes gives a
   link a name that is no UTF-8, which .NET's own removal cannot take
   ([dotnet-cannot-remove-a-name-that-is-not-utf-8.md](dotnet-cannot-remove-a-name-that-is-not-utf-8.md)):
   with .NET's removal the place of such a class stayed after an interrupt, and no start removed it.
 
 ## Stopped runs
 
-Three full runs of 2026-12-08, each with a temp path of its own, each stopped 90 seconds into its
-tests by `timeout`, and what stood under `kurz-tests` ten seconds after it:
+Runs of 2026-12-08, each the whole suite with a temp path of its own under `timeout -s <signal> 90`,
+which ends it 90 seconds after its start. The names under `kurz-tests` were listed 75 seconds after
+the start and again 10 seconds after the run's end:
 
-| stopped by | left |
-|---|---|
-| `SIGTERM` | nothing |
-| `SIGINT` | nothing |
-| `SIGKILL` | 4 places with their programs; a run of `ToolchainTests` in the same temp path then left nothing |
+| stopped by | places at 75 seconds | left after the run |
+|---|---|---|
+| `SIGQUIT` | 5 | nothing |
+| `SIGTERM` | 3 | nothing |
+| `SIGINT` | 5 | nothing |
+| `SIGKILL` | not listed | 4 places with their programs |
+
+A run of `ToolchainTests` with the temp path of the killed run, not stopped, then left nothing there.
 
 ## Measured
 
