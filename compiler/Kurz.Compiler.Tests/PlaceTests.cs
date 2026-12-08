@@ -139,17 +139,40 @@ public sealed class PlaceTests : IDisposable
         }
         else
         {
-            // a file whose name is no UTF-8: .NET reads its name otherwise and cannot remove it, which no permission makes for a root user
-            // (knowledge/dotnet-cannot-remove-a-name-that-is-not-utf-8.md)
-            Assert.Equal(0, Processes.Capture("/bin/sh", ["-c", "touch \"$0/$(printf '\\377')\"", work], null, TimeSpan.FromMinutes(1)).Code);
+            // a path longer than the system takes in one call (4096 bytes on Linux), made of two trees of 3000 bytes, one moved under
+            // the other: the removal names each file by its whole path, so it fails there, which no permission makes it do for a root
+            // user, and a shell's rm, which walks the tree, removes it
+            const string deep = "cd \"$0\" && n=$(printf '%0200d' 0) && p=$n && i=1 && while [ $i -lt 15 ]; do p=$p/$n; i=$((i+1)); done && mkdir -p a/$p b/$p && touch b/$p/file && mv b a/$p/b";
+            Assert.Equal(0, Processes.Capture("/bin/sh", ["-c", deep, work], null, TimeSpan.FromMinutes(1)).Code);
             place.Dispose();
             Assert.True(Directory.Exists(work), "the removal did not fail");
-            Assert.Equal(0, Processes.Capture("/bin/sh", ["-c", "rm \"$0\"/*", work], null, TimeSpan.FromMinutes(1)).Code);
+            Assert.Equal(0, Processes.Capture("/bin/sh", ["-c", "rm -r \"$0\"/*", work], null, TimeSpan.FromMinutes(1)).Code);
         }
 
         Assert.Equal("kurz place 1\n", File.ReadAllText(Path.Combine(place.Directory, Place.LockName))); // the removal failed, the lock file last
         Place.RemoveLeft(Places);
         Assert.False(Directory.Exists(place.Directory));
+    }
+
+    [Fact]
+    public void On_linux_a_name_that_is_no_utf_8_goes_with_its_place_and_a_link_is_not_followed()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return; // a name on Windows is UTF-16, which .NET reads as it is
+        }
+
+        // knowledge/dotnet-cannot-remove-a-name-that-is-not-utf-8.md: .NET's own removal leaves such a name, a file's, a link's or a directory's
+        var outside = Path.Combine(root, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "kept"), "");
+        var place = Place.Make(Places);
+        const string names = "b=$(printf '\\377') && touch \"$0/$b\" && mkdir \"$0/d$b\" && touch \"$0/d$b/in$b\" && ln -s \"$1\" \"$0/l$b\" && ln -s \"$1\" \"$0/d$b/l\"";
+        Assert.Equal(0, Processes.Capture("/bin/sh", ["-c", names, place.Directory, outside], null, TimeSpan.FromMinutes(1)).Code);
+        Assert.Equal(4, Directory.EnumerateFileSystemEntries(place.Directory).Count()); // the lock file and the three names
+        place.Dispose();
+        Assert.False(Directory.Exists(place.Directory), "the place stayed");
+        Assert.True(File.Exists(Path.Combine(outside, "kept")), "a link in the place was followed");
     }
 
     /// <summary>A directory of the given name under the places, with a lock file of the text given, as a run cut short leaves one.</summary>
