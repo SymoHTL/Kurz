@@ -64,7 +64,9 @@ takes a block the template runs apart (J6; §9, Q10 (a)); and `<name attempt>` t
 (J7; §9, Q6). A type slot, `<type K>`, takes no expression: it names a type that the use writes nowhere and
 that the expression slots whose types name it give at each use (J5) (§9, the owner, 2026-12-03, issue 713,
 comment 7383735208, Q9, "Grow mechanism") *(assumed: the defaults of comment 7383088207)*, `type` being a
-word as the first word of a slot followed by a name alone, `<type K>`, and a name everywhere else, as L18
+word as the first word of a slot followed by a name, `<type K>`, whatever stands after that name, so that
+`<type K: Shape>` reads `type` as the word and is `not supported` as a limit on the slot *(assumed: the
+build's reading, for what stands after the name)*, and a name everywhere else, as L18
 reads `union` and `closed` in their forms (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q13,
 "Only as a slot's first word"). An optional part stands between `[` and `]` and starts with a fixed word, by which a use
 shows that it writes the part, and its slots are block slots, detached block slots, name slots and expression slots (§9, the owner,
@@ -101,8 +103,10 @@ statement (E1) *(assumed: the build's reading)*. A repeated part (§9, Q18 (a)),
 an optional part inside another, a type slot inside an optional part and a limit written on a type slot,
 `<type K: Shape>`, as T19 writes one on a type parameter, are `not supported`, the last two at the line of the
 pattern where the slot stands (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q17,
-"`not supported`", for a type slot inside an optional part) *(assumed: a limit of this build, for the limit; a type slot takes T19's limits and a default type, §9, the
-owner, 2026-12-04, issue 713, comment 7406714338, Q16, "Limits and defaults")*.
+"`not supported`", for a type slot inside an optional part). A type slot takes T19's limits and a default type (§9, the
+owner, 2026-12-04, issue 713, comment 7406714338, Q16, "Limits and defaults"), and this build reads
+neither on a type slot: the limit is the `not supported` of this paragraph, and a default, `<type K = int>`,
+is the parser's `syntax` *(assumed: limits of this build)*.
 
 A template writes the code of an optional part between `[` and `]`, a group, which a use that wrote that
 part fills and a use that left it out does not, as Rust's `$( ... )?` in a macro's transcriber (§9, the
@@ -661,8 +665,10 @@ The type of a type slot (J2) at a use is inferred from the values of the express
 literal takes the type another slot fixes, and each slot's variable has the type inferred (§9, the owner,
 2026-12-03, issue 713, comment 7383735208, Q9, "Grow mechanism"), every slot whose type names it unified (§9,
 the owner, 2026-12-04, issue 713, comment 7406714338, Q15, "Unify, as T27"). Two types that the slots give one
-type slot are `type-mismatch` at the use's line, as a value of another type in an expression slot is, two
-instances of classes of one base, `Dog(...)` and `Animal(...)`, among them, and not their base (§9, the same
+type slot are `type-mismatch` at the use's line, as a value of another type in an expression slot is, an
+instance of a class and one of its base, `Dog(...)` and `Animal(...)`, among them, and two instances of
+two classes of one base too *(assumed: a reading of the build, not probed for two classes of one base)*,
+and not their base (§9, the same
 comment, Q27, "`type-mismatch`, as built"); and a use whose slots give a type slot no type, `[]` or `null`,
 alone or inside a list, `[null]` or `[[]]`, is `cannot-infer` there, as T27 and M11 give it, the use reporting
 nothing more (E1) (§9, the same comment, Q14, "`syntax` at the declaration, `cannot-infer` at the use"; issue
@@ -1656,7 +1662,8 @@ error at its line, for each of these endings (§9, the owner, 2026-12-02, issue 
 and none of these endings. Where its breaks give values, the entry it makes is `keyword-entry-value` at
 its use, as the build computes no loop (§9, the owner, 2026-12-03, issue 39, comment 7372015498, B2,
 "Entry-value at use", against `keyword-place` at the declaration for such a `loop`). Where none of its
-breaks gives a value, the entry is `syntax` at the line of each use as a statement, a `loop` with no
+breaks gives a value, the entry is `syntax` at the line of each use as a statement, since the value of a use
+of a keyword with `into` is its entry, so that the value of each such use is used, a `loop` with no
 value used as a value (C11, O10), and nothing where no use stands (§9, the owner, 2026-12-04, issue 39,
 comment 7406616704, Q11 of the product pass, comment 7394845821, "`syntax` at each use whose value is
 used", against `keyword-place` at the declaration, once, which the owner's answer of 2026-11-28, issue 667,
