@@ -508,6 +508,7 @@ public enum TypeDeclarationKind
     Flags,
     Actor, // U1: a class's body behind `actor`
     Union, // D22: `union Pet(Cat, Dog, Bird)`, a named union of existing types
+    ImplBlock, // section 4: `impl Shape for Circle { ... }`, the block that declares that a type meets an interface, with its methods
 }
 
 /// <summary>
@@ -533,6 +534,8 @@ public sealed record EnumMember(int Line, string Name, Expression? Number);
 /// front of the declaration stay on it for the checker to judge. <paramref name="Clauses"/> are the
 /// clauses an actor writes after its name and before its body (U1), null for every other kind.
 /// <paramref name="Cases"/> are the types a named union lists in its parentheses (D22), null for every other kind.
+/// An <c>impl</c> block (section 4) has no name of its own: its one base is the interface it names, <paramref name="Target"/> the
+/// type after <c>for</c>, null for every other kind, and its members the methods of the block.
 /// </summary>
 public sealed record TypeDeclaration(
     int Line,
@@ -546,7 +549,8 @@ public sealed record TypeDeclaration(
     IReadOnlyList<Statement>? Members,
     IReadOnlyList<EnumMember> Values,
     IReadOnlyList<ActorClause>? Clauses = null,
-    IReadOnlyList<TypeSyntax>? Cases = null) : Statement(Line);
+    IReadOnlyList<TypeSyntax>? Cases = null,
+    TypeSyntax? Target = null) : Statement(Line);
 
 /// <summary>A part of a keyword's pattern (J2): a fixed word, a slot, or an optional part.</summary>
 public abstract record KeywordElement(int Line);
