@@ -1,0 +1,55 @@
+// expect: output
+// | CallTimeout
+// | 25
+// | 0
+// | true
+// rules: Z15
+
+void Spin(duration d) {
+    since = instant.Now
+    while since.Elapsed < d {
+    }
+}
+
+// the loop over a file's lines written in a statement stops at a turn once the deadline of the `within` block around its block
+// passed, as every loop written in a statement does: each of the 60 lines takes 50 ms in a function, whose own loop tests nothing,
+// so that the loop would end after 3 seconds, a bound of this case and not of the language, and the last line would read `false`
+int | IoError | InvalidUtf8 Read() {
+    mut text = ""
+    for i in 0..<60 {
+        text = "{text}line {i}\n"
+    }
+
+    File.WriteAll("deadline-file-lines.txt", text.Bytes)
+    within 100ms {
+        parallel {
+            for line in File.Open("deadline-file-lines.txt").Lines() {
+                Spin(50ms)
+            }
+
+            b = 2
+        }
+
+        print("ran on")
+        return b
+    }
+}
+
+start = instant.Now
+v = attempt {
+    return Read() else {
+        IoError => -1
+        InvalidUtf8 => -2
+    }
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        0
+    }
+}
+print(v)
+print(start.Elapsed < 2s)
+File.Delete("deadline-file-lines.txt") else {
+    IoError => throw
+}

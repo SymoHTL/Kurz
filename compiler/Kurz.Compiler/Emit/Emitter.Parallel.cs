@@ -94,11 +94,16 @@ public sealed partial class Emitter
                 throw Unsupported(statement.Line, $"a statement of a `parallel` block that takes a variable of type `{vector}`, whose environment is not aligned to it (R18)");
             }
 
-            var key = $"{unit.Prefix}.{display.Replace('"', '\'')}.parallel.{Number(statement.Line)}.{Number(++parallelCount)}";
+            var again = nestedKeys is not null && nestedAt >= 0; // Z15: the second copy of the statement around the block, which queues nothing
+            var key = again ? nestedKeys![nestedAt++] : $"{unit.Prefix}.{display.Replace('"', '\'')}.parallel.{Number(statement.Line)}.{Number(++parallelCount)}";
             var name = $"@\"{key}\"";
             var values = $"{{ i1{string.Concat(s.Declares.Select(v => ", " + Ir(Sub(v.Type))))} }}";
-            var (made, environment) = types.Count == 0 ? ($"{{ ptr {name}, ptr null }}", null) : Enclosed(key, name, s.Captures, types, statement.Line);
-            parallelStatements.Enqueue(new PendingStatement(unit, statement, map, returnType, name, environment, s.Captures, s.Declares, values, display) { Features = features, Origin = origin });
+            var (made, environment) = types.Count == 0 ? ($"{{ ptr {name}, ptr null }}", null) : Enclosed(key, name, s.Captures, types, statement.Line, declared: again);
+            if (!again)
+            {
+                nestedKeys?.Add(key);
+                parallelStatements.Enqueue(new PendingStatement(unit, statement, map, returnType, name, environment, s.Captures, s.Declares, values, display) { Features = features, Origin = origin });
+            }
 
             var heap = fn.Value($"call ptr {RuntimeFunction("ParallelHeapNew")}()");
             var child = fn.Value($"call ptr {RuntimeFunction("ParallelNew")}(ptr {parallelName}, i64 {stop})");
@@ -392,13 +397,38 @@ public sealed partial class Emitter
     /// function itself, whose loops test nothing, so that a block no deadline bounds runs what a function outside any block runs, and
     /// the copy <see cref="Bounded"/> names, which takes the statement's flag as <c>%stop</c> and loads it at each turn of each loop
     /// written in the statement (<see cref="Turn"/>); the function of the statement's message picks between them
-    /// (<see cref="ParallelRun"/>).
+    /// (<see cref="ParallelRun"/>). A statement of a block inside the statement is queued once, by the first of the two, and the second
+    /// names the same two functions (<see cref="nestedKeys"/>), so that each statement is emitted twice at any depth and the copy with
+    /// the test runs the nested statements' copies with the test, which the function of each one's message picks by the deadline it took
+    /// on (the owner, 2026-12-08, issue 39, comment 7524666027, "Two copies at any depth").
     /// </summary>
     private void EmitParallelStatement(PendingStatement pending)
     {
-        EmitParallelStatement(pending, bounded: false);
-        EmitParallelStatement(pending, bounded: true);
+        nestedKeys = [];
+        try
+        {
+            nestedAt = -1;
+            EmitParallelStatement(pending, bounded: false);
+            nestedAt = 0;
+            EmitParallelStatement(pending, bounded: true);
+            if (nestedAt != nestedKeys.Count)
+            {
+                throw new InvalidOperationException($"the two copies of the statement at line {pending.Statement.Line} hold different blocks");
+            }
+        }
+        finally
+        {
+            nestedKeys = null;
+        }
     }
+
+    /// <summary>
+    /// Z15: while the two functions of a statement are emitted, the keys of the statements of the <c>parallel</c> blocks written in it,
+    /// in the order the first function met them, and the place of the second function in them, -1 while the first is emitted; null in
+    /// every other function, whose blocks queue each statement as they meet it (<see cref="EmitParallel"/>).
+    /// </summary>
+    private List<string>? nestedKeys;
+    private int nestedAt;
 
     /// <summary>Z15: the name of the copy of the statement's function <paramref name="name"/> that a block a deadline bounds runs.</summary>
     private static string Bounded(string name) => $"{name[..^1]}.bounded\"";

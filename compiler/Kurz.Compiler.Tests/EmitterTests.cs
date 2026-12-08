@@ -252,15 +252,15 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // Z15 (section 6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22b, "a check of the deadline ... at each turn of a loop";
         // 2026-12-08, comment 7519822150, "Flag set by a timer", "Two copies, zero cost" and "As built"): each statement is emitted twice.
         // In the copy a block with a deadline runs, each loop written in the statement's own code, a `while`, a range of each kind, a
-        // list's, a map's and a `loop`, loads the statement's flag at its turn, an atomic load, and calls `ParallelTurn` only behind it;
+        // list's, a map's, a `loop` and the loop over a file's lines, loads the statement's flag at its turn, an atomic load, and calls `ParallelTurn` only behind it;
         // the copy a block with no deadline runs holds no test, and neither does a loop of the top-level code or of a function a statement
         // calls
-        var functions = Emit(TurnsProgram).Ir.Split("\ndefine ").Skip(1).ToList();
+        var functions = Emit(LinesProgram).Ir.Split("\ndefine ").Skip(1).ToList();
         string Head(string f) => f[..f.IndexOf('\n', StringComparison.Ordinal)];
         var bounded = functions.Where(f => Head(f).Contains("(ptr %env, ptr %out, ptr %stop)", StringComparison.Ordinal)).ToList();
         var free = functions.Where(f => Head(f).Contains("(ptr %env, ptr %out)", StringComparison.Ordinal)).ToList();
-        Assert.Equal(6, bounded.Count);
-        Assert.Equal(6, free.Count);
+        Assert.Equal(7, bounded.Count);
+        Assert.Equal(7, free.Count);
         foreach (var statement in bounded)
         {
             Assert.Equal(1, Regex.Count(statement, "call void [^(]*ParallelTurn[^(]*\\("));
@@ -293,6 +293,31 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         + "    while Count(1) < 0 {\n    }\n\n    for i in 0..<2 {\n        print(i)\n    }\n\n    for i in 1..2 {\n        print(i)\n    }\n\n"
         + "    for x in xs {\n        print(x)\n    }\n\n    for name, age in ages {\n        print(age)\n    }\n\n"
         + "    m = loop {\n        break Count(2)\n    }\n}\n\nprint(m + t)\n";
+
+    /// <summary>
+    /// <see cref="TurnsProgram"/> with a block of one statement in a function, the loop over a file's lines, whose failures the function
+    /// passes on: a program for the systems whose runtime gives files (S11).
+    /// </summary>
+    private const string LinesProgram = TurnsProgram + "Show() else {\n    IoError => throw\n    InvalidUtf8 => throw\n}\n\n"
+        + "void | IoError | InvalidUtf8 Show() {\n    parallel {\n        for line in File.Open(\"turns.txt\").Lines() {\n            print(line)\n        }\n    }\n}\n";
+
+    [Fact]
+    public void A_statement_of_a_block_inside_a_statement_is_emitted_twice_and_no_more()
+    {
+        // Z15 (section 6, the owner, 2026-12-08, issue 39, comment 7524666027, "Two copies at any depth"): a block inside a statement,
+        // and a block inside a statement of that one, give two functions for each of their statements, the copy with the test and the
+        // copy without, and one function of its message, where each copy of the statement around a block queued the block's
+        // statements once more, four functions at one level and eight at two
+        var functions = Emit("parallel {\n    parallel {\n        parallel {\n            a = 1\n            b = 2\n        }\n\n        c = 3\n    }\n\n    d = 4\n}\n\nprint(a + b + c + d)\n").Ir.Split("\ndefine ").Skip(1).ToList();
+        var heads = functions.Select(f => f[..f.IndexOf('\n', StringComparison.Ordinal)]).ToList();
+        Assert.Equal(6, heads.Count(h => h.Contains("(ptr %env, ptr %out, ptr %stop)", StringComparison.Ordinal)));
+        Assert.Equal(6, heads.Count(h => h.Contains("(ptr %env, ptr %out)", StringComparison.Ordinal)));
+        Assert.Equal(6, heads.Count(h => h.Contains("parallel.run.", StringComparison.Ordinal)));
+        foreach (var line in new[] { 2, 3, 4, 5, 8, 11 })
+        {
+            Assert.Equal(2, heads.Count(h => Regex.IsMatch(h, $"\\.parallel\\.{line}\\.\\d+(\\.bounded)?\"\\(ptr %env")));
+        }
+    }
 
     [Fact]
     public void The_function_of_a_statement_s_message_picks_the_copy_of_the_statement_by_whether_a_deadline_bounds_it()
