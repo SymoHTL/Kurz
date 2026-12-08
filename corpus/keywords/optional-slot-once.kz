@@ -17,7 +17,8 @@ int Gap() {
 }
 
 // the use writes the part `idle`, so its slot `gap` is evaluated once, where the keyword stands, before the template's code, and the
-// group reads it twice: `Gap()` prints once
+// group reads it twice: `Gap()` prints once; the group's code runs from its first word, the part's word (J2), so its first statement
+// is the call `idle(gap)` of the function `idle`
 keyword hold <int total> [idle <int gap>] <block body> {
     print("total {total}")
     [idle(gap)

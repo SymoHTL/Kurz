@@ -3123,7 +3123,8 @@ the checker and the emitter read as code written by hand (J3, J4):
   (`KeywordDeclaration.Omissions`, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, and for the
   read name slot 2026-12-04, comment 7406714338, Q50), and a template with no
   such part, with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
-  read as a statement (`StandIn`; assumed: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
+  read as a statement (`StandIn`; for the `loop`, the owner, 2026-12-03, issue 39, comment 7372015498, QB1, "As a
+  statement"; assumed for the use of another keyword: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
   reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
   there are more than 8 such parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
   the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8"); a template of `std/` is checked so, once, in the check of `std/`, which
@@ -3618,16 +3619,19 @@ The checker reads chapter 23's contracts on a function of the file, on a method 
 of a `data` type, on a constructor and on a method of an interface (`Semantics/Checker.Contracts.cs`, I4):
 each condition as a `check`'s (I1, Y6), `type-mismatch` at one that is no `bool` and
 `nullable-unchecked` at a nullable one; `result` in an `ensures` of a function that gives a value, in a
-scope of its own, the success value of a function with outcomes (I4), and `unknown-name` at `result` in a
-`requires` or in an `ensures` of a function whose result or success is `void` or of a constructor (V10);
-and `redeclared` at an `ensures` that names `result` where a parameter or a declaration of the file has
-that name, the clause reading the result all the same (I1). A condition may call anything (I3). A method
+scope of its own, the success value of a function with outcomes (I4), and `result` a name as any other in a
+`requires` or in an `ensures` of a function whose result or success is `void` or of a constructor,
+`unknown-name` where nothing takes it (V10); and `redeclared` at an `ensures` that names `result` where it
+is the result and a parameter, a declaration of the file or, in a method, a member of its type or of a
+base, a private one among them, or a `static` field of its own type has that name, the clause reading the
+result all the same (I1). A condition may call anything (I3). A method
 that implements a method of an interface or overrides one of a base and writes a `requires` is
 `added-requires`, and one that stands for more than one method with a `requires`, or for one with a
 `requires` and one with none, is `several-requires` at the method where they meet; the emitter checks the clauses it takes from those methods, at any depth, in it,
 through its own parameters and its instance as the base's (I4). A field read in a constructor's `requires`,
-which is checked before the constructor assigns any field, is `field-unassigned`, and `this` or a method of
-the instance there `not supported` (I4, K14). It says `not supported` to a contract on a `naked`
+which is checked before the constructor runs anything, the defaults of its class's fields among them, is
+`field-unassigned`, and `this`, a method of the instance or a lambda that reads a field there
+`not supported` (I4, K14). It says `not supported` to a contract on a `naked`
 function, to an `ensures` that reads a parameter written `move`, to a contract on a method of an interface
 that a class implements by a method it inherits that takes no clause of that interface's method (I4), and to
 a `move` argument in a condition (I3).
@@ -3761,9 +3765,9 @@ a method marked both `virtual` and `override`, or `virtual` without `pub`, a met
 type parameters of its own, one named `Equals` or `GetHashCode`, which section 14 leaves open, a `mut` one named `Text`, the body of a generic `data` type, a member the body declares after the type's name, where a name it does
 not declare is `unknown-name` as after a type without a body (V10), and a method named without a
 call, and `equal by` (K8); of a named union (D22, D24), type parameters, whose reading follows T17's, a case that
-is `void`, a nullable type, a `weak` type or a union written with `|`, which no answer names, and of its body a
+is `void`, a nullable type, a `weak` type or a union written with `|`, which D22 makes no case, and of its body a
 constructor, a property, a method marked `mut`, `static` or another modifier but `pub`, a method with type parameters of
-its own and one named `Text`, `Equals` or `GetHashCode`, which section 14 leaves open, and a method named without a call,
+its own and one named `Text`, `Equals` or `GetHashCode`, which D24 makes no member, and a method named without a call,
 as of a `data` body, and
 of `attempt { ... }` a block whose value is a named union, as one whose value is a union; among the bases of a `data` type a class or an interface
 (chapter 7, K10), the explicit form of inheritance (K17) and a

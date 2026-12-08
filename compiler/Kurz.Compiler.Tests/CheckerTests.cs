@@ -2069,23 +2069,37 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("outer: for i in 1..3 {\n    loop {\n        break outer i\n    }\n}"));
 
         // a `break outer` with no value counts among the breaks of the `loop` it names, once, from a loop inside whose body is read more than
-        // once (N3), and with the others giving values it is `break-value` (C11; assumed: the build's reading, the product pass of issue 39,
-        // comment 7394845821, Q8)
+        // once (N3), and with the others giving values it is `break-value` (C11, C12: the owner, 2026-12-04, issue 39, comment 7406616704,
+        // Q8, "One id each, with a case")
         Assert.Equal([(ErrorIds.BreakValue, 6)], Errors("mut n = 0\nx = outer: loop {\n    for i in 1..5 {\n        n = n + i\n        if n == 3 {\n            break outer\n        }\n        if n > 5 {\n            break outer n\n        }\n    }\n}\nprint(x)"));
 
         // `unknown-label`: no loop around the jump carries the label, and a loop around a lambda is none of the lambda's (C7); a jump with
         // no loop of the function or the lambda around it is `break-outside-loop`, its label or none, and `unknown-label` needs such a loop
-        // (C12, assumed: the build's order, the product pass of issue 39, comment 7394845821, Q10)
+        // (C12, the owner, 2026-12-04, issue 39, comment 7406616704, Q10, "The build's order, stated")
         Assert.Equal([(ErrorIds.UnknownLabel, 3)], Errors("for i in 1..3 {\n    if i == 2 {\n        continue cols\n    }\n}"));
         Assert.Equal([(ErrorIds.UnknownLabel, 4)], Errors("outer: for i in 1..3 {\n    f = () => {\n        for j in 1..2 {\n            continue outer\n        }\n    }\n    f()\n}"));
         Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("outer: for i in 1..3 {\n    f = () => { continue outer }\n    f()\n}"));
         Assert.Equal([(ErrorIds.BreakOutsideLoop, 1)], Errors("continue cols"));
 
-        // `duplicate-label` in the function or the lambda being read alone (assumed: Q6 of the product pass); `label-not-loop` is the
-        // parser's (ParserTests)
+        // `duplicate-label` (assumed: Q6 of the product pass of issue 720, comment 7373853594) in the function or the lambda being read
+        // alone (assumed: Q9 of the product pass of issue 39, comment 7394845821, taken at its default); `label-not-loop` is the parser's
+        // (ParserTests)
         Assert.Equal([(ErrorIds.DuplicateLabel, 2)], Errors("outer: for i in 1..2 {\n    outer: while true {\n        break outer\n    }\n}"));
         Clean("outer: for i in 1..2 {\n    f = () => {\n        outer: for j in 1..2 {\n            print(j)\n        }\n    }\n    f()\n}");
         Clean("outer: for i in 1..2 {\n    print(i)\n}\nouter: for j in 1..2 {\n    print(j)\n}");
+
+        // `label-shares-name`: a label that shares its name with a variable in scope or a function, at the label, and a variable declared
+        // in a loop whose label has its name, at the declaration (record section 8, the owner, 2026-12-04, issue 39, comment 7406616704,
+        // Q7b, "Refused, an id of its own"; assumed: the variable declared after the label)
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("n = 4\nx = n: loop {\n    break 1\n}\nprint(x + n)"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 3)], Errors("int Twice(int k) => k * 2\n\nTwice: for i in 1..2 {\n    print(Twice(i))\n}"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("outer: for i in 1..2 {\n    outer = i\n    print(outer)\n}"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("int F(int k) {\n    x = k: loop {\n        break 1\n    }\n\n    return x + k\n}\n\nprint(F(2))"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("outer: for i in 1..2 {\n    int outer = i\n    print(outer)\n}"));
+
+        // a field of the instance, which a method reads by its name alone (K7), is no variable, so a label of its name is no
+        // `label-shares-name` and is read first after `break` (assumed: the build's reading of Q7b)
+        Clean("class C {\n    int count = 5\n\n    pub int Run() {\n        x = count: loop {\n            break count - 1\n        }\n\n        return x + count\n    }\n}\n\nprint(C().Run())");
 
         // after `break` a name that no loop around it carries, in the function or the lambda being read, starts the value (C12, assumed:
         // the build's reading), the lambda's own variable `outer` under a loop outside it that carries the label `outer` among them (C7)
@@ -7491,7 +7505,8 @@ public sealed class CheckerTests
         Clean(pets + "Pet p = Cat(\"Tom\")\nint | Pet v = p\nprint(v)");
         Assert.Equal([(ErrorIds.TypeMismatch, 9)], Errors(pets + "union Small(Cat, Dog)\n\nPet | Small v = Cat(\"Tom\")\nprint(v)"));
 
-        // Q8 of the product pass (assumed): `==` between two `Pet`s compares as D9's unions do, and a `Pet` beside a `Cat` is `type-mismatch`;
+        // Q8 of the product pass of issue 720, comment 7373853594 (assumed): `==` between two `Pet`s compares as D9's unions do, and a `Pet`
+        // beside a `Cat` is `type-mismatch`;
         // Q11 (assumed): `Pet?` and `List<Pet>` as of any type (N1, T17)
         Clean(pets + "Pet a = Cat(\"Tom\")\nPet b = Dog(\"Rex\")\nprint(a == b)");
         Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(pets + "Pet a = Cat(\"Tom\")\nprint(a == Cat(\"Tom\"))"));
@@ -7519,12 +7534,14 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.TypeMismatch, 21)], Errors(store + flat));
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 21)], Errors(store + "match Get(2) {\n    User u => print(u.Name)\n    StoreError e => match e {\n        NotFound => print(\"none\")\n    }\n}"));
 
-        // Q9 of the product pass (assumed): a union that lists a named union keeps it as one case, never spread into its cases
+        // Q9 of the product pass of issue 720, comment 7373853594 (assumed): a union that lists a named union keeps it as one case, never
+        // spread into its cases
         const string animals = "data Cat\ndata Dog\ndata Fish\n\nunion Pet(Cat, Dog)\nunion Animal(Pet, Fish)\n\nAnimal a = Cat\nstring s = match a {\n";
         Clean(animals + "    Pet => \"pet\"\n    Fish => \"fish\"\n}\nprint(s)");
         Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(animals + "    Cat => \"cat\"\n    else => \"other\"\n}\nprint(s)"));
 
-        // the build's readings (assumed: Q3 of the product pass of issue 39, comment 7394845821): a case goes into a named union a union
+        // the build's readings (the owner, 2026-12-04, issue 39, comment 7406616704, Q3 of the product pass of comment 7394845821, "Allowed,
+        // as the build runs it"): a case goes into a named union a union
         // lists, two levels down too, a case of a union too, and a case listed in the union itself first; that fit ranks with widening, so
         // a case two places take is `type-mismatch` for a value and `unlisted-case` for a case passed on; a written type that names a case
         // of the call beyond the success keeps the call's cases, one it lists only inside a named union going into it
@@ -7534,9 +7551,14 @@ public sealed class CheckerTests
         Clean(levels + "int | NotFound F() => NotFound\n\nint | NotFound | StoreError H() {\n    x = F()\n    return x\n}\n\nprint(H() else {\n    else => 0\n})");
         const string twice = "data Cat\ndata Dog\ndata Bird\ndata X\n\nunion A(Cat, Dog)\nunion B(Cat, Bird)\nunion Small(short, X)\n\n";
         Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(twice + "int | A | B v = Cat\nprint(v)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(twice + "short s = 1\nstring | int | Small v = s\nprint(v)"));
         Assert.Equal([(ErrorIds.UnlistedCase, 13)], Errors(twice + "int | Cat F() => Cat\n\nint | A | B H() {\n    x = F()\n    return x\n}\n\nprint(H() else {\n    else => 0\n})"));
         Assert.Equal([(ErrorIds.UnlistedCase, 13)], Errors(twice + "bool | short G() => true\n\nstring | int | Small H() {\n    b = G()\n    print(b)\n    return \"ok\"\n}\n\nprint(H() else {\n    else => \"\"\n})"));
         Clean("data User\ndata NotFound\ndata Rejected\ndata Other\n\nunion StoreError(Rejected, Other)\n\nUser | NotFound | Rejected F() => Rejected\n\nUser | NotFound | StoreError H() {\n    User | NotFound | StoreError v = F()\n    return v\n}\n\nprint(H() else {\n    else => User\n})");
+
+        // a case of the call that such a written type neither names nor holds inside a named union makes it `type-mismatch`, as O4's
+        // type that lists only some of the cases, though the function's result lists the case
+        Assert.Equal([(ErrorIds.TypeMismatch, 12)], Errors("data User\ndata NotFound\ndata Rejected\ndata Other\ndata Busy\n\nunion StoreError(Rejected, Other)\n\nUser | NotFound | Rejected | Busy F() => Busy\n\nUser | NotFound | StoreError | Busy H() {\n    User | NotFound | StoreError v = F()\n    return v\n}\n\nprint(H() else {\n    else => User\n})"));
 
         // D23: a call whose result is a named union gives it whole, so a written union keeps none of its cases (Q5); a call of `Cat | Dog`
         // with the same written type keeps them, the control
@@ -7551,9 +7573,9 @@ public sealed class CheckerTests
     {
         // D24 (the owner, 2026-12-03, issue 720, Q1, "Nominal, with methods", and comment 7374070073, Q2, "match on this"): a method reaches the
         // case by `match this`, which covers every case (O8), and calls another method of the union by its name alone; a method without `pub`
-        // is visible inside the union alone (F9); no member common to every case is a member of the union, `type-mismatch` (assumed: the
-        // id, which no answer named), and a member some cases have, or none, gets that one id (assumed: Q4 of the product pass of issue
-        // 39, comment 7394845821, the build's reading); `Count = 1` inside the method `Count` declares a name visible already (V9)
+        // is visible inside the union alone (F9); no member common to every case is a member of the union, and it and a member some cases
+        // have, or none, get one id, `type-mismatch` (the owner, 2026-12-04, issue 39, comment 7406616704, Q4 of the product pass of comment
+        // 7394845821, "Build's reading stated, one id"); `Count = 1` inside the method `Count` declares a name visible already (V9)
         const string pets = "data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"{Secret()} {this.Title()}\"\n}\n\n";
         Clean(pets + "Pet p = Cat(\"Tom\")\nprint(p.Title())\nprint(p.Both())");
         Assert.Equal([(ErrorIds.NotVisible, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Secret())"));
@@ -7564,9 +7586,11 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 5)], Errors("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n    }\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Redeclared, 6)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Count() {\n        Count = 1\n        return 1\n    }\n}\n\nprint(1)"));
 
-        // the union holds one value and no field (assumed: `syntax`), and a method has a body (K7, F2); a `mut` method, a `static` one and one
-        // named `Text`, whose text is its case's (Q8 of the product pass, assumed), are `not supported`, the members whose reading D24 leaves
-        // open; a use of a member refused where it is declared, read or called, carries no error of its own (E1)
+        // the union holds one value and no field (assumed: `syntax`), and a method has a body (K7, F2); a `mut` method, a `static` one, one
+        // named `Text`, whose text is its case's (Q8 of the product pass of issue 720, comment 7373853594, assumed), and one with another word
+        // but `pub` are `not supported`, as the build reads them (D24; Q4 of comment 7394845821, "Build's reading stated, one id", the owner's
+        // answer of comment 7406616704), each refusal of a word naming its reason; a use of a member refused where it is declared, read or
+        // called, carries no error of its own (E1)
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int count = 0\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Size()\n}\n\nprint(1)"));
         NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nprint(1)");
@@ -7577,6 +7601,9 @@ public sealed class CheckerTests
         NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub string Text() => \"t\"\n}\n\nPet p = Cat\nprint(p.Text())");
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int Legs = 4\n}\n\nPet p = Cat\nprint(p.Legs)\nprint(p.Legs())"));
         NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual override string Name() => \"x\"\n}\n\nprint(1)");
+        Assert.Equal(["5: the modifier `mut` of a method of a named union, whose methods read its value and never change it (D24)"], NotSupported("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub mut void Touch() {\n    }\n}\n\nprint(1)"));
+        Assert.Equal(["5: the modifiers `virtual` and `override` of a method of a named union, which takes no word but `pub` (D24)"], NotSupported("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual override string Name() => \"x\"\n}\n\nprint(1)"));
+        Assert.Equal(["5: the modifiers `mut` and `virtual` of a method of a named union, which takes no word but `pub` (D24)"], NotSupported("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual mut void Touch() {\n    }\n}\n\nprint(1)"));
     }
 
     [Fact]
@@ -7600,10 +7627,12 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Redeclared, 4)], Errors("data Cat\ndata Dog\n\nunion Cat(Dog, int)\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("extern \"C\" union Pet(int, string)\n\nprint(1)"));
 
-        // the build's readings (assumed: Q4 of the product pass of issue 39, comment 7394845821): a case listed after its first listing is
-        // `union-case-twice` at each such listing, and that union no `union-one-case`; a union of one case that lists itself is both errors;
-        // a union off a cycle that lists one on it gets no error of its own but `union-one-case` where that is its one case; a type listed
-        // beside a named union that holds it is listed once; type arguments on a refused union carry no error of their own (E1)
+        // the build's places (the owner, 2026-12-04, issue 39, comment 7406616704, Q26 of comment 7396994317, "The build's places, stated"):
+        // a case listed after its first listing is `union-case-twice` at each such listing, and that union no `union-one-case`; a union of
+        // one case that lists itself is both errors, `union-one-case` first (assumed: the order, the build's); a union off a cycle that lists
+        // one on it gets no error of its own but `union-one-case` where that is its one case; a type listed beside a named union that holds
+        // it is listed once (Q4 of comment 7394845821, "Build's reading stated, one id"); type arguments on a refused union carry no error of
+        // their own (E1)
         Assert.Equal([(ErrorIds.UnionCaseTwice, 3)], Errors("data Cat\n\nunion Pet(Cat, Cat)\n\nprint(1)"));
         Assert.Equal([(ErrorIds.UnionCaseTwice, 7), (ErrorIds.UnionCaseTwice, 8)], Errors("data Cat\ndata Dog\n\nunion Pet(\n    Cat,\n    Dog,\n    Cat,\n    Cat\n)\n\nprint(1)"));
         Assert.Equal([(ErrorIds.UnionOneCase, 1), (ErrorIds.UnionCycle, 1)], Errors("union Pet(Pet)\n\nprint(1)"));
@@ -7612,12 +7641,13 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UnionOneCase, 3)], Errors("data Cat\n\nunion Pet(Cat)\n\nPet<int> p = Cat\nprint(p)"));
         Assert.Equal([(ErrorIds.Syntax, 6)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog)\n\nPet<int> p = Cat\nprint(p)"));
 
-        // the build's readings (assumed: Q4 of that comment): a case is a type of any kind but those `not supported` here, and a named union
-        // takes `pub`, as a `data` type does
+        // the build's readings (Q4 of comment 7394845821, "Build's reading stated, one id"): a case is a type of any kind but those
+        // `not supported` here, and a named union takes `pub`, as a `data` type does
         Clean("data Cat(string Name)\nclass Kennel {\n    pub int Size = 1\n}\nenum Plan { Free, Pro }\n\nunion Num(int, string)\nunion Many(Cat, List<int>, Map<string, int>, Kennel, Plan, Num)\n\nNum n = 5\nprint(n)");
         Clean("data Cat\ndata Dog\n\npub union Pet(Cat, Dog)\n\nPet p = Cat\nprint(p)");
 
         // a generic named union follows T17 (assumed), and is `not supported`; so are a nullable case, a case written with `|` and `void`
+        // (Q4 of comment 7394845821)
         NotSupportedAt(1, "D22", "union Option<T>(T, int)\n\nprint(1)");
         NotSupportedAt(4, "N1, D9", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog?)\n\nprint(1)");
         NotSupportedAt(3, "D22, D9", "data Cat\n\nunion Pet(Cat, int | string)\n\nprint(1)");
@@ -10230,17 +10260,22 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UsedAfterMove, 10)], Errors(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)));
         Assert.Equal([(ErrorIds.MoveReachable, 9)], Errors(box + "int F(Box p) {\n    parallel {\n        v = Take(move p)\n        w = 1\n    }\n\n    return v + w\n}\n\nprint(F(Box(1)))\n"));
 
-        // a read with neither word in a statement written before the moving one is `capture-needs-word` and `used-after-move` at that
-        // read, in that order, and of three statements that write `move` of one variable the first written takes it, each other `move`
-        // being `used-after-move` at its line (assumed: the build's order, Q10 of the product pass of issue 39, comment 7394845821)
+        // a read with neither word, of a variable whose value needs one, in a statement written before the moving one is
+        // `capture-needs-word` and `used-after-move` at that read, in that order, while a read of a variable whose value needs no word, or
+        // one in a statement written after the moving one, is `used-after-move` alone, and of three statements that write `move` of one
+        // variable the first written takes it, each other `move` being `used-after-move` at its line (Z5, the owner, 2026-12-04, issue 39,
+        // comment 7406616704, Q10 of the product pass of comment 7394845821, "The build's order, stated")
         Assert.Equal([(ErrorIds.CaptureNeedsWord, 9), (ErrorIds.UsedAfterMove, 9)], Errors(block.Replace("@", "    w = b.N\n    v = Take(move b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 10)], Errors(block.Replace("@", "    v = Take(move b)\n    w = b.N\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 5)], Errors("int Total(move List<int> items) => items.Count\n\nxs = [1, 2]\nparallel {\n    w = xs.Count\n    v = Total(move xs)\n}\nprint(v + w)\n"));
         Assert.Equal([(ErrorIds.UsedAfterMove, 10), (ErrorIds.UsedAfterMove, 11)], Errors(box + "b = Box(1)\nparallel {\n    v = Take(move b)\n    w = Take(move b)\n    y = Take(move b)\n}\nprint(v + w + y)\n"));
-        Assert.Contains("`b` is used after `move b` at line 9", ErrorText(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)), StringComparison.Ordinal);
 
-        // a bare read's `capture-needs-word` names both words
-        var bare = ErrorText(block.Replace("@", "    v = b.N\n    w = 1\n", StringComparison.Ordinal));
-        Assert.Contains("`copy`", bare, StringComparison.Ordinal);
-        Assert.Contains("`move`", bare, StringComparison.Ordinal);
+        // the second `move`'s error names the line of the first, as the row of `used-after-move` states ("naming the line of each such
+        // `move`", U12, Z5); no other word of its text is pinned, which stays free (E2)
+        Assert.Contains("line 9", ErrorText(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)), StringComparison.Ordinal);
+
+        // a bare read is `capture-needs-word` at its line, its text free (E2)
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(block.Replace("@", "    v = b.N\n    w = 1\n", StringComparison.Ordinal)));
     }
 
     [Fact]

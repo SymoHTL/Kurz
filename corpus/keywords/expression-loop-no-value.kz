@@ -3,7 +3,7 @@
 // rules: J11, C11
 
 // a use as an expression whose template ends in a `loop` none of whose breaks gives a value is a `loop` with no value used as a
-// value, `syntax` at the line where the use starts, and the template's declaration reports nothing (C11, O10)
+// value, `syntax` at the line where the use starts, and the template's declaration reports nothing (J11, C11)
 keyword spin <block body> {
     loop {
         body

@@ -9,7 +9,7 @@ Cart Grow(move Cart c) {
     return c
 }
 
-// a block inside a statement takes the instance with `move` from the statement, which takes it from the code around the block, and gives it back changed
+// a block inside a statement takes the instance with `move` through the statement, which takes it with `move` from the code around the block, and gives it back changed, the copy this build takes in a statement, a limit of Z5 the output does not tell from the instance
 cart = Cart(2)
 parallel {
     parallel {

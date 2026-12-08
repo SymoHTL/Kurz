@@ -46,8 +46,8 @@ edit of pull request 716's description and its Ready, sent back to back, started
 attempt 1, created in the same second, and the runs API names no action of the event, `edited` or
 `ready_for_review`. Their run numbers, 3743 and 3744, and their run ids put 47021004332 last, while
 the ids of their check runs put it first, 143962379970 against 143962380073, both started at
-02:36:03 (read 2026-12-03 with `gh api repos/SymoHTL/Kurz/actions/runs/<id>` and `gh api
-repos/SymoHTL/Kurz/commits/182277d8/check-runs?check_name=gates`). The one record of the order the
+02:36:03 (read 2026-12-03 with `gh api repos/{owner}/{repo}/actions/runs/<id>` and `gh api
+repos/{owner}/{repo}/commits/182277d8/check-runs?check_name=gates`). The one record of the order the
 merge reads is 719's: its dry run read the `gates` check run created last, 144040673767 of the Ready's
 run 47044462621, started at 05:41:55, five seconds after 144040637318 of the edit's run 47044451737,
 and there the run numbers, the run ids and the ids of the check runs all put the Ready's run last
@@ -78,5 +78,6 @@ review cap needs it green (`CLAUDE.md`, the rule on merging over red), and the d
 - A cancelled run of `gates` or `compiler-windows` on a head whose earlier run of the same name
   passed: run `gh run rerun <id>` once for each cancelled run, and read each run's end before the
   merge. On 711 both such runs ended cancelled again, for a cause no record names, and the pull
-  request merged at a new head after it took `main` again: where a rerun ends cancelled, read what
-  cancelled it before a second rerun.
+  request merged at a new head after it took `main` again: where a rerun ends cancelled, look for a
+  newer head or a newer set on the same head first (`gh run list --commit <sha>`), and where there is
+  neither, take `main` again, as 711 did, rather than a second rerun.

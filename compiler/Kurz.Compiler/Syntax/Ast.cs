@@ -265,8 +265,16 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
     /// <summary>
     /// J5: the fresh names the type slots of the keyword take in the block a use fills, <c>K_3</c> for <c>&lt;type K&gt;</c>, each the type the
     /// checker infers there from the expression slots whose types name it (record section 9, issue 713, Q9 (a)); empty for any other block.
+    /// A diagnostic names such a name as the template wrote it, <c>K</c>, as it does every fresh name (the parser's <c>HandTaken</c>, J7).
     /// </summary>
     public IReadOnlyList<string> TypeSlots { get; init; } = [];
+
+    /// <summary>
+    /// J7: a block a use gives its keyword, placed where its block slot stands in the expansion, which is code around the use and not the
+    /// template's own, so that it reads a slot of a part left out of the template around the use as that template does (record section 9,
+    /// the owner, 2026-12-04, issue 713, comment 7406714338, Q29); false for any other block.
+    /// </summary>
+    public bool Given { get; init; }
 }
 
 /// <summary>

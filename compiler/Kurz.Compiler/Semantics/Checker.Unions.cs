@@ -225,7 +225,8 @@ public sealed partial class Checker
         { Property: true } => "a property of a named union (D24, K7)",
         { Name: "Equals" or "GetHashCode" or "Text" } => $"a method named `{f.Name}` of a named union, whose value compares and reads as its case's (D24, D9, A4)",
         _ when (f.Modifiers & Modifiers.Static) != 0 => "a `static` method of a named union (D24, K19)",
-        _ when (f.Modifiers & ~Modifiers.Pub) != 0 => $"{ModifierWords(f.Modifiers & ~Modifiers.Pub)} of a method of a named union, whose value its methods read and never change (D24)",
+        _ when (f.Modifiers & ~Modifiers.Pub) == Modifiers.Mut => "the modifier `mut` of a method of a named union, whose methods read its value and never change it (D24)",
+        _ when (f.Modifiers & ~Modifiers.Pub) != 0 => $"{ModifierWords(f.Modifiers & ~Modifiers.Pub)} of a method of a named union, which takes no word but `pub` (D24)",
         _ when f.TypeParameters.Count > 0 => "a method with type parameters of its own (section 4, T19)",
         _ => null,
     };

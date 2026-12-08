@@ -1,0 +1,11 @@
+// expect: output
+// | 3
+// rules: C12
+
+// after the label of a `break` the rest of the statement is its value, so that `break outer(3)` gives the loop `outer` 3 (C12)
+x = outer: loop {
+    loop {
+        break outer(3)
+    }
+}
+print(x)

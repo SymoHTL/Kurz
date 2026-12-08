@@ -501,7 +501,9 @@ public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadO
 /// variables from before the block it reads, in the order of their first read, which it takes as copies (section 6, "Copy in, take
 /// over out"), the variables it declares at its own level, which stand after the block (Z2), and those of its captures it takes with
 /// <c>move</c>, whose instance the language hands it with no copy (Z5; section 6, "Reads and memory", the owner, 2026-12-03, issue 717,
-/// comment 7372016977, "No copy, as Rust"), which the emitter copies outside the top-level code, a limit of this build.
+/// comment 7372016977, "No copy, as Rust"), which the build copies where an actor runs the code around the block, in the code of an
+/// actor and in the code of a statement, a block nested in a statement and a function a statement calls among it, a limit of this build
+/// (Z5).
 /// </summary>
 public sealed record ParallelStatement(IReadOnlyList<VariableSymbol> Captures, IReadOnlyList<VariableSymbol> Declares, IReadOnlySet<VariableSymbol> Moves);
 
