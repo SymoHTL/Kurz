@@ -80,3 +80,21 @@ frees, made after a wait or a call that lets the scheduler run, names its keeper
 worker threads. `RunTests` holds this read: it runs `parallel/nested-beside.kz` on one thread, its
 header's `// threads: 1`, under the fenced allocator; on `main` before the change that program ended
 with the exit code 139 there, and with the change it prints 3 under both allocators.
+
+The allocator's list of the frees a heap defers is such a read too. On 2026-12-08 the job
+`compiler-windows` ended a case of pull request 741 with the exit code 139, under both allocators: a
+`retry` whose first run crashes, in a statement of a `parallel` block that takes an instance with
+`move`. In the top-level code such a statement takes the instance with no copy, and its heap defers
+every free of a block of another heap, each waiting on a list that the code around the block walks
+once the statement ended (`std.HeapDefers`, `std.HeapDeferred`). On one thread `Fell` made the copy
+of a crash that an `attempt` takes in the own heap of the actor that waits, for a statement the heap
+of its child, while the statement's code runs in the statement's heap. The code's free of that copy
+(`PendingLeft`) was a block of another heap and waited on the list; the child ended and freed its
+heap; the code around the block walked the list through the freed block. On worker threads the wait
+copies the crash into the heap its code runs in (`PendingAdopted`), so that the free defers nothing.
+`Fell` makes the copy in the heap the reply holds, the one the code that waits runs in, as a result
+crosses on one thread (`ResultHeap`), kept by the reply with no answer. `RunTests` holds it:
+`actors/attempt-move-retry-in-statement.kz` runs on one thread under both allocators, and ended
+with the exit code 139 under both before the change. The list takes a block of any heap but the
+statement's: a block of a heap that ends before the code around the block walks the list is this
+defect again.

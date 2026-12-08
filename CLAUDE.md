@@ -516,8 +516,13 @@ Gate: review rule "rules for sessions".
   the process or the hold of the actor keeps such a block; on one thread a reply with no answer keeps its
   message, and `Answer` reads the chain only then
   ([knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md](knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md)).
+  The list of the frees a statement's heap defers is such a read: the copy of a crash that an `attempt` in
+  the statement takes stood in the heap of the statement's child, its free waited on that list, and the code
+  around the block walked the list after the child's end, found on 2026-12-08 (pull request 741); `Fell`
+  makes that copy in the heap the code that waits runs in, which the reply with no answer keeps.
   Gate: `compiler-tests` (`RunTests`, which runs `parallel/nested-beside.kz` on one thread under the fenced
-  allocator) for that read; another read of such a block: review rule "compiler".
+  allocator, and `actors/attempt-move-retry-in-statement.kz` on one thread under both) for those reads;
+  another read of such a block: review rule "compiler".
 
 ### A public repository
 

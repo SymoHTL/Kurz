@@ -8215,6 +8215,53 @@ parallel {
 print(n + m)
 ```
 
+Case: [actors/attempt-move-retry-in-statement.kz](../corpus/actors/attempt-move-retry-in-statement.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c, int run) {
+    print("run {run} reads {c.Items}")
+    c.Items = c.Items + 1
+    if run < 2 {
+        throw "run {run} fails"
+    }
+
+    return c.Items * 100
+}
+
+int Take(move Cart c) {
+    return c.Items
+}
+
+int Fail() {
+    throw "fails"
+}
+
+// on one thread: a statement of a `parallel` block that takes `other` with `move`, in the top-level code with no copy, and whose
+// `retry` crashes in its first run; the crash's copy stands in the statement's heap, which the code around the block takes over,
+// and in no heap that the end of the statement's child frees
+other = Cart(4)
+parallel {
+    n = retry 2 as k {
+        Grow(move other, k)
+    } else {
+        -1
+    }
+    m = 1
+}
+print(n + m)
+
+// so too the crash of the block of an `attempt` in a statement that takes `third` with `move`
+third = Cart(6)
+parallel {
+    p = attempt { Fail() } else {
+        Crashed c => 0
+    } + Take(move third)
+    q = 1
+}
+print(p + q)
+```
+
 Case: [actors/attempt-move-in-retry.kz](../corpus/actors/attempt-move-in-retry.kz)
 ```kurz
 class Cart(mut int Items)
