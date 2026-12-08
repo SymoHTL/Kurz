@@ -46,6 +46,7 @@ public sealed class CorpusTests
         ErrorIds.KeywordPlace, // J11: the parser reads where a use stands from its template's shape
         ErrorIds.KeywordEntry, // J12: the parser reads where a use that adds to a list stands, and the list's declaration
         ErrorIds.LabelNotLoop, // C12: the parser reads what a label stands before
+        ErrorIds.UnknownLint, // E7: the parser reads the ids after `allow`
     ];
 
     /// <summary>
@@ -186,8 +187,9 @@ public sealed class CorpusTests
         Assert.Equal(errors.Count + unsupported.Count + lints.Count, diagnostics.Items.Count); // the three kinds, and no fourth one that the floors would count as read in full
         var lines = File.ReadAllLines(Path.Combine(Root, "corpus", relativePath));
         Assert.All(lints, l => Assert.True(
-            l.Id == "md5-insecure" && Regex.IsMatch(lines[l.Line - 1], @"(?<![\w.])Md5\.(Hash|New)\("),
-            $"{relativePath}: `{l}` is no `md5-insecure` on a line that calls `Md5.Hash` or `Md5.New` (H5)"));
+            (l.Id == "md5-insecure" && Regex.IsMatch(lines[l.Line - 1], @"(?<![\w.])Md5\.(Hash|New)\("))
+            || (l.Id == "move-copies" && Regex.IsMatch(lines[l.Line - 1], @"\bmove \w")),
+            $"{relativePath}: `{l}` is no `md5-insecure` on a line that calls `Md5.Hash` or `Md5.New` (H5), nor `move-copies` on a line that writes `move` (U47, J14)"));
         if (unsupported.Count > 0)
         {
             Assert.True(header.Rules.Any(OutsideTheChecker) || UnsupportedByConstruct.ContainsKey(relativePath),

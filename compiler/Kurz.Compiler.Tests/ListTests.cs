@@ -5822,6 +5822,237 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         Ran(BuildAndRun(parallelStopRoot, fenced, "parallel-stop-root-fenced"), 1, ["[1, 2]"], "error: call-timeout at program.kz:10\n");
+        // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow Z5"; the copy of a shared instance draws no warning
+        // in this build, where AM5's answer gives it the warning of issue 736): an instance the block of an `attempt` takes with `move`, read
+        // and changed in the child after the caller's variable ended where the block starts and let go of it, from a variable of a function,
+        // from one whose list a parameter holds too, which the child takes whole, from a parameter written `move`, and from a variable a loop
+        // assigns again after each `attempt`
+        const string attemptMove = """
+            class Cart(mut int Items, List<int> Marks)
+
+            int Grow(move Cart c) {
+                c.Items = c.Items + 1
+                return c.Items * 10 + c.Marks.Count
+            }
+
+            int Count(Cart c) => c.Items + c.Marks.Count
+
+            int Local() {
+                cart = Cart(1, [5, 6])
+                n = attempt { Grow(move cart) } else {
+                    Crashed c => -1
+                }
+
+                return n
+            }
+
+            int Shared(List<int> marks) {
+                cart = Cart(3, marks)
+                n = attempt { Count(move cart) } else {
+                    Crashed c => -1
+                }
+
+                return n + marks.Count
+            }
+
+            int Handed(move Cart cart) {
+                n = attempt { Grow(move cart) } else {
+                    Crashed c => -1
+                }
+
+                return n
+            }
+
+            int Rounds() {
+                mut total = 0
+                mut cart = Cart(0, [])
+                for i in 0..<3 {
+                    n = attempt { Grow(move cart) } else {
+                        Crashed c => -1
+                    }
+
+                    total = total + n
+                    cart = Cart(i, [i])
+                }
+
+                return total + cart.Items
+            }
+
+            print(Local())
+            kept = [1, 2, 3]
+            print(Shared(kept))
+            print(kept)
+            print(Handed(move Cart(7, [])))
+            print(Rounds())
+
+            """;
+        Ran(BuildAndRun(attemptMove, fenced, "attempt-move-fenced"), 0, ["22", "9", "[1, 2, 3]", "80", "44"], "");
+        // the same in a method of an actor, whose moved instance holds the list of a field of the actor: the child takes it whole, and the
+        // caller's variable lets go of the instance and not of the list the field holds, which the method reads after the `attempt`
+        const string attemptMoveActor = """
+            class Cart(mut int Items, List<int> Marks)
+
+            int Grow(move Cart c) {
+                c.Items = c.Items + 1
+                return c.Items * 10 + c.Marks.Count
+            }
+
+            actor Shop {
+                mut Cart box = Cart(1, [1, 2])
+                mut int total = 0
+
+                pub int Go() {
+                    cart = Cart(box.Items, box.Marks)
+                    n = attempt { Grow(move cart) } else {
+                        Crashed c => -1
+                    }
+
+                    total = total + n
+                    return total + box.Items + box.Marks.Count
+                }
+
+                pub List<int> Marks() => box.Marks
+            }
+
+            s = spawn Shop()
+            print(s.Go())
+            print(s.Go())
+            print(s.Marks())
+
+            """;
+        Ran(BuildAndRun(attemptMoveActor, fenced, "attempt-move-actor-fenced"), 0, ["25", "47", "[1, 2]"], "");
+        // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM6 and AM8, "Chained block to block"): an instance handed on
+        // from block to block, read and changed in the inner child after the caller's variable ended where the outer block starts and the
+        // outer child handed it on, through an `attempt` in an `attempt`, whose instance holds the list a parameter holds too, which each
+        // level takes whole, through a statement of a `parallel` block in an `attempt`, and through an `attempt` in a statement; and (AM4, "A
+        // copy for each run") an instance the body of a `retry` reads as `copy`, which the caller's variable keeps and reads after it; and
+        // (comment 7408462055, Q1, Q2 and Q3) through three `attempt`s, in the body of a `retry` inside the block of an `attempt`, which
+        // copies from the instance the block took, and in an `attempt` inside the body of a `retry`, which takes that run's copy
+        const string attemptMoveChain = """
+            class Cart(mut int Items, List<int> Marks)
+
+            int Grow(move Cart c) {
+                c.Items = c.Items + 1
+                return c.Items * 10 + c.Marks.Count
+            }
+
+            int Nested(List<int> marks) {
+                cart = Cart(1, marks)
+                n = attempt {
+                    w = attempt { Grow(move cart) } else {
+                        Crashed c => -1
+                    }
+
+                    return w + 100
+                } else {
+                    Crashed c => -1
+                }
+
+                return n + marks.Count
+            }
+
+            int InParallel() {
+                cart = Cart(2, [7])
+                n = attempt {
+                    parallel {
+                        w = Grow(move cart)
+                        z = 1
+                    }
+
+                    return w + z
+                } else {
+                    Crashed c => -1
+                }
+
+                return n
+            }
+
+            int InStatement(move Cart cart) {
+                parallel {
+                    n = attempt { Grow(move cart) } else {
+                        Crashed c => -1
+                    }
+                    m = 5
+                }
+
+                return n + m
+            }
+
+            int Retried() {
+                cart = Cart(5, [1])
+                v = retry 2 as k {
+                    Grow(move cart) + k
+                } else {
+                    -1
+                }
+
+                return v + cart.Items + cart.Marks.Count
+            }
+
+            int Deep(List<int> marks) {
+                cart = Cart(1, marks)
+                n = attempt {
+                    w = attempt {
+                        u = attempt { Grow(move cart) } else {
+                            Crashed c => -1
+                        }
+
+                        return u + 1000
+                    } else {
+                        Crashed c => -1
+                    }
+
+                    return w + 100
+                } else {
+                    Crashed c => -1
+                }
+
+                return n + marks.Count
+            }
+
+            int RetriedInBlock() {
+                cart = Cart(4, [1, 2])
+                n = attempt {
+                    w = retry 2 as k {
+                        Grow(move cart) + k
+                    } else {
+                        -1
+                    }
+
+                    return w
+                } else {
+                    Crashed c => -1
+                }
+
+                return n
+            }
+
+            int BlockInRetry() {
+                cart = Cart(6, [3])
+                v = retry 2 as k {
+                    attempt { Grow(move cart) + k } else {
+                        Crashed c => -1
+                    }
+                } else {
+                    -1
+                }
+
+                return v + cart.Items + cart.Marks.Count
+            }
+
+            kept = [1, 2, 3]
+            print(Nested(kept))
+            print(kept)
+            print(InParallel())
+            print(InStatement(move Cart(3, [4, 4])))
+            print(Retried())
+            print(Deep(kept))
+            print(kept)
+            print(RetriedInBlock())
+            print(BlockInRetry())
+
+            """;
+        Ran(BuildAndRun(attemptMoveChain, fenced, "attempt-move-chain-fenced"), 0, ["126", "[1, 2, 3]", "32", "47", "68", "1126", "[1, 2, 3]", "53", "79"], "");
         // section 3, U12 (the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share big unbuilt"): the results of an actor's
         // methods, a string, a list of strings, a map, a data value and an instance, each a copy in the caller's heap, read after every
         // actor's heap was freed whole (EndingActors), so that no block of a freed heap is reachable from the top-level code

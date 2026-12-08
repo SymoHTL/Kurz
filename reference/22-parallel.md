@@ -181,19 +181,6 @@ Environment.Sleep(400ms)
 print("done")
 ```
 
-Case: [parallel/nested-beside.kz](../corpus/parallel/nested-beside.kz)
-```kurz
-// a `parallel` block in a statement beside another statement, on one thread: the second statement runs to its end while the code
-// around the block waits on the first, whose statement waits on its own block, and the wait on the second finds it answered
-parallel {
-    parallel {
-        a = 1
-    }
-    z = 2
-}
-print(a + z)
-```
-
 ### Z2 (assumed, §6) The block is no scope
 
 The block is no scope, unlike every other block (§3, "Lifetimes"): the variables its statements
@@ -286,21 +273,35 @@ as Rust"), and so is a read of it in another statement of the block, written bef
 after it *(assumed, §6: Q2 of the product pass of issue 717, comment 7373993787)*, while in the moving
 statement a read with neither word before its `move` is `capture-needs-word`, the word standing at each
 use *(assumed, §6: item 6 of the product pass of issue 717, comment 7373993787, a reading of the build)*.
-A read with neither word in a statement written before the moving one is `capture-needs-word` and
-`used-after-move` at that read, in that order, and of two statements that write `move` of one variable
-the one written first takes it, each other `move` being `used-after-move` at its line, naming the
-`move`s written before it *(assumed: the build's order, read by a probe, Q10 of the product pass of issue
-39, comment 7394845821)*. A block the moved
+A read with neither word, of a variable whose value needs one, in a statement written before the moving
+one is `capture-needs-word` and `used-after-move` at that read, in that order, while a read of a variable
+whose value needs no word, or one in a statement written after the moving one, is `used-after-move`
+alone, and of two statements that write `move` of one variable the one written first takes it, each
+other `move` being `used-after-move` at its line, naming the `move`s written before it (§6, the owner,
+2026-12-04, issue 39, comment 7406616704, Q10 of the product pass of comment 7394845821, "The build's
+order, stated", against another order; the question gave neither option a cost of its own). A `move` in
+a statement of a block nested in a statement, of a variable declared before the outer block, takes the
+variable through the outer statement, which takes it with `move` from the code around the outer block,
+so that the variable ends at the outer block *(assumed, §6: a reading of the build, which no answer
+named)*. A `move` in a statement of a block inside a loop, of a variable declared before the loop, is
+`used-after-move` at that `move` in a round after the first, as U12 reads a `move` in a loop's body that
+does not assign the variable again *(assumed, §6: the point of comment 6897444564 that the answers left
+standing, as U12 marks it)*. A block the moved
 instance shares with other code, its count above one, is deep-copied into the statement's heap at the
 block's start, what the instance holds alone moving with no copy (§6, "Reads and memory", comment
-7374631941, "Walk at start"). The moved instance's own block is such a block where its strong or weak
-count is more than one, held by a list, a field or a `weak` reference too: the statement changes a copy, the other
+7374631941, "Walk at start"). The moved instance's own block is such a block where a list, a field or a
+`weak` reference holds it too, its strong count then more than one or its weak count more than the one
+its strong counts hold together: the statement changes a copy, the other
 holder keeps the instance as it was, and a holder the moved value's region reaches is ended with the
 variable, so that a read of it after the block is `used-after-move` (U12) (§6, the owner, 2026-12-04,
 issue 39, comment 7406616704, Q14 of the product pass of comment 7394845821, "Copied whole, as built",
-against refused and kept in place). In such a copy a `weak` reference of the moved instance points at the
+against refused and kept in place). So of the holders of a block copied at the block's start, the
+instance's own or one it shares, those the moved value's region reaches are ended, and those it does not
+reach, values that cross with no word and so join no region (U12, §6, 2026-11-15, Q2), as a list of
+numbers or a string does, keep the block as it was and stand after the block *(assumed, §6: what the
+regions of U12 give the holders of a copied block, a reading of the build)*. In such a copy a `weak` reference of the moved instance points at the
 copy of its target, and reads `null` in the statement where the moved instance does not hold its target,
-while the target stays where it was (§6, the same comment, Q23 of comment 7396567255, "`null`, a rule of
+while the target stays where it was (§6, the owner, 2026-12-04, issue 39, comment 7406616704, Q23 of comment 7396567255, "`null`, a rule of
 Z5", against a walk of the weak references in place). A fall of the caller's actor while the statement runs waits for the statement's end (§6,
 "Reads and memory", comment 7374069728, "Fall waits, as Rust"), at the cost of a restart delayed by the
 rest of the statement's run, the actor running nothing meanwhile, and of `callee-crashed` for a call of
@@ -310,8 +311,7 @@ statement that does not end, which no answer named)*. Apart from the rule
 stand the limits of this build: it says `not supported` to a statement that names `this`, a
 field, a method or a property of the type around it, to a value that reaches a pointer or a view, and to
 a value no word makes cross or that the build does not copy, as it does for the block of an `attempt`
-(U47), and to `move` of the variable a `for` loop around the block declares, a variable declared before
-such a loop being `used-after-move` in a round after the first (U12); it hands the instance with no copy
+(U47), and to `move` of the variable a `for` loop around the block declares; it hands the instance with no copy
 in the top-level code alone, and in the code of an actor or of a statement of a `parallel` block, which
 runs as an actor's child, a block nested in a statement and a function a statement calls among it, whose
 fall's wait it does not build, it deep-copies what `move` takes into the statement's heap and lets go of
@@ -415,7 +415,7 @@ Case: [parallel/move-sibling-read.kz](../corpus/parallel/move-sibling-read.kz)
 ```kurz
 int Total(move List<int> items) => items.Count
 
-// one statement takes `xs` with `move`, and another statement of the block reads it: a list of numbers reaches no mutable instance and needs no word, so the read's one error is `used-after-move`
+// one statement takes `xs` with `move`, and another statement of the block reads it: a list of numbers reaches no mutable class instance, the value Z5 asks a word for, so the read's one error is `used-after-move`
 xs = [1, 2, 3]
 parallel {
     n = Total(move xs)
@@ -486,22 +486,21 @@ data Tree(int Key, Tree? Left)
 
 class Bag(mut List<int> Numbers, mut Map<string, int> Counts, mut Tool Kit, Tree Shape, Owner Boss, mut weak Owner? Keeper)
 
-int Use(move Bag b) {
+List<int> Use(move Bag b) {
     b.Numbers.Add(9)
     b.Counts["a"] = (b.Counts["a"] ?? 0) + 5
     b.Kit.Uses = b.Kit.Uses + 1
-    return b.Numbers.Count + (b.Counts["a"] ?? 0) + b.Kit.Uses + b.Shape.Key + (b.Keeper?.Name.Bytes.Count ?? 0)
+    return [b.Numbers.Count, b.Counts["a"] ?? 0, b.Kit.Uses, b.Shape.Key, b.Keeper?.Name.Bytes.Count ?? 0]
 }
 
-// the statement changes its copy of the list `xs` holds too, which keeps its items, and a map, an instance of a class with derived classes, a tree and a `weak` reference move with the instance
+// the statement changes its copy of the list `xs` holds too, which keeps its items, and a map, an instance of a class with derived classes, a tree and a `weak` reference move with the instance, each read into a place of its own of the list the statement gives
 xs = [1, 2]
 bag = Bag(xs, Map<string, int>(), Hammer(1, 4), Tree(7, null), Owner("ann"), null)
 bag.Keeper = bag.Boss
 parallel {
-    n = Use(move bag)
-    m = 0
+    terms = Use(move bag)
 }
-print(n + m)
+print(terms)
 print(xs)
 ```
 
@@ -534,7 +533,7 @@ Cart Grow(move Cart c) {
     return c
 }
 
-// a block inside a statement takes the instance with `move` from the statement, which takes it from the code around the block, and gives it back changed
+// a block inside a statement takes the instance with `move` through the statement, which takes it with `move` from the code around the block, and gives it back changed, the copy this build takes in a statement, a limit of Z5 the output does not tell from the instance
 cart = Cart(2)
 parallel {
     parallel {
@@ -723,9 +722,26 @@ case, a program that prints the same on one thread and many (§6, "A target with
 2026-12-02, issue 39, comment 7348389166, "All still run (Recommended)", against the crash leaving at
 once, the statements after it never starting; the cost is the work of the statements after a crash on
 such a target, whose results nobody receives and whose effects stay, as the work of a running body after
-a failure is).
+a failure is). A run with `threads: 1` on a machine of many threads, as the runner runs a case marked
+`// threads: 1` (chapter 0), counts as a target with one thread (§6, "A target with one thread", the
+owner, 2026-12-04, issue 39, comment 7406616704, Q5 of the product pass of comment 7404855596, "It counts
+as one", against a `No case:` line here with the case of such a run under Z1; the question gave neither
+option a cost of its own), and there a statement that waits, on a `parallel` block of its own among it,
+lets the statements after it run meanwhile, one at a time *(assumed, §6: a reading of the build, which no
+answer named)*.
 
-No case: a case is built for the machine the runner runs on, which has more than one thread.
+Case: [parallel/nested-beside.kz](../corpus/parallel/nested-beside.kz)
+```kurz
+// a `parallel` block in a statement beside another statement, on one thread: the second statement runs to its end while the code
+// around the block waits on the first, whose statement waits on its own block, and the wait on the second finds it answered
+parallel {
+    parallel {
+        a = 1
+    }
+    z = 2
+}
+print(a + z)
+```
 
 ### Z9 (decided, §6) `xs.Parallel()` and its members
 

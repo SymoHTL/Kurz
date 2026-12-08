@@ -1,6 +1,6 @@
 ---
 name: a-block-another-thread-frees-is-read-under-what-keeps-it
-description: On the worker threads of section 6 (U35), a block that another thread can free, an ended actor's first page, a message's heap of its own, the block of a call's message, is read only under what keeps it, the thread's epoch stored with its fence, the lock of the process or the hold of its actor; the build of pull request 666 met, on 2026-11-27, three reads outside all three and one race in a worker's count of itself as parked, each of which one thread never shows, and the runner and the suite on one thread pass over every one of them; on one thread a turn of the scheduler that a wait lets in frees too: the top-level code's wait read the chain of a `parallel` statement's message whose child had ended during the wait on a statement before it (issue 734, 2026-12-04), and reads it only while the reply has no answer since
+description: On the worker threads of section 6 (U35), a block that another thread can free, an ended actor's first page, a message's heap of its own, the block of a call's message, is read only under what keeps it, the thread's epoch stored with its fence, the lock of the process or the hold of its actor; the build of pull request 666 met, on 2026-11-27, three reads outside all three and one race in a worker's count of itself as parked, each of which one thread never shows, and the runner and the suite on one thread pass over every one of them; on one thread a turn of the scheduler that a wait lets in frees too: the top-level code's wait read the chain of a `parallel` statement's message whose child had ended during the wait on a statement before it (issue 734, 2026-12-04), and reads it only while the reply has no answer
 metadata:
   type: feedback
 ---
@@ -69,7 +69,7 @@ with no keeper, as if a message stood until its wait. It stands in the heap of t
 which ends after its one message and frees that heap (`ParallelNew`, `AttemptNew`). The first
 statement's child waited on its own block, so the scheduler ran the second statement's child to its
 end during the top-level code's wait on the first, and the wait on the second read a freed message.
-Without the fence the program printed 3, the bytes of the freed block still in place. The smallest
+With the plain allocator the program printed 3, the bytes of the freed block still in place. The smallest
 program and its controls are on issue 734: a nested block whose outer block holds it alone, and one
 level of `parallel`, end clean, since no statement's child ends before the code waits on it.
 
@@ -78,5 +78,23 @@ end, so an unanswered reply names a message whose heap stands. `Answer` reads th
 the reply has no answer, and its comment names that keeper. A read of a block that an actor's end
 frees, made after a wait or a call that lets the scheduler run, names its keeper on one thread as on
 worker threads. `RunTests` holds this read: it runs `parallel/nested-beside.kz` on one thread, its
-header's `// threads: 1`, under the fenced allocator; on `main` before the change that program ended
+header's `// threads: 1`, under the fenced allocator; on `main` before the change, at `b8a9ff9`, that program ended
 with the exit code 139 there, and with the change it prints 3 under both allocators.
+
+The allocator's list of the frees a heap defers is such a read too. On 2026-12-08 the job
+`compiler-windows` ended a case of pull request 741 with the exit code 139, under both allocators: a
+`retry` whose first run crashes, in a statement of a `parallel` block that takes an instance with
+`move`. In the top-level code such a statement takes the instance with no copy, and its heap defers
+every free of a block of another heap, each waiting on a list that the code around the block walks
+once the statement ended (`std.HeapDefers`, `std.HeapDeferred`). On one thread `Fell` made the copy
+of a crash that an `attempt` takes in the own heap of the actor that waits, for a statement the heap
+of its child, while the statement's code runs in the statement's heap. The code's free of that copy
+(`PendingLeft`) was a block of another heap and waited on the list; the child ended and freed its
+heap; the code around the block walked the list through the freed block. On worker threads the wait
+copies the crash into the heap its code runs in (`PendingAdopted`), so that the free defers nothing.
+`Fell` makes the copy in the heap the reply holds, the one the code that waits runs in, as a result
+crosses on one thread (`ResultHeap`), kept by the reply with no answer. `RunTests` holds it:
+`actors/attempt-move-retry-in-statement.kz` runs on one thread under both allocators, and ended
+with the exit code 139 under both before the change. The list takes a block of any heap but the
+statement's: a block of a heap that ends before the code around the block walks the list is this
+defect again.

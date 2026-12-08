@@ -2,10 +2,11 @@
 // | 2
 // | ContractFailed
 // | done
-// rules: I2, U21, U30
+// rules: I2, U30
 
-// the failed `requires` crashes the actor that runs the message, and its supervisor's block reads `ContractFailed` (I2, U30); the
-// restart keeps the inbox, which answers `Done` (U21)
+// the failed `requires` crashes the actor that runs the message (I2), and its supervisor's block reads `ContractFailed` (U30),
+// the crash rule that leaves the crash's log line out of what the case writes (E3); the restart, which keeps the inbox, and the
+// call of `Done` only wait for that crash
 actor Halver {
     pub void Half(int n) requires n % 2 == 0 {
         print(n / 2)

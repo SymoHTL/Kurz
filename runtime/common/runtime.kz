@@ -10039,12 +10039,23 @@ void Fell(byte* state, byte* header, bool hasText, byte* id, long idCount, byte*
         byte* policy = *Ptr<byte*>(taker - 80)
         if policy == taker {
             // U46, U50: the child of an `attempt`, whose policy word names its own state (`AttemptNew`): the crash's
-            // copy, the thrown value's among it, made in the heap of the parent as a block's is (`Pending`), in the
+            // copy, the thrown value's among it, made as a block's is (`Pending`), in the heap the code that waits
+            // runs in, which the reply holds at 80, as a result crosses (`ResultHeap`), in the
             // reply of the child's one message before its fall sets that reply `callee crashed`, which wakes the
             // parent (`Attempted`); the log line written as the crash reaches the parent, and the child ended, its
-            // heap and its stacks freed as a stopped actor's are
-            byte* message = Pending(taker, above, null, header, hasText, id, idCount, file, fileCount, line, from, count, number, slot, copy)
+            // heap and its stacks freed as a stopped actor's are. That heap is not always the parent's own: the code
+            // of a statement of a `parallel` block runs in the statement's heap (`ParallelHeapNew`), and where that
+            // heap defers the frees of other heaps' blocks (`std.HeapDefers`), a copy in the parent's own heap, which
+            // the parent's end frees, waited on its list, freed, for the code around the block to read
+            // (`std.HeapDeferred`). A reply with no answer keeps the frame it stands in and the heap that frame's
+            // code runs in; with no reply, the waiter fallen, the copy is the parent's heap's
             byte* reply = *Ptr<byte*>(*Ptr<byte*>(*Ptr<byte*>(taker - 8) + 328) + 16)
+            mut byte* into = above
+            if reply != null {
+                into = *Ptr<byte*>(reply + 80)
+            }
+
+            byte* message = Pending(taker, into, null, header, hasText, id, idCount, file, fileCount, line, from, count, number, slot, copy)
             if reply != null {
                 *Ptr<byte*>(reply + 88) = message
                 StopMarked(taker, reply)

@@ -86,7 +86,14 @@ public sealed partial class Checker
             case ListLiteral l when expected is not null && Types.IsError(expected):
                 foreach (var item in l.Items)
                 {
-                    CheckArgumentLoosely(item); // the type it stands for was the error, which was reported (E1)
+                    if (Unwrap(item) is ListLiteral)
+                    {
+                        CheckExpression(item, Types.Error); // its item type is the error too: `[]` of `[[]]`, which gave a type slot none (J5), adds no error of its own
+                    }
+                    else
+                    {
+                        CheckArgumentLoosely(item); // the type it stands for was the error, which was reported (E1)
+                    }
                 }
 
                 return Typed.Error;
@@ -669,8 +676,29 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        Report(ErrorIds.UnknownName, n.Line, $"no `{n.Name}` is visible here (V10)");
+        NothingVisible(n);
         return Typed.Error;
+    }
+
+    /// <summary>
+    /// V10: no <paramref name="n"/> is visible here, <c>unknown-name</c>. Where it is the name a use gives a name slot that its template reads,
+    /// standing on the use's line, the text names the use and the slot, once for the use (J7; record section 9, the owner, 2026-12-03, issue 713,
+    /// comment 7384769342, Q11; assumed: issue 713, Q37, comment 7399211727, V10's text with the slot's name).
+    /// </summary>
+    private void NothingVisible(NameExpression n)
+    {
+        if (slotReads.TryGetValue(n.Name, out var read) && read.Line == n.Line)
+        {
+            if (!read.Reported)
+            {
+                read.Reported = true;
+                Report(ErrorIds.UnknownName, n.Line, $"no `{n.Name}` is visible where this use of `{read.Word}` stands, the name it gives the slot `{read.Slot}`, which its template reads: declare `{n.Name}` before the use (J7, V10)");
+            }
+
+            return;
+        }
+
+        Report(ErrorIds.UnknownName, n.Line, $"no `{n.Name}` is visible here (V10)");
     }
 
     /// <summary>
@@ -1855,9 +1883,10 @@ public sealed partial class Checker
     /// <summary>
     /// F7, F11, F15: a lambda under the function type expected of it, or with its own type where its parameters are typed, or are
     /// <paramref name="given"/>, the types a call passes them, whose result the lambda's body gives (X8's <c>SortBy</c>); the block of
-    /// <paramref name="attempt"/> where it is one (U46).
+    /// <paramref name="attempt"/> where it is one (U46), which holds each variable it <paramref name="takes"/> with <c>move</c> as a region
+    /// of its own (U47 with Z5).
     /// </summary>
-    private Typed CheckLambda(LambdaExpression l, FunctionType? expected, bool atUnreadType = false, IReadOnlyList<KurzType>? given = null, AttemptExpression? attempt = null)
+    private Typed CheckLambda(LambdaExpression l, FunctionType? expected, bool atUnreadType = false, IReadOnlyList<KurzType>? given = null, AttemptExpression? attempt = null, IReadOnlyList<(VariableSymbol Variable, Argument Argument)>? takes = null)
     {
         var text = lambdaText; // T19, T33 (Q22): this lambda's, and no lambda's inside it
         lambdaText = null;
@@ -1923,8 +1952,9 @@ public sealed partial class Checker
             TypeParameters = outer.TypeParameters,
             Reserved = outer.Reserved,
             Known = Unchangeable(outer.Known), // N3 with F15: the lambda takes the values its variables have where it is made, and what was known of them; N9: not of a path a call can change before the lambda runs
-            Moves = MoveState.Empty.With(moved: outer.Moves.Moved), // U12: what was moved where it is made; what it captures is outside its body
+            Moves = MoveState.Empty.With(moved: outer.Moves.Moved, tags: TakenRegions(takes)), // U12: what was moved where it is made; what it captures is outside its body, but what an `attempt`'s block takes with `move` (U47)
             Attempt = attempt,
+            Takes = takes is null ? null : new HashSet<VariableSymbol>(takes.Select(t => t.Variable), ReferenceEqualityComparer.Instance),
         };
         var parameters = new List<VariableSymbol>();
         foreach (var (p, type, move) in l.Parameters.Zip(parameterTypes, moves))

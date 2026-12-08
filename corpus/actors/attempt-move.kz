@@ -1,0 +1,26 @@
+// expect: output
+// | 3
+// | 5
+// rules: U47
+
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+int Count(Cart c) => c.Items + 1
+
+// `move` hands the block the instance `cart` holds and ends `cart` where the block starts, as at a statement of a
+// `parallel` block (Z5), whether the parameter it is given to is written `move` or not
+cart = Cart(2)
+n = attempt { Grow(move cart) } else {
+    Crashed c => 0
+}
+print(n)
+other = Cart(4)
+m = attempt { Count(move other) } else {
+    Crashed c => 0
+}
+print(m)

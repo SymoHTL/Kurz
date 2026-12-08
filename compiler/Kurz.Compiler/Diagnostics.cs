@@ -11,7 +11,7 @@ namespace Kurz.Compiler;
 /// a case expects. The checker gives it to a construct it does not read, and the emitter to one it does not lay out, a build for
 /// Windows to the calls on files and sockets and the reads of the command line, the environment and the clock among them (S11); a
 /// corpus case that gets one fails its theory unless the theory names the case or its rules lie outside the checker. A <see cref="DiagnosticKind.Warning"/>
-/// is a lint with its id, <c>md5-insecure</c> (H5) or <c>vouch-unneeded</c> (U59), which builds the program (design record, section 12, "Warning, build goes on").
+/// is a lint with its id, <c>md5-insecure</c> (H5), <c>vouch-unneeded</c> (U59) or <c>move-copies</c> (U47, J14) or <c>allow-unneeded</c> (E6), which builds the program (design record, section 12, "Warning, build goes on").
 /// </summary>
 public enum DiagnosticKind
 {
@@ -199,6 +199,7 @@ public static class ErrorIds
     public const string UnknownLabel = "unknown-label";
     public const string LabelNotLoop = "label-not-loop";
     public const string DuplicateLabel = "duplicate-label";
+    public const string LabelSharesName = "label-shares-name";
     public const string UnknownEscape = "unknown-escape";
     public const string StaticState = "static-state";
     public const string StaticMismatch = "static-mismatch";
@@ -234,6 +235,7 @@ public static class ErrorIds
     public const string ActorFieldPublic = "actor-field-public";
     public const string MutInMessage = "mut-in-message";
     public const string SendNeedsWord = "send-needs-word";
+    public const string ParamNotCrossing = "param-not-crossing";
     public const string UsedAfterMove = "used-after-move";
     public const string MoveReachable = "move-reachable";
     public const string MoveAtCall = "move-at-call";
@@ -251,6 +253,7 @@ public static class ErrorIds
     public const string KeywordEntryValue = "keyword-entry-value";
     public const string UnknownFormat = "unknown-format";
     public const string FormatMismatch = "format-mismatch";
+    public const string UnknownLint = "unknown-lint"; // E7: an id after `allow` that names no lint of LintIds
 
     /// <summary>L1 names this id in its rule and keeps it out of the table, which lists the ids cases expect: no corpus file can be a file that is not UTF-8.</summary>
     public const string InvalidSource = "invalid-source";
@@ -279,4 +282,17 @@ public static class LintIds
 
     /// <summary>U59: a <c>vouch</c> that covers no loop of calls that wait (U56), read with every <c>vouch</c> left out.</summary>
     public const string VouchUnneeded = "vouch-unneeded";
+
+    /// <summary>
+    /// U47, J14: a <c>move</c> in the body of a <c>retry</c> of a variable from outside it, which the body reads as <c>copy</c> for each
+    /// run (the owner, 2026-12-04, issue 519, comment 7406725057, AM4, "The copy warning"; the id, issue 736), a body inside a block that
+    /// took the variable and a block inside the body among it (comment 7408462055, Q2 and Q3).
+    /// </summary>
+    public const string MoveCopies = "move-copies";
+
+    /// <summary>E6: an id of an <c>allow</c> mark (E5) that silences no lint at its statement or its block.</summary>
+    public const string AllowUnneeded = "allow-unneeded";
+
+    /// <summary>E5, E7: every lint, the ids an <c>allow</c> mark takes and the text of <c>unknown-lint</c> names, in this order.</summary>
+    public static IReadOnlyList<string> All { get; } = [Md5Insecure, VouchUnneeded, AllowUnneeded];
 }

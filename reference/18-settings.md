@@ -14,7 +14,13 @@ settings file and no argument.
 A program names its settings type by the modifier `settings` before one `data` type,
 `settings data AppSettings(string Root, secret string SecretKey, string Address = "127.0.0.1:9000")`,
 and its code reaches the value by the name `settings`, `Serve(settings.Address)`, which the program
-does not declare, as it reaches `args` (S13) (§12, the owner, 2026-11-11, Q1 (a)). Every function and
+does not declare, as it reaches `args` (S13) (§12, the owner, 2026-11-11, Q1 (a)). A field marked
+`secret` holds a `Secret<T>` of its type (H8), `settings.SecretKey` a `Secret<string>`, read through
+`Declassify()` at each use, and its use in a branch or an index where no `Declassify()` gave its plain value
+is `secret-timing` (§12, the owner, 2026-12-04, issue 727, comment 7406735583, Q8 of comment 7395592718,
+"It holds a `Secret<T>`", against the field staying a plain value and against two words, one for each
+meaning; the cost is a `Declassify()` at each use of a setting that is no key, a password compared by
+`FixedTime.Equal` among them). Every function and
 method of every file sees `settings`, where the top-level statements alone see `args` (S13), and
 `settings` is no `mut` value: no code changes it, and a reload publishes a new value in its place
 (B9) (§12, the owner, 2026-11-12, the reading said back, and B9). A second type with the modifier in

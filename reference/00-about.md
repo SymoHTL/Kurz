@@ -8,12 +8,13 @@ and it stays that way until the owner has answered.
 It covers the sequential core, what a program without actors needs, the actors of one machine
 (chapter 19), a program's tests (chapter 20), the keywords a file declares, used where a statement
 stands (chapter 21), the `parallel` block and the parallel view (chapter 22), and a function's contracts,
-`requires` and `ensures`, of which chapter 23 holds their check when the program runs. The rest of actors, distribution, keywords, jobs,
+`requires` and `ensures`: chapter 23 holds their forms, where they stand, the compile errors they raise and their check
+when the program runs, and not their proof. The rest of actors, distribution, keywords, jobs,
 `mock`, the test's clock and the cluster test, of which chapter 20 holds only the rules that read
 their forms, answer `not supported` and state what the record decides of them (Y8 to Y10), packages, clients
 and what the build proves, the proof of `requires` and `ensures` and the build report among it, the mark
-`proved`, invariants, laws and tests with parameters (sections 6, 7 and 9 to 13 of the record) are outside it. No rule of this reference reads those forms of
-what the build proves: the build reads `invariant`, `law` and the parameters of a test as text no rule gives
+`proved`, invariants, laws and tests with parameters (sections 6, 7 and 9 to 13 of the record) are outside it. No rule of this reference reads a form of
+what the build proves beyond `requires` and `ensures`: the build reads `invariant`, `law` and the parameters of a test as text no rule gives
 a meaning. It refuses `invariant` and the parameters of a test at the first token it cannot read there: the
 parameters of a test stand where the block's `{` stands and are `braces-required` at the line of the test
 (C1); `invariant` in a class's body reads as the

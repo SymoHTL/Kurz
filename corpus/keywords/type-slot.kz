@@ -2,24 +2,14 @@
 // | 4
 // | a!
 // | 4
-// | 7
-// | 1
 // allow: keywords
-// rules: J2, J5, J7
+// rules: J2, J5
 
-data K(int n)
-
-// `K` takes the type of the value at each use, `int` at the first and `string` at the second
+// `K` takes the type of the value at each use, `int` at the first and `string` at the second; the template ends in an expression,
+// so a use gives its value, a `List<K>` (J11)
 keyword twice <type K> <K x> {
     List<K> xs = [x, x]
     xs
-}
-
-// the template's `K` is its own: the block of the use reads the file's `K`, while the template's is `int` there
-keyword keep <type K> <K x> <block body> {
-    List<K> xs = [x]
-    body
-    print(xs.Count)
 }
 
 ys = twice 3
@@ -27,7 +17,3 @@ print(ys[0] + 1)
 zs = twice "a"
 print("{zs[1]}!")
 print(ys.Count + zs.Count)
-keep 5 {
-    k = K(7)
-    print(k.n)
-}

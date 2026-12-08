@@ -1,0 +1,10 @@
+// expect: error syntax at 6
+// allow: keywords
+// rules: J2
+
+// `"("` right after the expression slot `a` would go on from its expression as a call, so that the slot would read `1 (2)` whole
+keyword call <int a> "(" <int b> ")" {
+    print(a + b)
+}
+
+call 1 (2)

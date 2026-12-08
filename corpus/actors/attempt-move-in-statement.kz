@@ -1,0 +1,34 @@
+// expect: output
+// | 4
+// | 13
+// rules: U47
+
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// `move` in the block of an `attempt` in a statement of a `parallel` block hands the instance on from the statement to the
+// block, at the top level and in a function, of a parameter written `move`
+int Twice(move Cart c) {
+    parallel {
+        a = attempt { Grow(move c) } else {
+            Crashed e => 0
+        }
+        b = 10
+    }
+
+    return a + b
+}
+
+cart = Cart(2)
+parallel {
+    n = attempt { Grow(move cart) } else {
+        Crashed c => 0
+    }
+    m = 1
+}
+print(n + m)
+print(Twice(move Cart(2)))

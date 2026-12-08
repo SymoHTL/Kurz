@@ -83,7 +83,7 @@ public sealed partial class Emitter
     private string EmitActorSpawn(SpawnExpression s)
     {
         var info = Model.CallOf(s.Call);
-        var symbol = ((ClassType)info.Target!).Symbol;
+        var symbol = ((ClassType)Sub(info.Target!)).Symbol; // T19: of a generic actor, the instance its type arguments give
         var block = layout.ClassBlock(symbol);
         var stack = StackOf(symbol);
         var job = Model.IsRootJob(s.Call);
@@ -715,6 +715,11 @@ public sealed partial class Emitter
     private string EmitMessage(CallExpression c, CallInfo info)
     {
         var f = info.Function!;
+        if (Sub(info.Target!) is ActorType { Symbol: var receiver })
+        {
+            f = MethodOf(receiver, f); // T19: of a generic actor, the method of the instance the reference reaches (GA6)
+        }
+
         var actor = c.Callee switch
         {
             _ when info.ByName => PerReference(((ActorType)info.Target!).Symbol), // U51, U52: `Cache.Get(1)`, its one actor found or started
@@ -726,7 +731,7 @@ public sealed partial class Emitter
         var own = c.Arguments.Select(a => a.Value).Concat(c.Clause()).Any(Model.CanWait) || c.Clause().Any(BoundRaises) ? fn.Value($"call ptr {RuntimeFunction("MessageHeapNew")}()") : null;
         var left = own is null ? null : HeapBegun(own, "MessageHeapFree");
         var heap = own ?? fn.Value($"call ptr {RuntimeFunction("ActorHeap")}({ReferenceWords(actor)})");
-        var arguments = Arguments(c, info, j => f.Parameters[j].Type, _ => false, j => Default(f.Declaration!.Parameters[j].Default, owners[f]), cConvention: false, owned: true, into: heap, after: own is null && RaisesAfterCrossing(c, info, f));
+        var arguments = Arguments(c, info, j => f.Parameters[j].Type, _ => false, j => Default(f.Declaration!.Parameters[j].Default, owners[f.Declared]), cConvention: false, owned: true, into: heap, after: own is null && RaisesAfterCrossing(c, info, f));
         var message = MessageType(f);
         var block = fn.Value($"call ptr {RuntimeFunction("AllocateIn")}(ptr {heap}, i64 {IrSize(message)})");
         var run = MessageRun(f);
@@ -1169,6 +1174,22 @@ public sealed partial class Emitter
         module.Global($"{table} = private unnamed_addr constant [3 x ptr] [ptr {AttemptRun(block)}, ptr {AttemptCopy(block, copyInto)}, ptr {AttemptDrop(block)}]");
         fn.Emit($"store ptr {table}, ptr {MessageField(message, queued, 1)}");
         fn.Emit($"store %kz.fn {Crossed(made, block, heap, copyInto)}, ptr {MessageField(message, queued, MessageArguments)}");
+        foreach (var v in attempt.Taken)
+        {
+            // U47 with Z5: a variable the block takes with `move` ends here, its place emptied and its count let go of, once the block's
+            // copy of the instance is in the child's heap, as a statement of a `parallel` block copies it outside the top-level code
+            // (TakeMoved), a limit of this build; the environment the copy was made from holds the instance to the statement's end; a place
+            // that is a capture of the block of an `attempt` or of a statement around this one, which hands the instance on to it (AM6, AM8),
+            // is that one's environment's, which lets go of it
+            var type = Sub(v.Type);
+            if (Counted(type) && EmptyValue(type) is { } empty && v.Kind != VariableKind.Loop && !heldCaptures.Contains(v) && slots.TryGetValue(v, out var slot))
+            {
+                var taken = fn.Value($"load {Ir(type)}, ptr {slot}");
+                fn.Emit($"store {Ir(type)} {empty}, ptr {slot}");
+                ReleaseHeld(taken, type);
+            }
+        }
+
         var replyType = AttemptReply(success);
         var reply = fn.Alloca(replyType, "reply");
         fn.Emit($"store i32 0, ptr {reply}");

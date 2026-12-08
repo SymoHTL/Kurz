@@ -238,6 +238,19 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
     /// <summary>J4, J7: the word of the keyword whose use this block fills, whose template's free names the checker reads; null for any other block.</summary>
     public string? Expands { get; init; }
 
+    /// <summary>
+    /// J7: each name the use gives a name slot that its template reads and does not declare, to that slot's name, which the checker names
+    /// where the use's name names nothing (record section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q11); null for any
+    /// other block.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Reads { get; init; }
+
+    /// <summary>
+    /// J7: each name the use gives a name slot that its template declares, to that slot's name, which the checker holds to name nothing
+    /// where the use stands (record section 9, the owner, 2026-12-04, issue 713, comment 7406714338, Q52); null for any other block.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Gives { get; init; }
+
     /// <summary>Z1: the block <c>parallel { ... }</c>, whose statements run at once and which is no scope, the names its statements declare standing after it (Z2); false for any other block.</summary>
     public bool Parallel { get; init; }
 
@@ -252,8 +265,16 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
     /// <summary>
     /// J5: the fresh names the type slots of the keyword take in the block a use fills, <c>K_3</c> for <c>&lt;type K&gt;</c>, each the type the
     /// checker infers there from the expression slots whose types name it (record section 9, issue 713, Q9 (a)); empty for any other block.
+    /// A diagnostic names such a name as the template wrote it, <c>K</c>, as it does every fresh name (the parser's <c>HandTaken</c>, J7).
     /// </summary>
     public IReadOnlyList<string> TypeSlots { get; init; } = [];
+
+    /// <summary>
+    /// J7: a block a use gives its keyword, placed where its block slot stands in the expansion, which is code around the use and not the
+    /// template's own, so that it reads a slot of a part left out of the template around the use as that template does (record section 9,
+    /// the owner, 2026-12-04, issue 713, comment 7406714338, Q29); false for any other block.
+    /// </summary>
+    public bool Given { get; init; }
 }
 
 /// <summary>
@@ -558,6 +579,12 @@ public abstract record KeywordElement(int Line);
 /// <summary>A fixed word of a pattern (J2), which a use writes as it stands.</summary>
 public sealed record KeywordWord(int Line, string Word) : KeywordElement(Line);
 
+/// <summary>
+/// A quoted token of a pattern, <c>"["</c> (J2): a string that holds one token of the language other than a word, which a use writes bare
+/// (record section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q10); a quoted word is a <see cref="KeywordWord"/>.
+/// </summary>
+public sealed record KeywordToken(int Line, TokenKind Kind, string Text) : KeywordElement(Line);
+
 /// <summary>What a slot of a pattern takes (J2).</summary>
 public enum KeywordSlotKind
 {
@@ -592,6 +619,12 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
     /// <summary>J7: each name the template reads and does not declare, at the line where the template first writes it.</summary>
     public IReadOnlyDictionary<string, int> Free { get; init; } = new Dictionary<string, int>();
 
+    /// <summary>
+    /// J7: the name slots the template reads and does not declare, each reading what the use's name names where the use stands (record
+    /// section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q11).
+    /// </summary>
+    public IReadOnlySet<string> Reads { get; init; } = new HashSet<string>();
+
     /// <summary>J12: whether the keyword names a list after its pattern, <c>into routes</c>, so that its template's value is each use's entry.</summary>
     public bool Fills { get; init; }
 
@@ -620,4 +653,15 @@ public sealed record ProgramSyntax(IReadOnlyList<Statement> Statements)
 
     /// <summary>J14: the file of <c>std/</c> itself, as the parser was told, never a file that declares a keyword of one of its words.</summary>
     internal bool Std { get; init; }
+
+    /// <summary>E5: the file's <c>allow</c> marks, in the order of their lines; no node of the file, so out of a walk over its nodes.</summary>
+    internal IReadOnlyList<AllowMark> Allows { get; init; } = [];
 }
+
+/// <summary>
+/// E5: <c>allow md5-insecure print(x)</c> or <c>allow md5-insecure { ... }</c>, the mark that silences the lints of <paramref name="Ids"/>
+/// raised at a line from <paramref name="Line"/>, the line of the word, to <paramref name="EndLine"/>, the last line of its statement or
+/// the line of its block's closing brace; <paramref name="Block"/> says which form it is. The parser keeps a mark that shares no line
+/// with code outside it, so that a line of the mark is a line of its statement or its block alone.
+/// </summary>
+public sealed record AllowMark(int Line, int EndLine, IReadOnlyList<string> Ids, bool Block);
