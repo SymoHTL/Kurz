@@ -86,8 +86,8 @@ statement (E1) *(assumed: the build's reading)*. A repeated part (§9, Q18 (a)),
 an optional part inside another, a type slot inside an optional part and a limit written on a type slot,
 `<type K: Shape>`, as T19 writes one on a type parameter, are `not supported`, the last two at the line of the
 pattern where the slot stands (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q17,
-"`not supported`", for a type slot inside an optional part) *(assumed: Q16 of the product pass, comment
-7397062869, for the limit)*.
+"`not supported`", for a type slot inside an optional part) *(assumed: a limit of this build, for the limit; a type slot takes T19's limits and a default type, §9, the
+owner, 2026-12-04, issue 713, comment 7406714338, Q16, "Limits and defaults")*.
 
 A template writes the code of an optional part between `[` and `]`, a group, which a use that wrote that
 part fills and a use that left it out does not, as Rust's `$( ... )?` in a macro's transcriber (§9, the
@@ -793,8 +793,8 @@ in a template stops its expansion (§9, Q20 (a)).
 
 The read of a template at its declaration takes each type slot (J2) as a type parameter with no limit, as T19
 reads the body of a generic function once on its text, so that a member of its type that the template reads is
-`unknown-name` at that line, the declaration's error, whatever type a use gives the slot *(assumed: Q16 of the
-product pass, issue 713, comment 7397062869)*. So `==` takes no two values of it, `type-mismatch` (T18), `print` and a string's
+`unknown-name` at that line, the declaration's error, whatever type a use gives the slot *(assumed: a limit of this build, which reads no limit on a type slot; §9, the owner, 2026-12-04, issue 713,
+comment 7406714338, Q16, "Limits and defaults")*. So `==` takes no two values of it, `type-mismatch` (T18), `print` and a string's
 hole take none (A4), `no-text`, and a map keyed by it is `not supported` (M9), each at its line in the
 template, while a list of it and a generic call that takes it as a type argument are read as in a generic
 function *(assumed: the build's readings)*.
