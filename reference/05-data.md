@@ -812,15 +812,23 @@ a case of a value type, as issue 720 reads C# 15's specification *(assumed, §4:
 issue 720, which the answer did not name)*. The cases are types declared elsewhere, which the union
 lists by their names, and none is declared inside it (§4, the owner, 2026-12-03, issue 720, Q6,
 "Existing types, as C# 15", against cases declared inline too, as Rust's enum variants). A case is a
-type of any kind, a built-in type, a list, a map, a function type, a class, an interface, an `enum`,
-a `flags` type, a `data` type with its type arguments or another named union, and a named union may
-be `pub`, as a `data` type may (F9), `union` being a word after that `pub` too *(assumed, §4: the
-build's readings, Q4 of the product pass of issue 39, comment 7394845821)*; whether `void`, a
-nullable type, a `weak` type or a union written with `|` may be a case stands open (§14). A named
+type of one of these kinds: a built-in type other than `void`, a list, a map, a function type, a
+class, an interface, an `enum`, a `flags` type, a `data` type with its type arguments or another
+named union; `void`, a nullable type, a `weak` type and a union written with `|` are no case, and the
+build answers `not supported` at such a case. A named union may be `pub`, as a `data` type may (F9),
+`union` being a word after that `pub` too, and a type listed beside a named union that holds it,
+`union B(A, Cat)` with `union A(Cat, Dog)`, is listed once, since `A` is one case (§4, the owner,
+2026-12-04, issue 39, comment 7406616704, Q4 of the product pass of comment 7394845821, "Build's
+reading stated, one id", against each under Open, at a cost the question did not name: a `data` type
+that holds such a value as the case). A named
 union with type parameters, `union Option<T>(None, Some<T>)`, follows the rules of type parameters
 (T17) *(assumed, §4: the reading of Q1 in issue 720)*. `union` is a word only at the start of the
-declaration, before its name, and a name everywhere else (L18), so that `union Pet()`, which lists no
-type, declares a function whose type is named `union` and no named union. A case that names no type
+declaration, before its name, and a name everywhere else (L18), and a line whose parentheses after
+the name hold a parameter or nothing, `union Pet()`, declares a function whose type is named `union`
+and no named union (§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q25 of comment
+7396994317, "Functions returning a type named `union`, as built", against a refusal before `(`, at the
+cost of a rule, an id and a program that names a type `union` broken; the cost is a reader who may
+take such a line for a union of no cases). A case that names no type
 is `unknown-name` (V10) at the case. A union lists two or more types, each once: a case listed again
 is the compile error `union-case-twice` at each listing after its first, and a union of one case is
 `union-one-case` at its declaration, since that case stands for itself. A union that lists itself as
@@ -828,14 +836,15 @@ a case, directly or through other named unions, is `union-cycle` at the declarat
 them read last, where the files of the program are read in the order `base-cycle` states (D6), each
 from its top, as a value of it would hold itself in place, one error for the cycle; a union off the
 cycle that lists one on it gets no error of its own, but `union-one-case` where that union is its
-one case, and a union reached again through a field of a `data` type is no such cycle *(assumed, §4:
-Q1 of the product pass of issue 720, comment 7373853594, and the ids, their lines and the one error
-of a cycle, which no answer named)*. A union whose cases name one type twice and nothing else,
-`union Pet(Cat, Cat)`, gets `union-case-twice` alone, a union of one case that lists itself,
-`union Pet(Pet)`, gets both `union-one-case` and `union-cycle`, and a type listed beside a named union
-that holds it, `union B(A, Cat)` with `union A(Cat, Dog)`, is listed once, since `A` is one case
-*(assumed, §4: the build's readings, Q3 and Q4 of the product pass of issue 39, comment
-7394845821)*.
+one case; a union whose cases name one type twice and nothing else, `union Pet(Cat, Cat)`, gets
+`union-case-twice` alone; and a union of one case that lists itself, `union Pet(Pet)`, gets both
+`union-one-case` and `union-cycle` (§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q26 of
+comment 7396994317, "The build's places, stated", against one error per declaration, at the cost of a
+change of the checker and of a person who fixes one listing at a time; the cost is a probe and a test
+for each). A union reached again through a field of a `data` type is no such cycle *(assumed, §4: Q1
+of the product pass of issue 720, comment 7373853594, and the three ids, which no answer named)*, and
+at `union Pet(Pet)` `union-one-case` comes before `union-cycle` *(assumed, §4: the build's order, which
+the answer did not name)*.
 
 Case: [data/named-union.kz](../corpus/data/named-union.kz)
 ```kurz
@@ -896,16 +905,19 @@ union Herd(Pet, Cat)
 A named union is a type of its own, by its name. A value of one of its cases goes into it without a
 word wherever the union is required, as a value goes into a union written with `|` (D9), and so does
 a case that a call passes on (O2) into a union that lists the named union, a `NotFound` into
-`User | StoreError` where `StoreError` lists `NotFound`, as Rust's `?` puts an error into an error
+`User | StoreError`, the `StoreError` of every example of this rule being
+`union StoreError(NotFound, Rejected, DbError)` with `union DbError(Timeout, Lost)`, as Rust's `?` puts an error into an error
 enum through `From` (§5, the owner, 2026-12-03, issue 720, comment 7378527000, "One form", against
 two forms, the name of 2026-10-30 as an alias spread in a signature beside the nominal type). A value
 of a case goes into a union that lists the named union too, `return Rejected("negative")` into
 `User | StoreError`, and so does a case of a union, an `int | NotFound` where an `int | StoreError`
-is required, each through every named union down to its case, a `Timeout` into `int | StoreError`
-where `union StoreError(NotFound, DbError)` and `union DbError(Timeout, Lost)`; that fit ranks with
-widening and derivation (D9): a case the union lists itself takes the value first, as `Cat` goes to
-the `Cat` of `union B(A, Cat)`, and a value that two places would take, a `Cat` where `int | A | B`
-is required and `A` and `B` both list `Cat`, is `type-mismatch`, a case a call passes on so being
+is required, each through every named union down to its case, a `Timeout` into `int | StoreError`;
+that fit ranks with widening and derivation (D9): a case the union lists itself takes the value
+first, as `Cat` goes to the `Cat` of `union B(A, Cat)`, and else a place through a named union counts
+as one beside a case the value widens into or derives from, so that a value that two places would
+take, a `Cat` where `int | A | B` is required and `A` and `B` both list `Cat`, and a `short`, which
+widens into an `int`, where `string | int | Small` is required and `union Small(short, X)` lists it,
+is `type-mismatch`, a case a call passes on so being
 `unlisted-case` (O3) (§4, §5, the owner, 2026-12-04, issue 39, comment 7406616704, Q3 of the product
 pass of comment 7394845821, "Allowed, as the build runs it", with what comment 7396994317 says it
 covers, against the refusal D23's words read). The union itself goes only where it is required or into a union that lists it
@@ -924,9 +936,11 @@ and passes the `NotFound` on to the caller, and a variable that keeps it names i
 on", against keeping it inside `StoreError`). A value is no call's case and goes in,
 `User | StoreError v = NotFound`, and a written type that names a case of the call beyond its success
 keeps every case of the call, a case it lists only inside a named union going into that union:
-`User | NotFound | StoreError v = F()`, where `F` gives `User | NotFound | Rejected` and
-`union StoreError(Rejected, Other)`, keeps the `Rejected` inside `StoreError` (§4, §5, the same
-comment, Q3, "Allowed, as the build runs it", against `Rejected` passed on). To use it as one of its cases, `match` it (C4), and the `match`
+`User | NotFound | StoreError v = F()`, where `F` gives `User | NotFound | Rejected`, keeps the
+`Rejected` inside `StoreError`, and where `F` also gives a case the type neither names nor holds
+inside a named union, a `Busy`, the declaration is `type-mismatch`, as O4 says of a written type that
+lists only some of a call's cases (§4, §5, the same comment, Q3, "Allowed, as the build runs it",
+against `Rejected` passed on). To use it as one of its cases, `match` it (C4), and the `match`
 lists every case (O8). Over a union that lists a named union, the named union is one case: its arm
 names it and a `match` on the arm's value reaches its cases, `StoreError e => match e { ... }`, and
 an arm of one of its cases there is `type-mismatch` (§4, the owner, 2026-12-03, issue 720, Q7, "One
@@ -1114,17 +1128,21 @@ and a method reaches the case of the union's value by a `match` on `this`, which
 that every case has is no member of the union: `pet.Name`, where each case has a `Name`, is a
 compile error (§4, the owner, 2026-12-03, issue 720, comment 7374070073, Q2, "match on this", as
 Rust's `match self` and C# 15's `switch` over the union's value, against a member common to every
-case called on the union itself), `type-mismatch` *(assumed, §4: the id, which no answer named)*.
-Every member the body does not declare is that one error at its line, read or called, one that only
-some cases have, `pet.Age` where `Dog` has an `Age`, and one that no case has among them *(assumed,
-§4: the build's reading, Q4 of the product pass of issue 39, comment 7394845821)*. A named union has no field, so a field in its body is the compile
-error `syntax`, and its methods read `this` and never change it *(assumed, §4: no field, as the body
-of a C# 15 union has no instance field, and the id, as for text no rule gives a meaning (E4), which
-no answer named)*: `this` before `=` in a method is a core word used as a name, `reserved-word`
-(L18) *(assumed, §4: the build's reading, Q4 of the product pass of issue 39, comment 7394845821)*.
-Whether the body holds a constructor, a property, a method marked `static`, `mut` or another word
-but `pub`, a method with type parameters of its own, and a method named `Text`, `Equals` or
-`GetHashCode`, beside the text and the `==` of its case (D23), stands open (§14).
+case called on the union itself), `type-mismatch`, and every member the body does not declare is
+that one error at its line, read or called, one that only some cases have, `pet.Age` where `Dog` has
+an `Age`, and one that no case has among them (§4, the owner, 2026-12-04, issue 39, comment
+7406616704, Q4 of the product pass of comment 7394845821, "Build's reading stated, one id", against
+each under Open, at a cost the question did not name). A named union has no field, so a field in its
+body is the compile error `syntax` *(assumed, §4: no field, as the body of a C# 15 union has no
+instance field, and the id, as for text no rule gives a meaning (E4), which no answer named)*. Its
+methods read `this` and never change it: `this` before `=` in a method is a core word used as a name,
+`reserved-word` (L18); and the body holds methods alone, with `pub` or no word, so that a
+constructor, a property, a method marked `static`, `mut` or another word but `pub`, a method with type
+parameters of its own and a method named `Text`, `Equals` or `GetHashCode`, beside the text and the
+`==` of its case (D23), are no member of it, and the build answers `not supported` at such a member
+(§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q4 of comment 7394845821, "Build's reading
+stated, one id", against each under Open, at a cost the question did not name: a free function or a
+`data` type for what such a member does).
 
 Case: [data/named-union-method.kz](../corpus/data/named-union-method.kz)
 ```kurz

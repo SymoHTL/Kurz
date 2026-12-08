@@ -62,6 +62,12 @@ public sealed class TypeParameterSymbol(string name, int line)
     public bool HasLimits => Limits.Count > 0 || ClassLimit is not null;
 
     /// <summary>
+    /// U1, T19: the limits name <c>Crosses</c>, a limit of the prelude that is no interface, met by a type that crosses into an actor with no
+    /// word, by its structure, as Rust's auto trait <c>Send</c> (the owner, 2026-12-04, issue 519, comment 7406725057, GA3).
+    /// </summary>
+    public bool Crosses { get; set; }
+
+    /// <summary>
     /// T19, E1: a limit is written that is not read, one reported already (a name of nothing, no interface, a carrier the build
     /// does not read), so that a member of the parameter and an argument for it are errors of that diagnostic alone.
     /// </summary>
@@ -107,6 +113,15 @@ public sealed class FunctionSymbol(string name, FunctionDeclaration? declaration
     public ClassSymbol? Owner { get; init; }
 
     /// <summary>
+    /// T19: of a method of an instance of a generic class, <c>Box&lt;int&gt;</c>, the method of the class as declared it is made from, whose
+    /// declaration and body it shares with its types put in (<see cref="ClassSymbol.Instance"/>); null for any other function.
+    /// </summary>
+    public FunctionSymbol? Original { get; init; }
+
+    /// <summary>The method as its class declares it: the <see cref="Original"/> of a method of an instance, else the function itself.</summary>
+    public FunctionSymbol Declared => Original ?? this;
+
+    /// <summary>
     /// K7: a method written <c>static</c>, which has no instance and no <c>this</c>, and is called by its class's name, <c>T.M(args)</c>,
     /// as C#'s static method and Rust's associated function, which takes no <c>self</c>.
     /// </summary>
@@ -117,6 +132,12 @@ public sealed class FunctionSymbol(string name, FunctionDeclaration? declaration
 
     /// <summary>K6, K7: the interface whose method this is, a signature with no body; null for any other function.</summary>
     public InterfaceSymbol? Interface { get; init; }
+
+    /// <summary>
+    /// Section 4 with K21: the interface whose <c>impl</c> block for <see cref="Owner"/> holds this method, which a value of that interface
+    /// calls and a call on the class does not reach in the build; null for any other function.
+    /// </summary>
+    public InterfaceSymbol? ImplFace { get; init; }
 
     /// <summary>K7: the method of a base class this <c>override</c> overrides; null for any other function.</summary>
     public FunctionSymbol? Overridden { get; set; }
@@ -269,6 +290,180 @@ public sealed class ClassSymbol(string name, TypeDeclaration declaration)
 
     public Dictionary<string, List<FunctionSymbol>> Methods { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>T19: the type parameters the class declares, <c>class Box&lt;T&gt;</c>, in scope in its whole declaration; empty for none and for an instance.</summary>
+    public List<TypeParameterSymbol> TypeParameters { get; } = [];
+
+    public bool IsGeneric => TypeParameters.Count > 0;
+
+    /// <summary>T19: of an instance, <c>Box&lt;int&gt;</c>, the generic class it is made of (<see cref="Instance"/>); null for a class as declared.</summary>
+    public ClassSymbol? Generic { get; private init; }
+
+    /// <summary>T19: the class as declared: the <see cref="Generic"/> class of an instance, else the class itself.</summary>
+    public ClassSymbol Declared => Generic ?? this;
+
+    /// <summary>T19: of an instance, the type arguments, one per type parameter of its <see cref="Generic"/> class; empty for any other class.</summary>
+    public IReadOnlyList<KurzType> TypeArguments { get; private init; } = [];
+
+    /// <summary>T19: of an instance, each type parameter of its <see cref="Generic"/> class with its type argument; empty for any other class.</summary>
+    public IReadOnlyDictionary<TypeParameterSymbol, KurzType> Map { get; private init; } = new Dictionary<TypeParameterSymbol, KurzType>();
+
+    private readonly List<ClassSymbol> instances = [];
+
+    /// <summary>T19: the instances of a generic class made so far, each once for its type arguments.</summary>
+    public IReadOnlyList<ClassSymbol> Instances => instances;
+
+    /// <summary>
+    /// T19, T34: of a generic class, an instance was asked for with type arguments nested deeper than <see cref="Instance"/> makes, as a
+    /// member that names the class with ever larger type arguments asks; of such an instance, that it is left empty.
+    /// </summary>
+    public bool Runaway { get; private set; }
+
+    /// <summary>
+    /// T19 (the owner, 2026-12-04, issue 519, comment 7406725057, GA2 and GA6): the class with its type arguments put in, <c>Box&lt;int&gt;</c>,
+    /// a class of its own whose fields, constructor and methods have the generic class's types with the arguments put in, and which shares
+    /// the generic class's declaration, the body of each method and the <c>static</c> fields; one per type arguments, so that a type of it is
+    /// the same type at every use, and the class itself for its own type parameters, the type of <c>this</c> in its body.
+    /// </summary>
+    public ClassSymbol Instance(IReadOnlyList<KurzType> arguments)
+    {
+        if (Generic is not null || arguments.Count != TypeParameters.Count)
+        {
+            throw new InvalidOperationException($"`{Name}` takes {TypeParameters.Count} type arguments, and an instance of it is made of its declaration");
+        }
+
+        if (TypeParameters.Zip(arguments).All(p => p.Second is TypeParameterType t && ReferenceEquals(t.Symbol, p.First)))
+        {
+            return this;
+        }
+
+        if (instances.FirstOrDefault(i => i.TypeArguments.Zip(arguments).All(p => Types.Same(p.First, p.Second))) is { } found)
+        {
+            return found;
+        }
+
+        var made = new ClassSymbol($"{Name}<{string.Join(", ", arguments.Select(a => a.Text))}>", Declaration)
+        {
+            Generic = this,
+            TypeArguments = [.. arguments],
+            Map = TypeParameters.Zip(arguments).ToDictionary(p => p.First, p => p.Second),
+        };
+        instances.Add(made);
+        if (arguments.Any(a => Depth(a) > MaxDepth))
+        {
+            Runaway = true;
+            made.Runaway = true; // the instance stays empty, so that the instances it would ask for are not made
+            return made;
+        }
+
+        Settle(made);
+        return made;
+    }
+
+    /// <summary>
+    /// T19, T34: the deepest nesting of types in a type argument of an instance, past which <see cref="Runaway"/> is set: a member that
+    /// names its class with ever larger type arguments reaches it in that many instances, and a type a program writes stays far below it.
+    /// </summary>
+    private const int MaxDepth = 24;
+
+    /// <summary>How deep the forms of a type nest: 0 for a type with no type in it, one more for each list, map, data type, instance and function around one.</summary>
+    private static int Depth(KurzType type) => type switch
+    {
+        ListType l => 1 + Depth(l.Element),
+        MapType m => 1 + Math.Max(Depth(m.Key), Depth(m.Value)),
+        DataType d => 1 + d.TypeArguments.Select(Depth).DefaultIfEmpty(0).Max(),
+        ClassType c => 1 + c.Symbol.TypeArguments.Select(Depth).DefaultIfEmpty(0).Max(),
+        ActorType a => 1 + a.Symbol.TypeArguments.Select(Depth).DefaultIfEmpty(0).Max(),
+        WeakRefType w => Depth(w.Target),
+        UnionType u => u.Cases.Select(Depth).DefaultIfEmpty(0).Max(),
+        FunctionType f => 1 + f.Parameters.Append(f.Result).Select(Depth).Max(),
+        PointerType p => 1 + Depth(p.Pointee),
+        _ => 0,
+    };
+
+    /// <summary>T19, T34: the generic class of an instance left empty that the type is or holds (<see cref="Runaway"/>); null for none.</summary>
+    public static ClassSymbol? RunawayIn(KurzType type) => type switch
+    {
+        ListType l => RunawayIn(l.Element),
+        MapType m => RunawayIn(m.Key) ?? RunawayIn(m.Value),
+        DataType d => d.TypeArguments.Select(RunawayIn).FirstOrDefault(c => c is not null),
+        ClassType { Symbol: { Runaway: true, Generic: { } g } } => g,
+        ActorType { Symbol: { Runaway: true, Generic: { } g } } => g,
+        ClassType c => c.Symbol.TypeArguments.Select(RunawayIn).FirstOrDefault(s => s is not null),
+        ActorType a => a.Symbol.TypeArguments.Select(RunawayIn).FirstOrDefault(s => s is not null),
+        WeakRefType w => RunawayIn(w.Target),
+        UnionType u => u.Cases.Select(RunawayIn).FirstOrDefault(c => c is not null),
+        FunctionType f => f.Parameters.Append(f.Result).Select(RunawayIn).FirstOrDefault(c => c is not null),
+        PointerType p => RunawayIn(p.Pointee),
+        _ => null,
+    };
+
+    /// <summary>T19: the instances made while one is filled, filled after it, one after the other, so that a chain of them takes no stack.</summary>
+    [ThreadStatic]
+    private static Queue<ClassSymbol>? unfilled;
+
+    /// <summary>T19: fills <paramref name="first"/> and each instance its fill makes, or queues it where a fill is under way.</summary>
+    private static void Settle(ClassSymbol first)
+    {
+        if (unfilled is not null)
+        {
+            unfilled.Enqueue(first);
+            return;
+        }
+
+        unfilled = new Queue<ClassSymbol>([first]);
+        try
+        {
+            while (unfilled.TryDequeue(out var next))
+            {
+                next.Fill();
+            }
+        }
+        finally
+        {
+            unfilled = null;
+        }
+    }
+
+    /// <summary>
+    /// T19: the members of each instance made again from the generic class's, once its fields and once its methods are resolved, since an
+    /// instance can be named before them.
+    /// </summary>
+    public void Refill()
+    {
+        foreach (var made in instances.ToList())
+        {
+            Settle(made);
+        }
+    }
+
+    /// <summary>T19: the members of an instance, from its <see cref="Generic"/> class's with the type arguments put in.</summary>
+    private void Fill()
+    {
+        var g = Generic ?? throw new InvalidOperationException($"`{Name}` is no instance of a generic class");
+        Resolved = true;
+        Fields.Clear();
+        Fields.AddRange(g.Fields.Select(f => f with { Type = Types.Substitute(f.Type, Map) }));
+        Constructor.Clear();
+        Constructor.AddRange(g.Constructor.Select(s => new ConstructorSlot(Fields[g.Fields.FindIndex(f => ReferenceEquals(f, s.Field))], this, s.Declaration)));
+        EqualBy.Clear();
+        EqualBy.AddRange(g.EqualBy.Select(e => Fields.First(f => f.Name == e.Name)));
+        Interfaces.Clear();
+        Interfaces.AddRange(g.Interfaces);
+        StaticFields.Clear();
+        StaticFields.AddRange(g.StaticFields);
+        Methods.Clear();
+        foreach (var (name, list) in g.Methods)
+        {
+            Methods[name] = [.. list.Select(m =>
+            {
+                var method = new FunctionSymbol(m.Name, m.Declaration) { Owner = this, Original = m, Overridden = m.Overridden };
+                method.Parameters.AddRange(m.Parameters.Select(p => p with { Type = Types.Substitute(p.Type, Map) }));
+                method.ReturnType = Types.Substitute(m.ReturnType, Map);
+                return method;
+            })];
+        }
+    }
+
     /// <summary>K7, K18: the <c>static</c> fields of the class, in the order written.</summary>
     public List<StaticFieldSymbol> StaticFields { get; } = [];
 
@@ -412,6 +607,12 @@ public sealed class InterfaceSymbol(string name, TypeDeclaration declaration)
 
     /// <summary>K21: the interface is written <c>closed</c>, so that the classes and actors that name it are every value it holds.</summary>
     public bool IsClosed => (Declaration.Modifiers & Modifiers.Closed) != 0;
+
+    /// <summary>K21: the <c>closed</c> interface this one extends, whose direct descendant it is; null for one that extends none.</summary>
+    public InterfaceSymbol? Base { get; set; }
+
+    /// <summary>K21: the interfaces that extend this one, each a direct descendant of it, in the order they are declared.</summary>
+    public List<InterfaceSymbol> ExtendedBy { get; } = [];
 
     public int Line => Declaration.Line;
 

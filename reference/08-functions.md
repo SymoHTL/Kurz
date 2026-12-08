@@ -1022,6 +1022,16 @@ print(a.F())
 print(B().F())
 ```
 
+Case: [control/label-named-argument.kz](../corpus/control/label-named-argument.kz)
+```kurz
+// `outer:` in a call's parentheses names an argument, not a label (C12), and `Twice` has no parameter `outer` (F12)
+int Twice(int n) => n * 2
+
+print(Twice(outer: loop {
+    break 3
+}))
+```
+
 ### F13 (decided, §8) Which overload a call picks
 
 A call can fit more than one function of its name: through widening (T8), when `Show(int)` and

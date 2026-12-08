@@ -3340,13 +3340,21 @@ options, as .NET's `HttpClient`, `client.Options` being the options it was made 
 `GET` of the `Uri` and gives `HttpResponseMessage | IoError | HttpError`, the failures of the network
 an `IoError` with the texts of a lookup and a `Connect` (S9) and those of HTTP an `HttpError`, neither
 wrapped in the other (§12, the owner, 2026-10-31, "IoError + HttpError"), and an address of `https`, in a
-build without TLS, `HttpError(Unsupported, "https is not supported: no TLS")`, before any connect (§12, the
+build without TLS, one whose `std/` holds no TLS, as the build's holds none,
+`HttpError(Unsupported, "https is not supported: no TLS")`, before any connect (§12, the
 same answer, the build's text kept, assumed there). A client takes `https://` with the TLS of §2, its ML-KEM
 groups alone, and has one switch of its own that also accepts `X25519` for servers without ML-KEM (§12, the
-owner, 2026-12-03, issue 727, comment 7394478561, Q6, "https + client switch"), which no case shows, since
-the build has no TLS.
-A client keeps a pool of connections, several to each host, as .NET's `SocketsHttpHandler` keeps
-one, each connection carrying one request at a time, as hyper's client `conn` carries it, and a
+owner, 2026-12-03, issue 727, comment 7394478561, Q6, "https + client switch"), the member `AllowX25519` of
+`HttpClientOptions`, a `bool`, `false` by default (§12, the name assumed there). It checks a server's
+certificate against the roots the system trusts, signed by ECDSA, RSA or ML-DSA (§12, the owner, 2026-12-04,
+pull request 729, comment 7406735300, Q11, "The system's roots, ECDSA and RSA, beside ML-DSA"), and a
+handshake that fails, refused by the server or by the client, and a certificate that fails that check give
+`HttpError(Protocol, "tls handshake failed: <what>")`, its `<what>` naming the group or the certificate
+(§12, the same comment, Q10, "`HttpError`, of kind `Protocol`", the words `tls handshake failed` assumed
+there).
+A client keeps a pool of connections, several to each scheme, host and port, as .NET's `SocketsHttpHandler` keeps
+one, the connections a client made under `AllowX25519` staying in its own pool (§12, the key and those
+connections assumed there), each connection carrying one request at a time, as hyper's client `conn` carries it, and a
 response whose body is open holds its connection, so that two responses read side by side use two
 (§12, the owner, 2026-10-31, "Full pool"). The pool takes .NET's defaults, no limit on the connections
 to one host, an idle connection evicted after 1 minute and no bound on a connection's life, each set
@@ -3983,7 +3991,8 @@ Against([
 ```
 
 No case: of the port 80 left out of `Host`, since that case would listen on port 80, which a run of the suite may not be
-allowed to bind; and of the grant, since a case is a program and no package, and the program needs no grant (S12).
+allowed to bind; of the grant, since a case is a program and no package, and the program needs no grant (S12); and of
+a client's `https`, its `AllowX25519`, its check of a certificate and a handshake that fails, since no build has TLS (§2).
 
 ### W14 (decided, §12) Reading a response
 
@@ -4363,7 +4372,7 @@ Against([
 ### W15 (decided, §12) Redirects
 
 The client follows up to 20 redirects: a `301`, `302` or `303` becomes a `GET`, a `307` or `308` keeps
-its method, a redirect to `https` is the error of an address of `https`, where the count is 1 or more
+its method, a redirect to `https` is the error of an address of `https` in a build without TLS (W13), where the count is 1 or more
 a chain past it gives `HttpError(Protocol, "too many redirects")`, and the options set the count, 0 for none (§12, the
 owner, 2026-10-31, "Up to 5, as ureq", and 2026-11-06, issue 39, comment 6683103582, the count 20, as
 browsers allow). `Get` sends neither `Authorization` nor `Cookie`, so that their
@@ -4373,6 +4382,9 @@ redirect as the response; a `Location` resolved against the address it
 answers (RFC 3986, section 5.2), its dot segments removed; a redirect without a `Location`, or with
 one that resolves to no `Uri`, the response, as .NET gives it; and the body of a redirect drained up to
 `MaxDrainSize` (W7), so that its connection goes back to the pool, and its connection closed past it)*
+In a build with TLS a redirect to `https` is followed as any other, and one from `https` to `http` is not
+followed, the call giving that redirect as its response, as .NET's `SocketsHttpHandler` does not follow
+it (§12, the redirect from `https` to `http` assumed there).
 
 Case: [http/client-redirects.kz](../corpus/http/client-redirects.kz)
 ```kurz
@@ -4572,6 +4584,8 @@ Against((int port) => None(port))
 Against((int port) => One(port))
 Against((int port) => Long(port))
 ```
+
+No case: of a redirect in a build with TLS, since no build has TLS (§2).
 
 ### W16 (decided, §12) The call's time
 

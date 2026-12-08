@@ -85,7 +85,11 @@ public sealed partial class Checker
                         if (known && !Types.IsError(type))
                         {
                             var (namesCase, below) = ArmOver(type, cases);
-                            if (!namesCase && below.Count == 0)
+                            if (ImplCaseArm(type, below, arm.Line))
+                            {
+                                armWrong = true; // said at the arm, which carries the one diagnostic (E1)
+                            }
+                            else if (!namesCase && below.Count == 0)
                             {
                                 // over an interface case, an arm's class can also implement it (I6); an arm of an interface, of a class or of a
                                 // `data` type takes the cases that implement it or derive from it, and an arm of an interface tests an interface case
@@ -360,6 +364,21 @@ public sealed partial class Checker
     private (bool Names, List<KurzType> Below) ArmOver(KurzType type, IReadOnlyList<KurzType> cases) =>
         (cases.Any(c => IsCaseOf(type, c)), cases.Where(c => BelowArm(c, type) || TestsFace(type, c)).ToList());
 
+    /// <summary>
+    /// Section 14 with K21: an arm of an interface over a case whose class implements it by an <c>impl</c> block, which the record leaves
+    /// open, is <c>not supported</c> at the arm; true where it was said. The arm of such a class over the <c>closed</c> interface is K21's.
+    /// </summary>
+    private bool ImplCaseArm(KurzType type, List<KurzType> below, int line)
+    {
+        if (type is InterfaceType face && below.OfType<ClassType>().FirstOrDefault(k => implBlocks.ContainsKey((k.Symbol, face.Symbol))) is { } byBlock)
+        {
+            NotSupported(line, $"an arm of `{face}` over the case `{byBlock}`, which implements it by an `impl` block, where what such an arm takes stands open (C4, §14)");
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>C9: what an arm may name beside a type and <c>else</c>: a literal, with its sign where it is a number (L17), and <c>null</c>, the case of a nullable value (N1, C9; section 4, the owner, 2026-10-30, "Allow, as C#").</summary>
     private static bool IsLiteralPattern(Expression e) => Unwrap(e) switch
     {
@@ -495,13 +514,20 @@ public sealed partial class Checker
     /// <summary>
     /// C12: a label that a loop around it carries already, in the function or the lambda being read, is <c>duplicate-label</c>, as C#'s
     /// CS0158 refuses a label that one of a scope around it has (assumed: Q6 of the product pass of issue 720, comment 7373853594); a loop
-    /// around a lambda is none of the lambda's, as for a <c>break</c> (C7).
+    /// around a lambda is none of the lambda's, as for a <c>break</c> (C7). A label that shares its name with a variable in scope or a
+    /// function is <c>label-shares-name</c> at the label, so that <c>break outer - 1</c> reads one way (record section 8, the owner,
+    /// 2026-12-04, issue 39, comment 7406616704, Q7b, "Refused, an id of its own").
     /// </summary>
     private void CheckLabel(string? label, int line)
     {
         if (label is not null && frame.Loops.Any(l => l.Label == label))
         {
             Report(ErrorIds.DuplicateLabel, line, $"a loop around this one carries the label `{label}` already (C12)");
+        }
+        else if (label is not null && (Lookup(label, capture: false).Variable is not null || functions.ContainsKey(label)))
+        {
+            var what = functions.ContainsKey(label) ? "function" : "variable";
+            Report(ErrorIds.LabelSharesName, line, $"the label `{label}` shares its name with a {what}, so that `break {label} - 1` would read two ways: give the label a name of its own (C12)");
         }
     }
 
@@ -746,7 +772,11 @@ public sealed partial class Checker
                         else
                         {
                             var (namesCase, below) = ArmOver(type, rest); // read as an arm of `match` (section 5, the owner, 2026-11-09, #408, comment 6748445211)
-                            if (!namesCase && below.Count == 0)
+                            if (ImplCaseArm(type, below, arm.Line))
+                            {
+                                armWrong = true; // said at the arm, which carries the one diagnostic (E1)
+                            }
+                            else if (!namesCase && below.Count == 0)
                             {
                                 Report(ErrorIds.TypeMismatch, arm.Line, $"`{type}` is no case {wrong}");
                                 armWrong = true;

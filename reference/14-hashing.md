@@ -179,7 +179,9 @@ call, in every build, which builds the program, written as the command writes an
 before the id, `app.kz:3: warning: md5-insecure: <text>` (§12, the owner, 2026-10-31, "A lint at each call"
 and "Warning, build goes on"). A line in `project.kz` silences the lint for its package; the form of that
 line stands open (§14): a table of lint ids with a level, as Cargo's `[lints]`, or a list of the ids
-it silences; while it stands open, nothing silences the lint. *(assumed, §12: the id, the form of the warning, and that the calls are those of
+it silences; while it stands open, no line silences the lint for a package, and a mark at the site,
+`allow md5-insecure`, silences it in one statement or one block (E5). With `--warnings-as-errors` the
+lint fails the build as an error does (E8). *(assumed, §12: the id, the form of the warning, and that the calls are those of
 `Md5`'s functions, which a hasher's `Update` and `Finish` are not)*
 
 No case: a warning changes neither what a program prints nor whether it compiles, and a corpus header
@@ -258,12 +260,24 @@ print(1)
 
 A value of the type `Secret<T>` is one the checker refuses in the condition of a branch, in an index, in a
 division and in any other operation whose time depends on its operands, and the emitter emits it behind
-barriers to the optimizer, so that a cipher primitive of the standard library keeps its time independent of
-its secret data, as Jasmin, CT-Wasm and FaCT do (§12, the owner, 2026-12-03, issue 727, comment 7387584621,
-Q5, "Secret type, compiler-checked"). LLVM's own backend is still read by a timing test on each target.
-A value leaves `Secret<T>` through `s.Declassify()`, which gives the plain value back, as CT-Wasm's
-`declassify` and Jasmin's `#declassify` do (§12, the owner, 2026-12-03, issue 727, comment 7394478561, Q7,
-"Explicit Declassify()"). The checker's refusals of a `Secret<T>` share one error id, `secret-timing` (§12,
-assumed there).
+barriers to the optimizer, so that the code that holds it, a cipher primitive of the standard library or a
+program's own code, keeps its time independent of its secret data, as Jasmin, CT-Wasm and FaCT do (§12, the
+owner, 2026-12-03, issue 727, comment 7387584621, Q5, "Secret type, compiler-checked"). LLVM's own backend
+is still read by a timing test on each target, the cost Q5's answer took (§12) *(proposed: a test of the
+dudect kind, which option (b) of Q5 names, run on each target a primitive builds for; §12 names no test)*.
+A value leaves `Secret<T>` through `s.Declassify()`, in a program's code as in `std/`, which gives the plain
+value back, as CT-Wasm's `declassify` and Jasmin's `#declassify` do (§12, the owner, 2026-12-03, issue 727,
+comment 7394478561, Q7, "Explicit Declassify()", against functions of `std/` alone giving results that are
+not secret and no declassify in a program). A field of a program's settings marked `secret` holds a
+`Secret<T>`, read through `Declassify()` at each use (B1) (§12, the owner, 2026-12-04, issue 727, comment
+7406735583, Q8, "It holds a `Secret<T>`"). The checker's refusals of a `Secret<T>` share one error id,
+`secret-timing` (§12, assumed there). *(proposed: the operations refused are the condition of an `if` or a
+`while`, the bound of a `for`, the subject of a `match` and an arm's guard, the left operand of `&&` and
+`||`, an index and a key, `/` and `%`, the count of a shift, and `==` of two `string`s or two `Bytes`, which
+stops at the first byte that differs; an operation the checker takes, `+`, `-`, `*`, the bitwise operators,
+a shift by a count that is no secret and the comparison of two numbers among them, gives a `Secret` of its
+result's type where either operand is one, so that `a < b` of two `Secret<int>` is a `Secret<bool>`; and a
+value enters `Secret<T>` through `Secret(x)`, as CT-Wasm's `classify` does, beside a settings field marked
+`secret`; §12 names the kinds of operation and no list, no result type and no way in but that field)*
 
 No case: the build reads no `Secret<T>`.

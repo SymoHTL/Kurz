@@ -1,0 +1,39 @@
+// expect: output
+// | 30
+// | 4
+// rules: U47
+
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// `move` in an `attempt` inside the block of an `attempt` hands the instance on from block to block: the outer block takes
+// `cart` where it starts, and the inner block takes it from the outer one
+cart = Cart(2)
+v = attempt {
+    w = attempt { Grow(move cart) } else {
+        Crashed c => 0
+    }
+
+    return w * 10
+} else {
+    Crashed c => 0
+}
+print(v)
+
+// so too a statement of a `parallel` block inside the block of an `attempt`
+other = Cart(2)
+n = attempt {
+    parallel {
+        x = Grow(move other)
+        y = 1
+    }
+
+    return x + y
+} else {
+    Crashed c => 0
+}
+print(n)

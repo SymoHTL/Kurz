@@ -119,14 +119,19 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     [InlineData("int Twice(int result) ensures result > 0 => result * 2\n\nprint(Twice(2))\n", "redeclared", 1)]
     [InlineData("int result() => 1\n\nint Twice(int n) ensures result > 0 => n * 2\n\nprint(Twice(2))\n", "redeclared", 3)]
     [InlineData("class C {\n    pub int result = 1\n\n    pub int F() ensures result > 0 => 2\n}\n\nprint(C().F())\n", "redeclared", 4)]
+    [InlineData("class C {\n    pub int result => 1\n\n    pub int F() ensures result > 0 => 2\n}\n\nprint(C().F())\n", "redeclared", 4)]
+    [InlineData("class C {\n    pub static int result = 1\n\n    pub int F() ensures result > 0 => 2\n}\n\nprint(C().F())\n", "redeclared", 4)]
+    [InlineData("class B(int Z) {\n    int result() => 1\n}\n\nclass C(int W) : B {\n    pub int F() ensures result > 0 => 2\n}\n\nprint(C(1, 2).F())\n", "redeclared", 6)]
     [InlineData("data Refused\n\nvoid | Refused Reset(int n) ensures result > 0 {\n    if n < 0 {\n        return Refused\n    }\n}\n\nprint(1)\n", "unknown-name", 3)]
     [InlineData("class P {\n    pub int X = 1\n\n    pub P() ensures result > 0 {\n    }\n}\n\nprint(P().X)\n", "unknown-name", 4)]
     public void A_condition_is_read_as_a_check_s_and_result_is_the_result_of_an_ensures_alone(string program, string id, int line)
     {
         // I1: a condition is a `bool`, read as a `check`'s (Y6); `result` stands in an `ensures` of a function that gives a value alone
         // (the owner, 2026-12-03, issue 662, comment 7372016197, Q5), not of one whose success is `void` nor of a constructor (I4), and
-        // where the name means something else there, a field of the instance among them, the `ensures` that names it is `redeclared` (the
-        // same comment, Q4; assumed: the names that count, a reading of the build)
+        // where the name means something else there, a field, a property and a `static` field of its type and a private method of a base
+        // among them (a field in the body of a class with classes derived from it is `not supported`), the `ensures` that names it is
+        // `redeclared` (the same comment, Q4; assumed: the names that count, a reading of the
+        // build)
         Assert.Equal((id, line), Refused(program));
     }
 
@@ -167,11 +172,16 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     [Fact]
     public void An_ensures_reads_a_mut_parameter_and_a_field_at_the_return()
     {
-        // I1, I4: the value at the return, not at the call (assumed: a reading of the build); `ensures-each-return.kz` holds the parameter
+        // I1, I4: the value at the return, not at the call (assumed: a reading of the build): of a field the method changes, and of a
+        // `mut` parameter the function changes, whose first call holds only at the return and whose second fails with the value there
         var run = Run("class Counter {\n    pub mut int n = 0\n\n    pub void Add(int k) ensures n == k {\n        n = n + k\n    }\n}\n\nc = Counter()\nc.Add(2)\nprint(c.n)\nc.Add(3)\n", "contract-field-return");
         Assert.Equal(1, run.Code);
         Assert.Equal(["2"], run.Output);
         Assert.Equal("error: contract-failed at program.kz:4:\nensures of Counter.Add: n == k (5 == 3)\n", run.Error);
+        var bump = Run("void Bump(mut int n) ensures n == 1 {\n    n = n + 1\n}\n\nmut x = 0\nBump(mut x)\nprint(x)\nBump(mut x)\n", "contract-mut-return");
+        Assert.Equal(1, bump.Code);
+        Assert.Equal(["1"], bump.Output);
+        Assert.Equal("error: contract-failed at program.kz:1:\nensures of Bump: n == 1 (2 == 1)\n", bump.Error);
     }
 
     [Fact]
@@ -187,11 +197,15 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     [Fact]
     public void A_condition_whose_call_crashes_raises_that_error_and_a_case_its_call_gives_leaves_the_function()
     {
-        // I3: a run-time error in a condition is that error at the clause's line, no `contract-failed`; a case a call in it gives leaves
-        // the function as one a call of its body gives (O3), `unlisted-case` where the function lists none (assumed: a reading of the build)
+        // I3: a run-time error in a condition is that error, no `contract-failed`, at the clause's line, and at the line that raises it in
+        // a function the condition calls; a case a call in it gives leaves the function as one a call of its body gives (O3),
+        // `unlisted-case` where the function lists none (assumed: a reading of the build)
         var crash = Run("int F(List<int> xs) requires xs[3] > 0 => 1\n\nprint(F([1, 2]))\n", "contract-crash");
         Assert.Equal(1, crash.Code);
         Assert.Equal("error: index-out-of-range at program.kz:1\n", crash.Error);
+        var callee = Run("int At(List<int> xs) => xs[3]\n\nint F(List<int> xs) requires At(xs) > 0 => 1\n\nprint(F([1, 2]))\n", "contract-crash-callee");
+        Assert.Equal(1, callee.Code);
+        Assert.Equal("error: index-out-of-range at program.kz:1\n", callee.Error);
         const string Find = "data NotFound\n\nint | NotFound Find(int id) {\n    if id == 1 {\n        return 10\n    }\n\n    return NotFound\n}\n\n";
         var outcome = Run(Find + "int | NotFound F(int id) requires Find(id) > 0 => id\n\nmatch F(1) {\n    int n => print(n)\n    NotFound => print(\"none\")\n}\n\nmatch F(2) {\n    int n => print(n)\n    NotFound => print(\"none\")\n}\n", "contract-outcome");
         Assert.Equal(0, outcome.Code);
@@ -312,14 +326,16 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     [InlineData("class P {\n    pub int X = 5\n\n    pub P(int n) requires X == 5 {\n    }\n}\n\nprint(P(1).X)\n", "field-unassigned", 4)]
     [InlineData("class P(int X) {\n    pub P() : this(5) requires X == 5 {\n    }\n}\n\nprint(P().X)\n", "field-unassigned", 2)]
     [InlineData("class Box(int V)\n\nclass P {\n    pub Box B = Box(1)\n\n    pub P(int n) requires B.V == 1 {\n    }\n}\n\nprint(P(1).B.V)\n", "field-unassigned", 6)]
+    [InlineData("class B(int X)\n\nclass C(int Y) : B {\n    pub C() : this(1, 2) requires X == 1 {\n    }\n}\n\nprint(C().X)\n", "field-unassigned", 4)]
     [InlineData("class P {\n    pub int X = 5\n\n    pub P(int n) requires Big() {\n    }\n\n    pub bool Big() => X > 1\n}\n\nprint(P(1).X)\n", "not supported", 4)]
     [InlineData("class P {\n    pub int X = 5\n\n    pub P(int n) requires Ok(this) {\n    }\n}\n\nbool Ok(P p) => true\n\nprint(P(1).X)\n", "not supported", 4)]
+    [InlineData("class P {\n    pub int X = 5\n\n    pub P(int n) requires Holds(i => i < X, n) {\n    }\n}\n\nbool Holds((int) => bool f, int x) => f(x)\n\nprint(P(1).X)\n", "not supported", 4)]
     public void A_requires_of_a_constructor_reads_no_field_since_it_is_checked_before_the_constructor_assigns_any(string program, string id, int line)
     {
-        // I4 with K14: the clause is checked before the constructor runs anything, its defaults and its `: this(...)` among them, so a
-        // field read there is `field-unassigned`, and the instance, through `this` or a method, `not supported`, as before the
-        // constructor assigns every field (assumed: a reading of K14 with the time of the check; the read of a class's field there ended
-        // the program with a fault before this refusal)
+        // I4 with K14: the clause is checked before the constructor runs anything, the defaults of its class's fields and its
+        // `: this(...)` among them, so a field read there is `field-unassigned` (the owner, 2026-12-04, issue 39, comment 7406616704, Q20
+        // of comment 7396567255, "`field-unassigned`, as built"); the instance, through `this`, a method or a lambda that reads a field,
+        // is `not supported`, a limit of this build (the read of a class's field there ended the program with a fault before this refusal)
         Assert.Equal((id, line), Refused(program));
     }
 
@@ -332,6 +348,15 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
         // I4: it takes the `requires` of the method it implements or overrides, and may add an `ensures` alone (the owner, 2026-12-03,
         // issue 662, comment 7372252223, "C#: no requires on impl"), `added-requires` at its first `requires`
         Assert.Equal(("added-requires", line), Refused(program));
+    }
+
+    [Fact]
+    public void A_method_that_writes_a_requires_and_stands_for_two_with_one_gets_both_errors()
+    {
+        // I4: `added-requires` at its first `requires` and `several-requires` at its line, `added-requires` first where the two share a
+        // line (assumed: a reading of the build)
+        const string Program = "interface I {\n    int F(int n) requires n > 0\n}\n\ninterface J {\n    int F(int n) requires n < 10\n}\n\nclass C : I, J {\n    pub int F(int n) requires n > 1 => n\n}\n\nI i = C()\nprint(i.F(5))\n";
+        Assert.Equal([("added-requires", 10), ("several-requires", 10)], Compile(Program).Diagnostics.Sorted.Select(d => (d.Id, d.Line)));
     }
 
     [Fact]

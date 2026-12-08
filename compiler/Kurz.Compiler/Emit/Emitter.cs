@@ -509,7 +509,17 @@ public sealed partial class Emitter
     // ---- types -----------------------------------------------------------------------------------
 
     /// <summary>The type with the type arguments of the function being emitted put in.</summary>
-    private KurzType Sub(KurzType type) => map.Count == 0 ? type : Types.Substitute(type, map);
+    private KurzType Sub(KurzType type)
+    {
+        var made = map.Count == 0 ? type : Types.Substitute(type, map);
+        if (ClassSymbol.RunawayIn(made) is { } runaway)
+        {
+            // T19, T34: a body whose copy for one instance asks for a larger one without end, which the checker reads once, on its text
+            throw new NotSupportedException($"the generic class `{runaway.Name}`, whose members name it with ever larger type arguments (T19, T34)");
+        }
+
+        return made;
+    }
 
     private KurzType TypeOf(Expression e) => Sub(Model.TypeOf(e).Type);
 
@@ -531,7 +541,7 @@ public sealed partial class Emitter
     /// </summary>
     private string Instance(FunctionSymbol f, IReadOnlyDictionary<TypeParameterSymbol, KurzType> instanceMap, System.Collections.Immutable.ImmutableSortedSet<string>? compiled = null)
     {
-        var owner = owners.TryGetValue(f, out var u) ? u : throw new InvalidOperationException($"`{f.Name}` belongs to no file of the module");
+        var owner = owners.TryGetValue(f.Declared, out var u) ? u : throw new InvalidOperationException($"`{f.Name}` belongs to no file of the module"); // T19: a method of an instance, its class's file
         var arguments = f.TypeParameters.Count == 0 ? string.Empty : "<" + string.Join(", ", f.TypeParameters.Select(p => Lower.Mangle(instanceMap[p]))) + ">";
         var sets = compiled ?? features;
         var key = $"{owner.Prefix}.{(f.Owner is { } c ? c.Name + "." : string.Empty)}{f.Name}{arguments}.{f.Line.ToString(CultureInfo.InvariantCulture)}{FeatureSuffix(sets)}";
@@ -557,7 +567,7 @@ public sealed partial class Emitter
     private void EmitFunction(FunctionSymbol f, IReadOnlyDictionary<TypeParameterSymbol, KurzType> instanceMap, string name)
     {
         var caller = unit;
-        unit = owners[f];
+        unit = owners[f.Declared];
         var d = f.Declaration!;
         try
         {
@@ -629,6 +639,12 @@ public sealed partial class Emitter
             return;
         }
 
+        if (f.Owner is { Generic: not null } instance)
+        {
+            // T19: a method of an instance of a generic class, its body read with the instance's type arguments (GA6)
+            instanceMap = instance.Map.Concat(instanceMap).ToDictionary(p => p.Key, p => p.Value);
+        }
+
         var result = Types.Substitute(f.ReturnType, instanceMap);
         RequireSupported(result, d.Line);
         var parameters = new List<string>();
@@ -689,18 +705,16 @@ public sealed partial class Emitter
     /// <summary>The body of a function or a lambda, which returns from the function being emitted.</summary>
     private void EmitBody(Expression? expressionBody, Block? blockBody, int line)
     {
-        if (expressionBody is not null && Types.IsVoid(TypeOf(expressionBody)))
+        if (expressionBody is not null)
         {
-            InRegion(() => EmitEffect(expressionBody, expressionBody.Line)); // a call with a `void` success, as a `void` lambda's body is (F11)
-            if (!fn.Terminated)
+            try
             {
-                EmitReturn(null, Types.Void, line);
+                EmitExpressionBody(expressionBody, line);
             }
-        }
-        else if (expressionBody is not null)
-        {
-            // the value of a `void` function's body is no result: it stays a temporary, which the return lets go of (F4)
-            InRegion(() => EmitReturn(Types.IsVoid(returnType) ? EmitExpression(expressionBody) : Owned(expressionBody), TypeOf(expressionBody), expressionBody.Line));
+            catch (NotSupportedException e)
+            {
+                throw Unsupported(expressionBody.Line, e.Message); // at the body's line, as a statement's (EmitStatement): T19's copy of a larger instance among them
+            }
         }
         else
         {
@@ -716,6 +730,23 @@ public sealed partial class Emitter
                     fn.Unreachable(); // the checker reported missing-return for every other result (F3)
                 }
             }
+        }
+    }
+
+    private void EmitExpressionBody(Expression expressionBody, int line)
+    {
+        if (Types.IsVoid(TypeOf(expressionBody)))
+        {
+            InRegion(() => EmitEffect(expressionBody, expressionBody.Line)); // a call with a `void` success, as a `void` lambda's body is (F11)
+            if (!fn.Terminated)
+            {
+                EmitReturn(null, Types.Void, line);
+            }
+        }
+        else
+        {
+            // the value of a `void` function's body is no result: it stays a temporary, which the return lets go of (F4)
+            InRegion(() => EmitReturn(Types.IsVoid(returnType) ? EmitExpression(expressionBody) : Owned(expressionBody), TypeOf(expressionBody), expressionBody.Line));
         }
     }
 
@@ -826,7 +857,7 @@ public sealed partial class Emitter
                 }
 
             case AssignOrDeclare a when Model.IsImplicitField(a, out _, out var field):
-                EmitFieldAssignment(a.Value, field!.Type, () => (This(a, a.Line), ClassOfThis(a, a.Line).Symbol), field.Name, Model.IsFieldInitialization(a)); // K7, K14
+                EmitFieldAssignment(a.Value, Sub(field!.Type), () => (This(a, a.Line), ClassOfThis(a, a.Line).Symbol), field.Name, Model.IsFieldInitialization(a)); // K7, K14
                 break;
             case AssignOrDeclare a when Model.Declares(a):
                 {
@@ -879,9 +910,11 @@ public sealed partial class Emitter
                     InRegion(() => condition = EmitExpression(w.Condition)); // each round lets go of what its test made
                     fn.CondBranch(condition, body, exit);
                     fn.Block(body);
-                    loops.Push((exit, check, regions.Count, scopes.Count));
+                    var turn = TurnLabel(check); // Z15
+                    loops.Push((exit, turn, regions.Count, scopes.Count));
                     EmitBlock(w.Body);
                     loops.Pop();
+                    Turned(turn, check, w.Line);
                     if (!fn.Terminated)
                     {
                         fn.Branch(check);
@@ -1033,10 +1066,12 @@ public sealed partial class Emitter
         }
 
         fn.Block(start);
-        loops.Push((exit, start, regions.Count, scopes.Count));
+        var turn = TurnLabel(start); // Z15
+        loops.Push((exit, turn, regions.Count, scopes.Count));
         EmitBlock(l.Body);
         loops.Pop();
         loopValues.Remove((fn, exit));
+        Turned(turn, start, l.Line);
         if (!fn.Terminated)
         {
             fn.Branch(start);
@@ -1280,6 +1315,7 @@ public sealed partial class Emitter
             var step = fn.Label("step");
             fn.CondBranch(done, exit, step);
             fn.Block(step);
+            Turn(f.Line); // Z15
             var plus = fn.Value($"add {ir} {last}, 1");
             fn.Emit($"store {ir} {plus}, ptr {counter}");
             fn.Branch(body);
@@ -1297,6 +1333,7 @@ public sealed partial class Emitter
             EmitBlock(f.Body);
             loops.Pop();
             fn.Block(next);
+            Turn(f.Line); // Z15
             var again = fn.Value($"load {ir}, ptr {counter}");
             var plus = fn.Value($"add {ir} {again}, 1");
             fn.Emit($"store {ir} {plus}, ptr {counter}");

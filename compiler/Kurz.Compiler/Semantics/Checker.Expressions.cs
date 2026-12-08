@@ -86,7 +86,14 @@ public sealed partial class Checker
             case ListLiteral l when expected is not null && Types.IsError(expected):
                 foreach (var item in l.Items)
                 {
-                    CheckArgumentLoosely(item); // the type it stands for was the error, which was reported (E1)
+                    if (Unwrap(item) is ListLiteral)
+                    {
+                        CheckExpression(item, Types.Error); // its item type is the error too: `[]` of `[[]]`, which gave a type slot none (J5), adds no error of its own
+                    }
+                    else
+                    {
+                        CheckArgumentLoosely(item); // the type it stands for was the error, which was reported (E1)
+                    }
                 }
 
                 return Typed.Error;
@@ -671,7 +678,7 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        if (IntrinsicNameAsValue(n) || ProcessNameAsValue(n.Name, n.Line))
+        if (IntrinsicNameAsValue(n) || ProcessNameAsValue(n.Name, n.Line) || ImplNameRead(n.Name, n.Line))
         {
             return Typed.Error;
         }
@@ -1883,9 +1890,10 @@ public sealed partial class Checker
     /// <summary>
     /// F7, F11, F15: a lambda under the function type expected of it, or with its own type where its parameters are typed, or are
     /// <paramref name="given"/>, the types a call passes them, whose result the lambda's body gives (X8's <c>SortBy</c>); the block of
-    /// <paramref name="attempt"/> where it is one (U46).
+    /// <paramref name="attempt"/> where it is one (U46), which holds each variable it <paramref name="takes"/> with <c>move</c> as a region
+    /// of its own (U47 with Z5).
     /// </summary>
-    private Typed CheckLambda(LambdaExpression l, FunctionType? expected, bool atUnreadType = false, IReadOnlyList<KurzType>? given = null, AttemptExpression? attempt = null)
+    private Typed CheckLambda(LambdaExpression l, FunctionType? expected, bool atUnreadType = false, IReadOnlyList<KurzType>? given = null, AttemptExpression? attempt = null, IReadOnlyList<(VariableSymbol Variable, Argument Argument)>? takes = null)
     {
         var text = lambdaText; // T19, T33 (Q22): this lambda's, and no lambda's inside it
         lambdaText = null;
@@ -1951,8 +1959,9 @@ public sealed partial class Checker
             TypeParameters = outer.TypeParameters,
             Reserved = outer.Reserved,
             Known = Unchangeable(outer.Known), // N3 with F15: the lambda takes the values its variables have where it is made, and what was known of them; N9: not of a path a call can change before the lambda runs
-            Moves = MoveState.Empty.With(moved: outer.Moves.Moved), // U12: what was moved where it is made; what it captures is outside its body
+            Moves = MoveState.Empty.With(moved: outer.Moves.Moved, tags: TakenRegions(takes)), // U12: what was moved where it is made; what it captures is outside its body, but what an `attempt`'s block takes with `move` (U47)
             Attempt = attempt,
+            Takes = takes is null ? null : new HashSet<VariableSymbol>(takes.Select(t => t.Variable), ReferenceEqualityComparer.Instance),
         };
         var parameters = new List<VariableSymbol>();
         foreach (var (p, type, move) in l.Parameters.Zip(parameterTypes, moves))

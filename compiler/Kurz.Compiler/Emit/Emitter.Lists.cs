@@ -3811,6 +3811,7 @@ public sealed partial class Emitter
 
         loops.Pop();
         fn.Block(next);
+        Turn(f.Line); // Z15
         var again = fn.Value($"load i32, ptr {counter}");
         fn.Emit($"store i32 {fn.Value($"add i32 {again}, 1")}, ptr {counter}");
         fn.Branch(check);

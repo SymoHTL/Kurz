@@ -123,7 +123,7 @@ public sealed record DataType(DataSymbol Symbol, IReadOnlyList<KurzType> TypeArg
 /// <summary>A <c>class</c> (K1): a reference to a counted instance with identity (K3), one type per declaration.</summary>
 public sealed record ClassType(ClassSymbol Symbol) : KurzType
 {
-    public override string Text => Symbol.Name;
+    public override string Text => Types.ClassText(Symbol);
 
     public bool Equals(ClassType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
 
@@ -137,7 +137,7 @@ public sealed record ClassType(ClassSymbol Symbol) : KurzType
 /// </summary>
 public sealed record ActorType(ClassSymbol Symbol) : KurzType
 {
-    public override string Text => Symbol.Name;
+    public override string Text => Types.ClassText(Symbol);
 
     public bool Equals(ActorType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
 
@@ -949,6 +949,12 @@ public static class Types
                     return arguments.Any(a => a is ErrorType) ? Error : new DataType(d.Symbol, arguments);
                 }
 
+            case ClassType { Symbol: var c } when c.IsGeneric || c.Generic is not null:
+                return SubstituteClass(c, map) is { } made ? new ClassType(made) : Error; // T19: the instance its type arguments give
+            case ActorType { Symbol: var c } when c.IsGeneric || c.Generic is not null:
+                return SubstituteClass(c, map) is { } actor ? new ActorType(actor) : Error;
+            case WeakRefType { Target.Symbol: var c } when c.IsGeneric || c.Generic is not null:
+                return SubstituteClass(c, map) is { } held ? new WeakRefType(new ClassType(held)) : Error;
             case UnionType { Named: not null }:
                 return type; // D22: the build refuses a named union with type parameters (`not supported`), so one it reads holds none
             case UnionType u:
@@ -984,6 +990,22 @@ public static class Types
         }
     }
 
+    /// <summary>T19: of a generic class or an instance of one, the instance its type arguments give with <paramref name="map"/>'s put in; null where one becomes the error type (E1).</summary>
+    private static ClassSymbol? SubstituteClass(ClassSymbol c, IReadOnlyDictionary<TypeParameterSymbol, KurzType> map)
+    {
+        var arguments = c.Generic is not null ? c.TypeArguments.Select(a => Substitute(a, map)).ToList()
+            : c.TypeParameters.Select(p => map.TryGetValue(p, out var t) ? t : new TypeParameterType(p)).ToList();
+        return arguments.Any(a => a is ErrorType) ? null : c.Declared.Instance(arguments);
+    }
+
+    /// <summary>T19: the type arguments a type of a class names: an instance's own, a generic class's type parameters; empty for any other class.</summary>
+    public static IEnumerable<KurzType> ClassArguments(ClassSymbol c) =>
+        c.Generic is not null ? c.TypeArguments : c.TypeParameters.Select(p => (KurzType)new TypeParameterType(p));
+
+    /// <summary>T19: the text of a type of a class: its name, with its type parameters for a generic class, <c>Box&lt;T&gt;</c>, as an instance's name holds its type arguments.</summary>
+    public static string ClassText(ClassSymbol c) =>
+        c.IsGeneric ? $"{c.Name}<{string.Join(", ", c.TypeParameters.Select(p => p.Name))}>" : c.Name;
+
     public static bool Mentions(KurzType type, TypeParameterSymbol parameter)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -993,6 +1015,9 @@ public static class Types
             ListType l => Mentions(l.Element, parameter),
             MapType m => Mentions(m.Key, parameter) || Mentions(m.Value, parameter),
             DataType d => d.TypeArguments.Any(a => Mentions(a, parameter)),
+            ClassType c => ClassArguments(c.Symbol).Any(a => Mentions(a, parameter)), // T19
+            ActorType c => ClassArguments(c.Symbol).Any(a => Mentions(a, parameter)),
+            WeakRefType w => ClassArguments(w.Target.Symbol).Any(a => Mentions(a, parameter)),
             UnionType u => u.Cases.Any(c => Mentions(c, parameter)),
             FunctionType f => f.Parameters.Any(p => Mentions(p, parameter)) || Mentions(f.Result, parameter),
             PointerType p => Mentions(p.Pointee, parameter),

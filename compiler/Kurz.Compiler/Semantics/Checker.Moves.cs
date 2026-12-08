@@ -5,9 +5,10 @@ namespace Kurz.Compiler.Semantics;
 
 /// <summary>
 /// U12, section 6: a <c>move</c> that may have ended a variable: the line of its argument, the text of the value it moved, the value
-/// itself, and whether the checker read it in an earlier round of a loop around the read it meets.
+/// itself, whether the checker read it in an earlier round of a loop around the read it meets, and whether it stands in the block of an
+/// <c>attempt</c> that takes the variable from around it, which ends where the block starts (U47).
 /// </summary>
-internal sealed record MoveSite(int Line, string Text, Expression Value, bool Earlier);
+internal sealed record MoveSite(int Line, string Text, Expression Value, bool Earlier, bool Attempt = false);
 
 /// <summary>
 /// U12, section 6: the regions of the values that need a word to cross into an actor, as Swift's SE-0414 keeps them, and the
@@ -347,7 +348,7 @@ public sealed partial class Checker
             return;
         }
 
-        var moves = string.Join(" or ", reaching.Select(s => $"`move {s.Text}` at line {s.Line}{(s.Earlier ? " in an earlier round of the loop" : "")}"));
+        var moves = string.Join(" or ", reaching.Select(s => $"`move {s.Text}` at line {s.Line}{(s.Earlier ? " in an earlier round of the loop" : "")}{(s.Attempt ? $", in the block of an `attempt`, which takes `{s.Text}` where the block starts" : "")}"));
         var loops = reaching.Select(s => TakingLoop(s.Value, variable)).ToList();
         var taking = loops.Distinct().ToList(); // two loops over one list on two branches both reach a read after them
         var through = reaching.All(s => s.Text == variable.Name) ? "" : loops.All(l => l is not null)
@@ -355,7 +356,7 @@ public sealed partial class Checker
                 ? $", which ended the list the loops at line {string.Join(" and line ", taking)} take"
                 : $", which ended the list the loop at line {taking[0]} takes"
             : $", which ended every path into the value `{variable.Name}` reaches";
-        var diagnostic = Diagnostic.Error(ErrorIds.UsedAfterMove, line, $"`{variable.Name}` is used after {moves}{through}; `copy` in place of `move` keeps `{variable.Name}`, or `{variable.Name}` is assigned again before this use (U12)");
+        var diagnostic = Diagnostic.Error(ErrorIds.UsedAfterMove, line, $"`{variable.Name}` is used after {moves}{through}; `copy` in place of `move` keeps `{variable.Name}`, or `{variable.Name}` is assigned again before this use ({(reaching.Any(s => s.Attempt) ? "U47, " : "")}U12)");
         Add(diagnostic);
         movedUses.Add((diagnostic, variable, string.Join(",", reaching.Select(s => s.Line).Distinct())));
         if (read is not null)
@@ -571,7 +572,8 @@ public sealed partial class Checker
         {
             var site = new MoveSite(a.Line, MovedText(a.Value), a.Value, false);
             var moved = frame.Moves.Moved;
-            var list = TakenList(variable);
+            var copy = variable is not null && frame.Takes?.Contains(variable) == true; // U47, J14: what the block took, of a loop's variable the copy a `retry`'s run took, whose loop takes nothing
+            var list = copy ? null : TakenList(variable);
             foreach (var (v, tags) in frame.Moves.Tags)
             {
                 if (ReferenceEquals(v, variable) || ReferenceEquals(v, list) || tags.Overlaps(ends))
@@ -581,28 +583,37 @@ public sealed partial class Checker
             }
 
             frame.Moves = frame.Moves.With(moved: moved);
-            model.RecordMove(a.Value, variable);
+            model.RecordMove(a.Value, variable, copy);
         }
     }
 
-    /// <summary>Z5: whether <paramref name="a"/> names a variable declared before a <c>parallel</c> block the code being read stands in a statement of.</summary>
-    private bool TakenAtBlock(Argument a)
+    /// <summary>
+    /// Z5, U47: the words of what takes the variable <paramref name="a"/> names with its <c>move</c>: the block of the <c>attempt</c> whose
+    /// block the code being read is, which takes it from around it, or a <c>parallel</c> block the code being read stands in a statement
+    /// of, before which it is declared; null for neither.
+    /// </summary>
+    private CrossingWords? TakenAtBlock(Argument a)
     {
         if (Unwrap(a.Value) is not NameExpression n || !model.IsVariable(n))
         {
-            return false;
+            return null;
         }
 
         var variable = model.VariableOf(n);
+        if (frame.Takes?.Contains(variable) == true)
+        {
+            return AttemptWords;
+        }
+
         for (var p = parallel; p is not null; p = p.Outer)
         {
             if (p.Around.Contains(variable))
             {
-                return true;
+                return BlockWords;
             }
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>Whether the parameter that argument <paramref name="i"/> of the call is given to is written <c>move</c>.</summary>
@@ -616,7 +627,7 @@ public sealed partial class Checker
     /// U12, section 6: the words of a plain call's arguments, by argument order: <c>move</c> before an argument whose parameter is not
     /// written <c>move</c>, and no word before one whose parameter is, are <c>move-at-call</c> (2026-11-05, Q3), but for <c>move</c> before
     /// a variable declared before a <c>parallel</c> block whose statement the call stands in, which hands that statement the instance
-    /// (Z5); <c>copy</c> fits a
+    /// (Z5), and before a variable the block of an <c>attempt</c> takes from around it, which hands the block the instance (U47); <c>copy</c> fits a
     /// parameter written <c>move</c>, since its copy is new (comment 6897778812, Q3 (a)); a <c>move</c> of what the region outside the
     /// function reaches is <c>move-reachable</c>; a later argument that reads what a <c>move</c> ended is <c>used-after-move</c>. Then
     /// the call merges the regions of the rest; whether it reported one.
@@ -633,12 +644,13 @@ public sealed partial class Checker
             }
 
             var moveParameter = MoveSlot(c, info, i);
-            if (a.Word == ArgumentWord.Move && !moveParameter && TakenAtBlock(a))
+            if (a.Word == ArgumentWord.Move && !moveParameter && TakenAtBlock(a) is { } words)
             {
                 // Z5: `move` before a variable declared before a `parallel` block around the call hands the statement the instance
                 // itself, which the call borrows, and the variable ends at the block (`TakenWithMove`; the owner, 2026-12-03, issue 717,
-                // comment 7372016977, "No copy, as Rust")
-                if (MoveEnds(a, why => Report(ErrorIds.MoveReachable, a.Line, $"`move {MovedText(a.Value)}` cannot hand a statement of a `parallel` block what it names: {why}; `copy` in place of `move` gives the statement a copy (Z5, U12)")) is null)
+                // comment 7372016977, "No copy, as Rust"); U47: so does `move` before a variable the block of an `attempt` takes
+                // (`EndTaken`)
+                if (MoveEnds(a, why => Report(ErrorIds.MoveReachable, a.Line, $"`move {MovedText(a.Value)}` cannot hand {words.Taker} what it names: {why}; `copy` in place of `move` gives the {words.Into} a copy ({words.Rule}, U12)")) is null)
                 {
                     return true;
                 }

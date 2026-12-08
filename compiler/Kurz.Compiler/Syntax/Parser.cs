@@ -31,6 +31,7 @@ public sealed partial class Parser
     private bool deciding; // U29: inside the block of `on crash (c) { ... }`, outside a lambda in it, where `restart`, `stop` and `escalate` are statements
     private int headers; // the conditions, collections and subjects being parsed before their blocks, where a name before `{` is no `attempt`, outside brackets and braces (U28; assumed: section 6, comment 6847932993, Q10; inside them the form, section 6, the owner, 2026-11-17, #570, comment 6961064167, Q3, "Block's words"; Unheaded)
     private readonly List<(int Index, Token Original)> tokenEdits = new(); // tokens a speculative parse rewrote (`>>`): undone with the rewind
+    private readonly Dictionary<int, AllowMark> allows = new(); // E5: the file's marks, by the index of the word, so that a statement read again keeps one
 
     private Parser(SourceText source, IEnumerable<Token> tokens, DiagnosticBag diagnostics)
     {
@@ -55,7 +56,7 @@ public sealed partial class Parser
         var keywords = parser.ReadKeywords(); // J1: before the statements, so that a use may stand before its declaration and in a template
         var statements = parser.FillLists(parser.ParseStatementsUntil(TokenKind.EndOfFile)); // J12: after every use, wherever it stands
         parser.HandTaken(); // J7, rule 4: the diagnostics name what a template wrote, not the names its expansions took
-        return new ProgramSyntax(statements) { Keywords = keywords, StdKeywords = std ? [] : StdDeclarations.Value, Std = std };
+        return new ProgramSyntax(statements) { Keywords = keywords, StdKeywords = std ? [] : StdDeclarations.Value, Std = std, Allows = [.. parser.allows.Values.OrderBy(m => m.Line)] };
     }
 
     private sealed class ParseError(int line, string message) : Exception(message)
@@ -315,6 +316,10 @@ public sealed partial class Parser
             }
 
             tokenEdits.RemoveRange(savedEdits, tokenEdits.Count - savedEdits);
+            foreach (var mark in allows.Keys.Where(k => k >= saved).ToList())
+            {
+                allows.Remove(mark); // E5: a mark the rewound parse read is read again, or not at all
+            }
         }
         finally
         {
@@ -647,8 +652,9 @@ public sealed partial class Parser
 
     /// <summary>
     /// C12: a label before a <c>loop</c> that starts a longer expression, <c>outer: loop { ... } + 1</c>, which no jump can name:
-    /// <c>label-not-loop</c> at the label's line, and the code read without it (assumed: the product pass of issue 39, comment 7394845821,
-    /// Q7, the limit stated).
+    /// <c>label-not-loop</c> at the label's line, and the code read without it (C12, the owner, 2026-12-04, issue 39, comment 7406616704,
+    /// Q7a, "Limit in C12, as built"). Only code that starts with <c>for</c>, <c>while</c> or <c>loop {</c> reaches it: <see cref="Labelled{T}"/>
+    /// reports every other label, one alone on its line among them, with its own text and never calls it.
     /// </summary>
     private T Unlabelled<T>(T read, string label, int line)
     {
@@ -662,8 +668,9 @@ public sealed partial class Parser
         if (token.Kind == TokenKind.Name && Peek().Kind == TokenKind.Colon)
         {
             // C12: `outer: for ... { }`, a label before a loop on its line (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"); a label
-            // that ends its line stands before nothing, `label-not-loop` alone (assumed: the build's id, the product pass of issue 39, comment
-            // 7394845821, Q8)
+            // alone on its line stands before nothing, `label-not-loop` alone, reported by `Labelled` before the arms below are read (the
+            // owner, 2026-12-04, issue 39, comment 7406616704, Q8, "One id each, with a case"); the last arm takes a statement that starts
+            // with `for`, `while` or `loop {` and is none of them, a `loop` that starts a longer expression
             return Labelled(() => EndsStatement() ? new Block(token.Line, [], token.Line) : ParseOneStatement(), (s, label) => s switch
             {
                 WhileStatement w => w with { Label = label },
@@ -727,7 +734,7 @@ public sealed partial class Parser
                 case "asm" when Peek().Kind == TokenKind.LeftParen:
                     return ParseAsm(); // R11: a statement of its own
                 case "use": return ParseUse();
-                case "data": case "class": case "interface": case "enum": case "flags":
+                case "data": case "class": case "interface": case "enum": case "flags": case "impl":
                     return ParseTypeDeclaration(Modifiers.None);
                 case "actor" when Peek().Kind is TokenKind.Name or TokenKind.Keyword:
                     return ParseTypeDeclaration(Modifiers.None); // U1: an actor's declaration; `actor` alone is a name (the reading on L12)
@@ -772,6 +779,11 @@ public sealed partial class Parser
             if (token.Text == "within" && TryWithin(out var within))
             {
                 return within!; // U38: the block `within d { ... }`; the word stays a name elsewhere (U40)
+            }
+
+            if (token.Text == "allow" && Peek() is { Kind: TokenKind.Name or TokenKind.Keyword } id && id.Line == token.Line)
+            {
+                return ParseAllow(); // E5: the mark before a statement or a block, where a lint's id follows the word on its line; a name elsewhere
             }
 
             if (token.Text == "parallel" && Peek().Kind == TokenKind.LeftBrace)
@@ -1768,7 +1780,7 @@ public sealed partial class Parser
     {
         var start = Current;
         var modifiers = ParseModifiers();
-        if (At(TokenKind.Keyword) && Current.Text is "data" or "class" or "interface" or "enum" or "flags" or "actor")
+        if (At(TokenKind.Keyword) && Current.Text is "data" or "class" or "interface" or "enum" or "flags" or "actor" or "impl")
         {
             committed = true; // `pub class`: a type declaration, whatever follows; an error in its body is reported where it stands
             return ParseTypeDeclaration(modifiers);
@@ -2090,6 +2102,11 @@ public sealed partial class Parser
     private TypeDeclaration ParseTypeDeclaration(Modifiers modifiers)
     {
         var keyword = Advance();
+        if (keyword.Text == "impl")
+        {
+            return ParseImpl(keyword, modifiers);
+        }
+
         var kind = keyword.Text switch
         {
             "data" => TypeDeclarationKind.Data,
@@ -2165,6 +2182,20 @@ public sealed partial class Parser
         }
         else if (kind == TypeDeclarationKind.Interface)
         {
+            if (Match(TokenKind.Colon))
+            {
+                // K21: the interfaces an interface extends after `:`, read as a class's list is, which the checker judges (the owner,
+                // 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant")
+                do
+                {
+                    SkipNewlines(); // L4: as after the `:` of a class
+                    var baseType = ParseType();
+                    IReadOnlyList<Argument>? arguments = At(TokenKind.LeftParen) ? ParseArguments() : null;
+                    bases.Add(new BaseSpecifier(baseType.Line, baseType, arguments));
+                }
+                while (Match(TokenKind.Comma));
+            }
+
             members = ParseTypeBody(name.Text, name.Line);
         }
         else
@@ -2196,6 +2227,24 @@ public sealed partial class Parser
         }
 
         return new TypeDeclaration(keyword.Line, modifiers, kind, name.Text, typeParameters, primary, bases, equalBy, members, values, clauses);
+    }
+
+    /// <summary>
+    /// Section 4: <c>impl Shape for Circle { ... }</c>, the interface, <c>for</c>, the type and a body of methods, as Rust's
+    /// <c>impl Trait for Type</c> (the owner, 2026-10-30, "Rust's impl block"), with <c>impl</c> a core word (L18, assumed there); the
+    /// modifiers before it stay on the node for the checker to judge.
+    /// </summary>
+    private TypeDeclaration ParseImpl(Token keyword, Modifiers modifiers)
+    {
+        var face = ParseType();
+        if (!MatchKeyword("for"))
+        {
+            throw Fail("`for` after the interface of an `impl` block");
+        }
+
+        var target = ParseType();
+        var members = ParseTypeBody("impl", keyword.Line);
+        return new TypeDeclaration(keyword.Line, modifiers, TypeDeclarationKind.ImplBlock, "", [], null, [new BaseSpecifier(face.Line, face, null)], [], members, [], Target: target);
     }
 
     /// <summary>
@@ -2343,6 +2392,83 @@ public sealed partial class Parser
         });
         statement = ok ? new WithinStatement(word.Line, bound!, ParseBlockAfter(tokens[index - 1].Line, "`within`")) : null;
         return ok;
+    }
+
+    /// <summary>
+    /// E5: <c>allow md5-insecure print(x)</c>, the word, the ids of one lint or more apart by commas on its line, and the statement after
+    /// them, or <c>allow md5-insecure { ... }</c>, a block that opens on their line, a scope as a <c>within</c> block is (U38), each id the
+    /// words of a lint joined by <c>-</c> with no space; the statement or the block is what the parse gives, and the mark is kept beside the
+    /// file's statements (<see cref="ProgramSyntax.Allows"/>). An id that names no lint of <see cref="LintIds.All"/> is <c>unknown-lint</c>
+    /// (E7). The build reads no mark in a keyword's template or in <c>std/</c>, none before a declaration, none of <c>allow-unneeded</c>
+    /// (E6) and none on a line that holds code outside its statement or its block, each <c>not supported</c> at the word, so that every
+    /// line a mark covers is a line of its statement or its block alone (assumed: the narrowest form of the answers of issue 736, comment
+    /// 7407329705).
+    /// </summary>
+    private Statement ParseAllow()
+    {
+        var start = index;
+        var word = Advance();
+        var ids = new List<string>();
+        do
+        {
+            ids.Add(LintId());
+        }
+        while (Match(TokenKind.Comma));
+
+        var block = At(TokenKind.LeftBrace);
+        if (!block && EndsStatement())
+        {
+            throw new ParseError(word.Line, "`allow` and its lints' ids stand before a statement or a block on their line (E5)");
+        }
+
+        var statement = block ? ParseBlock() : ParseOneStatement();
+        var unknown = ids.Where(i => !LintIds.All.Contains(i)).ToList();
+        foreach (var id in unknown)
+        {
+            Report(ErrorIds.UnknownLint, word.Line, $"`{id}` names no lint: the lints are {string.Join(", ", LintIds.All.SkipLast(1).Select(l => $"`{l}`"))} and `{LintIds.All[^1]}` (E7)");
+        }
+
+        var declaration = statement is FunctionDeclaration or TypeDeclaration or KeywordDeclaration or TestDeclaration or ExternBlock or UseStatement
+            || (statement is VariableDeclaration v && (v.Modifiers & Modifiers.Static) != 0);
+        var refused = unknown.Count > 0 ? null
+            : expansionDepth > 0 ? "an `allow` mark in the template of a keyword (E5)"
+            : stdFile ? "an `allow` mark in `std/` (E5)"
+            : ids.Contains(LintIds.AllowUnneeded) ? "`allow allow-unneeded`, a mark that silences the lint of the marks (E6)"
+            : declaration ? "an `allow` mark before a declaration of a function, a type, a keyword, a test, C functions, state or a `use` (E5)"
+            : (start > 0 && tokens[start - 1].Kind != TokenKind.Newline) || At(TokenKind.RightBrace)
+                ? "an `allow` mark on a line that holds code outside its statement or its block (E5)"
+            : null;
+        if (refused is not null)
+        {
+            Keep(Diagnostic.NotSupported(word.Line, refused));
+        }
+        else if (unknown.Count == 0)
+        {
+            allows[start] = new AllowMark(word.Line, tokens[index - 1].Line, ids, block);
+        }
+
+        return statement;
+    }
+
+    /// <summary>E5: the id of a lint after <c>allow</c>, its words joined by <c>-</c> with no space, <c>md5-insecure</c> read from three tokens.</summary>
+    private string LintId()
+    {
+        if (Current.Kind is not (TokenKind.Name or TokenKind.Keyword) || Current.Line != tokens[index - 1].Line)
+        {
+            throw Fail("the id of a lint after `allow` (E5)");
+        }
+
+        var part = Advance();
+        var id = part.Text;
+        while (Current is { Kind: TokenKind.Minus } dash && dash.Offset == part.Offset + part.Text.Length
+            && Peek() is { Kind: TokenKind.Name or TokenKind.Keyword } next && next.Offset == dash.Offset + 1)
+        {
+            Advance();
+            part = Advance();
+            id += "-" + part.Text;
+        }
+
+        return id;
     }
 
     /// <summary><c>send c.Add(1)</c> (U6): the call that follows is the statement's; anything but a call there is <c>syntax</c> (U14).</summary>

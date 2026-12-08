@@ -24,8 +24,9 @@ public sealed partial class Checker
     private readonly DiagnosticBag diagnostics;
     private readonly Stack<List<Diagnostic>> sinks = new();
 
-    // H5: the lint of each call, by its node, added once after the whole file was read, since a call can be read more than once (F13, M11)
-    private readonly Dictionary<CallExpression, Diagnostic> lints = new(ReferenceEqualityComparer.Instance);
+    // H5: the lint of each call, by its node, added once after the whole file was read, since a call can be read more than once (F13, M11);
+    // U47, J14: so too the lint of a `move` in the body of a `retry`, by its argument
+    private readonly Dictionary<object, Diagnostic> lints = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, List<FunctionSymbol>> functions = new(StringComparer.Ordinal);
     private readonly List<FunctionSymbol> duplicates = [];
     private readonly List<FunctionSymbol> refused = [];
@@ -57,6 +58,7 @@ public sealed partial class Checker
     private readonly Dictionary<Block, KeywordDeclaration> retryDeclared = new(ReferenceEqualityComparer.Instance); // J14, QB2: each use of `retry` in a template of the file read at its declaration (StandIn), by the block it fills, with that keyword
     private KeywordDeclaration? standingIn; // J2, QB2: the keyword whose template StandIn reads, null elsewhere
     private Dictionary<string, string>? leftOutSlots; // J2, J5, Q12: in StandIn's check of a set of parts left out, each expression slot of a part the set leaves out, to the first word of its part; null elsewhere
+    private readonly List<Dictionary<string, string>?> slotsAroundUses = []; // J7, Q29: for each use being read, innermost last, the leftOutSlots around it, which the values and the blocks it gives read (AroundUse)
     private readonly Dictionary<string, KurzType> typeSlots = new(StringComparer.Ordinal); // J5: the type each type slot of a use took, by the fresh name it takes in the block the use fills (Block.TypeSlots)
     private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
     private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
@@ -247,12 +249,9 @@ public sealed partial class Checker
                 diagnostics.Add(d);
             }
 
-            foreach (var lint in checker.lints.Values)
-            {
-                diagnostics.Add(lint);
-            }
-
-            foreach (var lint in bag.HasNotSupported ? [] : loops?.Warnings() ?? [])
+            // E5, E6: the lints of the program, H5's and U59's, less those a mark at their site silences, then the marks that silenced nothing
+            var lints = checker.lints.Values.Concat(bag.HasNotSupported ? [] : loops?.Warnings() ?? []);
+            foreach (var lint in Silenced(program.Allows, lints, judged: !bag.HasErrors && !bag.HasNotSupported))
             {
                 diagnostics.Add(lint);
             }
@@ -297,6 +296,9 @@ public sealed partial class Checker
 
         /// <summary>K7: the class whose method this frame checks, with its instance as <c>this</c>; a lambda inside the method finds it through <see cref="Outer"/>.</summary>
         public ClassSymbol? Class { get; init; }
+
+        /// <summary>Section 4 with K21: the class and the interface of the <c>impl</c> block whose method this frame checks, which reads no instance in the build; a lambda inside the method finds it through <see cref="Outer"/>.</summary>
+        public (ClassSymbol Class, InterfaceSymbol Face)? Impl { get; init; }
 
         /// <summary>K7: the field of <see cref="Class"/>'s body whose default this frame checks, which reads the fields above it alone.</summary>
         public FieldSymbol? Initializing { get; init; }
@@ -354,6 +356,9 @@ public sealed partial class Checker
         /// <summary>U46, J15: the <c>attempt</c> whose block this lambda is, which a use of <c>every</c> in it reads (<see cref="StartsJobs"/>).</summary>
         public AttemptExpression? Attempt { get; init; }
 
+        /// <summary>U47 with Z5: the variables from around the block of <see cref="Attempt"/> that the block takes with <c>move</c>, each a region of the block's own (<see cref="TakenAtBlock"/>).</summary>
+        public HashSet<VariableSymbol>? Takes { get; init; }
+
         /// <summary>J2, J15: set for the template of a keyword read where it is declared (<see cref="StandIn"/>), whose use of <c>every</c> each use of the keyword decides (<see cref="StartsJobs"/>).</summary>
         public bool Template { get; init; }
     }
@@ -392,6 +397,13 @@ public sealed partial class Checker
         {
             // T19 with A10: a limit that a type meets by its text alone holds values of types without the interface (Types.Assignable)
             NotSupported(line, $"a value of `{limited.Symbol.Name}` where its limit `{face.Symbol.Name}` is required, which a type meets by its text alone (A10, T19)");
+            return;
+        }
+
+        if (from is InterfaceType extending && to is InterfaceType extended && ReferenceEquals(extending.Symbol.Base, extended.Symbol))
+        {
+            // K21: the build reads no value of an interface as the `closed` interface it extends (the owner's answer of issue 39, comment 7406616704, Q5, names none)
+            NotSupported(line, $"a value of `{extending.Symbol.Name}` where `{extended.Symbol.Name}`, the `closed` interface it extends, is required (K21)");
             return;
         }
 
@@ -516,6 +528,19 @@ public sealed partial class Checker
             typeContext = null;
         }
 
+        foreach (var symbol in classDeclared.Where(c => c.IsGeneric))
+        {
+            // T19: a generic class's limits with a data type's, since a use of it checks its arguments (the owner, 2026-12-04, issue 519,
+            // comment 7406725057, GA2)
+            typeContext = symbol.TypeParameters;
+            foreach (var (p, parameter) in symbol.Declaration.TypeParameters.Zip(symbol.TypeParameters))
+            {
+                ResolveLimits(p, parameter);
+            }
+
+            typeContext = null;
+        }
+
         ResolveUnions(); // D22: once every type is declared and before any type a union stands in is resolved
 
         foreach (var symbol in dataDeclared.Concat(refusedTypes))
@@ -526,11 +551,15 @@ public sealed partial class Checker
         DeclareDataBodies(); // D16: before the signatures, which its methods' functions join
         DeclareUnionBodies(); // D24: as a data type's
 
+        ResolveInterfaceBases(); // K21: before the classes, which name the interfaces
+
         foreach (var symbol in classDeclared)
         {
             ResolveClass(symbol); // K1
         }
 
+        DeclareImpls(); // section 4 with K21: once every class has its base, its fields and the interfaces it names
+        RefuseUnnamedBases(); // K21: once every class has the interfaces of its `impl` blocks
         RefuseUnreadActors(); // U1: once every type is resolved
 
         RefuseChainMembers(); // K6, K7, K18: once every base is known
@@ -607,6 +636,7 @@ public sealed partial class Checker
 
         ReportUnused(frame.Scope);
         MakeCopies();
+        RefuseRunawayClasses(); // T19: after every body, which can name an instance
         CheckReferenceCycles(); // R2, R4, R9: after every body, the copies' among them, when the lambdas of the file are known
         RefuseRetryMessages(); // J14: after every body, whose calls it reads
     }
@@ -830,9 +860,10 @@ public sealed partial class Checker
     /// names the template declares are its own, fresh at each use (J7), so that no name of the top-level
     /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)). An expression slot of a
     /// part the set leaves out, <paramref name="unbound"/>, is no variable, as a use that leaves the part out binds none, so that the
-    /// template's read of it outside a group of its part is <c>unknown-name</c> here, whatever the file declares of its name
-    /// (<see cref="LeftOutSlot"/>; the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"), and so is a name slot of such a part that the template reads (the owner, 2026-12-04, issue 713, comment
-    /// 7406714338, Q50).
+    /// template's read of it outside a group of its part is <c>unknown-name</c> here (<see cref="LeftOutSlot"/>; the owner, 2026-12-03, issue
+    /// 713, comment 7385487426, Q12, "At the declaration"), whatever the file declares of its name (the owner, 2026-12-04, issue 713,
+    /// comment 7406714338, Q29, "The slot's name always"), and so is a name slot of such a part that the template reads (the owner,
+    /// 2026-12-04, issue 713, comment 7406714338, Q50).
     /// </summary>
     private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template, IReadOnlySet<string>? unbound = null)
     {
@@ -911,11 +942,11 @@ public sealed partial class Checker
 
     /// <summary>
     /// J2, J5: in the check of a set of parts left out (<see cref="StandIn"/>), a name that is an expression slot of a part the set leaves
-    /// out and that no variable of the template's own takes, so that its read, as a value, before a member or before a call of a member,
-    /// is <c>unknown-name</c> at its line in the template whatever the file declares of that name, a function, a variable of the top-level
-    /// code or state, a type or nothing, as a use that leaves the part out binds no variable for it (record section 9, the owner,
-    /// 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"); <paramref name="part"/> is the first word of its part. False
-    /// elsewhere.
+    /// out and that no variable of the template's own takes, so that its read, as a value, before a member, before a call of a member or
+    /// called itself, is <c>unknown-name</c> at its line in the template, as a use that leaves the part out binds no variable for it (record
+    /// section 9, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"), whatever the file declares of that name,
+    /// a function, a variable of the top-level code or state, a type or nothing (the owner, 2026-12-04, issue 713, comment 7406714338, Q29,
+    /// "The slot's name always"); <paramref name="part"/> is the first word of its part. False elsewhere.
     /// </summary>
     private bool LeftOutSlot(string name, out string part)
     {
@@ -939,7 +970,10 @@ public sealed partial class Checker
     /// whose type is the one inferred (record section 9, issue 713, comment 7383735208, Q9 (a), with the default of comment 7383088207 that
     /// a use writes no type). Two types for one type slot are <c>type-mismatch</c> at the use, and a type slot no value gives a type,
     /// <c>[]</c> and <c>null</c> among them, <c>cannot-infer</c> there; the type slot then takes the error type, as one whose value has an
-    /// error of its own does, so that the use reports nothing more (E1) (assumed: Q14 and Q15 of the product pass, comment 7397062869).
+    /// error of its own does, so that the use reports nothing more (E1) (the owner, 2026-12-04, issue 713, comment 7406714338, Q14, Q15 and
+    /// Q27). A type slot that the type which came out holds no type for, from values that give none, a <c>[]</c> or a <c>null</c> inside a
+    /// list among them (<see cref="GivesNoType"/>), gets the refusal of a bare <c>[]</c> or <c>null</c> (issue 39, comment 7406616704, Q2 of
+    /// comment 7404855596, "The bare refusal's id").
     /// </summary>
     private void BindTypeSlots(Block b)
     {
@@ -993,10 +1027,12 @@ public sealed partial class Checker
                 ? (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: give a slot whose type names `{open.Name}` a value whose type fits that slot's, not `[]` or `null` (J5, T27)")
                 : (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: write the optional part whose expression slot names `{open.Name}` in its type, with a value of a type, not `[]` or `null` (J5, T27)");
         }
-        else if (picked is not null && parameters.FirstOrDefault(p => Types.IsError(picked.Map.GetValueOrDefault(p) ?? Types.Error)
-            && positions.Where(i => Types.Mentions(slots[i].Type, p)).All(i => Unwrap(given[i].Value!) is NullLiteral or ListLiteral { Items.Count: 0 })) is { } untyped)
+        else if (picked is not null && parameters.FirstOrDefault(p => HoldsError(picked.Map.GetValueOrDefault(p) ?? Types.Error)
+            && positions.Where(i => Types.Mentions(slots[i].Type, p)).All(i => GivesNoType(given[i].Value!))) is { } untyped)
         {
-            error = (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{untyped.Name}` a type, since `[]` and `null` give none and a use writes none: give a slot whose type names `{untyped.Name}` a value of a type, a list with an item or a value that is not `null` (J5, T27, M11)");
+            // the type that came out holds no type for the slot, from `null`, `[]`, `[null]` or `[[]]`, and not from a value whose error is
+            // its own (E1)
+            error = (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{untyped.Name}` a type, since `[]` and `null` give none, alone or in a list, and a use writes none: give a slot whose type names `{untyped.Name}` a value of a type, a list with an item of a type or a value that is not `null` (J5, T27, M11)");
         }
 
         Pop(commit: false);
@@ -1008,6 +1044,41 @@ public sealed partial class Checker
         foreach (var p in parameters)
         {
             typeSlots[p.Name] = error is null ? (picked ?? candidate).Map.GetValueOrDefault(p) ?? Types.Error : Types.Error;
+        }
+    }
+
+    /// <summary>
+    /// J5: whether a value gives a type slot no type of its own: <c>null</c>, <c>[]</c>, and a list whose items all give none,
+    /// <c>[null]</c> and <c>[[]]</c> among them (issue 39, comment 7406616704, Q2 of comment 7404855596).
+    /// </summary>
+    private static bool GivesNoType(Expression value) => Unwrap(value) switch
+    {
+        NullLiteral => true,
+        ListLiteral l => l.Items.All(GivesNoType),
+        _ => false,
+    };
+
+    /// <summary>J5: whether <paramref name="type"/> is the error type or holds it, as a type slot that <c>[[]]</c> gives <c>List&lt;K&gt;</c> may.</summary>
+    private static bool HoldsError(KurzType type) => type switch
+    {
+        ErrorType => true,
+        ListType l => HoldsError(l.Element),
+        MapType m => HoldsError(m.Key) || HoldsError(m.Value),
+        DataType d => d.TypeArguments.Any(HoldsError),
+        UnionType u => u.Cases.Any(HoldsError),
+        _ => false,
+    };
+
+    /// <summary>
+    /// J5, J7: the type slots of a use leave <see cref="typeSlots"/> when the check of the block it fills ends, so that their fresh names
+    /// name no type outside that block, the template's own names hiding nothing (record section 9, the owner, 2026-12-04, issue 713,
+    /// comment 7406714338, Q18, "The template's own, hiding nothing").
+    /// </summary>
+    private void UnbindTypeSlots(Block b)
+    {
+        foreach (var name in b.TypeSlots)
+        {
+            typeSlots.Remove(name);
         }
     }
 
@@ -1036,6 +1107,7 @@ public sealed partial class Checker
     {
         var around = leftOutSlots;
         leftOutSlots = SlotsAround(keyword);
+        slotsAroundUses.Add(around);
         try
         {
             return CheckExpansionOf(b, keyword);
@@ -1043,16 +1115,47 @@ public sealed partial class Checker
         finally
         {
             leftOutSlots = around;
+            slotsAroundUses.RemoveAt(slotsAroundUses.Count - 1);
         }
     }
 
     /// <summary>
-    /// J7, Q12: the expression slots of parts left out (<see cref="leftOutSlots"/>) that a use of <paramref name="keyword"/> in a template
-    /// read at its declaration sees: those that no free name of its own template takes. That template reads no variable around its use,
-    /// and its free names read the functions and the types of the file, so that a function of the file it calls, named like a slot of a
-    /// part the set leaves out, stays that function in this set as in every other; in the set that writes the part, the slot is a variable
-    /// around the use, the use's <c>unknown-name</c> (<see cref="ReadsNoVariable"/>). A name the use writes in its own slots that such a free
-    /// name takes reads as that free name does.
+    /// J7, Q29: <paramref name="check"/> read as the code around the use being read, a value the use gives an expression slot or a block it
+    /// gives a block slot (<see cref="Block.Given"/>), with the slots of parts left out that the template around the use leaves out, which
+    /// <see cref="SlotsAround"/> narrows for the template's own code alone, so that the read of such a slot there is <c>unknown-name</c>
+    /// whatever the used template's free names are (record section 9, the owner, 2026-12-04, issue 713, comment 7406714338, Q29, "The
+    /// slot's name always").
+    /// </summary>
+    private T AroundUse<T>(Func<T> check)
+    {
+        if (slotsAroundUses.Count == 0)
+        {
+            return check();
+        }
+
+        var level = slotsAroundUses[^1];
+        slotsAroundUses.RemoveAt(slotsAroundUses.Count - 1);
+        var inner = leftOutSlots;
+        leftOutSlots = level;
+        try
+        {
+            return check();
+        }
+        finally
+        {
+            leftOutSlots = inner;
+            slotsAroundUses.Add(level);
+        }
+    }
+
+    /// <summary>
+    /// J7: the expression slots of parts left out (<see cref="leftOutSlots"/>) that the own code of the template of a use of
+    /// <paramref name="keyword"/> in a template read at its declaration sees: those that no free name of its own template takes. That
+    /// template reads no variable around its use, and its free names read the functions and the types of the file, so that a function of
+    /// the file it calls, named like a slot of a part the set leaves out, stays that function in this set as in every other; in the set that
+    /// writes the part, the slot is a variable around the use, the use's <c>unknown-name</c> (<see cref="ReadsNoVariable"/>) (J7, rule 6;
+    /// record section 9, Q26 (a)). The values and the blocks the use gives are the code of the template around the use, which reads the
+    /// slots of that template's parts left out as it does anywhere (<see cref="AroundUse"/>).
     /// </summary>
     private Dictionary<string, string>? SlotsAround(KeywordDeclaration keyword) =>
         leftOutSlots is null || !keyword.Free.Keys.Any(leftOutSlots.ContainsKey) ? leftOutSlots
@@ -1085,6 +1188,7 @@ public sealed partial class Checker
         finally
         {
             restore();
+            UnbindTypeSlots(b);
         }
     }
 
@@ -1509,7 +1613,8 @@ public sealed partial class Checker
         }
 
         var aroundSlots = leftOutSlots;
-        leftOutSlots = SlotsAround(keyword); // J7, Q12: as a use as a statement reads them (CheckExpansion)
+        leftOutSlots = SlotsAround(keyword); // J7: as a use as a statement reads them (CheckExpansion)
+        slotsAroundUses.Add(aroundSlots);
         PushScope();
         PushNested(b.Statements);
         blockDepth++;
@@ -1517,7 +1622,7 @@ public sealed partial class Checker
         var ends = false;
         foreach (var s in b.Statements.SkipLast(1))
         {
-            if (CheckStatement(s) == Flow.Ends)
+            if ((s is VariableDeclaration { Slot: true } ? AroundUse(() => CheckStatement(s)) : CheckStatement(s)) == Flow.Ends)
             {
                 ends = true;
                 frame.Unreached = true; // F3, N3: what follows it is never reached
@@ -1526,6 +1631,8 @@ public sealed partial class Checker
 
         var typed = CheckExpression(last.Expression, expected, keepCases, given);
         leftOutSlots = aroundSlots;
+        slotsAroundUses.RemoveAt(slotsAroundUses.Count - 1);
+        UnbindTypeSlots(b);
         frame.Unreached = unreached;
         if (ends || EndsAlways(last.Expression))
         {
@@ -1813,6 +1920,12 @@ public sealed partial class Checker
 
     private void DeclareType(TypeDeclaration d)
     {
+        if (d.Kind == TypeDeclarationKind.ImplBlock)
+        {
+            impls.Add(d); // section 4: an `impl` block declares no name, and is read once every class is resolved (DeclareImpls)
+            return;
+        }
+
         var clash = IsDeclaredName(d.Name);
         if (clash)
         {
@@ -2654,7 +2767,7 @@ public sealed partial class Checker
             // 605, comment 7051071380)
             if (Unmet(data.TypeParameters.Zip(arguments)) is { } unmet)
             {
-                Report(ErrorIds.TypeMismatch, n.Line, UnmetText(unmet, data.Name));
+                ReportUnmet(unmet, n.Line, data.Name);
                 return Types.Error;
             }
 
@@ -2663,6 +2776,11 @@ public sealed partial class Checker
 
         if (classes.TryGetValue(n.Name, out var classSymbol))
         {
+            if (classSymbol.IsGeneric)
+            {
+                return ResolveGenericClass(n, classSymbol);
+            }
+
             if (n.TypeArguments.Count > 0)
             {
                 Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (K1, T19)");
@@ -2738,6 +2856,41 @@ public sealed partial class Checker
 
         Report(ErrorIds.UnknownName, n.Line, $"no type named `{n.Name}` is visible here (V10)");
         return Types.Error;
+    }
+
+    /// <summary>
+    /// T19, K1, U1: a generic class or actor named as a type, read as a generic data type is (the owner, 2026-12-04, issue 519, comment
+    /// 7406725057, GA2): with as many type arguments as it has type parameters, each meeting its limits at the use, else the error a data
+    /// type's name gives; its type is that of its instance for those arguments (<see cref="ClassSymbol.Instance"/>).
+    /// </summary>
+    private KurzType ResolveGenericClass(NamedType n, ClassSymbol symbol)
+    {
+        if (n.TypeArguments.Count == 0)
+        {
+            Report(ErrorIds.CannotInfer, n.Line, $"`{n.Name}` takes {symbol.TypeParameters.Count} type arguments, and a type names them (T19, T27)");
+            return Types.Error;
+        }
+
+        if (n.TypeArguments.Count != symbol.TypeParameters.Count)
+        {
+            Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes {symbol.TypeParameters.Count} type arguments (T19)");
+            return Types.Error;
+        }
+
+        var arguments = n.TypeArguments.Select(t => ResolveTypeArgument(t, $"`{n.Name}`")).ToList();
+        if (WeakUnread(n.Line, $"a type argument of {(symbol.IsActor ? "an actor" : "a class")}", [.. arguments]) || arguments.Any(Types.IsError))
+        {
+            return Types.Error;
+        }
+
+        if (Unmet(symbol.TypeParameters.Zip(arguments)) is { } unmet)
+        {
+            ReportUnmet(unmet, n.Line, symbol.Name);
+            return Types.Error;
+        }
+
+        var instance = symbol.Instance(arguments);
+        return symbol.IsActor ? new ActorType(instance) : new ClassType(instance);
     }
 
     /// <summary>
@@ -2870,6 +3023,12 @@ public sealed partial class Checker
                 continue;
             }
 
+            if (limit is NamedType { Name: CrossesLimit, TypeArguments.Count: 0 })
+            {
+                CrossesAmongLimits(limit, p, parameter);
+                continue;
+            }
+
             var type = Resolve(limit);
             if (Types.IsError(type))
             {
@@ -2885,6 +3044,13 @@ public sealed partial class Checker
                 {
                     parameter.Limits.Add(face.Symbol);
                 }
+            }
+            else if (type is ClassType { Symbol: var generic } && (generic.IsGeneric || generic.Generic is not null))
+            {
+                // T19: a generic class, of which no class derives (K6), as a limit, which no answer reaches (the owner, 2026-12-04, issue
+                // 519, comment 7406725057) (assumed: the build's reading)
+                NotSupported(limit.Line, $"the generic class `{generic.Declared.Name}` as a limit (T19)");
+                parameter.LimitUnread = true;
             }
             else if (type is ClassType { Symbol: var named })
             {
@@ -2909,6 +3075,33 @@ public sealed partial class Checker
                 Report(ErrorIds.LimitNotInterface, limit.Line, $"`{type.Text}` is neither an interface nor a class that can have derived classes, which a limit names (T19)");
                 parameter.LimitUnread = true;
             }
+        }
+    }
+
+    /// <summary>The name of the limit of the prelude that a type meets by crossing into an actor with no word (U1, T19).</summary>
+    private const string CrossesLimit = "Crosses";
+
+    /// <summary>
+    /// U1, T19 (the owner, 2026-12-04, issue 519, comment 7406725057, GA3): <c>Crosses</c> among the limits of a type parameter, a limit of
+    /// the prelude that is no interface, met by a type's structure (<see cref="MeetsCrosses"/>), which <c>limit-not-interface</c> lets pass
+    /// and <c>+</c> joins to the others; named twice in one list it is <c>syntax</c>, as an interface is (Q19). Where the program declares a
+    /// type of that name, or a type parameter in scope has it, the limit is <c>not supported</c> <i>(assumed: the build's reading)</i>.
+    /// </summary>
+    private void CrossesAmongLimits(TypeSyntax limit, TypeParameter p, TypeParameterSymbol parameter)
+    {
+        if (dataTypes.ContainsKey(CrossesLimit) || classes.ContainsKey(CrossesLimit) || interfaces.ContainsKey(CrossesLimit) || enums.ContainsKey(CrossesLimit)
+            || flagsTypes.ContainsKey(CrossesLimit) || unions.ContainsKey(CrossesLimit) || unsupportedTypes.Contains(CrossesLimit) || TypeParameter(CrossesLimit) is not null)
+        {
+            NotSupported(limit.Line, $"the limit `{CrossesLimit}` of `{p.Name}` beside a type of the program of that name (U1, T19)");
+            parameter.LimitUnread = true;
+        }
+        else if (parameter.Crosses)
+        {
+            Report(ErrorIds.Syntax, limit.Line, $"`{CrossesLimit}` is named twice among the limits of `{p.Name}` (T19)");
+        }
+        else
+        {
+            parameter.Crosses = true;
         }
     }
 
@@ -3466,12 +3659,25 @@ public sealed partial class Checker
             return true;
         }
 
+        if (frame.Loops.Any(l => l.Label == name))
+        {
+            // C12, Q7b: a variable declared in a loop whose label has its name shares that name too (assumed: the build's reading of
+            // Q7b of issue 39, comment 7406616704, for a variable declared after the label)
+            Report(ErrorIds.LabelSharesName, line, LabelOfLoopAround(name));
+            return true;
+        }
+
         return false;
     }
 
+    private static string LabelOfLoopAround(string name) =>
+        $"`{name}` is the label of a loop around this declaration, so that `break {name} - 1` would read two ways: give the variable a name of its own (C12)";
+
     // ---- statements ------------------------------------------------------------------------------
 
-    private Flow CheckBlock(Block block)
+    private Flow CheckBlock(Block block) => block.Given ? AroundUse(() => CheckStatements(block)) : CheckStatements(block); // J7, Q29
+
+    private Flow CheckStatements(Block block)
     {
         PushScope();
         PushNested(block.Statements);
@@ -3480,7 +3686,7 @@ public sealed partial class Checker
         var unreached = frame.Unreached;
         foreach (var s in block.Statements)
         {
-            if (CheckStatement(s) == Flow.Ends)
+            if ((s is VariableDeclaration { Slot: true } ? AroundUse(() => CheckStatement(s)) : CheckStatement(s)) == Flow.Ends)
             {
                 flow = Flow.Ends;
                 frame.Unreached = true; // F3, N3: the statements after it are never reached
@@ -3732,7 +3938,7 @@ public sealed partial class Checker
             case TypeDeclaration t:
                 if (blockDepth > 0)
                 {
-                    NotSupported(t.Line, "a type declared inside a block (D1, F6)");
+                    NotSupported(t.Line, t.Kind == TypeDeclarationKind.ImplBlock ? "an `impl` block declared inside a block (F6)" : "a type declared inside a block (D1, F6)");
                     Push(drops: true);
                     ReadNestedType(t);
                     Pop(commit: false);
@@ -4095,6 +4301,14 @@ public sealed partial class Checker
         {
             // E1: the declaration is the one error, and a read of the name after it reports nothing more, as F16's branch above
             Report(ErrorIds.Redeclared, a.Line, IsTypeParameterName(a.Name) ? TypeParameterClash(a.Name) : $"`{a.Name}` is visible already (V9)");
+            DeclareUnreadable(a.Name, VariableKind.Local, a.Line, a);
+            CheckExpression(a.Value, null);
+            return;
+        }
+
+        if (frame.Loops.Any(l => l.Label == a.Name))
+        {
+            Report(ErrorIds.LabelSharesName, a.Line, LabelOfLoopAround(a.Name)); // C12, Q7b: as a declaration with its type (Redeclares)
             DeclareUnreadable(a.Name, VariableKind.Local, a.Line, a);
             CheckExpression(a.Value, null);
             return;

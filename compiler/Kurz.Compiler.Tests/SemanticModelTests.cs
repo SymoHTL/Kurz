@@ -592,7 +592,8 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
         Assert.Throws<InvalidOperationException>(() => model.VariableOf(stray));
         Assert.False(model.HasType(stray));
 
-        // C12: a jump with a label the checker did not count, and the positive control, one without a label, which takes the loop around it
+        // C12: a jump with a label the checker did not count, beside one without a label, which the model never looks up and reads as
+        // crossing no loop, 0, whether or not the checker read it
         Assert.Contains("line 9", Assert.Throws<InvalidOperationException>(() => model.JumpDepth(new BreakStatement(9) { Label = "outer" })).Message, StringComparison.Ordinal);
         Assert.Throws<InvalidOperationException>(() => model.JumpDepth(new ContinueStatement(9) { Label = "outer" }));
         Assert.Equal(0, model.JumpDepth(new BreakStatement(9)));
@@ -916,6 +917,14 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                             Need(Try(() => model.ThisOf(model.FunctionOf(method))), method.Line, $"`this` of `{method.Name}`"); // K7: a `static` one has none
                         }
 
+                        Statement(method);
+                    }
+
+                    break;
+                case TypeDeclaration { Kind: TypeDeclarationKind.ImplBlock } t: // section 4 with K21: each method a method of the class after `for`, with its `this`
+                    foreach (var method in (t.Members ?? []).OfType<FunctionDeclaration>())
+                    {
+                        Need(Try(() => model.ThisOf(model.FunctionOf(method))), method.Line, $"`this` of `{method.Name}`");
                         Statement(method);
                     }
 

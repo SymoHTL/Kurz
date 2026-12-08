@@ -3,8 +3,8 @@
 A `parallel` block runs its statements at once, as rayon's `join` in Rust runs its two closures and
 C#'s `Task.WhenAll` the tasks started together (§6, "Parallel work"; issue 525, the owner, 2026-11-13,
 comment 6850177383, Q1, "View + parallel block (Recommended)", and the answers of comments 6850539472
-and 6853074945, each rule marked as it stands). This chapter holds the block (Z1 to Z8) and section 6's other form, the
-parallel view `xs.Parallel()` (Z9 to Z14).
+and 6853074945, each rule marked as it stands). This chapter holds the block (Z1 to Z8, and Z15 for the
+deadline of a `within` block around it) and section 6's other form, the parallel view `xs.Parallel()` (Z9 to Z14).
 
 ### Z1 (decided, §6) `parallel { ... }`
 
@@ -181,19 +181,6 @@ Environment.Sleep(400ms)
 print("done")
 ```
 
-Case: [parallel/nested-beside.kz](../corpus/parallel/nested-beside.kz)
-```kurz
-// a `parallel` block in a statement beside another statement, on one thread: the second statement runs to its end while the code
-// around the block waits on the first, whose statement waits on its own block, and the wait on the second finds it answered
-parallel {
-    parallel {
-        a = 1
-    }
-    z = 2
-}
-print(a + z)
-```
-
 ### Z2 (assumed, §6) The block is no scope
 
 The block is no scope, unlike every other block (§3, "Lifetimes"): the variables its statements
@@ -286,21 +273,35 @@ as Rust"), and so is a read of it in another statement of the block, written bef
 after it *(assumed, §6: Q2 of the product pass of issue 717, comment 7373993787)*, while in the moving
 statement a read with neither word before its `move` is `capture-needs-word`, the word standing at each
 use *(assumed, §6: item 6 of the product pass of issue 717, comment 7373993787, a reading of the build)*.
-A read with neither word in a statement written before the moving one is `capture-needs-word` and
-`used-after-move` at that read, in that order, and of two statements that write `move` of one variable
-the one written first takes it, each other `move` being `used-after-move` at its line, naming the
-`move`s written before it *(assumed: the build's order, read by a probe, Q10 of the product pass of issue
-39, comment 7394845821)*. A block the moved
+A read with neither word, of a variable whose value needs one, in a statement written before the moving
+one is `capture-needs-word` and `used-after-move` at that read, in that order, while a read of a variable
+whose value needs no word, or one in a statement written after the moving one, is `used-after-move`
+alone, and of two statements that write `move` of one variable the one written first takes it, each
+other `move` being `used-after-move` at its line, naming the `move`s written before it (§6, the owner,
+2026-12-04, issue 39, comment 7406616704, Q10 of the product pass of comment 7394845821, "The build's
+order, stated", against another order; the question gave neither option a cost of its own). A `move` in
+a statement of a block nested in a statement, of a variable declared before the outer block, takes the
+variable through the outer statement, which takes it with `move` from the code around the outer block,
+so that the variable ends at the outer block *(assumed, §6: a reading of the build, which no answer
+named)*. A `move` in a statement of a block inside a loop, of a variable declared before the loop, is
+`used-after-move` at that `move` in a round after the first, as U12 reads a `move` in a loop's body that
+does not assign the variable again *(assumed, §6: the point of comment 6897444564 that the answers left
+standing, as U12 marks it)*. A block the moved
 instance shares with other code, its count above one, is deep-copied into the statement's heap at the
 block's start, what the instance holds alone moving with no copy (§6, "Reads and memory", comment
-7374631941, "Walk at start"). The moved instance's own block is such a block where its strong or weak
-count is more than one, held by a list, a field or a `weak` reference too: the statement changes a copy, the other
+7374631941, "Walk at start"). The moved instance's own block is such a block where a list, a field or a
+`weak` reference holds it too, its strong count then more than one or its weak count more than the one
+its strong counts hold together: the statement changes a copy, the other
 holder keeps the instance as it was, and a holder the moved value's region reaches is ended with the
 variable, so that a read of it after the block is `used-after-move` (U12) (§6, the owner, 2026-12-04,
 issue 39, comment 7406616704, Q14 of the product pass of comment 7394845821, "Copied whole, as built",
-against refused and kept in place). In such a copy a `weak` reference of the moved instance points at the
+against refused and kept in place). So of the holders of a block copied at the block's start, the
+instance's own or one it shares, those the moved value's region reaches are ended, and those it does not
+reach, values that cross with no word and so join no region (U12, §6, 2026-11-15, Q2), as a list of
+numbers or a string does, keep the block as it was and stand after the block *(assumed, §6: what the
+regions of U12 give the holders of a copied block, a reading of the build)*. In such a copy a `weak` reference of the moved instance points at the
 copy of its target, and reads `null` in the statement where the moved instance does not hold its target,
-while the target stays where it was (§6, the same comment, Q23 of comment 7396567255, "`null`, a rule of
+while the target stays where it was (§6, the owner, 2026-12-04, issue 39, comment 7406616704, Q23 of comment 7396567255, "`null`, a rule of
 Z5", against a walk of the weak references in place). A fall of the caller's actor while the statement runs waits for the statement's end (§6,
 "Reads and memory", comment 7374069728, "Fall waits, as Rust"), at the cost of a restart delayed by the
 rest of the statement's run, the actor running nothing meanwhile, and of `callee-crashed` for a call of
@@ -310,8 +311,7 @@ statement that does not end, which no answer named)*. Apart from the rule
 stand the limits of this build: it says `not supported` to a statement that names `this`, a
 field, a method or a property of the type around it, to a value that reaches a pointer or a view, and to
 a value no word makes cross or that the build does not copy, as it does for the block of an `attempt`
-(U47), and to `move` of the variable a `for` loop around the block declares, a variable declared before
-such a loop being `used-after-move` in a round after the first (U12); it hands the instance with no copy
+(U47), and to `move` of the variable a `for` loop around the block declares; it hands the instance with no copy
 in the top-level code alone, and in the code of an actor or of a statement of a `parallel` block, which
 runs as an actor's child, a block nested in a statement and a function a statement calls among it, whose
 fall's wait it does not build, it deep-copies what `move` takes into the statement's heap and lets go of
@@ -415,7 +415,7 @@ Case: [parallel/move-sibling-read.kz](../corpus/parallel/move-sibling-read.kz)
 ```kurz
 int Total(move List<int> items) => items.Count
 
-// one statement takes `xs` with `move`, and another statement of the block reads it: a list of numbers reaches no mutable instance and needs no word, so the read's one error is `used-after-move`
+// one statement takes `xs` with `move`, and another statement of the block reads it: a list of numbers reaches no mutable class instance, the value Z5 asks a word for, so the read's one error is `used-after-move`
 xs = [1, 2, 3]
 parallel {
     n = Total(move xs)
@@ -486,22 +486,21 @@ data Tree(int Key, Tree? Left)
 
 class Bag(mut List<int> Numbers, mut Map<string, int> Counts, mut Tool Kit, Tree Shape, Owner Boss, mut weak Owner? Keeper)
 
-int Use(move Bag b) {
+List<int> Use(move Bag b) {
     b.Numbers.Add(9)
     b.Counts["a"] = (b.Counts["a"] ?? 0) + 5
     b.Kit.Uses = b.Kit.Uses + 1
-    return b.Numbers.Count + (b.Counts["a"] ?? 0) + b.Kit.Uses + b.Shape.Key + (b.Keeper?.Name.Bytes.Count ?? 0)
+    return [b.Numbers.Count, b.Counts["a"] ?? 0, b.Kit.Uses, b.Shape.Key, b.Keeper?.Name.Bytes.Count ?? 0]
 }
 
-// the statement changes its copy of the list `xs` holds too, which keeps its items, and a map, an instance of a class with derived classes, a tree and a `weak` reference move with the instance
+// the statement changes its copy of the list `xs` holds too, which keeps its items, and a map, an instance of a class with derived classes, a tree and a `weak` reference move with the instance, each read into a place of its own of the list the statement gives
 xs = [1, 2]
 bag = Bag(xs, Map<string, int>(), Hammer(1, 4), Tree(7, null), Owner("ann"), null)
 bag.Keeper = bag.Boss
 parallel {
-    n = Use(move bag)
-    m = 0
+    terms = Use(move bag)
 }
-print(n + m)
+print(terms)
 print(xs)
 ```
 
@@ -534,7 +533,7 @@ Cart Grow(move Cart c) {
     return c
 }
 
-// a block inside a statement takes the instance with `move` from the statement, which takes it from the code around the block, and gives it back changed
+// a block inside a statement takes the instance with `move` through the statement, which takes it with `move` from the code around the block, and gives it back changed, the copy this build takes in a statement, a limit of Z5 the output does not tell from the instance
 cart = Cart(2)
 parallel {
     parallel {
@@ -640,7 +639,8 @@ program ends with the exception at the statement's line, as a crash of the top-l
 *(assumed: the record's "as if the body's code were its own", read in the product pass of issue 525,
 comment 7249734733)*. "Once the other statements stopped" is a wait, not a cancel: the block waits for
 every other statement to end, as rayon's `join` waits for its other closure before it raises a panic
-again, and each runs to its end, since every statement starts with the block (Z6) and section 6 runs a
+again, and each runs to its end, but for one the deadline of a `within` block around the block stops
+(Z15), since every statement starts with the block (Z6) and section 6 runs a
 started body to its end ("Stopping, and the deadline"), and on a target with one thread, where the
 statements run one after another, since every statement runs there after one that crashes (Z8); what
 they did stays done, a line they printed, a call they made and a `send` among it, and the values they
@@ -722,9 +722,26 @@ case, a program that prints the same on one thread and many (§6, "A target with
 2026-12-02, issue 39, comment 7348389166, "All still run (Recommended)", against the crash leaving at
 once, the statements after it never starting; the cost is the work of the statements after a crash on
 such a target, whose results nobody receives and whose effects stay, as the work of a running body after
-a failure is).
+a failure is). A run with `threads: 1` on a machine of many threads, as the runner runs a case marked
+`// threads: 1` (chapter 0), counts as a target with one thread (§6, "A target with one thread", the
+owner, 2026-12-04, issue 39, comment 7406616704, Q5 of the product pass of comment 7404855596, "It counts
+as one", against a `No case:` line here with the case of such a run under Z1; the question gave neither
+option a cost of its own), and there a statement that waits, on a `parallel` block of its own among it,
+lets the statements after it run meanwhile, one at a time *(assumed, §6: a reading of the build, which no
+answer named)*.
 
-No case: a case is built for the machine the runner runs on, which has more than one thread.
+Case: [parallel/nested-beside.kz](../corpus/parallel/nested-beside.kz)
+```kurz
+// a `parallel` block in a statement beside another statement, on one thread: the second statement runs to its end while the code
+// around the block waits on the first, whose statement waits on its own block, and the wait on the second finds it answered
+parallel {
+    parallel {
+        a = 1
+    }
+    z = 2
+}
+print(a + z)
+```
 
 ### Z9 (decided, §6) `xs.Parallel()` and its members
 
@@ -1106,4 +1123,247 @@ ys = [10]
 print(xs.Parallel().Sum(i => {
     return ys[i]
 }))
+```
+
+### Z15 (decided, §6) A `within` block's deadline stops the statements
+
+A `within` block (U38) bounds the statements of a `parallel` block inside it,
+`within 2s { parallel { ... } }`, one form for one bound (§6, the `within` bullet, the owner,
+2026-12-04, issue 39, comment 7406997097, Q22a, "The `within` block around it"). A statement that still runs at the deadline stops
+at its first wait or turn of a loop after it, the deadline checked at each wait and at each turn of a
+loop, as Go preempts at a loop's back edge (Q22b, "At its first wait or turn of a loop after the
+deadline"). The code that runs the block gets `call-timeout`, raised at the block's line, as a call past
+a `within` deadline raises it, so that an `attempt` around it takes it; what the stopped statements
+changed is dropped with them, an actor one spawned ends with it, and a message one sent stays sent
+(Q22c, "`call-timeout`, as `within`"; §6, "Reads and memory"). A turn learns of the deadline by a flag
+that a timer sets when the deadline passes, a load and a branch at the turn, so that a statement stops as
+much after the deadline as the timer is late (§6, the owner, 2026-12-08, issue 39, comment 7519822150,
+"Flag set by a timer", against a read of the clock at each turn and at every 1024th turn). Each statement
+is emitted twice, with the test of the flag and without it, and the function of the statement's message
+picks the copy by whether a deadline is set *(assumed: where the copy is picked is the build's reading,
+which the answer does not name)*, so that a statement of a `parallel` block outside every `within` block pays nothing at a
+turn ("Two copies, zero cost", against a compare and a branch at each turn everywhere and against a test
+only where the block is written inside a `within` block of its own function). The turns that test the
+flag are those of the loops written in the statement itself; a loop in a function it calls, in a lambda,
+in the standard library or in the runtime runs to its end or to its first wait ("As built", against a
+second copy of every function a statement reaches and against a test in every loop of every program).
+*(assumed in §6: the deadline is the
+block's, the smaller of it and the time the running message's chain has left, read once where the
+`parallel` block starts, and a `parallel` block in a statement takes on its statement's; the timer is a
+thread of its own beside the threads that run actors, on one thread too, at most 1 ms late beside what
+the system adds to a sleep, where the system refuses that thread each turn reads the clock, and the child
+of a `fork` made through C (R16), which has none of its parent's threads, starts the timer again; the block
+of an `attempt` and a guarded block in a statement are not the statement itself, and their loops test no
+flag; its waits are
+its calls, its sleeps (S28) and the queueing of a call or of a `parallel` block's statements, a socket's
+wait keeping its own bound (S9); a `within` block in a
+statement bounds that statement's calls and waits, and its loops' turns keep the deadline of the block
+around it; a `within` block around an `attempt` or a call whose code holds the `parallel` block bounds
+that code's calls and waits (U38, U49) and none of its loops' turns; a statement whose message the
+deadline dropped, or met at its queueing, raises at the block's line too; and where two statements did
+not end, the one written first is raised (Z7), whether the deadline stopped it or it crashed.)* In the top-level code the block's `call-timeout` ends the process,
+an instance a statement took with `move` with it; in the code of an actor, where this build copies such
+an instance into the statement's heap, the copy goes with that heap *(assumed in §6)*.
+
+Case: [parallel/deadline-loop.kz](../corpus/parallel/deadline-loop.kz)
+```kurz
+bool Spinning() => true
+
+// a statement whose loop never waits stops at a turn of its loop once the deadline of the `within` block around its block passed, and
+// the code that runs the block raises `call-timeout` at the block's line, which an `attempt` around it takes
+v = attempt {
+    within 100ms {
+        parallel {
+            while Spinning() {
+            }
+
+            b = 2
+        }
+
+        print(b)
+    }
+
+    return 0
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        1
+    }
+}
+
+print(v)
+print("after")
+```
+
+Case: [parallel/deadline-one-thread.kz](../corpus/parallel/deadline-one-thread.kz)
+```kurz
+// on one thread, which the statement's loop holds, the timer's own thread sets the statement's flag, and a turn of the loop stops there
+n = 3
+print(n)
+within 100ms {
+    parallel {
+        for i in 0..<9223372036854775807 {
+        }
+
+        b = n
+    }
+
+    print(b)
+}
+```
+
+Case: [parallel/deadline-wait.kz](../corpus/parallel/deadline-wait.kz)
+```kurz
+actor Napper {
+    pub int Nap(duration d) {
+        Environment.Sleep(d)
+        return 1
+    }
+}
+
+// a statement that waits on a call and one that sleeps stop where they wait once the deadline of the `within` block around their block
+// passed, and the block raises `call-timeout` at its line, long before either wait would end
+a = spawn Napper()
+start = instant.Now
+v = attempt {
+    within 100ms {
+        parallel {
+            n = a.Nap(2s)
+            Environment.Sleep(2s)
+        }
+
+        print(n)
+    }
+
+    return 0
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        1
+    }
+}
+
+print(v)
+print(start.Elapsed < 1s)
+```
+
+Case: [parallel/deadline-nested.kz](../corpus/parallel/deadline-nested.kz)
+```kurz
+bool Spinning() => true
+
+// a `parallel` block in a statement takes on the deadline of the statement's block: its statement stops, the statement it stands in
+// stops with it, and the block around raises `call-timeout` at its line
+within 100ms {
+    m = 1
+    parallel {
+        parallel {
+            while Spinning() {
+            }
+
+            c = 1
+        }
+
+        b = 2
+    }
+
+    print(b + c + m)
+}
+```
+
+Case: [parallel/deadline-fork.kz](../corpus/parallel/deadline-fork.kz)
+```kurz
+// The timer that sets the flag of a statement a deadline bounds is a thread of the process, and the child of a `fork` made through C
+// has none of its parent's threads, so that the child starts the timer again (Z15, assumed there). The parent's first block starts
+// the timer's thread, and once the deadline stopped its statement that thread sleeps with no flag left. The first child makes the flag
+// of its statement after the `fork`. The statement of the last block calls `fork` itself, so that its flag stands at the `fork`. In
+// each child the loop stops at a turn once the deadline passed, and the last block's statement in the parent, where no loop runs,
+// ends. A loop that no deadline stopped would end by the clock after 3 seconds, a bound of this case and not of the language, and
+// its line would read `ran on`
+extern "C" {
+    int fork()
+    int getpid()
+    int waitpid(int pid, int* status, int options)
+    void _exit(int code)
+}
+
+int Fork() {
+    mut int child = 0
+    raw {
+        child = fork()
+    }
+
+    return child
+}
+
+int Self() {
+    raw {
+        return getpid()
+    }
+}
+
+void Leave() {
+    raw {
+        _exit(0)
+    }
+}
+
+void Wait(int child) {
+    raw {
+        waitpid(child, null, 0)
+    }
+}
+
+string Bounded() {
+    start = instant.Now
+    v = attempt {
+        within 100ms {
+            parallel {
+                while start.Elapsed < 3s {
+                }
+            }
+        }
+
+        return "ran on"
+    } else {
+        Crashed c => "{c.Reason.Kind}"
+    }
+
+    return v
+}
+
+print("parent {Bounded()}")
+first = Fork()
+if first == 0 {
+    print("child {Bounded()}")
+    Leave()
+}
+
+Wait(first)
+print("parent done")
+parent = Self()
+since = instant.Now
+w = attempt {
+    within 100ms {
+        parallel {
+            if Fork() == 0 {
+                while since.Elapsed < 3s {
+                }
+            }
+        }
+    }
+
+    return "ran on"
+} else {
+    Crashed c => "{c.Reason.Kind}"
+}
+
+if Self() != parent {
+    print("child at the fork {w}")
+    Leave()
+}
+
+Wait(-1)
+print("parent at the fork {w}")
 ```

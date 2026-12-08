@@ -69,7 +69,7 @@ extern "C" {
     int epoll_create1(int options)
     int epoll_ctl(int poller, int operation, int fd, void* event)
     int epoll_wait(int poller, void* events, int count, int timeout)
-    int pthread_atfork(void* prepare, void* parent, extern "C" () => void child)
+    int pthread_atfork(extern "C" () => void prepare, extern "C" () => void parent, extern "C" () => void child)
     int pthread_attr_init(void* attributes)
     int pthread_attr_setstacksize(void* attributes, long size)
     int pthread_attr_setdetachstate(void* attributes, int state)
@@ -3420,7 +3420,7 @@ long Poller() {
             }
 
             if !forkHeld {
-                int held = pthread_atfork(null, null, Forked)
+                int held = pthread_atfork(ForkPassed, ForkPassed, Forked)
                 if held != 0 {
                     close(made)
                     return -long(held)
@@ -3434,6 +3434,11 @@ long Poller() {
 
         return long(poller)
     }
+}
+
+// What `pthread_atfork` runs before a `fork` and after it in the parent for the poller and the pool, which need neither: nothing, a
+// function in the place of the null that no function type takes (N6).
+extern "C" void ForkPassed() {
 }
 
 // Whether `Forked` is registered with `pthread_atfork`, once in the process, since a handler registered twice runs twice.
@@ -3455,6 +3460,15 @@ extern "C" void Forked() {
             close(*Ptr<int>(pool + 160))
             pool = null
         }
+    }
+}
+
+// The three functions the common runtime gives for a `fork` registered with `pthread_atfork` (`StopNew` in `runtime/common/`):
+// `before` runs in the thread that forks before the `fork`, `parent` after it in the parent and `child` after it in the child, as the
+// C library runs them: 0, or the error `pthread_atfork` gave, negated.
+pub long ForkWatch(extern "C" () => void before, extern "C" () => void parent, extern "C" () => void child) {
+    raw {
+        return -long(pthread_atfork(before, parent, child))
     }
 }
 
@@ -3491,7 +3505,7 @@ long PoolMade() {
         }
 
         if !forkHeld {
-            int held = pthread_atfork(null, null, Forked)
+            int held = pthread_atfork(ForkPassed, ForkPassed, Forked)
             if held != 0 {
                 close(event)
                 Release(made, 4096)

@@ -28,7 +28,8 @@ public sealed partial class Emitter
     /// <summary>
     /// Z5: the variables the statement's function being emitted takes from its environment, whose drop lets go of each with no test for the
     /// empty value, so that a <c>move</c> of one neither empties its place (<see cref="MovedValue"/>) nor hands it to a block inside the
-    /// statement (<see cref="TakeMoved"/>), which counts it once more; empty for every other function (<see cref="Begin"/>).
+    /// statement (<see cref="TakeMoved"/>), which counts it once more; so too the variables the block of an <c>attempt</c> takes (U47); empty
+    /// for every other function (<see cref="Begin"/>).
     /// </summary>
     private HashSet<VariableSymbol> heldCaptures = new(ReferenceEqualityComparer.Instance);
 
@@ -80,6 +81,8 @@ public sealed partial class Emitter
 
         var block = new FunctionType([], Types.Void);
         var now = fn.Value($"call i64 {RuntimeFunction("ParallelNow")}()");
+        var stop = fn.Value($"call i64 {RuntimeFunction("ParallelDeadline")}()"); // Z15: the deadline of the `within` block that bounds the statements, 0 for none
+        var bounded = fn.Value($"icmp ne i64 {stop}, 0");
         var started = new List<StartedStatement>();
         for (var i = 0; i < p.Statements.Count; i++)
         {
@@ -98,7 +101,7 @@ public sealed partial class Emitter
             parallelStatements.Enqueue(new PendingStatement(unit, statement, map, returnType, name, environment, s.Captures, s.Declares, values, display) { Features = features, Origin = origin });
 
             var heap = fn.Value($"call ptr {RuntimeFunction("ParallelHeapNew")}()");
-            var child = fn.Value($"call ptr {RuntimeFunction("ParallelNew")}(ptr {parallelName})");
+            var child = fn.Value($"call ptr {RuntimeFunction("ParallelNew")}(ptr {parallelName}, i64 {stop})");
             var reference = Reference(child);
             var childHeap = fn.Value($"load ptr, ptr {fn.Value($"getelementptr i8, ptr {child}, i64 -64")}"); // the child's heap, its record's word at -64
             var message = ParallelMessage();
@@ -130,6 +133,7 @@ public sealed partial class Emitter
             fn.Emit($"store ptr null, ptr {ReplyField(replyType, reply, ReplyHeap + 1)}");
             fn.Emit($"store ptr null, ptr {ReplyField(replyType, reply, ReplyHeap + 2)}");
             fn.Emit($"store ptr {queued}, ptr {ReplyField(replyType, reply, ReplyHeap + 3)}");
+            fn.Emit($"store i64 0, ptr {ReplyField(replyType, reply, ReplyHeap + 4)}");
             if (started.Count > 0)
             {
                 // the reply after the one before it, which a fall of the code that waits on that one takes off its message too
@@ -139,7 +143,8 @@ public sealed partial class Emitter
             fn.Emit($"call void {RuntimeFunction("ReplyWaiter")}(ptr {reply})"); // the waiter before the message is queued
             fn.Emit($"store ptr {reply}, ptr {MessageField(message, queued, 2)}");
             OwnHeapStored(message, queued, null); // built in the child's heap, which no `ActorHeap` gave
-            fn.Emit($"call void {RuntimeFunction("ParallelQueued")}({ReferenceWords(reference)}, ptr {queued}, %kz.str {StringValue(unit.File)}, i32 {Number(statement.Line)}, i64 {now})");
+            var queuedAt = fn.Value($"select i1 {bounded}, i32 {Number(p.Line)}, i32 {Number(statement.Line)}"); // Z15: a deadline of the block passed raises at the block's line
+            fn.Emit($"call void {RuntimeFunction("ParallelQueued")}({ReferenceWords(reference)}, ptr {queued}, %kz.str {StringValue(unit.File)}, i32 {queuedAt}, i64 {now})");
             started.Add(new StartedStatement(reply, replyType, values, queued, heap, statement.Line, taken.Count > 0));
         }
 
@@ -195,6 +200,14 @@ public sealed partial class Emitter
             fn.CondBranch(fn.Value($"icmp eq i32 {kinds[i]}, 2"), crashed, other);
             fn.Block(crashed);
             var crash = fn.Value($"load ptr, ptr {ReplyField(started[i].ReplyType, started[i].Reply, ReplyHeap + 1)}");
+            var stopped = fn.Label("parallel.stopped");
+            var own = fn.Label("parallel.own");
+            fn.CondBranch(fn.Value($"icmp ne i64 {fn.Value($"load i64, ptr {ReplyField(started[i].ReplyType, started[i].Reply, ReplyHeap + 4)}")}, 0"), stopped, own);
+            fn.Block(stopped);
+            fn.Emit($"call void {RuntimeFunction("PendingLeft")}(ptr {crash})"); // Z15: the statement's raise at its deadline gives way to the block's
+            TimedOutAt(stop, p.Line);
+            fn.Block(own);
+            At(started[i].Line);
             fn.Emit($"call void {RuntimeFunction("ParallelCrashed")}(ptr {crash})");
             fn.Unreachable();
             fn.Block(other);
@@ -204,6 +217,13 @@ public sealed partial class Emitter
             fn.Block(gone);
             Raise("actor-gone", started[i].Line);
             fn.Block(late);
+            var dropped = fn.Label("parallel.dropped");
+            var unbounded = fn.Label("parallel.unbounded");
+            fn.CondBranch(bounded, dropped, unbounded);
+            fn.Block(dropped);
+            TimedOutAt(stop, p.Line); // Z15: a statement whose message its block's deadline dropped
+            fn.Block(unbounded);
+            At(started[i].Line);
             Raise("call-timeout", started[i].Line);
             fn.Block(on);
         }
@@ -223,7 +243,7 @@ public sealed partial class Emitter
         // statement that ran to its end and the error cases of the later ones let go of first
         if (result is not null)
         {
-            var ends = started.Select(s => fn.Value($"load i1, ptr {fn.Value($"getelementptr {s.Values}, ptr {ReplyField(s.ReplyType, s.Reply, ReplyHeap + 5)}, i32 0, i32 0")}")).ToList();
+            var ends = started.Select(s => fn.Value($"load i1, ptr {fn.Value($"getelementptr {s.Values}, ptr {ReplyField(s.ReplyType, s.Reply, ReplyHeap + 6)}, i32 0, i32 0")}")).ToList();
             for (var i = 0; i < started.Count; i++)
             {
                 var leave = fn.Label("parallel.leave");
@@ -238,7 +258,7 @@ public sealed partial class Emitter
                     }
                 }
 
-                Leave(fn.Value($"load {Ir(result)}, ptr {ReplyField(started[i].ReplyType, started[i].Reply, ReplyHeap + 4)}"), result, result.Cases.Skip(1).ToList(), started[i].Line);
+                Leave(fn.Value($"load {Ir(result)}, ptr {ReplyField(started[i].ReplyType, started[i].Reply, ReplyHeap + 5)}"), result, result.Cases.Skip(1).ToList(), started[i].Line);
                 fn.Block(on);
             }
         }
@@ -246,7 +266,7 @@ public sealed partial class Emitter
         // Z2: the values each statement declared in variables of the code around the block, which is no scope
         for (var i = 0; i < started.Count; i++)
         {
-            var values = ReplyField(started[i].ReplyType, started[i].Reply, ReplyHeap + 5);
+            var values = ReplyField(started[i].ReplyType, started[i].Reply, ReplyHeap + 6);
             var declares = read[i].Declares;
             for (var j = 0; j < declares.Count; j++)
             {
@@ -348,14 +368,14 @@ public sealed partial class Emitter
         fn.Block(values);
         foreach (var (type, index) in counted)
         {
-            Release(fn.Value($"load {Ir(type)}, ptr {fn.Value($"getelementptr {s.Values}, ptr {ReplyField(s.ReplyType, s.Reply, ReplyHeap + 5)}, i32 0, i32 {Number(index)}")}"), type);
+            Release(fn.Value($"load {Ir(type)}, ptr {fn.Value($"getelementptr {s.Values}, ptr {ReplyField(s.ReplyType, s.Reply, ReplyHeap + 6)}, i32 0, i32 {Number(index)}")}"), type);
         }
 
         fn.Branch(done);
         fn.Block(left);
         if (outcome)
         {
-            Release(fn.Value($"load {Ir(result!)}, ptr {ReplyField(s.ReplyType, s.Reply, ReplyHeap + 4)}"), result!);
+            Release(fn.Value($"load {Ir(result!)}, ptr {ReplyField(s.ReplyType, s.Reply, ReplyHeap + 5)}"), result!);
         }
 
         fn.Branch(done);
@@ -366,9 +386,25 @@ public sealed partial class Emitter
     /// Z1: a statement's function: its environment in <c>%env</c>, each variable it takes the value the environment holds, and its values in
     /// <c>%out</c>, into which it writes, where it runs to its end, the variables it declared, which it then holds no longer, and the mark
     /// that it ran to its end. Its result is the result of the function the block stands in, a case of whose error side it leaves with as
-    /// that function would (Z6, O3); it gives no value where it runs to its end, which the mark says.
+    /// that function would (Z6, O3); it gives no value where it runs to its end, which the mark says. Z15: the statement is emitted
+    /// twice (the owner, 2026-12-08, issue 39, comment 7519822150, "Two copies, zero cost", against one copy whose every turn tests
+    /// whether a deadline stands, and against a test only where the block stands in a <c>within</c> block of its own function): the
+    /// function itself, whose loops test nothing, so that a block no deadline bounds runs what a function outside any block runs, and
+    /// the copy <see cref="Bounded"/> names, which takes the statement's flag as <c>%stop</c> and loads it at each turn of each loop
+    /// written in the statement (<see cref="Turn"/>); the function of the statement's message picks between them
+    /// (<see cref="ParallelRun"/>).
     /// </summary>
     private void EmitParallelStatement(PendingStatement pending)
+    {
+        EmitParallelStatement(pending, bounded: false);
+        EmitParallelStatement(pending, bounded: true);
+    }
+
+    /// <summary>Z15: the name of the copy of the statement's function <paramref name="name"/> that a block a deadline bounds runs.</summary>
+    private static string Bounded(string name) => $"{name[..^1]}.bounded\"";
+
+    /// <summary>One of the two functions of a statement (<see cref="EmitParallelStatement(PendingStatement)"/>).</summary>
+    private void EmitParallelStatement(PendingStatement pending, bool bounded)
     {
         var caller = unit;
         unit = pending.Unit;
@@ -376,8 +412,10 @@ public sealed partial class Emitter
         {
             features = pending.Features;
             var result = pending.Result is UnionType { Named: null } outcomes ? outcomes : null; // D23: a named union is one value, no case of which leaves
-            Begin(new IrFunction($"internal {(result is null ? "void" : Ir(result))} {pending.Name}(ptr %env, ptr %out)", FeatureAttributes(features)), pending.Map, pending.Result);
-            Trace($"{pending.Display}.parallel", Symbol(pending.Name), pending.Statement.Line);
+            var name = bounded ? Bounded(pending.Name) : pending.Name;
+            Begin(new IrFunction($"internal {(result is null ? "void" : Ir(result))} {name}(ptr %env, ptr %out{(bounded ? ", ptr %stop" : "")})", FeatureAttributes(features)), pending.Map, pending.Result);
+            statementFunction = bounded ? fn : null;
+            Trace($"{pending.Display}.parallel", Symbol(name), pending.Statement.Line);
             for (var i = 0; i < pending.Captures.Count; i++)
             {
                 slots[pending.Captures[i]] = Capture(pending.Environment!, "%env", i);
@@ -407,7 +445,73 @@ public sealed partial class Emitter
         finally
         {
             unit = caller;
+            statementFunction = null;
         }
+    }
+
+    /// <summary>
+    /// Z15: the copy of the function of a statement of a <c>parallel</c> block being emitted that a block a deadline bounds runs, whose
+    /// parameter <c>%stop</c> holds the address of the statement's flag (the runtime's <c>StatementFlag</c>); null while any other function
+    /// is emitted, the statement's function with no test, a lambda's, a guarded block's and a helper's among them, whose loops test nothing
+    /// (the owner, 2026-12-08, issue 39, comment 7519822150, "As built", against a test in every loop of every function and against a
+    /// second copy of each function a statement reaches).
+    /// </summary>
+    private IrFunction? statementFunction;
+
+    /// <summary>
+    /// Z15: the label a turn of a loop goes back to its head <paramref name="head"/> by, a <c>continue</c> among them: in a statement's
+    /// function (<see cref="statementFunction"/>) a block of its own, which <see cref="Turned"/> starts, else the head itself.
+    /// </summary>
+    private string TurnLabel(string head) => statementFunction is not null && statementFunction == fn ? fn.Label("turn") : head;
+
+    /// <summary>
+    /// Z15: the block <paramref name="turn"/> of <see cref="TurnLabel"/>, where it is no head, started after the loop's body, which falls
+    /// into it, with the test of the deadline (<see cref="Turn"/>) of the loop at <paramref name="line"/>; the caller branches on to the head.
+    /// </summary>
+    private void Turned(string turn, string head, int line)
+    {
+        if (turn != head)
+        {
+            fn.Block(turn);
+            Turn(line);
+        }
+    }
+
+    /// <summary>
+    /// Z15: a turn of a loop of a statement of a <c>parallel</c> block, at the loop's line <paramref name="line"/>, where the statement stops
+    /// once the deadline of the <c>within</c> block that bounds it passed (the owner, 2026-12-04, issue 39, comment 7406997097, Q22b, "a
+    /// check of the deadline ... at each turn of a loop", as Go preempts at back edges): a load of the statement's flag and a branch (the
+    /// owner, 2026-12-08, issue 39, comment 7519822150, "Flag set by a timer", against a read of the clock at each turn and against one at
+    /// every so many turns), and only where the flag is set, the runtime's <c>ParallelTurn</c>, which raises <c>call-timeout</c>. The load
+    /// is atomic, since the timer's thread writes the flag, which also keeps the load at its turn, where a plain one is moved out of a
+    /// loop that writes no memory. Nothing in any other function.
+    /// </summary>
+    private void Turn(int line)
+    {
+        if (statementFunction is null || statementFunction != fn)
+        {
+            return;
+        }
+
+        var check = fn.Label("turn.check");
+        var on = fn.Label("turn.on");
+        fn.CondBranch(fn.Value($"icmp ne i64 {fn.Value("load atomic i64, ptr %stop monotonic, align 8")}, 0"), check, on);
+        fn.Block(check);
+        fn.Emit($"call void {RuntimeFunction("ParallelTurn")}(%kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Branch(on);
+        fn.Block(on);
+    }
+
+    /// <summary>
+    /// Z15: <c>call-timeout</c> raised at the block's line <paramref name="line"/> where the deadline <paramref name="stop"/> of the block
+    /// stopped a statement, through the runtime's <c>TimedOut</c>, which marks the statement the block stands in stopped too where that
+    /// deadline is its own (the owner, 2026-12-04, issue 39, comment 7406997097, Q22c).
+    /// </summary>
+    private void TimedOutAt(string stop, int line)
+    {
+        At(line);
+        fn.Emit($"call void {RuntimeFunction("TimedOut")}(i64 {stop}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Unreachable();
     }
 
     /// <summary>
@@ -417,20 +521,23 @@ public sealed partial class Emitter
     private static string ParallelMessage() => "{ ptr, ptr, ptr, i64, i64, i64, i64, %kz.fn, ptr }";
 
     /// <summary>
-    /// Z1, Z6: the IR type of the reply of a statement, an <c>attempt</c>'s (<see cref="AttemptReply"/>) to the slot of the crash's message,
-    /// then the reply of the statement after it, null for the last, and the statement's message, which the runtime's <c>Fall</c> reads at
-    /// bytes 96 and 104 where the code that waits falls (<c>ParallelUnhooked</c>), then the case its function left with, of the result of
-    /// the function the block stands in, a byte where that is no union, and the statement's values.
+    /// Z1, Z6, Z15: the IR type of the reply of a statement, an <c>attempt</c>'s (<see cref="AttemptReply"/>) to the slot of the crash's
+    /// message, then the reply of the statement after it, null for the last, and the statement's message, which the runtime's <c>Fall</c>
+    /// reads at bytes 96 and 104 where the code that waits falls (<c>ParallelUnhooked</c>), then the mark that the deadline of the block
+    /// stopped the statement, which the runtime's <c>StopMarked</c> writes at byte 112 beside the crash, then the case its function left
+    /// with, of the result of the function the block stands in, a byte where that is no union, and the statement's values.
     /// </summary>
     private string ParallelReply(UnionType? result, string values) =>
-        $"{{ i32, ptr, i64, ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr, ptr, ptr, {(result is null ? "i8" : Ir(result))}, {values} }}";
+        $"{{ i32, ptr, i64, ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr, ptr, ptr, i64, {(result is null ? "i8" : Ir(result))}, {values} }}";
 
     /// <summary>The address of the field <paramref name="index"/> of the reply <paramref name="reply"/> of the IR type <paramref name="replyType"/>.</summary>
     private string ReplyField(string replyType, string reply, int index) => fn.Value($"getelementptr {replyType}, ptr {reply}, i32 0, i32 {Number(index)}");
 
     /// <summary>
     /// Z1: the function of the message of a statement, which the runtime calls in the child with its state and the message: the statement's
-    /// function called with the statement's heap the one the allocation entry serves, the function value let go of, then, as an
+    /// function called with the statement's heap the one the allocation entry serves, the copy whose loops load the statement's flag where
+    /// a deadline bounds the statement and the copy with no test where none does (Z15; the runtime's <c>StatementFlag</c>), the function
+    /// value let go of, then, as an
     /// <c>attempt</c>'s message (<see cref="AttemptRun"/>), the children of the child ended (the runtime's <c>ChildrenEnded</c>; U13), the
     /// reply taken off the message by the runtime's <c>ReplyTaken</c>, the case the
     /// function left with and the values moved beside it, with no copy, since the code around the block takes over the heap they stand in,
@@ -446,15 +553,32 @@ public sealed partial class Emitter
         var held = fn.Alloca(values, "values");
         fn.Emit($"store i1 false, ptr {fn.Value($"getelementptr {values}, ptr {held}, i32 0, i32 0")}");
         var before = fn.Value($"call ptr {StdFunction("HeapUse")}(ptr {heap})");
-        var call = $"call {(result is null ? "void" : Ir(result))} {name}(ptr {fn.Value($"extractvalue %kz.fn {made}, 1")}, ptr {held})";
-        if (result is null)
+        var environment = fn.Value($"extractvalue %kz.fn {made}, 1");
+        var stop = fn.Value($"call ptr {RuntimeFunction("StatementFlag")}()"); // Z15: the statement's flag, null where no deadline bounds it
+        var bounded = fn.Label("parallel.bounded");
+        var free = fn.Label("parallel.free");
+        var ran = fn.Label("parallel.ran");
+        fn.CondBranch(fn.Value($"icmp ne ptr {stop}, null"), bounded, free);
+        foreach (var (label, call) in new[]
         {
-            fn.Emit(call);
-        }
-        else
+            (bounded, $"{Bounded(name)}(ptr {environment}, ptr {held}, ptr {stop})"), // the copy whose loops load the flag
+            (free, $"{name}(ptr {environment}, ptr {held})"), // the copy with no test
+        })
         {
-            fn.Emit($"store {Ir(result)} {fn.Value(call)}, ptr {outcome}");
+            fn.Block(label);
+            if (result is null)
+            {
+                fn.Emit($"call void {call}");
+            }
+            else
+            {
+                fn.Emit($"store {Ir(result)} {fn.Value($"call {Ir(result)} {call}")}, ptr {outcome}");
+            }
+
+            fn.Branch(ran);
         }
+
+        fn.Block(ran);
 
         Release(made, new FunctionType([], Types.Void));
         fn.Emit($"call ptr {StdFunction("HeapUse")}(ptr {before})");
@@ -470,10 +594,10 @@ public sealed partial class Emitter
         fn.Block(answered);
         if (result is not null)
         {
-            fn.Emit($"store {Ir(result)} {fn.Value($"load {Ir(result)}, ptr {outcome}")}, ptr {ReplyField(replyType, reply, ReplyHeap + 4)}");
+            fn.Emit($"store {Ir(result)} {fn.Value($"load {Ir(result)}, ptr {outcome}")}, ptr {ReplyField(replyType, reply, ReplyHeap + 5)}");
         }
 
-        fn.Emit($"store {values} {fn.Value($"load {values}, ptr {held}")}, ptr {ReplyField(replyType, reply, ReplyHeap + 5)}");
+        fn.Emit($"store {values} {fn.Value($"load {values}, ptr {held}")}, ptr {ReplyField(replyType, reply, ReplyHeap + 6)}");
         fn.Emit($"call void {RuntimeFunction("Replied")}(ptr {reply})");
         fn.Branch(joined);
         fn.Block(joined);

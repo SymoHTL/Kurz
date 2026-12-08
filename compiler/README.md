@@ -155,7 +155,7 @@ so a test cannot move that directory through a child's environment
 `--verbose` stands before or after `--version`, as rustc takes `-v` and `-V` in either order (the
 owner, 2026-10-23).
 
-`kurz build [--release] [--lines] [--cpu name] file.kz [-o output]` builds the program for the machine that
+`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] file.kz [-o output]` builds the program for the machine that
 builds, the test build unless `--release` says otherwise, a release build with the line tables a
 test build has where `--lines` says so (the owner, 2026-10-29, "build, run and exec"), into the
 executable beside the source, named
@@ -236,8 +236,8 @@ has, and for a CPU beyond the baseline on a 64-bit Arm machine, where no check i
     error: not supported: `neoverse-v2`, a 64-bit Arm CPU with sets beyond the baseline, which no start check reads (R18)
       help: build without --cpu
 
-`kurz run [--release] [--lines] [--cpu name] file.kz` builds the file as `build` does and runs it, and
-`kurz exec [--release] [--lines] [--cpu name] "program text"` builds its argument and runs it, the argument's lines named
+`kurz run [--release] [--lines] [--cpu name] [--warnings-as-errors] file.kz` builds the file as `build` does and runs it, and
+`kurz exec [--release] [--lines] [--cpu name] [--warnings-as-errors] "program text"` builds its argument and runs it, the argument's lines named
 `exec` in a refusal and in a failure the program reports (`exec:2: unknown-name: ...`,
 `error: overflow at exec:2`) (design record, section 2). Each builds into a place of its own,
 `place-` and 32 hexadecimal digits, under the directory `kurz` in the user's cache directory as
@@ -284,7 +284,7 @@ words (the owner, 2026-10-29, "Keep these words"), the first on Linux and the se
 no child inherits the lock file, they check on Linux alone, reading `/proc`: on Windows nothing
 checks either.
 
-`kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>` builds the file's tests in place of its
+`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>` builds the file's tests in place of its
 top-level code, which does not run, and runs them in a place of its own as `kurz run` runs a program,
 with no word for the program: `--`, an argument and an option after the file are the usage's, since a test reads no
 `args` (Y2, F17, Y11). It writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of the run, for each test, in the order of
@@ -301,13 +301,18 @@ before the build (Y11). On Linux a count of threads of 1, `KURZ_THREADS` set to 
 use one core where it is not set, runs the tests' ready actors first in, first out under any seed (Y11,
 U35); a build for Windows reads no count and takes the seed's order. `CommandTests` holds each of these.
 
+With `--warnings-as-errors`, which `build`, `run`, `exec` and `test` take once among their options, before the file
+or the text, a lint no mark silences fails the build as an error does: its line is written as an error's,
+`hello.kz:3: md5-insecure: <text>`, no program is built, and the command exits with 1 (E8; design record, section
+12, the owner, 2026-12-04, issue 736, comment 7407329705). `CommandTests` holds it on each command.
+
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
-           kurz build [--release] [--lines] [--cpu <name>] <file.kz> [-o <output>]
-           kurz run [--release] [--lines] [--cpu <name>] <file.kz> [-- <argument>...]
-           kurz exec [--release] [--lines] [--cpu <name>] "<program text>" [-- <argument>...]
-           kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>
+           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-o <output>]
+           kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
+           kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
            run and exec pass the words after -- to the program
 
 ### Readings the record leaves open to the command
@@ -1050,7 +1055,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   6748445211, "Test at run time, as C#"); a `match` over a `closed` type whose arms take each of its direct
   descendants tests them as any arms of classes, of `data` types or of actors, and after the last arm nothing runs,
   since the checker refuses a value of the `closed` type itself, and an `else` after a call whose arms take a `closed`
-  case so leaves the function with it no more (K21). The
+  case so leaves the function with it no more (K21); the methods of an `impl` block of a `closed` interface fill its class's
+  table for the interface as the class's own methods would, and an arm of an interface that extends a `closed` one tests the
+  instance as an arm of an interface over another interface does (K21). The
   counting is below;
 - actors (chapter 19), on the one thread the runtime runs, as tokio's `current_thread` runtime runs
   its tasks ("What the emitter does not emit" names what of section 6 this does not build): `spawn`
@@ -2341,6 +2348,54 @@ fall finds unstarted, or answered and not taken, is not freed; and the trace of 
 names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
 2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").
 
+The deadline of a `within` block around a `parallel` block stops its statements (Z15; issue 39, the owner,
+2026-12-04, comment 7406997097, Q22a to Q22c). The code around the block reads that deadline once
+(`ParallelDeadline`): the top-level code's block, or the running message's with its chain's, or, in a
+statement, the statement's own, 0 for none; each statement's child holds it (`ParallelNew`). The owner's
+answers of 2026-12-08 on what that costs (issue 39, comment 7519822150) are built so. Each statement is
+emitted twice ("Two copies, zero cost"): its function, whose loops test nothing, and the copy
+`<function>.parallel.<line>.<n>.bounded(ptr %env, ptr %out, ptr %stop)`; the function of the statement's
+message asks the runtime for the statement's flag (`StatementFlag`), null where no deadline bounds the
+statement, and calls the copy with the flag or the function without one. In the copy, each loop written in
+the statement, a `while`, a `loop`, a range, a list's, a map's and a file's lines, loads the flag at its
+turn, the block a `continue` reaches too, an atomic load, which stays at its turn where a plain one is moved
+out of a loop that writes no memory, and only where the flag is set calls `ParallelTurn`, which raises
+`call-timeout` ("Flag set by a timer"); no loop of another function tests anything ("As built"). The flag
+is the first word of a block of 32 bytes cut from pages that are never given back (`StopNew`), on a list under one lock, given
+back at the child's end (`StopLeft` in `EndActor`). The timer is one thread of the process beside the
+scheduler's (`StopTimer`), as Go's `sysmon` is a thread with no scheduler under it, since the thread that
+runs a statement's loop reaches no turn of the scheduler, on one thread too, where a timer wheel that a
+parking worker turns, as Tokio's, would never fire; the first flag starts it (`sys.ThreadNew`: `pthread_create`
+on Linux, `CreateThread` on Windows, with no system call by its number), so that a program with no such
+statement has no such thread. At each of its turns it reads the clock once, sets each flag whose deadline
+passed and sleeps to the first deadline left, at most 1 ms (`StopTick`), so that a flag made during its
+sleep is set at most that long after its deadline, beside what the system adds to a sleep; with no flag
+left it sleeps on its word (`sys.LockWait`) to the first new flag. Where the system refuses the thread, each
+flag is made set and `ParallelTurn` reads the clock at each turn. The child of a `fork` has none of its
+parent's threads, the timer's among them, so that the first flag of a process registers three functions for
+a `fork` (`sys.ForkWatch`: `pthread_atfork` on Linux, nothing on Windows, which has no `fork`): before the
+`fork` the thread that forks takes the lock of the flags (`StopForking`), so that no thread the child lacks
+holds it there, the parent lets it go (`StopForkLeft`), and the child puts the timer's word back to 0, so
+that its first flag starts a timer of its own, starts the timer's thread at once where a flag stands at the
+`fork`, and lets the lock go (`StopForked`; assumed in section 6). The case `parallel/deadline-fork.kz`
+holds a flag the child makes and a flag that stands at the `fork`. Measured on Linux x86-64 in a release
+build, the least of 5 runs: outside any `within` block a sum over 1e9 turns in a statement takes 0 ms, folded
+away as in a build with no deadline (217 ms with a compare and a branch at each turn in one copy), and an
+xor over 1e9 turns 46 ms (116 ms in a build with no deadline, 186 ms with the compare); under `within 100s`,
+1e8 turns of either take 22 ms, about 0.2 ns a turn (1082 ms with a read of the clock at each turn, about
+11 ns a turn). A call's wait, a call queued past
+its deadline and a sleep (`Slept`, which a statement's deadline cuts short) raise through `TimedOut`, which
+marks the statement's child stopped where the deadline that passed is the statement's own; the crash of
+that child carries the mark into the reply beside the crash (`StopMarked`, in `Fell` and `FallAnswering`),
+and the code around the block, where the statement written first that did not end has the mark, or was
+dropped or met at its queueing with a deadline set, frees the crash and raises `call-timeout` at the
+block's line through `TimedOut` too, so that a block in a statement stops that statement. What this build
+leaves: a loop of a function a statement calls, of a lambda, of a guarded block or of an `attempt` in it,
+of `std/` and of the runtime tests no deadline, so that a statement stuck there stops at its first wait
+or at the turn of its own loop after it, if any; a socket's wait keeps its own bound (S9); and the deadline
+of a `within` block around an `attempt` or a call reaches the code inside it as its chain's deadline,
+which bounds its calls and waits and no turn of its loops.
+
 A parallel view (Z9) is emitted where it is read (Z10), as its members one after another on the caller's
 thread (`Emit/Emitter.ParallelView.cs`): `Where` makes the list of the items its test keeps and `OrderBy`
 a sorted copy, through the helpers of the list's own `Where` and `SortBy` (X8), and `Select` the list of
@@ -2403,7 +2458,10 @@ the returns, and the corpus's `contracts/` cases what a program prints.
 
 A program that uses one of these gets one `not supported` at the construct's line, in the
 checker's shape, and no executable: a generic `data` type with a base or a type
-derived from it (D6, T19) or that holds a value of its own type (D1, T19), `SizeOf<T>()` of a
+derived from it (D6, T19) or that holds a value of its own type (D1, T19), an arm of an interface on
+a value of an interface, and the text of a thrown value of an interface, where a generic class
+implements the interface the value has, whose copies the emitter makes where it first needs them (C4,
+O7, T19), `SizeOf<T>()` of a
 `data` type or a union (R14), a `mut` parameter given anything but a variable, a path of `data` fields from one or a `mut` field named alone in its method, a `mut` parameter given a path of fields from a `mut` field named alone in its method, a `mut` parameter given a path of `data` fields that holds or ends at a `weak` field (the owner, 2026-11-25, issue 646, "Data fields only"), a `mut` parameter given a `weak` field named alone in its method, which the checker types as the strong `T?` its read gives (R3), so that a callee of `mut T?` would write a strong reference into the field's weak place *(assumed, M7)*, each of these with a text that names its form, an item of a list and an entry of a map sharing one text that names both *(assumed, M7)*, and a `mut` parameter of a lambda
 (M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a file or a socket, a read of the
 command line, the environment or the clock, and a log call, in a build for Windows (S11, P6), a vector held in a list, a
@@ -2625,10 +2683,21 @@ issue 684), and the child's crash, taken in `Fell` as a block's is, on worker th
 reply only where the child's fall took it by its swap (`FallAnswering`; issue 685), puts the copy of the crash in that heap, writes the log line, ends the child and wakes
 the waiter, whose code builds `Crashed` as a block's function does and frees the copy
 (`PendingLeft`); an arm of its `else` lets go of the case it takes. A pointer or a view of an atomic type
-that the block takes, or that its value reaches, is `pointer-crosses`, as at a message (U47, U12). What stays `not supported` of
-section 6's supervision: a message to an actor in the body of `retry`, the keyword of `std/` (section 9, J14), sent there or by a function or a method of the file that the body calls; of `attempt { ... }`, a block that names `this`, a method or
-a property of the class whose method runs it, a `move` in the block of a variable or a field around
-it, a block whose value is a union, a nullable value among them, or a value the crossing copy does not
+that the block takes, or that its value reaches, is `pointer-crosses`, as at a message (U47, U12). A variable the
+block takes with `move` ends where the block starts, as at a statement of a `parallel` block (Z5): the checker reads the
+block with the variable's region as the block's own (`TakenAtBlock`) and puts the `move` on every path into the instance
+after the `attempt` (`EndTaken`), and the emitter copies the instance whole into the child's heap with the rest of the
+block's function value, then empties the caller's place and lets go of its instance (U47). An `attempt` or a statement of
+a `parallel` block inside the block, and the block of an `attempt` inside a statement, take the instance from the outer
+block at any depth, whose capture it is: the inner level neither empties that place nor lets go of it (`heldCaptures`),
+the outer block's environment does (U47, Z5). In the body of `retry` a `move` of a variable from outside it reads as
+`copy`, from the code around the `retry` or from a block that took the variable, the checker ends nothing (`AttemptRead`)
+and warns `move-copies` once, at the template's first `attempt`, and a block inside the body takes that run's copy, the
+variable of a loop among it (`RetryCopies`) (U47, J14). What stays
+`not supported` of section 6's supervision: a message to an actor in the body of `retry`, the keyword of `std/` (section 9, J14), sent there or by a function or a method of the file that the body calls; of `attempt { ... }`, a block that names `this`, a method or
+a property of the class whose method runs it, a `move` in the block of a field of the actor or the class
+whose code runs it, and of the variable of a `for` loop around it, but in the body of a `retry` and in a block inside it,
+a block whose value is a union, a nullable value among them, or a value the crossing copy does not
 bring back, a block that takes a value no word makes cross or that the crossing copy does not copy, a
 block that can throw a type the crossing copy does not copy, one in a file read without `std/` and one
 whose `Reason` still grows at the fifth reading; a block of `on crash` whose child can
@@ -3036,7 +3105,15 @@ The third kind, a lint, is a warning with an id of its own, outside the table, a
 raises `md5-insecure` at every call of a function of `Md5` (H5), once for each call in the source, and the command
 writes it as it writes an error, with `warning:` before the id, `app.kz:3: warning: md5-insecure: <text>`, in every
 build. The record gives `project.kz` a line that silences the lint for its package and leaves the form of that line
-open (section 14); the compiler reads no `project.kz`, so nothing silences it. No corpus case can expect a lint, for the reason
+open (section 14); the compiler reads no `project.kz`. A mark at the site silences a lint (E5): the parser keeps each
+`allow` mark of the program's file with its ids and the lines from its word to the end of its statement or its block,
+and the checker drops a lint whose id a mark names on one of its lines, `md5-insecure` and `vouch-unneeded` (U59)
+alike, then gives the lint `allow-unneeded` (E6) at a mark for each id that silenced nothing, in a program with no error
+and no `not supported`. An id that names no lint is the parser's `unknown-lint` (E7). A mark on a line that holds code
+outside its statement or its block is `not supported`, so that the lines a mark covers are its statement's or its
+block's alone, and so are a mark before a declaration, one in a keyword's template or in `std/`, and one that names
+`allow-unneeded`. The check of a keyword's template at its declaration raises `md5-insecure` at the template's line,
+beside the lint of each use at the use's line, and no mark reaches it. `AllowTests` holds each. No corpus case can expect a lint, for the reason
 V12 gives of its warning:the corpus theory counts it beside the errors and `not supported`, and `HashTests` and `CommandTests` hold it.
 
 A declaration whose type is a user type is parsed speculatively, since its first token is a plain
@@ -3105,7 +3182,8 @@ the checker and the emitter read as code written by hand (J3, J4):
   (`KeywordDeclaration.Omissions`, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, and for the
   read name slot 2026-12-04, comment 7406714338, Q50), and a template with no
   such part, with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
-  read as a statement (`StandIn`; assumed: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
+  read as a statement (`StandIn`; for the `loop`, the owner, 2026-12-03, issue 39, comment 7372015498, QB1, "As a
+  statement"; assumed for the use of another keyword: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
   reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
   there are more than 8 such parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
   the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8"); a template of `std/` is checked so, once, in the check of `std/`, which
@@ -3469,8 +3547,8 @@ brace. Each is pinned as it is, so that a fix shows.
 
 The checker (`Semantics/`) takes a tree the parser read without an error and checks it against
 chapters 1 (source), 2 (variables), 3 (types and operators; of T19 the type parameters, their
-limits on a function and a `data` type, and the type arguments a use names or leaves to be
-inferred, without a generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
+limits on a function, a `data` type, a class and an actor, `Crosses` among them, and the type
+arguments a use names or leaves to be inferred, without a generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
 class instance or through a `weak` reference, with the two more ends of such a path and, for a path through
 a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D20, of D16 the methods of a body, each with a body as a method of a class has one, `syntax` without (K7, F2), its `Text()` and its fields, with their initializers, under inheritance too, `virtual` and `override` among its methods, and D22 to D24, a named union, its cases, its errors and the methods of its body), 6 (values: M1 to M7,
 M9 for lists and maps, and M11), 7 (classes: K1 to K20, for a class with its primary constructor or none and the constructors of its body,
@@ -3627,16 +3705,19 @@ The checker reads chapter 23's contracts on a function of the file, on a method 
 of a `data` type, on a constructor and on a method of an interface (`Semantics/Checker.Contracts.cs`, I4):
 each condition as a `check`'s (I1, Y6), `type-mismatch` at one that is no `bool` and
 `nullable-unchecked` at a nullable one; `result` in an `ensures` of a function that gives a value, in a
-scope of its own, the success value of a function with outcomes (I4), and `unknown-name` at `result` in a
-`requires` or in an `ensures` of a function whose result or success is `void` or of a constructor (V10);
-and `redeclared` at an `ensures` that names `result` where a parameter or a declaration of the file has
-that name, the clause reading the result all the same (I1). A condition may call anything (I3). A method
+scope of its own, the success value of a function with outcomes (I4), and `result` a name as any other in a
+`requires` or in an `ensures` of a function whose result or success is `void` or of a constructor,
+`unknown-name` where nothing takes it (V10); and `redeclared` at an `ensures` that names `result` where it
+is the result and a parameter, a declaration of the file or, in a method, a member of its type or of a
+base, a private one among them, or a `static` field of its own type has that name, the clause reading the
+result all the same (I1). A condition may call anything (I3). A method
 that implements a method of an interface or overrides one of a base and writes a `requires` is
 `added-requires`, and one that stands for more than one method with a `requires`, or for one with a
 `requires` and one with none, is `several-requires` at the method where they meet; the emitter checks the clauses it takes from those methods, at any depth, in it,
 through its own parameters and its instance as the base's (I4). A field read in a constructor's `requires`,
-which is checked before the constructor assigns any field, is `field-unassigned`, and `this` or a method of
-the instance there `not supported` (I4, K14). It says `not supported` to a contract on a `naked`
+which is checked before the constructor runs anything, the defaults of its class's fields among them, is
+`field-unassigned`, and `this`, a method of the instance or a lambda that reads a field there
+`not supported` (I4, K14). It says `not supported` to a contract on a `naked`
 function, to an `ensures` that reads a parameter written `move`, to a contract on a method of an interface
 that a class implements by a method it inherits that takes no clause of that interface's method (I4), and to
 a `move` argument in a condition (I3).
@@ -3653,7 +3734,10 @@ which is the complete one: of an interface, type parameters (T19, K6), and of a 
 parameters of its own or a default of a parameter, and a member that is no method (K7, T19, F12), each
 of which leaves the interface and every value of it unread; `weak` before an interface (R3), and the
 name of an interface where a value, a member or a call stands (K6); of a class,
-type parameters (T19), a type declared in its body (K7), a constructor there with a modifier other than `pub` or a
+a type parameter that holds a constant or has a default (T35, T19), of a generic class a constructor
+in its body (K14, T19), a `static` method (K7, T19), a base and its use as a base or a limit (K6,
+T19), and members that name it with ever larger type arguments (T34, T19), a type declared in its
+body (K7), a constructor there with a modifier other than `pub` or a
 `mut` parameter (K14, F9, M7), a field there without a written type
 or with a modifier other than `pub`, `internal` and `mut` (K7, F9), a `static` field with a modifier
 other than `pub`, `internal` and `mut` (K18, R13), a method or a property that is `extern`, a method that has type
@@ -3745,7 +3829,9 @@ ended; another outer call still makes its copies, and each one whose chain reach
 (T33, assumed); a type parameter that holds a constant, of a `data` type, which leaves the type unread and a use of it
 with no error of its own, `closed` on a `data` type with type parameters, from which no type derives (T19), which leaves the
 type unread in the same way (K21), a type of another package that derives from a `closed` type, which no build meets while
-`std/` declares no `closed` type (K21; `CheckerTests.No_type_of_std_is_closed` fails once one does), and overloads that hold a type and a constant, or constants of two
+`std/` declares no `closed` type (K21; `CheckerTests.No_type_of_std_is_closed` fails once one does), an `impl` block
+and an interface that extends a `closed` one beyond the narrowest form K21 states, and an arm of an interface over a case
+whose class implements it by an `impl` block, which section 14 leaves open (K21, C4), and overloads that hold a type and a constant, or constants of two
 types, at the place of a type argument a call writes,
 which is read before the overload is picked (T35, F12); a call in a `const assert`, which the build does not evaluate while the
 program compiles, and in its condition or a hole any other value that the checker does not fold, a `float`'s and a `decimal`'s
@@ -3765,9 +3851,9 @@ a method marked both `virtual` and `override`, or `virtual` without `pub`, a met
 type parameters of its own, one named `Equals` or `GetHashCode`, which section 14 leaves open, a `mut` one named `Text`, the body of a generic `data` type, a member the body declares after the type's name, where a name it does
 not declare is `unknown-name` as after a type without a body (V10), and a method named without a
 call, and `equal by` (K8); of a named union (D22, D24), type parameters, whose reading follows T17's, a case that
-is `void`, a nullable type, a `weak` type or a union written with `|`, which no answer names, and of its body a
+is `void`, a nullable type, a `weak` type or a union written with `|`, which D22 makes no case, and of its body a
 constructor, a property, a method marked `mut`, `static` or another modifier but `pub`, a method with type parameters of
-its own and one named `Text`, `Equals` or `GetHashCode`, which section 14 leaves open, and a method named without a call,
+its own and one named `Text`, `Equals` or `GetHashCode`, which D24 makes no member, and a method named without a call,
 as of a `data` body, and
 of `attempt { ... }` a block whose value is a named union, as one whose value is a union; among the bases of a `data` type a class or an interface
 (chapter 7, K10), the explicit form of inheritance (K17) and a
@@ -3783,8 +3869,8 @@ or a type declared inside a block (F1, F6, below); `-` on a `uint` or a `ulong` 
 rule gives a meaning (below); a conversion to `string`, `bool` or `char`, none of which is a number
 type or a time type (T10, T29);
 a modifier of a method on a top-level function, which leaves the function and every call of its
-name unread (K7, M6); of an actor, a clause after its name but `stack` and the words of a policy (U1, U27), the block of `on crash` after a `per` actor's name among them, a modifier but `pub`, type parameters, which
-an actor may declare (U1), a generic interface after its name (U1, T19), a `static` method and an immutable `static` field of a type that holds no class,
+name unread (K7, M6); of an actor, a clause after its name but `stack` and the words of a policy (U1, U27), the block of `on crash` after a `per` actor's name among them, a modifier but `pub`, the type parameters
+of a `per node` actor (U51, T19), a generic interface after its name (U1, T19), a `static` method and an immutable `static` field of a type that holds no class,
 or of a type not written (U1), and a modifier of a method but `pub`, which a method
 may take as a class's does (U1, U9), each of which leaves the
 actor and every use of its name unread, besides what a class's body does not read, as the checker's `syntax` for a base after

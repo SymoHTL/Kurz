@@ -300,8 +300,9 @@ public sealed partial class Checker
     /// <c>field-unassigned</c>; in a lambda there, which can run while it is, <c>not supported</c>; in a field's default, which runs
     /// before the body of every constructor (K7), of a field a constructor's body assigns, <c>not supported</c>, since no rule says what
     /// that read is. In a constructor's <c>requires</c>, which is checked before the constructor runs anything, its defaults, its
-    /// <c>: this(...)</c> and its base's construction among them, every field is unassigned: <c>field-unassigned</c>, and in a lambda
-    /// there <c>not supported</c> (I4, assumed: a reading of K14 with the time of the check).
+    /// <c>: this(...)</c> and its base's construction among them, every field is unassigned: <c>field-unassigned</c> (I4; the owner,
+    /// 2026-12-04, issue 39, comment 7406616704, Q20 of comment 7396567255, "`field-unassigned`, as built"), and in a lambda there
+    /// <c>not supported</c>.
     /// </summary>
     private void ReadInConstruction(FieldSymbol field, int line)
     {

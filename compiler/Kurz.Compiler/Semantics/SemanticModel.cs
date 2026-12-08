@@ -492,16 +492,20 @@ public sealed record LambdaInfo(IReadOnlyList<VariableSymbol> Parameters, IReadO
 /// U46, U47: an <c>attempt</c> as the checker read it: the lambda of no parameter its block is read as, the union of its value, the
 /// block's value then <c>Crashed</c> of its <c>Reason</c>, each field of the class whose code runs it that the block names, with the
 /// variable the block reads it through, which the field's value is taken into at the block's start, and <c>this</c> of that code, which
-/// they are read from, null where the block names no field.
+/// they are read from, null where the block names no field, and the variables around it that the block takes with <c>move</c>, each of
+/// which ends where it starts (U47 with Z5; the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow Z5"), none in the body of a
+/// <c>retry</c>, which takes a copy for each run (AM4, "A copy for each run").
 /// </summary>
-public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadOnlyList<(VariableSymbol Variable, FieldSymbol Field)> Fields, VariableSymbol? This);
+public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadOnlyList<(VariableSymbol Variable, FieldSymbol Field)> Fields, VariableSymbol? This, IReadOnlyList<VariableSymbol> Taken);
 
 /// <summary>
 /// Z1, Z5: a statement of a <c>parallel</c> block as the checker read it, which runs as the block of an <c>attempt</c> runs: the
 /// variables from before the block it reads, in the order of their first read, which it takes as copies (section 6, "Copy in, take
 /// over out"), the variables it declares at its own level, which stand after the block (Z2), and those of its captures it takes with
 /// <c>move</c>, whose instance the language hands it with no copy (Z5; section 6, "Reads and memory", the owner, 2026-12-03, issue 717,
-/// comment 7372016977, "No copy, as Rust"), which the emitter copies outside the top-level code, a limit of this build.
+/// comment 7372016977, "No copy, as Rust"), which the build copies where an actor runs the code around the block, in the code of an
+/// actor and in the code of a statement, a block nested in a statement and a function a statement calls among it, a limit of this build
+/// (Z5).
 /// </summary>
 public sealed record ParallelStatement(IReadOnlyList<VariableSymbol> Captures, IReadOnlyList<VariableSymbol> Declares, IReadOnlySet<VariableSymbol> Moves);
 
@@ -689,6 +693,9 @@ public sealed class SemanticModel
 
     /// <summary>Whether the checker read the lambda.</summary>
     public bool HasLambda(LambdaExpression lambda) => lambdas.ContainsKey(lambda);
+
+    /// <summary>U46, U47: whether the lambda is the block of an <c>attempt</c>, which holds what it captures in its environment alone.</summary>
+    public bool IsAttemptLambda(LambdaExpression lambda) => attemptLambdas.Contains(lambda);
 
     /// <summary>U46: the <c>attempt</c> as the checker read it.</summary>
     public AttemptInfo AttemptOf(AttemptExpression attempt) => attempts.TryGetValue(attempt, out var a) ? a : throw Missing("attempt", attempt.Line);
@@ -980,20 +987,21 @@ public sealed class SemanticModel
 
     internal void RecordCrossingLambda(Expression expression, LambdaExpression lambda) => crossingLambdas[expression] = lambda;
 
-    internal void RecordMove(Expression value, VariableSymbol? variable)
+    /// <summary>A <c>move</c> of <paramref name="value"/>; the loop of a variable it names takes its list, but where the block of an <c>attempt</c> that took a copy of the variable moves that <paramref name="copy"/> (J14, U47).</summary>
+    internal void RecordMove(Expression value, VariableSymbol? variable, bool copy = false)
     {
         moves.Add(value);
         if (variable is not null)
         {
             movedVariables.Add(variable);
-            if (LoopOf(variable) is { } loop)
+            if (!copy && LoopOf(variable) is { } loop)
             {
                 takingLoops.Add(loop);
             }
         }
     }
 
-    /// <summary>Z5: a variable a statement of a <c>parallel</c> block takes with <c>move</c>, whose place the block empties (<see cref="IsMoved"/>).</summary>
+    /// <summary>Z5, U47: a variable a statement of a <c>parallel</c> block or the block of an <c>attempt</c> takes with <c>move</c>, whose place the block empties (<see cref="IsMoved"/>).</summary>
     internal void RecordTaken(VariableSymbol variable) => movedVariables.Add(variable);
 
     internal void RecordSecondName(ForInStatement loop) => secondNames[loop.Second!] = loop;
@@ -1046,19 +1054,23 @@ public sealed class SemanticModel
     /// <summary>
     /// K21: the direct descendants of a <c>closed</c> type, whose arms cover it (O8): of a class, the classes of the file that name it as
     /// their base; of a <c>data</c> type, the <c>data</c> types that do; of an interface, the classes and actors that name it among their
-    /// interfaces; null for a type that is not <c>closed</c>. A type derived from a direct descendant is that descendant's to cover, as
-    /// C# 15 reads <c>closed</c>, which does not pass on to a derived type.
+    /// interfaces, the classes an <c>impl</c> block of it is for, and the interfaces that extend it; null for a type that is not
+    /// <c>closed</c>. A type derived from a direct descendant is that descendant's to cover, as C# 15 reads <c>closed</c>, which does not
+    /// pass on to a derived type.
     /// </summary>
     public IReadOnlyList<KurzType>? DirectDescendants(KurzType type) => type switch
     {
         ClassType { Symbol.IsClosed: true } k => [.. Classes.Where(c => ReferenceEquals(c.Base, k.Symbol)).Select(c => (KurzType)new ClassType(c))],
         DataType { Symbol.IsClosed: true } d => [.. DataTypes.Where(x => ReferenceEquals(x.Base, d.Symbol)).Select(x => (KurzType)new DataType(x, []))],
-        InterfaceType { Symbol.IsClosed: true } i => [.. Classes.Where(c => c.Interfaces.Contains(i.Symbol)).Select(c => c.IsActor ? new ActorType(c) : (KurzType)new ClassType(c))],
+        InterfaceType { Symbol.IsClosed: true } i => [
+            .. Classes.Where(c => c.Interfaces.Contains(i.Symbol)).Select(c => c.IsActor ? new ActorType(c) : (KurzType)new ClassType(c)),
+            .. i.Symbol.ExtendedBy.Select(e => (KurzType)new InterfaceType(e)),
+        ],
         _ => null,
     };
 
-    /// <summary>The variable that holds a method's instance, <c>this</c> (K7).</summary>
-    public VariableSymbol ThisOf(FunctionSymbol method) => receivers.TryGetValue(method, out var v) ? v : throw Missing($"`this` of `{method.Name}`", method.Line);
+    /// <summary>The variable that holds a method's instance, <c>this</c> (K7); of a method of an instance of a generic class, its class's method's (T19).</summary>
+    public VariableSymbol ThisOf(FunctionSymbol method) => receivers.TryGetValue(method.Declared, out var v) ? v : throw Missing($"`this` of `{method.Name}`", method.Line);
 
     /// <summary>K14: the variable that holds the instance a constructor of a class's body builds, <c>this</c>.</summary>
     public VariableSymbol ThisOf(ConstructorSymbol constructor) => constructorReceivers.TryGetValue(constructor, out var v) ? v : throw Missing($"`this` of the constructor of `{constructor.Owner.Name}`", constructor.Line);
@@ -1066,8 +1078,8 @@ public sealed class SemanticModel
     /// <summary>K14: whether an assignment of a field in a constructor is its first, on every path, so that the field holds no value it lets go of.</summary>
     public bool IsFieldInitialization(AssignOrDeclare assignment) => fieldInitializations.Contains(assignment);
 
-    /// <summary>K7: the instance being built, through which the defaults of a class's body fields read the fields above them.</summary>
-    public VariableSymbol FieldsThisOf(ClassSymbol symbol) => buildReceivers.TryGetValue(symbol, out var v) ? v : throw Missing($"the instance the defaults of `{symbol.Name}` read", symbol.Line);
+    /// <summary>K7: the instance being built, through which the defaults of a class's body fields read the fields above them; of an instance of a generic class, its class's (T19).</summary>
+    public VariableSymbol FieldsThisOf(ClassSymbol symbol) => buildReceivers.TryGetValue(symbol.Declared, out var v) ? v : throw Missing($"the instance the defaults of `{symbol.Name}` read", symbol.Line);
 
     /// <summary>
     /// Inside a method, a name that means a field of its instance (K7): a read, a <see cref="NameExpression"/>, or an assignment, an

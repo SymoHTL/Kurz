@@ -1,0 +1,34 @@
+// expect: output
+// | CallTimeout
+// | 14
+// | 1
+// | after
+// rules: Z15
+
+bool Spinning() => true
+
+// a statement whose loop never waits stops at a turn of its loop once the deadline of the `within` block around its block passed, and
+// the code that runs the block raises `call-timeout` at the block's line, which an `attempt` around it takes
+v = attempt {
+    within 100ms {
+        parallel {
+            while Spinning() {
+            }
+
+            b = 2
+        }
+
+        print(b)
+    }
+
+    return 0
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        1
+    }
+}
+
+print(v)
+print("after")
