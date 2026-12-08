@@ -255,11 +255,14 @@ less than the method it stands for, as .NET's Code Contracts library holds it (�
 662, comment 7372252223, "C#: no requires on impl"). *(assumed, §13: the clauses it takes read its
 arguments by their places, whatever their names, and are checked where it runs, a call of it by its own
 type among them, a reading of the build)* A method stands for at most one method that writes a
-`requires`: one that stands for more, of two interfaces or of an interface and a base, at any depth, is
-`several-requires` at the line of the method that joins them, and not again at an override that joins no
-other, since a caller that reaches it through one of them would have to meet the others' *(assumed, §13: the default of the
-product pass of issue 39, comment 7394845821, Q2, against Eiffel's `require else`, the `requires` of any
-one of them)*. Its own clauses are checked first, in the order written, then those it takes, method by
+`requires`, and where it stands for one, it stands for none that takes no `requires`: one that stands for
+more than one, of two interfaces or of an interface and a base, at any depth, and one that stands at first
+hand for a method that takes a `requires` and for one that takes none, are `several-requires` at the line
+of the method that joins them, and not again at an override that joins no other, since a caller that
+reaches it through one of them would have to meet a `requires` the method it called does not write (§13,
+the owner, 2026-12-04, issue 39, comment 7406616704, Q2 of the product pass of comment 7394845821, "Refuse
+any difference", against `several-requires` only where two write one, the one with none taking the
+`requires`, and against Eiffel's `require else`, the `requires` of any one of them). Its own clauses are checked first, in the order written, then those it takes, method by
 method, each once: the methods of the interfaces it implements, in the order its type names them, then
 the method it overrides, then the methods those stand for *(assumed, §13: a reading of the build)*.
 *(assumed, §13: a constructor's `requires` checked before what it runs, its defaults, its `: this(...)`
@@ -419,6 +422,24 @@ class Doubler : Positive, Small {
 
 Positive p = Doubler()
 print(p.Scale(5))
+```
+
+Case: [contracts/requires-and-none.kz](../corpus/contracts/requires-and-none.kz)
+```kurz
+interface Positive {
+    int Scale(int n) requires n > 0
+}
+
+interface Plain {
+    int Scale(int n)
+}
+
+class Doubler : Positive, Plain {
+    pub int Scale(int n) => n * 2
+}
+
+Plain p = Doubler()
+print(p.Scale(-1))
 ```
 
 Case: [contracts/ensures-outcomes.kz](../corpus/contracts/ensures-outcomes.kz)

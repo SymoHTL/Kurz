@@ -247,14 +247,30 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     public void A_method_that_stands_for_more_than_one_method_with_a_requires_is_refused_where_they_meet(string program, int line)
     {
         // I4: a caller that reaches it through one of them would have to meet the `requires` of the others, so that it would ask more of
-        // that caller; `several-requires` at the method that joins them, and at no override of it (assumed: the default of the product
-        // pass of issue 39, comment 7394845821, Q2, against Eiffel's `require else`)
+        // that caller; `several-requires` at the method that joins them, and at no override of it (the owner, 2026-12-04, issue 39,
+        // comment 7406616704, Q2 of the product pass of comment 7394845821, "Refuse any difference", against Eiffel's `require else`)
         Assert.Equal(("several-requires", line), Refused(program));
         Assert.Contains("stands for `I.F` and ", Compile(program).Diagnostics.Items.Single(d => d.IsError).Message, StringComparison.Ordinal);
     }
 
+    private const string RequiresAndPlainBase = "interface I {\n    int F(int n) requires n > 0\n}\n\nclass B {\n    pub virtual int F(int n) => n\n}\n\nclass C : B, I {\n    pub override int F(int n) => n\n}\n\n";
+
     [Theory]
-    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\ninterface J {\n    int F(int n) ensures result > 0\n}\n\nclass C : I, J {\n    pub int F(int n) => n\n}\n\nI i = C()\nprint(i.F(5))\n")]
+    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\ninterface J {\n    int F(int n)\n}\n\nclass C : I, J {\n    pub int F(int n) => n\n}\n\nJ j = C()\nprint(j.F(-1))\n", "`J.F`")]
+    [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\ninterface J {\n    int F(int n) ensures result > 0\n}\n\nclass C : I, J {\n    pub int F(int n) => n\n}\n\nI i = C()\nprint(i.F(5))\n", "`J.F`")]
+    [InlineData(RequiresAndPlainBase + "B b = C()\nprint(b.F(-1))\n", "`B.F`")]
+    [InlineData(RequiresAndPlainBase + "class D : C {\n    pub override int F(int n) => n + 1\n}\n\nB b = D()\nprint(b.F(-1))\n", "`B.F`")]
+    public void A_method_that_stands_for_a_method_with_a_requires_and_one_with_none_is_refused_where_they_meet(string program, string plain)
+    {
+        // I4: a caller that reaches it through the one with none would meet a `requires` the method it called does not write;
+        // `several-requires` at the method that joins them, line 10, and at no override of it (the owner, 2026-12-04, issue 39, comment
+        // 7406616704, Q2 of the product pass of comment 7394845821, "Refuse any difference", against the `requires` taken, as built before)
+        Assert.Equal(("several-requires", 10), Refused(program));
+        var message = Compile(program).Diagnostics.Items.Single(d => d.IsError).Message;
+        Assert.Contains("stands for `I.F`, with a `requires`, and for " + plain + ", with none", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("interface I {\n    int F(int n) requires n > 0\n}\n\nclass B : I {\n    pub virtual int F(int n) => n\n}\n\nclass C : B, I {\n    pub override int F(int n) => n + 1\n}\n\nI i = C()\nprint(i.F(1))\n")]
     public void A_method_that_reaches_one_method_with_a_requires_by_several_paths_takes_it(string program)
     {

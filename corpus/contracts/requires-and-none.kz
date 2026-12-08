@@ -1,0 +1,17 @@
+// expect: error several-requires at 13
+// rules: I4
+
+interface Positive {
+    int Scale(int n) requires n > 0
+}
+
+interface Plain {
+    int Scale(int n)
+}
+
+class Doubler : Positive, Plain {
+    pub int Scale(int n) => n * 2
+}
+
+Plain p = Doubler()
+print(p.Scale(-1))

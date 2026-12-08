@@ -66,6 +66,16 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
   on the forge's hosted Arm runner, `py -3 tools/compiler_gate.py --arm`, installing the pinned release
   as the Windows job does, and is not required either (HAZARD #30). Gate: `compiler-tests`, in every
   gates run.
+- A run of the suite keeps on the disk only the programs of the tests that run at one moment. A build hands its
+  IR to clang on its standard input and writes no `.ll` file (`Builder.Build`); a program's directory goes when the
+  test that built it ends (`ProgramsEndWithTheirTestAttribute`). On 2026-12-04 a full run kept every program to its
+  end, 3.7 GB in 1725 directories at one sample of it and 4671 MB in 2161 at the peak of the measured run, 88% of the
+  sample IR text, and wrote it to the disk of the temp path on every run
+  ([knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md](knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md)).
+  Gate: `compiler-tests` (`ToolchainTests`); a file a test writes itself, outside `Toolchain.Build`, which stays to its
+  class's end, the IR texts that `EmitterTests`, `ListTests` and `ThreadsTests` write for their own reads among
+  them, and the directory of a run killed or interrupted, which stays with the programs of the tests that
+  ran at that moment: `judgment step`.
 - `py -3 tools/lint_reference.py --sync` rewrites every sample in `reference/` from its corpus
   file. Change the `.kz` file, then sync: a sample edited by hand is red until it is overwritten.
   Gate: `reference`.
@@ -491,6 +501,20 @@ Gate: review rule "rules for sessions".
   Gate: `compiler-tests`
   (`HttpResponseTests.A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_reaches_a_socket`)
   for the three queues; another queue: review rule "compiler"; the line a test's target stands on alone: `judgment step`.
+
+- **A read of a block an actor's end frees names what keeps it, on one thread too.** The runtime frees the
+  heap of an actor that ends, the child of a statement of a `parallel` block after its one message among them,
+  at the turn of the scheduler that ends it, and a wait or a call lets such turns run. The top-level code's
+  wait (`Answer` in `runtime/common/runtime.kz`) read two words of a statement's message before it waited,
+  with nothing that kept the message on one thread: where the first statement's child waited on its own
+  `parallel` block, the second statement's child had ended during the wait on the first, and the job
+  `compiler-windows`, which runs every actor on the main thread, ended the case with the exit code 139 under
+  the fenced allocator, found on 2026-12-04 (issue 734). On worker threads the thread's epoch, the lock of
+  the process or the hold of the actor keeps such a block; on one thread a reply with no answer keeps its
+  message, and `Answer` reads the chain only then
+  ([knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md](knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md)).
+  Gate: `compiler-tests` (`RunTests`, which runs `parallel/nested-beside.kz` on one thread under the fenced
+  allocator) for that read; another read of such a block: review rule "compiler".
 
 ### A public repository
 
