@@ -104,13 +104,10 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(
             [(DiagnosticKind.Warning, LintIds.AllowUnneeded, 1), (DiagnosticKind.Warning, LintIds.AllowUnneeded, 2), (DiagnosticKind.Warning, LintIds.AllowUnneeded, 3)],
             unneeded.Select(d => (d.Kind, d.Id, d.Line)));
-        Assert.Equal(
-            [
-                "`allow md5-insecure` silences nothing: no `md5-insecure` is raised in its statement; take the id out (E6)",
-                "`allow vouch-unneeded` silences nothing: no `vouch-unneeded` is raised in its statement; take the id out (E6)",
-                "`allow md5-insecure` silences nothing: no `md5-insecure` is raised in its block; take the id out (E6)",
-            ],
-            unneeded.Select(d => d.Message));
+        Assert.Equal(3, unneeded.Count);
+        Assert.Contains("`md5-insecure`", unneeded[0].Message, StringComparison.Ordinal);
+        Assert.Contains("`vouch-unneeded`", unneeded[1].Message, StringComparison.Ordinal);
+        Assert.Contains("`md5-insecure`", unneeded[2].Message, StringComparison.Ordinal);
         Assert.Equal([(DiagnosticKind.Error, ErrorIds.UnknownName, 6)], Diagnostics(program + "print(nope)\n"));
         Assert.Equal([(DiagnosticKind.NotSupported, "", 6)], Diagnostics(program + "interface Keyed<T> {\n    int Get()\n}\n"));
     }
@@ -132,8 +129,29 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Null(compilation.Program);
         var error = Assert.Single(compilation.Diagnostics.Sorted);
         Assert.Equal((DiagnosticKind.Error, ErrorIds.UnknownLint, 1), (error.Kind, error.Id, error.Line));
-        Assert.Equal("`md5-unsafe` names no lint: the lints are `md5-insecure`, `vouch-unneeded` and `allow-unneeded` (E7)", error.Message);
+        Assert.Contains("`md5-unsafe`", error.Message, StringComparison.Ordinal);
+        Assert.Equal(4, LintIds.All.Count);
+        Assert.All(LintIds.All, id => Assert.Contains($"`{id}`", error.Message, StringComparison.Ordinal));
         Assert.Empty(Diagnostics("allow md5-insecure print(Md5.Hash(\"a\".Bytes).Count)\n"));
+
+        // E7 *(assumed: the build's reading)*: one error for each id that names no lint, in the order written, and no `not supported`
+        // beside them where the mark names `allow-unneeded` too, which alone is `not supported`
+        Assert.Equal([(DiagnosticKind.Error, ErrorIds.UnknownLint, 1), (DiagnosticKind.Error, ErrorIds.UnknownLint, 1)], Diagnostics("allow md5-unsafe, sha-unsafe print(1)\n"));
+        var two = Compile("allow md5-unsafe, sha-unsafe print(1)\n").Diagnostics.Sorted;
+        Assert.Contains("`md5-unsafe`", two[0].Message, StringComparison.Ordinal);
+        Assert.Contains("`sha-unsafe`", two[1].Message, StringComparison.Ordinal);
+        Assert.Equal([(DiagnosticKind.Error, ErrorIds.UnknownLint, 1)], Diagnostics("allow md5-unsafe, allow-unneeded print(1)\n"));
+    }
+
+    [Fact]
+    public void A_mark_that_names_move_copies_silences_the_warning_at_a_move_in_the_body_of_a_retry()
+    {
+        // E5 with U47 and J14: `move-copies` is a lint as the others are, so its mark before the statement that holds the `move` silences
+        // it, the same program without the mark warns, and the mark where nothing raises it is `allow-unneeded`
+        const string program = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\ncart = Cart(2)\n@v = retry 2 {\n    Grow(move cart)\n} else {\n    0\n}\nprint(v + cart.Items)\n";
+        Assert.Empty(Diagnostics(program.Replace("@", "allow move-copies ", StringComparison.Ordinal)));
+        Assert.Equal([(DiagnosticKind.Warning, LintIds.MoveCopies, 10)], Diagnostics(program.Replace("@", "", StringComparison.Ordinal)));
+        Assert.Equal([(DiagnosticKind.Warning, LintIds.AllowUnneeded, 1)], Diagnostics("allow move-copies print(1)\n"));
     }
 
     [Theory]

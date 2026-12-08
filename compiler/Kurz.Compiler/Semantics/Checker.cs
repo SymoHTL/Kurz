@@ -63,6 +63,7 @@ public sealed partial class Checker
     private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
     private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
     private readonly HashSet<Diagnostic> retryBody = new(ReferenceEqualityComparer.Instance); // J4, J14: what the body of a use of `retry` reported, which Once keeps as it stands
+    private readonly HashSet<NameExpression> retryMoves = new(ReferenceEqualityComparer.Instance); // U47, J14: each name after `move` in the body of a use of `retry` that the body takes, a copy for each run, in both `attempt`s of the template
     private readonly Stack<bool> dropped = new(); // E1: for each list of diagnostics Push opened, whether its caller drops the list whole
     private HashSet<string>? readByUse; // J2: the name slots of the template a stand-in check reads, whose variables V5 leaves to the block of a use (Q-G3 (a), "Every combination"; assumed: the build's reading)
     private readonly HashSet<KeywordExpression> usesThatEnd = new(ReferenceEqualityComparer.Instance); // J11, F3: the uses as an expression whose statements end before the value
@@ -3024,6 +3025,14 @@ public sealed partial class Checker
             if (limit is NamedType { Name: CrossesLimit, TypeArguments.Count: 0 })
             {
                 CrossesAmongLimits(limit, p, parameter);
+                continue;
+            }
+
+            if (limit is NamedType { TypeArguments.Count: 0 } bare && classes.TryGetValue(bare.Name, out var unwritten) && unwritten.IsGeneric)
+            {
+                // T19: the generic class by its name alone, as with its type arguments written (assumed: the build's reading)
+                NotSupported(limit.Line, $"the generic class `{unwritten.Name}` as a limit (T19)");
+                parameter.LimitUnread = true;
                 continue;
             }
 

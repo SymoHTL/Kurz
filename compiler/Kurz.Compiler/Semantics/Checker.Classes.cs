@@ -1134,7 +1134,8 @@ public sealed partial class Checker
             var block = implBlocks.GetValueOrDefault((symbol, face));
             if (block is not null && symbol.Methods.Values.SelectMany(list => list).FirstOrDefault(x => ReferenceEquals(x.ImplFace, face)
                 && !Types.IsError(x.ReturnType) && x.Parameters.All(p => !Types.IsError(p.Type))
-                && !face.Methods.Any(m => m.Name == x.Name && SameParameters(x, m) && SameMut(x, m) && Types.Same(x.ReturnType, m.ReturnType))) is { } extra)
+                && !face.Methods.Any(m => m.Name == x.Name && (Types.IsError(m.ReturnType) || m.Parameters.Any(p => Types.IsError(p.Type)) // the signature carries its own error (E1)
+                    || (SameParameters(x, m) && SameMut(x, m) && Types.Same(x.ReturnType, m.ReturnType))))) is { } extra)
             {
                 NotSupported(extra.Line, $"`{extra.Name}` of the `impl` block of `{face.Name}` for `{symbol.Name}`, whose signature no method of `{face.Name}` has (§4, K21)");
                 continue;

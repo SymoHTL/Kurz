@@ -295,6 +295,12 @@ public sealed partial class Checker
             else if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n) && !readsAfterMove.Contains(n)) is { } bare)
             {
                 var hands = words.Moved is null ? HandsWithMove : "";
+                if (words.Moved is null && RetryMovedBefore(names, reads, bare) is { } retried)
+                {
+                    Once(bare, () => Report(ErrorIds.UsedAfterMove, bare.Line, UsedAfterRetry(v, retried, words.Taker)));
+                    continue;
+                }
+
                 Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"{words.Taker} takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy{hands} ({words.Rule}, U12)"));
             }
             else if (kind == ActorCrossing.Never || limited is not null)

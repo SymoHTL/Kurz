@@ -16,7 +16,7 @@ its row by the owner's choice (§4, 2026-10-30), `cpu-lacks-set` (R18), which ha
 owner's choice (§13, 2026-11-02), and `settings-unpublished` (B18), which has its row by the owner's
 choice (§12, 2026-11-13), and each says in it why no case expects it. The lint
 `md5-insecure` (H5) is a warning, which builds the program, and no error: it has no row, and no case
-expects it (V12), and neither do the lints `vouch-unneeded` (U59), nor the lint `move-copies` (U47, J14) and `allow-unneeded` (E6).
+expects it (V12), and neither do the lints `vouch-unneeded` (U59), `move-copies` (U47, J14) and `allow-unneeded` (E6).
 
 ## Compile errors
 
@@ -468,7 +468,7 @@ No case: a warning changes neither what a program prints nor whether it compiles
 ### E7 (decided, §12) An id that names no lint
 
 An id after `allow` that names no lint is the compile error `unknown-lint` at the mark's line, which stops the build,
-its text naming the ids of the lints there are, `md5-insecure`, `vouch-unneeded` and `allow-unneeded` (§12).
+its text naming the ids of the lints there are, `md5-insecure`, `vouch-unneeded`, `move-copies` and `allow-unneeded` (§12).
 
 Case: [source/allow-unknown-lint.kz](../corpus/source/allow-unknown-lint.kz)
 ```kurz

@@ -1607,7 +1607,7 @@ public sealed partial class Checker
             string? limit;
             if (Lookup(n.Name, capture: false).Variable is not { } variable)
             {
-                limit = ImplicitField(n.Name) is null ? null : $"of the field `{n.Name}` of `{CurrentClass()?.Name}`, whose code runs the `attempt`, which the block takes by value at its start and this build does not take out of the instance (U47)";
+                limit = lambdas.Contains(n) || ImplicitField(n.Name) is null ? null : $"of the field `{n.Name}` of `{CurrentClass()?.Name}`, whose code runs the `attempt`, which the block takes by value at its start and this build does not take out of the instance (U47)";
             }
             else if (lambdas.Contains(n) || Types.IsError(variable.Type))
             {
@@ -1616,13 +1616,22 @@ public sealed partial class Checker
             else
             {
                 limit = MoveLimit(a, variable);
+                if (limit is null && retryFirsts.ContainsKey(a))
+                {
+                    retryMoves.Add(n);
+                }
+
                 if (limit is null && takes.All(t => !ReferenceEquals(t.Variable, variable)))
                 {
                     takes.Add((variable, x));
                     if (retryFirsts.TryGetValue(a, out var first) && ReferenceEquals(first, a))
                     {
-                        // AM4: once for the body, which the second `attempt` of the template copies (J4)
-                        lints[x] = Diagnostic.Warning(LintIds.MoveCopies, n.Line, $"`move {n.Name}` in the body of a `retry` reads as `copy {n.Name}`, a copy of the instance for each run, since each run reads `{n.Name}` from outside the body: write `copy {n.Name}` (J14, U47)");
+                        // AM4: once for the body, which the second `attempt` of the template copies (J4); a text of its own where a block
+                        // around the `retry` took the variable, which `copy` there would keep (the owner, 2026-12-08, issue 39, comment
+                        // 7523432942, "Own text for the retry site")
+                        lints[x] = Diagnostic.Warning(LintIds.MoveCopies, n.Line, TakersAround(variable) is > 0
+                            ? $"`move {n.Name}` in the body of a `retry` copies the instance on every run, from the one the block around the `retry` took with `{n.Name}`: to end that copy, take the value the body needs out of `{n.Name}` before the block (J14, U47)"
+                            : $"`move {n.Name}` in the body of a `retry` reads as `copy {n.Name}`, a copy of the instance for each run, since each run reads `{n.Name}` from outside the body: write `copy {n.Name}` (J14, U47)");
                     }
                 }
             }
@@ -1648,6 +1657,23 @@ public sealed partial class Checker
         !retryFirsts.ContainsKey(a) && model.LoopOf(variable) is not null && !RetryCopies(variable)
             ? "of the variable of a loop in the block of an `attempt`, whose list holds the instance too (U47, Z5, U12)"
             : null;
+
+    /// <summary>
+    /// U47, J14: the last <c>move</c> in the body of a <c>retry</c> among the <paramref name="reads"/> of one variable in a block that
+    /// stands before the read <paramref name="bare"/>, in the order of the block's <paramref name="names"/>; null where none does. A read
+    /// with no word in the block after such a <c>retry</c> is <c>used-after-move</c>, as a read in the same run after the <c>move</c> is
+    /// (the owner, 2026-12-08, issue 39, comment 7523432942, "used-after-move at both"); a read after <c>copy</c> or <c>move</c> there
+    /// stands as before it (assumed: the build's reading, which the answer does not name).
+    /// </summary>
+    private NameExpression? RetryMovedBefore(List<NameExpression> names, List<NameExpression> reads, NameExpression bare)
+    {
+        var at = names.FindIndex(n => ReferenceEquals(n, bare));
+        return reads.LastOrDefault(n => retryMoves.Contains(n) && names.FindIndex(m => ReferenceEquals(m, n)) < at);
+    }
+
+    /// <summary>U47, J14: the text of <c>used-after-move</c> for a read of <paramref name="variable"/> in <paramref name="taker"/> after a <c>retry</c> inside it whose body wrote <paramref name="moved"/>.</summary>
+    private static string UsedAfterRetry(VariableSymbol variable, NameExpression moved, string taker) =>
+        $"`{variable.Name}` is used after `move {moved.Name}` at line {moved.Line}, in the body of a `retry` inside {taker}, which takes `{variable.Name}` where it starts; take the value this use needs out of `{variable.Name}` before the block (U47, J14, U12)";
 
     /// <summary>J14 with U47: whether the body of a <c>retry</c> around the code being read took <paramref name="variable"/> from outside it, a copy for each run (Q3).</summary>
     private bool RetryCopies(VariableSymbol variable)
@@ -1802,6 +1828,12 @@ public sealed partial class Checker
 
             if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n) && !readsAfterMove.Contains(n)) is { } bare)
             {
+                if (!retryFirsts.ContainsKey(a) && RetryMovedBefore(names, reads, bare) is { } moved)
+                {
+                    Report(ErrorIds.UsedAfterMove, bare.Line, UsedAfterRetry(v, moved, "the block of an `attempt`"));
+                    return true;
+                }
+
                 // `move` too, with a statement of a `parallel` block's words (Z5), where this build takes it (the owner, 2026-12-04, issue 519,
                 // comment 7406725057, AM3, "It names `move` too"): not for a field, taken through a variable of the block's own, a variable a
                 // lambda around the `attempt` captures, one the body of a `retry` takes as `copy`, and one `MoveLimit` names

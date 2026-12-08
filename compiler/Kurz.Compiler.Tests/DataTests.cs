@@ -512,4 +512,14 @@ public sealed class DataTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal((line, message), (diagnostic.Line, diagnostic.Message));
         Assert.False(diagnostic.IsError);
     }
+
+    [Fact]
+    public void An_arm_of_an_interface_no_generic_class_implements_runs_beside_a_generic_class_of_the_value_s_interface()
+    {
+        // C4, T19: the refusal of an arm of an interface is for a generic class that implements both the value's interface and the
+        // arm's, whose instances the arm would have to test (the row of `Box<T> : Named, Sized` in the theory before this test is the
+        // control); `Box<T>` implements `Named` alone here, so the arm reads the plain class `Rock` and a `Box<int>` falls to `else`
+        const string text = "interface Named {\n    string Name()\n}\n\ninterface Sized {\n    int Size()\n}\n\nclass Box<T>(T value) : Named {\n    pub string Name() => \"box\"\n}\n\nclass Rock : Named, Sized {\n    pub string Name() => \"rock\"\n    pub int Size() => 7\n}\n\nint Measure(Named n) => match n {\n    Sized s => s.Size()\n    else => 0\n}\n\nprint(Measure(Rock()))\nprint(Measure(Box(5)))\n";
+        Ran(BuildAndRun(text, "arm-beside-generic"), 0, ["7", "0"], "");
+    }
 }

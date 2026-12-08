@@ -7933,8 +7933,11 @@ copy warning", against `not supported` with a text that names the second run, th
 that asks for `copy x` written). So it does in the body of a `retry` inside the block of an `attempt` or a statement of
 a `parallel` block, of a variable from around that block, each run copying from the instance the block took, which
 ends the variable where the block starts (§6, the owner, 2026-12-04, issue 519, comment 7408462055, Q2, "Copy per run
-from the block", against the refusal the build gave); and the block of an `attempt` or a statement of a `parallel` block
-inside the body of a `retry`, moving a variable from outside the `retry`, takes that run's copy with `move`, each run
+from the block", against the refusal the build gave); at that site the warning's text names the block that took the
+variable and says to take the value the body needs out of the variable before the block, with no advice to write `copy`,
+and a read of the variable in the block after such a `retry` is `used-after-move` at the read, whose text names the
+`retry` and the block (§6, the owner, 2026-12-08, issue 39, comment 7523432942); and the block of an `attempt` or a
+statement of a `parallel` block inside the body of a `retry`, moving a variable from outside the `retry`, takes that run's copy with `move`, each run
 copying the variable with the warning `move-copies` at that `move` (§6, the owner, 2026-12-04, issue 519, comment
 7408462055, Q3, "Copy per run, chain inward", against the refusal the build gave). A `move` in the body of a `retry` is
 the one site at which the build warns `move-copies` *(assumed: the build's reading of AM4's answer with issue 736's
@@ -8288,6 +8291,27 @@ parallel {
     m = 1
 }
 print(n + m)
+```
+
+Case: [actors/attempt-move-retry-read-after.kz](../corpus/actors/attempt-move-retry-read-after.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// the block takes `cart` where it starts, since the body of the `retry` inside it writes `move cart`; each run copies from the
+// instance the block took, and a read of `cart` in the block after the `retry` reads what that `move` took
+cart = Cart(2)
+v = attempt {
+    w = retry 2 { Grow(move cart) } else { 0 }
+    return w + cart.Items
+} else {
+    Crashed c => 0
+}
+print(v)
 ```
 
 Case: [actors/attempt-move-retry-in-statement.kz](../corpus/actors/attempt-move-retry-in-statement.kz)
