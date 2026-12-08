@@ -594,11 +594,30 @@ public sealed partial class Parser
     }
 
     /// <summary>
-    /// C12: the labels of the loops around the code being read, the innermost last, lambdas and functions between them included, against
-    /// which a name after <c>break</c> is read as a label or as its value (C11); the checker reads which loop of the function or the lambda
-    /// carries it.
+    /// C12: the labels of the loops around the code being read, in the function or the lambda being read, the innermost last, against
+    /// which a name after <c>break</c> is read as a label or as its value; the checker reads which loop of the function or the lambda
+    /// carries it. A lambda's or a function's body starts with none (<see cref="Detached"/>).
     /// </summary>
     private readonly List<string> labels = [];
+
+    /// <summary>
+    /// C7, C12: a lambda's or a function's body, which no loop around it reaches into, so no label of one either, as
+    /// <see cref="KeywordWalk"/> reads it: a name after <c>break</c> there that only a loop outside it carries starts the value.
+    /// </summary>
+    private T Detached<T>(Func<T> parse)
+    {
+        var around = labels.ToList();
+        labels.Clear();
+        try
+        {
+            return parse();
+        }
+        finally
+        {
+            labels.Clear();
+            labels.AddRange(around);
+        }
+    }
 
     /// <summary>
     /// C12: <c>outer:</c> before a loop on its line, read with its <c>:</c>, and the loop after it, read by <paramref name="loop"/> while
@@ -626,18 +645,31 @@ public sealed partial class Parser
         }
     }
 
+    /// <summary>
+    /// C12: a label before a <c>loop</c> that starts a longer expression, <c>outer: loop { ... } + 1</c>, which no jump can name:
+    /// <c>label-not-loop</c> at the label's line, and the code read without it (assumed: the product pass of issue 39, comment 7394845821,
+    /// Q7, the limit stated).
+    /// </summary>
+    private T Unlabelled<T>(T read, string label, int line)
+    {
+        Report(ErrorIds.LabelNotLoop, line, $"the label `{label}` stands before a `loop` that starts a longer expression: a label names a `for`, a `while` or a `loop` that is the whole statement, or the whole value after `name =` (C12)");
+        return read;
+    }
+
     private Statement ParseOneStatement()
     {
         var token = Current;
         if (token.Kind == TokenKind.Name && Peek().Kind == TokenKind.Colon)
         {
-            // C12: `outer: for ... { }`, a label before a loop on its line (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling")
-            return Labelled(ParseOneStatement, (s, label) => s switch
+            // C12: `outer: for ... { }`, a label before a loop on its line (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"); a label
+            // that ends its line stands before nothing, `label-not-loop` alone (assumed: the build's id, the product pass of issue 39, comment
+            // 7394845821, Q8)
+            return Labelled(() => EndsStatement() ? new Block(token.Line, [], token.Line) : ParseOneStatement(), (s, label) => s switch
             {
                 WhileStatement w => w with { Label = label },
                 ForInStatement f => f with { Label = label },
                 ExpressionStatement { Expression: LoopExpression l } e => e with { Expression = l with { Label = label } },
-                _ => s,
+                _ => Unlabelled(s, label, token.Line),
             });
         }
 
@@ -662,8 +694,8 @@ public sealed partial class Parser
                 // `match` with no value after it is a variable of that name (L12), an expression statement below
                 case "break":
                 {
-                    // C7, C11, C12: a name after `break` that a loop around it carries is its label, and a value elsewhere (assumed: the
-                    // build's reading, as `break` in C# takes no value)
+                    // C7, C11, C12: a name after `break` that a loop around it carries, in the function or the lambda being read, is its
+                    // label, and a value elsewhere (assumed: the build's reading, as `break` in C# takes no value)
                     Advance();
                     var label = At(TokenKind.Name) && labels.Contains(Current.Text) ? Advance().Text : null;
                     return new BreakStatement(token.Line) { Label = label, Value = EndsStatement() ? null : ParseExpression() };
@@ -779,7 +811,8 @@ public sealed partial class Parser
                 if (At(TokenKind.Name) && Peek().Kind == TokenKind.Colon && Peek(2) is { Kind: TokenKind.Name, Text: "loop" } && Peek(3).Kind == TokenKind.LeftBrace)
                 {
                     // C12: `n = outer: loop { ... break outer v ... }`, a labelled `loop` whose value the statement takes (C11)
-                    return new AssignOrDeclare(token.Line, token.Text, Labelled(ParseExpression, (e, label) => e is LoopExpression l ? l with { Label = label } : e));
+                    var at = Current.Line;
+                    return new AssignOrDeclare(token.Line, token.Text, Labelled(ParseExpression, (e, label) => e is LoopExpression l ? l with { Label = label } : Unlabelled(e, label, at)));
                 }
 
                 return new AssignOrDeclare(token.Line, token.Text, ParseExpression()); // V1, V8: a declaration or an assignment
@@ -1676,6 +1709,8 @@ public sealed partial class Parser
             {
                 // R13: `thread` is a word only before `static`, and a name everywhere else (L18)
                 { Kind: TokenKind.Name, Text: "thread" } when Peek().IsKeyword("static") => Modifiers.Thread,
+                // K21: `closed` is a word only right before `class`, `data` or `interface`, and a name everywhere else (L18)
+                { Kind: TokenKind.Name, Text: "closed" } when Peek().IsKeyword("class") || Peek().IsKeyword("data") || Peek().IsKeyword("interface") => Modifiers.Closed,
                 // `extern "C"` before a function, its C calling convention (R16), or before a data type, C's layout (R17); before `(`
                 // it starts the type of a C function (R17), which the type is read as
                 { Kind: TokenKind.Keyword, Text: "extern" } when Peek().Kind == TokenKind.StringLiteral && Peek(2).Kind != TokenKind.LeftParen => Modifiers.Extern,
@@ -1786,7 +1821,7 @@ public sealed partial class Parser
             }
 
             var contracts = ParseContracts(); // I4: before the body, as a function's
-            var body = ParseBlockAfter(name.Line, "the constructor");
+            var body = Detached(() => ParseBlockAfter(name.Line, "the constructor"));
             return new ConstructorDeclaration(start.Line, modifiers, name.Text, parameters, thisArguments, baseArguments, body, contracts);
         }
 
@@ -1806,7 +1841,7 @@ public sealed partial class Parser
         if (At(TokenKind.LeftParen) || At(TokenKind.Less))
         {
             committed = true; // `Type name(`: a function, whatever follows
-            return ParseFunctionRest(start.Line, modifiers, type, declared, typeName);
+            return Detached(() => ParseFunctionRest(start.Line, modifiers, type, declared, typeName));
         }
 
         if (typeName is not null && At(TokenKind.Arrow))
@@ -1816,7 +1851,7 @@ public sealed partial class Parser
             committed = true; // `Type name =>`: a property, whatever follows
             Advance();
             SkipNewlines();
-            return new FunctionDeclaration(start.Line, modifiers, type, declared.Text, [], [], ParseExpression(), null, Property: true);
+            return new FunctionDeclaration(start.Line, modifiers, type, declared.Text, [], [], Detached(ParseExpression), null, Property: true);
         }
 
         if (typeName is null && file && statementDepth == 1 && expansionDepth == 0 && table.Lists.Contains(declared.Text) && EndsStatement())
@@ -2165,7 +2200,7 @@ public sealed partial class Parser
 
     /// <summary>
     /// D22: <c>union Pet(Cat, Dog, Bird)</c>, the types it lists between its parentheses, with a body of methods where a brace opens on its
-    /// line (D24), tried, so that where no list of types follows the name the line is read as before, <c>union Make(int x) =&gt; ...</c> a
+    /// line or on the line after it, as a <c>data</c> body's (D24), tried, so that where no list of types follows the name the line is read as before, <c>union Make(int x) =&gt; ...</c> a
     /// function whose type is named <c>union</c> (L18): a case is a type alone and a parameter a type and a name, so the declaration is
     /// seen once its first case ends at <c>,</c> or <c>)</c>, and an error after that is the declaration's.
     /// </summary>
@@ -2460,7 +2495,7 @@ public sealed partial class Parser
         deciding = true;
         try
         {
-            var block = Unheaded(ParseBlock); // a block at a `spawn` in a header, as a lambda's (ParseLambdaBody)
+            var block = Unheaded(() => Detached(ParseBlock)); // a block at a `spawn` in a header, as a lambda's (ParseLambdaBody)
             return new CrashPolicy(line, "block", Block: new LambdaExpression(open.Line, [new Parameter(name.Line, false, null, name.Text, null)], null, block));
         }
         finally
@@ -3217,10 +3252,10 @@ public sealed partial class Parser
         {
             if (At(TokenKind.LeftBrace))
             {
-                return new LambdaExpression(line, parameters, null, ParseBlock());
+                return new LambdaExpression(line, parameters, null, Detached(ParseBlock));
             }
 
-            return new LambdaExpression(line, parameters, ParseExpression(), null);
+            return new LambdaExpression(line, parameters, Detached(ParseExpression), null);
         }
         finally
         {

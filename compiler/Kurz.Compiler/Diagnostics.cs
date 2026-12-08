@@ -205,6 +205,7 @@ public static class ErrorIds
     public const string StaticCycle = "static-cycle";
     public const string OverrideWithoutVirtual = "override-without-virtual";
     public const string AddedRequires = "added-requires";
+    public const string SeveralRequires = "several-requires"; // I4: a method that stands for more than one method with a `requires`, or for one with and one without
     public const string HidesMember = "hides-member";
     public const string NoPrimaryConstructor = "no-primary-constructor";
     public const string ConstructorMustChain = "constructor-must-chain";
@@ -214,6 +215,7 @@ public static class ErrorIds
     public const string MissingMember = "missing-member";
     public const string InterfaceMethodPrivate = "interface-method-private";
     public const string UnreachableArm = "unreachable-arm";
+    public const string ClosedMade = "closed-made";
     public const string OverrideReturnType = "override-return-type";
     public const string OverrideMut = "override-mut";
     public const string DefaultNotConstant = "default-not-constant";

@@ -487,6 +487,12 @@ public sealed partial class Checker
     /// <summary>A name as a value: a variable, the one value of a data type without fields (D8), or the name of a function of the C calling convention as a value of its C function type (R17).</summary>
     private Typed CheckName(NameExpression n, KurzType? expected = null)
     {
+        if (LeftOutSlot(n.Name, out var part))
+        {
+            Report(ErrorIds.UnknownName, n.Line, $"`{n.Name}` is a slot of the optional part `{part}`, which a use may leave out: read it inside a group of that part, `[{part} ...]` (J2, J5)");
+            return Typed.Error;
+        }
+
         var (variable, _) = Lookup(n.Name);
         if (variable is not null && passVariables.TryGetValue(variable, out var pass))
         {
@@ -585,7 +591,7 @@ public sealed partial class Checker
         {
             if (!data.HasFields)
             {
-                return new Typed(new DataType(data, []), new UnitConstant()); // D8: the bare name is the one value
+                return ClosedMade(data.Name, data.IsClosed, null, n.Line) ? Typed.Error : new Typed(new DataType(data, []), new UnitConstant()); // D8: the bare name is the one value, K21
             }
 
             Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` is a type, and no value stands here (D2; E4)");
@@ -707,7 +713,7 @@ public sealed partial class Checker
             return Typed.Error; // R19
         }
 
-        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false))
+        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _))
         {
             if (KindOfCopy(n.Name, m.Member, m.Line) is { } kind)
             {
@@ -957,7 +963,7 @@ public sealed partial class Checker
                 return new Typed(Types.Nullable(Types.File)); // S19: a stream where the command set it to `Stdio.Piped`, else `null`
             case ChildProcessType when member == "Id":
                 return new Typed(Types.Int); // S19: its process's number
-            case UnionType { Named: { } named } when UnionDeclares(named, member):
+            case UnionType { Named: { } named } when UnionDeclares(named, member) || UnionDeclaresField(named, member):
                 if (!named.Methods.ContainsKey(member))
                 {
                     return Typed.Error; // its declaration reported the error (E1)
@@ -967,7 +973,7 @@ public sealed partial class Checker
                 return Typed.Error;
             case UnionType { Named: { } named }:
                 // D24: no member common to every case is a member of the union (the owner, 2026-12-03, issue 720, comment 7374070073, Q2)
-                Report(ErrorIds.TypeMismatch, line, $"`{named.Name}` declares no method `{member}`, and a value of it is one of its cases only after a `match` (D24, D9)");
+                Report(ErrorIds.TypeMismatch, line, $"`{named.Name}` declares no member `{member}`, and a value of it is one of its cases only after a `match` (D24, D9)");
                 return Typed.Error;
             case UnionType when Types.NonNull(type) is not null:
                 Report(ErrorIds.NullableUnchecked, line, $"`{member}` is read from {Types.A(type)} without a check (N2)");

@@ -661,7 +661,8 @@ public sealed partial class Parser
     }
 
     /// <summary>
-    /// J2: the template read again with each set of its groups left out, as a use that leaves out their parts fills it, so that the code
+    /// J2: the template read again with each set of its parts left out, the parts a group names or that hold an expression slot, as a use that
+    /// leaves them out fills it, so that the code
     /// of such a use is read where the keyword is declared (record section 9, the owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a),
     /// "Every combination"): 2^n - 1 reads for n parts that groups name or that hold an expression slot, the smallest sets first, the
     /// checker binding no expression slot of a part a set leaves out (the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the
@@ -1290,8 +1291,8 @@ public sealed partial class Parser
                 case KeywordSlotKind.Expression:
                     // J5: evaluated once, where the keyword stands, as an argument is (record section 9, Q2); a slot of an optional part the
                     // use leaves out is evaluated not at all and binds nothing, its name a fresh one that no code declares, so that no name
-                    // around the use reaches the template (J7; record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a);
-                    // assumed: the build's reading)
+                    // around the use reaches the template (J5, J7; record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9 (a),
+                    // and comment 7385487426, Q12, "At the declaration")
                     var bound = table.Fresh(slot.Name);
                     renames[slot.Name] = bound;
                     if (value is Expression given)
@@ -1307,7 +1308,7 @@ public sealed partial class Parser
                     renames[slot.Name] = marker;
                     var block = value as Block ?? new Block(line, [], line); // an optional part the use does not write runs nothing (assumed)
                     Jumps(keyword, slot, block);
-                    blocks[marker] = expansionDepth == 0 ? block with { Written = true } : block; // J14, QB2: the file's own code
+                    blocks[marker] = expansion is null ? block with { Written = true } : block; // J14, QB2: code read from its own text, the file's or a template's where it is declared
                     break;
                 default:
                     renames[slot.Name] = value is Token name ? name.Text : table.Fresh(slot.Name); // J7: a name the use does not give is the template's own

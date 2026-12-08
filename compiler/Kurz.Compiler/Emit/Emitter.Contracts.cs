@@ -43,7 +43,10 @@ public sealed partial class Emitter
         }
     }
 
-    /// <summary>The name a contract's error gives the function that writes the clause: a method's with its type's.</summary>
+    /// <summary>
+    /// The name a contract's error gives the function that writes the clause: a method's with its type's. A method of a <c>data</c> type
+    /// is a function of the file whose name holds its type's already, <c>Range.Width</c> (D16), so that its own name is the one given.
+    /// </summary>
     private static string Named(FunctionSymbol f) => f.Owner?.Name is { } owner ? $"{owner}.{f.Name}" : f.Interface?.Name is { } face ? $"{face}.{f.Name}" : f.Name;
 
     /// <summary>

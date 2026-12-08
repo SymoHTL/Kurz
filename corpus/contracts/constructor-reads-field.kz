@@ -1,0 +1,12 @@
+// expect: error field-unassigned at 7
+// rules: I4
+
+class Account {
+    pub mut int balance = 0
+
+    pub Account(int start) requires balance == 0 {
+        balance = start
+    }
+}
+
+print(Account(5).balance)

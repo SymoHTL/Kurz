@@ -10,7 +10,8 @@ namespace Kurz.Compiler.Emit;
 /// "Copy in, take over out": the owner, 2026-11-29, issue 525, comment 7253577417), as rayon's <c>join</c> runs its closures on the
 /// threads of its pool: a child of its own (the runtime's <c>ParallelNew</c>), a heap of its own (<c>ParallelHeapNew</c>), and a
 /// function of its own, whose environment holds what it takes from before the block (<see cref="Enclosed"/>), copied deep into that
-/// heap at its start (<see cref="CopyEnvironmentInto"/>), but for what it takes with <c>move</c>, which is handed to it (Z5;
+/// heap at its start (<see cref="CopyEnvironmentInto"/>), but for what it takes with <c>move</c>, which is handed to it with no copy where
+/// the code around the block is the top-level code, and copied in the code of an actor or of a statement, a limit of this build (Z5;
 /// <see cref="TakeMoved"/>), and which writes what it declares into its values. The code around the block
 /// waits for every statement in the order they are written (<c>ParallelWaited</c>); where one did not end, the first in that order
 /// raises its crash (Z7; <c>ParallelCrashed</c>), else the heap of the code takes over each statement's heap with no copy
@@ -284,12 +285,14 @@ public sealed partial class Emitter
     /// the environment <paramref name="environment"/> at <paramref name="copy"/> holds each such value as it was, one count more
     /// (<see cref="CopyEnvironmentInto"/>); the place of each variable is emptied and its count let go of, so that the count goes with the
     /// value to the statement, but where the place is a capture of the function being emitted, whose environment lets go of it without a test
-    /// for the empty value. Then, in the top-level code, the runtime's <c>ParallelInPlace</c>, the statement's heap <paramref name="heap"/>
+    /// for the empty value: such a place stands in a statement's code alone, where the value is copied. Then, in the top-level code, the
+    /// runtime's <c>ParallelInPlace</c>, the statement's heap <paramref name="heap"/>
     /// puts off each free of a block of another heap (<c>HeapDefers</c>) and each value is walked where it stands (<see cref="AdoptAt"/>), so
     /// that a block one count holds stays in the heap of the code around the block and a block another value holds is copied; in the code
-    /// of an actor, whose heap a fall can free while the statement runs, each value is copied into the statement's heap and let go of, as a
-    /// statement copies what it takes with no word. Both run in one session in which every block goes into the memo, so that no copy is
-    /// filled from a block a let-go freed.
+    /// of an actor, whose heap a fall can free while the statement runs, and in the code of a statement, which runs as an actor's child, a
+    /// block nested in a statement and a function a statement calls among it, each value is copied into the statement's heap and let go of,
+    /// as a statement copies what it takes with no word, a limit of this build (Z5). Both run in one session in which every block goes into
+    /// the memo, so that no copy is filled from a block a let-go freed.
     /// </summary>
     private void TakeMoved(string copy, string environment, IReadOnlyList<VariableSymbol> captures, List<KurzType> types, List<int> taken, string heap)
     {

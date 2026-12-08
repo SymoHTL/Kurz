@@ -104,11 +104,14 @@ public sealed partial class Checker
                                     : $"`{type}` is no case of `{subjectType}` and derived from none (C4, T1)");
                                 armWrong = true;
                             }
-                            else if (covered.Any(c => IsCaseOf(type, c)) || (!namesCase && below.All(c => covered.Any(t => IsCaseOf(c, t)))))
+                            else if (covered.Any(c => IsCaseOf(type, c)) || ClosedCovered(type, covered) || (!namesCase && below.All(c => covered.Any(t => IsCaseOf(c, t)))))
                             {
                                 // an arm that every case it covers reached above, as C# reads a pattern earlier ones subsume (the owner, 2026-11-09),
-                                // or whose type an earlier arm's type subsumes, also where it tests a case at run time (the owner, 2026-10-09)
-                                Report(ErrorIds.UnreachableArm, arm.Line, namesCase || !below.All(c => covered.Any(t => IsCaseOf(c, t))) ? $"an earlier arm covers `{type}` (C4)"
+                                // or whose type an earlier arm's type subsumes, also where it tests a case at run time (the owner, 2026-10-09), or a
+                                // `closed` type whose direct descendants the arms above cover (K21)
+                                Report(ErrorIds.UnreachableArm, arm.Line, !covered.Any(c => IsCaseOf(type, c)) && ClosedCovered(type, covered)
+                                    ? model.DirectDescendants(type) is [] ? $"no type derives from the `closed` `{type}`, so no value reaches its arm (C4, K21)" : $"the arms above cover every direct descendant of the `closed` `{type}` (C4, K21)"
+                                    : namesCase || !below.All(c => covered.Any(t => IsCaseOf(c, t))) ? $"an earlier arm covers `{type}` (C4)"
                                     : below.Any(c => c is InterfaceType) ? $"the arms above cover every case of `{subjectType}` that `{type}` covers or tests (C4, K6)"
                                     : $"the arms above cover every case of `{subjectType}` that {(type is InterfaceType ? "implements" : "derives from")} `{type}` (C4, K6)");
                             }
@@ -374,14 +377,43 @@ public sealed partial class Checker
     private static bool EveryValueNamed(EnumType e, List<(KurzType Type, Constant Value)> literals) =>
         Enumerable.Range(0, e.Symbol.Values.Count).All(i => literals.Any(l => Types.Same(l.Type, e) && l.Value is EnumConstant { Index: var named } && named == i));
 
-    /// <summary>O8, C9: every case is covered by an arm of its type or a base's, for <c>bool</c> by the arms of both its literals, for an enum by the arms of all its values (D12), and for <c>null</c> by its arm (N1).</summary>
-    private static bool Covers(List<KurzType> cases, List<KurzType> covered, List<(KurzType Type, Constant Value)> literals) =>
+    /// <summary>O8, C9: every case is covered by an arm of its type or a base's, for <c>bool</c> by the arms of both its literals, for an enum by the arms of all its values (D12), for <c>null</c> by its arm (N1), and for a <c>closed</c> type by the arms of its direct descendants (K21).</summary>
+    private bool Covers(List<KurzType> cases, List<KurzType> covered, List<(KurzType Type, Constant Value)> literals) =>
         cases.Count > 0 && cases.All(c => CaseCovered(c, covered, literals));
 
     /// <summary>O8, C9: whether the arms cover the one case <paramref name="c"/>, as <see cref="Covers"/> reads every case.</summary>
-    private static bool CaseCovered(KurzType c, List<KurzType> covered, List<(KurzType Type, Constant Value)> literals) =>
+    private bool CaseCovered(KurzType c, List<KurzType> covered, List<(KurzType Type, Constant Value)> literals) =>
         covered.Any(t => IsCaseOf(c, t)) || (c is PrimitiveType { Kind: Primitive.Bool } && literals.Count(l => l.Value is BoolConstant) == 2) || (c is EnumType e && EveryValueNamed(e, literals))
-            || (c is NullType && literals.Any(l => l.Value is NullConstant));
+            || (c is NullType && literals.Any(l => l.Value is NullConstant)) || ClosedCovered(c, covered);
+
+    /// <summary>
+    /// K21 with O8: whether the arms cover the <c>closed</c> type <paramref name="c"/> through its direct descendants, each by an arm of its
+    /// type or a base's, or, where it is <c>closed</c> too, through its own, as C# 15 reads an arm for each direct descendant of a closed
+    /// class; a type that is not <c>closed</c> is covered by no arm of a type derived from it (§5, the owner, 2026-11-10, #430).
+    /// </summary>
+    private bool ClosedCovered(KurzType c, List<KurzType> covered) =>
+        model.DirectDescendants(c) is { } below && below.All(d => covered.Any(t => IsCaseOf(d, t)) || ClosedCovered(d, covered));
+
+    /// <summary>
+    /// K21: a value made of a <c>closed</c> class or <c>data</c> type itself, by its name, a call of it or <c>T.Make</c>, is
+    /// <c>closed-made</c>, as C# 15 makes a closed class abstract and refuses an instance of it (CS0144), so that the arms of its direct
+    /// descendants take every value of it; the arguments of <paramref name="call"/> are checked loosely. True where it is refused.
+    /// </summary>
+    private bool ClosedMade(string name, bool closed, CallExpression? call, int line = 0)
+    {
+        if (!closed)
+        {
+            return false;
+        }
+
+        Report(ErrorIds.ClosedMade, call?.Line ?? line, $"`{name}` is `closed`, so a value of it is made by a type derived from it (K21)");
+        if (call is not null)
+        {
+            CheckArgumentsLoosely(call);
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// C9: the type the arms of a <c>match</c> expression share, or the one written or expected around it; an arm of another type is
@@ -451,7 +483,7 @@ public sealed partial class Checker
             return (new Typed(Types.Void), ends);
         }
 
-        foreach (var bare in exits.Bare)
+        foreach (var bare in exits.Bare.Distinct()) // C12: a `break outer` in a loop inside, met by each reading of that loop's body (N3), is one `break`
         {
             Report(ErrorIds.BreakValue, bare, "a `break` with no value in a `loop` whose other breaks give one: each `break` of it gives a value (C11)");
         }
@@ -685,7 +717,7 @@ public sealed partial class Checker
             switch (arm.Pattern)
             {
                 case ElsePattern ep:
-                    if (rest.All(c => handled.Any(h => IsCaseOf(c, h))))
+                    if (rest.All(c => Handled(c, handled)))
                     {
                         Report(ErrorIds.UnreachableArm, arm.Line, "`else` after arms that handle every case (O5, C4)"); // a call with no case beside its success among them
                     }
@@ -695,7 +727,7 @@ public sealed partial class Checker
                     if (ep.Binding is not null)
                     {
                         // read as an arm of `match` (O5): `else v` binds the cases no arm before it handled (issue 706, comment 7353285204, Q2)
-                        DeclareElseName(ep, rest.Where(c => !handled.Any(h => IsCaseOf(c, h))).ToList(), arm.Line);
+                        DeclareElseName(ep, rest.Where(c => !Handled(c, handled)).ToList(), arm.Line);
                         if (subject is not null)
                         {
                             BindRegion(model.DeclarationOf(ep), subject, ep); // U12, section 6: "An `else` binding joins the region of the call it takes a case of" (assumed: the checker's readings), as the name of an arm's type joins it
@@ -719,10 +751,13 @@ public sealed partial class Checker
                                 Report(ErrorIds.TypeMismatch, arm.Line, $"`{type}` is no case {wrong}");
                                 armWrong = true;
                             }
-                            else if (handled.Any(h => IsCaseOf(type, h)) || (!namesCase && below.All(c => handled.Any(h => IsCaseOf(c, h)))))
+                            else if (handled.Any(h => IsCaseOf(type, h)) || ClosedCovered(type, handled) || (!namesCase && below.All(c => handled.Any(h => IsCaseOf(c, h)))))
                             {
-                                // as an arm of `match`: also an arm whose type an earlier arm's type subsumes (the owner, 2026-10-09)
-                                Report(ErrorIds.UnreachableArm, arm.Line, namesCase || !below.All(c => handled.Any(h => IsCaseOf(c, h))) ? $"an earlier arm handles `{type}` (O5, C4)"
+                                // as an arm of `match`: also an arm whose type an earlier arm's type subsumes (the owner, 2026-10-09), and an arm of a
+                                // `closed` type whose direct descendants the arms above handle (K21)
+                                Report(ErrorIds.UnreachableArm, arm.Line, !handled.Any(h => IsCaseOf(type, h)) && ClosedCovered(type, handled)
+                                    ? model.DirectDescendants(type) is [] ? $"no type derives from the `closed` `{type}`, so no value reaches its arm (O5, C4, K21)" : $"the arms above handle every direct descendant of the `closed` `{type}` (O5, C4, K21)"
+                                    : namesCase || !below.All(c => handled.Any(h => IsCaseOf(c, h))) ? $"an earlier arm handles `{type}` (O5, C4)"
                                     : below.Any(c => c is InterfaceType) ? $"the arms above handle every case of the call that `{type}` covers or tests (O5, C4, K6)"
                                     : $"the arms above handle every case of the call that {(type is InterfaceType ? "implements" : "derives from")} `{type}` (O5, C4, K6)");
                             }
@@ -772,9 +807,12 @@ public sealed partial class Checker
         {
             // E1: an arm that names no case was reported at the arm; which case it meant is unknown, so no case is reported as unlisted
             // beside it, the one defect carrying the one error
-            Propagate(rest.Where(c => !handled.Any(h => IsCaseOf(c, h))), line);
+            Propagate(rest.Where(c => !Handled(c, handled)), line);
         }
     }
+
+    /// <summary>O5 with K21: whether the arms of an <c>else</c> handle the case <paramref name="c"/>, by an arm of its type or a base's, or, a <c>closed</c> type, by arms of its direct descendants, as an arm of <c>match</c> covers it.</summary>
+    private bool Handled(KurzType c, List<KurzType> handled) => handled.Any(h => IsCaseOf(c, h)) || ClosedCovered(c, handled);
 
     /// <summary>C4 and O5: the name an arm binds, of its case's type. A name of the <c>void</c> case is F4's <c>syntax</c> at the arm, as C# refuses a
     /// variable of type <c>void</c> (CS1547), and the arm is written <c>void =&gt;</c> (the owner, 2026-11-25, issue 632, comment 7158347230); the name is

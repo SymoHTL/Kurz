@@ -25,9 +25,6 @@ public sealed record Compilation(DiagnosticBag Diagnostics, EmittedProgram? Prog
 /// </summary>
 public static partial class Builder
 {
-    /// <summary>The name of the IR file in a build's working directory.</summary>
-    public const string IrFile = "program.ll";
-
     /// <summary>
     /// The target of the machine that builds, or null on a system the runtime has no directory for, and on a machine that is not
     /// 64-bit: the emitter lays a pointer out in 8 bytes, and the runtime declares C's <c>size_t</c> as a <c>long</c>.
@@ -104,7 +101,9 @@ public static partial class Builder
     }
 
     /// <summary>
-    /// Writes the IR into the working directory and has clang build the executable at <paramref name="outputPath"/>. Where clang refuses
+    /// Hands the IR to clang on its standard input, so that it reaches no file: a run of the compiler's tests builds over a thousand
+    /// programs, and their IR was 88% of the bytes their directories kept. Clang builds the executable at <paramref name="outputPath"/>,
+    /// and a build whose <c>asm</c> clang refuses writes what it assembles into the working directory. Where clang refuses
     /// inline assembly, its text names no line of the program, not even the <c>!srcloc</c> Rust's compiler puts on the call (clang 23 on
     /// IR), so the program's <c>asm</c>s are assembled together without the rest of the program, beside a label for each symbol its IR
     /// defines (<see cref="Definitions"/>), in the order LLVM meets them, the order of the code its code generator writes, in one file as
@@ -130,15 +129,13 @@ public static partial class Builder
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(clang);
         Directory.CreateDirectory(workingDirectory);
-        var irPath = Path.Combine(workingDirectory, IrFile);
-        File.WriteAllText(irPath, program.Ir);
         try
         {
-            clang.Build(irPath, outputPath, program.Libraries, program.Release, program.Lines, program.CpuFlag);
+            clang.Build(program.Ir, outputPath, program.Libraries, program.Release, program.Lines, program.CpuFlag);
         }
         catch (ToolchainException e) when (program.Asms.Count > 0 && (e.Message.Contains(InlineAsm, StringComparison.Ordinal) || e.Message.Contains(InlineAsmFailed, StringComparison.Ordinal)))
         {
-            var asms = program.Release ? Held(program, clang, irPath, workingDirectory) : program.Asms;
+            var asms = program.Release ? Held(program, clang, workingDirectory) : program.Asms;
             if (asms is null)
             {
                 throw;
@@ -183,10 +180,10 @@ public static partial class Builder
     /// for each operand, so of two at one line with one template, which name one line, the build takes the first, by choice. A call without
     /// a mark is the runtime's. Null where clang does not write the code.
     /// </summary>
-    private static List<AsmAlone>? Held(EmittedProgram program, Clang clang, string irPath, string workingDirectory)
+    private static List<AsmAlone>? Held(EmittedProgram program, Clang clang, string workingDirectory)
     {
         var path = Path.Combine(workingDirectory, GeneratedFile);
-        if (clang.Generate(irPath, path, program.CpuFlag) is not null)
+        if (clang.Generate(program.Ir, path, program.CpuFlag) is not null)
         {
             return null;
         }

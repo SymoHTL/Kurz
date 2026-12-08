@@ -39,6 +39,9 @@ public sealed partial class Checker
 
         public List<ImmutableHashSet<NullPath>> Returns { get; } = [];
 
+        /// <summary>I4: whether a <c>requires</c> of the constructor is being read, which is checked before the constructor runs anything.</summary>
+        public bool Requiring { get; set; }
+
         public (NullPath Assigned, NullPath Unassigned)? MarksOf(FieldSymbol field)
         {
             foreach (var (f, assigned, unassigned) in Marks)
@@ -249,7 +252,9 @@ public sealed partial class Checker
             DeclareParameter(p.Name, p.Type, p.Mut, p.Line, node);
         }
 
+        building.Requiring = true;
         CheckClauses(symbol.Name, d.Contracts?.Where(c => !c.Ensures), Types.Void, k.Parameters); // I4: a `requires` before the body
+        building.Requiring = false;
         var ends = building.Returns;
         if (CheckBlock(d.Body) == Flow.Completes)
         {
@@ -294,13 +299,29 @@ public sealed partial class Checker
     /// K14: a read of a field before its first assignment: in a constructor's body, where a path to the read leaves it unassigned,
     /// <c>field-unassigned</c>; in a lambda there, which can run while it is, <c>not supported</c>; in a field's default, which runs
     /// before the body of every constructor (K7), of a field a constructor's body assigns, <c>not supported</c>, since no rule says what
-    /// that read is.
+    /// that read is. In a constructor's <c>requires</c>, which is checked before the constructor runs anything, its defaults, its
+    /// <c>: this(...)</c> and its base's construction among them, every field is unassigned: <c>field-unassigned</c>, and in a lambda
+    /// there <c>not supported</c> (I4, assumed: a reading of K14 with the time of the check).
     /// </summary>
     private void ReadInConstruction(FieldSymbol field, int line)
     {
         if (Initializing() is { } being && field.Body is { Value: null } && CurrentClass() is { } c && AssignsInBody(c))
         {
             NotSupported(line, $"a default of `{being.Name}` that reads `{field.Name}`, a field a constructor's body assigns after every default has run (K7, K14)");
+            return;
+        }
+
+        if (Constructing() is { Building.Requiring: true } requiring)
+        {
+            if (ReferenceEquals(requiring, frame))
+            {
+                Report(ErrorIds.FieldUnassigned, line, $"`{field.Name}` is read by a `requires` of this constructor, which is checked before the constructor assigns any field (I4, K14)");
+            }
+            else
+            {
+                NotSupported(line, $"a lambda in a `requires` of this constructor that reads `{field.Name}` while no field holds its value (I4, K14, F15)");
+            }
+
             return;
         }
 
@@ -365,7 +386,8 @@ public sealed partial class Checker
     /// K14: whether the instance a constructor builds can be reached where the code stands. Before the constructor assigns every
     /// field, a use of the instance would reach a field with no value (Swift's rule); in a class with derived classes, <c>this</c>
     /// and a method of the instance could reach an override that reads a field of the derived class while the constructor runs.
-    /// Both are <c>not supported</c>.
+    /// Both are <c>not supported</c>, and so is a use of the instance in a <c>requires</c> of the constructor, which is checked before the
+    /// constructor assigns any field (I4).
     /// </summary>
     private bool InstanceUsable(string what, int line)
     {
@@ -375,6 +397,12 @@ public sealed partial class Checker
         }
 
         var building = around.Building!;
+        if (building.Requiring)
+        {
+            NotSupported(line, $"{what} in a `requires` of a constructor of `{building.Constructor.Owner.Name}`, which is checked before the constructor assigns any field (I4, K14)");
+            return false;
+        }
+
         if (building.Constructor.Owner.Derived)
         {
             NotSupported(line, $"{what} in a constructor of `{building.Constructor.Owner.Name}`, a class another class derives from, where an override could read a field of the derived class while the constructor runs (K6, K14)");

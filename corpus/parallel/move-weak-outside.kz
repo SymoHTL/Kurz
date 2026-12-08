@@ -1,0 +1,21 @@
+// expect: output
+// | 1
+// | ann
+// rules: Z5
+
+class Owner(string Name)
+
+class Bag(mut int N, mut weak Owner? Keeper)
+
+int Use(move Bag b) => b.N + (b.Keeper?.Name.Bytes.Count ?? 0)
+
+// a `weak` reference of the moved instance whose target the instance does not hold reads `null` in the statement, and the target stays where it is
+boss = Owner("ann")
+bag = Bag(1, null)
+bag.Keeper = boss
+parallel {
+    n = Use(move bag)
+    m = 0
+}
+print(n + m)
+print(boss.Name)
