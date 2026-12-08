@@ -1,0 +1,21 @@
+// expect: output
+// | 1
+// | [1, 2]
+// rules: E5
+
+// `allow` is a word only where a lint's id follows it on its line, so that a variable may take the name
+int Less(int n) {
+    mut allow = n
+    allow = allow - 1
+    return allow
+}
+
+List<int> Filled() {
+    mut allow = List<int>()
+    allow.Add(1)
+    allow.Add(2)
+    return allow
+}
+
+print(Less(2))
+print(Filled())

@@ -35,21 +35,95 @@ instance, mutable or not, lives in one actor's heap (K18), and an immutable
 `static` field of another type is no `static` state in K18's sense and stands as a class's does
 *(assumed: K18's reading of `static` state, which the answer did not name; a class's immutable
 `static` field of such a type is reached from every actor, so that one of an actor shares nothing
-more, as a Rust `static` that is `Sync` stands)*. A value of a type
+more, as a Rust `static` that is `Sync` stands)*. An actor takes type parameters on a class's
+mechanism (T19, K1), its type arguments written at its `spawn` or inferred from the arguments, as T27
+infers a function's, and each list of them gives the actor a copy of its code (§4, §6, the owner,
+2026-12-04, issue 519, comment 7406725057, GA2, GA5 and GA6). A value of a type
 parameter's type crosses in a generic actor's message, among its arguments and as its result, only
 where the parameter's limits name `Crosses`, a limit of the prelude, checked once at the
-definition, as Rust's `T: Send` (§6, the owner, 2026-11-27, #519, comment 7215317481, I5)
-*(assumed, as §6 marks them: `Crosses` met by a type's structure, a value of a type parameter
-without it in a message `send-needs-word` at the definition, at the line of the method's parameter or
-result whose type is that parameter, with a word or none, since such a parameter may stand for a type
-that never crosses, as Rust sends no `T` without `Send`, moved or not (U12), so that the error stands
-with `move` written too, the word it names being the limit `Crosses` and not a word at the call, and
-outside the order of the line that names an interface, and a `spawn` whose type argument
-does not cross `type-mismatch` there, as an argument that does not meet its limit is (T19))*. A generic
-actor that names an interface with its own type parameter stands open with T19's question (§14), whether a
+definition, as Rust's `T: Send` (§6, the owner, 2026-11-27, #519, comment 7215317481, I5).
+`Crosses` is no interface: a type meets it by its structure, as Rust's auto trait `Send`, and
+`limit-not-interface` lets it pass and `+` joins it with other limits (T19; §6, the owner,
+2026-12-04, issue 519, comment 7406725057, GA3). A value of a type parameter without it in a message
+is the compile error `param-not-crossing` at the definition, at the line of the method's parameter or
+result whose type is or holds that parameter, with a text that names the parameter and the limit (§6,
+the owner, 2026-12-04, issue 519, comment 7406725057, GA1), "`v` of the message `Cell.Put` is a value
+of `T`, and `T` crosses into an actor only where its limits name `Crosses` (U1, U12, T19)"
+*(assumed: the build's reading, the id's name and the text's words)*, with a word or none, since such
+a parameter may stand for a type that never crosses, as Rust sends no `T` without `Send`, moved or not
+(U12), so that the error stands with `move` written too, the word it names being the limit `Crosses`
+and not a word at the call *(assumed, as §6 marks it)*; at one line it stands before the errors of
+an interface the actor names, in U16's order (§6, GA7). A type parameter in a field alone needs no
+`Crosses` (§6, GA4). A `spawn` whose type argument does not meet `Crosses` is `type-mismatch` there,
+as an argument that does not meet its limit is (T19) *(assumed, as §6 marks it)*. A generic actor
+that names an interface with its own type parameter stands open with T19's question (§14), whether a
 generic class may implement a generic interface with its own type parameter, a fork with no lean: that
-implementation allowed, the actor's `send-needs-word` standing at its definition or at its `spawn`, or
-refused with an error of its own; the build says `not supported` to a generic actor.
+implementation allowed, the actor's `param-not-crossing` standing at its definition or at its `spawn`,
+or refused with an error of its own; the build says `not supported` to it, and to a generic `per node`
+actor, which no `spawn` gives a type argument *(assumed: the build's reading)*.
+
+Case: [actors/generic-actor.kz](../corpus/actors/generic-actor.kz)
+```kurz
+actor Cell<T: Crosses>(T start) {
+    mut T value = start
+
+    pub T Get() => value
+
+    pub void Put(T v) {
+        value = v
+    }
+}
+
+a = spawn Cell<int>(5)
+print(a.Get())
+a.Put(7)
+print(a.Get())
+b = spawn Cell("x")
+print(b.Get())
+```
+
+Case: [actors/generic-actor-field.kz](../corpus/actors/generic-actor-field.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int side) : Shape {
+    pub int Area() => side * side
+}
+
+// a type parameter in a field alone needs no `Crosses`; one that a message carries names it, beside another limit
+actor Keep<T>(T start) {
+    T held = start
+
+    pub int Size() => 1
+}
+
+actor Measure<T: Shape + Crosses>(T start) {
+    pub int Area(T s) => s.Area()
+}
+
+k = spawn Keep(5)
+print(k.Size())
+m = spawn Measure(Square(2))
+print(m.Area(Square(3)))
+```
+
+Case: [actors/generic-actor-param-not-crossing.kz](../corpus/actors/generic-actor-param-not-crossing.kz)
+```kurz
+actor Cell<T>(T start) {
+    mut T value = start
+
+    pub int Size() => 1
+
+    pub void Put(T v) {
+        value = v
+    }
+}
+
+a = spawn Cell(5)
+print(a.Size())
+```
 
 An actor's reference is a value of every interface the actor names, and a call through the
 interface on such a value is a message the actor runs in turn, a call that waits, with the bound
@@ -9399,7 +9473,7 @@ print(c.Get())
 A `vouch` whose call is on no loop of U56's graph read with every `vouch` left out, so that two on one loop keep each other,
 or whose call U57 takes out, is the lint `vouch-unneeded`: a warning at the word, in the program's own files, which stops
 no build, written as H5 writes `md5-insecure`, `app.kz:3: warning: vouch-unneeded: <text>`, as rustc warns of an
-`unsafe` block that holds no unsafe operation; nothing silences it, as H5's lint, it stands beside the program's other
+`unsafe` block that holds no unsafe operation; a mark at the site, `allow vouch-unneeded`, silences it, as it does H5's lint (E5), it stands beside the program's other
 errors, and a program with a `not supported` gets none, since an unread construct can hide an edge (the owner, 2026-11-20, #519, comment 7051071630, T51 (b), T54 (a), T55 (a)).
 
 No case: a warning changes neither what a program prints nor whether it compiles, and a corpus header cannot expect one (V12).

@@ -2862,8 +2862,17 @@ public sealed partial class Checker
         if (picked is not null && !typed.IsError)
         {
             var map = picked.Map.Count == 0 ? NoMap : picked.Map;
+            var function = picked.Function;
+            if (function?.Owner is { Generic: not null } instance)
+            {
+                // T19: a method of an instance of a generic class, recorded as the method its class declares, with the instance's type
+                // arguments, as a generic data type's method is called with its value's (GA2, GA6)
+                function = function.Declared;
+                map = instance.Map.Concat(picked.Map).ToDictionary(p => p.Key, p => p.Value);
+            }
+
             var recorded = kind == CallKind.Method && picked.Function is { IsStatic: true } ? CallKind.Function : kind; // K7: a `static` method has no instance
-            model.RecordCall(c, new CallInfo(recorded, picked.Function, null, null, map, binding ?? picked.Binding, picked.Slots.Count, Types.Substitute(picked.Result, picked.Map)));
+            model.RecordCall(c, new CallInfo(recorded, function, null, null, map, binding ?? picked.Binding, picked.Slots.Count, Types.Substitute(picked.Result, picked.Map)));
             RecordWritten(c, picked, picked.Result); // T19, T33: the call's result as the function's text writes it (Q22)
             if (kind == CallKind.Function)
             {
@@ -3336,6 +3345,10 @@ public sealed partial class Checker
                 return Unify(m.Key, ma.Key, map) && Unify(m.Value, ma.Value, map);
             case DataType d when argument is DataType da && ReferenceEquals(d.Symbol, da.Symbol):
                 return d.TypeArguments.Zip(da.TypeArguments).All(pair => Unify(pair.First, pair.Second, map));
+            case ClassType { Symbol: var c } when argument is ClassType { Symbol: var ca } && SameGenericClass(c, ca):
+                return Types.ClassArguments(c).Zip(Types.ClassArguments(ca)).All(pair => Unify(pair.First, pair.Second, map)); // T19: as a data type's
+            case ActorType { Symbol: var c } when argument is ActorType { Symbol: var ca } && SameGenericClass(c, ca):
+                return Types.ClassArguments(c).Zip(Types.ClassArguments(ca)).All(pair => Unify(pair.First, pair.Second, map));
             case FunctionType f when argument is FunctionType fa && f.Parameters.Count == fa.Parameters.Count:
                 return f.Parameters.Zip(fa.Parameters).All(pair => Unify(pair.First, pair.Second, map)) && Unify(f.Result, fa.Result, map);
             case UnionType u when u.Cases.Count(c => c is TypeParameterType) == 1:
@@ -3369,12 +3382,17 @@ public sealed partial class Checker
         }
     }
 
+    /// <summary>T19: whether two classes are the same generic class, each as declared or an instance of it, whose type arguments <see cref="Unify"/> reads.</summary>
+    private static bool SameGenericClass(ClassSymbol a, ClassSymbol b) => ReferenceEquals(a.Declared, b.Declared) && a.Declared.IsGeneric;
+
     /// <summary>O4 with T27: whether an argument's case has the shape of a written case, the shapes <see cref="Unify"/> reads inside a type (assumed, section 5: the defaults of the product pass of 2026-11-01).</summary>
     private static bool SameShape(KurzType written, KurzType argument) => (written, argument) switch
     {
         (ListType, ListType) => true,
         (MapType, MapType) => true,
         (DataType d, DataType da) => ReferenceEquals(d.Symbol, da.Symbol),
+        (ClassType c, ClassType ca) => SameGenericClass(c.Symbol, ca.Symbol), // T19
+        (ActorType c, ActorType ca) => SameGenericClass(c.Symbol, ca.Symbol),
         (FunctionType f, FunctionType fa) => f.Parameters.Count == fa.Parameters.Count,
         _ => false,
     };
@@ -3491,7 +3509,7 @@ public sealed partial class Checker
 
         if (bound.Unmet is { } unmet)
         {
-            Report(ErrorIds.TypeMismatch, c.Line, UnmetText(unmet, bound.Function?.Name ?? bound.Of!)); // T19: at the line of the call
+            ReportUnmet(unmet, c.Line, bound.Function?.Name ?? bound.Of!); // T19: at the line of the call
             return;
         }
 

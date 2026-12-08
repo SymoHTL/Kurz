@@ -1604,7 +1604,12 @@ since no class derives from an actor (U1). A class of `std/` that the prelude br
 that names any other type, a `data` type, an
 `enum`, a number type, an actor, a type parameter or a nullable type, is the compile error
 `limit-not-interface` at the limit (Q6), and so are a union and a function type there *(assumed: a
-reading of Q6 (c) of comment 7051071380)*. An interface or a class named twice in one list is
+reading of Q6 (c) of comment 7051071380)*. `Crosses`, a limit of the prelude that is no interface
+and that a type meets by its structure (U1), passes there, and `+` joins it with other limits (§4,
+§6, the owner, 2026-12-04, issue 519, comment 7406725057, GA3, "A limit of the prelude that is no
+interface"); where the program declares a type of that name, the build says `not supported` to the
+limit, "the limit `Crosses` of `T` beside a type of the program of that name (U1, T19)" *(assumed:
+the build's reading)*. An interface or a class named twice in one list is
 `syntax` (Q19), and a name no declaration gives is `unknown-name` (V10, a default of issue 605). The
 build says `not supported` to a second class in one list, "a second class, `Plant`, among the limits
 of `T` (T19)", and to a class after an interface, "the class `Animal` after an interface among the
@@ -1612,8 +1617,9 @@ limits of `T` (T19)" *(assumed: a reading of the build, proposed with this recor
 owner)*. A parameter that holds a constant (T35) takes no limit (a default of issue 605). A generic
 interface whose type argument is the parameter itself, `T: Comparable<T>`, stands as a limit (Q15),
 and the build says `not supported` to it, "a generic interface as a limit (Q15 of issue 605, T19)",
-as it does to a generic class, a generic interface, a generic actor and a method with type
-parameters of its own, with their limits, each by a text that names it (Q18).
+as it does to a generic interface and a method with type parameters of its own, with their limits,
+each by a text that names it (Q18), and to a generic class as a limit, "the generic class `Box` as a
+limit (T19)" *(assumed: the build's reading)*.
 
 The body of a generic function is checked once, at its definition, on its text (Q1): a value of `T`
 has the methods of its limits, the visible methods of a class limit and of its bases among them, and
@@ -1682,6 +1688,70 @@ use that names the type with its arguments, written or inferred: a construction,
 parameter, a field or a variable, with the type's name in the text, "`int` does not implement
 `Shape`, the limit of `T` of `Box` (T19)" (Q16). It is never implied: a signature over `Box<U>`
 writes the limit on its own `U` (Q7).
+
+A class takes type parameters with their limits, and an actor takes them on the same mechanism (§4,
+the owner, 2026-12-04, issue 519, comment 7406725057, GA2, "Generic actors on generic classes",
+against an actor's type parameters alone). A construction names the type arguments, `Box<int>(5)`,
+or leaves them to be inferred from its arguments, `Box(5)`, as T27 infers a function's, and so does a
+`spawn` (U1) (§4, GA5, "`T` inferred, as T27"), and each list of type arguments gives the class a
+copy of its code (§4, GA6). The body of a generic class is checked once, on its text, as a generic
+function's is (Q1), and the limit of its parameter is checked at every use that names the class with
+its arguments, written or inferred, as a generic `data` type's is (Q16), "`int` does not implement
+`Shape`, the limit of `T` of `Holder` (T19)" *(assumed: the build's reading)*. The build says
+`not supported` to a type parameter of a class that holds a constant, "a type parameter that holds a
+constant, of a class (T35, T19)", and to its default, "a default of a type parameter of a class (T35,
+T19)", to a constructor in the body of a generic class, "a constructor in the body of a generic class
+(K14, T19)", to its `static` method, "a `static` method of a generic class (K7, T19)", to a generic
+class as a base, "the generic class `Box` as a base (K6, T19)", to a base of a generic class, "a base
+class of the generic class `Box` (K6, T19)", and to a generic class whose members name it with ever
+larger type arguments, "the generic class `Node`, whose members name it with ever larger type
+arguments (T19, T34)" *(assumed: the build's reading)*.
+
+Case: [classes/generic-class-limit.kz](../corpus/classes/generic-class-limit.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int side) : Shape {
+    pub int Area() => side * side
+}
+
+class Holder<T: Shape>(T item) {
+    pub int Area() => item.Area()
+    pub T Item() => item
+}
+
+int AreaOf<T: Shape>(Holder<T> h) => h.Item().Area()
+
+print(Holder(Square(3)).Area())
+print(Holder<Square>(Square(2)).Area())
+print(AreaOf(Holder(Square(3))))
+```
+
+Case: [classes/generic-class-limit-unmet.kz](../corpus/classes/generic-class-limit-unmet.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Holder<T: Shape>(T item)
+
+h = Holder(5)
+print(1)
+```
+
+Case: [actors/generic-actor-spawn-not-crossing.kz](../corpus/actors/generic-actor-spawn-not-crossing.kz)
+```kurz
+class Bag(mut int n)
+
+actor Cell<T: Crosses>(T start) {
+    pub int Size() => 1
+}
+
+a = spawn Cell<Bag>(Bag(1))
+print(a.Size())
+```
 
 In each copy (§4, "Copy per instance"), a call through a limit calls the method of the type the copy
 binds: the class's method, the one a class derived from a class limit runs among them, directly, or

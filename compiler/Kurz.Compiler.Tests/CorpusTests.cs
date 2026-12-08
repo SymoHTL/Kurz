@@ -46,6 +46,7 @@ public sealed class CorpusTests
         ErrorIds.KeywordPlace, // J11: the parser reads where a use stands from its template's shape
         ErrorIds.KeywordEntry, // J12: the parser reads where a use that adds to a list stands, and the list's declaration
         ErrorIds.LabelNotLoop, // C12: the parser reads what a label stands before
+        ErrorIds.UnknownLint, // E7: the parser reads the ids after `allow`
     ];
 
     /// <summary>

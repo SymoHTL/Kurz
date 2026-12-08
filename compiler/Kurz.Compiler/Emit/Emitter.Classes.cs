@@ -75,7 +75,7 @@ public sealed partial class Emitter
     /// </summary>
     private string EmitClassNew(CallExpression c, CallInfo info)
     {
-        var symbol = ((ClassType)info.Target!).Symbol;
+        var symbol = ((ClassType)Sub(info.Target!)).Symbol; // T19: of a generic class, the instance its type arguments give
         var block = layout.ClassBlock(symbol);
         var p = Construct(symbol, c, info, () =>
         {
@@ -198,7 +198,7 @@ public sealed partial class Emitter
     /// </summary>
     private string ClassDefaults(ClassSymbol symbol)
     {
-        var key = $"{classOwners[symbol].Prefix}.{symbol.Name}.{Number(symbol.Declaration.Line)}";
+        var key = $"{classOwners[symbol.Declared].Prefix}.{symbol.Name}.{Number(symbol.Declaration.Line)}";
         if (!instances.TryGetValue(key, out var name))
         {
             name = $"@\"{key}\"";
@@ -213,11 +213,11 @@ public sealed partial class Emitter
     private void EmitClassDefaults(ClassSymbol symbol, string name)
     {
         var caller = unit;
-        unit = classOwners[symbol];
+        unit = classOwners[symbol.Declared];
         try
         {
             features = NoFeatures; // one function serves every construction, so what it calls is compiled for the CPU alone (R18)
-            Begin(new IrFunction($"internal void {name}(ptr %this)", FeatureAttributes(features)), NoMap, Types.Void);
+            Begin(new IrFunction($"internal void {name}(ptr %this)", FeatureAttributes(features)), symbol.Map, Types.Void); // T19: an instance's type arguments
             Trace(symbol.Name, Symbol(name), symbol.Declaration.Line);
             var self = fn.Alloca("ptr", "this");
             fn.Emit($"store ptr %this, ptr {self}");
@@ -332,7 +332,7 @@ public sealed partial class Emitter
 
     /// <summary>The default written for the parameter of the primary constructor in the slot, and the file of the class that writes it.</summary>
     private (Expression Value, Unit File) ClassFieldDefault(ClassSymbol symbol, int slot) =>
-        (symbol.Constructor[slot].Declaration.Default ?? throw new InvalidOperationException($"the parameter {slot} of `{symbol.Name}` has no argument and no default"), classOwners[symbol.Constructor[slot].Owner]);
+        (symbol.Constructor[slot].Declaration.Default ?? throw new InvalidOperationException($"the parameter {slot} of `{symbol.Name}` has no argument and no default"), classOwners[symbol.Constructor[slot].Owner.Declared]);
 
     /// <summary>K6: the address of the block a value of the class holds, the first of the pair where the class has derived classes.</summary>
     private string Address(string value, ClassSymbol symbol) => Layout.Fat(symbol) ? fn.Value($"extractvalue %kz.obj {value}, 0") : value;
@@ -526,6 +526,15 @@ public sealed partial class Emitter
         });
     }
 
+    /// <summary>
+    /// T19: the method of <paramref name="receiver"/> that <paramref name="f"/> is, where the receiver is an instance of a generic class and
+    /// <paramref name="f"/> a method of that class or of another instance of it, which the checker records as the class declares it
+    /// (GA6); <paramref name="f"/> itself for every other class.
+    /// </summary>
+    private static FunctionSymbol MethodOf(ClassSymbol receiver, FunctionSymbol f) =>
+        receiver.Generic is null || ReferenceEquals(f.Owner, receiver) ? f
+            : receiver.Methods[f.Name].First(m => ReferenceEquals(m.Declared, f.Declared));
+
     /// <summary>K6, K7: the method of the class that implements the interface's method: the nearest of its chain with the method's name, parameter types and <c>mut</c> marks, which a call on an instance of the class runs.</summary>
     private static FunctionSymbol Implementing(ClassSymbol symbol, FunctionSymbol method) =>
         symbol.Chain.SelectMany(c => c.Methods.TryGetValue(method.Name, out var list) ? list : [])
@@ -601,6 +610,12 @@ public sealed partial class Emitter
         var table = fn.Value($"extractvalue %kz.obj {value}, 1");
         var holds = "false";
         var found = "null";
+        if (Model.Classes.FirstOrDefault(c => c.IsGeneric && c.Implements(from)) is { } generic)
+        {
+            // an instance of a generic class gets its tables where the emitter first needs them, so no walk here finds them all (T19)
+            throw new NotSupportedException($"an arm of the interface `{arm.Name}` on a value of the interface `{from.Name}`, which the generic class `{generic.Name}` implements (C4, T19)");
+        }
+
         foreach (var symbol in Model.Classes.Where(c => c.Implements(from) && c.Implements(arm)))
         {
             var same = fn.Value($"icmp eq ptr {table}, {InterfaceTable(symbol, from)}");
@@ -703,7 +718,7 @@ public sealed partial class Emitter
             throw new InvalidOperationException($"`this` that the checker did not read at line {line}");
         }
 
-        return fn.Value($"load {Ir(self.Type)}, ptr {Place(self, line)}");
+        return fn.Value($"load {Ir(Sub(self.Type))}, ptr {Place(self, line)}");
     }
 
     /// <summary>K7: a field of the instance read by its name inside a method.</summary>
@@ -716,7 +731,7 @@ public sealed partial class Emitter
 
     /// <summary>The class whose method holds the implicit field or method <paramref name="node"/>, as the type of its <c>this</c>.</summary>
     private ClassType ClassOfThis(object node, int line) =>
-        Model.IsImplicitField(node, out var self, out _) && self.Type is ClassType c ? c : throw new InvalidOperationException($"no `this` at line {line}");
+        Model.IsImplicitField(node, out var self, out _) && Sub(self.Type) is ClassType c ? c : throw new InvalidOperationException($"no `this` at line {line}"); // T19: of a generic class, the instance
 
     /// <summary>
     /// K2, K9, M4: an assignment into a <c>mut</c> field of an instance, the value read first (the owner, 2026-10-24, "Value first"),
@@ -819,7 +834,11 @@ public sealed partial class Emitter
             NameExpression n => (This(n, n.Line), ClassOfThis(n, n.Line)),
             _ => throw new InvalidOperationException($"a method called through `{c.Callee.GetType().Name}` at line {c.Line}"),
         };
-        if (f.Interface is not null || !ReferenceEquals(f.Owner, receiverType.Symbol))
+        if (f.Interface is null && f.Owner is { } owner && ReferenceEquals(owner.Declared, receiverType.Symbol.Declared))
+        {
+            f = MethodOf(receiverType.Symbol, f); // T19: of a generic class, the method of the instance the receiver holds (GA6)
+        }
+        else if (f.Interface is not null || !ReferenceEquals(f.Owner, receiverType.Symbol))
         {
             // T19: a call through a limit, in a copy that binds a class: the class's method, as a call on the class's value runs it,
             // directly or through the class's own table (K7); of a class limit, the method of the class the copy binds that overrides
@@ -832,7 +851,7 @@ public sealed partial class Emitter
             info,
             j => Sub(f.Parameters[j].Type),
             j => f.Parameters[j].Mut,
-            j => Default(f.Declaration!.Parameters[j].Default, owners[f]),
+            j => Default(f.Declaration!.Parameters[j].Default, owners[f.Declared]),
             cConvention: false,
             owned: false);
         return CallOn(f, receiver, receiverType, arguments);
@@ -959,6 +978,12 @@ public sealed partial class Emitter
     {
         var address = fn.Value($"extractvalue %kz.obj {value}, 0");
         var table = fn.Value($"extractvalue %kz.obj {value}, 1");
+        if (Model.Classes.FirstOrDefault(c => c.IsGeneric && c.Implements(face)) is { } generic)
+        {
+            // as in FaceArm: no walk here finds every instance of a generic class (T19)
+            throw new NotSupportedException($"the text of a thrown value of the interface `{face.Name}`, which the generic class `{generic.Name}` implements (O7, T19)");
+        }
+
         var made = fn.Alloca("%kz.str", "thrown");
         var done = fn.Label("thrown");
         foreach (var symbol in Model.Classes.Where(c => c.Implements(face)))

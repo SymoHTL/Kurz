@@ -49,6 +49,12 @@ public sealed partial class Checker
         }
 
         var symbol = new ClassSymbol(d.Name, d);
+        foreach (var p in d.TypeParameters)
+        {
+            RefusePreludeTypeParameter(p);
+            symbol.TypeParameters.Add(new TypeParameterSymbol(p.Name, p.Line)); // T19: in scope in the whole declaration (GA2)
+        }
+
         unsupportedBases[d.Name] = "a class a data type names (chapter 7)"; // D6: a data type's base is a data type
         model.RecordClass(d, symbol);
         classes[d.Name] = symbol;
@@ -149,12 +155,23 @@ public sealed partial class Checker
         return null;
     }
 
-    /// <summary>The first part of a class's declaration that the checker does not read, with its line; null where it reads all of it.</summary>
+    /// <summary>
+    /// The first part of a class's declaration that the checker does not read, with its line; null where it reads all of it. Of a generic
+    /// class (T19; the owner, 2026-12-04, issue 519, comment 7406725057, GA2), the parts no answer reaches are refused by their form: a type
+    /// parameter that holds a constant or has a default (T35), a constructor of its body (K14) and a <c>static</c> method (K7)
+    /// <i>(assumed: the build's reading)</i>.
+    /// </summary>
     private static (int Line, string Construct)? UnreadClassPart(TypeDeclaration d)
     {
-        if (d.TypeParameters.Count > 0)
+        var generic = d.TypeParameters.Count > 0;
+        if (d.TypeParameters.FirstOrDefault(p => p.Constant is not null) is { } holding)
         {
-            return (d.Line, "a generic class (T19, chapter 7)");
+            return (holding.Line, "a type parameter that holds a constant, of a class (T35, T19)");
+        }
+
+        if (d.TypeParameters.FirstOrDefault(p => p.Default is not null) is { } defaulted)
+        {
+            return (defaulted.Line, "a default of a type parameter of a class (T35, T19)");
         }
 
         foreach (var member in d.Members ?? [])
@@ -175,6 +192,8 @@ public sealed partial class Checker
                     return (c.Line, $"the modifier `{(c.Modifiers & ~Modifiers.Pub).ToString().ToLowerInvariant()}` of a constructor (K14, F9)");
                 case ConstructorDeclaration c when c.Parameters.FirstOrDefault(p => p.Mut) is { } p:
                     return (p.Line, "a `mut` parameter of a constructor (K14, M7)");
+                case ConstructorDeclaration c when generic:
+                    return (c.Line, "a constructor in the body of a generic class (K14, T19)");
                 case ConstructorDeclaration:
                     break; // K14: read with the class (ResolveConstructors, CheckConstructorBodies)
                 case FunctionDeclaration { Property: true } f when (f.Modifiers & Modifiers.Static) != 0:
@@ -185,6 +204,8 @@ public sealed partial class Checker
                     return (f.Line, $"the modifier `extern` of a {(f.Property ? "property" : "method")} (K7, R16)");
                 case FunctionDeclaration f when f.TypeParameters.Count > 0:
                     return (f.Line, "a method with type parameters of its own (section 4, T19)");
+                case FunctionDeclaration f when generic && (f.Modifiers & Modifiers.Static) != 0:
+                    return (f.Line, "a `static` method of a generic class (K7, T19)");
                 case FunctionDeclaration:
                     break;
                 default:
@@ -511,6 +532,21 @@ public sealed partial class Checker
         }
 
         symbol.Resolved = true;
+        var outerContext = typeContext;
+        try
+        {
+            typeContext = symbol.IsGeneric ? symbol.TypeParameters : null; // T19: the class's own, in its whole declaration
+            ResolveClassIn(symbol);
+        }
+        finally
+        {
+            typeContext = outerContext;
+        }
+    }
+
+    /// <summary>K1, K6, K7: <see cref="ResolveClass"/> with the class's type parameters in scope.</summary>
+    private void ResolveClassIn(ClassSymbol symbol)
+    {
         var d = symbol.Declaration;
         classesResolving.Add(symbol);
         var baseSpecifier = ResolveClassBase(symbol);
@@ -923,6 +959,14 @@ public sealed partial class Checker
                 continue;
             }
 
+            if (b.Type is NamedType { Name: var name } && classes.TryGetValue(name, out var chained) && !chained.IsActor && (chained.IsGeneric || symbol.IsGeneric))
+            {
+                // T19 with K6: a chain of a generic class, which no answer reaches (the owner, 2026-12-04, issue 519, comment 7406725057),
+                // refused by its form (assumed: the build's reading)
+                NotSupported(b.Line, chained.IsGeneric ? $"the generic class `{name}` as a base (K6, T19)" : $"a base class of the generic class `{symbol.Name}` (K6, T19)");
+                continue;
+            }
+
             if (b.Type is not NamedType { TypeArguments.Count: 0 } named || !classes.TryGetValue(named.Name, out var baseSymbol))
             {
                 var type = Resolve(b.Type); // a name that is no type is `unknown-name` there (V10), and an interface the checker does not read was said `not supported` at its declaration
@@ -1016,7 +1060,9 @@ public sealed partial class Checker
                     Report(ErrorIds.Syntax, d.Line, "`naked` stands before a function at the top level of a file alone (R12; E4)");
                 }
 
+                typeContext = symbol.IsGeneric ? symbol.TypeParameters : null; // T19: the class's own
                 ResolveTypes(method, d);
+                typeContext = null;
                 if (method.IsProperty && (Types.IsVoid(method.ReturnType) || method.ReturnType is UnionType u && Types.NonNull(u) is null))
                 {
                     // K7: a read gives a value; a `void` success (O10) and cases beside the success (O2) are section 14's, open
@@ -1036,6 +1082,11 @@ public sealed partial class Checker
             }
         }
 
+        foreach (var symbol in classDeclared.Where(c => c.IsGeneric))
+        {
+            symbol.Refill(); // T19: an instance named before the class's fields and methods were resolved takes them now
+        }
+
         foreach (var symbol in classDeclared)
         {
             foreach (var method in symbol.Methods.Values.SelectMany(list => list))
@@ -1051,6 +1102,11 @@ public sealed partial class Checker
 
         foreach (var symbol in classDeclared)
         {
+            if (symbol.IsActor && symbol.IsGeneric)
+            {
+                CheckGenericMessages(symbol); // U1, GA1, GA7: before the interface's errors
+            }
+
             CheckImplementations(symbol);
             if (symbol.IsActor)
             {
@@ -1254,7 +1310,7 @@ public sealed partial class Checker
     {
         foreach (var symbol in classDeclared)
         {
-            frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = symbol.Line };
+            frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = symbol.Line, TypeParameters = symbol.TypeParameters };
             foreach (var slot in symbol.Constructor.Where(s => ReferenceEquals(s.Owner, symbol)))
             {
                 if (slot.Declaration.Default is not null)
@@ -1305,7 +1361,7 @@ public sealed partial class Checker
             foreach (var field in symbol.Fields.Where(f => f.Body?.Value is not null))
             {
                 receiver ??= new VariableSymbol("this", new ClassType(symbol), false, VariableKind.Parameter, symbol.Line) { Read = true };
-                frame = new Frame { ReturnType = Types.Void, Line = field.Line, Reserved = reservedTopLevel, Class = symbol, Initializing = field };
+                frame = new Frame { ReturnType = Types.Void, Line = field.Line, Reserved = reservedTopLevel, Class = symbol, Initializing = field, TypeParameters = symbol.TypeParameters };
                 frame.Scope.Variables[receiver.Name] = receiver;
                 var value = field.Body!.Value!;
                 var t = CheckExpression(value, field.Type, keepCases: Types.KeepsCases(field.Type));
@@ -1343,7 +1399,7 @@ public sealed partial class Checker
         {
             foreach (var method in symbol.Methods.Values.SelectMany(list => list))
             {
-                frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = method.Line, Class = symbol, Static = method.IsStatic };
+                frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = method.Line, Class = symbol, Static = method.IsStatic, TypeParameters = symbol.TypeParameters };
                 if (!method.IsStatic)
                 {
                     // K7: the members of the instance are read through `this`, as in the body, so that a read of one types and is no constant
@@ -1371,7 +1427,7 @@ public sealed partial class Checker
             {
                 var d = method.Declaration!;
                 var impl = method.ImplFace is { } face ? (symbol, face) : ((ClassSymbol, InterfaceSymbol)?)null;
-                frame = new Frame { ReturnType = method.ReturnType, Line = d.Line, Reserved = reservedTopLevel, Class = impl is null ? symbol : null, Impl = impl, Static = method.IsStatic };
+                frame = new Frame { ReturnType = method.ReturnType, Line = d.Line, Reserved = reservedTopLevel, Class = impl is null ? symbol : null, Impl = impl, Static = method.IsStatic, TypeParameters = symbol.TypeParameters };
                 if (!method.IsStatic)
                 {
                     var receiver = new VariableSymbol("this", new ClassType(symbol), false, VariableKind.Parameter, d.Line) { Read = true };
@@ -1911,11 +1967,11 @@ public sealed partial class Checker
 
     /// <summary>F9: whether a field of <paramref name="owner"/> is visible at the place the checker reads: one with <c>pub</c>, any inside its class, and one marked <c>internal</c> in the folder that declares its class.</summary>
     private bool Visible(FieldSymbol field, ClassSymbol owner) =>
-        field.IsPub || ReferenceEquals(CurrentClass(), owner) || (field.IsInternal && InFolder(owner));
+        field.IsPub || ReferenceEquals(CurrentClass(), owner.Declared) || (field.IsInternal && InFolder(owner)); // T19: inside a generic class, an instance of it is its own
 
     /// <summary>F9: a method without <c>pub</c> is private to its class, one marked <c>internal</c> to the folder that declares its class, and one with <c>prot</c> visible in the classes derived from it too; a call of it from elsewhere is <c>not-visible</c>.</summary>
     private bool Visible(FunctionSymbol method) =>
-        (method.Declaration!.Modifiers & Modifiers.Pub) != 0 || ReferenceEquals(CurrentClass(), method.Owner)
+        (method.Declaration!.Modifiers & Modifiers.Pub) != 0 || ReferenceEquals(CurrentClass(), method.Owner?.Declared)
         || ((method.Declaration.Modifiers & Modifiers.Prot) != 0 && CurrentClass() is { } current && current.HasBaseOrIs(method.Owner!))
         || ((method.Declaration.Modifiers & Modifiers.Internal) != 0 && InFolder(method.Owner!));
 
@@ -2058,7 +2114,7 @@ public sealed partial class Checker
         var typed = ResolveCall(seen, c, expected, out picked, CallKind.Method);
 
         if (picked is not null && receiver is not null && (picked.Declaration!.Modifiers & (Modifiers.Pub | Modifiers.Prot)) == Modifiers.Prot
-            && !ReferenceEquals(CurrentClass(), picked.Owner) && !receiver.Symbol.HasBaseOrIs(CurrentClass()!))
+            && !ReferenceEquals(CurrentClass(), picked.Owner?.Declared) && !receiver.Symbol.HasBaseOrIs(CurrentClass()!))
         {
             NotSupported(line, $"the `prot` method `{picked.Name}` called through {Types.A(receiver)}, which is not the calling class or derived from it (F9)");
             return Typed.Error;
@@ -2104,6 +2160,11 @@ public sealed partial class Checker
     /// </summary>
     private Typed CheckClassConstruction(ClassSymbol symbol, CallExpression c, KurzType? expected, ClassSymbol? insideOf = null, bool primaryOnly = false)
     {
+        if (symbol.IsGeneric)
+        {
+            return CheckGenericConstruction(symbol, c, expected);
+        }
+
         var candidates = new List<Candidate>();
         if (symbol.Declaration.PrimaryConstructor is not null || symbol.Constructors.Count == 0)
         {
@@ -2135,6 +2196,68 @@ public sealed partial class Checker
 
         var made = new ClassType(symbol);
         model.RecordCall(c, new CallInfo(CallKind.ClassNew, null, null, made, NoMap, picked.Binding, picked.Slots.Count, made) { Constructor = constructor });
+        return new Typed(made);
+    }
+
+    /// <summary>
+    /// T19, T34: a generic class whose members name it with ever larger type arguments, <c>Node&lt;List&lt;T&gt;&gt;</c> in
+    /// <c>Node&lt;T&gt;</c>, past the instances the build makes of one class, is <c>not supported</c> at its declaration (assumed: the
+    /// build's reading, as T34 refuses a function's growing type argument).
+    /// </summary>
+    private void RefuseRunawayClasses()
+    {
+        foreach (var symbol in classDeclared.Where(c => c.Runaway))
+        {
+            NotSupported(symbol.Line, $"the generic class `{symbol.Name}`, whose members name it with ever larger type arguments (T19, T34)");
+        }
+    }
+
+    /// <summary>
+    /// T19, K1, U2: an instance of a generic class or the state of a generic actor made by its name, read as a generic data type's
+    /// construction is (D2, T19): its type arguments
+    /// written, <c>Box&lt;int&gt;(5)</c>, or inferred from the arguments as T27 infers a function's, <c>Box(5)</c> (the owner, 2026-12-04,
+    /// issue 519, comment 7406725057, GA5), each meeting its limits at the call, and the instance for them made (GA2). A generic class has
+    /// its primary constructor alone (<see cref="UnreadClassPart"/>).
+    /// </summary>
+    private Typed CheckGenericConstruction(ClassSymbol symbol, CallExpression c, KurzType? expected)
+    {
+        var slots = symbol.Constructor.Select(s => new Slot(s.Declaration.Name, s.Field.Type, false, s.Declaration.Default is not null, symbol.TypeParameters.Any(p => Types.Mentions(s.Field.Type, p)))).ToList();
+        var candidate = new Candidate { Slots = slots, TypeParameters = symbol.TypeParameters, Result = Types.Void, Of = symbol.Name }; // the result is built below from the type arguments
+        if (c.TypeArguments.Count > 0)
+        {
+            if (c.TypeArguments.Count != symbol.TypeParameters.Count)
+            {
+                Report(ErrorIds.Syntax, c.Line, $"`{symbol.Name}` takes {symbol.TypeParameters.Count} type arguments (T19; E4 for another count)");
+                CheckArgumentsLoosely(c);
+                return Typed.Error;
+            }
+
+            var written = c.TypeArguments.Select(t => ResolveTypeArgument(t, $"`{symbol.Name}`")).ToList();
+            if (WeakUnread(c.Line, $"a type argument of {(symbol.IsActor ? "an actor" : "a class")}", [.. written]))
+            {
+                CheckArgumentsLoosely(c);
+                return Typed.Error;
+            }
+
+            candidate.Map = symbol.TypeParameters.Zip(written).ToDictionary(p => p.First, p => p.Second);
+            candidate.WrittenTypeArguments = WrittenTypeArguments(c, symbol.TypeParameters, written); // T19, T33 (Q8, Q22)
+        }
+
+        var typed = Call([candidate], c, expected);
+        if (typed.IsError)
+        {
+            return typed;
+        }
+
+        var arguments = symbol.TypeParameters.Select(p => candidate.Map.TryGetValue(p, out var t) ? t : Types.Error).ToList();
+        if (arguments.Any(Types.IsError))
+        {
+            return Typed.Error;
+        }
+
+        var made = new ClassType(symbol.Instance(arguments));
+        model.RecordCall(c, new CallInfo(CallKind.ClassNew, null, null, made, candidate.Map, candidate.Binding, candidate.Slots.Count, made));
+        RecordWritten(c, candidate, new ClassType(symbol)); // T19, T33 (Q22)
         return new Typed(made);
     }
 

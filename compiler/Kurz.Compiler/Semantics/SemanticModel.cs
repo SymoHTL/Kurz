@@ -1040,8 +1040,8 @@ public sealed class SemanticModel
         _ => null,
     };
 
-    /// <summary>The variable that holds a method's instance, <c>this</c> (K7).</summary>
-    public VariableSymbol ThisOf(FunctionSymbol method) => receivers.TryGetValue(method, out var v) ? v : throw Missing($"`this` of `{method.Name}`", method.Line);
+    /// <summary>The variable that holds a method's instance, <c>this</c> (K7); of a method of an instance of a generic class, its class's method's (T19).</summary>
+    public VariableSymbol ThisOf(FunctionSymbol method) => receivers.TryGetValue(method.Declared, out var v) ? v : throw Missing($"`this` of `{method.Name}`", method.Line);
 
     /// <summary>K14: the variable that holds the instance a constructor of a class's body builds, <c>this</c>.</summary>
     public VariableSymbol ThisOf(ConstructorSymbol constructor) => constructorReceivers.TryGetValue(constructor, out var v) ? v : throw Missing($"`this` of the constructor of `{constructor.Owner.Name}`", constructor.Line);
@@ -1049,8 +1049,8 @@ public sealed class SemanticModel
     /// <summary>K14: whether an assignment of a field in a constructor is its first, on every path, so that the field holds no value it lets go of.</summary>
     public bool IsFieldInitialization(AssignOrDeclare assignment) => fieldInitializations.Contains(assignment);
 
-    /// <summary>K7: the instance being built, through which the defaults of a class's body fields read the fields above them.</summary>
-    public VariableSymbol FieldsThisOf(ClassSymbol symbol) => buildReceivers.TryGetValue(symbol, out var v) ? v : throw Missing($"the instance the defaults of `{symbol.Name}` read", symbol.Line);
+    /// <summary>K7: the instance being built, through which the defaults of a class's body fields read the fields above them; of an instance of a generic class, its class's (T19).</summary>
+    public VariableSymbol FieldsThisOf(ClassSymbol symbol) => buildReceivers.TryGetValue(symbol.Declared, out var v) ? v : throw Missing($"the instance the defaults of `{symbol.Name}` read", symbol.Line);
 
     /// <summary>
     /// Inside a method, a name that means a field of its instance (K7): a read, a <see cref="NameExpression"/>, or an assignment, an

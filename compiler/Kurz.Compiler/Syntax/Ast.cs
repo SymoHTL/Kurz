@@ -645,4 +645,15 @@ public sealed record ProgramSyntax(IReadOnlyList<Statement> Statements)
 
     /// <summary>J14: the file of <c>std/</c> itself, as the parser was told, never a file that declares a keyword of one of its words.</summary>
     internal bool Std { get; init; }
+
+    /// <summary>E5: the file's <c>allow</c> marks, in the order of their lines; no node of the file, so out of a walk over its nodes.</summary>
+    internal IReadOnlyList<AllowMark> Allows { get; init; } = [];
 }
+
+/// <summary>
+/// E5: <c>allow md5-insecure print(x)</c> or <c>allow md5-insecure { ... }</c>, the mark that silences the lints of <paramref name="Ids"/>
+/// raised at a line from <paramref name="Line"/>, the line of the word, to <paramref name="EndLine"/>, the last line of its statement or
+/// the line of its block's closing brace; <paramref name="Block"/> says which form it is. The parser keeps a mark that shares no line
+/// with code outside it, so that a line of the mark is a line of its statement or its block alone.
+/// </summary>
+public sealed record AllowMark(int Line, int EndLine, IReadOnlyList<string> Ids, bool Block);

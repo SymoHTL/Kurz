@@ -26,7 +26,7 @@ public sealed partial class Parser
     /// </summary>
     private static readonly HashSet<string> StatementWords =new HashSet<string>(StringComparer.Ordinal)
     {
-        "keyword", "within", "test", "check", "advance", "mock", "const", "attempt", "retry", "every", "restart", "stop", "escalate", "parallel",
+        "keyword", "within", "test", "check", "advance", "mock", "const", "attempt", "retry", "every", "restart", "stop", "escalate", "parallel", "allow",
     };
 
     /// <summary>

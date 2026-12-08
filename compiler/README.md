@@ -155,7 +155,7 @@ so a test cannot move that directory through a child's environment
 `--verbose` stands before or after `--version`, as rustc takes `-v` and `-V` in either order (the
 owner, 2026-10-23).
 
-`kurz build [--release] [--lines] [--cpu name] file.kz [-o output]` builds the program for the machine that
+`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] file.kz [-o output]` builds the program for the machine that
 builds, the test build unless `--release` says otherwise, a release build with the line tables a
 test build has where `--lines` says so (the owner, 2026-10-29, "build, run and exec"), into the
 executable beside the source, named
@@ -236,8 +236,8 @@ has, and for a CPU beyond the baseline on a 64-bit Arm machine, where no check i
     error: not supported: `neoverse-v2`, a 64-bit Arm CPU with sets beyond the baseline, which no start check reads (R18)
       help: build without --cpu
 
-`kurz run [--release] [--lines] [--cpu name] file.kz` builds the file as `build` does and runs it, and
-`kurz exec [--release] [--lines] [--cpu name] "program text"` builds its argument and runs it, the argument's lines named
+`kurz run [--release] [--lines] [--cpu name] [--warnings-as-errors] file.kz` builds the file as `build` does and runs it, and
+`kurz exec [--release] [--lines] [--cpu name] [--warnings-as-errors] "program text"` builds its argument and runs it, the argument's lines named
 `exec` in a refusal and in a failure the program reports (`exec:2: unknown-name: ...`,
 `error: overflow at exec:2`) (design record, section 2). Each builds into a place of its own,
 `place-` and 32 hexadecimal digits, under the directory `kurz` in the user's cache directory as
@@ -284,7 +284,7 @@ words (the owner, 2026-10-29, "Keep these words"), the first on Linux and the se
 no child inherits the lock file, they check on Linux alone, reading `/proc`: on Windows nothing
 checks either.
 
-`kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>` builds the file's tests in place of its
+`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>` builds the file's tests in place of its
 top-level code, which does not run, and runs them in a place of its own as `kurz run` runs a program,
 with no word for the program: `--`, an argument and an option after the file are the usage's, since a test reads no
 `args` (Y2, F17, Y11). It writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of the run, for each test, in the order of
@@ -301,13 +301,18 @@ before the build (Y11). On Linux a count of threads of 1, `KURZ_THREADS` set to 
 use one core where it is not set, runs the tests' ready actors first in, first out under any seed (Y11,
 U35); a build for Windows reads no count and takes the seed's order. `CommandTests` holds each of these.
 
+With `--warnings-as-errors`, which `build`, `run`, `exec` and `test` take once among their options, before the file
+or the text, a lint no mark silences fails the build as an error does: its line is written as an error's,
+`hello.kz:3: md5-insecure: <text>`, no program is built, and the command exits with 1 (E8; design record, section
+12, the owner, 2026-12-04, issue 736, comment 7407329705). `CommandTests` holds it on each command.
+
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
-           kurz build [--release] [--lines] [--cpu <name>] <file.kz> [-o <output>]
-           kurz run [--release] [--lines] [--cpu <name>] <file.kz> [-- <argument>...]
-           kurz exec [--release] [--lines] [--cpu <name>] "<program text>" [-- <argument>...]
-           kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>
+           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-o <output>]
+           kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
+           kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
            run and exec pass the words after -- to the program
 
 ### Readings the record leaves open to the command
@@ -2405,7 +2410,10 @@ the returns, and the corpus's `contracts/` cases what a program prints.
 
 A program that uses one of these gets one `not supported` at the construct's line, in the
 checker's shape, and no executable: a generic `data` type with a base or a type
-derived from it (D6, T19) or that holds a value of its own type (D1, T19), `SizeOf<T>()` of a
+derived from it (D6, T19) or that holds a value of its own type (D1, T19), an arm of an interface on
+a value of an interface, and the text of a thrown value of an interface, where a generic class
+implements the interface the value has, whose copies the emitter makes where it first needs them (C4,
+O7, T19), `SizeOf<T>()` of a
 `data` type or a union (R14), a `mut` parameter given anything but a variable, a path of `data` fields from one or a `mut` field named alone in its method, a `mut` parameter given a path of fields from a `mut` field named alone in its method, a `mut` parameter given a path of `data` fields that holds or ends at a `weak` field (the owner, 2026-11-25, issue 646, "Data fields only"), a `mut` parameter given a `weak` field named alone in its method, which the checker types as the strong `T?` its read gives (R3), so that a callee of `mut T?` would write a strong reference into the field's weak place *(assumed, M7)*, each of these with a text that names its form, an item of a list and an entry of a map sharing one text that names both *(assumed, M7)*, and a `mut` parameter of a lambda
 (M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a file or a socket, a read of the
 command line, the environment or the clock, and a log call, in a build for Windows (S11, P6), a vector held in a list, a
@@ -3038,7 +3046,15 @@ The third kind, a lint, is a warning with an id of its own, outside the table, a
 raises `md5-insecure` at every call of a function of `Md5` (H5), once for each call in the source, and the command
 writes it as it writes an error, with `warning:` before the id, `app.kz:3: warning: md5-insecure: <text>`, in every
 build. The record gives `project.kz` a line that silences the lint for its package and leaves the form of that line
-open (section 14); the compiler reads no `project.kz`, so nothing silences it. No corpus case can expect a lint, for the reason
+open (section 14); the compiler reads no `project.kz`. A mark at the site silences a lint (E5): the parser keeps each
+`allow` mark of the program's file with its ids and the lines from its word to the end of its statement or its block,
+and the checker drops a lint whose id a mark names on one of its lines, `md5-insecure` and `vouch-unneeded` (U59)
+alike, then gives the lint `allow-unneeded` (E6) at a mark for each id that silenced nothing, in a program with no error
+and no `not supported`. An id that names no lint is the parser's `unknown-lint` (E7). A mark on a line that holds code
+outside its statement or its block is `not supported`, so that the lines a mark covers are its statement's or its
+block's alone, and so are a mark before a declaration, one in a keyword's template or in `std/`, and one that names
+`allow-unneeded`. The check of a keyword's template at its declaration raises `md5-insecure` at the template's line,
+beside the lint of each use at the use's line, and no mark reaches it. `AllowTests` holds each. No corpus case can expect a lint, for the reason
 V12 gives of its warning:the corpus theory counts it beside the errors and `not supported`, and `HashTests` and `CommandTests` hold it.
 
 A declaration whose type is a user type is parsed speculatively, since its first token is a plain
@@ -3444,8 +3460,8 @@ brace. Each is pinned as it is, so that a fix shows.
 
 The checker (`Semantics/`) takes a tree the parser read without an error and checks it against
 chapters 1 (source), 2 (variables), 3 (types and operators; of T19 the type parameters, their
-limits on a function and a `data` type, and the type arguments a use names or leaves to be
-inferred, without a generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
+limits on a function, a `data` type, a class and an actor, `Crosses` among them, and the type
+arguments a use names or leaves to be inferred, without a generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
 class instance or through a `weak` reference, with the two more ends of such a path and, for a path through
 a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D20, of D16 the methods of a body, each with a body as a method of a class has one, `syntax` without (K7, F2), its `Text()` and its fields, with their initializers, under inheritance too, `virtual` and `override` among its methods, and D22 to D24, a named union, its cases, its errors and the methods of its body), 6 (values: M1 to M7,
 M9 for lists and maps, and M11), 7 (classes: K1 to K20, for a class with its primary constructor or none and the constructors of its body,
@@ -3628,7 +3644,10 @@ which is the complete one: of an interface, type parameters (T19, K6), and of a 
 parameters of its own or a default of a parameter, and a member that is no method (K7, T19, F12), each
 of which leaves the interface and every value of it unread; `weak` before an interface (R3), and the
 name of an interface where a value, a member or a call stands (K6); of a class,
-type parameters (T19), a type declared in its body (K7), a constructor there with a modifier other than `pub` or a
+a type parameter that holds a constant or has a default (T35, T19), of a generic class a constructor
+in its body (K14, T19), a `static` method (K7, T19), a base and its use as a base or a limit (K6,
+T19), and members that name it with ever larger type arguments (T34, T19), a type declared in its
+body (K7), a constructor there with a modifier other than `pub` or a
 `mut` parameter (K14, F9, M7), a field there without a written type
 or with a modifier other than `pub`, `internal` and `mut` (K7, F9), a `static` field with a modifier
 other than `pub`, `internal` and `mut` (K18, R13), a method or a property that is `extern`, a method that has type
@@ -3760,8 +3779,8 @@ or a type declared inside a block (F1, F6, below); `-` on a `uint` or a `ulong` 
 rule gives a meaning (below); a conversion to `string`, `bool` or `char`, none of which is a number
 type or a time type (T10, T29);
 a modifier of a method on a top-level function, which leaves the function and every call of its
-name unread (K7, M6); of an actor, a clause after its name but `stack` and the words of a policy (U1, U27), the block of `on crash` after a `per` actor's name among them, a modifier but `pub`, type parameters, which
-an actor may declare (U1), a generic interface after its name (U1, T19), a `static` method and an immutable `static` field of a type that holds no class,
+name unread (K7, M6); of an actor, a clause after its name but `stack` and the words of a policy (U1, U27), the block of `on crash` after a `per` actor's name among them, a modifier but `pub`, the type parameters
+of a `per node` actor (U51, T19), a generic interface after its name (U1, T19), a `static` method and an immutable `static` field of a type that holds no class,
 or of a type not written (U1), and a modifier of a method but `pub`, which a method
 may take as a class's does (U1, U9), each of which leaves the
 actor and every use of its name unread, besides what a class's body does not read, as the checker's `syntax` for a base after
