@@ -13,7 +13,8 @@ that those runs wrote a large share of what reached the disk their temp path sto
 `kurz-tests-...` in the temp path and built every program into a directory of its own there: the
 executable, about 0.33 MB, and beside it the IR text the build wrote for clang, `program.ll`, about
 2.3 MB. The directory went with the class's fixture, at the end of the class's tests, so a full run
-held 3.7 GB in 1725 such directories after nine and a half minutes, 88% of it IR text, and a run
+held 3.7 GB in 1725 such directories at a sample taken nine and a half minutes into it, 88% of it IR
+text, and 4671 MB in 2161 directories at the peak of the run measured under "Measured", and a run
 killed by its `timeout` or an interrupt left its directories behind: 1243 of earlier runs, 0.8 GB.
 
 Removing the files at the end of a run does not lower what reaches the disk: a file that lives
@@ -59,11 +60,12 @@ not measured.
 
 - A test builds a program through `Toolchain.Build`, so that its directory goes with the test; a
   file it writes beside it goes into the build's directory. A file a test writes into
-  `Toolchain.Directory` itself stays to its class's end.
+  `Toolchain.Directory` itself stays to its class's end, as the IR texts do that `EmitterTests`,
+  `ListTests` and `ThreadsTests` write for their own reads.
 - A tool that hands a large text to another program hands it on a pipe where the program reads one
   (`-` for clang, with `-x` naming the language), not through a file.
 - Where the suite runs often, its temp path is best a file system in memory: a full run held 20 MB at
   its peak.
 
 The gate is `compiler-tests`: `ToolchainTests` holds a build's directory free of IR and a program's
-directory gone at its test's end.
+directory gone at its test's end. What a killed or interrupted run leaves has no test.
