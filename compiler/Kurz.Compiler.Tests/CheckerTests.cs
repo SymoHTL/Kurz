@@ -1096,6 +1096,10 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Syntax, 9)], Errors(Limited + "int AreaOf<T: Shape + Shape>(T item) => item.Area()\n\nprint(AreaOf(Square(2)))"));
         Assert.Equal("`Shape` is named twice among the limits of `T` (T19)", ErrorText(Limited + "int AreaOf<T: Shape + Shape>(T item) => item.Area()\n\nprint(AreaOf(Square(2)))"));
         Assert.Equal("`Animal` is named twice among the limits of `T` (T19)", ErrorText(Animals + "string Speak<T: Animal + Animal>(T a) => a.Sound()\n\nprint(Speak(Dog()))"));
+        // the limit of the prelude that is no interface, `Crosses` (the owner, 2026-12-04, issue 519, comment 7406725057, GA3), the same
+        Clean("T Keep<T: Crosses>(T x) => x\n\nprint(Keep(1))");
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("T Keep<T: Crosses + Crosses>(T x) => x\n\nprint(Keep(1))"));
+        Assert.Equal("`Crosses` is named twice among the limits of `T` (T19)", ErrorText("T Keep<T: Crosses + Crosses>(T x) => x\n\nprint(Keep(1))"));
     }
 
     [Fact]
@@ -1322,12 +1326,28 @@ public sealed class CheckerTests
     [Fact]
     public void A_carrier_the_build_does_not_read_is_not_supported_with_its_limit_by_a_text_that_names_it()
     {
-        // T19 (Q18 of issue 605, comment 7051071380): a generic class, interface and actor and a method with type parameters of its own
-        // with a limit are `not supported` at their declaration, by the text that names the carrier, their limits unread (E1)
-        Assert.Equal(["9: not supported: a generic class (T19, chapter 7)"], Check(Limited + "class Box<T: Shape>(T Item)\n\nprint(1)").Diagnostics.Sorted.Select(d => d.ToString()));
+        // T19 (Q18 of issue 605, comment 7051071380): a generic interface and a method with type parameters of its own with a limit are
+        // `not supported` at their declaration, by the text that names the carrier, their limits unread (E1); a generic class and a generic
+        // actor read theirs (the owner, 2026-12-04, issue 519, comment 7406725057, GA2)
+        Assert.Empty(Check(Limited + "class Box<T: Shape>(T Item)\n\nprint(1)").Diagnostics.Sorted);
         Assert.Equal(["9: not supported: a generic interface (T19, K6)"], Check(Limited + "interface Store<T: Shape> {\n    int Count()\n}\n\nprint(1)").Diagnostics.Sorted.Select(d => d.ToString()));
-        Assert.Equal(["9: not supported: a generic actor (U1, T19)"], Check(Limited + "actor Worker<T: Shape> {\n}\n\nprint(1)").Diagnostics.Sorted.Select(d => d.ToString()));
+        Assert.Empty(Check(Limited + "actor Worker<T: Shape> {\n}\n\nprint(1)").Diagnostics.Sorted);
         Assert.Equal(["10: not supported: a method with type parameters of its own (section 4, T19)"], Check(Limited + "class Tool {\n    pub int Same<T: Shape>(T item) => 1\n}\n\nprint(1)").Diagnostics.Sorted.Select(d => d.ToString()));
+    }
+
+    [Fact]
+    public void A_generic_class_infers_its_type_arguments_and_holds_them_to_its_limits_at_every_use()
+    {
+        // T19 with K1 (the owner, 2026-12-04, issue 519, comment 7406725057, GA2, GA5): a construction names the type arguments or leaves
+        // them to be inferred, as T27 infers a function's; a type argument that does not meet the limit is `type-mismatch` at the
+        // construction and at a written type, with the class's name in Q9's text, as Q16 checks a generic `data` type's (assumed: the
+        // build's reading); the body reaches the limit's members alone (Q1)
+        const string holder = Limited + "class Holder<T: Shape>(T item) {\n    pub int Area() => item.Area()\n}\n\n";
+        Assert.Equal("Holder<Square>", TypeOf(holder + "h = Holder(Square(2))\nprint(h.Area())", "h"));
+        Assert.Equal("Holder<Square>", TypeOf(holder + "h = Holder<Square>(Square(2))\nprint(h.Area())", "h"));
+        Assert.Equal("`int` does not implement `Shape`, the limit of `T` of `Holder` (T19)", ErrorText(holder + "h = Holder(5)\nprint(1)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 13)], Errors(holder + "int F(Holder<int> h) => 1\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnknownName, 10)], Errors(Limited + "class Holder<T: Shape>(T item) {\n    pub int Area() => item.Size()\n}\n\nprint(1)"));
     }
 
     [Fact]
@@ -5559,9 +5579,12 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.StaticState, 4)], Errors("class C(int V)\n\nclass R {\n    pub static List<C> All = []\n}\n\nprint(1)"));
         // K18 (the owner, 2026-11-15, issue 519, comment 6891937666, "Written type, Rust"): an interface's type and a function type, read
         // by the field's written type whatever the program puts there, `I` with no class that implements it and a function that captures
-        // nothing; no class's field names a type parameter, since a class takes none in this build (T19)
+        // nothing, and a type parameter of a generic class, alone and held by a list (T19; the owner, 2026-12-04, issue 519, comment
+        // 7406725057, GA2)
         Assert.Equal([(ErrorIds.StaticState, 5)], Errors("interface I {\n}\n\nclass C {\n    pub static I? None = null\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.StaticState, 2)], Errors("class C {\n    pub static () => int One = () => 1\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.StaticState, 2)], Errors("class C<T>(T V) {\n    static List<T> all = []\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.StaticState, 2)], Errors("class C<T>(T V) {\n    pub static T? none = null\n}\n\nprint(1)"));
         // K18, K7: the type K18 reads is always written, a field being written `Type name`; `static mut` with no type, the one field the
         // front end reads without one (K7 with V2), is `static-state` by its `mut` where its value is of a type K18 admits, and one with
         // neither is `syntax` (ParserTests)
@@ -6228,7 +6251,7 @@ public sealed class CheckerTests
     [Fact]
     public void A_method_is_checked_as_a_function_and_a_field_as_a_variable_of_its_class()
     {
-        // F4: `void` is no type of a field; K7: a method has a body; T19: a class takes no type arguments (E4)
+        // F4: `void` is no type of a field; K7: a method has a body; T19: a class without type parameters takes no type arguments (E4)
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("class C(void N)\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 2)], Errors("class C(int N) {\n    pub int Get()\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 3)], Errors("class C(int N)\n\nprint(C<int>(1).N)"));
@@ -6371,7 +6394,14 @@ public sealed class CheckerTests
     }
 
     [Theory]
-    [InlineData("class Box<T>(T Item)\n\nprint(1)", "1: a generic class (T19, chapter 7)")]
+    [InlineData("class Box<const int N>(int Item)\n\nprint(1)", "1: a type parameter that holds a constant, of a class (T35, T19)")]
+    [InlineData("class Box<T>(T Item) {\n    pub Box(T a, int n) : this(a) { }\n}\n\nprint(1)", "2: a constructor in the body of a generic class (K14, T19)")]
+    [InlineData("class Box<T>(T Item) {\n    pub static int Make() => 1\n}\n\nprint(1)", "2: a `static` method of a generic class (K7, T19)")]
+    [InlineData("class Box<T>(T Item)\nclass IntBox(int Item) : Box<int>\n\nprint(1)", "2: the generic class `Box` as a base (K6, T19)")]
+    [InlineData("class Base(int N)\nclass Box<T>(int N, T Item) : Base\n\nprint(1)", "2: a base class of the generic class `Box` (K6, T19)")]
+    [InlineData("class Box<T>(T Item)\n\nint F<T: Box<int>>(T x) => 1\n\nprint(1)", "3: the generic class `Box` as a limit (T19)")]
+    [InlineData("class Node<T>(T V) {\n    pub Node<List<T>>? Next() => null\n}\n\nprint(Node(1).V)", "1: the generic class `Node`, whose members name it with ever larger type arguments (T19, T34)")]
+    [InlineData("interface Crosses {\n    int N()\n}\n\nint F<T: Crosses>(T x) => 1\n\nprint(1)", "5: the limit `Crosses` of `T` beside a type of the program of that name (U1, T19)")]
     [InlineData("class Owner(string Name)\nclass Pet(string Name, weak Owner? Keeper) equal by Keeper\n\nprint(1)", "2: `equal by` that names `Keeper`, a field that holds a `weak` reference, which the record makes the error `equal-by-weak` (K8, R3)")]
     [InlineData("class Owner(string Name)\nclass Club(string Name, List<weak Owner?> Members) equal by Members\n\nprint(1)", "2: `equal by` that names `Members`, a field that holds a `weak` reference, which the record makes the error `equal-by-weak` (K8, R3)")]
     [InlineData("class C {\n    prot static int Step = 1\n}\n\nprint(1)", "2: the modifier `prot` of a `static` field (K7, K18, R13)")]
@@ -6441,7 +6471,10 @@ public sealed class CheckerTests
     [InlineData("class Tag(int Id) equal by Id\nclass Sub(mut string Name) : Tag equal by Name\n\nm = Map<Tag, int>()\nprint(m.Count)", "4: a map with keys of type `Tag`: its derived class `Sub`: `Sub` names a `mut` field in its `equal by`, and whether `mutable-key` reaches a key type that holds it is open (K12, section 14) (M9)")]
     public void A_part_of_a_class_the_checker_does_not_read_is_not_supported(string program, string expected)
     {
-        // generic classes (T19), of an interface its type parameters, the modifiers, type parameters and defaults of its
+        // of a generic class (the owner, 2026-12-04, issue 519, comment 7406725057, GA2) the parts no answer reaches, each by its form
+        // (assumed: the build's reading): a type parameter that holds a constant (T35), a constructor in its body (K14), a `static` method
+        // (K7), its use as a base or a limit and a base of its own (K6), members that name it with ever larger type arguments (T34), and
+        // `Crosses` among a limit beside a type of the program of that name (U1, T19); of an interface its type parameters, the modifiers, type parameters and defaults of its
         // methods and a member that is no method (K7, T19), `weak` before it, arguments after it, it named twice or before the base
         // class, and its name where a value or a call stands (K6, K7), a constructor's modifier other than `pub` and its `mut` parameter
         // (K14), a field there without a written
@@ -9023,9 +9056,7 @@ public sealed class CheckerTests
     [InlineData(1, "U1", "actor A per node per node {\n}\n")]
     [InlineData(1, "U1", "actor A per node inbox drop {\n}\n")]
     [InlineData(1, "U27, U28", "actor A per node on crash (c) {\n    restart\n} {\n}\n")]
-    [InlineData(1, "U1, T19", "actor A<T> per node {\n}\n")]
-    [InlineData(1, "U1, T19", "actor A<T> {\n}\n")]
-    [InlineData(1, "U1, T19", "actor Pair<T>(T First) {\n}\n\np = spawn Pair<int>(1)\nprint(p)\n")]
+    [InlineData(1, "U51, T19", "actor A<T> per node {\n}\n")]
     [InlineData(2, "U1", "actor A {\n    static int X = 1\n}\n")]
     [InlineData(2, "U1", "actor A {\n    pub static int Get() => 1\n}\n")]
     [InlineData(2, "U9", "actor A {\n    prot void Go() {\n    }\n}\n")]
@@ -9033,12 +9064,44 @@ public sealed class CheckerTests
     public void What_an_actor_declares_beyond_its_rules_is_not_supported(int line, string rule, string program)
     {
         // U1: the clauses after the name (section 6, Q1 of issue 519, comment 6866132292), but `stack` and the words of a policy (U27), so the
-        // block of `on crash` and a `per` actor's policy among them (Q15 of 2026-11-13), a modifier of the actor, type parameters, which
-        // Q26 of comment 6882624606 lets an actor declare and the build does not read; `static` members, which U1 reads
+        // block of `on crash` and a `per` actor's policy among them (Q15 of 2026-11-13), a modifier of the actor, the type parameters of a
+        // `per node` actor, which no `spawn` gives a type argument (U51, T19, assumed: the build's reading); `static` members, which U1 reads
         // as K18 reads a class's and the build does not read; U9: a modifier of a method but `pub`, which Q26 lets a method take as a class's
-        // does and the build does not read; `spawn` of an actor with type parameters, with its type arguments (U2, U14), its arguments read
-        // loosely (E1)
+        // does and the build does not read
         NotSupportedAt(line, rule, program);
+    }
+
+    [Fact]
+    public void A_generic_actor_s_message_carries_a_value_of_its_type_parameter_only_where_its_limits_name_Crosses()
+    {
+        // U1, T19 (the owner, 2026-12-04, issue 519, comment 7406725057, GA1): a parameter of `T` and a result that holds one, without
+        // `Crosses`, are `param-not-crossing` at their lines, by a text that names the parameter and the limit (assumed: the build's
+        // reading, the id's name and the words), with `move` written too; GA4: a field alone needs no `Crosses`; GA3: with it, alone or
+        // joined by `+` to an interface, the messages read clean
+        const string cell = "actor Cell<T>(T start) {\n    mut T value = start\n\n    pub void Put(T v) {\n        value = v\n    }\n\n    pub List<T> All() => [value]\n}\n\n";
+        Assert.Equal(
+            [
+                "4: `v` of the message `Cell.Put` is a value of `T`, and `T` crosses into an actor only where its limits name `Crosses` (U1, U12, T19)",
+                "8: the result of the message `Cell.All` is `List<T>`, which holds a value of `T`, and `T` crosses back to the caller only where its limits name `Crosses` (U1, U12, T19)",
+            ],
+            Check(cell + "c = spawn Cell(1)\nc.Put(2)\n").Diagnostics.Sorted.Select(d => $"{d.Line}: {d.Message}"));
+        Assert.Equal([(ErrorIds.ParamNotCrossing, 4)], Errors("actor Cell<T>(T start) {\n    mut T value = start\n\n    pub void Put(move T v) {\n        value = v\n    }\n}\n"));
+        Clean("actor Keep<T>(T start) {\n    T held = start\n\n    pub int Size() => 1\n}\n\nk = spawn Keep(1)\nprint(k.Size())\n");
+        Clean(cell.Replace("Cell<T>", "Cell<T: Crosses>") + "c = spawn Cell(1)\nc.Put(2)\nprint(c.All().Count)\n");
+        Clean(Limited + "actor Measure<T: Shape + Crosses>(T start) {\n    pub int Area(T s) => s.Area()\n}\n\nm = spawn Measure(Square(2))\nprint(m.Area(Square(3)))\n");
+    }
+
+    [Fact]
+    public void A_spawn_of_a_generic_actor_infers_its_type_arguments_and_holds_them_to_Crosses()
+    {
+        // U1, T19 (the owner, 2026-12-04, issue 519, comment 7406725057, GA5): `spawn Cell(5)` infers `T` as T27 infers a function's, and
+        // a type argument that does not meet `Crosses`, written or inferred, is `type-mismatch` at the `spawn` (U1, assumed: the build's
+        // reading); a positive control with a type argument that crosses
+        const string cell = "class Bag(mut int N)\n\nactor Cell<T: Crosses>(T start) {\n    pub int Size() => 1\n}\n\n";
+        Assert.Equal("Cell<int>", TypeOf(cell + "c = spawn Cell(5)\nprint(c.Size())\n", "c"));
+        Assert.Equal("Cell<string>", TypeOf(cell + "c = spawn Cell<string>(\"x\")\nprint(c.Size())\n", "c"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors(cell + "c = spawn Cell<Bag>(Bag(1))\nprint(c.Size())\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors(cell + "c = spawn Cell(Bag(1))\nprint(c.Size())\n"));
     }
 
     private const string StoreFace = "interface Store {\n    long Get(string key)\n}\n\n";
@@ -9266,8 +9329,7 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.StaticState, 4)], Errors("class Box(int N)\n\nactor A {\n    static List<Box> boxes = []\n}\n"));
 
         // K18 by its written type (the owner, 2026-11-15, issue 519, comment 6891937666, "Written type, Rust"): an interface's type that no
-        // class implements, a function type, and the actor's type parameter, read in its scope (T19), no `unknown-name`; the language's
-        // error stands in place of the build's `not supported` of a generic actor (E1)
+        // class implements, a function type, and the actor's type parameter, read in its scope (T19), no `unknown-name`
         Assert.Equal([(ErrorIds.StaticState, 5)], Errors("interface I {\n}\n\nactor A {\n    static I? x = null\n}\n"));
         Assert.Equal([(ErrorIds.StaticState, 2)], Errors("actor A {\n    static () => int f = () => 1\n}\n"));
         Assert.Equal([(ErrorIds.StaticState, 2)], Errors("actor A<T> {\n    static List<T> xs = []\n}\n"));

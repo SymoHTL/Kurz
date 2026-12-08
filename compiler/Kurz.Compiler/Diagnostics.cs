@@ -234,6 +234,7 @@ public static class ErrorIds
     public const string ActorFieldPublic = "actor-field-public";
     public const string MutInMessage = "mut-in-message";
     public const string SendNeedsWord = "send-needs-word";
+    public const string ParamNotCrossing = "param-not-crossing";
     public const string UsedAfterMove = "used-after-move";
     public const string MoveReachable = "move-reachable";
     public const string MoveAtCall = "move-at-call";

@@ -2410,7 +2410,10 @@ the returns, and the corpus's `contracts/` cases what a program prints.
 
 A program that uses one of these gets one `not supported` at the construct's line, in the
 checker's shape, and no executable: a generic `data` type with a base or a type
-derived from it (D6, T19) or that holds a value of its own type (D1, T19), `SizeOf<T>()` of a
+derived from it (D6, T19) or that holds a value of its own type (D1, T19), an arm of an interface on
+a value of an interface, and the text of a thrown value of an interface, where a generic class
+implements the interface the value has, whose copies the emitter makes where it first needs them (C4,
+O7, T19), `SizeOf<T>()` of a
 `data` type or a union (R14), a `mut` parameter given anything but a variable, a path of `data` fields from one or a `mut` field named alone in its method, a `mut` parameter given a path of fields from a `mut` field named alone in its method, a `mut` parameter given a path of `data` fields that holds or ends at a `weak` field (the owner, 2026-11-25, issue 646, "Data fields only"), a `mut` parameter given a `weak` field named alone in its method, which the checker types as the strong `T?` its read gives (R3), so that a callee of `mut T?` would write a strong reference into the field's weak place *(assumed, M7)*, each of these with a text that names its form, an item of a list and an entry of a map sharing one text that names both *(assumed, M7)*, and a `mut` parameter of a lambda
 (M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a file or a socket, a read of the
 command line, the environment or the clock, and a log call, in a build for Windows (S11, P6), a vector held in a list, a
@@ -3436,8 +3439,8 @@ brace. Each is pinned as it is, so that a fix shows.
 
 The checker (`Semantics/`) takes a tree the parser read without an error and checks it against
 chapters 1 (source), 2 (variables), 3 (types and operators; of T19 the type parameters, their
-limits on a function and a `data` type, and the type arguments a use names or leaves to be
-inferred, without a generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
+limits on a function, a `data` type, a class and an actor, `Crosses` among them, and the type
+arguments a use names or leaves to be inferred, without a generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
 class instance or through a `weak` reference, with the two more ends of such a path and, for a path through
 a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D20, of D16 the methods of a body, each with a body as a method of a class has one, `syntax` without (K7, F2), its `Text()` and its fields, with their initializers, under inheritance too, `virtual` and `override` among its methods, and D22 to D24, a named union, its cases, its errors and the methods of its body), 6 (values: M1 to M7,
 M9 for lists and maps, and M11), 7 (classes: K1 to K20, for a class with its primary constructor or none and the constructors of its body,
@@ -3620,7 +3623,10 @@ which is the complete one: of an interface, type parameters (T19, K6), and of a 
 parameters of its own or a default of a parameter, and a member that is no method (K7, T19, F12), each
 of which leaves the interface and every value of it unread; `weak` before an interface (R3), and the
 name of an interface where a value, a member or a call stands (K6); of a class,
-type parameters (T19), a type declared in its body (K7), a constructor there with a modifier other than `pub` or a
+a type parameter that holds a constant or has a default (T35, T19), of a generic class a constructor
+in its body (K14, T19), a `static` method (K7, T19), a base and its use as a base or a limit (K6,
+T19), and members that name it with ever larger type arguments (T34, T19), a type declared in its
+body (K7), a constructor there with a modifier other than `pub` or a
 `mut` parameter (K14, F9, M7), a field there without a written type
 or with a modifier other than `pub`, `internal` and `mut` (K7, F9), a `static` field with a modifier
 other than `pub`, `internal` and `mut` (K18, R13), a method or a property that is `extern`, a method that has type
@@ -3752,8 +3758,8 @@ or a type declared inside a block (F1, F6, below); `-` on a `uint` or a `ulong` 
 rule gives a meaning (below); a conversion to `string`, `bool` or `char`, none of which is a number
 type or a time type (T10, T29);
 a modifier of a method on a top-level function, which leaves the function and every call of its
-name unread (K7, M6); of an actor, a clause after its name but `stack` and the words of a policy (U1, U27), the block of `on crash` after a `per` actor's name among them, a modifier but `pub`, type parameters, which
-an actor may declare (U1), a generic interface after its name (U1, T19), a `static` method and an immutable `static` field of a type that holds no class,
+name unread (K7, M6); of an actor, a clause after its name but `stack` and the words of a policy (U1, U27), the block of `on crash` after a `per` actor's name among them, a modifier but `pub`, the type parameters
+of a `per node` actor (U51, T19), a generic interface after its name (U1, T19), a `static` method and an immutable `static` field of a type that holds no class,
 or of a type not written (U1), and a modifier of a method but `pub`, which a method
 may take as a class's does (U1, U9), each of which leaves the
 actor and every use of its name unread, besides what a class's body does not read, as the checker's `syntax` for a base after

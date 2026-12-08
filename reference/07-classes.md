@@ -25,6 +25,24 @@ u.Name = "Bea"
 print(u.Name)
 ```
 
+A class takes type parameters after its name, `class Box<T>(T value)`, with their limits, as T19
+gives them to a function and a `data` type, and its construction names its type arguments,
+`Box<int>(5)`, or leaves them to be inferred from its arguments, `Box(5)` (§4, the owner, 2026-12-04,
+issue 519, comment 7406725057, GA2 and GA5; T19, T27).
+
+Case: [classes/generic-class.kz](../corpus/classes/generic-class.kz)
+```kurz
+class Box<T>(T value) {
+    pub T Get() => value
+}
+
+print(Box<int>(5).Get())
+print(Box(5).Get())
+print(Box("hi").Get())
+b = Box(Box(7))
+print(b.Get().Get())
+```
+
 ### K2 (decided, §4) A `mut` field changes through any reference
 
 A `mut` field of a class instance can be assigned through every reference to the instance,
