@@ -155,7 +155,7 @@ so a test cannot move that directory through a child's environment
 `--verbose` stands before or after `--version`, as rustc takes `-v` and `-V` in either order (the
 owner, 2026-10-23).
 
-`kurz build [--release] [--lines] [--cpu name] file.kz [-o output]` builds the program for the machine that
+`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] file.kz [-o output]` builds the program for the machine that
 builds, the test build unless `--release` says otherwise, a release build with the line tables a
 test build has where `--lines` says so (the owner, 2026-10-29, "build, run and exec"), into the
 executable beside the source, named
@@ -236,8 +236,8 @@ has, and for a CPU beyond the baseline on a 64-bit Arm machine, where no check i
     error: not supported: `neoverse-v2`, a 64-bit Arm CPU with sets beyond the baseline, which no start check reads (R18)
       help: build without --cpu
 
-`kurz run [--release] [--lines] [--cpu name] file.kz` builds the file as `build` does and runs it, and
-`kurz exec [--release] [--lines] [--cpu name] "program text"` builds its argument and runs it, the argument's lines named
+`kurz run [--release] [--lines] [--cpu name] [--warnings-as-errors] file.kz` builds the file as `build` does and runs it, and
+`kurz exec [--release] [--lines] [--cpu name] [--warnings-as-errors] "program text"` builds its argument and runs it, the argument's lines named
 `exec` in a refusal and in a failure the program reports (`exec:2: unknown-name: ...`,
 `error: overflow at exec:2`) (design record, section 2). Each builds into a place of its own,
 `place-` and 32 hexadecimal digits, under the directory `kurz` in the user's cache directory as
@@ -284,7 +284,7 @@ words (the owner, 2026-10-29, "Keep these words"), the first on Linux and the se
 no child inherits the lock file, they check on Linux alone, reading `/proc`: on Windows nothing
 checks either.
 
-`kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>` builds the file's tests in place of its
+`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>` builds the file's tests in place of its
 top-level code, which does not run, and runs them in a place of its own as `kurz run` runs a program,
 with no word for the program: `--`, an argument and an option after the file are the usage's, since a test reads no
 `args` (Y2, F17, Y11). It writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of the run, for each test, in the order of
@@ -301,13 +301,18 @@ before the build (Y11). On Linux a count of threads of 1, `KURZ_THREADS` set to 
 use one core where it is not set, runs the tests' ready actors first in, first out under any seed (Y11,
 U35); a build for Windows reads no count and takes the seed's order. `CommandTests` holds each of these.
 
+With `--warnings-as-errors`, which `build`, `run`, `exec` and `test` take once among their options, before the file
+or the text, a lint no mark silences fails the build as an error does: its line is written as an error's,
+`hello.kz:3: md5-insecure: <text>`, no program is built, and the command exits with 1 (E8; design record, section
+12, the owner, 2026-12-04, issue 736, comment 7407329705). `CommandTests` holds it on each command.
+
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
-           kurz build [--release] [--lines] [--cpu <name>] <file.kz> [-o <output>]
-           kurz run [--release] [--lines] [--cpu <name>] <file.kz> [-- <argument>...]
-           kurz exec [--release] [--lines] [--cpu <name>] "<program text>" [-- <argument>...]
-           kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>
+           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-o <output>]
+           kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
+           kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
            run and exec pass the words after -- to the program
 
 ### Readings the record leaves open to the command
@@ -3038,7 +3043,15 @@ The third kind, a lint, is a warning with an id of its own, outside the table, a
 raises `md5-insecure` at every call of a function of `Md5` (H5), once for each call in the source, and the command
 writes it as it writes an error, with `warning:` before the id, `app.kz:3: warning: md5-insecure: <text>`, in every
 build. The record gives `project.kz` a line that silences the lint for its package and leaves the form of that line
-open (section 14); the compiler reads no `project.kz`, so nothing silences it. No corpus case can expect a lint, for the reason
+open (section 14); the compiler reads no `project.kz`. A mark at the site silences a lint (E5): the parser keeps each
+`allow` mark of the program's file with its ids and the lines from its word to the end of its statement or its block,
+and the checker drops a lint whose id a mark names on one of its lines, `md5-insecure` and `vouch-unneeded` (U59)
+alike, then gives the lint `allow-unneeded` (E6) at a mark for each id that silenced nothing, in a program with no error
+and no `not supported`. An id that names no lint is the parser's `unknown-lint` (E7). A mark on a line that holds code
+outside its statement or its block is `not supported`, so that the lines a mark covers are its statement's or its
+block's alone, and so are a mark before a declaration, one in a keyword's template or in `std/`, and one that names
+`allow-unneeded`. The check of a keyword's template at its declaration raises `md5-insecure` at the template's line,
+beside the lint of each use at the use's line, and no mark reaches it. `AllowTests` holds each. No corpus case can expect a lint, for the reason
 V12 gives of its warning:the corpus theory counts it beside the errors and `not supported`, and `HashTests` and `CommandTests` hold it.
 
 A declaration whose type is a user type is parsed speculatively, since its first token is a plain

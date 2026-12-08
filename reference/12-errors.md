@@ -16,7 +16,7 @@ its row by the owner's choice (§4, 2026-10-30), `cpu-lacks-set` (R18), which ha
 owner's choice (§13, 2026-11-02), and `settings-unpublished` (B18), which has its row by the owner's
 choice (§12, 2026-11-13), and each says in it why no case expects it. The lint
 `md5-insecure` (H5) is a warning, which builds the program, and no error: it has no row, and no case
-expects it (V12), and neither does the lint `vouch-unneeded` (U59).
+expects it (V12), and neither do the lints `vouch-unneeded` (U59) and `allow-unneeded` (E6).
 
 ## Compile errors
 
@@ -137,6 +137,7 @@ expects it (V12), and neither does the lint `vouch-unneeded` (U59).
 | `keyword-place` | J11, J12 | a use of a keyword without `into` where its template's shape does not let it stand, at the use, and a use inside a template at the line where the template writes it, read once at the template's declaration, whether or not the file uses its keyword, each use of that keyword reporting nothing more (§9, Q11 (a), and Q16 (a), the owner, 2026-11-28, comment 7236862510, and Q20 (a), comment 7240123573); the build raises it at a use as an expression of a keyword without `into` whose template's last statement is no expression alone, a declaration, an assignment, a `return`, a `break`, a `continue`, a `throw`, an `if`, a `match` that starts its statement, a `while` or a `for` loop, a block slot or a use of another keyword whose template ends so among them, while an expression alone with no `=` after it, a value, a name, a call that gives a value, an operator or a `loop` among them, and a use of another keyword whose template ends in one give a value, a `loop` none of whose breaks gives a value being `syntax` where its value is used, at the line where the use starts (C11, O10; Q11 of the product pass, issue 39, comment 7394845821) (assumed: the build's reading; the use at the end, §9, the owner, 2026-12-01, issue 39, comment 7306828735, point 1); a use as an expression of a keyword without `into` whose template ends in a call with no value is no `keyword-place`, but `syntax` where a value is used, as O10 refuses such a call (J11; §9, the owner, 2026-11-29, comment 7253278614, Q4 of comment 7248104738); and a keyword with `into` whose template ends in no expression, in any ending J11 reads as none, a declaration, an assignment, an `if` and a `while` or a `for` loop among them, or in a call with no value, at its declaration (§9, Q38 (a) of comment 7249420175, which names the call with no value, the owner, 2026-11-29, comment 7253278614; for the `while` and the `for` loop, §9, the owner, 2026-12-03, issue 39, comment 7372015498, B2, "Entry-value at use", which reads Q38 (a)'s "loop" as those two), once for each keyword, whether or not the file uses it (§9, the owner, 2026-11-28, issue 667, comment 7240123573, Q20 (a), "At declaration, as now"), a use of it as an expression being `keyword-entry` at the use beside it, each at its line, for each of these endings (J12; §9, the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line (Recommended)"); a keyword with `into` whose template ends in a `loop` none of whose breaks gives a value is no `keyword-place` at its declaration, which Q20 (a) gives the endings before it, but `syntax` at the line where each use that stands as a statement starts, a use as an expression being `keyword-entry` at the use alone, and nothing where no use stands (J12, C11, O10; assumed: the build's reading, which B2 does not name, Q11 of the product pass, issue 39, comment 7394845821) |
 | `keyword-entry` | J12 | a use of a keyword with `into` anywhere but the top level of a file, in a function, a block, a loop or another keyword's template, and a use of it as an expression, at the use (§9, Q13 (a) and Q16 (a), and Q35 (a) and Q36 (a) of the owner, 2026-11-29, comment 7253278614), never J11's `keyword-place` there; a use as an expression of a keyword whose template ends in any ending for which J12 makes the declaration `keyword-place`, is this error at the use beside the declaration's `keyword-place`, each at its line (§9, the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line (Recommended)"); a list keywords fill declared with `mut` or as another type than a `List`, at the declaration, and one declared with a value or not at all, at the `into` (§9, Q39 (a) and Q40, comment 7255855111; assumed: the build's reading, its id that of the list J12 names) |
 | `keyword-entry-value` | J12 | an entry of a list keywords fill that is a call of a function, the `data` constructor of constants and of `data` values of constants being no such call, or a lambda that captures a variable, one it reads outside its parameters, a top-level one among them (F11), at its use (§9, Q34 (a), comment 7253278614, and Q41 of the owner, 2026-11-29, comment 7255907243, its id the default that question named); and any form but a constant, a `data` value of such values, a name the use's expansion bound to such a value and a lambda that captures nothing, at its use: an operator on a name the use's expansion binds, `n * 2` and `-n` of a slot `n`, since such a name, a slot's among them, takes no part in T6's fold, a string with a hole, `"/{p}"`, and a member read that T6 does not fold, `r.Path`, and a `data` value whose type computes a field of its body with an initializer that folds to no constant, `int Twice = Double(X)` (D16) (assumed: the build's reading); and the entry of a use of a keyword with `into` whose template ends in a `loop` whose breaks give values, at the line where the use starts, as the build computes no loop (§9, the owner, 2026-12-03, issue 39, comment 7372015498, B2, "Entry-value at use", against `keyword-place` at the declaration), a use as an expression being `keyword-entry` at the use alone (J12; assumed: the build's reading) |
+| `unknown-lint` | E7 | an id after `allow` that names no lint, at the line of the mark, its text naming the ids of the lints there are (§12, the owner, 2026-12-04, issue 736, comment 7407383006, "Compile error unknown-lint") |
 
 ## Run-time errors
 
@@ -403,3 +404,81 @@ class Counter {
 
 print(Counter().N)
 ```
+
+### E5 (decided, §6, §12) A mark at the site silences a lint
+
+`allow`, the id of a lint and any further ids after commas, before a statement, silence those lints on the lines of
+that statement, and before a block, on the lines of the block, every statement inside it, the block a scope of its own,
+as the body of `within` is (U38) *(assumed, §12: the block form, the reading of an answer that names two options, and
+its scope)*. The mark takes every lint by its id, `md5-insecure` (H5) and `vouch-unneeded` (U59) among them, and a
+lint the build raises on those lines is silenced, in a lambda of the statement, in each copy of a generic function
+(T33) and in the code a keyword's use gives at the line of the use among them *(assumed, §12: the lines a mark
+covers)*. `allow` is a word only where it stands, at the start of a statement with a word after it on its line, so
+that `allow - 1`, `allow.Add(1)` and `allow = 2` read a variable named `allow` (§6). The build says `not supported`
+to a mark before the declaration of a function, a type, a keyword, a test, C functions, state or a `use`, to one in a
+keyword's template or in a file of `std/`, and to one on a line that holds code outside its statement or its block,
+forms the answers do not give (§14) *(assumed, §12: the narrowest form that holds the answers)*. The lint the check of
+a keyword's template raises at the template's line, beside the one of each use, stands open with them (§14): no mark
+the build reads reaches it.
+
+Case: [hashing/allow-mark.kz](../corpus/hashing/allow-mark.kz)
+```kurz
+// `allow` and a lint's id before a statement silence the lint in that statement, and before a block in every statement inside it
+allow md5-insecure print(Md5.Hash("a".Bytes).Count)
+allow md5-insecure {
+    print(Hex.Encode(Md5.Hash("abc".Bytes)))
+    mut d = Md5.New()
+    print(d.Finish().Count)
+}
+```
+
+Case: [source/allow-as-name.kz](../corpus/source/allow-as-name.kz)
+```kurz
+// `allow` is a word only where a lint's id follows it on its line, so that a variable may take the name
+int Less(int n) {
+    mut allow = n
+    allow = allow - 1
+    return allow
+}
+
+List<int> Filled() {
+    mut allow = List<int>()
+    allow.Add(1)
+    allow.Add(2)
+    return allow
+}
+
+print(Less(2))
+print(Filled())
+```
+
+### E6 (decided, §12) The lint `allow-unneeded`
+
+An id of a mark (E5) that silences no lint on the lines of its statement or its block is the lint `allow-unneeded`: a
+warning at the mark's line, which builds the program, written as H5 writes `md5-insecure`,
+`app.kz:3: warning: allow-unneeded: <text>`, as U59's `vouch-unneeded` is for a `vouch` that covers no loop (§12)
+*(assumed, §12: one warning for each such id, and none in a program with a compile error or a `not supported`,
+whose lints the build does not all reach)*. A mark that names `allow-unneeded` is `not supported` (§14)
+*(assumed, §12: the narrowest form)*.
+
+No case: a warning changes neither what a program prints nor whether it compiles, and a corpus header cannot expect one (V12).
+
+### E7 (decided, §12) An id that names no lint
+
+An id after `allow` that names no lint is the compile error `unknown-lint` at the mark's line, which stops the build,
+its text naming the ids of the lints there are, `md5-insecure`, `vouch-unneeded` and `allow-unneeded` (§12).
+
+Case: [source/allow-unknown-lint.kz](../corpus/source/allow-unknown-lint.kz)
+```kurz
+// `md5-unsafe` names no lint: the build stops at the mark, and the error's text names the lints there are
+allow md5-unsafe print(Md5.Hash("a".Bytes).Count)
+```
+
+### E8 (decided, §12) Warnings as errors
+
+The commands that build, `kurz build`, `kurz run`, `kurz exec` and `kurz test`, take `--warnings-as-errors`: a lint
+no mark silences (E5) fails the build, written as an error is, `app.kz:3: md5-insecure: <text>`, no program is
+built, and the command exits with 1, an error's exit code, while a lint a mark silences stays silent (§12)
+*(assumed, §12: the flag once among each command's options, before the file or the text)*.
+
+No case: the header of a case names a kind of build and a command (chapter 0), and no option of the command.
