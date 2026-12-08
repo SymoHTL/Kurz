@@ -247,30 +247,71 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void Each_loop_written_in_a_statement_of_a_parallel_block_tests_the_deadline_at_its_turn_and_no_other_loop_does()
+    public void Each_loop_written_in_a_statement_of_a_parallel_block_loads_the_flag_at_its_turn_in_the_copy_a_deadline_runs_and_no_other_loop_does()
     {
-        // Z15 (section 6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22b, "a check of the deadline ... at each turn of a loop"):
-        // each loop written in a statement's own code, a `while`, a range of each kind, a list's, a map's and a `loop`, tests the deadline
-        // its function holds at its turn, and calls `ParallelTurn` only behind that test; a loop of the top-level code and a loop of a
-        // function a statement calls test none (assumed: the build's reading of "in code a statement runs")
-        const string program = "int Count(int n) {\n    mut s = 0\n    while s < n {\n        s = s + 1\n    }\n\n    return s\n}\n\n"
-            + "mut t = 0\nwhile t < 2 {\n    t = t + 1\n}\n\nxs = [1, 2]\nmut ages = Map<string, int>()\nages[\"a\"] = 1\nparallel {\n"
-            + "    while Count(1) < 0 {\n    }\n\n    for i in 0..<2 {\n        print(i)\n    }\n\n    for i in 1..2 {\n        print(i)\n    }\n\n"
-            + "    for x in xs {\n        print(x)\n    }\n\n    for name, age in ages {\n        print(age)\n    }\n\n"
-            + "    m = loop {\n        break Count(2)\n    }\n}\n\nprint(m + t)\n";
-        var functions = Emit(program).Ir.Split("\ndefine ").Skip(1).ToList();
-        var statements = functions.Where(f => f.Contains("(ptr %env, ptr %out, i64 %stop)", StringComparison.Ordinal)).ToList();
-        Assert.Equal(6, statements.Count);
-        foreach (var statement in statements)
+        // Z15 (section 6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22b, "a check of the deadline ... at each turn of a loop";
+        // 2026-12-08, comment 7519822150, "Flag set by a timer", "Two copies, zero cost" and "As built"): each statement is emitted twice.
+        // In the copy a block with a deadline runs, each loop written in the statement's own code, a `while`, a range of each kind, a
+        // list's, a map's and a `loop`, loads the statement's flag at its turn, an atomic load, and calls `ParallelTurn` only behind it;
+        // the copy a block with no deadline runs holds no test, and neither does a loop of the top-level code or of a function a statement
+        // calls
+        var functions = Emit(TurnsProgram).Ir.Split("\ndefine ").Skip(1).ToList();
+        string Head(string f) => f[..f.IndexOf('\n', StringComparison.Ordinal)];
+        var bounded = functions.Where(f => Head(f).Contains("(ptr %env, ptr %out, ptr %stop)", StringComparison.Ordinal)).ToList();
+        var free = functions.Where(f => Head(f).Contains("(ptr %env, ptr %out)", StringComparison.Ordinal)).ToList();
+        Assert.Equal(6, bounded.Count);
+        Assert.Equal(6, free.Count);
+        foreach (var statement in bounded)
         {
-            Assert.Equal(1, Regex.Count(statement, "ParallelTurn[^\"(]*\"?\\(i64 %stop"));
-            Assert.Equal(1, Regex.Count(statement, "icmp ne i64 %stop, 0"));
+            Assert.Equal(1, Regex.Count(statement, "call void [^(]*ParallelTurn[^(]*\\("));
+            var load = Assert.Single(Regex.Matches(statement, "(%[\\w.]+) = load atomic i64, ptr %stop monotonic"));
+            Assert.Contains($"icmp ne i64 {load.Groups[1].Value}, 0", statement, StringComparison.Ordinal);
+            Assert.Equal(1, Regex.Count(statement, "%stop\\b(?!\\))")); // no other use of the flag than that load
+            var name = Head(statement)[Head(statement).IndexOf('@', StringComparison.Ordinal)..Head(statement).IndexOf('(', StringComparison.Ordinal)];
+            Assert.EndsWith(".bounded\"", name, StringComparison.Ordinal);
+            Assert.Single(free, f => Head(f).Contains($"{name[..^".bounded\"".Length]}\"(", StringComparison.Ordinal));
+        }
+
+        foreach (var statement in free)
+        {
+            Assert.DoesNotContain("%stop", statement, StringComparison.Ordinal);
+            Assert.DoesNotContain("ParallelTurn", statement, StringComparison.Ordinal);
+            Assert.DoesNotContain("load atomic", statement, StringComparison.Ordinal);
         }
 
         foreach (var name in new[] { "@kz.main()", "@\"f.Count." })
         {
-            var other = Assert.Single(functions, f => f[..f.IndexOf('\n', StringComparison.Ordinal)].Contains(name, StringComparison.Ordinal) && !f.Contains("%stop", StringComparison.Ordinal));
+            var other = Assert.Single(functions, f => Head(f).Contains(name, StringComparison.Ordinal));
             Assert.DoesNotContain("ParallelTurn", other, StringComparison.Ordinal);
+            Assert.DoesNotContain("%stop", other, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A program of one <c>parallel</c> block of six statements, a loop of each kind, beside a loop of the top-level code and one of a function.</summary>
+    private const string TurnsProgram = "int Count(int n) {\n    mut s = 0\n    while s < n {\n        s = s + 1\n    }\n\n    return s\n}\n\n"
+        + "mut t = 0\nwhile t < 2 {\n    t = t + 1\n}\n\nxs = [1, 2]\nmut ages = Map<string, int>()\nages[\"a\"] = 1\nparallel {\n"
+        + "    while Count(1) < 0 {\n    }\n\n    for i in 0..<2 {\n        print(i)\n    }\n\n    for i in 1..2 {\n        print(i)\n    }\n\n"
+        + "    for x in xs {\n        print(x)\n    }\n\n    for name, age in ages {\n        print(age)\n    }\n\n"
+        + "    m = loop {\n        break Count(2)\n    }\n}\n\nprint(m + t)\n";
+
+    [Fact]
+    public void The_function_of_a_statement_s_message_picks_the_copy_of_the_statement_by_whether_a_deadline_bounds_it()
+    {
+        // Z15 (section 6, the owner, 2026-12-08, issue 39, comment 7519822150, "Two copies, zero cost"): the function of each statement's
+        // message asks the runtime for the statement's flag (`StatementFlag`), null where no deadline bounds the statement, and branches on
+        // it: the copy whose loops load the flag, called with it, on the one side, the copy with no test on the other, each called once
+        var functions = Emit(TurnsProgram).Ir.Split("\ndefine ").Skip(1).ToList();
+        var runs = functions.Where(f => f[..f.IndexOf('\n', StringComparison.Ordinal)].Contains("parallel.run.", StringComparison.Ordinal)).ToList();
+        Assert.Equal(6, runs.Count);
+        foreach (var run in runs)
+        {
+            var flag = Assert.Single(Regex.Matches(run, "(%[\\w.]+) = call ptr [^(]*StatementFlag[^(]*\\(\\)")).Groups[1].Value;
+            var test = Assert.Single(Regex.Matches(run, $"(%[\\w.]+) = icmp ne ptr {Regex.Escape(flag)}, null")).Groups[1].Value;
+            var branch = Assert.Single(Regex.Matches(run, $"br i1 {Regex.Escape(test)}, label %([\\w.]+), label %([\\w.]+)"));
+            var with = Assert.Single(Regex.Matches(run, $"\n([\\w.]+):\n[^\n]*call [^@]*(@\"[^\"]*)\\.bounded\"\\(ptr %[\\w.]+, ptr %[\\w.]+, ptr {Regex.Escape(flag)}\\)"));
+            var without = Assert.Single(Regex.Matches(run, $"\n([\\w.]+):\n[^\n]*call [^@]*{Regex.Escape(with.Groups[2].Value)}\"\\(ptr %[\\w.]+, ptr %[\\w.]+\\)"));
+            Assert.Equal(branch.Groups[1].Value, with.Groups[1].Value);
+            Assert.Equal(branch.Groups[2].Value, without.Groups[1].Value);
         }
     }
 

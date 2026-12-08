@@ -3,7 +3,7 @@
 // threads: 1
 // rules: Z15
 
-// on one thread, which the statement's loop holds, the statement reads the clock at each turn of its loop and stops there
+// on one thread, which the statement's loop holds, the timer's own thread sets the statement's flag, and a turn of the loop stops there
 n = 3
 print(n)
 within 100ms {

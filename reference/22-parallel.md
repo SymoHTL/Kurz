@@ -1119,20 +1119,31 @@ loop, as Go preempts at a loop's back edge (Q22b, "At its first wait or turn of 
 deadline"). The code that runs the block gets `call-timeout`, raised at the block's line, as a call past
 a `within` deadline raises it, so that an `attempt` around it takes it; what the stopped statements
 changed is dropped with them, an actor one spawned ends with it, and a message one sent stays sent
-(Q22c, "`call-timeout`, as `within`"; §6, "Reads and memory"). *(assumed in §6: the deadline is the
+(Q22c, "`call-timeout`, as `within`"; §6, "Reads and memory"). A turn learns of the deadline by a flag
+that a timer sets when the deadline passes, a load and a branch at the turn, so that a statement stops as
+much after the deadline as the timer is late (§6, the owner, 2026-12-08, issue 39, comment 7519822150,
+"Flag set by a timer", against a read of the clock at each turn and at every 1024th turn). Each statement
+is emitted twice, with the test of the flag and without it, and the block picks the copy by whether a
+deadline is set, so that a statement of a `parallel` block outside every `within` block pays nothing at a
+turn ("Two copies, zero cost", against a compare and a branch at each turn everywhere and against a test
+only where the block is written inside a `within` block of its own function). The turns that test the
+flag are those of the loops written in the statement itself; a loop in a function it calls, in a lambda,
+in the standard library or in the runtime runs to its end or to its first wait ("As built", against a
+second copy of every function a statement reaches and against a test in every loop of every program).
+*(assumed in §6: the deadline is the
 block's, the smaller of it and the time the running message's chain has left, read once where the
-`parallel` block starts, and a `parallel` block in a statement takes on its statement's; the turns
-tested are those of the loops written in the statement, and not those of a function it calls, a lambda,
-the block of an `attempt` or a guarded block in it, the standard library or the runtime; its waits are
+`parallel` block starts, and a `parallel` block in a statement takes on its statement's; the timer is a
+thread of its own beside the threads that run actors, on one thread too, at most 1 ms late beside what
+the system adds to a sleep, and where the system refuses that thread each turn reads the clock; the block
+of an `attempt` and a guarded block in a statement are not the statement itself, and their loops test no
+flag; its waits are
 its calls, its sleeps (S28) and the queueing of a call or of a `parallel` block's statements, a socket's
-wait keeping its own bound (S9); a turn reads the clock where a deadline is set; a `within` block in a
+wait keeping its own bound (S9); a `within` block in a
 statement bounds that statement's calls and waits, and its loops' turns keep the deadline of the block
 around it; a `within` block around an `attempt` or a call whose code holds the `parallel` block bounds
 that code's calls and waits (U38, U49) and none of its loops' turns; a statement whose message the
 deadline dropped, or met at its queueing, raises at the block's line too; and where two statements did
-not end, the one written first is raised (Z7), whether the deadline stopped it or it crashed.)* A
-`parallel` block outside every `within` block is unchanged, its statements' turns testing one word each
-and calling nothing *(assumed in §6)*. In the top-level code the block's `call-timeout` ends the process,
+not end, the one written first is raised (Z7), whether the deadline stopped it or it crashed.)* In the top-level code the block's `call-timeout` ends the process,
 an instance a statement took with `move` with it; in the code of an actor, where this build copies such
 an instance into the statement's heap, the copy goes with that heap *(assumed in §6)*.
 
@@ -1169,7 +1180,7 @@ print("after")
 
 Case: [parallel/deadline-one-thread.kz](../corpus/parallel/deadline-one-thread.kz)
 ```kurz
-// on one thread, which the statement's loop holds, the statement reads the clock at each turn of its loop and stops there
+// on one thread, which the statement's loop holds, the timer's own thread sets the statement's flag, and a turn of the loop stops there
 n = 3
 print(n)
 within 100ms {

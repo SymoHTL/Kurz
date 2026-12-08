@@ -14,6 +14,8 @@ extern "C" in "kernel32" {
     int QueryPerformanceCounter(long* count)
     int QueryPerformanceFrequency(long* frequency)
     uint SleepEx(uint milliseconds, int alertable)
+    void* CreateThread(void* attributes, ulong stack, extern "C" (byte*) => byte* entry, byte* argument, uint creation, uint* id)
+    int CloseHandle(void* handle)
 }
 
 // The wait on a word and its wake, which Windows gives in `synchronization.lib`, as Rust's futex on Windows
@@ -308,8 +310,23 @@ pub void SpinHint() {
 }
 
 // The worker threads of `runtime/common/` on Windows, where a build reads no `KURZ_THREADS` and every actor runs on the main thread
-// (U35, `compiler/README.md`), so that nothing starts one: no thread is started, no `eventfd` made and no thread woken.
-pub long ThreadNew(extern "C" (byte*) => byte* entry, byte* argument) => -38
+// (U35, `compiler/README.md`), so that nothing starts one: no `eventfd` is made and no thread woken. The one thread a build starts is
+// the timer's, which sets the flags of the statements a deadline bounds (`StopTimer` in `runtime/common/`; Z15): `CreateThread` at
+// `entry` with `argument`, with the stack the system gives a thread by default, and its handle closed at once, which lets the thread
+// run on, as Rust's `Thread::new` starts one and its drop closes the handle (not checked at source): 0, or -1 where the system
+// refuses it. The entry's result is read as the `DWORD` the system asks of it, the low half of the null it gives.
+pub long ThreadNew(extern "C" (byte*) => byte* entry, byte* argument) {
+    raw {
+        void* thread = CreateThread(null, 0, entry, argument, 0, null)
+        if thread == null {
+            return -1
+        }
+
+        CloseHandle(thread)
+    }
+
+    return 0
+}
 
 pub void ThreadStart() {
 }

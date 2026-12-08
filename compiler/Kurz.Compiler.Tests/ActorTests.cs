@@ -3502,7 +3502,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(c.Add())
 
             """;
-        var refused = ListTests.Edited(("runtime/common/runtime.kz", "        byte* words = std.AllocateIn(null, 48)\n", "        byte* words = null\n"));
+        var refused = ListTests.Edited(("runtime/common/runtime.kz", "        byte* words = std.AllocateIn(null, 72)\n", "        byte* words = null\n"));
         Ran(BuildAndRun(text, refused, "actor-shared-at-spawn"), 0, ["0", "1", "2"], "");
     }
 

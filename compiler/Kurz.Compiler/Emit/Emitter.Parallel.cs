@@ -385,9 +385,25 @@ public sealed partial class Emitter
     /// Z1: a statement's function: its environment in <c>%env</c>, each variable it takes the value the environment holds, and its values in
     /// <c>%out</c>, into which it writes, where it runs to its end, the variables it declared, which it then holds no longer, and the mark
     /// that it ran to its end. Its result is the result of the function the block stands in, a case of whose error side it leaves with as
-    /// that function would (Z6, O3); it gives no value where it runs to its end, which the mark says.
+    /// that function would (Z6, O3); it gives no value where it runs to its end, which the mark says. Z15: the statement is emitted
+    /// twice (the owner, 2026-12-08, issue 39, comment 7519822150, "Two copies, zero cost", against one copy whose every turn tests
+    /// whether a deadline stands, and against a test only where the block stands in a <c>within</c> block of its own function): the
+    /// function itself, whose loops test nothing, so that a block no deadline bounds runs what a function outside any block runs, and
+    /// the copy <see cref="Bounded"/> names, which takes the statement's flag as <c>%stop</c> and loads it at each turn of each loop
+    /// written in the statement (<see cref="Turn"/>); the function of the statement's message picks between them
+    /// (<see cref="ParallelRun"/>).
     /// </summary>
     private void EmitParallelStatement(PendingStatement pending)
+    {
+        EmitParallelStatement(pending, bounded: false);
+        EmitParallelStatement(pending, bounded: true);
+    }
+
+    /// <summary>Z15: the name of the copy of the statement's function <paramref name="name"/> that a block a deadline bounds runs.</summary>
+    private static string Bounded(string name) => $"{name[..^1]}.bounded\"";
+
+    /// <summary>One of the two functions of a statement (<see cref="EmitParallelStatement(PendingStatement)"/>).</summary>
+    private void EmitParallelStatement(PendingStatement pending, bool bounded)
     {
         var caller = unit;
         unit = pending.Unit;
@@ -395,9 +411,10 @@ public sealed partial class Emitter
         {
             features = pending.Features;
             var result = pending.Result is UnionType { Named: null } outcomes ? outcomes : null; // D23: a named union is one value, no case of which leaves
-            Begin(new IrFunction($"internal {(result is null ? "void" : Ir(result))} {pending.Name}(ptr %env, ptr %out, i64 %stop)", FeatureAttributes(features)), pending.Map, pending.Result);
-            statementFunction = fn;
-            Trace($"{pending.Display}.parallel", Symbol(pending.Name), pending.Statement.Line);
+            var name = bounded ? Bounded(pending.Name) : pending.Name;
+            Begin(new IrFunction($"internal {(result is null ? "void" : Ir(result))} {name}(ptr %env, ptr %out{(bounded ? ", ptr %stop" : "")})", FeatureAttributes(features)), pending.Map, pending.Result);
+            statementFunction = bounded ? fn : null;
+            Trace($"{pending.Display}.parallel", Symbol(name), pending.Statement.Line);
             for (var i = 0; i < pending.Captures.Count; i++)
             {
                 slots[pending.Captures[i]] = Capture(pending.Environment!, "%env", i);
@@ -432,9 +449,11 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// Z15: the function of a statement of a <c>parallel</c> block being emitted, whose parameter <c>%stop</c> holds the deadline of the
-    /// <c>within</c> block that bounds the statement, 0 for none (the runtime's <c>ParallelDeadline</c>); null while any other function is
-    /// emitted, a lambda's, a guarded block's and a helper's among them, whose loops test no deadline.
+    /// Z15: the copy of the function of a statement of a <c>parallel</c> block being emitted that a block a deadline bounds runs, whose
+    /// parameter <c>%stop</c> holds the address of the statement's flag (the runtime's <c>StatementFlag</c>); null while any other function
+    /// is emitted, the statement's function with no test, a lambda's, a guarded block's and a helper's among them, whose loops test nothing
+    /// (the owner, 2026-12-08, issue 39, comment 7519822150, "As built", against a test in every loop of every function and against a
+    /// second copy of each function a statement reaches).
     /// </summary>
     private IrFunction? statementFunction;
 
@@ -460,9 +479,11 @@ public sealed partial class Emitter
     /// <summary>
     /// Z15: a turn of a loop of a statement of a <c>parallel</c> block, at the loop's line <paramref name="line"/>, where the statement stops
     /// once the deadline of the <c>within</c> block that bounds it passed (the owner, 2026-12-04, issue 39, comment 7406997097, Q22b, "a
-    /// check of the deadline ... at each turn of a loop", as Go preempts at back edges): the deadline the statement's function holds tested
-    /// for none, and only where one stands, the runtime's <c>ParallelTurn</c>, which reads the clock and raises <c>call-timeout</c> past it.
-    /// Nothing in any other function.
+    /// check of the deadline ... at each turn of a loop", as Go preempts at back edges): a load of the statement's flag and a branch (the
+    /// owner, 2026-12-08, issue 39, comment 7519822150, "Flag set by a timer", against a read of the clock at each turn and against one at
+    /// every so many turns), and only where the flag is set, the runtime's <c>ParallelTurn</c>, which raises <c>call-timeout</c>. The load
+    /// is atomic, since the timer's thread writes the flag, which also keeps the load at its turn, where a plain one is moved out of a
+    /// loop that writes no memory. Nothing in any other function.
     /// </summary>
     private void Turn(int line)
     {
@@ -473,9 +494,9 @@ public sealed partial class Emitter
 
         var check = fn.Label("turn.check");
         var on = fn.Label("turn.on");
-        fn.CondBranch(fn.Value("icmp ne i64 %stop, 0"), check, on);
+        fn.CondBranch(fn.Value($"icmp ne i64 {fn.Value("load atomic i64, ptr %stop monotonic, align 8")}, 0"), check, on);
         fn.Block(check);
-        fn.Emit($"call void {RuntimeFunction("ParallelTurn")}(i64 %stop, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Emit($"call void {RuntimeFunction("ParallelTurn")}(%kz.str {StringValue(unit.File)}, i32 {Number(line)})");
         fn.Branch(on);
         fn.Block(on);
     }
@@ -513,7 +534,9 @@ public sealed partial class Emitter
 
     /// <summary>
     /// Z1: the function of the message of a statement, which the runtime calls in the child with its state and the message: the statement's
-    /// function called with the statement's heap the one the allocation entry serves, the function value let go of, then, as an
+    /// function called with the statement's heap the one the allocation entry serves, the copy whose loops load the statement's flag where
+    /// a deadline bounds the statement and the copy with no test where none does (Z15; the runtime's <c>StatementFlag</c>), the function
+    /// value let go of, then, as an
     /// <c>attempt</c>'s message (<see cref="AttemptRun"/>), the children of the child ended (the runtime's <c>ChildrenEnded</c>; U13), the
     /// reply taken off the message by the runtime's <c>ReplyTaken</c>, the case the
     /// function left with and the values moved beside it, with no copy, since the code around the block takes over the heap they stand in,
@@ -529,16 +552,32 @@ public sealed partial class Emitter
         var held = fn.Alloca(values, "values");
         fn.Emit($"store i1 false, ptr {fn.Value($"getelementptr {values}, ptr {held}, i32 0, i32 0")}");
         var before = fn.Value($"call ptr {StdFunction("HeapUse")}(ptr {heap})");
-        var stop = fn.Value($"call i64 {RuntimeFunction("StatementStop")}()"); // Z15: the deadline the child holds
-        var call = $"call {(result is null ? "void" : Ir(result))} {name}(ptr {fn.Value($"extractvalue %kz.fn {made}, 1")}, ptr {held}, i64 {stop})";
-        if (result is null)
+        var environment = fn.Value($"extractvalue %kz.fn {made}, 1");
+        var stop = fn.Value($"call ptr {RuntimeFunction("StatementFlag")}()"); // Z15: the statement's flag, null where no deadline bounds it
+        var bounded = fn.Label("parallel.bounded");
+        var free = fn.Label("parallel.free");
+        var ran = fn.Label("parallel.ran");
+        fn.CondBranch(fn.Value($"icmp ne ptr {stop}, null"), bounded, free);
+        foreach (var (label, call) in new[]
         {
-            fn.Emit(call);
-        }
-        else
+            (bounded, $"{Bounded(name)}(ptr {environment}, ptr {held}, ptr {stop})"), // the copy whose loops load the flag
+            (free, $"{name}(ptr {environment}, ptr {held})"), // the copy with no test
+        })
         {
-            fn.Emit($"store {Ir(result)} {fn.Value(call)}, ptr {outcome}");
+            fn.Block(label);
+            if (result is null)
+            {
+                fn.Emit($"call void {call}");
+            }
+            else
+            {
+                fn.Emit($"store {Ir(result)} {fn.Value($"call {Ir(result)} {call}")}, ptr {outcome}");
+            }
+
+            fn.Branch(ran);
         }
+
+        fn.Block(ran);
 
         Release(made, new FunctionType([], Types.Void));
         fn.Emit($"call ptr {StdFunction("HeapUse")}(ptr {before})");
