@@ -173,6 +173,20 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Empty(diagnostics.Items);
     }
 
+    [Fact]
+    public void A_declaration_with_a_type_named_allow_is_syntax_where_the_same_declaration_with_another_type_name_is_none()
+    {
+        // E5: a statement that starts with a name `allow` followed by a word reads as the mark, the cost of the contextual word (record
+        // section 6, the owner, 2026-12-08, issue 39, comment 7521616278, Q-b), so `allow x = 1` is `syntax` at its line; the control
+        // writes another name in the place of `allow`, which the parser reads as a declaration with a type
+        var diagnostics = new DiagnosticBag();
+        Parser.Parse(SourceText.FromString("test.kz", "allow x = 1\n"), diagnostics);
+        Assert.Contains(diagnostics.Items, d => d.IsError && d.Id == "syntax" && d.Line == 1);
+        var control = new DiagnosticBag();
+        Parser.Parse(SourceText.FromString("test.kz", "permit x = 1\n"), control);
+        Assert.Empty(control.Items);
+    }
+
     [Theory]
     [InlineData("allow md5-insecure int F() {\n    return 1\n}\nprint(F())\n")]
     [InlineData("allow md5-insecure class Note(string Name) {\n    pub void Say(string text) {\n        print(text)\n    }\n}\nNote(\"a\").Say(\"b\")\n")]

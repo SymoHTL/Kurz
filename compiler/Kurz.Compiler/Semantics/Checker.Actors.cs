@@ -487,7 +487,7 @@ public sealed partial class Checker
     /// its target does (the owner, 2026-11-15, #519, comment 6896192351, Q3, "Points at the copy"), as Rust's <c>Send</c> is structural:
     /// a <c>mut</c> field needs a word, and an interface's type and a function type are read by their written type and never cross
     /// (comment 6892275110, item 2; comment 6896192351, Q5, "By written type"). A value of a type parameter whose limits name <c>Crosses</c>
-    /// crosses with no word (GA3). A value of any other type parameter, a handle of section 12, a
+    /// crosses with no word (I5, record section 6). A value of any other type parameter, a handle of section 12, a
     /// pointer, a view and a class of <c>std/</c>, which is no class of the file (W1), <c>HttpRequest</c> among them, are the build's limits,
     /// a pointer's and a view's standing where a call that is no message copies them or a block of <c>on crash</c> reads them; a map
     /// whose keys reach a class instance is none, since its copy hashes each key again (the owner, 2026-11-16, #519, comment 6923513534,
@@ -566,7 +566,7 @@ public sealed partial class Checker
 
                     break;
                 case TypeParameterType { Symbol.Crosses: true }:
-                    break; // U1, T19: every type it stands for crosses with no word (GA3)
+                    break; // U1, T19: every type it stands for crosses with no word (I5, record section 6)
                 case TypeParameterType:
                     limit ??= $"a value of the type parameter `{t}`";
                     break;
@@ -648,7 +648,7 @@ public sealed partial class Checker
             DataType d when data.Add(d.Symbol) => First(d.Symbol.Fields.Select(f => SubstituteData(d, f.Type))),
             DataType d => First(HeldArguments(d)),
             ClassType c when classes.Add(c.Symbol) => First(classDeclared.Where(x => x.HasBaseOrIs(c.Symbol)).Prepend(c.Symbol).SelectMany(k => k.Fields).Select(f => f.Type)),
-            TypeParameterType { Symbol.Crosses: true } => null, // U1, T19: every type it stands for meets `Crosses`, which no limit of the build meets (GA3)
+            TypeParameterType { Symbol.Crosses: true } => null, // U1, T19: every type it stands for meets `Crosses`, which no limit of the build meets (I5, record section 6)
             TypeParameterType => $"a value of the type parameter `{t}`",
             _ => null,
         };

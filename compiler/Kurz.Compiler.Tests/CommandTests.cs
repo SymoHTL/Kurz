@@ -1000,6 +1000,10 @@ public sealed class CommandTests : IDisposable
         Assert.Equal((1, "", $"exec:2: {lint}"), KurzWithPlaces("exec", "--release", "--warnings-as-errors", text));
         Assert.Equal((0, "16\n16\n", $"exec:2: warning: {lint}"), KurzWithPlaces("exec", text));
         Assert.Equal((0, "16\n", ""), KurzWithPlaces("exec", "--warnings-as-errors", "allow md5-insecure print(Md5.Hash(Bytes()).Count)"));
+        // E8, E6: `allow-unneeded` is a lint as the others are, so a mark that silences nothing fails the build under the flag, and warns without it
+        const string stale = "allow-unneeded: `allow md5-insecure` silences nothing: no `md5-insecure` is raised in its statement; take the id out (E6)\n";
+        Assert.Equal((1, "", $"exec:1: {stale}"), KurzWithPlaces("exec", "--warnings-as-errors", "allow md5-insecure print(1)"));
+        Assert.Equal((0, "1\n", $"exec:1: warning: {stale}"), KurzWithPlaces("exec", "allow md5-insecure print(1)"));
         var tests = Path.Combine(root, "digests.kz");
         File.WriteAllText(tests, "test \"digest\" {\n    check Md5.Hash(Bytes()).Count == 16\n}\n");
         Assert.Equal((1, "", $"{tests}:2: {lint}"), KurzWithPlaces("test", "--warnings-as-errors", tests));

@@ -472,7 +472,9 @@ No case: a warning changes neither what a program prints nor whether it compiles
 ### E7 (decided, §12) An id that names no lint
 
 An id after `allow` that names no lint is the compile error `unknown-lint` at the mark's line, which stops the build,
-its text naming the ids of the lints there are, `md5-insecure`, `vouch-unneeded`, `move-copies` and `allow-unneeded` (§12).
+its text naming the ids of the lints there are, `md5-insecure`, `vouch-unneeded`, `move-copies` and `allow-unneeded` (§12). A mark with several such ids gets one error
+for each of them, in the order written, and no `not supported` for that mark *(assumed, §12: the build's count, the default of the product pass
+of issue 39, comment 7529862319, which no answer names)*.
 
 Case: [source/allow-unknown-lint.kz](../corpus/source/allow-unknown-lint.kz)
 ```kurz
