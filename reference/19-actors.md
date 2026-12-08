@@ -44,12 +44,15 @@ where the parameter's limits name `Crosses`, a limit of the prelude, checked onc
 definition, as Rust's `T: Send` (§6, the owner, 2026-11-27, #519, comment 7215317481, I5).
 `Crosses` is no interface: a type meets it by its structure, as Rust's auto trait `Send`, and
 `limit-not-interface` lets it pass and `+` joins it with other limits (T19; §6, the owner,
-2026-12-04, issue 519, comment 7406725057, GA3). A value of a type parameter without it in a message
+2026-12-04, issue 519, comment 7406725057, GA3). The types that meet it are the types that cross with
+no word (U12; §6, the owner, 2026-11-27, I5). A value of a type parameter without it in a message
 is the compile error `param-not-crossing` at the definition, at the line of the method's parameter or
-result whose type is or holds that parameter, with a text that names the parameter and the limit (§6,
+result whose type is or holds that parameter, `Box<T>`, `List<T>` and `T?` each holding `T`, once for each
+such parameter and each such result *(assumed, §6: the build's reading of what holds it, and its
+count)*, with a text that names the parameter and the limit (§6,
 the owner, 2026-12-04, issue 519, comment 7406725057, GA1), "`v` of the message `Cell.Put` is a value
 of `T`, and `T` crosses into an actor only where its limits name `Crosses` (U1, U12, T19)"
-*(assumed: the build's reading, the id's name and the text's words)*, with a word or none, since such
+*(assumed, §6: the build's reading, the id's name and the text's words)*, with a word or none, since such
 a parameter may stand for a type that never crosses, as Rust sends no `T` without `Send`, moved or not
 (U12), so that the error stands with `move` written too, the word it names being the limit `Crosses`
 and not a word at the call *(assumed, as §6 marks it)*; at one line it stands before the errors of
@@ -60,7 +63,7 @@ that names an interface with its own type parameter stands open with T19's quest
 generic class may implement a generic interface with its own type parameter, a fork with no lean: that
 implementation allowed, the actor's `param-not-crossing` standing at its definition or at its `spawn`,
 or refused with an error of its own; the build says `not supported` to it, and to a generic `per node`
-actor, which no `spawn` gives a type argument *(assumed: the build's reading)*.
+actor, which no `spawn` gives a type argument *(assumed, §6: the build's reading)*.
 
 Case: [actors/generic-actor.kz](../corpus/actors/generic-actor.kz)
 ```kurz
@@ -7956,8 +7959,8 @@ that asks for `copy x` written; for the id `move-copies`: §6, the owner, 2026-1
 "Decided by Q2/Q3", against the id kept assumed). So it does in the body of a `retry` inside the block of an `attempt` or a statement of
 a `parallel` block, of a variable from around that block, each run copying from the instance the block took, which
 ends the variable where the block starts (§6, the owner, 2026-12-04, issue 519, comment 7408462055, Q2, "Copy per run
-from the block", against the refusal the build gave); at that site the warning's text names the block that took the
-variable and says to take the value the body needs out of the variable before the block, with no advice to write `copy`,
+from the block", against the refusal the build gave); at that site the warning's text says that the `move` in the body of the `retry` copies the instance on every run,
+from the one the block around the `retry` took, and says to take the value the body needs out of the variable before the block, with no advice to write `copy`,
 and a read of the variable in the block after such a `retry` is `used-after-move` at the read, whose text names the
 `retry` and the block (§6, the owner, 2026-12-08, issue 39, comment 7523432942, Q-c, "Own text for the retry site",
 against one text everywhere, and Q-b, "used-after-move at both", against `capture-needs-word` at that read); and the block of an `attempt` or a
