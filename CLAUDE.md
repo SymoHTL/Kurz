@@ -68,13 +68,12 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
   gates run.
 - A run of the suite keeps on the disk only the programs of the tests that run at one moment. A build hands its
   IR to clang on its standard input and writes no `.ll` file (`Builder.Build`); a program's directory goes when the
-  test that built it ends (`ProgramsEndWithTheirTestAttribute`); each class's `Toolchain` builds into a place of its
-  own under `kurz-tests` in the temp path (`Place`), which a signal that ends the run removes, and a new `Toolchain`
-  removes the place of a run killed outright. On 2026-12-04 a full run kept every program to its end, 3.7 GB in 1725
-  directories, 88% of it IR text, and wrote it to the disk of the temp path on every run
+  test that built it ends (`ProgramsEndWithTheirTestAttribute`). On 2026-12-04 a full run kept every program to its
+  end, 3.7 GB in 1725 directories, 88% of it IR text, and wrote it to the disk of the temp path on every run
   ([knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md](knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md)).
   Gate: `compiler-tests` (`ToolchainTests`); a file a test writes beside `Toolchain.Build`, which stays to its
-  class's end, and the handler of the signals, proved by hand: `judgment step`.
+  class's end, and the directory of a run killed or interrupted, which stays with the programs of the tests that
+  ran at that moment: `judgment step`.
 - `py -3 tools/lint_reference.py --sync` rewrites every sample in `reference/` from its corpus
   file. Change the `.kz` file, then sync: a sample edited by hand is red until it is overwritten.
   Gate: `reference`.

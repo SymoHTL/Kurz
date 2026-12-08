@@ -1,6 +1,6 @@
 ---
 name: a-run-of-the-suite-keeps-only-what-its-tests-run
-description: Postmortem of 2026-12-04 - a run of the compiler's tests built every program into a directory of its own beside its IR text, `program.ll`, and kept every directory to the end of its class's fixture, 3.7 GB in 1725 directories in a full run, 88% of it IR, all of it written to the disk of the temp path on every run; a build hands its IR to clang on its standard input, a program's directory goes when its test ends, and each toolchain builds into a place that a signal or a new toolchain's start removes
+description: Postmortem of 2026-12-04 - a run of the compiler's tests built every program into a directory of its own beside its IR text, `program.ll`, and kept every directory to the end of its class's fixture, 3.7 GB in 1725 directories in a full run, 88% of it IR, all of it written to the disk of the temp path on every run; a build hands its IR to clang on its standard input, and a program's directory goes when its test ends
 metadata:
   type: feedback
 ---
@@ -30,11 +30,9 @@ written, and a file removed before the kernel writes it out, which the process's
   assembly's `ProgramsEndWithTheirTestAttribute`, an xunit `BeforeAfterTestAttribute`, removes the
   list's directories when the test ends, passed or failed. The list is an `AsyncLocal`, which the
   attribute's `Before` sets on the flow the test method then runs on.
-- Each `Toolchain` builds into a place (`Place`, the places of `kurz run`) under `kurz-tests` in the
-  temp path, holds its lock while it lives, and removes it at its end. `SIGTERM`, `SIGINT` and
-  `SIGQUIT` remove it too, then end the process as they would have: `timeout` sends its signal to the
-  run's whole process group, the test host among it. A run killed outright leaves its place with a
-  free lock, and a new `Toolchain` removes it when it starts.
+
+A run killed by its `timeout` or an interrupt leaves its classes' directories as before, each with
+the programs of the tests that ran at that moment and no IR: about 20 MB of a full run.
 
 ## Measured
 
@@ -67,7 +65,5 @@ not measured.
 - Where the suite runs often, its temp path is best a file system in memory: a full run held 20 MB at
   its peak.
 
-The gate is `compiler-tests`: `ToolchainTests` holds a build's directory free of IR, a program's
-directory gone at its test's end, and a left place removed by a new `Toolchain`, while a living
-one's place stays. The handler of the signals has no test: its proof by hand, a run stopped by each
-signal, stands in the description of the pull request that brought this entry, a `judgment step`.
+The gate is `compiler-tests`: `ToolchainTests` holds a build's directory free of IR and a program's
+directory gone at its test's end.

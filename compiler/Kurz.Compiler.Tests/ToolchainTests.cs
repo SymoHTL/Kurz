@@ -8,9 +8,7 @@ namespace Kurz.Compiler.Tests;
 /// <summary>
 /// Where the suite's builds keep their files: a program's IR goes to clang on its standard input and reaches no file
 /// (<see cref="Builder.Build"/>), and a program's directory goes when the test that built it ends
-/// (<see cref="ProgramsEndWithTheirTestAttribute"/>), so that a run of the suite keeps the programs of the tests that run at one moment;
-/// a toolchain builds into a place of its own (<see cref="Place"/>), which a signal that ends the run removes, and a new toolchain
-/// removes the place of a run killed outright.
+/// (<see cref="ProgramsEndWithTheirTestAttribute"/>), so that a run of the suite keeps the programs of the tests that run at one moment.
 /// </summary>
 public sealed class ToolchainTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -58,27 +56,5 @@ public sealed class ToolchainTests(Toolchain toolchain) : IClassFixture<Toolchai
         {
             Toolchain.Built.Value = outer;
         }
-    }
-
-    [Fact]
-    public void A_new_toolchain_removes_the_place_a_killed_run_left_and_keeps_the_place_of_a_toolchain_that_lives()
-    {
-        // what a run killed outright leaves: its place, the lock file with its mark, whose lock went with the process, and a program
-        // (the mark last: a toolchain another class starts meanwhile removes the place only once it is whole)
-        var left = Path.Combine(Toolchain.Places, Place.Prefix + "left-by-a-killed-run");
-        Directory.CreateDirectory(Path.Combine(left, "a-program"));
-        File.WriteAllBytes(Path.Combine(left, "a-program", "program"), [1, 2, 3]);
-        File.WriteAllText(Path.Combine(left, Place.LockName), Place.Mark);
-
-        string made;
-        using (var started = new Toolchain())
-        {
-            made = started.Directory;
-            Assert.False(Directory.Exists(left), "a new toolchain left the place of a killed run");
-            Assert.True(Directory.Exists(toolchain.Directory), "a new toolchain removed the place of a toolchain that lives"); // its lock is held
-            Assert.True(Directory.Exists(made));
-        }
-
-        Assert.False(Directory.Exists(made), "a toolchain's place outlived its end");
     }
 }

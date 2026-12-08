@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Corpus;
@@ -28,37 +27,7 @@ public sealed class Toolchain : IDisposable
         Runtime = Builder.CheckRuntime(target);
         x64 = new(() => Builder.CheckRuntime(target, Arch.X64));
         arm64 = new(() => Builder.CheckRuntime(target, Arch.Arm64));
-        Place.RemoveLeft(Places);
-        place = Place.Make(Places);
-        Directory = place.Directory;
-        stops = [.. Stops.Select(signal => PosixSignalRegistration.Create(signal, _ => Stop()))];
-    }
-
-    /// <summary>
-    /// The directory of the toolchains' places, <c>kurz-tests</c> in the temp path: each toolchain builds into a place of its own
-    /// (<see cref="Place"/>), whose lock it holds while it lives, and a new one removes every place there whose lock is free, the
-    /// place of a run killed outright, which no handler of its own removed.
-    /// </summary>
-    internal static string Places => Path.Combine(Path.GetTempPath(), "kurz-tests");
-
-    /// <summary>
-    /// The signals that end a run: <c>timeout</c>'s, which it sends to the run's whole process group, a terminal's interrupt and its
-    /// quit. Each removes the place and ends the process as it would have without the handler.
-    /// </summary>
-    private static readonly PosixSignal[] Stops = [PosixSignal.SIGTERM, PosixSignal.SIGINT, PosixSignal.SIGQUIT];
-
-    private readonly Place place;
-    private readonly PosixSignalRegistration[] stops;
-    private volatile bool stopped;
-
-    /// <summary>
-    /// Removes the place when a signal ends the run. A build that starts after it is refused, so that it makes no directory in a
-    /// place with no lock file, which no start would remove; a build under way fails on its own, its directory gone.
-    /// </summary>
-    private void Stop()
-    {
-        stopped = true;
-        place.Dispose();
+        Directory = System.IO.Directory.CreateTempSubdirectory("kurz-tests-").FullName;
     }
 
     public Clang Clang { get; }
@@ -76,8 +45,8 @@ public sealed class Toolchain : IDisposable
     public CheckedRuntime For(Cpu cpu) => cpu.X86 ? x64.Value : arm64.Value;
 
     /// <summary>
-    /// The directory of this toolchain's builds, its place, removed with the fixture or by a signal that ends the run (<see cref="Stops"/>);
-    /// the directory of a program a test built goes when its test ends (<see cref="ProgramsEndWithTheirTestAttribute"/>).
+    /// The directory of this run's builds, removed with the fixture; the directory of a program a test built goes when its test
+    /// ends (<see cref="ProgramsEndWithTheirTestAttribute"/>).
     /// </summary>
     public string Directory { get; }
 
@@ -97,11 +66,6 @@ public sealed class Toolchain : IDisposable
         var directory = Path.Combine(Directory, name);
         var executable = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
         Built.Value?.Enqueue(directory); // before the build, so that a build that fails leaves nothing behind either
-        if (stopped)
-        {
-            throw new InvalidOperationException("a signal ended the run, and the place of its builds is removed");
-        }
-
         Builder.Build(program, Clang, directory, executable);
         return executable;
     }
@@ -180,12 +144,14 @@ public sealed class Toolchain : IDisposable
 
     public void Dispose()
     {
-        foreach (var stop in stops)
+        try
         {
-            stop.Dispose();
+            System.IO.Directory.Delete(Directory, recursive: true);
         }
-
-        place.Dispose(); // a directory the system still holds is left to it, and to the next start
+        catch (IOException)
+        {
+            // a directory the system still holds is left to it
+        }
     }
 }
 
