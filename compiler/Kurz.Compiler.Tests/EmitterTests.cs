@@ -299,19 +299,26 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // Z15 (section 6, the owner, 2026-12-08, issue 39, comment 7519822150, "Two copies, zero cost"): the function of each statement's
         // message asks the runtime for the statement's flag (`StatementFlag`), null where no deadline bounds the statement, and branches on
-        // it: the copy whose loops load the flag, called with it, on the one side, the copy with no test on the other, each called once
-        var functions = Emit(TurnsProgram).Ir.Split("\ndefine ").Skip(1).ToList();
-        var runs = functions.Where(f => f[..f.IndexOf('\n', StringComparison.Ordinal)].Contains("parallel.run.", StringComparison.Ordinal)).ToList();
-        Assert.Equal(6, runs.Count);
-        foreach (var run in runs)
+        // it: the copy whose loops load the flag, called with it, on the one side, the copy with no test on the other, each called once,
+        // in the module emitted for each system, read with the line ends of neither: a block's label ends its line, and the module's
+        // lines end as the system's do
+        foreach (var target in new[] { Target.Linux, Target.Windows })
         {
-            var flag = Assert.Single(Regex.Matches(run, "(%[\\w.]+) = call ptr [^(]*StatementFlag[^(]*\\(\\)")).Groups[1].Value;
-            var test = Assert.Single(Regex.Matches(run, $"(%[\\w.]+) = icmp ne ptr {Regex.Escape(flag)}, null")).Groups[1].Value;
-            var branch = Assert.Single(Regex.Matches(run, $"br i1 {Regex.Escape(test)}, label %([\\w.]+), label %([\\w.]+)"));
-            var with = Assert.Single(Regex.Matches(run, $"\n([\\w.]+):\n[^\n]*call [^@]*(@\"[^\"]*)\\.bounded\"\\(ptr %[\\w.]+, ptr %[\\w.]+, ptr {Regex.Escape(flag)}\\)"));
-            var without = Assert.Single(Regex.Matches(run, $"\n([\\w.]+):\n[^\n]*call [^@]*{Regex.Escape(with.Groups[2].Value)}\"\\(ptr %[\\w.]+, ptr %[\\w.]+\\)"));
-            Assert.Equal(branch.Groups[1].Value, with.Groups[1].Value);
-            Assert.Equal(branch.Groups[2].Value, without.Groups[1].Value);
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", TurnsProgram), [], Builder.CheckRuntime(target, Arch.X64), true, cpu: () => Cpu.Baseline);
+            Assert.True(compilation.Program is not null, $"{target}: " + string.Join("; ", compilation.Diagnostics.Sorted));
+            var functions = compilation.Program.Ir.ReplaceLineEndings("\n").Split("\ndefine ").Skip(1).ToList();
+            var runs = functions.Where(f => f[..f.IndexOf('\n', StringComparison.Ordinal)].Contains("parallel.run.", StringComparison.Ordinal)).ToList();
+            Assert.Equal(6, runs.Count);
+            foreach (var run in runs)
+            {
+                var flag = Assert.Single(Regex.Matches(run, "(%[\\w.]+) = call ptr [^(]*StatementFlag[^(]*\\(\\)")).Groups[1].Value;
+                var test = Assert.Single(Regex.Matches(run, $"(%[\\w.]+) = icmp ne ptr {Regex.Escape(flag)}, null")).Groups[1].Value;
+                var branch = Assert.Single(Regex.Matches(run, $"br i1 {Regex.Escape(test)}, label %([\\w.]+), label %([\\w.]+)"));
+                var with = Assert.Single(Regex.Matches(run, $"\n([\\w.]+):\n[^\n]*call [^@]*(@\"[^\"]*)\\.bounded\"\\(ptr %[\\w.]+, ptr %[\\w.]+, ptr {Regex.Escape(flag)}\\)"));
+                var without = Assert.Single(Regex.Matches(run, $"\n([\\w.]+):\n[^\n]*call [^@]*{Regex.Escape(with.Groups[2].Value)}\"\\(ptr %[\\w.]+, ptr %[\\w.]+\\)"));
+                Assert.Equal(branch.Groups[1].Value, with.Groups[1].Value);
+                Assert.Equal(branch.Groups[2].Value, without.Groups[1].Value);
+            }
         }
     }
 
