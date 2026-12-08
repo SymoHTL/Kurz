@@ -399,7 +399,7 @@ public sealed partial class Checker
 
                     if (!ImplNameRead(n.Name, n.Line))
                     {
-                        Report(ErrorIds.UnknownName, n.Line, $"no `{n.Name}` is visible here (V10)");
+                        NothingVisible(n);
                     }
 
                     CheckArgumentsLoosely(c);
