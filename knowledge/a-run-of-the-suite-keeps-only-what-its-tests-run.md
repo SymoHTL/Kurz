@@ -32,8 +32,31 @@ written, and a file removed before the kernel writes it out, which the process's
   list's directories when the test ends, passed or failed. The list is an `AsyncLocal`, which the
   attribute's `Before` sets on the flow the test method then runs on.
 
-A run killed by its `timeout` or an interrupt leaves its classes' directories as before, each with
-the programs of the tests that ran at that moment and no IR: about 20 MB of a full run.
+- Each `Toolchain` builds into a place of its own under `kurz-tests` in the temp path (`Place`, the
+  places of `kurz run`), holds the place's lock while it lives and removes the place at its end.
+  `SIGTERM`, `SIGINT` and `SIGQUIT` remove it too, and the handler leaves the signal as it is, so
+  that .NET goes on to end the process; a build after such a signal is refused. A run killed outright leaves its places with free locks, and
+  a new `Toolchain` removes every such place when it starts.
+- `Place` removes a place on 64-bit Linux by the bytes of each name, and takes the lock file only
+  once it read the place and found nothing else in it. A test of the calls on processes gives a
+  link a name that is no UTF-8, which .NET's own removal cannot take
+  ([dotnet-cannot-remove-a-name-that-is-not-utf-8.md](dotnet-cannot-remove-a-name-that-is-not-utf-8.md)):
+  with .NET's removal the place of such a class stayed after an interrupt, and no start removed it.
+
+## Stopped runs
+
+Runs of 2026-12-08, each the whole suite with a temp path of its own under `timeout -s <signal> 90`,
+which ends it 90 seconds after its start. The names under `kurz-tests` were listed 75 seconds after
+the start and again 10 seconds after the run's end:
+
+| stopped by | places at 75 seconds | left after the run |
+|---|---|---|
+| `SIGQUIT` | 5 | nothing |
+| `SIGTERM` | 3 | nothing |
+| `SIGINT` | 5 | nothing |
+| `SIGKILL` | not listed | 4 places with their programs |
+
+A run of `ToolchainTests` with the temp path of the killed run, not stopped, then left nothing there.
 
 ## Measured
 
@@ -68,4 +91,6 @@ not measured.
   its peak.
 
 The gate is `compiler-tests`: `ToolchainTests` holds a build's directory free of IR and a program's
-directory gone at its test's end. What a killed or interrupted run leaves has no test.
+directory gone at its test's end, a left place removed by a new toolchain and a living one kept, and
+`PlaceTests` holds the removal of a name that is no UTF-8. No test sends a signal to a run: the table
+under "Stopped runs" is what shows the handler.
