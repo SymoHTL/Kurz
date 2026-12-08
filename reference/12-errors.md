@@ -416,7 +416,11 @@ its scope)*. The mark takes every lint by its id, `md5-insecure` (H5) and `vouch
 lint the build raises on those lines is silenced, in a lambda of the statement, in each copy of a generic function
 (T33) and in the code a keyword's use gives at the line of the use among them *(assumed, §12: the lines a mark
 covers)*. `allow` is a word only where it stands, at the start of a statement with a word after it on its line, so
-that `allow - 1`, `allow.Add(1)` and `allow = 2` read a variable named `allow` (§6). The build says `not supported`
+that `allow - 1`, `allow.Add(1)` and `allow = 2` read a variable named `allow` (§6, the owner, 2026-12-08, issue 39,
+comment 7521616278, Q-b, "Before any word, as built", against the mark only before a word that is a lint's id and
+against `allow` as a core word), at the cost that a statement which starts with a name `allow` followed by a word
+reads as the mark: a declaration with a type named `allow`, `allow x = 1`, is `syntax`, and a keyword named `allow`
+is `keyword-redefined` (J9). The build says `not supported`
 to a mark before the declaration of a function, a type, a keyword, a test, C functions, state or a `use`, to one in a
 keyword's template or in a file of `std/`, and to one on a line that holds code outside its statement or its block,
 forms the answers do not give (§14) *(assumed, §12: the narrowest form that holds the answers)*. The lint the check of
@@ -480,7 +484,11 @@ allow md5-unsafe print(Md5.Hash("a".Bytes).Count)
 
 The commands that build, `kurz build`, `kurz run`, `kurz exec` and `kurz test`, take `--warnings-as-errors`: a lint
 no mark silences (E5) fails the build, written as an error is, `app.kz:3: md5-insecure: <text>`, no program is
-built, and the command exits with 1, an error's exit code, while a lint a mark silences stays silent (§12)
-*(assumed, §12: the flag once among each command's options, before the file or the text)*.
+built, and the command exits with 1, an error's exit code, while a lint a mark silences stays silent (§12). `allow-unneeded` is a lint as the others are (E6), so a mark
+that silences nothing fails the build under the flag
+*(assumed, §12: the flag once among each command's options, before the file or the text, and for `kurz build` and
+`kurz run` after the file too, as they take `--release`; the flag given twice, the flag as the last word of
+`kurz exec` and the flag after the file of `kurz test` are a wrong call, which writes the command's usage and exits
+with 1)*.
 
 No case: the header of a case names a kind of build and a command (chapter 0), and no option of the command.

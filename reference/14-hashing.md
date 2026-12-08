@@ -175,7 +175,7 @@ print(FixedTime.Equal(Bytes(), Bytes()))
 ### H5 (decided, §12) The lint `md5-insecure`
 
 Every call of a function of `Md5`, `Md5.Hash` and `Md5.New`, is the lint `md5-insecure`: a warning at the
-call, in every build, which builds the program, written as the command writes an error, with `warning:`
+call, in every kind of build, where no mark silences the call's line (E5), which builds the program, written as the command writes an error, with `warning:`
 before the id, `app.kz:3: warning: md5-insecure: <text>` (§12, the owner, 2026-10-31, "A lint at each call"
 and "Warning, build goes on"). A line in `project.kz` silences the lint for its package; the form of that
 line stands open (§14): a table of lint ids with a level, as Cargo's `[lints]`, or a list of the ids
