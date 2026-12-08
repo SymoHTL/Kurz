@@ -1123,8 +1123,9 @@ changed is dropped with them, an actor one spawned ends with it, and a message o
 that a timer sets when the deadline passes, a load and a branch at the turn, so that a statement stops as
 much after the deadline as the timer is late (§6, the owner, 2026-12-08, issue 39, comment 7519822150,
 "Flag set by a timer", against a read of the clock at each turn and at every 1024th turn). Each statement
-is emitted twice, with the test of the flag and without it, and the block picks the copy by whether a
-deadline is set, so that a statement of a `parallel` block outside every `within` block pays nothing at a
+is emitted twice, with the test of the flag and without it, and the function of the statement's message
+picks the copy by whether a deadline is set *(assumed: where the copy is picked is the build's reading,
+which the answer does not name)*, so that a statement of a `parallel` block outside every `within` block pays nothing at a
 turn ("Two copies, zero cost", against a compare and a branch at each turn everywhere and against a test
 only where the block is written inside a `within` block of its own function). The turns that test the
 flag are those of the loops written in the statement itself; a loop in a function it calls, in a lambda,
