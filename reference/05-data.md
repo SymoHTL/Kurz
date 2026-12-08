@@ -824,7 +824,7 @@ that holds such a value as the case). A named
 union with type parameters, `union Option<T>(None, Some<T>)`, follows the rules of type parameters
 (T17) *(assumed, §4: the reading of Q1 in issue 720)*. `union` is a word only at the start of the
 declaration, before its name, and a name everywhere else (L18), and a line whose parentheses after
-the name hold a parameter or nothing, `union Pet()`, declares a function whose type is named `union`
+the name hold nothing, `union Pet()`, or a list whose first item is a parameter, declares a function whose type is named `union`
 and no named union (§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q25 of comment
 7396994317, "Functions returning a type named `union`, as built", against a refusal before `(`, at the
 cost of a rule, an id and a program that names a type `union` broken; the cost is a reader who may
@@ -842,7 +842,7 @@ one case; a union whose cases name one type twice and nothing else, `union Pet(C
 comment 7396994317, "The build's places, stated", against one error per declaration, at the cost of a
 change of the checker and of a person who fixes one listing at a time; the cost is a probe and a test
 for each). A union reached again through a field of a `data` type is no such cycle *(assumed, §4: Q1
-of the product pass of issue 720, comment 7373853594, and the three ids, which no answer named)*, and
+of the product pass of issue 720, comment 7373853594)*, and
 at `union Pet(Pet)` `union-one-case` comes before `union-cycle` *(assumed, §4: the build's order, which
 the answer did not name)*.
 

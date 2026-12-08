@@ -254,7 +254,7 @@ text of Q7's option names, kept assumed by the owner, 2026-12-04, issue 39, comm
 comment 7396567255, "Keep it assumed")*. In a method a condition reads the fields of the instance by their names, as the
 method's body does (K7). An `ensures` of a function with outcomes (§5) reads in `result` the success
 value, and is checked at a return of it alone, as Code Contracts' `Ensures` holds on a normal exit; one of
-a function whose success is `void` has no `result` (the same comment, Q5, "Success only"), which is a name
+a function whose success is `void` has no `result` (§13, the owner, 2026-12-03, issue 662, comment 7372016197, Q5, "Success only"), which is a name
 as any other there, as I1 reads it in a function that gives nothing *(assumed, §13: a reading of the
 build)*.
 

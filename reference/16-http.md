@@ -4382,7 +4382,7 @@ redirect as the response; a `Location` resolved against the address it
 answers (RFC 3986, section 5.2), its dot segments removed; a redirect without a `Location`, or with
 one that resolves to no `Uri`, the response, as .NET gives it; and the body of a redirect drained up to
 `MaxDrainSize` (W7), so that its connection goes back to the pool, and its connection closed past it)*
-In a build with TLS a redirect to `https` is followed as any other, and one from `https` to `http` is not
+In a build with TLS a redirect to `https` is followed as any other, by the rule of the owner's answer of 2026-10-31 that the client follows a redirect (§12), which adds none for it, and one from `https` to `http` is not
 followed, the call giving that redirect as its response, as .NET's `SocketsHttpHandler` does not follow
 it (§12, the redirect from `https` to `http` assumed there).
 

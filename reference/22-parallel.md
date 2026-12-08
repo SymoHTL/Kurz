@@ -274,18 +274,19 @@ after it *(assumed, §6: Q2 of the product pass of issue 717, comment 7373993787
 statement a read with neither word before its `move` is `capture-needs-word`, the word standing at each
 use *(assumed, §6: item 6 of the product pass of issue 717, comment 7373993787, a reading of the build)*.
 A read with neither word, of a variable whose value needs one, in a statement written before the moving
-one is `capture-needs-word` and `used-after-move` at that read, in that order, while a read of a variable
-whose value needs no word, or one in a statement written after the moving one, is `used-after-move`
-alone, and of two statements that write `move` of one variable the one written first takes it, each
+one is `capture-needs-word` and `used-after-move` at that read, in that order, and of two statements that write `move` of one variable the one written first takes it, each
 other `move` being `used-after-move` at its line, naming the `move`s written before it (§6, the owner,
 2026-12-04, issue 39, comment 7406616704, Q10 of the product pass of comment 7394845821, "The build's
-order, stated", against another order; the question gave neither option a cost of its own). A `move` in
+order, stated", against another order; the question gave neither option a cost of its own). A read of a
+variable whose value needs no word, or one in a statement written after the moving one, is
+`used-after-move` alone *(assumed, §6: a reading of the build, which Q10 asked nothing of)*. A `move` in
 a statement of a block nested in a statement, of a variable declared before the outer block, takes the
 variable through the outer statement, which takes it with `move` from the code around the outer block,
 so that the variable ends at the outer block *(assumed, §6: a reading of the build, which no answer
 named)*. A `move` in a statement of a block inside a loop, of a variable declared before the loop, is
-`used-after-move` at that `move` in a round after the first, as U12 reads a `move` in a loop's body that
-does not assign the variable again *(assumed, §6: the point of comment 6897444564 that the answers left
+`used-after-move` at that `move`, at compile time, whatever the count of rounds, since a round after the
+first reads the moved variable, as U12 reads a `move` in a loop's body that does not assign the variable
+again, and what a body that assigns it again gives is U12's rule *(assumed, §6: the point of comment 6897444564 that the answers left
 standing, as U12 marks it)*. A block the moved
 instance shares with other code, its count above one, is deep-copied into the statement's heap at the
 block's start, what the instance holds alone moving with no copy (§6, "Reads and memory", comment
