@@ -112,7 +112,7 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
             ],
             unneeded.Select(d => d.Message));
         Assert.Equal([(DiagnosticKind.Error, ErrorIds.UnknownName, 6)], Diagnostics(program + "print(nope)\n"));
-        Assert.Equal([(DiagnosticKind.NotSupported, "", 6)], Diagnostics(program + "actor Keyed<T> {\n    pub int Get() => 4\n}\n"));
+        Assert.Equal([(DiagnosticKind.NotSupported, "", 6)], Diagnostics(program + "interface Keyed<T> {\n    int Get()\n}\n"));
     }
 
     [Fact]
