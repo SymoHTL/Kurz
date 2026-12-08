@@ -2667,10 +2667,11 @@ ids, the build's reading of Q56 to Q58)*. `move` of a declared name is `move-rea
 J17's own that names the declaring use and its line (§9, Q62).
 
 A name that a function, a type, a top-level variable, an actor or another use takes already is
-`redeclared` at the use, the second of two uses naming the first's line, and a local, a parameter or a loop
-variable of that name is `redeclared` as F16 reserves a top-level variable's name (§9, Q42) *(assumed:
-issue 713, Q45, comment 7399823155)*. Every file of the program sees the name, made in Q41's order (§9,
-Q43), and the build reads a program from one file (F10). A declaring use that stands elsewhere, in a block
+`redeclared` at the use, and a local, a parameter or a loop variable of that name is `redeclared` as F16
+reserves a top-level variable's name (§9, Q42). Two uses of one keyword declare two names, and the second
+of two uses that give one name is `redeclared` naming the first's line *(assumed: issue 713, Q45, comment
+7399823155)*. Every file of the program sees the name, made in Q41's order (§9, Q43), and this build reads
+a program from one file (F10), a limit of this build. A declaring use that stands elsewhere, in a block
 of the top-level code, a function, a method, a lambda or an actor, is `keyword-place` at the use, and in a
 template it is found once at the declaration, at the line the template writes it, `keyword-place` inside a
 block of the template and `not supported` at the template's own outermost level (§9, Q44); a use elsewhere
@@ -2678,13 +2679,17 @@ of a template with a block slot stays a block, as J7 reads its name slot there *
 reading, which Q44 and Q54 leave open together)*. A free name of a template that reads a declared name is
 `unknown-name`, as J7 reads a free name (§9, Q61). The name's type is the template's, written there or the
 type of its value *(assumed: issue 713, Q47, comment 7399823155)*. `kurz expand` prints the expansion with
-no mark of the declared name *(assumed: issue 713, Q48, comment 7399823155)*, and the build has no `kurz
-expand` (J13).
+no mark of the declared name *(assumed: issue 713, Q48, comment 7399823155)*, and this build has no
+`kurz expand` (J13), a limit of this build.
 
 This build makes a value by code at run time for a number, a `bool`, a `char`, a time and a value of an
 enum, and a `string` from constants alone, the values of the slots and of the template's names bound before
 it folded as J12 folds an entry's, and says `not supported` at the use to any other value, a limit of this
-build.
+build. A parameter's default, a `static` field's value and state outside a function read a declared name
+that a constant gives, and one made by code is there what any value that is no constant is,
+`default-not-constant` (F12), `not supported` (K18) and `static-state` (R13) *(assumed, §9: the build's
+reading of Q59)*. A type slot's name (J2) in the code of a declaring template is `unknown-name` at the
+declaration, so no use declares a name of a type parameter's type *(assumed, §9: the build's reading)*.
 
 Case: [keywords/declares-name.kz](../corpus/keywords/declares-name.kz)
 ```kurz
