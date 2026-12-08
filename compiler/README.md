@@ -2364,7 +2364,14 @@ statement has no such thread. At each of its turns it reads the clock once, sets
 passed and sleeps to the first deadline left, at most 1 ms (`StopTick`), so that a flag made during its
 sleep is set at most that long after its deadline, beside what the system adds to a sleep; with no flag
 left it sleeps on its word (`sys.LockWait`) to the first new flag. Where the system refuses the thread, each
-flag is made set and `ParallelTurn` reads the clock at each turn. Measured on Linux x86-64 in a release
+flag is made set and `ParallelTurn` reads the clock at each turn. The child of a `fork` has none of its
+parent's threads, the timer's among them, so that the first flag of a process registers three functions for
+a `fork` (`sys.ForkWatch`: `pthread_atfork` on Linux, nothing on Windows, which has no `fork`): before the
+`fork` the thread that forks takes the lock of the flags (`StopForking`), so that no thread the child lacks
+holds it there, the parent lets it go (`StopForkLeft`), and the child puts the timer's word back to 0, so
+that its first flag starts a timer of its own, starts the timer's thread at once where a flag stands at the
+`fork`, and lets the lock go (`StopForked`; assumed in section 6). The case `parallel/deadline-fork.kz`
+holds a flag the child makes and a flag that stands at the `fork`. Measured on Linux x86-64 in a release
 build, the least of 5 runs: outside any `within` block a sum over 1e9 turns in a statement takes 0 ms, folded
 away as in a build with no deadline (217 ms with a compare and a branch at each turn in one copy), and an
 xor over 1e9 turns 46 ms (116 ms in a build with no deadline, 186 ms with the compare); under `within 100s`,

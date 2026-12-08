@@ -331,6 +331,9 @@ pub long ThreadNew(extern "C" (byte*) => byte* entry, byte* argument) {
 pub void ThreadStart() {
 }
 
+// The functions for a `fork` of `runtime/common/` on Windows (`StopNew`), which has no `fork`, so that none is kept and none runs: 0.
+pub long ForkWatch(extern "C" () => void before, extern "C" () => void parent, extern "C" () => void child) => 0
+
 pub long EventNew() => -38
 
 pub void EventSignal(long fd) {

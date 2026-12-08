@@ -1135,7 +1135,8 @@ second copy of every function a statement reaches and against a test in every lo
 block's, the smaller of it and the time the running message's chain has left, read once where the
 `parallel` block starts, and a `parallel` block in a statement takes on its statement's; the timer is a
 thread of its own beside the threads that run actors, on one thread too, at most 1 ms late beside what
-the system adds to a sleep, and where the system refuses that thread each turn reads the clock; the block
+the system adds to a sleep, where the system refuses that thread each turn reads the clock, and the child
+of a `fork` made through C (R16), which has none of its parent's threads, starts the timer again; the block
 of an `attempt` and a guarded block in a statement are not the statement itself, and their loops test no
 flag; its waits are
 its calls, its sleeps (S28) and the queueing of a call or of a `parallel` block's statements, a socket's
@@ -1253,4 +1254,100 @@ within 100ms {
 
     print(b + c + m)
 }
+```
+
+Case: [parallel/deadline-fork.kz](../corpus/parallel/deadline-fork.kz)
+```kurz
+// The timer that sets the flag of a statement a deadline bounds is a thread of the process, and the child of a `fork` made through C
+// has none of its parent's threads, so that the child starts the timer again (Z15, assumed there). The parent's first block starts
+// the timer's thread, and once the deadline stopped its statement that thread sleeps with no flag left. The first child makes the flag
+// of its statement after the `fork`. The statement of the last block calls `fork` itself, so that its flag stands at the `fork`. In
+// each child the loop stops at a turn once the deadline passed, and the last block's statement in the parent, where no loop runs,
+// ends. A loop that no deadline stopped would end by the clock after 3 seconds, a bound of this case and not of the language, and
+// its line would read `ran on`
+extern "C" {
+    int fork()
+    int getpid()
+    int waitpid(int pid, int* status, int options)
+    void _exit(int code)
+}
+
+int Fork() {
+    mut int child = 0
+    raw {
+        child = fork()
+    }
+
+    return child
+}
+
+int Self() {
+    raw {
+        return getpid()
+    }
+}
+
+void Leave() {
+    raw {
+        _exit(0)
+    }
+}
+
+void Wait(int child) {
+    raw {
+        waitpid(child, null, 0)
+    }
+}
+
+string Bounded() {
+    start = instant.Now
+    v = attempt {
+        within 100ms {
+            parallel {
+                while start.Elapsed < 3s {
+                }
+            }
+        }
+
+        return "ran on"
+    } else {
+        Crashed c => "{c.Reason.Kind}"
+    }
+
+    return v
+}
+
+print("parent {Bounded()}")
+first = Fork()
+if first == 0 {
+    print("child {Bounded()}")
+    Leave()
+}
+
+Wait(first)
+print("parent done")
+parent = Self()
+since = instant.Now
+w = attempt {
+    within 100ms {
+        parallel {
+            if Fork() == 0 {
+                while since.Elapsed < 3s {
+                }
+            }
+        }
+    }
+
+    return "ran on"
+} else {
+    Crashed c => "{c.Reason.Kind}"
+}
+
+if Self() != parent {
+    print("child at the fork {w}")
+    Leave()
+}
+
+Wait(-1)
+print("parent at the fork {w}")
 ```

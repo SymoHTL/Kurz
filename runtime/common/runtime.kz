@@ -11984,6 +11984,10 @@ byte* StopNew(long stop) {
         }
 
         *Ptr<byte*>(words + 48) = node
+        if !stopForkHeld && sys.ForkWatch(StopForking, StopForkLeft, StopForked) == 0 {
+            stopForkHeld = true
+        }
+
         int* word = Ptr<int>(words + 64)
         AtomicInt timer = AtomicInt.FromPtr(word)
         mut int state = timer.Load(MemoryOrder.Relaxed)
@@ -12006,6 +12010,50 @@ byte* StopNew(long stop) {
 
     Unlock(StopLock())
     return node
+}
+
+// Whether the functions for a `fork` of the flags are registered (`sys.ForkWatch`), once in the process, since functions registered
+// twice run twice; written under the lock of the flags (`StopNew`), which tries again at the next flag where the system refused them.
+static mut bool stopForkHeld = false
+
+// Before a `fork`, in the thread that forks (`sys.ForkWatch`): the lock of the flags taken, so that neither the timer's thread nor a
+// thread that makes or gives back a flag holds it at the `fork`, whose child has none of those threads and would wait on it without
+// end, and so that the child reads the list of the flags whole (`StopForked`), as the C library takes its own locks before a `fork`.
+extern "C" void StopForking() {
+    Lock(StopLock())
+}
+
+// After a `fork`, in the parent (`sys.ForkWatch`): the lock of the flags let go, which `StopForking` took.
+extern "C" void StopForkLeft() {
+    Unlock(StopLock())
+}
+
+// After a `fork`, in the child (`sys.ForkWatch`), which has no thread of its parent's but the one that forked, the timer's among those
+// it lacks (Z15, assumed there: the child of a `fork` starts the timer again): the word of the timer's thread is put back to 0, so
+// that the child's first flag starts a timer of its own (`StopNew`), and where a flag stands at the `fork`, the flag of the statement
+// that forked or of one whose thread the child lacks, the timer's thread is started here; where the system refuses it there, the word
+// holds 3 and each flag that stands is set, each turn of its loop then reading the clock (`ParallelTurn`). The lock of the flags,
+// which `StopForking` took in this thread, is let go.
+extern "C" void StopForked() {
+    raw {
+        byte* words = Shared()
+        mut int state = 0
+        mut byte* at = *Ptr<byte*>(words + 48)
+        if at != null {
+            state = 1
+            if sys.ThreadNew(StopTimer, null) < 0 {
+                state = 3
+                while at != null {
+                    AtomicLong.FromPtr(Ptr<long>(at)).Store(1, MemoryOrder.Release)
+                    at = *Ptr<byte*>(at + 16)
+                }
+            }
+        }
+
+        AtomicInt.FromPtr(Ptr<int>(words + 64)).Store(state, MemoryOrder.Release)
+    }
+
+    Unlock(StopLock())
 }
 
 // The flag of the child `state` of a statement of a `parallel` block given back at the child's end (`EndActor`), taken off the list of
