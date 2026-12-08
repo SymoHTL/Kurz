@@ -1,0 +1,55 @@
+// expect: output
+// | 7
+// | 3
+// | 12
+// | 5
+// | 20
+// | 7
+// | job
+// allow: keywords
+// rules: J7
+
+int Twice(int n) => n * 2
+
+void Run(() => void f) {
+    f()
+}
+
+// each template reads its name slot and does not declare it, so the slot reads what the use's name names where the use stands: a
+// variable, a parameter or a function; the template's own `i` takes a fresh name, so a use that gives `i` reads its own `i`
+keyword show <name c> {
+    i = 0
+    print(c + i)
+}
+
+keyword call <name f> {
+    print(f(6))
+}
+
+keyword get <name c> "[" <int key> "]" {
+    print(c[key])
+}
+
+// a read in the lambda the template runs apart reads where the use stands too
+keyword apart <name c> <detached block job> {
+    Run(() => {
+        print(c)
+        job
+    })
+}
+
+void Report(int count) {
+    show count
+}
+
+x = 7
+show x
+i = 3
+show i
+call Twice
+Report(5)
+xs = [10, 20]
+get xs[1]
+apart x {
+    print("job")
+}

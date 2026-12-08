@@ -496,11 +496,16 @@ public sealed class CommandTests : IDisposable
     [InlineData("run", "--seed", "1", "a.kz")] // Y11: the seed is `test`'s alone
     [InlineData("build", "--seed", "1", "a.kz")]
     [InlineData("exec", "--seed", "1", "print(1)")]
+    [InlineData("build", "--warnings-as-errors", "--warnings-as-errors", "a.kz")] // E8: the flag once, before the file or the text
+    [InlineData("run", "--warnings-as-errors", "--warnings-as-errors", "a.kz")]
+    [InlineData("exec", "--warnings-as-errors")]
+    [InlineData("test", "a.kz", "--warnings-as-errors")]
     public void A_command_line_the_command_cannot_read_gets_the_usage_and_exit_1(params string[] arguments) =>
         Assert.Equal(
-            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] <file.kz> [-o <output>]\n"
-                + "       kurz run [--release] [--lines] [--cpu <name>] <file.kz> [-- <argument>...]\n       kurz exec [--release] [--lines] [--cpu <name>] \"<program text>\" [-- <argument>...]\n"
-                + "       kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>\n"
+            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-o <output>]\n"
+                + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
+                + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
+                + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
                 + "       run and exec pass the words after -- to the program\n"),
             Kurz(arguments));
 
@@ -972,6 +977,31 @@ public sealed class CommandTests : IDisposable
             Assert.Equal($"{name}:2: warning: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)\n", run.Error);
         }
 
+        NoPlaceLeft(made: true);
+    }
+
+    [Fact]
+    public void Warnings_as_errors_writes_a_lint_no_mark_silences_as_an_error_builds_nothing_and_exits_1_on_every_command_that_builds()
+    {
+        // E8: `--warnings-as-errors` on build, run, exec and test writes each lint as an error is, `<file>:<line>: <id>: <text>`, builds
+        // no program and exits with 1; the same command line without it builds with the warning (the positive control), and a mark at
+        // the site still silences under it (E5)
+        const string lint = "md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)\n";
+        const string text = "allow md5-insecure print(Md5.Hash(Bytes()).Count)\nprint(Md5.Hash(Bytes()).Count)\n";
+        var source = Path.Combine(root, "digest.kz");
+        File.WriteAllText(source, text);
+        var executable = Path.Combine(root, OperatingSystem.IsWindows() ? "digest.exe" : "digest");
+        Assert.Equal((1, "", $"{source}:2: {lint}"), Kurz("build", "--warnings-as-errors", source));
+        Assert.False(File.Exists(executable));
+        Assert.Equal((0, "", $"{source}:2: warning: {lint}"), Kurz("build", source));
+        Assert.True(File.Exists(executable));
+        Assert.Equal((1, "", $"{source}:2: {lint}"), KurzWithPlaces("run", "--warnings-as-errors", source));
+        Assert.Equal((1, "", $"exec:2: {lint}"), KurzWithPlaces("exec", "--release", "--warnings-as-errors", text));
+        Assert.Equal((0, "16\n", ""), KurzWithPlaces("exec", "--warnings-as-errors", "allow md5-insecure print(Md5.Hash(Bytes()).Count)"));
+        var tests = Path.Combine(root, "digests.kz");
+        File.WriteAllText(tests, "test \"digest\" {\n    check Md5.Hash(Bytes()).Count == 16\n}\n");
+        Assert.Equal((1, "", $"{tests}:2: {lint}"), KurzWithPlaces("test", "--warnings-as-errors", tests));
+        Assert.Equal((0, "test \"digest\" ... ok\n1 test: 1 passed, 0 failed\n", $"{tests}:2: warning: {lint}"), KurzWithPlaces("test", "--seed", "1", tests));
         NoPlaceLeft(made: true);
     }
 

@@ -13,8 +13,10 @@ namespace Kurz.Compiler.Semantics;
 /// statement (Z1), to a statement that names the type around it, to a value no word makes cross or that the build does not copy (Z5),
 /// and to <c>move</c> of the variable a <c>for</c> loop around the block declares (Z5, U12). <c>move</c> before a variable declared
 /// before the block hands the one statement it stands in the instance itself, with no copy, and ends the variable at the block (Z5; the
-/// owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust"); the emitter decides where the copy is left out, in the top-level
-/// code alone, and copies the instance elsewhere, a limit of this build (Z5).
+/// owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust"), but for the blocks the instance shares with other code, its
+/// own among them where another holder holds it too, which are copied whole at the statement's start (Z5; comment 7374631941, "Walk at
+/// start"; the owner, 2026-12-04, issue 39, comment 7406616704, Q14, "Copied whole, as built"); the emitter decides where the copy is
+/// left out, in the top-level code alone, and copies the instance elsewhere, a limit of this build (Z5).
 /// </summary>
 public sealed partial class Checker
 {
@@ -189,8 +191,9 @@ public sealed partial class Checker
     /// names. A value that reaches a pointer or a view, one no word makes cross, one the build does not copy, and <c>this</c> or a member
     /// of the type around it are <c>not supported</c>. The variables it takes, in the order of their first read, which the emitter copies
     /// into the statement's heap, but for those it takes with <c>move</c>, put into <paramref name="moves"/> at each <c>move</c>, whose
-    /// instance the emitter hands it, with no copy where the code around the block is the top-level code (Z5); the first read of each in
-    /// <paramref name="firsts"/>.
+    /// instance the emitter hands it, with no copy where the code around the block is the top-level code, but for a block the instance
+    /// shares with other code, its own among them where another holder holds it too, which it copies whole (Z5); the first read of each
+    /// in <paramref name="firsts"/>.
     /// </summary>
     private List<VariableSymbol> Crossings(Statement statement, ParallelRead read, List<(VariableSymbol Variable, NameExpression Move)> moves, Dictionary<VariableSymbol, NameExpression> firsts) =>
         Crossings(visit => SyntaxCopy.Walk(statement, visit), read.Around.Contains, BlockWords, moves, firsts);

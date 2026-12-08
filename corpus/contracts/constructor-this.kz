@@ -3,7 +3,7 @@
 // rules: I4
 
 class Range(int Low, int High) {
-    pub Range(int width) : this(0, width) requires width >= 0 ensures High >= Low {
+    pub Range(int width) : this(0, width) requires width >= 0 ensures High == width {
     }
 }
 

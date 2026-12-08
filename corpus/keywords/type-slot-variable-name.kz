@@ -1,0 +1,13 @@
+// expect: error redeclared at 8
+// allow: keywords
+// rules: J7
+
+// a variable of the template that takes the name of its type slot is `redeclared` at its line, as one that takes a generic
+// function's type parameter's name is
+keyword show <type K> <K x> {
+    K = 1
+    List<K> xs = [x]
+    print(xs.Count + K)
+}
+
+show 1

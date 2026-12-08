@@ -30,9 +30,11 @@ contracts (I1, I4): they stand on the line where its parameters end, a construct
 or `: base(...)`, a condition running on past a line that ends in an operator (L4), and the body opens on
 the line where the last condition ends. A clause on a line of its own, a constructor's clause before its
 `:`, and a `{` on the line after the clauses are `braces-required` at the first line of the signature
-for a function outside a type body and at the constructor's for a constructor, and a method's `{` on the
-line after its clauses is `syntax`, its signature the bodiless form of an interface member (K7)
-*(assumed: a reading of the build)*. A method signature inside a type body that ends its
+for a function outside a type body and at the constructor's first line for a constructor, the lines this
+rule's list gives their bodies, where the clauses end the signature on a later line too, and a clause on
+a line of its own, no clause there, is read on its own, `syntax` at its line; a method's signature that
+ends its line is the bodiless form of an interface member (K7), so that a clause on the next line and a
+`{` on the line after its clauses are `syntax` at their lines *(assumed in §13: a reading of the build)*. A method signature inside a type body that ends its
 line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)
 (the owner, 2026-10-10).
 
@@ -1059,10 +1061,12 @@ An arm of a `match` used as a value, or of a postfix `else` (O5), that opens wit
 `match` in turn, the `match` is a `match` used as a statement, and O5 says what each of its arms
 gives where the success is `void` and where it is another type *(assumed, §5: the build's reading of
 comment 7354292191, issue 709)*. An arm counts as an expression by its syntax, whatever its type, a
-call with a `void` success among them, so that where the success is another type a `match` whose arms
-are all such calls is a `match` used as a value, each of its arms `syntax` at its line (O10), and one
-beside an arm that gives a value is `syntax` at its line too *(assumed, §5: the build's reading of
-comment 7354292191, issue 709)*.
+call with a `void` success among them, so that where the success of the call the postfix `else` reads
+is another type, such a `match` whose arms are all such calls is a `match` used as a value, each of its
+arms `syntax` at its line (O10), and one beside an arm that gives a value is `syntax` at its line too;
+a `match` that opens no arm of a `match` used as a value or of a postfix `else`, one written as a
+statement of its own among them, is no such `match` and is read as C9 says *(assumed, §5: the build's
+reading of comment 7354292191, issue 709)*.
 
 Case: [control/match-arm-match.kz](../corpus/control/match-arm-match.kz)
 ```kurz
@@ -1212,8 +1216,8 @@ where the code that runs it ends, through a crash in its block or from outside i
 is stopped)* A `loop` none of whose breaks gives a value, where a value
 stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there
 *(proposed)*, and so is one at the end of a keyword's template where a use's value is used, at the line
-where the use starts (J11, J12) *(assumed, §9: the build's reading, Q11 of the product pass, issue 39,
-comment 7394845821)*. A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+where the use starts (J11, J12) (§9, the owner, 2026-12-04, issue 39, comment 7406616704, Q11,
+"`syntax` at each use whose value is used", against `keyword-place` at the declaration). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
 `else` after one, with a `void` success, runs it as a statement and gives the loop no value, as an arm
 of `else` with a `void` success is a statement (O10), so that `retry`'s template takes a body with no
 value (J14), and such a `break` stands beside breaks that give values, while a `break` with no value
@@ -1389,7 +1393,7 @@ print("after {i}")
 Case: [keywords/expression-loop-no-value.kz](../corpus/keywords/expression-loop-no-value.kz)
 ```kurz
 // a use as an expression whose template ends in a `loop` none of whose breaks gives a value is a `loop` with no value used as a
-// value, `syntax` at the line where the use starts, and the template's declaration reports nothing (C11, O10)
+// value, `syntax` at the line where the use starts, and the template's declaration reports nothing (J11, C11)
 keyword spin <block body> {
     loop {
         body
@@ -1401,6 +1405,23 @@ x = spin {
     print(2)
 }
 print(x)
+```
+
+Case: [control/label-bare-break.kz](../corpus/control/label-bare-break.kz)
+```kurz
+mut n = 0
+total = outer: loop {
+    for i in 1..5 {
+        n = n + i
+        if n > 5 {
+            break outer n
+        }
+        if n == 3 {
+            break outer
+        }
+    }
+}
+print(total)
 ```
 
 ### C12 (decided, §8) Labels on loops
@@ -1415,28 +1436,40 @@ leaves hold, as a `return` lets go of what it leaves, and is one branch, as a ju
 is. *(assumed, §8: that a label on anything but a `for`, a `while` or a `loop` is the compile error
 `label-not-loop`, and a `break` or a `continue` whose label no loop around it carries is
 `unknown-label`; that a label a loop around it carries already, in the function or the lambda it
-stands in, is `duplicate-label`, as C#'s CS0158 refuses a label that shadows one; that a label stands
-on the line of its loop; that a jump with a label crosses nothing a jump without one cannot, so that
-no loop around a lambda is one a jump in the lambda names, and a jump with a label that leaves a
-statement of a `parallel` block is `not supported` (Z1); and that after `break` a name that a loop
-around it carries is the label and any other name starts the value, while after `continue` a name is
-a label)* *(assumed, §8: that a jump with no loop around it in its function or its lambda is
-`break-outside-loop`, with a label or without, and `unknown-label` a jump inside such a loop whose
-label none of them carries)* *(assumed, §8: that a label stands before a `loop` used as a value only as
-the whole value after `name =`, so that elsewhere a value stands, `return outer: loop { ... }`, and
-after `name =` before what is no `loop`, `n = outer: if ...`, the `:` is `syntax`, inside a call's
-parentheses `outer:` names an argument (F12), and a label before a `loop`
-that starts a longer expression, `outer: loop { ... } + 1`, is `label-not-loop`; and that a label may
-share its name with a variable or a function, the name after `break` then being the label, so that
-`break n n` gives the variable's value)* *(assumed, §8: that a `break outer` with no value counts among
-the breaks of the loop it names, `break-value` where the others give values (C11); that a label that
-ends its line is `label-not-loop`; that after the label of a `break` the rest of the statement is its
-value, `break outer(3)` giving 3 and `break outer - 1` giving -1 where `outer` is a function or a
-variable too, while `break outer + 1` and `break outer.x` are `syntax`, as is anything after the label
-of a `continue`, `continue outer 5`; and that the labels of a keyword's template are its loops' as
-written, so that a loop of the use's block that carries one, and the template's loop at a use inside a
-loop that carries its label, are `duplicate-label`, and a jump of the block that names one leaves the
-block from inside a loop of the template, `not supported` (J6))* The build says `not supported` to a
+stands in, is `duplicate-label`, as C#'s CS0158 refuses a label that shadows one (Q9 of the product
+pass of issue 39, comment 7394845821, taken at its default); that a label stands on the line of its
+loop; that a jump with a label crosses nothing a jump without one cannot, so that no loop around a
+lambda is one a jump in the lambda names, and a jump with a label that leaves a statement of a
+`parallel` block is `not supported` (Z1); that a label reaches no further than the function, the
+method, the constructor, the property, the lambda or the `on crash` block its loop stands in, so that
+in such code written inside the loop its name is no label, starts the value after `break` and may be
+the name of a variable or a parameter of that code; and that after `break` a name that a loop around
+it carries is the label and any other name starts the value, while after `continue` a name is a
+label)* A jump with no loop around it in its function or its lambda is `break-outside-loop`, with a
+label or without, and `unknown-label` is a jump inside such a loop whose label none of them carries
+(§8, the owner, 2026-12-04, issue 39, comment 7406616704, Q10, "The build's order, stated").
+
+A label stands before a `loop` used as a value only as the whole value after `name =`. Elsewhere a
+value stands, `return outer: loop { ... }` and `x = 1 + outer: loop { ... }`, the `:` is `syntax`, as
+it is after `name =` before what is no `loop` and its `{` on the label's line, `n = outer: if ...`;
+inside a call's parentheses `outer:` names an argument (F12); and a label before a `loop` that starts
+a longer expression, at the start of a statement or as the value after `name =`,
+`outer: loop { ... } + 1`, is `label-not-loop` (§8, the owner, 2026-12-04, issue 39, comment
+7406616704, Q7a, "Limit in C12, as built"; it turned down a label read wherever a `loop` can start a
+value). A label that shares its name with a variable in scope or a function of the file is
+`label-shares-name` at the label, so that `break n - 1` reads one way (§8, the owner, 2026-12-04, issue
+39, comment 7406616704, Q7b, "Refused, an id of its own"; it turned down the label winning, as the
+build read it before, where `break n - 1` gave -1, and the variable winning). *(assumed, §8: the
+build's reading of Q7b, that a variable declared inside a loop whose label has its name is
+`label-shares-name` at the declaration, and that a field of the instance (K7) and a method of the
+class are no such name, the label then read first after `break`)* A `break outer` with no value counts
+among the breaks of the loop it names, once, `break-value` where the others give values (C11); a label
+alone on its line is `label-not-loop`; after the label of a `break` the rest of the statement is its
+value, `break outer(3)` giving 3, while `break outer + 1` and `break outer.x` are `syntax`, as is
+anything after the label of a `continue`, `continue outer 5`; and the labels of a keyword's template
+are its loops' as written, so that a loop of the use's block that carries one, and the template's loop
+at a use inside a loop that carries its label, are `duplicate-label` (§8, the owner, 2026-12-04, issue
+39, comment 7406616704, Q8, "One id each, with a case"; it turned down leaving them open). The build says `not supported` to a
 jump with a label out of a guarded block (R18) to a loop around the loop the block stands in, and, as
 to a jump without one, to a jump in the block of a
 keyword's use that leaves it from inside a loop of its template (J6).
@@ -1530,6 +1563,7 @@ outer: for i in 1..3 {
 
 Case: [control/label-named-argument.kz](../corpus/control/label-named-argument.kz)
 ```kurz
+// `outer:` in a call's parentheses names an argument, not a label (C12), and `Twice` has no parameter `outer` (F12)
 int Twice(int n) => n * 2
 
 print(Twice(outer: loop {
@@ -1539,32 +1573,17 @@ print(Twice(outer: loop {
 
 Case: [control/label-shared-name.kz](../corpus/control/label-shared-name.kz)
 ```kurz
-// the label wins (C12, assumed: Q7): `break n` names the label `n`, not the variable, so the loop gives no value, and a
-// loop with a label and no break that gives one is `syntax` where it is used as a value; were the variable read, `x` would be 4
+// a label that shares its name with a variable in scope is refused at the label (C12, the owner's Q7b): were it allowed,
+// `break n - 1` could give the loop `n` the value -1 or give it the variable's value less one
 n = 4
 x = n: loop {
-    break n
+    break n - 1
 }
 print(x)
 print(n)
 ```
 
 Case: [control/label-bare-break.kz](../corpus/control/label-bare-break.kz)
-```kurz
-mut n = 0
-total = outer: loop {
-    for i in 1..5 {
-        n = n + i
-        if n > 5 {
-            break outer n
-        }
-        if n == 3 {
-            break outer
-        }
-    }
-}
-print(total)
-```
 
 Case: [control/label-own-line.kz](../corpus/control/label-own-line.kz)
 ```kurz
@@ -1585,6 +1604,49 @@ keyword twice <block body> {
 twice {
     outer: for j in [1] {
         print(j)
+    }
+}
+```
+
+Case: [control/label-break-call.kz](../corpus/control/label-break-call.kz)
+```kurz
+// after the label of a `break` the rest of the statement is its value, so that `break outer(3)` gives the loop `outer` 3 (C12)
+x = outer: loop {
+    loop {
+        break outer(3)
+    }
+}
+print(x)
+```
+
+Case: [control/label-break-operator.kz](../corpus/control/label-break-operator.kz)
+```kurz
+// after the label of a `break` the rest of the statement is its value, and `+ 1` starts none (C12)
+x = outer: loop {
+    loop {
+        break outer + 1
+    }
+}
+print(x)
+```
+
+Case: [control/label-break-member.kz](../corpus/control/label-break-member.kz)
+```kurz
+// after the label of a `break` the rest of the statement is its value, and `.x` starts none (C12)
+x = outer: loop {
+    loop {
+        break outer.x
+    }
+}
+print(x)
+```
+
+Case: [control/label-continue-value.kz](../corpus/control/label-continue-value.kz)
+```kurz
+// a `continue` gives no value, so anything after its label is `syntax` (C12)
+outer: for i in 1..3 {
+    for j in 1..3 {
+        continue outer 5
     }
 }
 ```

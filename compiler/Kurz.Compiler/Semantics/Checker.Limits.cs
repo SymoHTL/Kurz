@@ -12,8 +12,12 @@ namespace Kurz.Compiler.Semantics;
 /// </summary>
 public sealed partial class Checker
 {
-    /// <summary>T19: a limit that a type argument does not meet: the parameter, the name of the interface or the class, which of the two, and the argument.</summary>
-    private readonly record struct UnmetLimit(TypeParameterSymbol Parameter, string Limit, bool Class, KurzType Argument);
+    /// <summary>
+    /// T19: a limit that a type argument does not meet: the parameter, the name of the interface or the class, which of the two, and the
+    /// argument; of <c>Crosses</c>, what the argument reaches that does not cross (<see cref="MeetsCrosses"/>), and the build's limit where
+    /// it crosses only past one, which is <c>not supported</c> (<see cref="ReportUnmet"/>).
+    /// </summary>
+    private readonly record struct UnmetLimit(TypeParameterSymbol Parameter, string Limit, bool Class, KurzType Argument, string? Why = null, string? Unread = null);
 
     /// <summary>
     /// T19, T33: in a copy of a function that reads its type, each parameter and local whose type in the function's text names a type
@@ -57,8 +61,11 @@ public sealed partial class Checker
         _ => false,
     };
 
-    /// <summary>T19: the first limit a type argument does not meet, in the order of the type parameters, the class limit before the interfaces; null where each meets all.</summary>
-    private static UnmetLimit? Unmet(IEnumerable<(TypeParameterSymbol Parameter, KurzType Argument)> pairs)
+    /// <summary>
+    /// T19: the first limit a type argument does not meet, in the order of the type parameters, the class limit before the interfaces and
+    /// <c>Crosses</c> after them; null where each meets all.
+    /// </summary>
+    private UnmetLimit? Unmet(IEnumerable<(TypeParameterSymbol Parameter, KurzType Argument)> pairs)
     {
         foreach (var (parameter, argument) in pairs)
         {
@@ -74,22 +81,73 @@ public sealed partial class Checker
                     return new UnmetLimit(parameter, face.Name, false, argument);
                 }
             }
+
+            if (parameter.Crosses && MeetsCrosses(argument) is var (meets, why, unread) && (!meets || unread is not null))
+            {
+                return new UnmetLimit(parameter, CrossesLimit, false, argument, why, unread);
+            }
         }
 
         return null;
     }
 
     /// <summary>
+    /// U1, T19 (the owner, 2026-12-04, issue 519, comment 7406725057, GA3): whether a type argument meets <c>Crosses</c>, by its structure,
+    /// as Rust's <c>Send</c> is met: a type whose value crosses into an actor with no word (U12, <see cref="CrossingOf"/>), and a type
+    /// parameter whose own limits name <c>Crosses</c>; else what it reaches that needs a word, that never crosses or that is a pointer or a
+    /// view. A type that crosses only past a limit of the build, a handle of section 12 among them, gives that limit, which is <c>not
+    /// supported</c> <i>(assumed: the build's reading)</i>. The error type meets it (E1).
+    /// </summary>
+    private (bool Meets, string? Why, string? Unread) MeetsCrosses(KurzType argument)
+    {
+        if (argument is ErrorType)
+        {
+            return (true, null, null);
+        }
+
+        if (argument is TypeParameterType p)
+        {
+            return (p.Symbol.LimitUnread || p.Symbol.Crosses, null, null);
+        }
+
+        var (kind, why, limit, raw) = CrossingOf(argument);
+        return raw is not null ? (false, $"{raw}, which crosses into no actor (U12, R19, T19)", null)
+            : kind == ActorCrossing.NeedsWord ? (false, $"{why}, and crosses into an actor only with `copy` or `move` (U12, T19)", null)
+            : kind == ActorCrossing.Never ? (false, $"{why}, which no word makes cross into an actor (U12, T19)", null)
+            : (true, null, limit);
+    }
+
+    /// <summary>
+    /// T19: an unmet limit at <paramref name="line"/>, <c>type-mismatch</c> with <see cref="UnmetText"/>, or for an argument of
+    /// <c>Crosses</c> that crosses only past a limit of the build, that limit, <c>not supported</c> (<see cref="MeetsCrosses"/>).
+    /// </summary>
+    private void ReportUnmet(UnmetLimit unmet, int line, string of)
+    {
+        if (unmet.Unread is { } unread)
+        {
+            NotSupported(line, $"{unread}, given to `{unmet.Parameter.Name}` of `{of}`, whose limit `{CrossesLimit}` the build does not meet with it (U12, T19)");
+        }
+        else
+        {
+            Report(ErrorIds.TypeMismatch, line, UnmetText(unmet, of));
+        }
+    }
+
+    /// <summary>
     /// T19: the message of an unmet limit, naming the type, the limit, the parameter and the function or data type that declares it (Q9,
     /// Q16); for a type parameter of the caller, the limit it lacks; for a class limit, that the type does not derive from the class, a
-    /// text of this change's wording.
+    /// text of this change's wording; for <c>Crosses</c>, what the type reaches that does not cross (U1, GA3, this change's wording).
     /// </summary>
     private static string UnmetText(UnmetLimit unmet, string of) =>
         unmet.Argument is TypeParameterType own
             ? $"`{own.Symbol.Name}` has no limit `{unmet.Limit}`, which `{unmet.Parameter.Name}` of `{of}` requires (T19)"
             : unmet.Class
                 ? $"`{unmet.Argument.Text}` does not derive from `{unmet.Limit}`, the limit of `{unmet.Parameter.Name}` of `{of}` (T19)"
-                : $"`{unmet.Argument.Text}` does not implement `{unmet.Limit}`, the limit of `{unmet.Parameter.Name}` of `{of}` (T19)";
+                : unmet.Limit == CrossesLimit && unmet.Unread is null
+                    ? $"`{unmet.Argument.Text}` does not meet `{CrossesLimit}`, the limit of `{unmet.Parameter.Name}` of `{of}`: it reaches {unmet.Why}"
+                    : unmet.Limit == CrossesLimit
+                        ? $"`{unmet.Argument.Text}` crosses into an actor past a limit of the build, {unmet.Unread}, and `{CrossesLimit}` is the limit of `{unmet.Parameter.Name}` of `{of}` (U12, T19)"
+                        : $"`{unmet.Argument.Text}` does not implement `{unmet.Limit}`, the limit of `{unmet.Parameter.Name}` of `{of}` (T19)";
 
     /// <summary>
     /// T19: a call of a method on a value of a type parameter: the methods of the name its limits declare, picked as a call of a name

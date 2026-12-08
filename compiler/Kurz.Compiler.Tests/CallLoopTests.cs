@@ -1475,7 +1475,7 @@ public sealed partial class CallLoopTests(Toolchain toolchain) : IClassFixture<T
                 pub int Get() => 3
             }
 
-            actor Keyed<T> {
+            actor Keyed<T> per node {
                 pub int Get() => 4
             }
 
@@ -1485,7 +1485,7 @@ public sealed partial class CallLoopTests(Toolchain toolchain) : IClassFixture<T
             """;
         var diagnostics = Check(unread).Diagnostics.Sorted;
         Assert.Equal([(DiagnosticKind.NotSupported, 5)], diagnostics.Select(d => (d.Kind, d.Line)));
-        var read = unread.Replace("actor Keyed<T> {", "actor Keyed {", StringComparison.Ordinal);
+        var read = unread.Replace("actor Keyed<T> per node {", "actor Keyed {", StringComparison.Ordinal);
         Assert.Equal([(LintIds.VouchUnneeded, 10)], Diagnostics(read));
         Assert.Equal([(LintIds.VouchUnneeded, 10), (ErrorIds.UnknownName, 11)], Diagnostics(read + "print(nope)\n"));
     }

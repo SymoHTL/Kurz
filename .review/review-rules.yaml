@@ -136,6 +136,14 @@ sections:
         the function emitted before it, or at a line other than the program's statement that queued it, since a refusal
         of the build names the line the emitter stands on
         (knowledge/a-queued-function-carries-the-line-that-queued-it.md).
+      - >-
+        Where this batch shows the runtime or the emitter reading a block that an actor's end frees (its heap, a
+        message in it, the chain of that message) after a wait, a call or a turn of the scheduler that can end the
+        actor, the child of a statement of a parallel block after its one message among them - a read whose comment
+        names nothing that keeps the block there: on worker threads the thread's epoch, the lock of the process or
+        the hold of the actor, and on one thread, where the scheduler runs the actor to its end during the wait,
+        a reply that has no answer yet
+        (knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md).
 
   - name: knowledge and guides
     files: ["knowledge/*", "guides/*", "INDEX.md"]

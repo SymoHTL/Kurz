@@ -534,7 +534,8 @@ public sealed partial class Emitter
     /// block that another value also holds is copied into the statement's heap in the walk's session and the slot's count of it let go of,
     /// so that no count the statement changes is a count another thread reads. An instance of a class with derived classes, a map, a
     /// <c>data</c> block and a <c>weak</c> reference are copied whole, the copy of a <c>weak</c> reference pointing at the copy of its target,
-    /// null where the moved value does not hold its target (U12); the other counted values the default branch would copy whole, a function value,
+    /// null where the moved value does not hold its target (Z5, the owner, 2026-12-04, issue 39, comment 7406616704, Q23 of comment
+    /// 7396567255, "`null`, a rule of Z5"); the other counted values the default branch would copy whole, a function value,
     /// an interface's value and a handle, reach no moved value, since the checker says <c>not supported</c> to a statement that takes one
     /// (Z5, U12).
     /// </summary>

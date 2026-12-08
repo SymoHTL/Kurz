@@ -28,6 +28,12 @@ public sealed partial class Checker
     /// <summary>T19: the names of the generic interfaces, which the checker does not read (K6), so that one named as a limit is refused by its form.</summary>
     private readonly HashSet<string> genericInterfaces = new(StringComparer.Ordinal);
 
+    /// <summary>Section 4: the <c>impl</c> blocks of the file, in the order written, read once every class is resolved (<see cref="DeclareImpls"/>).</summary>
+    private readonly List<TypeDeclaration> impls = [];
+
+    /// <summary>Section 4 with K21: the <c>impl</c> block the build read for a class and a <c>closed</c> interface, whose methods alone implement it.</summary>
+    private readonly Dictionary<(ClassSymbol Class, InterfaceSymbol Face), TypeDeclaration> implBlocks = [];
+
     /// <summary>
     /// K1, K7: a class the checker reads is declared with its methods; one that writes what the checker does not read is <c>not
     /// supported</c> at that line, and its name joins the types the checker does not read, so that a use of it carries nothing more (E1).
@@ -43,6 +49,12 @@ public sealed partial class Checker
         }
 
         var symbol = new ClassSymbol(d.Name, d);
+        foreach (var p in d.TypeParameters)
+        {
+            RefusePreludeTypeParameter(p);
+            symbol.TypeParameters.Add(new TypeParameterSymbol(p.Name, p.Line)); // T19: in scope in the whole declaration (GA2)
+        }
+
         unsupportedBases[d.Name] = "a class a data type names (chapter 7)"; // D6: a data type's base is a data type
         model.RecordClass(d, symbol);
         classes[d.Name] = symbol;
@@ -143,12 +155,23 @@ public sealed partial class Checker
         return null;
     }
 
-    /// <summary>The first part of a class's declaration that the checker does not read, with its line; null where it reads all of it.</summary>
+    /// <summary>
+    /// The first part of a class's declaration that the checker does not read, with its line; null where it reads all of it. Of a generic
+    /// class (T19; the owner, 2026-12-04, issue 519, comment 7406725057, GA2), the parts no answer reaches are refused by their form: a type
+    /// parameter that holds a constant or has a default (T35), a constructor of its body (K14) and a <c>static</c> method (K7)
+    /// <i>(assumed: the build's reading)</i>.
+    /// </summary>
     private static (int Line, string Construct)? UnreadClassPart(TypeDeclaration d)
     {
-        if (d.TypeParameters.Count > 0)
+        var generic = d.TypeParameters.Count > 0;
+        if (d.TypeParameters.FirstOrDefault(p => p.Constant is not null) is { } holding)
         {
-            return (d.Line, "a generic class (T19, chapter 7)");
+            return (holding.Line, "a type parameter that holds a constant, of a class (T35, T19)");
+        }
+
+        if (d.TypeParameters.FirstOrDefault(p => p.Default is not null) is { } defaulted)
+        {
+            return (defaulted.Line, "a default of a type parameter of a class (T35, T19)");
         }
 
         foreach (var member in d.Members ?? [])
@@ -169,6 +192,8 @@ public sealed partial class Checker
                     return (c.Line, $"the modifier `{(c.Modifiers & ~Modifiers.Pub).ToString().ToLowerInvariant()}` of a constructor (K14, F9)");
                 case ConstructorDeclaration c when c.Parameters.FirstOrDefault(p => p.Mut) is { } p:
                     return (p.Line, "a `mut` parameter of a constructor (K14, M7)");
+                case ConstructorDeclaration c when generic:
+                    return (c.Line, "a constructor in the body of a generic class (K14, T19)");
                 case ConstructorDeclaration:
                     break; // K14: read with the class (ResolveConstructors, CheckConstructorBodies)
                 case FunctionDeclaration { Property: true } f when (f.Modifiers & Modifiers.Static) != 0:
@@ -179,6 +204,8 @@ public sealed partial class Checker
                     return (f.Line, $"the modifier `extern` of a {(f.Property ? "property" : "method")} (K7, R16)");
                 case FunctionDeclaration f when f.TypeParameters.Count > 0:
                     return (f.Line, "a method with type parameters of its own (section 4, T19)");
+                case FunctionDeclaration f when generic && (f.Modifiers & Modifiers.Static) != 0:
+                    return (f.Line, "a `static` method of a generic class (K7, T19)");
                 case FunctionDeclaration:
                     break;
                 default:
@@ -188,6 +215,253 @@ public sealed partial class Checker
 
         return null;
     }
+
+    // ---- direct descendants of a `closed` interface (K21) -------------------------------------------------
+
+    /// <summary>
+    /// K21 (§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): an interface that
+    /// names a <c>closed</c> interface after its <c>:</c> extends it and is a direct descendant of it. The build reads one <c>closed</c>
+    /// interface of the file there, after an interface that is not <c>closed</c> itself; a second interface, a type that is no interface, an
+    /// interface that is not <c>closed</c> and a <c>closed</c> interface that extends one are <c>not supported</c>, and arguments after the
+    /// interface are <c>syntax</c>, as after an interface in a class's list (K10).
+    /// </summary>
+    private void ResolveInterfaceBases()
+    {
+        foreach (var symbol in interfaceDeclared)
+        {
+            var bases = symbol.Declaration.Bases;
+            if (bases.Count == 0)
+            {
+                continue;
+            }
+
+            if (bases.Count > 1)
+            {
+                NotSupported(bases[1].Line, $"`{symbol.Name}` extends a second interface, where the build reads one `closed` interface after the `:` of an interface (K21)");
+                continue;
+            }
+
+            var b = bases[0];
+            if (b.Type is not NamedType { TypeArguments.Count: 0 } named || !interfaces.TryGetValue(named.Name, out var face))
+            {
+                var type = Resolve(b.Type); // a name that is no type is `unknown-name` there (V10), and a type the checker does not read carries its own diagnostic
+                if (!Types.IsError(type))
+                {
+                    NotSupported(b.Line, $"`{type}` after the `:` of the interface `{symbol.Name}`, where the build reads a `closed` interface it extends (K21)");
+                }
+
+                continue;
+            }
+
+            if (b.Arguments is not null)
+            {
+                Report(ErrorIds.Syntax, b.Line, $"arguments after the interface `{face.Name}`, which has no constructor to take them, are text no rule gives a meaning (K10, E4)");
+                continue;
+            }
+
+            if (!face.IsClosed)
+            {
+                NotSupported(b.Line, $"`{symbol.Name}` extends `{face.Name}`, which is not `closed`, where the build reads an interface that extends a `closed` one (K21)");
+                continue;
+            }
+
+            if (symbol.IsClosed)
+            {
+                NotSupported(b.Line, $"the `closed` interface `{symbol.Name}` extends `{face.Name}`, where the build reads an extending interface that is not `closed` (K21)");
+                continue;
+            }
+
+            symbol.Base = face;
+            face.ExtendedBy.Add(symbol);
+        }
+    }
+
+    /// <summary>
+    /// K21: a class that names an interface which extends a <c>closed</c> one implements that <c>closed</c> interface too in the build, by
+    /// naming it, through a base or by an <c>impl</c> block; one that does not, and an actor that names such an interface, are <c>not
+    /// supported</c> at the interface it names, so that each value of the extending interface reaches a <c>match</c> over the
+    /// <c>closed</c> one through a class the arm of the extending interface tests.
+    /// </summary>
+    private void RefuseUnnamedBases()
+    {
+        foreach (var symbol in classDeclared)
+        {
+            foreach (var face in symbol.Interfaces.Where(f => f.Base is not null))
+            {
+                var line = symbol.Declaration.Bases.FirstOrDefault(b => b.Type is NamedType n && n.Name == face.Name)?.Line ?? symbol.Line;
+                if (symbol.IsActor)
+                {
+                    NotSupported(line, $"the actor `{symbol.Name}` names `{face.Name}`, which extends the `closed` `{face.Base!.Name}`, where the build reads a class that names it (K21, U1)");
+                }
+                else if (!symbol.Implements(face.Base!))
+                {
+                    NotSupported(line, $"`{symbol.Name}` names `{face.Name}` and does not implement `{face.Base!.Name}`, the `closed` interface `{face.Name}` extends, where the build reads a class that names both (K21)");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// §4 with K21 (the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): an <c>impl</c>
+    /// block of a <c>closed</c> interface for a class makes the class a direct descendant of the interface, an arm of it, as a class that
+    /// names the interface is; its methods implement the interface's and nothing else. The build reads the narrowest form of it
+    /// (<see cref="ReadImpl"/>); what it does not read is <c>not supported</c> at its line, and the block adds nothing (E1).
+    /// </summary>
+    private void DeclareImpls()
+    {
+        foreach (var d in impls)
+        {
+            if (ReadImpl(d) is not { } read)
+            {
+                continue;
+            }
+
+            var (symbol, face) = read;
+            symbol.Interfaces.Add(face);
+            implBlocks[(symbol, face)] = d;
+            foreach (var f in (d.Members ?? []).OfType<FunctionDeclaration>())
+            {
+                var method = new FunctionSymbol(f.Name, f) { Owner = symbol, ImplFace = face };
+                model.RecordFunction(f, method);
+                if (!symbol.Methods.TryGetValue(f.Name, out var list))
+                {
+                    list = [];
+                    symbol.Methods[f.Name] = list;
+                }
+
+                list.Add(method);
+            }
+        }
+    }
+
+    /// <summary>
+    /// §4 with K21: the class and the interface of an <c>impl</c> block the build reads, null where it is <c>not supported</c>, said at its
+    /// line: a modifier before it; an interface that is not <c>closed</c>, a type that is no interface among them; a type after <c>for</c>
+    /// that is no class of the file, an actor among them, or a class with a base or with classes derived from it; a class that implements the interface already,
+    /// by naming it, through a base or by another block (§4: the whole-program build refuses two declarations of one pair); a member that
+    /// is no method, a method with a modifier other than <c>pub</c>, type parameters of its own or a default; a method whose name the
+    /// interface does not declare, and one whose name a member of the class has.
+    /// </summary>
+    private (ClassSymbol Class, InterfaceSymbol Face)? ReadImpl(TypeDeclaration d)
+    {
+        if (d.Modifiers != Modifiers.None)
+        {
+            NotSupported(d.Line, $"the modifier `{d.Modifiers.ToString().ToLowerInvariant().Replace(", ", " ", StringComparison.Ordinal)}` before an `impl` block (§4)");
+            return null;
+        }
+
+        var faceType = Resolve(d.Bases[0].Type);
+        if (faceType is not InterfaceType { Symbol: var face })
+        {
+            if (!Types.IsError(faceType))
+            {
+                NotSupported(d.Line, $"an `impl` block of `{faceType}`, which is no interface (§4)");
+            }
+
+            return null;
+        }
+
+        if (!face.IsClosed)
+        {
+            NotSupported(d.Line, $"an `impl` block of `{face.Name}`, which is not `closed`, where the build reads one of a `closed` interface (§4, K21)");
+            return null;
+        }
+
+        var target = Resolve(d.Target!);
+        if (Types.IsError(target))
+        {
+            return null;
+        }
+
+        if (target is not ClassType { Symbol: var symbol } || !InFolder(symbol) || symbol.IsActor)
+        {
+            NotSupported(d.Line, $"an `impl` block of `{face.Name}` for `{target}`, where the build reads one for a class of the file (§4, K21)");
+            return null;
+        }
+
+        if (symbol.Base is not null || symbol.Derived)
+        {
+            NotSupported(d.Line, $"an `impl` block of `{face.Name}` for `{symbol.Name}`, a class with a base or with classes derived from it, where the build reads one for a class outside a chain of bases (§4, K21)");
+            return null;
+        }
+
+        if (symbol.Implements(face))
+        {
+            NotSupported(d.Line, $"an `impl` block of `{face.Name}` for `{symbol.Name}`, which implements `{face.Name}` already, where the build reads one declaration of the pair (§4, K21)");
+            return null;
+        }
+
+        foreach (var member in d.Members ?? [])
+        {
+            switch (member)
+            {
+                case FunctionDeclaration f when f.Property || (f.Modifiers & ~Modifiers.Pub) != 0 || f.TypeParameters.Count > 0 || f.Parameters.Any(p => p.Default is not null):
+                    NotSupported(f.Line, $"`{f.Name}` of the `impl` block of `{face.Name}` for `{symbol.Name}`, where the build reads a method with no modifier but `pub`, no type parameters and no default (§4, K21)");
+                    return null;
+                case FunctionDeclaration f when face.Methods.All(m => m.Name != f.Name):
+                    NotSupported(f.Line, $"`{f.Name}`, which `{face.Name}` does not declare, in the `impl` block of `{face.Name}` for `{symbol.Name}` (§4, K21)");
+                    return null;
+                case FunctionDeclaration f when symbol.Field(f.Name) is not null || symbol.StaticField(f.Name) is not null || symbol.Methods.ContainsKey(f.Name):
+                    NotSupported(f.Line, $"`{f.Name}` of the `impl` block of `{face.Name}` beside the member `{f.Name}` of `{symbol.Name}` (§4, K21)");
+                    return null;
+                case FunctionDeclaration:
+                    break;
+                default:
+                    NotSupported(member.Line, $"a member of the `impl` block of `{face.Name}` for `{symbol.Name}` that is no method (§4, K21)");
+                    return null;
+            }
+        }
+
+        return (symbol, face);
+    }
+
+    /// <summary>Section 4 with K21: the interface of the <c>impl</c> block whose method is being checked, with its class; null outside one.</summary>
+    private (ClassSymbol Class, InterfaceSymbol Face)? CurrentImpl()
+    {
+        for (var f = frame; f is not null; f = f.Outer)
+        {
+            if (f.Impl is not null)
+            {
+                return f.Impl;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The interface of an <c>impl</c> block for <paramref name="symbol"/> that holds a method named <paramref name="name"/>; null where none does.</summary>
+    private static InterfaceSymbol? ImplFaceOf(ClassSymbol symbol, string name) =>
+        symbol.Methods.TryGetValue(name, out var list) ? list.FirstOrDefault(m => m.ImplFace is not null)?.ImplFace : null;
+
+    /// <summary>
+    /// §4 with K21: a name read alone that the build does not read, said <c>not supported</c>: inside a method of an <c>impl</c> block, a
+    /// member of its class, which reads the instance; inside a method of a class, a method of an <c>impl</c> block for it, which a value of
+    /// the interface calls. True where it was said.
+    /// </summary>
+    private bool ImplNameRead(string name, int line)
+    {
+        if (CurrentImpl() is { } impl && (impl.Class.Field(name) is not null || impl.Class.StaticField(name) is not null || impl.Class.Methods.ContainsKey(name)))
+        {
+            NotSupported(line, $"`{name}`, a member of `{impl.Class.Name}`, in a method of the `impl` block of `{impl.Face.Name}` for it, which reads no instance in the build (§4, K21)");
+            return true;
+        }
+
+        if (CurrentClass() is { } c && ImplFaceOf(c, name) is { } face)
+        {
+            NotSupported(line, OnTheClass(name, face, c));
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>§4 with K21: the text of <c>not supported</c> for a method of an <c>impl</c> block read on its class, not through its interface.</summary>
+    private static string OnTheClass(string name, InterfaceSymbol face, ClassSymbol symbol) =>
+        $"`{name}` of the `impl` block of `{face.Name}` for `{symbol.Name}`, called on `{symbol.Name}`, where the build calls it through `{face.Name}` alone (§4, K21)";
+
+    /// <summary>K21: the text of <c>not supported</c> for a method of a <c>closed</c> interface read through an interface that extends it.</summary>
+    private static string ThroughExtending(string name, InterfaceSymbol face) =>
+        $"`{name}` of `{face.Base!.Name}`, read through `{face.Name}`, the interface that extends it, where the build reads it on a value of `{face.Base.Name}` (K21)";
 
     // ---- weak (R3, R5) -----------------------------------------------------------------------------------
 
@@ -258,6 +532,21 @@ public sealed partial class Checker
         }
 
         symbol.Resolved = true;
+        var outerContext = typeContext;
+        try
+        {
+            typeContext = symbol.IsGeneric ? symbol.TypeParameters : null; // T19: the class's own, in its whole declaration
+            ResolveClassIn(symbol);
+        }
+        finally
+        {
+            typeContext = outerContext;
+        }
+    }
+
+    /// <summary>K1, K6, K7: <see cref="ResolveClass"/> with the class's type parameters in scope.</summary>
+    private void ResolveClassIn(ClassSymbol symbol)
+    {
         var d = symbol.Declaration;
         classesResolving.Add(symbol);
         var baseSpecifier = ResolveClassBase(symbol);
@@ -670,6 +959,14 @@ public sealed partial class Checker
                 continue;
             }
 
+            if (b.Type is NamedType { Name: var name } && classes.TryGetValue(name, out var chained) && !chained.IsActor && (chained.IsGeneric || symbol.IsGeneric))
+            {
+                // T19 with K6: a chain of a generic class, which no answer reaches (the owner, 2026-12-04, issue 519, comment 7406725057),
+                // refused by its form (assumed: the build's reading)
+                NotSupported(b.Line, chained.IsGeneric ? $"the generic class `{name}` as a base (K6, T19)" : $"a base class of the generic class `{symbol.Name}` (K6, T19)");
+                continue;
+            }
+
             if (b.Type is not NamedType { TypeArguments.Count: 0 } named || !classes.TryGetValue(named.Name, out var baseSymbol))
             {
                 var type = Resolve(b.Type); // a name that is no type is `unknown-name` there (V10), and an interface the checker does not read was said `not supported` at its declaration
@@ -763,7 +1060,9 @@ public sealed partial class Checker
                     Report(ErrorIds.Syntax, d.Line, "`naked` stands before a function at the top level of a file alone (R12; E4)");
                 }
 
+                typeContext = symbol.IsGeneric ? symbol.TypeParameters : null; // T19: the class's own
                 ResolveTypes(method, d);
+                typeContext = null;
                 if (method.IsProperty && (Types.IsVoid(method.ReturnType) || method.ReturnType is UnionType u && Types.NonNull(u) is null))
                 {
                     // K7: a read gives a value; a `void` success (O10) and cases beside the success (O2) are section 14's, open
@@ -783,6 +1082,11 @@ public sealed partial class Checker
             }
         }
 
+        foreach (var symbol in classDeclared.Where(c => c.IsGeneric))
+        {
+            symbol.Refill(); // T19: an instance named before the class's fields and methods were resolved takes them now
+        }
+
         foreach (var symbol in classDeclared)
         {
             foreach (var method in symbol.Methods.Values.SelectMany(list => list))
@@ -798,6 +1102,11 @@ public sealed partial class Checker
 
         foreach (var symbol in classDeclared)
         {
+            if (symbol.IsActor && symbol.IsGeneric)
+            {
+                CheckGenericMessages(symbol); // U1, GA1, GA7: before the interface's errors
+            }
+
             CheckImplementations(symbol);
             if (symbol.IsActor)
             {
@@ -821,6 +1130,16 @@ public sealed partial class Checker
     {
         foreach (var face in symbol.Interfaces)
         {
+            // §4 with K21: the methods of an `impl` block implement its interface alone, and the interface of one the class's own methods
+            var block = implBlocks.GetValueOrDefault((symbol, face));
+            if (block is not null && symbol.Methods.Values.SelectMany(list => list).FirstOrDefault(x => ReferenceEquals(x.ImplFace, face)
+                && !Types.IsError(x.ReturnType) && x.Parameters.All(p => !Types.IsError(p.Type))
+                && !face.Methods.Any(m => m.Name == x.Name && SameParameters(x, m) && SameMut(x, m) && Types.Same(x.ReturnType, m.ReturnType))) is { } extra)
+            {
+                NotSupported(extra.Line, $"`{extra.Name}` of the `impl` block of `{face.Name}` for `{symbol.Name}`, whose signature no method of `{face.Name}` has (§4, K21)");
+                continue;
+            }
+
             foreach (var m in face.Methods)
             {
                 if (Types.IsError(m.ReturnType) || m.Parameters.Any(p => Types.IsError(p.Type)))
@@ -829,6 +1148,7 @@ public sealed partial class Checker
                 }
 
                 var candidates = symbol.Chain.SelectMany(c => c.Methods.TryGetValue(m.Name, out var list) ? list : [])
+                    .Where(x => ReferenceEquals(x.ImplFace, block is null ? null : face))
                     .Where(x => !x.IsProperty && !x.IsStatic && SameParameters(x, m) && SameMut(x, m) && x.TypeParameters.Count == 0 && Types.Same(x.ReturnType, m.ReturnType)).ToList();
                 var own = candidates.FirstOrDefault(x => ReferenceEquals(x.Owner, symbol));
                 var found = own ?? candidates.FirstOrDefault(x => (x.Declaration!.Modifiers & Modifiers.Pub) != 0);
@@ -841,6 +1161,12 @@ public sealed partial class Checker
                 if (found is null)
                 {
                     var signature = $"{m.ReturnType} {m.Name}({string.Join(", ", m.Parameters.Select(p => (p.Mut ? "mut " : "") + p.Type))})";
+                    if (block is not null)
+                    {
+                        NotSupported(block.Line, $"the `impl` block of `{face.Name}` for `{symbol.Name}` without a `pub` method `{signature}`, where the build reads one that holds every method of the interface (§4, K21)");
+                        continue;
+                    }
+
                     Report(ErrorIds.MissingMember, symbol.Line, $"`{symbol.Name}` names `{face.Name}` and has no `pub` method `{signature}`, its own or inherited (K7)");
                     continue;
                 }
@@ -984,7 +1310,7 @@ public sealed partial class Checker
     {
         foreach (var symbol in classDeclared)
         {
-            frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = symbol.Line };
+            frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = symbol.Line, TypeParameters = symbol.TypeParameters };
             foreach (var slot in symbol.Constructor.Where(s => ReferenceEquals(s.Owner, symbol)))
             {
                 if (slot.Declaration.Default is not null)
@@ -1035,7 +1361,7 @@ public sealed partial class Checker
             foreach (var field in symbol.Fields.Where(f => f.Body?.Value is not null))
             {
                 receiver ??= new VariableSymbol("this", new ClassType(symbol), false, VariableKind.Parameter, symbol.Line) { Read = true };
-                frame = new Frame { ReturnType = Types.Void, Line = field.Line, Reserved = reservedTopLevel, Class = symbol, Initializing = field };
+                frame = new Frame { ReturnType = Types.Void, Line = field.Line, Reserved = reservedTopLevel, Class = symbol, Initializing = field, TypeParameters = symbol.TypeParameters };
                 frame.Scope.Variables[receiver.Name] = receiver;
                 var value = field.Body!.Value!;
                 var t = CheckExpression(value, field.Type, keepCases: Types.KeepsCases(field.Type));
@@ -1073,7 +1399,7 @@ public sealed partial class Checker
         {
             foreach (var method in symbol.Methods.Values.SelectMany(list => list))
             {
-                frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = method.Line, Class = symbol, Static = method.IsStatic };
+                frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = method.Line, Class = symbol, Static = method.IsStatic, TypeParameters = symbol.TypeParameters };
                 if (!method.IsStatic)
                 {
                     // K7: the members of the instance are read through `this`, as in the body, so that a read of one types and is no constant
@@ -1100,11 +1426,16 @@ public sealed partial class Checker
             foreach (var method in symbol.Methods.Values.SelectMany(list => list))
             {
                 var d = method.Declaration!;
-                frame = new Frame { ReturnType = method.ReturnType, Line = d.Line, Reserved = reservedTopLevel, Class = symbol, Static = method.IsStatic };
+                var impl = method.ImplFace is { } face ? (symbol, face) : ((ClassSymbol, InterfaceSymbol)?)null;
+                frame = new Frame { ReturnType = method.ReturnType, Line = d.Line, Reserved = reservedTopLevel, Class = impl is null ? symbol : null, Impl = impl, Static = method.IsStatic, TypeParameters = symbol.TypeParameters };
                 if (!method.IsStatic)
                 {
                     var receiver = new VariableSymbol("this", new ClassType(symbol), false, VariableKind.Parameter, d.Line) { Read = true };
-                    frame.Scope.Variables[receiver.Name] = receiver;
+                    if (impl is null)
+                    {
+                        frame.Scope.Variables[receiver.Name] = receiver; // §4 with K21: a method of an `impl` block takes the instance and reads none in the build (CheckThis)
+                    }
+
                     model.RecordThis(method, receiver);
                 }
                 foreach (var (p, node) in method.Parameters.Zip(d.Parameters))
@@ -1240,7 +1571,8 @@ public sealed partial class Checker
     /// that no method nearer the class has the parameter types of, so that an override stands for what it overrides; null where the
     /// chain has none.
     /// </summary>
-    private static List<FunctionSymbol>? MethodsOf(ClassSymbol symbol, string name) => NearestMethods(symbol.Chain.Select(c => c.Methods), name);
+    private static List<FunctionSymbol>? MethodsOf(ClassSymbol symbol, string name) =>
+        NearestMethods(symbol.Chain.Select(c => c.Methods), name) is { } found && found.Where(f => f.ImplFace is null).ToList() is { Count: > 0 } own ? own : null; // §4 with K21: a method of an `impl` block is called through its interface alone (ImplNameRead)
 
     /// <summary>
     /// K7, D16: of the tables of methods of a type and of each base up its chain, in that order, the methods of a name: each one that no
@@ -1317,7 +1649,8 @@ public sealed partial class Checker
 
     /// <summary>K7, V9, D16: inside a method of a class or of a data type, whether a name is a member of its type, which a declaration of the name would hide.</summary>
     private bool IsMemberName(string name) =>
-        (CurrentClass() is { } c && (c.Field(name) is not null || c.StaticField(name) is not null || MethodsOf(c, name) is not null))
+        (CurrentClass() is { } c && (c.Field(name) is not null || c.StaticField(name) is not null || c.Chain.Any(x => x.Methods.ContainsKey(name))))
+        || (CurrentImpl() is { } impl && (impl.Class.Field(name) is not null || impl.Class.StaticField(name) is not null || impl.Class.Methods.ContainsKey(name))) // §4 with K21: the class's members, which the method of its `impl` block reads none of
         || (CurrentData() is { } d && (d.Field(name) is not null || BodyDeclares(d, name))) // D16: a data type's fields and methods and its bases', as a class's
         || (CurrentUnion() is { } u && UnionDeclares(u, name)); // D24: a named union's methods
 
@@ -1327,6 +1660,12 @@ public sealed partial class Checker
         if (checking?.DataField is not null)
         {
             Report(ErrorIds.UnknownName, t.Line, "a field's default reads no `this`: its value is being built (D16, K7, V10)");
+            return Typed.Error;
+        }
+
+        if (CurrentImpl() is { } impl)
+        {
+            NotSupported(t.Line, $"`this` in a method of the `impl` block of `{impl.Face.Name}` for `{impl.Class.Name}`, which reads no instance in the build (§4, K21)");
             return Typed.Error;
         }
 
@@ -1601,6 +1940,12 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
+        if (ImplFaceOf(type.Symbol, member) is { } face)
+        {
+            NotSupported(line, OnTheClass(member, face, type.Symbol));
+            return Typed.Error;
+        }
+
         Report(ErrorIds.UnknownName, line, $"`{type.Symbol.Name}` has no member `{member}` (V10)");
         return Typed.Error;
     }
@@ -1622,11 +1967,11 @@ public sealed partial class Checker
 
     /// <summary>F9: whether a field of <paramref name="owner"/> is visible at the place the checker reads: one with <c>pub</c>, any inside its class, and one marked <c>internal</c> in the folder that declares its class.</summary>
     private bool Visible(FieldSymbol field, ClassSymbol owner) =>
-        field.IsPub || ReferenceEquals(CurrentClass(), owner) || (field.IsInternal && InFolder(owner));
+        field.IsPub || ReferenceEquals(CurrentClass(), owner.Declared) || (field.IsInternal && InFolder(owner)); // T19: inside a generic class, an instance of it is its own
 
     /// <summary>F9: a method without <c>pub</c> is private to its class, one marked <c>internal</c> to the folder that declares its class, and one with <c>prot</c> visible in the classes derived from it too; a call of it from elsewhere is <c>not-visible</c>.</summary>
     private bool Visible(FunctionSymbol method) =>
-        (method.Declaration!.Modifiers & Modifiers.Pub) != 0 || ReferenceEquals(CurrentClass(), method.Owner)
+        (method.Declaration!.Modifiers & Modifiers.Pub) != 0 || ReferenceEquals(CurrentClass(), method.Owner?.Declared)
         || ((method.Declaration.Modifiers & Modifiers.Prot) != 0 && CurrentClass() is { } current && current.HasBaseOrIs(method.Owner!))
         || ((method.Declaration.Modifiers & Modifiers.Internal) != 0 && InFolder(method.Owner!));
 
@@ -1677,6 +2022,10 @@ public sealed partial class Checker
             {
                 ClassMember(type, m.Member, m.Line); // K19: a `static` field reached through an instance
             }
+            else if (ImplFaceOf(type.Symbol, m.Member) is { } face)
+            {
+                NotSupported(m.Line, OnTheClass(m.Member, face, type.Symbol));
+            }
             else
             {
                 Report(ErrorIds.UnknownName, m.Line, $"`{type.Symbol.Name}` has no method `{m.Member}` (V10)");
@@ -1706,6 +2055,12 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
+        if (face.Symbol.Base is { } closed && closed.Methods.Any(f => f.Name == member))
+        {
+            NotSupported(line, ThroughExtending(member, face.Symbol));
+            return Typed.Error;
+        }
+
         Report(ErrorIds.UnknownName, line, $"`{face.Symbol.Name}` has no member `{member}` (V10)");
         return Typed.Error;
     }
@@ -1716,7 +2071,15 @@ public sealed partial class Checker
         var methods = face.Symbol.Methods.Where(f => f.Name == m.Member).ToList();
         if (methods.Count == 0)
         {
-            Report(ErrorIds.UnknownName, m.Line, $"`{face.Symbol.Name}` has no method `{m.Member}` (V10)");
+            if (face.Symbol.Base is { } closed && closed.Methods.Any(f => f.Name == m.Member))
+            {
+                NotSupported(m.Line, ThroughExtending(m.Member, face.Symbol));
+            }
+            else
+            {
+                Report(ErrorIds.UnknownName, m.Line, $"`{face.Symbol.Name}` has no method `{m.Member}` (V10)");
+            }
+
             CheckArgumentsLoosely(c);
             return Typed.Error;
         }
@@ -1751,7 +2114,7 @@ public sealed partial class Checker
         var typed = ResolveCall(seen, c, expected, out picked, CallKind.Method);
 
         if (picked is not null && receiver is not null && (picked.Declaration!.Modifiers & (Modifiers.Pub | Modifiers.Prot)) == Modifiers.Prot
-            && !ReferenceEquals(CurrentClass(), picked.Owner) && !receiver.Symbol.HasBaseOrIs(CurrentClass()!))
+            && !ReferenceEquals(CurrentClass(), picked.Owner?.Declared) && !receiver.Symbol.HasBaseOrIs(CurrentClass()!))
         {
             NotSupported(line, $"the `prot` method `{picked.Name}` called through {Types.A(receiver)}, which is not the calling class or derived from it (F9)");
             return Typed.Error;
@@ -1797,6 +2160,11 @@ public sealed partial class Checker
     /// </summary>
     private Typed CheckClassConstruction(ClassSymbol symbol, CallExpression c, KurzType? expected, ClassSymbol? insideOf = null, bool primaryOnly = false)
     {
+        if (symbol.IsGeneric)
+        {
+            return CheckGenericConstruction(symbol, c, expected);
+        }
+
         var candidates = new List<Candidate>();
         if (symbol.Declaration.PrimaryConstructor is not null || symbol.Constructors.Count == 0)
         {
@@ -1828,6 +2196,68 @@ public sealed partial class Checker
 
         var made = new ClassType(symbol);
         model.RecordCall(c, new CallInfo(CallKind.ClassNew, null, null, made, NoMap, picked.Binding, picked.Slots.Count, made) { Constructor = constructor });
+        return new Typed(made);
+    }
+
+    /// <summary>
+    /// T19, T34: a generic class whose members name it with ever larger type arguments, <c>Node&lt;List&lt;T&gt;&gt;</c> in
+    /// <c>Node&lt;T&gt;</c>, past the instances the build makes of one class, is <c>not supported</c> at its declaration (assumed: the
+    /// build's reading, as T34 refuses a function's growing type argument).
+    /// </summary>
+    private void RefuseRunawayClasses()
+    {
+        foreach (var symbol in classDeclared.Where(c => c.Runaway))
+        {
+            NotSupported(symbol.Line, $"the generic class `{symbol.Name}`, whose members name it with ever larger type arguments (T19, T34)");
+        }
+    }
+
+    /// <summary>
+    /// T19, K1, U2: an instance of a generic class or the state of a generic actor made by its name, read as a generic data type's
+    /// construction is (D2, T19): its type arguments
+    /// written, <c>Box&lt;int&gt;(5)</c>, or inferred from the arguments as T27 infers a function's, <c>Box(5)</c> (the owner, 2026-12-04,
+    /// issue 519, comment 7406725057, GA5), each meeting its limits at the call, and the instance for them made (GA2). A generic class has
+    /// its primary constructor alone (<see cref="UnreadClassPart"/>).
+    /// </summary>
+    private Typed CheckGenericConstruction(ClassSymbol symbol, CallExpression c, KurzType? expected)
+    {
+        var slots = symbol.Constructor.Select(s => new Slot(s.Declaration.Name, s.Field.Type, false, s.Declaration.Default is not null, symbol.TypeParameters.Any(p => Types.Mentions(s.Field.Type, p)))).ToList();
+        var candidate = new Candidate { Slots = slots, TypeParameters = symbol.TypeParameters, Result = Types.Void, Of = symbol.Name }; // the result is built below from the type arguments
+        if (c.TypeArguments.Count > 0)
+        {
+            if (c.TypeArguments.Count != symbol.TypeParameters.Count)
+            {
+                Report(ErrorIds.Syntax, c.Line, $"`{symbol.Name}` takes {symbol.TypeParameters.Count} type arguments (T19; E4 for another count)");
+                CheckArgumentsLoosely(c);
+                return Typed.Error;
+            }
+
+            var written = c.TypeArguments.Select(t => ResolveTypeArgument(t, $"`{symbol.Name}`")).ToList();
+            if (WeakUnread(c.Line, $"a type argument of {(symbol.IsActor ? "an actor" : "a class")}", [.. written]))
+            {
+                CheckArgumentsLoosely(c);
+                return Typed.Error;
+            }
+
+            candidate.Map = symbol.TypeParameters.Zip(written).ToDictionary(p => p.First, p => p.Second);
+            candidate.WrittenTypeArguments = WrittenTypeArguments(c, symbol.TypeParameters, written); // T19, T33 (Q8, Q22)
+        }
+
+        var typed = Call([candidate], c, expected);
+        if (typed.IsError)
+        {
+            return typed;
+        }
+
+        var arguments = symbol.TypeParameters.Select(p => candidate.Map.TryGetValue(p, out var t) ? t : Types.Error).ToList();
+        if (arguments.Any(Types.IsError))
+        {
+            return Typed.Error;
+        }
+
+        var made = new ClassType(symbol.Instance(arguments));
+        model.RecordCall(c, new CallInfo(CallKind.ClassNew, null, null, made, candidate.Map, candidate.Binding, candidate.Slots.Count, made));
+        RecordWritten(c, candidate, new ClassType(symbol)); // T19, T33 (Q22)
         return new Typed(made);
     }
 

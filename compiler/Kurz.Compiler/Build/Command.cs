@@ -24,7 +24,10 @@ namespace Kurz.Compiler.Build;
 /// <c>-o</c> says, written over an executable that is there; it refuses to write over the source or a directory. A program the
 /// compiler refuses gets its lines on standard error, <c>hello.kz:3: &lt;id&gt;: &lt;text&gt;</c> or
 /// <c>hello.kz:3: not supported: &lt;text&gt;</c>, and no executable; that, and every failure of the command's own, exits with 1. The
-/// command grants a program neither <c>raw</c> nor <c>native</c> (R7, R16). <c>kurz run [--release] [--lines] [--cpu name] file.kz</c> builds the file
+/// command grants a program neither <c>raw</c> nor <c>native</c> (R7, R16). With <c>--warnings-as-errors</c>, on <c>build</c>, <c>run</c>,
+/// <c>exec</c> and <c>test</c>, a lint no mark silences (E5) fails the build as an error does: its line is written as an error's,
+/// <c>hello.kz:3: md5-insecure: &lt;text&gt;</c>, no program is built and the command exits with 1 (E8; section 12, the owner, 2026-12-04,
+/// issue 736, comment 7407329705, "One flag for every lint" and "--warnings-as-errors"). <c>kurz run [--release] [--lines] [--cpu name] file.kz</c> builds the file
 /// and runs it, and <c>kurz exec [--release] [--lines] [--cpu name] "program text"</c> builds its argument, whose lines are named <c>exec</c>, and runs
 /// it, each in a place of its own (<see cref="Place"/>), which it removes after the run, with the places a run cut short left removed at its
 /// start; the program takes the words after <c>--</c> and the command's streams (<see cref="Processes.Run"/>), and the command ends with the
@@ -36,9 +39,10 @@ namespace Kurz.Compiler.Build;
 public static class Command
 {
     /// <summary>What the command prints for a command line it cannot read.</summary>
-    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] <file.kz> [-o <output>]\n"
-        + "       kurz run [--release] [--lines] [--cpu <name>] <file.kz> [-- <argument>...]\n       kurz exec [--release] [--lines] [--cpu <name>] \"<program text>\" [-- <argument>...]\n"
-        + "       kurz test [--release] [--lines] [--cpu <name>] [--seed <N>] <file.kz>\n"
+    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-o <output>]\n"
+        + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
+        + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
+        + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
         + "       run and exec pass the words after -- to the program\n";
 
     private const string OnThePath = " on the path";
@@ -116,6 +120,7 @@ public static class Command
     {
         var release = false;
         var lines = false;
+        var fatal = false;
         string? cpu = null;
         string? sourcePath = null;
         string? outputPath = null;
@@ -128,6 +133,9 @@ public static class Command
                     break;
                 case "--lines" when !lines:
                     lines = true;
+                    break;
+                case "--warnings-as-errors" when !fatal:
+                    fatal = true;
                     break;
                 case "--cpu" when cpu is null && i + 1 < arguments.Count:
                     cpu = arguments[++i];
@@ -176,7 +184,7 @@ public static class Command
             return 1;
         }
 
-        if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), error) is not { } program)
+        if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error) is not { } program)
         {
             return 1;
         }
@@ -203,6 +211,7 @@ public static class Command
     {
         var release = false;
         var lines = false;
+        var fatal = false;
         string? cpu = null;
         string? sourcePath = null;
         var (own, program) = AtDashes(arguments);
@@ -216,6 +225,9 @@ public static class Command
                 case "--lines" when !lines:
                     lines = true;
                     break;
+                case "--warnings-as-errors" when !fatal:
+                    fatal = true;
+                    break;
                 case "--cpu" when cpu is null && i + 1 < own.Count:
                     cpu = own[++i];
                     break;
@@ -227,7 +239,7 @@ public static class Command
             }
         }
 
-        return sourcePath is null ? Usage1(error) : BuildAndRun(() => Read(sourcePath, error), program, release, lines, cpu, error, find, host, places);
+        return sourcePath is null ? Usage1(error) : BuildAndRun(() => Read(sourcePath, error), program, release, lines, cpu, fatal, error, find, host, places);
     }
 
     /// <summary>
@@ -246,6 +258,7 @@ public static class Command
     {
         var release = false;
         var lines = false;
+        var fatal = false;
         string? cpu = null;
         ulong? seed = null;
         string? sourcePath = null;
@@ -258,6 +271,9 @@ public static class Command
                     break;
                 case "--lines" when !lines && sourcePath is null:
                     lines = true;
+                    break;
+                case "--warnings-as-errors" when !fatal && sourcePath is null:
+                    fatal = true;
                     break;
                 case "--cpu" when cpu is null && sourcePath is null && i + 1 < arguments.Count:
                     cpu = arguments[++i];
@@ -291,7 +307,7 @@ public static class Command
             return 1;
         }
 
-        return BuildAndRun(() => Read(sourcePath, error), [], release, lines, cpu, error, find, host, places, tests: true, drawn);
+        return BuildAndRun(() => Read(sourcePath, error), [], release, lines, cpu, fatal, error, find, host, places, tests: true, drawn);
     }
 
     /// <summary>
@@ -316,6 +332,7 @@ public static class Command
     {
         var release = false;
         var lines = false;
+        var fatal = false;
         string? cpu = null;
         var (own, program) = AtDashes(arguments);
         for (var i = 0; i < own.Count; i++)
@@ -328,11 +345,14 @@ public static class Command
                 case "--lines" when !lines:
                     lines = true;
                     break;
+                case "--warnings-as-errors" when !fatal:
+                    fatal = true;
+                    break;
                 case "--cpu" when cpu is null && i + 2 < own.Count:
                     cpu = own[++i];
                     break;
-                case var text when i == own.Count - 1 && text is not ("--release" or "--lines" or "--cpu"):
-                    return BuildAndRun(() => SourceText.FromString("exec", text), program, release, lines, cpu, error, find, host, places);
+                case var text when i == own.Count - 1 && text is not ("--release" or "--lines" or "--cpu" or "--warnings-as-errors"):
+                    return BuildAndRun(() => SourceText.FromString("exec", text), program, release, lines, cpu, fatal, error, find, host, places);
                 default:
                     return Usage1(error);
             }
@@ -352,9 +372,10 @@ public static class Command
     /// Builds the program <paramref name="read"/> reads, a file or <c>exec</c>'s text, into a place of its own and runs it with
     /// <paramref name="program"/> as its arguments; the program's exit code, or 1 where it was refused or the command failed. The
     /// places a run cut short left are removed at the start, before the build. Where <paramref name="tests"/> holds, the build runs the
-    /// program's tests (<c>kurz test</c>) under the seed <paramref name="seed"/> (Y11).
+    /// program's tests (<c>kurz test</c>) under the seed <paramref name="seed"/> (Y11); where <paramref name="fatal"/> holds, a lint fails
+    /// the build as an error does (E8).
     /// </summary>
-    private static int BuildAndRun(Func<SourceText?> read, IReadOnlyList<string> program, bool release, bool lines, string? cpu, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, bool tests = false, ulong seed = 0)
+    private static int BuildAndRun(Func<SourceText?> read, IReadOnlyList<string> program, bool release, bool lines, string? cpu, bool fatal, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, bool tests = false, ulong seed = 0)
     {
         if (host is not { } target)
         {
@@ -371,7 +392,7 @@ public static class Command
         }
 
         Place.RemoveLeft(root);
-        if (read() is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), error, tests, seed) is not { } emitted)
+        if (read() is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error, tests, seed) is not { } emitted)
         {
             return 1;
         }
@@ -470,13 +491,18 @@ public static class Command
     /// The program the compiler emits for the source and the CPU <paramref name="cpu"/> gives, or null where it refused it, with its lines
     /// written, named by the source's name, or where the CPU failed; in the build of <c>kurz test</c> (<paramref name="tests"/>), null for a
     /// program with no test too, with the command's failure written, so that a run that checked nothing does not look like a pass (Y4, Q6).
+    /// Where <paramref name="fatal"/> holds (<c>--warnings-as-errors</c>), each lint is written as an error with its id and its text, and a
+    /// program with a lint is null as a program with an error is (E8).
     /// </summary>
-    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, Func<Cpu?> cpu, TextWriter error, bool tests = false, ulong seed = 0)
+    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, Func<Cpu?> cpu, bool fatal, TextWriter error, bool tests = false, ulong seed = 0)
     {
         var compilation = Builder.Compile(source, [], Builder.CheckRuntime(target), testBuild: !release, lines, cpu, tests, seed);
+        var linted = false;
         foreach (var d in compilation.Diagnostics.Sorted)
         {
-            error.Write(d.At(source.Name) + "\n");
+            var failing = fatal && d.Kind == DiagnosticKind.Warning;
+            linted |= failing;
+            error.Write((failing ? Diagnostic.Error(d.Id, d.Line, d.Message) : d).At(source.Name) + "\n");
         }
 
         if (compilation.NoTest)
@@ -484,7 +510,7 @@ public static class Command
             error.Write($"error: no test in {source.Name}\n  help: write a test as `test \"name\" {{ ... }}` at the top level of the file\n");
         }
 
-        return compilation.Program;
+        return linted ? null : compilation.Program;
     }
 
     /// <summary>

@@ -630,10 +630,12 @@ public sealed class ParserTests
     [Fact]
     public void The_core_words_are_the_lists_of_l18_and_l19()
     {
-        // L18 and L19, word for word: the lists are closed, so the sets are pinned whole; `actor`, `spawn` and `send` by U1
+        // L18 and L19, word for word: the lists are closed, so the sets are pinned whole; `actor`, `spawn` and `send` by U1, `impl` by
+        // section 4's block
         string[] words = ["if", "else", "match", "for", "in", "while", "break", "continue", "return", "throw", "mut", "data",
             "class", "interface", "enum", "flags", "with", "equal", "by", "pub", "prot", "internal", "static", "this", "virtual",
-            "override", "weak", "raw", "use", "void", "true", "false", "null", "asm", "naked", "extern", "Ptr", "SizeOf", "actor", "spawn", "send"];
+            "override", "weak", "raw", "use", "void", "true", "false", "null", "asm", "naked", "extern", "Ptr", "SizeOf", "actor", "spawn", "send",
+            "impl"];
         string[] types = ["sbyte", "byte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal",
             "bool", "string", "char", "duration", "timestamp", "longduration", "longtimestamp", "instant"];
         Assert.Equal(words.Order(), CoreWords.Syntax.Order());
@@ -947,18 +949,21 @@ public sealed class ParserTests
             Tree("outer: loop {\n    f = () => {\n        outer: loop {\n            break outer\n        }\n    }\n}"));
 
         // a label before what is no loop is `label-not-loop`, at its line, and the statement is read without it; so is a label before a
-        // `loop` that starts a longer expression (assumed: the product pass of issue 39, comment 7394845821, Q7)
+        // `loop` that starts a longer expression at the start of a statement or as the value after `name =` (C12, the owner, 2026-12-04,
+        // issue 39, comment 7406616704, Q7a, "Limit in C12, as built")
         Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer: if true {\n    print(1)\n}"));
         Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer: print(1)"));
         Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("x = outer: loop {\n    break 1\n} + 1"));
         Assert.Equal([(ErrorIds.LabelNotLoop, 2)], Errors("x = 0\nouter: loop {\n    break 1\n} + x"));
 
-        // the build's readings (assumed: the product pass of issue 39, comment 7394845821, Q7 and Q8): a label that ends its line is
-        // `label-not-loop` alone; a label before a `loop` used as a value elsewhere than as the whole value after `name =` is `syntax`, as is
-        // one after `name =` before what is no `loop`; after
-        // the label of a `break` the rest of the statement is its value, so that a name a loop carries, a variable or a function too, is the
-        // label and `(3)` and `- 1` the value, while what starts no value is `syntax`, as anything after the label of a `continue` is
+        // C12 (the owner, 2026-12-04, issue 39, comment 7406616704, Q7a and Q8): a label alone on its line is `label-not-loop` alone; a
+        // label before a `loop` that stands after an operator or after `return` is `syntax`, as is one after `name =` before what is no
+        // `loop` and its `{` on the label's line, a label that ends the line after `name =` among them; after the label of a `break` the
+        // rest of the statement is its value, so that a name a loop carries is the label and `(3)` and `- 1` the value (where a variable
+        // or a function takes the name too, the checker's `label-shares-name`, Q7b), while what starts no value is `syntax`, as anything
+        // after the label of a `continue` is
         Assert.Equal([(ErrorIds.LabelNotLoop, 1)], Errors("outer:\nfor i in 1..3 {\n    print(i)\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("n = outer:\nloop {\n    break 1\n}"));
         Assert.Equal([(ErrorIds.Syntax, 2)], Errors("int F() {\n    return outer: loop {\n        break outer 1\n    }\n}"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = 1 + outer: loop {\n    break outer 1\n}"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("n = outer: if true {\n    print(1)\n}"));
@@ -1326,6 +1331,8 @@ public sealed class ParserTests
     [InlineData("closed class Shape", "(class closed Shape)")]
     [InlineData("pub closed data Shape(int X)", "(data pub closed Shape(int X))")]
     [InlineData("closed interface Named {\n    string Name()\n}", "(interface closed Named {(function string Name())})")]
+    [InlineData("interface Round : Shape {\n    int Radius()\n}", "(interface Round : Shape {(function int Radius())})")]
+    [InlineData("impl Shape for Dot {\n    pub int Area() => 1\n}", "(implblock  : Shape for Dot {(function pub int Area() => (int 1))})")]
     [InlineData("union Pet(Cat, Dog, Bird)", "(union Pet(Cat, Dog, Bird))")]
     [InlineData("pub union Code(int, string) {\n    pub int Size() => 1\n}", "(union pub Code(int, string) {(function pub int Size() => (int 1))})")]
     [InlineData("union StoreError(\n    NotFound,\n    List<string>\n)", "(union StoreError(NotFound, List<string>))")]
@@ -1335,8 +1342,10 @@ public sealed class ParserTests
         // D1: `data` with its primary constructor; D7: its base; D8: `data` without fields; D11: a default value; T19: type parameters; R6: a
         // recursive `data` type; K1: `class`; K10: a base with arguments; K6: a base and interfaces; K8 and K15: `equal by`; R5: `weak T?`;
         // F11: a field of function type; D12: `enum`, D18: its numbers; D13: `flags`; K7: an interface with bodiless members; K21: `closed`
-        // right before `class`, `data` or `interface`; D22: a named union, its cases in parentheses, on lines of their own too, with a body
-        // of methods (D24) and with type parameters, which the checker refuses
+        // right before `class`, `data` or `interface`, and an interface's base, which K21 reads as a direct descendant of a `closed` one
+        // (the owner, 2026-12-04, issue 39, comment 7406616704); section 4: an `impl` block, no name of its own, its interface the one base
+        // and its class after `for`; D22: a named union, its cases in parentheses, on lines of their own too, with a body of methods (D24)
+        // and with type parameters, which the checker refuses
         Assert.Equal(tree, Tree(program));
     }
 
@@ -1918,9 +1927,10 @@ public sealed class ParserTests
         Assert.Empty(Errors("requires = 1\nensures = requires\nprint(ensures)"));
         Assert.Equal([(ErrorIds.BracesRequired, 1)], Errors("int Half(int n) requires n >= 0\n{\n    return n / 2\n}"));
 
-        // a clause on a line of its own after the parameters is no clause, the body `braces-required` at the signature's first line, and
-        // a condition runs on past a line that ends in an operator (L4), the body opening on its last line (C1; assumed: the build's)
-        Assert.Equal((ErrorIds.BracesRequired, 1), Errors("int Half(int n)\n    requires n >= 0 {\n    return n / 2\n}")[0]);
+        // a clause on a line of its own after the parameters is no clause, the body `braces-required` at the signature's first line and
+        // the clause, read on its own, `syntax` at its line, and a condition runs on past a line that ends in an operator (L4), the body
+        // opening on its last line (C1; assumed: the build's)
+        Assert.Equal([(ErrorIds.BracesRequired, 1), (ErrorIds.Syntax, 2)], Errors("int Half(int n)\n    requires n >= 0 {\n    return n / 2\n}"));
         Assert.Empty(Errors("int Half(int n) requires n >= 0 &&\n    n < 9 ensures result >= 0 {\n    return n / 2\n}"));
 
         // a constructor's clauses stand before its body, after `: this(...)` or `: base(...)` (I4)
@@ -1930,10 +1940,14 @@ public sealed class ParserTests
         Assert.Equal([("requires", 2, "true")], constructor.Contracts!.Select(c => (c.Word, c.Line, c.Check.Text)));
 
         // in a type body, a constructor's clauses before its `:` and its `{` on the line after them are `braces-required` at its first
-        // line, and a method's `{` there is `syntax`, its signature the bodiless form of an interface member (C1, K7; assumed: the build's)
+        // line, its clause on a line of its own too, that clause read on its own as a member, `syntax` at its line; a method's `{` there
+        // and its clause on a line of its own are `syntax` at their lines, its signature the bodiless form of an interface member (C1,
+        // K7; assumed: the build's)
         Assert.Equal([(ErrorIds.BracesRequired, 2)], Errors("class Point(int X) {\n    pub Point() requires true : this(0) {\n    }\n}"));
         Assert.Equal([(ErrorIds.BracesRequired, 2)], Errors("class P {\n    pub P(int n) requires n > 0\n    {\n    }\n}"));
+        Assert.Equal([(ErrorIds.BracesRequired, 2), (ErrorIds.Syntax, 3)], Errors("class P {\n    pub P(int n)\n        requires n > 0 {\n    }\n}"));
         Assert.Equal([(ErrorIds.Syntax, 3)], Errors("class P {\n    pub int F(int n) requires n > 0\n    {\n        return n\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("class P {\n    pub int F(int n)\n        requires n > 0 {\n        return n\n    }\n}"));
     }
 
     [Fact]

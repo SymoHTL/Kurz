@@ -1,5 +1,5 @@
 // expect: output
-// | 20
+// | [3, 5, 2, 7, 3]
 // | [1, 2]
 // rules: Z5
 
@@ -13,20 +13,19 @@ data Tree(int Key, Tree? Left)
 
 class Bag(mut List<int> Numbers, mut Map<string, int> Counts, mut Tool Kit, Tree Shape, Owner Boss, mut weak Owner? Keeper)
 
-int Use(move Bag b) {
+List<int> Use(move Bag b) {
     b.Numbers.Add(9)
     b.Counts["a"] = (b.Counts["a"] ?? 0) + 5
     b.Kit.Uses = b.Kit.Uses + 1
-    return b.Numbers.Count + (b.Counts["a"] ?? 0) + b.Kit.Uses + b.Shape.Key + (b.Keeper?.Name.Bytes.Count ?? 0)
+    return [b.Numbers.Count, b.Counts["a"] ?? 0, b.Kit.Uses, b.Shape.Key, b.Keeper?.Name.Bytes.Count ?? 0]
 }
 
-// the statement changes its copy of the list `xs` holds too, which keeps its items, and a map, an instance of a class with derived classes, a tree and a `weak` reference move with the instance
+// the statement changes its copy of the list `xs` holds too, which keeps its items, and a map, an instance of a class with derived classes, a tree and a `weak` reference move with the instance, each read into a place of its own of the list the statement gives
 xs = [1, 2]
 bag = Bag(xs, Map<string, int>(), Hammer(1, 4), Tree(7, null), Owner("ann"), null)
 bag.Keeper = bag.Boss
 parallel {
-    n = Use(move bag)
-    m = 0
+    terms = Use(move bag)
 }
-print(n + m)
+print(terms)
 print(xs)

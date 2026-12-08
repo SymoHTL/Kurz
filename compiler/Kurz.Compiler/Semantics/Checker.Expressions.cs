@@ -86,7 +86,14 @@ public sealed partial class Checker
             case ListLiteral l when expected is not null && Types.IsError(expected):
                 foreach (var item in l.Items)
                 {
-                    CheckArgumentLoosely(item); // the type it stands for was the error, which was reported (E1)
+                    if (Unwrap(item) is ListLiteral)
+                    {
+                        CheckExpression(item, Types.Error); // its item type is the error too: `[]` of `[[]]`, which gave a type slot none (J5), adds no error of its own
+                    }
+                    else
+                    {
+                        CheckArgumentLoosely(item); // the type it stands for was the error, which was reported (E1)
+                    }
                 }
 
                 return Typed.Error;
@@ -664,13 +671,34 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        if (IntrinsicNameAsValue(n) || ProcessNameAsValue(n.Name, n.Line))
+        if (IntrinsicNameAsValue(n) || ProcessNameAsValue(n.Name, n.Line) || ImplNameRead(n.Name, n.Line))
         {
             return Typed.Error;
         }
 
-        Report(ErrorIds.UnknownName, n.Line, $"no `{n.Name}` is visible here (V10)");
+        NothingVisible(n);
         return Typed.Error;
+    }
+
+    /// <summary>
+    /// V10: no <paramref name="n"/> is visible here, <c>unknown-name</c>. Where it is the name a use gives a name slot that its template reads,
+    /// standing on the use's line, the text names the use and the slot, once for the use (J7; record section 9, the owner, 2026-12-03, issue 713,
+    /// comment 7384769342, Q11; assumed: issue 713, Q37, comment 7399211727, V10's text with the slot's name).
+    /// </summary>
+    private void NothingVisible(NameExpression n)
+    {
+        if (slotReads.TryGetValue(n.Name, out var read) && read.Line == n.Line)
+        {
+            if (!read.Reported)
+            {
+                read.Reported = true;
+                Report(ErrorIds.UnknownName, n.Line, $"no `{n.Name}` is visible where this use of `{read.Word}` stands, the name it gives the slot `{read.Slot}`, which its template reads: declare `{n.Name}` before the use (J7, V10)");
+            }
+
+            return;
+        }
+
+        Report(ErrorIds.UnknownName, n.Line, $"no `{n.Name}` is visible here (V10)");
     }
 
     /// <summary>

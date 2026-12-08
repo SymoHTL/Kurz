@@ -503,7 +503,9 @@ public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadO
 /// variables from before the block it reads, in the order of their first read, which it takes as copies (section 6, "Copy in, take
 /// over out"), the variables it declares at its own level, which stand after the block (Z2), and those of its captures it takes with
 /// <c>move</c>, whose instance the language hands it with no copy (Z5; section 6, "Reads and memory", the owner, 2026-12-03, issue 717,
-/// comment 7372016977, "No copy, as Rust"), which the emitter copies outside the top-level code, a limit of this build.
+/// comment 7372016977, "No copy, as Rust"), which the build copies where an actor runs the code around the block, in the code of an
+/// actor and in the code of a statement, a block nested in a statement and a function a statement calls among it, a limit of this build
+/// (Z5).
 /// </summary>
 public sealed record ParallelStatement(IReadOnlyList<VariableSymbol> Captures, IReadOnlyList<VariableSymbol> Declares, IReadOnlySet<VariableSymbol> Moves);
 
@@ -1031,19 +1033,23 @@ public sealed class SemanticModel
     /// <summary>
     /// K21: the direct descendants of a <c>closed</c> type, whose arms cover it (O8): of a class, the classes of the file that name it as
     /// their base; of a <c>data</c> type, the <c>data</c> types that do; of an interface, the classes and actors that name it among their
-    /// interfaces; null for a type that is not <c>closed</c>. A type derived from a direct descendant is that descendant's to cover, as
-    /// C# 15 reads <c>closed</c>, which does not pass on to a derived type.
+    /// interfaces, the classes an <c>impl</c> block of it is for, and the interfaces that extend it; null for a type that is not
+    /// <c>closed</c>. A type derived from a direct descendant is that descendant's to cover, as C# 15 reads <c>closed</c>, which does not
+    /// pass on to a derived type.
     /// </summary>
     public IReadOnlyList<KurzType>? DirectDescendants(KurzType type) => type switch
     {
         ClassType { Symbol.IsClosed: true } k => [.. Classes.Where(c => ReferenceEquals(c.Base, k.Symbol)).Select(c => (KurzType)new ClassType(c))],
         DataType { Symbol.IsClosed: true } d => [.. DataTypes.Where(x => ReferenceEquals(x.Base, d.Symbol)).Select(x => (KurzType)new DataType(x, []))],
-        InterfaceType { Symbol.IsClosed: true } i => [.. Classes.Where(c => c.Interfaces.Contains(i.Symbol)).Select(c => c.IsActor ? new ActorType(c) : (KurzType)new ClassType(c))],
+        InterfaceType { Symbol.IsClosed: true } i => [
+            .. Classes.Where(c => c.Interfaces.Contains(i.Symbol)).Select(c => c.IsActor ? new ActorType(c) : (KurzType)new ClassType(c)),
+            .. i.Symbol.ExtendedBy.Select(e => (KurzType)new InterfaceType(e)),
+        ],
         _ => null,
     };
 
-    /// <summary>The variable that holds a method's instance, <c>this</c> (K7).</summary>
-    public VariableSymbol ThisOf(FunctionSymbol method) => receivers.TryGetValue(method, out var v) ? v : throw Missing($"`this` of `{method.Name}`", method.Line);
+    /// <summary>The variable that holds a method's instance, <c>this</c> (K7); of a method of an instance of a generic class, its class's method's (T19).</summary>
+    public VariableSymbol ThisOf(FunctionSymbol method) => receivers.TryGetValue(method.Declared, out var v) ? v : throw Missing($"`this` of `{method.Name}`", method.Line);
 
     /// <summary>K14: the variable that holds the instance a constructor of a class's body builds, <c>this</c>.</summary>
     public VariableSymbol ThisOf(ConstructorSymbol constructor) => constructorReceivers.TryGetValue(constructor, out var v) ? v : throw Missing($"`this` of the constructor of `{constructor.Owner.Name}`", constructor.Line);
@@ -1051,8 +1057,8 @@ public sealed class SemanticModel
     /// <summary>K14: whether an assignment of a field in a constructor is its first, on every path, so that the field holds no value it lets go of.</summary>
     public bool IsFieldInitialization(AssignOrDeclare assignment) => fieldInitializations.Contains(assignment);
 
-    /// <summary>K7: the instance being built, through which the defaults of a class's body fields read the fields above them.</summary>
-    public VariableSymbol FieldsThisOf(ClassSymbol symbol) => buildReceivers.TryGetValue(symbol, out var v) ? v : throw Missing($"the instance the defaults of `{symbol.Name}` read", symbol.Line);
+    /// <summary>K7: the instance being built, through which the defaults of a class's body fields read the fields above them; of an instance of a generic class, its class's (T19).</summary>
+    public VariableSymbol FieldsThisOf(ClassSymbol symbol) => buildReceivers.TryGetValue(symbol.Declared, out var v) ? v : throw Missing($"the instance the defaults of `{symbol.Name}` read", symbol.Line);
 
     /// <summary>
     /// Inside a method, a name that means a field of its instance (K7): a read, a <see cref="NameExpression"/>, or an assignment, an
