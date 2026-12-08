@@ -727,7 +727,7 @@ public sealed partial class Parser
                 case "asm" when Peek().Kind == TokenKind.LeftParen:
                     return ParseAsm(); // R11: a statement of its own
                 case "use": return ParseUse();
-                case "data": case "class": case "interface": case "enum": case "flags":
+                case "data": case "class": case "interface": case "enum": case "flags": case "impl":
                     return ParseTypeDeclaration(Modifiers.None);
                 case "actor" when Peek().Kind is TokenKind.Name or TokenKind.Keyword:
                     return ParseTypeDeclaration(Modifiers.None); // U1: an actor's declaration; `actor` alone is a name (the reading on L12)
@@ -1768,7 +1768,7 @@ public sealed partial class Parser
     {
         var start = Current;
         var modifiers = ParseModifiers();
-        if (At(TokenKind.Keyword) && Current.Text is "data" or "class" or "interface" or "enum" or "flags" or "actor")
+        if (At(TokenKind.Keyword) && Current.Text is "data" or "class" or "interface" or "enum" or "flags" or "actor" or "impl")
         {
             committed = true; // `pub class`: a type declaration, whatever follows; an error in its body is reported where it stands
             return ParseTypeDeclaration(modifiers);
@@ -2090,6 +2090,11 @@ public sealed partial class Parser
     private TypeDeclaration ParseTypeDeclaration(Modifiers modifiers)
     {
         var keyword = Advance();
+        if (keyword.Text == "impl")
+        {
+            return ParseImpl(keyword, modifiers);
+        }
+
         var kind = keyword.Text switch
         {
             "data" => TypeDeclarationKind.Data,
@@ -2165,6 +2170,20 @@ public sealed partial class Parser
         }
         else if (kind == TypeDeclarationKind.Interface)
         {
+            if (Match(TokenKind.Colon))
+            {
+                // K21: the interfaces an interface extends after `:`, read as a class's list is, which the checker judges (the owner,
+                // 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant")
+                do
+                {
+                    SkipNewlines(); // L4: as after the `:` of a class
+                    var baseType = ParseType();
+                    IReadOnlyList<Argument>? arguments = At(TokenKind.LeftParen) ? ParseArguments() : null;
+                    bases.Add(new BaseSpecifier(baseType.Line, baseType, arguments));
+                }
+                while (Match(TokenKind.Comma));
+            }
+
             members = ParseTypeBody(name.Text, name.Line);
         }
         else
@@ -2196,6 +2215,24 @@ public sealed partial class Parser
         }
 
         return new TypeDeclaration(keyword.Line, modifiers, kind, name.Text, typeParameters, primary, bases, equalBy, members, values, clauses);
+    }
+
+    /// <summary>
+    /// Section 4: <c>impl Shape for Circle { ... }</c>, the interface, <c>for</c>, the type and a body of methods, as Rust's
+    /// <c>impl Trait for Type</c> (the owner, 2026-10-30, "Rust's impl block"), with <c>impl</c> a core word (L18, assumed there); the
+    /// modifiers before it stay on the node for the checker to judge.
+    /// </summary>
+    private TypeDeclaration ParseImpl(Token keyword, Modifiers modifiers)
+    {
+        var face = ParseType();
+        if (!MatchKeyword("for"))
+        {
+            throw Fail("`for` after the interface of an `impl` block");
+        }
+
+        var target = ParseType();
+        var members = ParseTypeBody("impl", keyword.Line);
+        return new TypeDeclaration(keyword.Line, modifiers, TypeDeclarationKind.ImplBlock, "", [], null, [new BaseSpecifier(face.Line, face, null)], [], members, [], Target: target);
     }
 
     /// <summary>
