@@ -247,12 +247,9 @@ public sealed partial class Checker
                 diagnostics.Add(d);
             }
 
-            foreach (var lint in checker.lints.Values)
-            {
-                diagnostics.Add(lint);
-            }
-
-            foreach (var lint in bag.HasNotSupported ? [] : loops?.Warnings() ?? [])
+            // E5, E6: the lints of the program, H5's and U59's, less those a mark at their site silences, then the marks that silenced nothing
+            var lints = checker.lints.Values.Concat(bag.HasNotSupported ? [] : loops?.Warnings() ?? []);
+            foreach (var lint in Silenced(program.Allows, lints, judged: !bag.HasErrors && !bag.HasNotSupported))
             {
                 diagnostics.Add(lint);
             }

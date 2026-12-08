@@ -11,7 +11,7 @@ namespace Kurz.Compiler;
 /// a case expects. The checker gives it to a construct it does not read, and the emitter to one it does not lay out, a build for
 /// Windows to the calls on files and sockets and the reads of the command line, the environment and the clock among them (S11); a
 /// corpus case that gets one fails its theory unless the theory names the case or its rules lie outside the checker. A <see cref="DiagnosticKind.Warning"/>
-/// is a lint with its id, <c>md5-insecure</c> (H5) or <c>vouch-unneeded</c> (U59), which builds the program (design record, section 12, "Warning, build goes on").
+/// is a lint with its id, <c>md5-insecure</c> (H5), <c>vouch-unneeded</c> (U59) or <c>allow-unneeded</c> (E6), which builds the program (design record, section 12, "Warning, build goes on").
 /// </summary>
 public enum DiagnosticKind
 {
@@ -252,6 +252,7 @@ public static class ErrorIds
     public const string KeywordEntryValue = "keyword-entry-value";
     public const string UnknownFormat = "unknown-format";
     public const string FormatMismatch = "format-mismatch";
+    public const string UnknownLint = "unknown-lint"; // E7: an id after `allow` that names no lint of LintIds
 
     /// <summary>L1 names this id in its rule and keeps it out of the table, which lists the ids cases expect: no corpus file can be a file that is not UTF-8.</summary>
     public const string InvalidSource = "invalid-source";
@@ -280,4 +281,10 @@ public static class LintIds
 
     /// <summary>U59: a <c>vouch</c> that covers no loop of calls that wait (U56), read with every <c>vouch</c> left out.</summary>
     public const string VouchUnneeded = "vouch-unneeded";
+
+    /// <summary>E6: an id of an <c>allow</c> mark (E5) that silences no lint at its statement or its block.</summary>
+    public const string AllowUnneeded = "allow-unneeded";
+
+    /// <summary>E5, E7: every lint, the ids an <c>allow</c> mark takes and the text of <c>unknown-lint</c> names, in this order.</summary>
+    public static IReadOnlyList<string> All { get; } = [Md5Insecure, VouchUnneeded, AllowUnneeded];
 }
