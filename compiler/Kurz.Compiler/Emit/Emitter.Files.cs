@@ -1113,12 +1113,18 @@ public sealed partial class Emitter
         scopes.Add([(slot, Types.String)]); // the round's line, which a `break` and a `continue` let go of with the block's variables
         try
         {
-            loops.Push((exit, pull, regions.Count, scopes.Count - 1));
+            var turn = TurnLabel(pull); // Z15
+            loops.Push((exit, turn, regions.Count, scopes.Count - 1));
             EmitBlock(f.Body);
             loops.Pop();
             if (!fn.Terminated)
             {
                 LetGoOf(scopes[^1]);
+            }
+
+            Turned(turn, pull, f.Line);
+            if (!fn.Terminated)
+            {
                 fn.Branch(pull);
             }
         }
@@ -1620,7 +1626,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// S28: <c>Environment.Sleep(time)</c>, the runtime's <c>Slept</c> with the duration's nanoseconds, which parks an actor's activation
-    /// and runs the top-level code's queue to the deadline; a build for Windows reads no clock (S11, S25).
+    /// and runs the top-level code's queue to the deadline, and with the call's place, where a statement of a <c>parallel</c> block that
+    /// a <c>within</c> block bounds raises <c>call-timeout</c> at its deadline (Z15); a build for Windows reads no clock (S11, S25).
     /// </summary>
     private string? EmitSleep(CallExpression c, CallInfo info)
     {
@@ -1630,7 +1637,7 @@ public sealed partial class Emitter
         }
 
         var time = Arguments(c, info, _ => Types.Duration, _ => false, _ => null, cConvention: false, owned: false).Single()[(Ir(Types.Duration).Length + 1)..];
-        fn.Emit($"call void {RuntimeFunction("Slept")}(i64 {time})");
+        fn.Emit($"call void {RuntimeFunction("Slept")}(i64 {time}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
         return null;
     }
 

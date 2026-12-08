@@ -13,14 +13,16 @@ use sys
 thread static mut byte* buffer = null
 thread static mut long room = 0
 
-// The words the threads of the process share, in a block of 48 bytes, since an atomic view takes the address of
+// The words the threads of the process share, in a block of 72 bytes, since an atomic view takes the address of
 // its word (R19) and the runtime's code takes the address of no `static` (R10, R13): the lock of standard
 // output, at 0, and of standard error, at 4, each an `int` that `Lock` takes, the lock of the table of the
-// slots, at 8, of the queue of the pauses, at 12, and of the blocks the top-level code's wait runs, at 16, the
+// slots, at 8, of the queue of the pauses, at 12, of the blocks the top-level code's wait runs, at 16, and of the
+// flags of the statements a deadline bounds, at 20 (`StopLock`), the
 // count of the actors spawned, at 24 (`ActorNew`), and the table of every block's message, at 32 (`BlockTable`),
 // whose first word holds the function that runs a block (`BlockRun`) from the moment the block of the words is
 // made (`SharedCleared`), and whose second, at 40, the function that copies one, `SharedCleared` leaves null and
-// nothing writes, since a block that waits in the inbox of an actor that crashes is dropped, never copied (`BlockLeft`).
+// nothing writes, since a block that waits in the inbox of an actor that crashes is dropped, never copied (`BlockLeft`);
+// then the first of those flags, at 48, the first free one, at 56, and the word of their timer's thread, at 64 (`StopNew`).
 // The start makes it in the thread's own heap, while the main thread is the one thread of the process, so that on
 // that path its address is written once, before any other thread runs; where the system refuses it there, the
 // first `spawn` makes it, before any actor runs (`Shared`), so that a program the system gives no memory ends at its
@@ -37,7 +39,7 @@ pub void Start(int count, byte* values) {
     sys.BlockingWaiter(BlockingWaited, BlockingOffloads)
     sys.ManyWaiter(ManyWaited)
     raw {
-        byte* words = std.AllocateIn(null, 48)
+        byte* words = std.AllocateIn(null, 72)
         if words != null {
             sharedWords = SharedCleared(words)
         }
@@ -49,7 +51,7 @@ pub void Start(int count, byte* values) {
 byte* SharedCleared(byte* words) {
     raw {
         mut long i = 0
-        while i < 48 {
+        while i < 72 {
             *Ptr<long>(words + i) = 0
             i = i + 8
         }
@@ -64,7 +66,7 @@ byte* SharedCleared(byte* words) {
 byte* Shared() {
     raw {
         if sharedWords == null {
-            sharedWords = SharedCleared(AllocateOwn(48))
+            sharedWords = SharedCleared(AllocateOwn(72))
         }
 
         return sharedWords
@@ -5453,7 +5455,7 @@ void Queued(long index, long number, byte* message, bool bounded, long bound, st
             Unpinned()
             sys.Left()
             if reply != null {
-                Raise("call-timeout", file, line)
+                TimedOut(deadline, file, line)
             }
 
             return
@@ -7799,7 +7801,7 @@ pub void Wait(byte* reply, byte* message, string file, int line) {
     int kind = Answer(reply, message, file, line)
     raw {
         if kind == 0 || kind == 4 || (kind != 1 && *Ptr<long>(reply + 16) <= *Ptr<long>(reply + 40)) {
-            Raise("call-timeout", file, line)
+            TimedOut(*Ptr<long>(reply + 16), file, line)
         }
 
         if kind == 2 {
@@ -8005,8 +8007,10 @@ bool Sleeping() {
 // takes it off the timers and waits for no answer (`Fall`), and the calls of its chain are let in above it while it parks, as above
 // an activation that waits (`Moved`; U17). The top-level code runs what its wait on a call runs to the deadline, and sleeps where
 // nothing is left (`RootLoop`), since every actor runs on its thread (U35), as tokio's `sleep` in `block_on` lets the runtime's
-// other tasks run; a deadline past the clock's range is the largest one, a sleep with no end.
-pub void Slept(long nanoseconds) {
+// other tasks run; a deadline past the clock's range is the largest one, a sleep with no end. A sleep of a statement of a `parallel` block
+// that a `within` block bounds ends at the statement's deadline where that comes first, and raises `call-timeout` at the line `line` of
+// the file `file` there (`StatementStop`, `TimedOut`; Z15).
+pub void Slept(long nanoseconds, string file, int line) {
     if nanoseconds <= 0 {
         return
     }
@@ -8015,6 +8019,12 @@ pub void Slept(long nanoseconds) {
     mut long deadline = Never()
     if nanoseconds < Never() - now {
         deadline = now + nanoseconds
+    }
+
+    long stop = StatementStop()
+    if stop != 0 && stop < deadline {
+        Park(stop)
+        TimedOut(stop, file, line)
     }
 
     Park(deadline)
@@ -10048,6 +10058,7 @@ void Fell(byte* state, byte* header, bool hasText, byte* id, long idCount, byte*
             byte* message = Pending(taker, into, null, header, hasText, id, idCount, file, fileCount, line, from, count, number, slot, copy)
             if reply != null {
                 *Ptr<byte*>(reply + 88) = message
+                StopMarked(taker, reply)
             }
 
             Fall(state, header, null)
@@ -10569,7 +10580,8 @@ void Fall(byte* state, byte* header, byte* kept) {
 // The fall of `Fall`, where `crash`, null for none, is the message of the crash of the child of an `attempt` or of a statement of a
 // `parallel` block on worker threads (`FellHeld`; U46, U50, Z7): written into the reply of the top activation's message at 88 where
 // the second loop takes that reply by its swap, just before its answer, and so never into a reply that the fall of the code that waits
-// took first, whose frame no one reads (issue 685); whether that reply was taken here and answered.
+// took first, whose frame no one reads (issue 685), with a statement's mark of its deadline (`StopMarked`); whether that reply was taken
+// here and answered.
 bool FallAnswering(byte* state, byte* header, byte* kept, byte* crash) {
     mut bool answered = false
     Moved(state)
@@ -10680,6 +10692,7 @@ bool FallAnswering(byte* state, byte* header, byte* kept, byte* crash) {
             if reply != null {
                 if at == header && crash != null {
                     *Ptr<byte*>(reply + 88) = crash
+                    StopMarked(state, reply)
                     answered = true
                 }
 
@@ -10882,7 +10895,8 @@ void Emptied(byte* state) {
 // names it raises `actor-gone` (U6, U20), and its heap is freed whole, the first page, which holds its record,
 // at once (design record, section 6, the owner, 2026-11-16, #519, comment 6919351399), or, where it stands in
 // the run queue, when the scheduler takes it off (`RunOne`), or, where a thread holds it, when that thread lets
-// go of it (`LetGo`) (section 6, both assumed there). On worker threads its queues are moved and its inbox dropped again once its
+// go of it (`LetGo`) (section 6, both assumed there). The flag of a statement of a `parallel` block that a deadline bounds is given
+// back first (`StopLeft`). On worker threads its queues are moved and its inbox dropped again once its
 // children ended (`Fall`), a signal among them dropped (`SignalLeft`), and the messages a sender that looked it up before its end
 // pushes after this drain are answered at the free of its record (`Unreached`).
 void EndActor(byte* state) {
@@ -10894,6 +10908,7 @@ void EndActor(byte* state) {
 
         *Ptr<int>(state - 88) = 3
         RingLeft(state)
+        StopLeft(state)
         *Ptr<byte*>(state - 80) = null
         Drained(state)
         EndChildren(state)
@@ -11820,20 +11835,348 @@ pub byte* Attempted(byte* reply, byte* message, string file, int line) {
     return null
 }
 
-// ---- the statements of a `parallel` block (chapter 22, Z1, Z7) -------------------------------------
+// ---- the statements of a `parallel` block (chapter 22, Z1, Z7, Z15) --------------------------------
 
 // The child of a statement of a `parallel` block (Z1), which runs as the block of an `attempt` runs (section 6, "Copy in, take over
 // out": the owner, 2026-11-29, issue 525, comment 7253577417): an `attempt`'s child (`AttemptNew`) whose state's second word, which no
 // field takes, marks it, so that its crash writes no log line of its own while the caller waits on it (`Fell`, `FellHeld`), since the
 // crash is the caller's, whose own crash writes it (Z7; `ParallelCrashed`); a crash whose reply the caller's fall took off its message
-// writes it as an `attempt`'s child writes it (`ParallelUnhooked`).
-pub byte* ParallelNew(byte* name) {
+// writes it as an `attempt`'s child writes it (`ParallelUnhooked`). Its fourth word holds `stop`, the deadline of the `within` block that
+// bounds the statement, 0 for none (`ParallelDeadline`; Z15), its third whether that deadline stopped it (`TimedOut`), and its fifth
+// the flag the timer sets at that deadline, null for none and before the statement starts (`StatementFlag`).
+pub byte* ParallelNew(byte* name, long stop) {
     byte* state = AttemptNew(name)
     raw {
         *Ptr<long>(state + 8) = 1
+        *Ptr<long>(state + 24) = stop
     }
 
     return state
+}
+
+// The deadline of the `within` block that bounds the statements of a `parallel` block that starts here (Z15; design record, section 6,
+// "Stopping, and the deadline": the owner, 2026-12-04, issue 39, comment 7406997097, Q22a), 0 for none: the top-level code's block, or
+// the running message's, bounded by that message's own deadline (assumed), or else, in the code of a statement, the deadline of the statement's
+// block, which a `parallel` block inside the statement takes on (assumed). The emitted code reads it once, before the first statement
+// is queued, and gives it to each statement's child (`ParallelNew`), at the child's fourth word, which no field takes.
+pub long ParallelDeadline() {
+    raw {
+        if running == null {
+            return rootBlock
+        }
+
+        byte* from = *Ptr<byte*>(running + 328)
+        long block = *Ptr<long>(from + 48)
+        if block != 0 {
+            return Earliest(block, *Ptr<long>(from + 40))
+        }
+    }
+
+    return StatementStop()
+}
+
+// The state of the child of a statement of a `parallel` block whose code runs (`ParallelNew`), null where other code runs.
+byte* StatementState() {
+    raw {
+        if running == null {
+            return null
+        }
+
+        byte* state = *Ptr<byte*>(running + 320)
+        if *Ptr<byte*>(state - 80) != state || *Ptr<long>(state + 8) == 0 {
+            return null
+        }
+
+        return state
+    }
+}
+
+// The deadline of the `within` block that bounds the statement of a `parallel` block whose code runs (`ParallelDeadline`), 0 for none
+// and where other code runs, at which a sleep of the statement ends (`Slept`) and which a turn of its loops reads once its flag is set
+// (`ParallelTurn`).
+pub long StatementStop() {
+    byte* state = StatementState()
+    if state == null {
+        return 0
+    }
+
+    raw {
+        return *Ptr<long>(state + 24)
+    }
+}
+
+// A turn of a loop of the code of a statement of a `parallel` block whose flag is set (Z15; the owner, 2026-12-04, issue 39, comment
+// 7406997097, Q22b, "a check of the deadline ... at each turn of a loop", as Go preempts at back edges; 2026-12-08, comment 7519822150,
+// "Flag set by a timer"): the statement stops there, `call-timeout` raised at the loop's line `line` of the file `file` (`TimedOut`).
+// The emitted code calls it only behind its load of the flag (`StatementFlag`), in the copy of the statement's function that a
+// deadline's block runs, so that a turn before the deadline costs that load and a branch and reads no clock. The clock is read here
+// once more, since the flag of a process whose timer the system refused is set from the start (`StopNew`), each turn then reading the
+// clock.
+pub void ParallelTurn(string file, int line) {
+    long stop = StatementStop()
+    if stop != 0 && PauseClock() >= stop {
+        TimedOut(stop, file, line)
+    }
+}
+
+// The flag of the statement of a `parallel` block whose code runs, a word the timer sets to 1 once the clock reached the deadline of
+// the `within` block that bounds the statement (`StopTimer`; Z15: the owner, 2026-12-08, issue 39, comment 7519822150, "Flag set by a
+// timer"), null where no deadline bounds it: made at the statement's start, where the emitted function of its message asks for it and
+// picks by it the copy of the statement's function that loads it at each turn of a loop, or the copy that tests nothing ("Two copies,
+// zero cost"), kept at the fifth word of the child's state, and given back at the child's end (`StopLeft`).
+pub byte* StatementFlag() {
+    byte* state = StatementState()
+    if state == null {
+        return null
+    }
+
+    raw {
+        long stop = *Ptr<long>(state + 24)
+        if stop == 0 {
+            return null
+        }
+
+        if *Ptr<byte*>(state + 32) == null {
+            *Ptr<byte*>(state + 32) = StopNew(stop)
+        }
+
+        return *Ptr<byte*>(state + 32)
+    }
+}
+
+// The lock of the flags of the statements a deadline bounds (`StopNew`, `StopLeft`, `StopTimer`).
+int* StopLock() {
+    raw {
+        return Ptr<int>(Shared() + 20)
+    }
+}
+
+// The longest sleep of the timer's thread while a flag stands, in nanoseconds (`StopTimer`): 1 ms, so that a flag made while the
+// thread sleeps is set at most that long after its deadline, beside what the system adds to a sleep (section 6, assumed there), where
+// Go's `sysmon` sleeps between 20 µs and 10 ms (not checked at source).
+long StopTick() => 1000000
+
+// A flag for a statement whose deadline is `stop` (`StatementFlag`): 32 bytes, the flag's word at 0, the deadline at 8, and at 16 and
+// 24 the flags after and before it in the list of the flags that stand, whose first the shared words hold at 48. The flags are cut
+// from pages of the system that are never given back, 128 a page, a flag given back (`StopLeft`) going to the list of the free ones,
+// at 56 of the shared words, so that the timer's thread reads no memory the system took back; a page the system refuses ends the
+// process as a refused allocation does. The first flag of the process starts the timer's thread (`StopTimer`, `sys.ThreadNew`), whose
+// word at 64 of the shared words holds 0 before that, 1 while the thread runs, 2 while it sleeps with no flag left, which a new flag
+// ends (`sys.LockWake`), and 3 where the system refused the thread: every flag is then made set, and each turn of a loop reads the
+// clock (`ParallelTurn`).
+byte* StopNew(long stop) {
+    mut byte* node = null
+    Lock(StopLock())
+    raw {
+        byte* words = Shared()
+        if *Ptr<byte*>(words + 56) == null {
+            byte* page = sys.Memory(4096)
+            if page == null {
+                AllocationFailed(4096)
+            }
+
+            mut long i = 0
+            while i < 4096 {
+                *Ptr<byte*>(page + i + 16) = *Ptr<byte*>(words + 56)
+                *Ptr<byte*>(words + 56) = page + i
+                i = i + 32
+            }
+        }
+
+        node = *Ptr<byte*>(words + 56)
+        *Ptr<byte*>(words + 56) = *Ptr<byte*>(node + 16)
+        byte* first = *Ptr<byte*>(words + 48)
+        *Ptr<long>(node) = 0
+        *Ptr<long>(node + 8) = stop
+        *Ptr<byte*>(node + 16) = first
+        *Ptr<byte*>(node + 24) = null
+        if first != null {
+            *Ptr<byte*>(first + 24) = node
+        }
+
+        *Ptr<byte*>(words + 48) = node
+        if !stopForkHeld && sys.ForkWatch(StopForking, StopForkLeft, StopForked) == 0 {
+            stopForkHeld = true
+        }
+
+        int* word = Ptr<int>(words + 64)
+        AtomicInt timer = AtomicInt.FromPtr(word)
+        mut int state = timer.Load(MemoryOrder.Relaxed)
+        if state == 0 {
+            state = 1
+            if sys.ThreadNew(StopTimer, null) < 0 {
+                state = 3
+            }
+
+            timer.Store(state, MemoryOrder.Release)
+        } else if state == 2 {
+            timer.Store(1, MemoryOrder.Release)
+            sys.LockWake(word)
+        }
+
+        if state == 3 {
+            *Ptr<long>(node) = 1
+        }
+    }
+
+    Unlock(StopLock())
+    return node
+}
+
+// Whether the functions for a `fork` of the flags are registered (`sys.ForkWatch`), once in the process, since functions registered
+// twice run twice; written under the lock of the flags (`StopNew`), which tries again at the next flag where the system refused them.
+static mut bool stopForkHeld = false
+
+// Before a `fork`, in the thread that forks (`sys.ForkWatch`): the lock of the flags taken, so that neither the timer's thread nor a
+// thread that makes or gives back a flag holds it at the `fork`, whose child has none of those threads and would wait on it without
+// end, and so that the child reads the list of the flags whole (`StopForked`), as the C library takes its own locks before a `fork`.
+extern "C" void StopForking() {
+    Lock(StopLock())
+}
+
+// After a `fork`, in the parent (`sys.ForkWatch`): the lock of the flags let go, which `StopForking` took.
+extern "C" void StopForkLeft() {
+    Unlock(StopLock())
+}
+
+// After a `fork`, in the child (`sys.ForkWatch`), which has no thread of its parent's but the one that forked, the timer's among those
+// it lacks (Z15, assumed there: the child of a `fork` starts the timer again): the word of the timer's thread is put back to 0, so
+// that the child's first flag starts a timer of its own (`StopNew`), and where a flag stands at the `fork`, the flag of the statement
+// that forked or of one whose thread the child lacks, the timer's thread is started here; where the system refuses it there, the word
+// holds 3 and each flag that stands is set, each turn of its loop then reading the clock (`ParallelTurn`). The lock of the flags,
+// which `StopForking` took in this thread, is let go.
+extern "C" void StopForked() {
+    raw {
+        byte* words = Shared()
+        mut int state = 0
+        mut byte* at = *Ptr<byte*>(words + 48)
+        if at != null {
+            state = 1
+            if sys.ThreadNew(StopTimer, null) < 0 {
+                state = 3
+                while at != null {
+                    AtomicLong.FromPtr(Ptr<long>(at)).Store(1, MemoryOrder.Release)
+                    at = *Ptr<byte*>(at + 16)
+                }
+            }
+        }
+
+        AtomicInt.FromPtr(Ptr<int>(words + 64)).Store(state, MemoryOrder.Release)
+    }
+
+    Unlock(StopLock())
+}
+
+// The flag of the child `state` of a statement of a `parallel` block given back at the child's end (`EndActor`), taken off the list of
+// the flags that stand and put on the list of the free ones (`StopNew`); nothing for another actor and for a statement with no flag.
+void StopLeft(byte* state) {
+    raw {
+        if *Ptr<byte*>(state - 80) != state || *Ptr<long>(state + 8) == 0 || *Ptr<byte*>(state + 32) == null {
+            return
+        }
+
+        byte* node = *Ptr<byte*>(state + 32)
+        *Ptr<byte*>(state + 32) = null
+        Lock(StopLock())
+        byte* words = Shared()
+        byte* after = *Ptr<byte*>(node + 16)
+        byte* before = *Ptr<byte*>(node + 24)
+        if before == null {
+            *Ptr<byte*>(words + 48) = after
+        } else {
+            *Ptr<byte*>(before + 16) = after
+        }
+
+        if after != null {
+            *Ptr<byte*>(after + 24) = before
+        }
+
+        *Ptr<byte*>(node + 16) = *Ptr<byte*>(words + 56)
+        *Ptr<byte*>(words + 56) = node
+        Unlock(StopLock())
+    }
+}
+
+// The thread of the timer of the process, which sets the flag of each statement of a `parallel` block whose deadline the clock reached
+// (Z15; the owner, 2026-12-08, issue 39, comment 7519822150, "Flag set by a timer"), a thread beside the threads of the scheduler, as
+// Go's `sysmon` runs on a thread of its own with no scheduler under it and marks a goroutine that ran too long (not checked at source),
+// since a thread that runs a statement's loop reaches no turn of the scheduler, on one thread too (U35), where Tokio's timer wheel, turned
+// by a worker that parks, would not fire (not checked at source). Started by the first flag (`StopNew`), so that a program with no
+// such statement has no such thread. At each of its turns it reads the clock once under the lock of the flags, sets each flag that
+// stands whose deadline passed, and sleeps to the first deadline left, at most `StopTick`; with no flag left it sleeps on its word
+// (`sys.LockWait`) to the first new flag. It takes no actor, no heap and no turn of the scheduler.
+extern "C" byte* StopTimer(byte* none) {
+    mut bool going = true
+    while going {
+        mut long wait = StopTick()
+        mut bool idle = false
+        Lock(StopLock())
+        raw {
+            byte* words = Shared()
+            mut byte* at = *Ptr<byte*>(words + 48)
+            if at == null {
+                AtomicInt.FromPtr(Ptr<int>(words + 64)).Store(2, MemoryOrder.Release)
+                idle = true
+            } else {
+                long now = PauseClock()
+                while at != null {
+                    AtomicLong flag = AtomicLong.FromPtr(Ptr<long>(at))
+                    if flag.Load(MemoryOrder.Relaxed) == 0 {
+                        long left = *Ptr<long>(at + 8) - now
+                        if left <= 0 {
+                            flag.Store(1, MemoryOrder.Release)
+                        } else if left < wait {
+                            wait = left
+                        }
+                    }
+
+                    at = *Ptr<byte*>(at + 16)
+                }
+            }
+        }
+
+        Unlock(StopLock())
+        if idle {
+            raw {
+                sys.LockWait(Ptr<int>(Shared() + 64), 2)
+            }
+        } else {
+            sys.Sleep(wait)
+        }
+    }
+
+    return null
+}
+
+// `call-timeout` raised at the line `line` of the file `file`, where a deadline `deadline` passed: a call's wait (`Wait`), a call whose
+// deadline passed at its queueing (`Queued`), a sleep and a turn of a loop of a statement (`Slept`, `ParallelTurn`), and the code that
+// runs a `parallel` block whose statement its deadline stopped. Where the code that raises is a statement of a `parallel` block, and
+// `deadline` is not before the statement's own (`ParallelDeadline`), its child is marked stopped by it, at the child's third word, which
+// its crash carries to the reply its code waits on (`StopMarked`), so that the code that runs its block raises `call-timeout` at the
+// block's line (Z15; the owner, 2026-12-04, issue 39, comment 7406997097, Q22c); a raise of an earlier deadline, a call's own bound,
+// stays the statement's crash (Z7).
+pub void TimedOut(long deadline, string file, int line) {
+    byte* state = StatementState()
+    if state != null {
+        raw {
+            long stop = *Ptr<long>(state + 24)
+            if stop != 0 && deadline >= stop {
+                *Ptr<long>(state + 16) = 1
+            }
+        }
+    }
+
+    Raise("call-timeout", file, line)
+}
+
+// The mark of `TimedOut` of the child `state` of a statement of a `parallel` block that crashed, written into the reply `reply` of its
+// message beside the crash, at 112, which the emitted code reads where it waited on the statement (Z15); nothing for another child.
+void StopMarked(byte* state, byte* reply) {
+    raw {
+        if *Ptr<long>(state + 8) != 0 {
+            *Ptr<long>(reply + 112) = *Ptr<long>(state + 16)
+        }
+    }
 }
 
 // The heap of a statement of a `parallel` block (Z1), which the statement's values are made in and which the code around the block

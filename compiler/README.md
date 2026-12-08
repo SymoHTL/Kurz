@@ -2348,6 +2348,54 @@ fall finds unstarted, or answered and not taken, is not freed; and the trace of 
 names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
 2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").
 
+The deadline of a `within` block around a `parallel` block stops its statements (Z15; issue 39, the owner,
+2026-12-04, comment 7406997097, Q22a to Q22c). The code around the block reads that deadline once
+(`ParallelDeadline`): the top-level code's block, or the running message's with its chain's, or, in a
+statement, the statement's own, 0 for none; each statement's child holds it (`ParallelNew`). The owner's
+answers of 2026-12-08 on what that costs (issue 39, comment 7519822150) are built so. Each statement is
+emitted twice ("Two copies, zero cost"): its function, whose loops test nothing, and the copy
+`<function>.parallel.<line>.<n>.bounded(ptr %env, ptr %out, ptr %stop)`; the function of the statement's
+message asks the runtime for the statement's flag (`StatementFlag`), null where no deadline bounds the
+statement, and calls the copy with the flag or the function without one. In the copy, each loop written in
+the statement, a `while`, a `loop`, a range, a list's, a map's and a file's lines, loads the flag at its
+turn, the block a `continue` reaches too, an atomic load, which stays at its turn where a plain one is moved
+out of a loop that writes no memory, and only where the flag is set calls `ParallelTurn`, which raises
+`call-timeout` ("Flag set by a timer"); no loop of another function tests anything ("As built"). The flag
+is the first word of a block of 32 bytes cut from pages that are never given back (`StopNew`), on a list under one lock, given
+back at the child's end (`StopLeft` in `EndActor`). The timer is one thread of the process beside the
+scheduler's (`StopTimer`), as Go's `sysmon` is a thread with no scheduler under it, since the thread that
+runs a statement's loop reaches no turn of the scheduler, on one thread too, where a timer wheel that a
+parking worker turns, as Tokio's, would never fire; the first flag starts it (`sys.ThreadNew`: `pthread_create`
+on Linux, `CreateThread` on Windows, with no system call by its number), so that a program with no such
+statement has no such thread. At each of its turns it reads the clock once, sets each flag whose deadline
+passed and sleeps to the first deadline left, at most 1 ms (`StopTick`), so that a flag made during its
+sleep is set at most that long after its deadline, beside what the system adds to a sleep; with no flag
+left it sleeps on its word (`sys.LockWait`) to the first new flag. Where the system refuses the thread, each
+flag is made set and `ParallelTurn` reads the clock at each turn. The child of a `fork` has none of its
+parent's threads, the timer's among them, so that the first flag of a process registers three functions for
+a `fork` (`sys.ForkWatch`: `pthread_atfork` on Linux, nothing on Windows, which has no `fork`): before the
+`fork` the thread that forks takes the lock of the flags (`StopForking`), so that no thread the child lacks
+holds it there, the parent lets it go (`StopForkLeft`), and the child puts the timer's word back to 0, so
+that its first flag starts a timer of its own, starts the timer's thread at once where a flag stands at the
+`fork`, and lets the lock go (`StopForked`; assumed in section 6). The case `parallel/deadline-fork.kz`
+holds a flag the child makes and a flag that stands at the `fork`. Measured on Linux x86-64 in a release
+build, the least of 5 runs: outside any `within` block a sum over 1e9 turns in a statement takes 0 ms, folded
+away as in a build with no deadline (217 ms with a compare and a branch at each turn in one copy), and an
+xor over 1e9 turns 46 ms (116 ms in a build with no deadline, 186 ms with the compare); under `within 100s`,
+1e8 turns of either take 22 ms, about 0.2 ns a turn (1082 ms with a read of the clock at each turn, about
+11 ns a turn). A call's wait, a call queued past
+its deadline and a sleep (`Slept`, which a statement's deadline cuts short) raise through `TimedOut`, which
+marks the statement's child stopped where the deadline that passed is the statement's own; the crash of
+that child carries the mark into the reply beside the crash (`StopMarked`, in `Fell` and `FallAnswering`),
+and the code around the block, where the statement written first that did not end has the mark, or was
+dropped or met at its queueing with a deadline set, frees the crash and raises `call-timeout` at the
+block's line through `TimedOut` too, so that a block in a statement stops that statement. What this build
+leaves: a loop of a function a statement calls, of a lambda, of a guarded block or of an `attempt` in it,
+of `std/` and of the runtime tests no deadline, so that a statement stuck there stops at its first wait
+or at the turn of its own loop after it, if any; a socket's wait keeps its own bound (S9); and the deadline
+of a `within` block around an `attempt` or a call reaches the code inside it as its chain's deadline,
+which bounds its calls and waits and no turn of its loops.
+
 A parallel view (Z9) is emitted where it is read (Z10), as its members one after another on the caller's
 thread (`Emit/Emitter.ParallelView.cs`): `Where` makes the list of the items its test keeps and `OrderBy`
 a sorted copy, through the helpers of the list's own `Where` and `SortBy` (X8), and `Select` the list of

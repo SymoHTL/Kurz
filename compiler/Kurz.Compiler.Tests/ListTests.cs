@@ -5746,6 +5746,82 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         Ran(BuildAndRun(actorMove, fenced, "actor-move-fenced"), 0, ["5", "2", "1346"], "");
+        // Z15 (section 6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22c): a statement that the deadline of a `within` block
+        // stops at a turn of its loop while it holds an item of the list it took and the instance it took with `move`, which it grew: in
+        // the code of an `attempt`'s child, where the instance is a copy in the statement's heap, that heap and the crash's message are
+        // freed before the block raises, and the code after the `attempt` reads and makes what it prints; in the top-level code, where the
+        // statement is handed the instance with no copy, the frees the statement put off are made and its heap freed before the raise
+        // that ends the process
+        const string parallelStop = """
+            class Cart(mut List<int> Marks)
+
+            Cart Take(move Cart c) => c
+
+            bool Spinning() => true
+
+            words = ["ab", "c"]
+            v = attempt {
+                cart = Cart([1, 2])
+                within 50ms {
+                    parallel {
+                        if Spinning() {
+                            k = Take(move cart)
+                            for w in words {
+                                while Spinning() {
+                                    if k.Marks.Count < 100 {
+                                        k.Marks.Add(w.Bytes.Count)
+                                    }
+                                }
+                            }
+                        }
+
+                        b = words.Count
+                    }
+
+                    print(b)
+                }
+
+                return 0
+            } else {
+                Crashed c => c.Place.Line
+            }
+
+            print(v)
+            print(words)
+            rest = [3, 4]
+            print(rest)
+
+            """;
+        var stopped = BuildAndRun(parallelStop, fenced, "parallel-stop-fenced");
+        Ran((stopped.Code, stopped.Output, RunTests.LeftOut(stopped.Error, ["Z15"])), 0, ["11", "[ab, c]", "[3, 4]"], "");
+        const string parallelStopRoot = """
+            class Cart(mut List<int> Marks)
+
+            Cart Take(move Cart c) => c
+
+            bool Spinning() => true
+
+            cart = Cart([1, 2])
+            print(cart.Marks)
+            within 50ms {
+                parallel {
+                    if Spinning() {
+                        k = Take(move cart)
+                        while Spinning() {
+                            if k.Marks.Count < 100 {
+                                k.Marks.Add(k.Marks.Count)
+                            }
+                        }
+                    }
+
+                    b = 1
+                }
+
+                print(b)
+            }
+
+            """;
+        Ran(BuildAndRun(parallelStopRoot, fenced, "parallel-stop-root-fenced"), 1, ["[1, 2]"], "error: call-timeout at program.kz:10\n");
         // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow Z5"; the copy of a shared instance draws no warning
         // in this build, where AM5's answer gives it the warning of issue 736): an instance the block of an `attempt` takes with `move`, read
         // and changed in the child after the caller's variable ended where the block starts and let go of it, from a variable of a function,

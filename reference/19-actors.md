@@ -7215,7 +7215,9 @@ those of calls on actors: a socket's wait keeps its own bound of §12 (S9), whic
 block bounds a socket's wait stands open in §14, T5 of comment 6967147952)*. The deadline
 is set at the block's entry and put back at every way out of the block *(assumed in §6, 2026-11-13)*. A block inside another takes
 the smaller of its own deadline and the enclosing block's, as Tokio's outer `timeout` still ends a future that holds an inner one
-(not checked at source) *(assumed in §6)*.
+(not checked at source) *(assumed in §6)*. The block bounds the statements of a `parallel` block inside it too, each stopping at
+its first wait or turn of a loop after the deadline, a sleep among its waits, and the code that runs that block raises
+`call-timeout` at the block's line (Z15; §6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22a to Q22c).
 
 Case: [actors/timeout-block.kz](../corpus/actors/timeout-block.kz)
 ```kurz
