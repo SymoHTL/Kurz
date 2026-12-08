@@ -215,6 +215,7 @@ public static class ErrorIds
     public const string MissingMember = "missing-member";
     public const string InterfaceMethodPrivate = "interface-method-private";
     public const string UnreachableArm = "unreachable-arm";
+    public const string ClosedMade = "closed-made";
     public const string OverrideReturnType = "override-return-type";
     public const string OverrideMut = "override-mut";
     public const string DefaultNotConstant = "default-not-constant";

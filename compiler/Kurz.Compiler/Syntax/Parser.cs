@@ -1719,6 +1719,8 @@ public sealed partial class Parser
             {
                 // R13: `thread` is a word only before `static`, and a name everywhere else (L18)
                 { Kind: TokenKind.Name, Text: "thread" } when Peek().IsKeyword("static") => Modifiers.Thread,
+                // K21: `closed` is a word only right before `class`, `data` or `interface`, and a name everywhere else (L18)
+                { Kind: TokenKind.Name, Text: "closed" } when Peek().IsKeyword("class") || Peek().IsKeyword("data") || Peek().IsKeyword("interface") => Modifiers.Closed,
                 // `extern "C"` before a function, its C calling convention (R16), or before a data type, C's layout (R17); before `(`
                 // it starts the type of a C function (R17), which the type is read as
                 { Kind: TokenKind.Keyword, Text: "extern" } when Peek().Kind == TokenKind.StringLiteral && Peek(2).Kind != TokenKind.LeftParen => Modifiers.Extern,

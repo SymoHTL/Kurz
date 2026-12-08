@@ -1,0 +1,16 @@
+// expect: output
+// | dot at 1
+// | line from 2 to 3
+// rules: K21
+
+closed data Mark(int From)
+data Dot : Mark
+data Line(int To) : Mark
+
+string Describe(Mark m) => match m {
+    Dot d => "dot at {d.From}"
+    Line l => "line from {l.From} to {l.To}"
+}
+
+print(Describe(Dot(1)))
+print(Describe(Line(2, 3)))

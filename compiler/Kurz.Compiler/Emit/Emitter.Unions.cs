@@ -113,6 +113,10 @@ public sealed partial class Emitter
         Types.Same(c, armType) || (c is DataType && armType is DataType && Types.Assignable(c, armType))
         || (c is ClassType k && ((armType is InterfaceType face && k.Symbol.Implements(face.Symbol)) || (armType is ClassType b && k.Symbol.HasBaseOrIs(b.Symbol))));
 
+    /// <summary>O5 with K21: whether the arms of an <c>else</c> took the case: one takes it whole, or it is <c>closed</c> and they take each of its direct descendants, as the checker reads them.</summary>
+    private bool Taken(KurzType c, List<KurzType> taken) =>
+        taken.Any(t => TakesCase(c, t)) || (Model.DirectDescendants(c) is { } below && below.All(d => Taken(d, taken)));
+
     // ---- `match` (C4, C9) ------------------------------------------------------------------------
 
     /// <summary>
@@ -479,7 +483,7 @@ public sealed partial class Emitter
             {
                 hasElse = true;
                 elseCase = success is VoidType ? Reached(value, union, tag, rest)
-                    : rest.FirstOrDefault(c => c is VoidType) is { } none ? Beside(value, union, tag, none, taken, rest.Where(c => !taken.Any(t => TakesCase(c, t))).ToList())
+                    : rest.FirstOrDefault(c => c is VoidType) is { } none ? Beside(value, union, tag, none, taken, rest.Where(c => !Taken(c, taken)).ToList())
                     : (value, union);
                 if (Counted(union))
                 {
@@ -510,7 +514,7 @@ public sealed partial class Emitter
             fn.Block(next);
         }
 
-        var left = hasElse ? [] : rest.Where(c => !taken.Any(t => TakesCase(c, t))).ToList();
+        var left = hasElse ? [] : rest.Where(c => !Taken(c, taken)).ToList();
         if (left.Count == 0)
         {
             fn.Unreachable();

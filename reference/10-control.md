@@ -146,7 +146,8 @@ covers no case (O8), and the `match` has `else` or the case's own arm after it (
 comment 6573113786, against a compile error). It covers no case where the arms take every class of
 the program that implements the interface or derives from the class, too, as arms of those classes never
 complete a C# `switch` over the interface or the class (§5, the owner, 2026-11-10, #430, comment
-6762143993). An arm may also name an interface that cases of the union implement, or a class that
+6762143993), but where the class or the interface is `closed`, whose direct descendants the arms cover it with (K21; §4, the
+owner, 2026-12-03, issue 720, Q2). An arm may also name an interface that cases of the union implement, or a class that
 cases derive from, directly or through a class between: it covers exactly those cases, which each case's class decides while the
 program compiles, takes them by the case the value holds, with no test of the instance's class at run time, and counts for O8 (§5, the owner, 2026-11-09, #408, comments 6737367326 and 6737634153, against the
 refusal as built). What such an arm does over a case whose type an `impl` block declares to implement the interface stands
