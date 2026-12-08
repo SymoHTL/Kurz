@@ -11918,7 +11918,7 @@ pub long StatementStop() {
 }
 
 // A turn of a loop of the code of a statement of a `parallel` block whose flag is set (Z15; the owner, 2026-12-04, issue 39, comment
-// 7406997097, Q22b, "a check of the deadline ... at each turn of a loop", as Go preempts at back edges; 2026-12-08, comment 7519822150,
+// 7406997097, Q22b, "a check of the deadline ... at each turn of a loop"; 2026-12-08, comment 7519822150,
 // "Flag set by a timer"): the statement stops there, `call-timeout` raised at the loop's line `line` of the file `file` (`TimedOut`).
 // The emitted code calls it only behind its load of the flag (`StatementFlag`), in the copy of the statement's function that a
 // deadline's block runs, so that a turn before the deadline costs that load and a branch and reads no clock. The clock is read here

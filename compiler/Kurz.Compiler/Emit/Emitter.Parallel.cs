@@ -510,7 +510,7 @@ public sealed partial class Emitter
     /// <summary>
     /// Z15: a turn of a loop of a statement of a <c>parallel</c> block, at the loop's line <paramref name="line"/>, where the statement stops
     /// once the deadline of the <c>within</c> block that bounds it passed (the owner, 2026-12-04, issue 39, comment 7406997097, Q22b, "a
-    /// check of the deadline ... at each turn of a loop", as Go preempts at back edges): a load of the statement's flag and a branch (the
+    /// check of the deadline ... at each turn of a loop"): a load of the statement's flag and a branch (the
     /// owner, 2026-12-08, issue 39, comment 7519822150, "Flag set by a timer", against a read of the clock at each turn and against one at
     /// every so many turns), and only where the flag is set, the runtime's <c>ParallelTurn</c>, which raises <c>call-timeout</c>. The load
     /// is atomic, since the timer's thread writes the flag, which also keeps the load at its turn, where a plain one is moved out of a
