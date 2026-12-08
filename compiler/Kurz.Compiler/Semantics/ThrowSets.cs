@@ -1494,8 +1494,8 @@ public sealed class ThrowSets
 
                 case CallKind.ClassNew:
                     {
-                        var made = ((ClassType)info.Target!).Symbol;
-                        unit.Edges.Add(new Edge(new Construction(made), null, Crosses: made.IsActor)); // U56: an actor's construction is the spawned actor's code
+                        var made = ((ClassType)info.Target!).Symbol.Declared; // T19: an instance of a generic class, as its class with the call's type arguments
+                        unit.Edges.Add(new Edge(new Construction(made), map, Crosses: made.IsActor)); // U56: an actor's construction is the spawned actor's code
                         if (info.Constructor is { } constructor)
                         {
                             unit.Edges.Add(new Edge(constructor, null, Crosses: made.IsActor));
@@ -1545,7 +1545,7 @@ public sealed class ThrowSets
 
                     break;
                 case CallKind.ActorCall or CallKind.ActorSend:
-                    var target = ((ActorType)info.Target!).Symbol;
+                    var target = ((ActorType)info.Target!).Symbol.Declared; // T19: an instance of a generic actor, as its actor
                     if (info.ByName && !ReferenceEquals(((ActorType)info.Target!).Symbol, inside))
                     {
                         // U52: a message to the name of a `per node` actor starts it where none stands, its constructor run on the caller's

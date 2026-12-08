@@ -919,6 +919,14 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     }
 
                     break;
+                case TypeDeclaration { Kind: TypeDeclarationKind.ImplBlock } t: // section 4 with K21: each method a method of the class after `for`, with its `this`
+                    foreach (var method in (t.Members ?? []).OfType<FunctionDeclaration>())
+                    {
+                        Need(Try(() => model.ThisOf(model.FunctionOf(method))), method.Line, $"`this` of `{method.Name}`");
+                        Statement(method);
+                    }
+
+                    break;
                 case TypeDeclaration { Kind: TypeDeclarationKind.Union } t:
                     Need(Try(() => model.UnionOf(t)), t.Line, $"union `{t.Name}`");
                     if (Try(() => model.UnionOf(t)))

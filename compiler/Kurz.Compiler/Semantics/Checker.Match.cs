@@ -85,7 +85,11 @@ public sealed partial class Checker
                         if (known && !Types.IsError(type))
                         {
                             var (namesCase, below) = ArmOver(type, cases);
-                            if (!namesCase && below.Count == 0)
+                            if (ImplCaseArm(type, below, arm.Line))
+                            {
+                                armWrong = true; // said at the arm, which carries the one diagnostic (E1)
+                            }
+                            else if (!namesCase && below.Count == 0)
                             {
                                 // over an interface case, an arm's class can also implement it (I6); an arm of an interface, of a class or of a
                                 // `data` type takes the cases that implement it or derive from it, and an arm of an interface tests an interface case
@@ -359,6 +363,21 @@ public sealed partial class Checker
     /// </summary>
     private (bool Names, List<KurzType> Below) ArmOver(KurzType type, IReadOnlyList<KurzType> cases) =>
         (cases.Any(c => IsCaseOf(type, c)), cases.Where(c => BelowArm(c, type) || TestsFace(type, c)).ToList());
+
+    /// <summary>
+    /// Section 14 with K21: an arm of an interface over a case whose class implements it by an <c>impl</c> block, which the record leaves
+    /// open, is <c>not supported</c> at the arm; true where it was said. The arm of such a class over the <c>closed</c> interface is K21's.
+    /// </summary>
+    private bool ImplCaseArm(KurzType type, List<KurzType> below, int line)
+    {
+        if (type is InterfaceType face && below.OfType<ClassType>().FirstOrDefault(k => implBlocks.ContainsKey((k.Symbol, face.Symbol))) is { } byBlock)
+        {
+            NotSupported(line, $"an arm of `{face}` over the case `{byBlock}`, which implements it by an `impl` block, where what such an arm takes stands open (C4, §14)");
+            return true;
+        }
+
+        return false;
+    }
 
     /// <summary>C9: what an arm may name beside a type and <c>else</c>: a literal, with its sign where it is a number (L17), and <c>null</c>, the case of a nullable value (N1, C9; section 4, the owner, 2026-10-30, "Allow, as C#").</summary>
     private static bool IsLiteralPattern(Expression e) => Unwrap(e) switch
@@ -753,7 +772,11 @@ public sealed partial class Checker
                         else
                         {
                             var (namesCase, below) = ArmOver(type, rest); // read as an arm of `match` (section 5, the owner, 2026-11-09, #408, comment 6748445211)
-                            if (!namesCase && below.Count == 0)
+                            if (ImplCaseArm(type, below, arm.Line))
+                            {
+                                armWrong = true; // said at the arm, which carries the one diagnostic (E1)
+                            }
+                            else if (!namesCase && below.Count == 0)
                             {
                                 Report(ErrorIds.TypeMismatch, arm.Line, $"`{type}` is no case {wrong}");
                                 armWrong = true;

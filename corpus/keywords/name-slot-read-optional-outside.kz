@@ -1,0 +1,12 @@
+// expect: error unknown-name at 8
+// allow: keywords
+// rules: J7, J2
+
+// read outside the group of its part, the slot `c` names nothing where a use leaves the part `note` out: the declaration's error, at its line in the template
+keyword show <int n> [note <name c>] {
+    print(n)
+    print(c)
+}
+
+x = 5
+show 1 note x

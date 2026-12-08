@@ -25,6 +25,24 @@ u.Name = "Bea"
 print(u.Name)
 ```
 
+A class takes type parameters after its name, `class Box<T>(T value)`, with their limits, as T19
+gives them to a function and a `data` type, and its construction names its type arguments,
+`Box<int>(5)`, or leaves them to be inferred from its arguments, `Box(5)` (§4, the owner, 2026-12-04,
+issue 519, comment 7406725057, GA2 and GA5; T19, T27).
+
+Case: [classes/generic-class.kz](../corpus/classes/generic-class.kz)
+```kurz
+class Box<T>(T value) {
+    pub T Get() => value
+}
+
+print(Box<int>(5).Get())
+print(Box(5).Get())
+print(Box("hi").Get())
+b = Box(Box(7))
+print(b.Get().Get())
+```
+
 ### K2 (decided, §4) A `mut` field changes through any reference
 
 A `mut` field of a class instance can be assigned through every reference to the instance,
@@ -454,7 +472,21 @@ of arms that cover every case, which the answer did not name)*. The direct desce
 are the classes that name it as their base (K6), of a `data` type the `data` types that do (D6), and of an interface the classes
 and actors that name it among their interfaces (K6, U1); a type derived from a direct descendant is that descendant's to cover,
 a direct descendant that is not `closed` is open again, and one that is `closed` is covered by the arms of its own direct
-descendants *(assumed, §4: issue 720's reading of Q2 and the default of Q4 of its product pass)*. `closed` stands on a `data`
+descendants *(assumed, §4: issue 720's reading of Q2 and the default of Q4 of its product pass)*. An `impl` block of a
+`closed` interface and an interface that extends a `closed` interface are each a direct descendant of it: the block makes its
+type an arm of the interface, and the extending interface is an arm whose implementers a `match` covers by that interface's
+arm (§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant", against a
+refusal with an id of its own). An extending interface that is not `closed` is open again, so the arms of its implementers one
+by one do not cover it, and an arm of an implementer after its arm is `unreachable-arm` *(assumed, §4: issue 720's reading of
+Q2 for a direct descendant that is not `closed`, and C9's and C4's reading of arms that cover every case)*. The build reads the
+narrowest form of both and says `not supported` to the rest *(assumed, §4: the narrowest form of the answer; the rest is open,
+§14)*: a block with no modifier, of a `closed` interface, for a class of the program with no base and no class derived from it
+that does not implement the interface already, holding a `pub` method for each method of the interface and nothing else, whose
+methods read no instance and are called through the interface alone; and one `closed` interface after the `:` of an interface
+that is not `closed`, whose classes implement the `closed` interface too, by naming it or by a block, and whose values are read
+as its own, not as values of the `closed` one. A method of a block without `pub` is `interface-method-private`, as a class's
+(K7; §4, the owner, 2026-10-30, "Written pub, as classes"), and arguments after the interface an interface extends are
+`syntax`, as after an interface in a class's list *(assumed, §4: K10's reading)*. `closed` stands on a `data`
 type as on a class *(assumed, §4)*. A `closed` class or `data` type is made by the types derived from it alone: a call of its
 name, its bare name (D8) and `T.Make` of it (T33) are `closed-made`, while a class derived from it calls it as its base (K10)
 *(assumed, §4: the refusal, as C# 15 makes a closed class abstract, and the id)*. A type of another package that derives from
@@ -554,6 +586,117 @@ int Size(int id) {
 
 print(Size(1))
 print(Size(2))
+```
+
+Case: [classes/closed-impl.kz](../corpus/classes/closed-impl.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R)
+
+impl Shape for Disc {
+    pub int Area() => 12
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+    Disc c => c.R
+}
+
+int Area(Shape s) => s.Area()
+
+print(Size(Dot()))
+print(Size(Disc(2)))
+print(Area(Disc(2)))
+```
+
+Case: [classes/closed-impl-not-exhaustive.kz](../corpus/classes/closed-impl-not-exhaustive.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R)
+
+impl Shape for Disc {
+    pub int Area() => 12
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+}
+
+print(Size(Dot()))
+```
+
+Case: [classes/closed-extends.kz](../corpus/classes/closed-extends.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+interface Round : Shape {
+    int Radius()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R) : Shape, Round {
+    pub int Area() => 3 * R * R
+    pub int Radius() => R
+}
+
+class Ring(int Outer) : Shape, Round {
+    pub int Area() => 3 * Outer * Outer
+    pub int Radius() => Outer
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+    Round r => r.Radius()
+}
+
+print(Size(Dot()))
+print(Size(Disc(2)))
+print(Size(Ring(5)))
+```
+
+Case: [classes/closed-extends-not-exhaustive.kz](../corpus/classes/closed-extends-not-exhaustive.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+interface Round : Shape {
+    int Radius()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R) : Shape, Round {
+    pub int Area() => 3 * R * R
+    pub int Radius() => R
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+}
+
+print(Size(Disc(2)))
 ```
 
 Case: [classes/closed-made.kz](../corpus/classes/closed-made.kz)

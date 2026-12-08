@@ -179,7 +179,9 @@ call, in every build, which builds the program, written as the command writes an
 before the id, `app.kz:3: warning: md5-insecure: <text>` (§12, the owner, 2026-10-31, "A lint at each call"
 and "Warning, build goes on"). A line in `project.kz` silences the lint for its package; the form of that
 line stands open (§14): a table of lint ids with a level, as Cargo's `[lints]`, or a list of the ids
-it silences; while it stands open, nothing silences the lint. *(assumed, §12: the id, the form of the warning, and that the calls are those of
+it silences; while it stands open, no line silences the lint for a package, and a mark at the site,
+`allow md5-insecure`, silences it in one statement or one block (E5). With `--warnings-as-errors` the
+lint fails the build as an error does (E8). *(assumed, §12: the id, the form of the warning, and that the calls are those of
 `Md5`'s functions, which a hasher's `Update` and `Finish` are not)*
 
 No case: a warning changes neither what a program prints nor whether it compiles, and a corpus header

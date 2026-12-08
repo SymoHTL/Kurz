@@ -1,0 +1,20 @@
+// expect: output
+// | 1
+// | note 5
+// | 2
+// allow: keywords
+// rules: J7, J2
+
+void note(int v) {
+    print("note {v}")
+}
+
+// the slot `c` of the part `note` reads the use's name where the use writes the part, inside the group of its part
+keyword show <int n> [note <name c>] {
+    print(n)
+    [note(c)]
+}
+
+x = 5
+show 1 note x
+show 2
