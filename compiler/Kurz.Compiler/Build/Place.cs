@@ -168,9 +168,34 @@ public sealed class Place : IDisposable
         return buffer.AsSpan(0, read).SequenceEqual(expected);
     }
 
-    /// <summary>Removes the place, its other files and directories first and its lock file last; a removal that fails ends it without a word.</summary>
+    /// <summary>
+    /// Removes the place, its other files and directories first and its lock file last; a removal that fails ends it without a word.
+    /// On Linux the names are read and removed as the bytes the system holds: a name that is no UTF-8 text, which a program may
+    /// give a file, reaches .NET as other characters than its own, and .NET's removal then asks the system for a file that is not there.
+    /// </summary>
     private static void Remove(string place)
     {
+        if (OperatingSystem.IsLinux() && Environment.Is64BitProcess) // the offset of a name in what readdir gives is 64-bit Linux's
+        {
+            var path = System.Text.Encoding.UTF8.GetBytes(place);
+            var lockName = System.Text.Encoding.UTF8.GetBytes(LockName);
+            foreach (var name in Names(path) ?? [])
+            {
+                if (!name.AsSpan().SequenceEqual(lockName))
+                {
+                    RemoveTree(Child(path, name));
+                }
+            }
+
+            if (Names(path) is { } left && left.All(name => name.AsSpan().SequenceEqual(lockName))) // a place that cannot be read keeps its lock file
+            {
+                _ = Native.Unlink(Terminated(Child(path, lockName))); // last, and only once nothing else is left: a start finds a place by its lock file
+                _ = Native.RemoveDirectory(Terminated(path));
+            }
+
+            return;
+        }
+
         try
         {
             foreach (var entry in System.IO.Directory.EnumerateFileSystemEntries(place).ToList())
@@ -198,6 +223,62 @@ public sealed class Place : IDisposable
             // the owner, 2026-10-29, "Silent": a start removes a place left with its marked lock file
         }
     }
+
+    /// <summary>Removes a file, a link, which is never followed, or a directory with everything in it, each by the bytes of its name.</summary>
+    private static void RemoveTree(byte[] path)
+    {
+        if (Native.Unlink(Terminated(path)) == 0 || Marshal.GetLastPInvokeError() != Native.IsDirectory)
+        {
+            return; // removed, or not there, or not to be removed: a link went as a link, since unlink follows none
+        }
+
+        foreach (var name in Names(path) ?? [])
+        {
+            RemoveTree(Child(path, name));
+        }
+
+        _ = Native.RemoveDirectory(Terminated(path));
+    }
+
+    /// <summary>The names in a directory, each as the bytes the system holds, without <c>.</c> and <c>..</c>; null where it cannot be read.</summary>
+    private static List<byte[]>? Names(byte[] directory)
+    {
+        var names = new List<byte[]>();
+        var stream = Native.OpenDirectory(Terminated(directory));
+        if (stream == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            for (var entry = Native.ReadDirectory(stream); entry != IntPtr.Zero; entry = Native.ReadDirectory(stream))
+            {
+                var length = 0;
+                while (Marshal.ReadByte(entry, Native.NameOffset + length) != 0)
+                {
+                    length++;
+                }
+
+                var name = new byte[length];
+                Marshal.Copy(entry + Native.NameOffset, name, 0, length);
+                if (!(length == 1 && name[0] == (byte)'.') && !(length == 2 && name[0] == (byte)'.' && name[1] == (byte)'.'))
+                {
+                    names.Add(name);
+                }
+            }
+        }
+        finally
+        {
+            _ = Native.CloseDirectory(stream);
+        }
+
+        return names;
+    }
+
+    private static byte[] Child(byte[] directory, byte[] name) => [.. directory, (byte)'/', .. name];
+
+    private static byte[] Terminated(byte[] path) => [.. path, 0];
 
     /// <summary>
     /// Opens a lock file for reading and writing so that no child inherits it: on Linux through <c>open</c> with <c>O_CLOEXEC</c>, since
@@ -276,6 +357,25 @@ public sealed class Place : IDisposable
         public const int FailImmediately = 1;
         public const int ExclusiveLock = 2;
         public const int LockViolation = 33;
+        public const int IsDirectory = 21;
+
+        /// <summary>Where <c>d_name</c> stands in the <c>struct dirent</c> of 64-bit Linux, glibc's and musl's: after an inode number, an offset, a length and a type.</summary>
+        public const int NameOffset = 19;
+
+        [DllImport("libc", EntryPoint = "opendir", SetLastError = true)]
+        public static extern IntPtr OpenDirectory(byte[] path);
+
+        [DllImport("libc", EntryPoint = "readdir", SetLastError = true)]
+        public static extern IntPtr ReadDirectory(IntPtr stream);
+
+        [DllImport("libc", EntryPoint = "closedir", SetLastError = true)]
+        public static extern int CloseDirectory(IntPtr stream);
+
+        [DllImport("libc", EntryPoint = "unlink", SetLastError = true)]
+        public static extern int Unlink(byte[] path);
+
+        [DllImport("libc", EntryPoint = "rmdir", SetLastError = true)]
+        public static extern int RemoveDirectory(byte[] path);
 
         [DllImport("libc", EntryPoint = "open", SetLastError = true)]
         public static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, uint mode);
