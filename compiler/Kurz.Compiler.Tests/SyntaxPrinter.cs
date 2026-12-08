@@ -101,6 +101,11 @@ internal static class SyntaxPrinter
             sb.Append(" : ").Append(string.Join(", ", t.Bases.Select(b => Type(b.Type).TrimEnd() + (b.Arguments is null ? "" : "(" + Arguments(b.Arguments) + ")"))));
         }
 
+        if (t.Target is not null)
+        {
+            sb.Append(" for ").Append(Type(t.Target).TrimEnd()); // section 4: the type an `impl` block is for
+        }
+
         if (t.EqualBy.Count > 0)
         {
             sb.Append(" equal by ").Append(string.Join(", ", t.EqualBy));

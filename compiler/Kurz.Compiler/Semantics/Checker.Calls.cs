@@ -397,7 +397,11 @@ public sealed partial class Checker
                         return Typed.Error;
                     }
 
-                    NothingVisible(n);
+                    if (!ImplNameRead(n.Name, n.Line))
+                    {
+                        NothingVisible(n);
+                    }
+
                     CheckArgumentsLoosely(c);
                     return Typed.Error;
                 }

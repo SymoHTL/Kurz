@@ -5966,6 +5966,69 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void An_impl_block_of_a_closed_interface_makes_its_class_an_arm_of_it()
+    {
+        // K21 with section 4 (the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): the
+        // class an `impl` block of a `closed` interface is for is a direct descendant of it, so a `match` with its arm is exhaustive and one
+        // without it is `match-not-exhaustive`; its methods are called through the interface
+        const string impls = "closed interface Shape {\n    int Area()\n}\nclass Dot : Shape {\n    pub int Area() => 1\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\n";
+        const string size = "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Disc c => c.R\n";
+        Clean(impls + size + "}\n\nprint(Size(Disc(2)))");
+        Clean(impls + "int Area(Shape s) => s.Area()\n\nprint(Area(Disc(2)))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(impls + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n}\n\nprint(Size(Dot()))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 15)], Errors(impls + size + "    else => 0\n}\n\nprint(Size(Disc(2)))"));
+        Assert.Equal([(ErrorIds.InterfaceMethodPrivate, 9)], Errors(impls.Replace("    pub int Area() => 3", "    int Area() => 3", StringComparison.Ordinal) + "print(Disc(2).R)"));
+
+        // the narrowest form the build reads: a block of a `closed` interface, for a class of the file outside a chain of bases that does
+        // not implement the interface already, of `pub` methods that implement the interface's, which read no instance and are called
+        // through the interface alone; the rest is `not supported`
+        NotSupportedAt(8, "§4, K21", impls.Replace("closed ", "", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(8, "§4", impls.Replace("impl Shape", "pub impl Shape", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(9, "§4, K21", impls.Replace("=> 3", "=> this.R", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(9, "§4, K21", impls.Replace("=> 3", "=> R", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(12, "§4, K21", impls + "print(Disc(2).Area())");
+        NotSupportedAt(10, "§4, K21", impls.Replace("=> 3\n", "=> 3\n    pub int Side() => 2\n", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(12, "§4, K21", impls + "impl Shape for Disc {\n    pub int Area() => 4\n}\n\nprint(Disc(2).R)");
+        NotSupportedAt(7, "§4, K21", "closed interface Shape {\n    int Area()\n}\nclass Disc(int R) : Shape {\n    pub int Area() => 1\n}\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
+        NotSupportedAt(6, "§4, K21", "closed interface Shape {\n    int Area()\n}\nclass Base\nclass Disc(int R) : Base()\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
+        NotSupportedAt(5, "§4, K21", "closed interface Shape {\n    int Area()\n}\ndata Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
+        NotSupportedAt(6, "§4, K21", "closed interface Shape {\n    int Area()\n    int Sides()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
+        NotSupportedAt(7, "F6", "closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\n\nif Disc(1).R == 1 {\n    impl Shape for Disc {\n        pub int Area() => 3\n    }\n}\nprint(Disc(2).R)");
+
+        // an arm of the interface over a case of the block's class, which section 14 leaves open
+        NotSupportedAt(13, "C4, §14", impls + "int Size(Disc | int v) => match v {\n    Shape s => s.Area()\n    int n => n\n}\n\nprint(Size(1))");
+    }
+
+    [Fact]
+    public void An_interface_that_extends_a_closed_interface_is_an_arm_of_it()
+    {
+        // K21 (the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): an interface that
+        // extends a `closed` one is a direct descendant of it, whose arm covers every class that implements it; it is not `closed` itself,
+        // so the arms of its classes one by one do not cover it, and an arm of a class after its arm is `unreachable-arm`
+        const string ext = "closed interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\nclass Dot : Shape {\n    pub int Area() => 1\n}\nclass Disc(int R) : Shape, Round {\n    pub int Area() => 3 * R * R\n    pub int Radius() => R\n}\n\n";
+        const string size = "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Round r => r.Radius()\n";
+        Clean(ext + size + "}\n\nprint(Size(Disc(2)))");
+        Clean(ext + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Disc c => c.R\n    Round r => r.Radius()\n}\n\nprint(Size(Disc(2)))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 15)], Errors(ext + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Disc c => c.R\n}\n\nprint(Size(Disc(2)))"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 15)], Errors(ext + "int Size(Shape s) => match s {\n    Round r => r.Radius()\n}\n\nprint(Size(Disc(2)))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 18)], Errors(ext + size + "    Disc c => c.R\n}\n\nprint(Size(Disc(2)))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 18)], Errors(ext + size + "    else => 0\n}\n\nprint(Size(Disc(2)))"));
+        Clean("closed interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\nclass Disc(int R) : Round {\n    pub int Radius() => R\n}\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nint Size(Shape s) => match s {\n    Round r => r.Radius()\n}\n\nprint(Size(Disc(2)))");
+
+        // the narrowest form the build reads: one `closed` interface after the `:` of an interface that is not `closed`, whose classes
+        // implement the `closed` one too, and whose values are read as its own; the rest is `not supported`, and arguments are `syntax` (K10)
+        NotSupportedAt(4, "K21", "interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\n\nprint(1)");
+        NotSupportedAt(7, "K21", "closed interface Shape {\n    int Area()\n}\ninterface Named {\n    string Name()\n}\ninterface Round : Shape, Named {\n    int Radius()\n}\n\nprint(1)");
+        NotSupportedAt(4, "K21", "closed interface Shape {\n    int Area()\n}\nclosed interface Round : Shape {\n    int Radius()\n}\n\nprint(1)");
+        NotSupportedAt(5, "K21", "closed interface Shape {\n    int Area()\n}\nclass Dot\ninterface Round : Dot {\n    int Radius()\n}\n\nprint(1)");
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("closed interface Shape {\n    int Area()\n}\ninterface Round : Shape() {\n    int Radius()\n}\n\nprint(1)"));
+        NotSupportedAt(10, "K21", ext.Replace(" : Shape, Round {", " : Round {", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(16, "K21", ext + "int A(Shape s) => s.Area()\nint B(Round r) => A(r)\n\nprint(B(Disc(2)))");
+        NotSupportedAt(15, "K21", ext + "int B(Round r) => r.Area()\n\nprint(B(Disc(2)))");
+        NotSupportedAt(7, "K21, U1", "closed interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\nactor Disc : Shape, Round {\n    pub int Area() => 1\n    pub int Radius() => 2\n}\n\nprint(1)");
+    }
+
+    [Fact]
     public void No_type_of_std_is_closed()
     {
         // K21: a type of another package that derives from a `closed` type is refused, as C# 15 refuses one of another assembly; `std/` is
