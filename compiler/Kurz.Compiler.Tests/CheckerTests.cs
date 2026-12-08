@@ -2074,6 +2074,8 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("n = 4\nx = n: loop {\n    break 1\n}\nprint(x + n)"));
         Assert.Equal([(ErrorIds.LabelSharesName, 3)], Errors("int Twice(int k) => k * 2\n\nTwice: for i in 1..2 {\n    print(Twice(i))\n}"));
         Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("outer: for i in 1..2 {\n    outer = i\n    print(outer)\n}"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("int F(int k) {\n    x = k: loop {\n        break 1\n    }\n\n    return x + k\n}\n\nprint(F(2))"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("outer: for i in 1..2 {\n    int outer = i\n    print(outer)\n}"));
 
         // a field of the instance, which a method reads by its name alone (K7), is no variable, so a label of its name is no
         // `label-shares-name` and is read first after `break` (assumed: the build's reading of Q7b)
