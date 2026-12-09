@@ -6013,6 +6013,12 @@ public sealed class CheckerTests
         Assert.Equal((ErrorIds.ArgumentMismatch, 12), (error.Id, error.Line));
         Assert.Contains("`void Send<T>(T x)` at line 1: `File` crosses into an actor past a limit of the build, a `File`, and `Crosses` is the limit of `T` of `Send` (U12, T19)", error.Message, StringComparison.Ordinal);
         Clean(sends + "Send(3)");
+
+        // T19 with U12: where the call has that one function, the argument that crosses only past a limit of the build is `not supported` at the
+        // call's line, the build not telling whether it meets `Crosses` (assumed: the build's reading); the control gives it an `int`
+        const string one = "void Send<T: Crosses>(T x) {\n    print(1)\n}\n\n";
+        NotSupportedAt(8, "U12, T19", one + "f = File.Open(\"a.txt\") else {\n    IoError => throw\n}\nSend(f)");
+        Clean(one + "Send(3)");
     }
 
     [Fact]
