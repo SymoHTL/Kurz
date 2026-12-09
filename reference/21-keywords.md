@@ -882,6 +882,10 @@ the keyword and the slot, as C#'s `out var x` is CS0128 where `x` is declared al
 2026-12-04, issue 713, comment 7406714338, Q52, "`redeclared` at the use"), and so is one that names a
 field K7 reads by its name alone *(assumed: the build's reading of Q52)*; a slot declared with a type,
 `int c = 1`, is `redeclared` there with V9's own text.
+At a use at the top level of a file, a name slot that a template declares at its outermost level names no
+variable of the template but a name of the top level (J17; §9, the owner, 2026-12-04, issue 713, comment
+7406714338, Q54), which is no top-level variable either (F16; §9, Q40 of that comment), but for the
+templates J17 keeps a block *(assumed, §9: the build's readings of Q54)*.
 
 Case: [keywords/names-kept-apart.kz](../corpus/keywords/names-kept-apart.kz)
 ```kurz
@@ -1098,11 +1102,15 @@ keyword k <name c> <block body> {
     body
 }
 
-mut x = 5
-k x {
-    print("in")
+void Run() {
+    mut x = 5
+    k x {
+        print("in")
+    }
+    print(x)
 }
-print(x)
+
+Run()
 ```
 
 ### J8 (decided, §9) Keywords inside templates
@@ -2725,3 +2733,282 @@ with no entry, and the error of a declaration with no `for` stand open, each wit
 neither keyword.
 
 No case: the build reads neither keyword.
+
+### J17 (decided, §9) A use that declares a name at the top level
+
+A use at the outermost level of a file's top-level code whose template declares a name slot at its own
+outermost level declares the name it gives that slot at the top level of the program, as a Rust macro
+stands as an item, a name every function and actor reaches (§9, the owner, 2026-12-03, issue 713, comment
+7383735208, Q9, "Grow mechanism"). Only the name a name slot gives is declared there, and every other name
+of the template stays its own (J7) (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q39). Every
+template with a name slot so declares, one with a block slot among them, whose block slot's statements run
+where the name is made (§9, Q54 of that comment); a template with a block slot whose declared slot is
+written `mut`, stands in an optional part or is declared in the code of a group, as `retry`'s `as n` (J14)
+and `each ... as n` (J7) are, stays a block at every use, as J7 reads it, and a name slot that a template
+with `into` declares at its outermost level is `not supported` at the declaration *(assumed, §9: the
+build's readings, which Q54, Q56 and Q57 leave open together)*; a use whose template declares no name slot
+stays a block *(assumed: issue 713, Q46, comment 7399823155)*. The name holds an immutable value of plain
+data, made once and copied into each reader as a call's result is (U12), as a `static` field holds one
+(K18): a function and an actor read it, pass it and call its methods, nothing assigns it, `users = 1` being
+`assign-immutable` and `mut users` at a call `mut-required`, and a type that is or holds a class, an
+interface's type, a function type or a type parameter is `static-state` at the use (§9, Q40). It is no
+top-level variable, so no function's read of it is `unknown-name` (F16).
+
+Every declaring use is made before any top-level code runs, in the order of the files' paths and then of
+their lines, so the top-level code reads the name before the use's line too (§9, Q41): the use's code runs
+once there, the statements beside the declaration among them (§9, Q55), for any value of plain data (§9,
+Q60), when the program starts and never in the build. A making that fails, a `throw` or a crash, stops the
+program before the first line of the top-level code, with the exit and the text such a failure has in the
+top-level code, at the declaring use's line (§9, Q63); a case no arm lists is `unlisted-case` at the
+template's declaration, which J2 checks as code, and never reaches the run *(assumed, §9: the build's
+reading of Q63)*. A parameter's default, a `static` field's
+value and state outside a function read a declared name, which the build makes before them (§9, Q59). A
+declared slot written `mut` is `syntax` at the declaration (§9, Q56), and so is one of an optional part or
+one declared in the code of a group (§9, Q57); code of a use that reads a variable of the top-level code, or
+a name that the use or one after it declares, is `unknown-name` at the use (§9, Q58) *(assumed, §9: the
+ids, the build's reading of Q56 to Q58)*. `move` of a declared name is `move-reachable` with a text of
+J17's own that names the declaring use and its line (§9, Q62).
+
+A name that a function, a type, a top-level variable, an actor or another use takes already is
+`redeclared` at the use, and a local, a parameter or a loop variable of that name is `redeclared` as F16
+reserves a top-level variable's name (§9, Q42). Two uses of one keyword declare two names, and the second
+of two uses that give one name is `redeclared` naming the first's line *(assumed: issue 713, Q45, comment
+7399823155)*. Every file of the program sees the name, made in Q41's order (§9, Q43), and this build reads
+a program from one file (F10), a limit of this build. A declaring use that stands elsewhere, in a block
+of the top-level code, a function, a method, a lambda or an actor, is `keyword-place` at the use, and in a
+template it is found once at the declaration, at the line the template writes it, `keyword-place` inside a
+block of the template and `not supported` at the template's own outermost level (§9, Q44); a use elsewhere
+of a template with a block slot stays a block, as J7 reads its name slot there *(assumed, §9: the build's
+reading, which Q44 and Q54 leave open together)*. A free name of a template that reads a declared name is
+`unknown-name`, as J7 reads a free name (§9, Q61). The name's type is the template's, written there or the
+type of its value *(assumed: issue 713, Q47, comment 7399823155)*. `kurz expand` prints the expansion with
+no mark of the declared name *(assumed: issue 713, Q48, comment 7399823155)*, and this build has no
+`kurz expand` (J13), a limit of this build.
+
+This build makes a value by code at run time for a number, a `bool`, a `char`, a time and a value of an
+enum, and a `string` from constants alone, the values of the slots and of the template's names bound before
+it folded as J12 folds an entry's, and says `not supported` at the use to any other value, a limit of this
+build. A parameter's default, a `static` field's value and state outside a function read a declared name
+that a constant gives, and one made by code is there what any value that is no constant is,
+`default-not-constant` (F12), `not supported` (K18) and `static-state` (R13) *(assumed, §9: the build's
+reading of Q59)*. A type slot's name (J2) in the code of a declaring template is `unknown-name` at the
+declaration, so no use declares a name of a type parameter's type *(assumed, §9: the build's reading)*.
+
+Case: [keywords/declares-name.kz](../corpus/keywords/declares-name.kz)
+```kurz
+keyword cache <name n> from <int start> {
+    int n = start * 2
+}
+
+keyword label <name n> <string text> {
+    n = text
+}
+
+// every declaring use is made before any top-level code runs, so this line reads `users` too
+print(users)
+
+cache users from 21
+label greeting "hi"
+
+int Twice() => users * 2
+
+actor Box {
+    pub int Get() => users + 1
+}
+
+print(users)
+print(Twice())
+b = spawn Box()
+print(b.Get())
+print("{greeting} {users}")
+```
+
+Case: [keywords/declares-name-place.kz](../corpus/keywords/declares-name-place.kz)
+```kurz
+keyword cache <name n> from <int start> {
+    int n = start
+}
+
+// a use that declares a name stands at the outermost level of a file's top-level code alone
+void Fill() {
+    cache users from 1
+}
+
+Fill()
+```
+
+Case: [keywords/declares-name-clash.kz](../corpus/keywords/declares-name-clash.kz)
+```kurz
+keyword cache <name n> from <int start> {
+    int n = start
+}
+
+int users() => 1
+
+// a function of the file takes the name already: the use is `redeclared`
+cache users from 2
+
+print(users())
+```
+
+Case: [keywords/declares-name-assign.kz](../corpus/keywords/declares-name-assign.kz)
+```kurz
+keyword cache <name n> from <int start> {
+    int n = start
+}
+
+cache users from 1
+
+// `users` is visible, so this line assigns it, and nothing assigns a declared name
+void Reset() {
+    users = 0
+}
+
+Reset()
+print(users)
+```
+
+Case: [keywords/declares-name-mut.kz](../corpus/keywords/declares-name-mut.kz)
+```kurz
+keyword cache <name n> from <int start> {
+    int n = start
+}
+
+cache users from 1
+
+void Bump(mut int x) {
+    x = x + 1
+}
+
+// a declared name holds a value nothing changes, so it is no `mut` argument
+Bump(mut users)
+print(users)
+```
+
+Case: [keywords/declares-name-local.kz](../corpus/keywords/declares-name-local.kz)
+```kurz
+keyword cache <name n> from <int start> {
+    int n = start
+}
+
+cache users from 1
+
+// the declared name is reserved in every function, as a top-level variable's is (F16)
+int Count() {
+    int users = 3
+    return users
+}
+
+print(Count())
+```
+
+Case: [keywords/declares-name-static-state.kz](../corpus/keywords/declares-name-static-state.kz)
+```kurz
+class Box {
+    pub int V = 1
+}
+
+keyword boxed <name n> {
+    n = Box()
+}
+
+// a class instance lives in one actor's heap, and a declared name holds a value no actor owns
+boxed shared
+
+print(shared.V)
+```
+
+Case: [keywords/declares-name-made.kz](../corpus/keywords/declares-name-made.kz)
+```kurz
+int Compute() => 5
+
+keyword cache <name n> from <int start> {
+    int n = start
+    print("made {n}")
+}
+
+// a template with a block slot declares its name slot too, and the use's block runs where the name is made
+keyword k <name c> <block body> {
+    c = 1
+    body
+}
+
+// the code of each declaring use runs once, in the order of the lines, before the first line of the top-level code
+print("first")
+cache users from Compute()
+k y {
+    print("in {y}")
+}
+
+void Show() {
+    print("{users} {y}")
+}
+
+Show()
+```
+
+Case: [keywords/declares-name-fails.kz](../corpus/keywords/declares-name-fails.kz)
+```kurz
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+keyword k <name c> <int id> {
+    c = Find(id) else {
+        NotFound => throw
+    }
+}
+
+// the making of `y` fails before the first line of the top-level code runs, at the line of the use
+print("first")
+k y 2
+print(y)
+```
+
+Case: [keywords/declares-name-mut-slot.kz](../corpus/keywords/declares-name-mut-slot.kz)
+```kurz
+// the name a use at the top level declares is immutable, so a template declares its name slot without `mut`
+keyword cache <name n> from <int start> {
+    mut int n = start
+}
+
+cache users from 1
+print(users)
+```
+
+Case: [keywords/declares-name-reads-top.kz](../corpus/keywords/declares-name-reads-top.kz)
+```kurz
+keyword cache <name n> <block body> {
+    n = 1
+    body
+}
+
+// the code of a use runs before the top-level code, where `x` holds no value
+x = 3
+cache users {
+    print(x)
+}
+print(users)
+print(x)
+```
+
+Case: [keywords/declares-name-move.kz](../corpus/keywords/declares-name-move.kz)
+```kurz
+keyword label <name n> <string text> {
+    n = text
+}
+
+label greeting "hi"
+
+void Take(move string s) {
+    print(s)
+}
+
+// a declared name is an immutable value of the top level, which `move` cannot end
+Take(move greeting)
+```

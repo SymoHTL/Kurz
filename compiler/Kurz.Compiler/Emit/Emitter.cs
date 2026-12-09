@@ -212,6 +212,14 @@ public sealed partial class Emitter
 
         DeclareStdin(); // S22: the handle of standard input, of a program that reads it, before any code that reads it
         unit = program;
+        foreach (var (symbol, _) in Model.Makings.SelectMany(m => m.Names).Where(n => n.Name.Value is null))
+        {
+            // J17, Q60: a name the code of its use makes, a global that code writes once before the top-level code and every reader reads
+            var global = $"@\"d.{unit.Prefix}.{symbol.Name}\"";
+            module.Global($"{global} = internal global {Ir(symbol.Type)} {Zero(symbol.Type)}");
+            declaredGlobals[symbol] = global;
+        }
+
         Begin(new IrFunction("internal void @kz.main()"), NoMap, Types.Void);
         topLevel = fn;
         Trace("main", "kz.main", 1);
@@ -236,6 +244,11 @@ public sealed partial class Emitter
 
             EmitLogStart(); // P4: `KURZ_LOG`, read before the first statement of a program that logs
             EmitThreadsStart(); // U35: `KURZ_THREADS`, read before the first statement of a program that spawns
+            foreach (var (use, names) in Model.Makings)
+            {
+                EmitMaking(use, names);
+            }
+
             EmitStatements(program.Tree.Statements);
         });
 
@@ -399,6 +412,25 @@ public sealed partial class Emitter
             owners[u.Model.TestOf(t)] = u; // Y5: a test is a function of its file, which the build of `kurz test` emits
         }
     }
+
+    /// <summary>J17, Q60: the global of each name a use's code makes, which that code writes once before the top-level code.</summary>
+    private readonly Dictionary<DeclaredNameSymbol, string> declaredGlobals = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// J17: the code of a use at the top level that makes its names, run once before the top-level code, in the order of the uses, a block
+    /// slot's statements and the statements beside the declaration among it (the owner, 2026-12-04, issue 713, comment 7406714338, Q41,
+    /// Q54, Q55 and Q60), each name with no constant written to its global at the end of that code; a failure there stops the program as a
+    /// failure of the top-level code does, at the use's line, which every token of the expansion takes (Q63).
+    /// </summary>
+    private void EmitMaking(Block use, IReadOnlyList<(DeclaredNameSymbol Name, VariableSymbol Variable)> names) => InScope(() =>
+    {
+        EmitStatements(use.Statements);
+        foreach (var (symbol, variable) in names.Where(n => n.Name.Value is null && !fn.Terminated))
+        {
+            var ir = Ir(symbol.Type);
+            fn.Emit($"store {ir} {fn.Value($"load {ir}, ptr {Place(variable, use.Line)}")}, ptr {declaredGlobals[symbol]}");
+        }
+    });
 
     /// <summary>R13: state outside a function is a global of the module, its constant initial value its initializer; <c>thread static</c> is the target's thread-local storage.</summary>
     private void DefineStatic(VariableDeclaration v)
@@ -800,6 +832,8 @@ public sealed partial class Emitter
             case Block { Parallel: true } p:
                 EmitParallel(p); // Z1, Z2: each statement on the scheduler's threads, its values in the scope around the block
                 break;
+            case Block { Declares: not null }:
+                break; // J17: a use that declares names at the top level, whose constants each read gives
             case Block b:
                 EmitBlock(b);
                 break;

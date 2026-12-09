@@ -3275,6 +3275,33 @@ as constants (`Checker.FoldBody`); an initializer that folds to none makes the e
 An entry that converts into the item type, or a field's, other than as a constant converts, a union into
 another among them, is `not supported` at the entry.
 
+A keyword whose template declares a name slot at its own outermost level (`LearnDeclared`, `Keyword.Declares`)
+declares, at a use at the top level of a file, outside every function, block and expansion, the names that
+use gives those slots at the top level (J17): the parser marks the use's block with them (`Block.Declares`),
+and a use of it anywhere else is `keyword-place` at the use, in a template at the line the template writes
+it, and `not supported` at a template's own outermost level (`DeclaresElsewhere`), but for a template with a
+block slot, whose use elsewhere stays a block (`HasBlockSlot`). The parser says `syntax` at the declaration
+to such a template with no block slot that declares its slot with `mut`, in an optional part or in a group,
+keeps a template with a block slot that does so a block at every use, and says `not supported` at the
+declaration to a template with `into` that declares one. The checker registers the names once the
+functions, the types and the state outside a function are declared, a name taken already being `redeclared`
+at the use (`RegisterDeclaredNames`), and makes them in the order of the uses once the templates are
+checked, before any body and the top-level code, or at the first read in a parameter's default, a `static`
+field's value or state, which it reads before them (`MakeDeclaredNames`, `MakeDeclaredNamesFirst`). Code of
+the use that reads a variable of the top-level code or a name made after it is `unknown-name` at the use
+(`ReadBeforeMade`). A block of declarations alone is read in a frame whose names are the constants bound
+before it, as `FoldBody` reads a body, and a name whose value folds holds that constant; any other block,
+one with another statement, a block slot's among them, or with a value that is no constant, is read as code
+of the top level (`MakeByCode`), which `SemanticModel.Makings` records. A value of a type that is or holds a
+class is `static-state`, one of a type this build does not hold `not supported`, and so is a `string` that
+no constant gives. A read of a name is a value of its type and no constant, which
+`SemanticModel.IsDeclaredName` records. The emitter gives a constant's at each read, as a `static` field's
+(K18); for each other name it declares a module global, emits the code of each recorded use at the start of
+`kz.main`, in the order of the uses, before the top-level code, stores the name into its global
+(`EmitMaking`) and loads it at each read; the use's block emits nothing at its line. An assignment of the
+name, a path from it or a `mut` argument of it, and a declaration of its name in the file, are refused at
+their lines, and `move` of it is `move-reachable` with a text that names the use and its line.
+
 The parser says `not supported` to a repeated part of a
 pattern, an optional part inside another, a group inside a group, a type slot inside an optional part
 and a limit on a type slot (J2), and to a

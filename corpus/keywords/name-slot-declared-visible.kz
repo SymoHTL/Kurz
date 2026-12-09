@@ -1,4 +1,4 @@
-// expect: error redeclared at 12
+// expect: error redeclared at 13
 // allow: keywords
 // rules: J7
 
@@ -8,8 +8,12 @@ keyword k <name c> <block body> {
     body
 }
 
-mut x = 5
-k x {
-    print("in")
+void Run() {
+    mut x = 5
+    k x {
+        print("in")
+    }
+    print(x)
 }
-print(x)
+
+Run()

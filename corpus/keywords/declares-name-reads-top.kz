@@ -1,0 +1,16 @@
+// expect: error unknown-name at 12
+// allow: keywords
+// rules: J17
+
+keyword cache <name n> <block body> {
+    n = 1
+    body
+}
+
+// the code of a use runs before the top-level code, where `x` holds no value
+x = 3
+cache users {
+    print(x)
+}
+print(users)
+print(x)

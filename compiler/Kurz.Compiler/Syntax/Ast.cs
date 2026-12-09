@@ -246,6 +246,13 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
     public IReadOnlyDictionary<string, string>? Reads { get; init; }
 
     /// <summary>
+    /// J17: the names a use at the top level of a file declares there, the names it gives the name slots its template declares at its own
+    /// outermost level, which every function and actor of the file reads (record section 9, the owner, 2026-12-03, issue 713, comment
+    /// 7383735208, Q9); null for any other block.
+    /// </summary>
+    public IReadOnlyList<string>? Declares { get; init; }
+
+    /// <summary>
     /// J7: each name the use gives a name slot that its template declares, to that slot's name, which the checker holds to name nothing
     /// where the use stands (record section 9, the owner, 2026-12-04, issue 713, comment 7406714338, Q52); null for any other block.
     /// </summary>

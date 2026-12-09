@@ -569,6 +569,13 @@ public sealed partial class Checker
             return Typed.Error; // K7, V10: a member of the class hides a name outside it in a default, as in a method (C#'s CS0236)
         }
 
+        if (standingIn is null && declaredNames.TryGetValue(n.Name, out var declaredName))
+        {
+            // J17: a name a use at the top level declares, which every function reads; a template's own name reads a function or a type
+            // alone (J7, Q26 (a) of issue 667), and the check at its declaration finds no such name
+            return ReadDeclaredName(n, declaredName);
+        }
+
         if (frame.Reserved is not null && frame.Reserved.Contains(n.Name))
         {
             Report(ErrorIds.UnknownName, n.Line, $"`{n.Name}` is a top-level variable, which a top-level function does not read (F16, V10)");

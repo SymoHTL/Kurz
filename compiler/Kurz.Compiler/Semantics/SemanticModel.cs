@@ -580,6 +580,7 @@ public sealed class SemanticModel
     private readonly HashSet<MemberAccess> monotonicReads = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<CallExpression, LogSite> logSites = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Expression, StaticFieldSymbol> staticFields = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<NameExpression, DeclaredNameSymbol> declaredNames = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<MemberAccess, IntrinsicClass> supportTests = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Node, IReadOnlyList<IntrinsicClass>> guards = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypeDeclaration, ClassSymbol> classes = new(ReferenceEqualityComparer.Instance);
@@ -877,6 +878,26 @@ public sealed class SemanticModel
     public bool IsStaticField(Expression read, out StaticFieldSymbol field) => staticFields.TryGetValue(read, out field!);
 
     internal void RecordStaticField(Expression read, StaticFieldSymbol field) => staticFields[read] = field;
+
+    /// <summary>J17: whether the name reads a name a use at the top level of a file declares, whose constant a read gives.</summary>
+    public bool IsDeclaredName(Expression read, out DeclaredNameSymbol name)
+    {
+        name = null!;
+        return read is NameExpression n && declaredNames.TryGetValue(n, out name!);
+    }
+
+    internal void RecordDeclaredName(NameExpression read, DeclaredNameSymbol name) => declaredNames[read] = name;
+
+    private readonly List<(Block Use, IReadOnlyList<(DeclaredNameSymbol Name, VariableSymbol Variable)> Names)> makings = [];
+
+    /// <summary>
+    /// J17: each use at the top level whose code makes its names, in the order of the uses, with each name and the variable its code
+    /// declares, which the emitter runs once before the top-level code (Q41, Q54, Q55, Q60).
+    /// </summary>
+    public IReadOnlyList<(Block Use, IReadOnlyList<(DeclaredNameSymbol Name, VariableSymbol Variable)> Names)> Makings => makings;
+
+    internal void RecordMaking(Block use, IReadOnlyList<(DeclaredNameSymbol Name, VariableSymbol Variable)> names) => makings.Add((use, names));
+
     /// <summary>Every test of a class's <c>IsSupported</c> the checker read, with its class (R18).</summary>
     public IEnumerable<(MemberAccess Access, IntrinsicClass Class)> SupportTests => supportTests.Select(p => (p.Key, p.Value));
 

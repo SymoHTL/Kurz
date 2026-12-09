@@ -569,6 +569,33 @@ public sealed class StaticFieldSymbol(FieldDeclaration declaration, ClassSymbol 
 }
 
 /// <summary>
+/// J17: a name that a use at the top level of a file declares there, which every function and actor of the file reads, an immutable value
+/// made once that each read gives, as a <c>static</c> field's constant (K18): this build makes it from constants alone.
+/// </summary>
+public sealed class DeclaredNameSymbol(string name, string word, int line)
+{
+    public string Name { get; } = name;
+
+    /// <summary>The word of the keyword whose use declares the name.</summary>
+    public string Word { get; } = word;
+
+    /// <summary>The line of that use.</summary>
+    public int Line { get; } = line;
+
+    /// <summary>The written type of the template's declaration, or the type of its value where none is written (V2).</summary>
+    public KurzType Type { get; set; } = Types.Error;
+
+    /// <summary>The constant the name holds; null before the checker reads the use, and where it reads none.</summary>
+    public Constant? Value { get; set; }
+
+    /// <summary>Set where the use was refused, with its one diagnostic, so that the reads of the name carry nothing more (E1).</summary>
+    public bool Refused { get; set; }
+
+    /// <summary>Set once the checker read the use that makes the name, after which a read of it is checked (Q41, Q58).</summary>
+    public bool Made { get; set; }
+}
+
+/// <summary>
 /// K6, K7: an <c>interface</c>, the signatures of its methods in the order written, which a class that names it implements with
 /// <c>pub</c> methods of the same names, parameter types and return types.
 /// </summary>

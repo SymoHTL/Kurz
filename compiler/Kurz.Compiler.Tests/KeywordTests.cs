@@ -1566,8 +1566,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
-    [InlineData("mut x = 5\nk x {\n    print(\"in\")\n}\nprint(x)\n", 7)]
-    [InlineData("x = 5\nk x {\n    print(\"in\")\n}\nprint(x)\n", 7)]
+    [InlineData("void Run() {\n    mut x = 5\n    k x {\n        print(\"in\")\n    }\n    print(x)\n}\n\nRun()\n", 8)]
+    [InlineData("void Run() {\n    x = 5\n    k x {\n        print(\"in\")\n    }\n    print(x)\n}\n\nRun()\n", 8)]
     [InlineData("void Run(int x) {\n    k x {\n        print(\"in\")\n    }\n}\n\nRun(5)\n", 7)]
     [InlineData("class Box(mut int x) {\n    pub void Run() {\n        k x {\n            print(\"in\")\n        }\n        print(x)\n    }\n}\n\nb = Box(5)\nb.Run()\n", 8)]
     public void A_name_a_use_gives_a_slot_its_template_declares_that_names_something_where_it_stands_is_redeclared_at_the_use(string uses, int line)
@@ -1575,7 +1575,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // J7, V9: the template's `c = 1` declares its slot `c`, and the use's `x` names a variable, a `mut` one and an immutable one, a
         // parameter or a field where the use stands: `redeclared` at the use, as C#'s `out var x` is CS0128 there, where the build assigned
         // that variable or field, or said `assign-immutable` (the owner, 2026-12-04, issue 713, comment 7406714338, Q52, "`redeclared` at the
-        // use"); the reads after it report nothing more (E1)
+        // use"); the reads after it report nothing more (E1); each use stands in a function or a method, since at the top level the use
+        // declares the name at the top level (J17, Q54 of that comment), where a top-level variable's name is J17's `redeclared`
         var error = Assert.Single(Compile("keyword k <name c> <block body> {\n    c = 1\n    body\n}\n\n" + uses).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal(("redeclared", line), (error.Id, error.Line));
         Assert.Equal("`x` is visible already where this use of `k` stands, and its template declares the slot `c`, which takes that name: give a name that is not visible there (J7, V9)", error.Message);
@@ -1589,10 +1590,11 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J7, V9: the block of a use written on one line stands before the template's `c = 1` here, and its own `x = "a"` assigns the
         // variable `x` of the code around the use, a `string` to an `int`, `type-mismatch` (T1): the template's declaration alone is
-        // `redeclared` at the use, though both statements stand on the use's line
-        const string program = "keyword k <name c> <block body> {\n    body\n    c = 1\n}\n\nmut x = 5\nk x { x = \"a\" }\nprint(x)\n";
+        // `redeclared` at the use, though both statements stand on the use's line; the use stands in a function, since at the top level
+        // the use declares the name at the top level (J17), where a top-level variable's name is J17's `redeclared` alone
+        const string program = "keyword k <name c> <block body> {\n    body\n    c = 1\n}\n\nvoid Run() {\n    mut x = 5\n    k x { x = \"a\" }\n    print(x)\n}\n\nRun()\n";
         var errors = Compile(program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.Id, d.Line)).ToList();
-        Assert.Equal([("type-mismatch", 7), ("redeclared", 7)], errors);
+        Assert.Equal([("type-mismatch", 8), ("redeclared", 8)], errors);
     }
 
     [Fact]
@@ -1912,5 +1914,143 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
             + "int Taken(move List<User> us) {\n    for u in us {\n        Keep(move u)\n    }\n\n    return 0\n}\n\n"
             + "for round in [1, 2] {\n    print(Taken(copy users))\n}\n\nfor t in tags {\n    Say(move t)\n}\n";
         Assert.Equal(["1 ann", "2 bob", "0", "1 ann", "2 bob", "0", "x", "y"], Printed(program, "keyword-into-taken"));
+    }
+
+    private const string Cache = "keyword cache <name n> from <int start> {\n    int n = start\n}\n\n";
+
+    [Fact]
+    public void A_use_at_the_top_level_whose_template_declares_a_name_declares_it_for_every_function_and_actor()
+    {
+        // J17: the name a use at the top level gives the name slot its template declares at its outermost level is a name of the top level,
+        // which every function and actor reads (record section 9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9), made from the
+        // constants bound before it in the order of the uses (the owner, 2026-12-04, issue 713, comment 7406714338, Q41); the corpus case
+        // `keywords/declares-name.kz` reads one from the top-level code before the use, a function and an actor. Here: a use whose code reads
+        // a name an earlier use declares, a name slot read of one (Q11), two names of one use, a `double`, a `char`, a time, a value of an enum, a string with
+        // an escape read in an actor, a read in a lambda, and a field of a class that hides the name inside its class (K7); the control
+        // is a use whose template declares no name slot, which stays a block, so that the top-level code declares `k` after it (assumed:
+        // issue 713, Q46, comment 7399823155)
+        var program = Cache + "keyword pair <name a> <name b> {\n    base = 10\n    a = base + 1\n    b = a + 1\n}\n\n"
+            + "keyword alias <name n> of <name src> {\n    n = src\n}\n\nkeyword rate <name n> from <int start> {\n    double n = start\n}\n\n"
+            + "keyword shade <name n> {\n    n = Color.Green\n}\n\nkeyword label <name n> <string text> {\n    n = text\n}\n\n"
+            + "keyword mark <name n> {\n    n = 'k'\n}\n\nkeyword pause <name n> {\n    n = 2s\n}\n\n"
+            + "keyword tally <name c> {\n    print(c + 1)\n}\n\nkeyword setup {\n    int k = 2\n    print(k)\n}\n\n"
+            + "enum Color {\n    Red,\n    Green,\n}\n\n"
+            + "cache admins from 1\ncache users from admins + 1\nalias others of users\npair x y\nrate half from 2\nshade leaf\nlabel lines \"a\\tb\"\nmark second\npause part\nsetup\n\n"
+            + "class Club {\n    pub int users = 9\n\n    pub int Count() => users\n}\n\nactor Reader {\n    pub string Get() => \"{lines} {others}\"\n}\n\n"
+            + "void Show() {\n    tally users\n    f = () => x + y\n    print(f())\n    print(half / 4)\n    print(leaf)\n    print(second)\n    print(part)\n}\n\n"
+            + "Show()\nc = Club()\nprint(c.Count())\nr = spawn Reader()\nprint(r.Get())\nk = 5\nprint(k)\n";
+        Assert.Equal(["2", "3", "23", "0.5", "Green", "k", "2s", "9", "a\tb 2", "5"], Printed(program, "keyword-declares-names"));
+    }
+
+    [Fact]
+    public void A_use_s_code_that_makes_its_names_runs_once_before_the_top_level_code()
+    {
+        // J17: a template with a block slot declares its name slot too, its block slot's statements running where the name is made (the
+        // owner, 2026-12-04, issue 713, comment 7406714338, Q54), the statements beside the declaration run there once (Q55), and a value
+        // that needs code at run time is made there, an `int`, a `bool`, a `char` and a time (Q60), in the order of the uses, a use reading the name of a use
+        // before it, all before the first line of the top-level code (Q41); a parameter's default and a `static` field's value read a name
+        // with a constant, which the build makes before them (Q59). The controls: a use of the template with a block slot in a function,
+        // whose name slot names a variable for the use's block (J7), and `retry ... as n` at the top level, whose slot is written `mut` in
+        // an optional part, both blocks (assumed: the build's reading, which Q44, Q54, Q56 and Q57 leave open together)
+        var program = "int Compute() => 5\n\nbool Ready() => true\n\nchar Pick() => 'x'\n\nduration Wait() => 5s\n\n"
+            + "keyword cache <name n> from <int start> {\n    int n = start\n    print(\"made {n}\")\n}\n\n"
+            + "keyword flag <name n> {\n    bool n = Ready()\n}\n\nkeyword k <name c> <block body> {\n    c = 1\n    body\n}\n\n"
+            + "keyword plain <name n> from <int start> {\n    int n = start\n}\n\n"
+            + "keyword letter <name n> {\n    char n = Pick()\n}\n\nkeyword span <name n> {\n    duration n = Wait()\n}\n\n"
+            + "print(\"first\")\ncache users from Compute()\ncache more from users + 1\nflag ok\nk y {\n    print(\"in {y}\")\n}\nplain four from 4\nletter initial\nspan whole\n\n"
+            + "int F(int v = four) => v\n\nclass Club {\n    pub static int Size = four\n}\n\n"
+            + "void Show() {\n    print(users + more)\n    print(ok)\n    print(y)\n    k z {\n        print(\"z {z}\")\n    }\n    print(initial)\n    print(whole)\n}\n\n"
+            + "Show()\nprint(F())\nprint(Club.Size)\nretry 2 as n {\n    print(\"run {n}\")\n} else {\n    print(\"none\")\n}\n";
+        Assert.Equal(["made 5", "made 6", "in 1", "first", "11", "true", "1", "z 1", "x", "5s", "4", "4", "run 1"], Printed(program, "keyword-declares-by-code"));
+    }
+
+    [Theory]
+    [InlineData(Cache + "void F() {\n    cache users from 1\n}\n\nF()\n", "keyword-place", 6, "`cache` declares the name `users`, so it stands at the top level of a file (J17, Q44)")]
+    [InlineData(Cache + "if args.Count == 0 {\n    cache users from 1\n}\n", "keyword-place", 6, "`cache` declares the name `users`, so it stands at the top level of a file (J17, Q44)")]
+    [InlineData(Cache + "keyword outer {\n    if true {\n        cache users from 1\n    }\n}\n", "keyword-place", 7, "`cache` declares the name `users`, so it stands at the top level of a file (J17, Q44)")]
+    [InlineData(Cache + "keyword outer {\n    cache users from 1\n}\n", "not supported", 6, "a use of `cache`, which declares the name `users`, at the outermost level of the template of `outer` (J17, Q44)")]
+    [InlineData(Cache + "int users() => 1\n\ncache users from 2\nprint(users())\n", "redeclared", 7, "`users` is already declared: the use of `cache` at line 7 declares a name that a function declares (J17, V9)")]
+    [InlineData(Cache + "cache users from 1\ncache users from 2\nprint(users)\n", "redeclared", 6, "`users` is already declared: the use of `cache` at line 6 declares a name that the use of `cache` at line 5 declares (J17, V9)")]
+    [InlineData(Cache + "cache users from 1\nint users = 2\nprint(users)\n", "redeclared", 5, "`users` is already declared: the use of `cache` at line 5 declares a name that a top-level variable declares (J17, V9)")]
+    [InlineData(Cache + "data Users(int X)\n\ncache Users from 1\n", "redeclared", 7, "`Users` is already declared: the use of `cache` at line 7 declares a name that a type declares (J17, V9)")]
+    [InlineData(Cache + "actor Users {\n    pub int Get() => 1\n}\n\ncache Users from 1\n", "redeclared", 9, "`Users` is already declared: the use of `cache` at line 9 declares a name that an actor declares (J17, V9)")]
+    [InlineData(Cache + "cache args from 1\n", "redeclared", 5, "`args` is already declared: the use of `cache` at line 5 declares a name that the program's arguments take (J17, V9)")]
+    [InlineData(Cache + "cache users from 1\n\nint F() {\n    int users = 3\n    return users\n}\n\nprint(F())\n", "redeclared", 8, "`users` is declared by the use of `cache` at line 5, and no variable takes its name (J17, F16)")]
+    [InlineData(Cache + "cache users from 1\n\nint F(int users) => users\n\nprint(F(2))\n", "redeclared", 7, "`users` is declared by the use of `cache` at line 5, and no variable takes its name (J17, F16)")]
+    [InlineData(Cache + "cache users from 1\n\nf = (int users) => users + 1\nprint(f(1))\n", "redeclared", 7, "`users` is declared by the use of `cache` at line 5, and no variable takes its name (J17, F16)")]
+    [InlineData(Cache + "cache users from 1\nusers = 2\nprint(users)\n", "assign-immutable", 6, "`users` is declared by a use of `cache` and cannot be assigned (J17, V8)")]
+    [InlineData(Cache + "cache users from 1\n\nvoid F() {\n    users = 3\n}\n\nF()\n", "assign-immutable", 8, "`users` is declared by a use of `cache` and cannot be assigned (J17, V8)")]
+    [InlineData(Cache + "cache users from 1\nusers.X = 2\n", "assign-immutable", 6, "`users` is declared by a use of `cache` and cannot be assigned (J17, V8)")]
+    [InlineData(Cache + "cache users from 1\n\nvoid Bump(mut int x) {\n    x = x + 1\n}\n\nBump(mut users)\n", "mut-required", 11, "`users` is declared by a use of `cache`, whose value nothing changes, and cannot be passed as `mut` (J17, M7)")]
+    [InlineData(Cache + "cache users from 4\nprint(users(1))\n", "type-mismatch", 6, "an `int` is no function and cannot be called (F11)")]
+    [InlineData("class Box {\n    pub int V = 1\n}\n\nkeyword boxed <name n> {\n    n = Box()\n}\n\nboxed users\nprint(users.V)\n", "static-state", 9, "`users`, which the use of `boxed` declares, would hold an instance of `Box`, which lives in one actor's heap: a name a use declares at the top level holds an immutable value no actor owns (J17, K18)")]
+    [InlineData("keyword lam <name n> {\n    (int) => int n = (int k) => k\n}\n\nlam users\nprint(users(1))\n", "static-state", 5, "`users`, which the use of `lam` declares, is of type `(int) => int`, which may hold a class instance whatever the program puts there: a name a use declares is read by its type (J17, K18)")]
+    [InlineData("keyword many <name n> {\n    n = [1, 2]\n}\n\nmany users\nprint(users.Count)\n", "not supported", 5, "a name a use of `many` declares at the top level, `users`, of type `List<int>`: the checker reads one of a number, a `bool`, a `char`, a `string`, a time or a value of an enum, which a constant gives (J17, K18)")]
+    [InlineData(Cache + "x = 3\ncache users from x\nprint(users)\nprint(x)\n", "unknown-name", 6, "a use of `cache` whose code reads `x`, a variable of the top-level code, which holds no value where the build makes the names a use declares, before any top-level code runs (J17, Q41)")]
+    [InlineData("keyword cache <name n> <block body> {\n    n = 1\n    body\n}\n\nx = 3\ncache users {\n    print(x)\n}\nprint(users)\nprint(x)\n", "unknown-name", 7, "a use of `cache` whose code reads `x`, a variable of the top-level code, which holds no value where the build makes the names a use declares, before any top-level code runs (J17, Q41)")]
+    [InlineData(Cache + "cache users from admins\ncache admins from 1\nprint(users)\n", "unknown-name", 5, "a use of `cache` whose code reads `admins`, which the use of `cache` at line 6 declares, before the build makes it (J17, Q41)")]
+    [InlineData("keyword cache <name n> from <int start> {\n    mut int n = start\n}\n\ncache users from 1\nprint(users)\n", "syntax", 2, "the template of `cache` declares the name slot `n` with `mut`, and the name a use at the top level declares by it is immutable: declare it without `mut` (J17, Q40)")]
+    [InlineData("keyword cache <int start> [named <name n>] {\n    int n = start\n}\n\ncache 1 named users\nprint(users)\n", "syntax", 1, "the template of `cache` declares `n`, a name slot of an optional part, and a use that leaves the part out would declare no name: take the slot out of the optional part (J17)")]
+    [InlineData("keyword cache <name n> [seed <int s>] {\n    [seed = s\n    n = seed]\n}\n\ncache users seed 1\nprint(users)\n", "syntax", 1, "the template of `cache` declares the name slot `n` in the code of a group, which a use can leave out: declare it outside the group (J17, J2)")]
+    [InlineData("keyword label <name n> <string text> {\n    n = text\n    print(\"made\")\n}\n\nlabel greeting \"hi\"\nprint(greeting)\n", "not supported", 6, "a name a use of `label` declares at the top level, `greeting`, a `string` whose value needs code at run time: this build makes a `string` from constants alone (J17)")]
+    [InlineData("keyword user <int id> named <name n> into users {\n    n = id\n    id\n}\n\nList<int> users\nuser 1 named one\nprint(users.Count)\n", "not supported", 1, "a name slot that a template with `into` declares at its outermost level, `n` of `user`, whose use would add an entry and declare a name (J17, J12)")]
+    [InlineData("keyword label <name n> <string text> {\n    n = text\n}\n\nlabel greeting \"hi\"\n\nvoid Take(move string s) {\n    print(s)\n}\n\nTake(move greeting)\n", "move-reachable", 11, "`move greeting` cannot end what it sends: `greeting` is declared by the use of `label` at line 5 of this file, an immutable value of the top level (J17); `copy` in place of `move` gives the parameter a copy (U12)")]
+    [InlineData(Cache + "keyword show {\n    print(users)\n}\n\ncache users from 4\n\nvoid F() {\n    show\n}\n\nF()\n", "unknown-name", 6, "no `users` is visible here (V10)")]
+    [InlineData("keyword pair <name a> {\n    base = 10\n    a = base + 1\n}\n\npair x\n\nvoid F() {\n    print(base)\n}\n\nF()\n", "unknown-name", 9, "no `base` is visible here (V10)")]
+    [InlineData("interface Shape {\n    int Area()\n}\n\nclass Sq : Shape {\n    pub int Area() => 4\n}\n\nkeyword shaped <name n> {\n    Shape n = Sq()\n}\n\nshaped users\nprint(users.Area())\n", "static-state", 13, "`users`, which the use of `shaped` declares, would hold an instance of `Sq`, which lives in one actor's heap: a name a use declares at the top level holds an immutable value no actor owns (J17, K18)")]
+    [InlineData("keyword hold <name n> <type K> <K x> {\n    K n = x\n}\n\nhold users 1\nprint(users)\n", "unknown-name", 1, "no type named `K` is visible here (V10)")]
+    [InlineData(Cache + "cache users from users + 1\nprint(users)\n", "unknown-name", 5, "a use of `cache` whose code reads `users`, which the use of `cache` at line 5 declares, before the build makes it (J17, Q41)")]
+    [InlineData("int Compute() => 5\n\n" + Cache + "cache four from Compute()\n\nint F(int v = four) => v\n\nprint(F())\n", "default-not-constant", 9, "a default value is a constant expression: a literal, a data value without fields or of constant arguments, or literals that T6 folds (F12)")]
+    [InlineData("int Compute() => 5\n\n" + Cache + "cache four from Compute()\n\nclass Club {\n    pub static int Size = four\n}\n\nprint(Club.Size)\n", "not supported", 10, "the initial value of the `static` field `Size`, which is no constant: section 4 computes it at the field's first read, and section 14 holds that read's open items (K18)")]
+    [InlineData("data NotFound\n\ndata Gone\n\nint | NotFound | Gone Find(int id) {\n    if id == 1 {\n        return 10\n    }\n    return NotFound\n}\n\nkeyword k <name c> <int id> {\n    c = Find(id) else {\n        NotFound => throw\n    }\n}\n\nk y 2\nprint(y)\n", "unlisted-case", 13, "the case `Gone` can leave this function, whose return type is no union and lists no case beside its success (O3, O1)")]
+    public void A_use_that_declares_a_name_is_refused_where_a_rule_or_this_build_says_so_once(string program, string id, int line, string text)
+    {
+        // J17: each refusal of a use that declares a name at the top level, its one diagnostic with its id, its line and its text (E1), by
+        // the owner's answers of 2026-12-04 (issue 713, comment 7406714338): the place (Q44), a clash (Q42; assumed: Q45 of comment
+        // 7399823155), an assignment, a declaration and a `mut` argument of the name (Q40, Q42), a call of its value (F11), a type a declared
+        // name does not hold (Q40), code of the use that reads a variable of the top-level code, in a slot's value or in its block, or a name
+        // made after it, `unknown-name` (Q58), a template that declares its slot with `mut`, in an optional part or in a group, `syntax`
+        // (Q56, Q57; assumed: the ids), and `move` of the name, a text of its own (Q62); and what this build says `not supported` to: a
+        // `string` that needs code at run time and a type it does not hold, limits of this build, and a template with `into` that declares
+        // a name slot, a case the answers leave open; a name a template uses and does not declare reads a function or a type alone (J7,
+        // Q26 (a), and Q61). The last rows: a name of the template that no name slot gives, which a function does not read (Q39); a name of
+        // an interface's type (Q40); a type slot's name in the code of a declaring template, which this build does not read (assumed: the
+        // build's reading), so that no use declares a name of a type parameter's type; a use whose code reads the name it declares (Q58); a
+        // parameter's default and a `static` field's value that read a name made by code, each with the id a value that is no constant has
+        // there (assumed: the build's reading of Q59); and a case no arm lists in the making code, at the template's line (assumed: the
+        // build's reading of Q63). The controls are A_use_at_the_top_level_whose_template_declares_a_name_declares_it_for_every_function_and_actor
+        // and A_use_s_code_that_makes_its_names_runs_once_before_the_top_level_code
+        var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((id, line, text), (error.IsNotSupported ? "not supported" : error.Id, error.Line, error.Message));
+    }
+
+    [Fact]
+    public void State_outside_a_function_reads_a_declared_name_that_a_constant_gives()
+    {
+        // J17: state outside a function (R13) reads a declared name, which the build makes before it (the owner, 2026-12-04, issue 713,
+        // comment 7406714338, Q59); its initial value is a constant expression (R13), so a name made by code is `static-state` there, the
+        // id a value that is no constant has (assumed: the build's reading of Q59)
+        const string state = "static mut int total = four\n\nvoid Add() {\n    raw {\n        total = total + 1\n    }\n}\n\nAdd()\nraw {\n    print(total)\n}\n";
+        var constant = Compile(Cache + "cache four from 4\n\n" + state, ["raw", "keywords"]);
+        Assert.True(constant.Program is not null, string.Join("; ", constant.Diagnostics.Sorted));
+        var run = Toolchain.Run(toolchain.Build(constant.Program, "keyword-declares-state"), "0", "1");
+        Assert.Equal((0, "5", ""), (run.Code, string.Join('\n', run.Output), run.Error));
+        var error = Assert.Single(Compile("int Compute() => 5\n\n" + Cache + "cache four from Compute()\n\n" + state, ["raw", "keywords"]).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal((ErrorIds.StaticState, 9, "the initial value of `static mut` is a constant expression, as F12 counts one for a default value (R13)"), (error.Id, error.Line, error.Message));
+    }
+
+    [Theory]
+    [InlineData("data NotFound\n\nint | NotFound Find(int id) {\n    if id == 1 {\n        return 10\n    }\n    return NotFound\n}\n\nkeyword k <name c> <int id> {\n    c = Find(id) else {\n        NotFound => throw\n    }\n}\n\nprint(\"first\")\nk y 2\nprint(y)\n", 1, "error: thrown at program.kz:17:\nNotFound\n")]
+    [InlineData("int Zero() => 0\n\nkeyword k <name c> <int d> {\n    c = 10 / d\n}\n\nprint(\"first\")\nk y Zero()\nprint(y)\n", 1, "error: divide-by-zero at program.kz:8\n")]
+    [InlineData("List<int> Few() => [1, 2]\n\nkeyword k <name c> <int i> {\n    c = Few()[i]\n}\n\nprint(\"first\")\nk y 5\nprint(y)\n", 1, "error: index-out-of-range at program.kz:8\n")]
+    public void A_making_that_fails_stops_the_program_before_the_top_level_code_at_the_declaring_use_s_line(string program, int code, string written)
+    {
+        // J17: a making that fails, a `throw` or a crash, stops the program before the first line of the top-level code, which prints
+        // nothing, with the exit code and the text such a failure has in the top-level code, the error line naming the file and the line of
+        // the declaring use, which stands on a line of its own after the template (the owner, 2026-12-04, issue 713, comment 7406714338, Q63)
+        var compilation = Compile(program);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var run = Toolchain.Run(toolchain.Build(compilation.Program, "keyword-declares-fails"), "0", "1");
+        Assert.Equal((code, "", written), (run.Code, string.Join('\n', run.Output), run.Error));
     }
 }
