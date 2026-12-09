@@ -430,7 +430,7 @@ public sealed class ClassSymbol(string name, TypeDeclaration declaration)
     /// </summary>
     public void Refill()
     {
-        foreach (var made in instances.ToList())
+        foreach (var made in instances.Where(i => !i.Runaway).ToList()) // an instance left empty stays empty (Runaway)
         {
             Settle(made);
         }

@@ -824,10 +824,10 @@ public sealed partial class Parser
                 {
                     // C12: `n = outer: loop { ... break outer v ... }`, a labelled `loop` whose value the statement takes (C11)
                     var at = Current.Line;
-                    return new AssignOrDeclare(token.Line, token.Text, Labelled(ParseExpression, (e, label) => e is LoopExpression l ? l with { Label = label } : Unlabelled(e, label, at)));
+                    return new AssignOrDeclare(token.Line, token.Text, Labelled(ParseExpression, (e, label) => e is LoopExpression l ? l with { Label = label } : Unlabelled(e, label, at))) { Depth = expansionDepth };
                 }
 
-                return new AssignOrDeclare(token.Line, token.Text, ParseExpression()); // V1, V8: a declaration or an assignment
+                return new AssignOrDeclare(token.Line, token.Text, ParseExpression()) { Depth = expansionDepth }; // V1, V8: a declaration or an assignment
             }
 
             if (TryDeclaration(out var named))

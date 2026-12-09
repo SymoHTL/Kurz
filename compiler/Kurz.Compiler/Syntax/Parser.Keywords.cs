@@ -477,10 +477,12 @@ public sealed partial class Parser
                     Advance();
                     kind = KeywordSlotKind.Name;
                 }
-                else if (Current is { Kind: TokenKind.Name, Text: "type" } && Peek().Kind == TokenKind.Name)
+                else if (Current is { Kind: TokenKind.Name, Text: "type" } && Peek().Kind is TokenKind.Name or TokenKind.Keyword)
                 {
                     // J2: `type` is a word as the first word of a slot alone, and a name everywhere else, as `block` and `name` are (record
-                    // section 9, issue 713, Q9 (a); assumed: Q13 of the product pass, comment 7397062869)
+                    // section 9, issue 713, Q9 (a); assumed: Q13 of the product pass, comment 7397062869); before a core word too, `<type
+                    // int>`, which the slot's name refuses as `reserved-word` (J7), so that the slot stays a type slot and no second error
+                    // of two expression slots follows
                     Advance();
                     kind = KeywordSlotKind.Type;
                 }
@@ -989,6 +991,15 @@ public sealed partial class Parser
 
         bool IsName(string name) => slots.TryGetValue(name, out var slot) && slot.Kind == KeywordSlotKind.Name;
 
+        // the name a path of items and fields starts at, `c` of `c[0].f`; null for a path that starts at no name
+        static string? Root(Expression path) => path switch
+        {
+            NameExpression n => n.Name,
+            IndexExpression i => Root(i.Target),
+            MemberAccess m => Root(m.Target),
+            _ => null,
+        };
+
         new KeywordWalk(
             (s, loops, lambda) =>
             {
@@ -1000,6 +1011,10 @@ public sealed partial class Parser
                         break;
                     case AssignOrDeclare a:
                         Declare(a.Name);
+                        break;
+                    case Assignment { Target: var target } when Root(target) is { } root && IsName(root) && !declaredSlots.Contains(root):
+                        named.Add(root);
+                        assigned.TryAdd(root, s.Line); // an item or a field assigned through the name the use gives (Q-a of issue 39)
                         break;
                     case VariableDeclaration v:
                         Declare(v.Name);
@@ -1056,6 +1071,16 @@ public sealed partial class Parser
                         foreach (var parameter in l.Parameters)
                         {
                             Declare(parameter.Name);
+                        }
+
+                        break;
+                    case CallExpression c:
+                        foreach (var argument in c.Arguments.Where(a => a.Word == ArgumentWord.Mut))
+                        {
+                            if (Root(argument.Value) is { } root && IsName(root) && !declaredSlots.Contains(root))
+                            {
+                                assigned.TryAdd(root, argument.Line); // the name the use gives, handed to a `mut` parameter
+                            }
                         }
 
                         break;
@@ -1584,7 +1609,7 @@ public sealed partial class Parser
             s is ExpressionStatement { Expression: NameExpression n } && blocks.TryGetValue(n.Name, out var b)
                 ? placed.Add(b) ? b : SyntaxCopy.Copy(b, (_, _) => null)
                 : null);
-        return new Block(line, [.. front, .. filled.Statements], last) { Expands = keyword.Word.Text, TypeSlots = [.. types.Values], Reads = reads.Count == 0 ? null : reads, Gives = gives.Count == 0 ? null : gives }; // J7: the checker reads its free names, its read names and its given names
+        return new Block(line, [.. front, .. filled.Statements], last) { Expands = keyword.Word.Text, TypeSlots = [.. types.Values], Reads = reads.Count == 0 ? null : reads, Gives = gives.Count == 0 ? null : gives, Depth = expansionDepth + 1 }; // J7: the checker reads its free names, its read names and its given names
     }
 
     /// <summary>

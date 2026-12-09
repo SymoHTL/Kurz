@@ -136,7 +136,9 @@ public sealed partial class Checker
     /// <summary>
     /// T19: the message of an unmet limit, naming the type, the limit, the parameter and the function or data type that declares it (Q9,
     /// Q16); for a type parameter of the caller, the limit it lacks; for a class limit, that the type does not derive from the class, a
-    /// text of this change's wording; for <c>Crosses</c>, what the type reaches that does not cross (U1, GA3, this change's wording).
+    /// text of this change's wording; for <c>Crosses</c>, what the type reaches that does not cross (U1, GA3, this change's wording). The
+    /// branch for an argument that crosses only past a limit of the build is reached from <c>WhyNot</c> in <c>Checker.Calls.cs</c> alone,
+    /// as the reason a function does not fit a call (F13): <see cref="ReportUnmet"/> says <c>not supported</c> for such an argument.
     /// </summary>
     private static string UnmetText(UnmetLimit unmet, string of) =>
         unmet.Argument is TypeParameterType own

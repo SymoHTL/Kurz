@@ -295,6 +295,12 @@ public sealed partial class Checker
             else if (kind == ActorCrossing.NeedsWord && reads.FirstOrDefault(n => !worded.Contains(n) && !readsAfterMove.Contains(n)) is { } bare)
             {
                 var hands = words.Moved is null ? HandsWithMove : "";
+                if (words.Moved is null && RetryMovedBefore(names, reads, bare) is { } retried)
+                {
+                    Once(bare, () => Report(ErrorIds.UsedAfterMove, bare.Line, UsedAfterRetry(v, retried, words.Taker)));
+                    continue;
+                }
+
                 Once(bare, () => Report(ErrorIds.CaptureNeedsWord, bare.Line, $"{words.Taker} takes `{v.Name}`, which reaches {why}, only with `copy` before it, for a deep copy{hands} ({words.Rule}, U12)"));
             }
             else if (kind == ActorCrossing.Never || limited is not null)
@@ -314,7 +320,7 @@ public sealed partial class Checker
     /// <c>used-after-move</c> as after any <c>move</c> (<see cref="UseOfMoved"/>; the owner, 2026-12-03, issue 717, comment 7372016977,
     /// "No copy, as Rust"). An earlier statement that took it with <c>move</c> took it first, so that this statement's <c>move</c> is the
     /// read the flow reports, once. <c>move</c> of the variable of a loop, whose list holds the instance too, is <c>not supported</c>, but
-    /// inside the body of a <c>retry</c> that took it, a copy for each run (the owner, 2026-12-04, issue 519, comment 7408462055, Q3).
+    /// inside the body of a <c>retry</c> that took it, a copy for each run (assumed: the build's reading of Q3 of comment 7408462055, issue 519, whose answer names a variable from outside the retry and no loop's variable).
     /// </summary>
     private HashSet<VariableSymbol> TakenWithMove(List<(VariableSymbol Variable, NameExpression Move)> moves, List<Dictionary<VariableSymbol, NameExpression>> earlier, List<ParallelStatement> takers)
     {
@@ -326,7 +332,7 @@ public sealed partial class Checker
                 continue;
             }
 
-            if (model.LoopOf(v) is not null && !RetryCopies(v)) // Q3: but that run's copy, inside the body of a `retry` that took it
+            if (model.LoopOf(v) is not null && !RetryCopies(v)) // assumed, a reading of Q3: but that run's copy, inside the body of a `retry` that took it
             {
                 if (parallelReported.Add(at))
                 {

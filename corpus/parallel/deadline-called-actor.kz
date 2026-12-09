@@ -1,0 +1,36 @@
+// expect: output
+// | ran on
+// | 2
+// rules: Z15
+
+// a `within` block around a call on an actor bounds the call and no `parallel` block in the actor's method: the statement's loop,
+// which ends by the clock after 800 ms, runs to its end in the actor, and the lines are the method's. What the caller gets is not
+// this case's: `call-timeout` at the call where another thread runs the actor, and the method's value where one thread runs both
+actor Worker {
+    pub int Run() {
+        start = instant.Now
+        parallel {
+            while start.Elapsed < 800ms {
+            }
+
+            b = 2
+        }
+
+        print("ran on")
+        print(b)
+        return b
+    }
+}
+
+w = spawn Worker()
+v = attempt {
+    within 100ms {
+        return w.Run()
+    }
+} else {
+    Crashed c => -1
+}
+Environment.Sleep(2s)
+if v > 2 {
+    print(v)
+}

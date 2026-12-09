@@ -31,8 +31,9 @@ or `: base(...)`, a condition running on past a line that ends in an operator (L
 the line where the last condition ends. A clause on a line of its own, a constructor's clause before its
 `:`, and a `{` on the line after the clauses are `braces-required` at the first line of the signature
 for a function outside a type body and at the constructor's first line for a constructor, the lines this
-rule's list gives their bodies, where the clauses end the signature on a later line too, and a clause on
-a line of its own, no clause there, is read on its own, `syntax` at its line; a method's signature that
+rule's list gives their bodies, where the clauses end the signature on a later line too, and such a clause on a line of its own gets a
+second error, since no clause stands there for the reader of that line: it is read on its own, `syntax`
+at its line *(assumed in §13: a reading of the build)*. A method's signature that
 ends its line is the bodiless form of an interface member (K7), so that a clause on the next line and a
 `{` on the line after its clauses are `syntax` at their lines *(assumed in §13: a reading of the build)*. A method signature inside a type body that ends its
 line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)
@@ -1456,7 +1457,7 @@ inside a call's parentheses `outer:` names an argument (F12); and a label before
 a longer expression, at the start of a statement or as the value after `name =`,
 `outer: loop { ... } + 1`, is `label-not-loop` (§8, the owner, 2026-12-04, issue 39, comment
 7406616704, Q7a, "Limit in C12, as built"; it turned down a label read wherever a `loop` can start a
-value). A label that shares its name with a variable in scope or a function of the file is
+value). A label that shares its name with a variable or a parameter in scope or a function of the file is
 `label-shares-name` at the label, so that `break n - 1` reads one way (§8, the owner, 2026-12-04, issue
 39, comment 7406616704, Q7b, "Refused, an id of its own"; it turned down the label winning, as the
 build read it before, where `break n - 1` gave -1, and the variable winning). *(assumed, §8: the
@@ -1465,7 +1466,8 @@ build's reading of Q7b, that a variable declared inside a loop whose label has i
 class are no such name, the label then read first after `break`)* A `break outer` with no value counts
 among the breaks of the loop it names, once, `break-value` where the others give values (C11); a label
 alone on its line is `label-not-loop`; after the label of a `break` the rest of the statement is its
-value, `break outer(3)` giving 3, while `break outer + 1` and `break outer.x` are `syntax`, as is
+value, read as an expression, `break outer(3)` giving 3 and `break outer -1` giving -1, while what follows
+the label and starts no value, `break outer + 1` and `break outer.x`, is `syntax`, as is
 anything after the label of a `continue`, `continue outer 5`; and the labels of a keyword's template
 are its loops' as written, so that a loop of the use's block that carries one, and the template's loop
 at a use inside a loop that carries its label, are `duplicate-label` (§8, the owner, 2026-12-04, issue

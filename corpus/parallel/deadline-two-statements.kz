@@ -1,0 +1,64 @@
+// expect: output
+// | CallTimeout 17
+// | CallTimeout 33
+// | IndexOutOfRange 51
+// | true
+// rules: Z15
+
+start = instant.Now
+xs = [1]
+
+// two statements that the deadline both stopped give one `call-timeout` at the block's line; of a statement the deadline stopped
+// and one that crashed, the first in the written order is raised (Z7): the block's `call-timeout` where the stopped one is written
+// first, the crash at its own line where the crashing one is. A loop that no deadline stopped would end by the clock after 3
+// seconds, a bound of this case and not of the language, and the last line would read `false`
+v = attempt {
+    within 100ms {
+        parallel {
+            while start.Elapsed < 3s {
+            }
+
+            while start.Elapsed < 3s {
+            }
+        }
+    }
+
+    return "ran on"
+} else {
+    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
+}
+print(v)
+u = attempt {
+    within 100ms {
+        parallel {
+            while start.Elapsed < 3s {
+            }
+
+            a = xs[5]
+        }
+
+        print(a)
+    }
+
+    return "ran on"
+} else {
+    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
+}
+print(u)
+t = attempt {
+    within 100ms {
+        parallel {
+            b = xs[5]
+            while start.Elapsed < 3s {
+            }
+        }
+
+        print(b)
+    }
+
+    return "ran on"
+} else {
+    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
+}
+print(t)
+print(start.Elapsed < 2s)

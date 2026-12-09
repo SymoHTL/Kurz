@@ -6003,6 +6003,35 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_function_whose_limit_crosses_past_a_limit_of_the_build_names_that_limit_as_its_reason_among_a_call_s_candidates()
+    {
+        // F13 with T19 and U12: a `File` crosses into an actor only past a limit of the build, so among the functions a call fits none
+        // of, the one whose parameter's limit is `Crosses` gives that limit as its reason, in the call's one error; the control gives the
+        // same call an `int`, which crosses, and it fits
+        const string sends = "void Send<T: Crosses>(T x) {\n    print(1)\n}\n\nvoid Send(int a, int b) {\n    print(a + b)\n}\n\n";
+        var error = Assert.Single(Check(sends + "f = File.Open(\"a.txt\") else {\n    IoError => throw\n}\nSend(f)").Diagnostics.Items);
+        Assert.Equal((ErrorIds.ArgumentMismatch, 12), (error.Id, error.Line));
+        Assert.Contains("`void Send<T>(T x)` at line 1: `File` crosses into an actor past a limit of the build, a `File`, and `Crosses` is the limit of `T` of `Send` (U12, T19)", error.Message, StringComparison.Ordinal);
+        Clean(sends + "Send(3)");
+    }
+
+    [Fact]
+    public void An_instance_of_a_generic_class_left_empty_has_no_fields_at_the_checker_s_end()
+    {
+        // T19, T34: a class whose members name it with ever larger type arguments is refused, and the instance past the deepest nesting
+        // is left empty (`Runaway`), with no field, to the checker's end, where the instances that were filled hold the class's field
+        const string program = "class Node<T>(T V) {\n    pub Node<List<T>>? Next() => null\n}\n\nprint(Node(1).V)";
+        Assert.Contains("ever larger type arguments (T19, T34)", Assert.Single(NotSupported(program)), StringComparison.Ordinal);
+        var instances = Assert.Single(Check(program).Checker.Model.Classes, c => c.Name == "Node").Instances;
+        var empty = instances.Where(i => i.Runaway).ToList();
+        Assert.NotEmpty(empty);
+        Assert.All(empty, i => Assert.Empty(i.Fields));
+        var filled = instances.Where(i => !i.Runaway).ToList();
+        Assert.NotEmpty(filled);
+        Assert.All(filled, i => Assert.Equal("V", Assert.Single(i.Fields).Name));
+    }
+
+    [Fact]
     public void An_impl_block_of_a_closed_interface_makes_its_class_an_arm_of_it()
     {
         // K21 with section 4 (the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): the
@@ -6030,6 +6059,20 @@ public sealed class CheckerTests
         NotSupportedAt(6, "§4, K21", "closed interface Shape {\n    int Area()\n}\nclass Base\nclass Disc(int R) : Base()\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
         NotSupportedAt(5, "§4, K21", "closed interface Shape {\n    int Area()\n}\ndata Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
         NotSupportedAt(6, "§4, K21", "closed interface Shape {\n    int Area()\n    int Sides()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
+
+        // E1: a method of the interface whose own types are errors carries its error, and the block's method of that name gets no second
+        // one for a signature the interface does not have; the positive control is the row of `Sides` before this one
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("closed interface Shape {\n    Nope Area()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("closed interface Shape {\n    int Area(Nope n)\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)"));
+        NotSupportedAt(7, "§4, K21", "closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n    pub int Area(int n) => n\n}\n\nprint(Disc(2).R)");
+
+        // F12: two methods of one name and one list of parameters in a block, at the second
+        Assert.Equal([(ErrorIds.DuplicateFunction, 7)], Errors("closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n    pub int Area() => 4\n}\n\nprint(Disc(2).R)"));
+
+        // T27: a construction of a generic class, and a `spawn` of a generic actor, whose type argument no argument gives
+        Assert.Equal([(ErrorIds.CannotInfer, 3)], Errors("class Box<T>(int n)\n\nb = Box(1)\nprint(1)"));
+        Assert.Equal([(ErrorIds.CannotInfer, 5)], Errors("actor Keep<T>(int n) {\n    pub int Size() => 1\n}\n\na = spawn Keep(1)\nprint(1)"));
+        Assert.Empty(Errors("class Box<T>(int N)\n\nb = Box<int>(1)\nprint(b.N)"));
         NotSupportedAt(7, "F6", "closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\n\nif Disc(1).R == 1 {\n    impl Shape for Disc {\n        pub int Area() => 3\n    }\n}\nprint(Disc(2).R)");
 
         // an arm of the interface over a case of the block's class, which section 14 leaves open
@@ -6040,8 +6083,10 @@ public sealed class CheckerTests
     public void An_interface_that_extends_a_closed_interface_is_an_arm_of_it()
     {
         // K21 (the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): an interface that
-        // extends a `closed` one is a direct descendant of it, whose arm covers every class that implements it; it is not `closed` itself,
-        // so the arms of its classes one by one do not cover it, and an arm of a class after its arm is `unreachable-arm`
+        // extends a `closed` one is a direct descendant of it, whose arm covers every class that implements it. Assumed, and no word of
+        // that answer: it is not `closed` itself, so it is open again and the arms of its classes one by one do not cover it (section 4,
+        // issue 720's reading of Q2 for a direct descendant that is not `closed`), and an arm of a class after its arm is
+        // `unreachable-arm` (C9's and C4's reading of arms that cover every case)
         const string ext = "closed interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\nclass Dot : Shape {\n    pub int Area() => 1\n}\nclass Disc(int R) : Shape, Round {\n    pub int Area() => 3 * R * R\n    pub int Radius() => R\n}\n\n";
         const string size = "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Round r => r.Radius()\n";
         Clean(ext + size + "}\n\nprint(Size(Disc(2)))");
@@ -6414,6 +6459,7 @@ public sealed class CheckerTests
     [InlineData("class Box<T>(T Item)\nclass IntBox(int Item) : Box<int>\n\nprint(1)", "2: the generic class `Box` as a base (K6, T19)")]
     [InlineData("class Base(int N)\nclass Box<T>(int N, T Item) : Base\n\nprint(1)", "2: a base class of the generic class `Box` (K6, T19)")]
     [InlineData("class Box<T>(T Item)\n\nint F<T: Box<int>>(T x) => 1\n\nprint(1)", "3: the generic class `Box` as a limit (T19)")]
+    [InlineData("class Box<T>(T Item)\n\nint F<T: Box>(T x) => 1\n\nprint(1)", "3: the generic class `Box` as a limit (T19)")]
     [InlineData("class Node<T>(T V) {\n    pub Node<List<T>>? Next() => null\n}\n\nprint(Node(1).V)", "1: the generic class `Node`, whose members name it with ever larger type arguments (T19, T34)")]
     [InlineData("interface Crosses {\n    int N()\n}\n\nint F<T: Crosses>(T x) => 1\n\nprint(1)", "5: the limit `Crosses` of `T` beside a type of the program of that name (U1, T19)")]
     [InlineData("class Owner(string Name)\nclass Pet(string Name, weak Owner? Keeper) equal by Keeper\n\nprint(1)", "2: `equal by` that names `Keeper`, a field that holds a `weak` reference, which the record makes the error `equal-by-weak` (K8, R3)")]
@@ -7601,9 +7647,8 @@ public sealed class CheckerTests
         NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub string Text() => \"t\"\n}\n\nPet p = Cat\nprint(p.Text())");
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int Legs = 4\n}\n\nPet p = Cat\nprint(p.Legs)\nprint(p.Legs())"));
         NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual override string Name() => \"x\"\n}\n\nprint(1)");
-        Assert.Equal(["5: the modifier `mut` of a method of a named union, whose methods read its value and never change it (D24)"], NotSupported("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub mut void Touch() {\n    }\n}\n\nprint(1)"));
-        Assert.Equal(["5: the modifiers `virtual` and `override` of a method of a named union, which takes no word but `pub` (D24)"], NotSupported("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual override string Name() => \"x\"\n}\n\nprint(1)"));
-        Assert.Equal(["5: the modifiers `mut` and `virtual` of a method of a named union, which takes no word but `pub` (D24)"], NotSupported("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual mut void Touch() {\n    }\n}\n\nprint(1)"));
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub mut void Touch() {\n    }\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual mut void Touch() {\n    }\n}\n\nprint(1)");
     }
 
     [Fact]
@@ -10210,6 +10255,12 @@ public sealed class CheckerTests
             Assert.Empty(ErrorsSeeingStd(grow + program.Replace("(move ", "(copy ", StringComparison.Ordinal)));
         }
 
+        // V9 before U47: a parameter of a lambda in the block that has a field's name is `redeclared`, as outside an `attempt`, and its
+        // `move` is no `move` of the field; the control is the field's own `move`, the first row of `moves`
+        var lambda = CheckSeeingStd("class Holder(mut int Held) {\n    pub int Run() {\n        v = attempt {\n            f = (move int Held) => Take(move Held)\n            return f(move 3)\n        } else {\n            Crashed c => 0\n        }\n        return v\n    }\n}\n\nint Take(move int n) => n\n\nprint(Holder(1).Run())\n").Diagnostics.Items;
+        Assert.Contains(lambda, d => (d.Id, d.Line) == (ErrorIds.Redeclared, 4));
+        Assert.DoesNotContain(lambda, d => d.IsNotSupported);
+
         // the positive control: the same actor whose block names a value of its own
         Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "1", StringComparison.Ordinal)));
     }
@@ -10349,14 +10400,37 @@ public sealed class CheckerTests
         ];
         foreach (var (line, program) in sites)
         {
+            // the owner, 2026-12-08, issue 39, comment 7523432942: where a block around the `retry` took the variable, the first two sites,
+            // the text names that block and the value taken out before it, and gives no advice to write `copy`, which would keep the
+            // variable the written `move` ends
+            var inBlock = ReferenceEquals(program, sites[0].Program) || ReferenceEquals(program, sites[1].Program);
             var warning = Assert.Single(CheckSeeingStd(grow + program.Replace("@", "move", StringComparison.Ordinal)).Diagnostics.Items);
             Assert.Equal((DiagnosticKind.Warning, LintIds.MoveCopies, line), (warning.Kind, warning.Id, warning.Line));
-            Assert.Equal("`move cart` in the body of a `retry` reads as `copy cart`, a copy of the instance for each run, since each run reads `cart` from outside the body: write `copy cart` (J14, U47)", warning.Message);
+            Assert.Equal(inBlock
+                ? "`move cart` in the body of a `retry` copies the instance on every run, from the one the block around the `retry` took with `cart`: to end that copy, take the value the body needs out of `cart` before the block (J14, U47)"
+                : "`move cart` in the body of a `retry` reads as `copy cart`, a copy of the instance for each run, since each run reads `cart` from outside the body: write `copy cart` (J14, U47)", warning.Message);
             Assert.Empty(CheckSeeingStd(grow + program.Replace("@", "copy", StringComparison.Ordinal)).Diagnostics.Items);
         }
 
         // Q2: the block took the variable with `move`, which ends where the block starts
         Assert.Equal([(LintIds.MoveCopies, 12), (ErrorIds.UsedAfterMove, 17)], ErrorsSeeingStd(grow + sites[0].Program.Replace("@", "move", StringComparison.Ordinal).Replace("print(v)", "print(v + cart.Items)", StringComparison.Ordinal)));
+
+        // the owner, 2026-12-08, issue 39, comment 7523432942: a read in the block after a `retry` inside it that wrote the `move` is
+        // `used-after-move` at the read, whose text names the `retry` and the block, in the block of an `attempt` and in a statement of
+        // a `parallel` block; the read written before the `retry` stays the error of a variable the block takes without its word
+        foreach (var (program, taker) in new[]
+        {
+            ("cart = Cart(2)\nv = attempt {\n    #w = retry 2 { Grow(move cart) } else { 0 }\n    return w + Count(cart)\n} else {\n    Crashed c => 0\n}\nprint(v)\n", "the block of an `attempt`"),
+            ("cart = Cart(2)\nparallel {\n    if 1 > 0 {\n        #w = retry 2 { Grow(move cart) } else { 0 }\n        print(w + Count(cart))\n    }\n    m = 1\n}\nprint(m)\n", "a statement of a `parallel` block"),
+        })
+        {
+            var at = program.StartsWith("cart = Cart(2)\nv", StringComparison.Ordinal) ? 12 : 13;
+            var after = CheckSeeingStd(grow + program.Replace("#", "", StringComparison.Ordinal)).Diagnostics.Items.Where(d => d.Kind == DiagnosticKind.Error).ToList();
+            var used = Assert.Single(after);
+            Assert.Equal((ErrorIds.UsedAfterMove, at + 1), (used.Id, used.Line));
+            Assert.Equal($"`cart` is used after `move cart` at line {at}, in the body of a `retry` inside {taker}, which takes `cart` where it starts; take the value this use needs out of `cart` before the block (U47, J14, U12)", used.Message);
+            Assert.Contains(ErrorIds.CaptureNeedsWord, ErrorsSeeingStd(grow + program.Replace("#", "print(Count(cart))\n        ", StringComparison.Ordinal).Replace("w + Count(cart)", "w", StringComparison.Ordinal)).Select(e => e.Item1));
+        }
     }
 
     [Fact]

@@ -258,6 +258,9 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
     /// </summary>
     public IReadOnlyDictionary<string, string>? Gives { get; init; }
 
+    /// <summary>J7: for a block that a use of a keyword fills, how many templates deep its template's statements stand (<see cref="AssignOrDeclare.Depth"/>).</summary>
+    public int Depth { get; init; }
+
     /// <summary>Z1: the block <c>parallel { ... }</c>, whose statements run at once and which is no scope, the names its statements declare standing after it (Z2); false for any other block.</summary>
     public bool Parallel { get; init; }
 
@@ -305,7 +308,15 @@ public sealed record VariableDeclaration(int Line, Modifiers Modifiers, TypeSynt
 }
 
 /// <summary><c>name = expression</c>: a declaration or an assignment, which V8 decides by the names in scope.</summary>
-public sealed record AssignOrDeclare(int Line, string Name, Expression Value) : Statement(Line);
+public sealed record AssignOrDeclare(int Line, string Name, Expression Value) : Statement(Line)
+{
+    /// <summary>
+    /// J7: how many templates deep the statement was written: 0 in the file's own text, and in a template's text one more than the use
+    /// that fills it, so that a template's declaration of its name slot is told from an assignment in a block the use gives
+    /// (<see cref="Block.Depth"/>).
+    /// </summary>
+    public int Depth { get; init; }
+}
 
 /// <summary>An assignment into a path or an index (M4, M9): <c>a.B = v</c>, <c>xs[i] = v</c>.</summary>
 public sealed record Assignment(int Line, Expression Target, Expression Value) : Statement(Line);

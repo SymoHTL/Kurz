@@ -1,0 +1,18 @@
+// expect: output
+// | r
+// | r
+// allow: keywords
+// rules: J2
+
+// `"times"` holds a word, which is the fixed word `times`
+keyword run <int n> "times" <block body> {
+    mut k = 0
+    while k < n {
+        body
+        k = k + 1
+    }
+}
+
+run 2 times {
+    print("r")
+}

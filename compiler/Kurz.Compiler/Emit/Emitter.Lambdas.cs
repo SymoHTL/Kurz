@@ -64,12 +64,17 @@ public sealed partial class Emitter
     /// F15: the function value of the code <paramref name="name"/> with an environment of the values of <paramref name="captures"/>, of
     /// the types <paramref name="types"/>, allocated where it is made: its count, 1, the function that lets go of it, then the values, each
     /// held once more; the IR type of that environment beside it, named after <paramref name="key"/>. A lambda's (<see cref="EmitLambda"/>)
-    /// and a statement's of a <c>parallel</c> block (<see cref="EmitParallel"/>).
+    /// and a statement's of a <c>parallel</c> block (<see cref="EmitParallel"/>), whose second copy of the statement around it makes the
+    /// value again with the type <paramref name="declared"/> already (Z15).
     /// </summary>
-    private (string Value, string Environment) Enclosed(string key, string name, IReadOnlyList<VariableSymbol> captures, List<KurzType> types, int line)
+    private (string Value, string Environment) Enclosed(string key, string name, IReadOnlyList<VariableSymbol> captures, List<KurzType> types, int line, bool declared = false)
     {
         var environment = $"%\"env.{key}\"";
-        module.Global($"{environment} = type {{ i64, ptr{string.Concat(types.Select(t => ", " + Ir(t)))} }}");
+        if (!declared)
+        {
+            module.Global($"{environment} = type {{ i64, ptr{string.Concat(types.Select(t => ", " + Ir(t)))} }}");
+        }
+
         var drop = Helper($"drop.{key}", "void", ["ptr", "i32"], () =>
         {
             // R1: the captures that end at once in their order, then, back to front, those that put a value on a work list, then the

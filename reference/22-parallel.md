@@ -274,18 +274,19 @@ after it *(assumed, §6: Q2 of the product pass of issue 717, comment 7373993787
 statement a read with neither word before its `move` is `capture-needs-word`, the word standing at each
 use *(assumed, §6: item 6 of the product pass of issue 717, comment 7373993787, a reading of the build)*.
 A read with neither word, of a variable whose value needs one, in a statement written before the moving
-one is `capture-needs-word` and `used-after-move` at that read, in that order, while a read of a variable
-whose value needs no word, or one in a statement written after the moving one, is `used-after-move`
-alone, and of two statements that write `move` of one variable the one written first takes it, each
+one is `capture-needs-word` and `used-after-move` at that read, in that order, and of two statements that write `move` of one variable the one written first takes it, each
 other `move` being `used-after-move` at its line, naming the `move`s written before it (§6, the owner,
 2026-12-04, issue 39, comment 7406616704, Q10 of the product pass of comment 7394845821, "The build's
-order, stated", against another order; the question gave neither option a cost of its own). A `move` in
+order, stated", against another order; the question gave neither option a cost of its own). A read of a
+variable whose value needs no word, or one in a statement written after the moving one, is
+`used-after-move` alone *(assumed, §6: a reading of the build, which Q10 asked nothing of)*. A `move` in
 a statement of a block nested in a statement, of a variable declared before the outer block, takes the
 variable through the outer statement, which takes it with `move` from the code around the outer block,
 so that the variable ends at the outer block *(assumed, §6: a reading of the build, which no answer
 named)*. A `move` in a statement of a block inside a loop, of a variable declared before the loop, is
-`used-after-move` at that `move` in a round after the first, as U12 reads a `move` in a loop's body that
-does not assign the variable again *(assumed, §6: the point of comment 6897444564 that the answers left
+`used-after-move` at that `move`, at compile time, whatever the count of rounds, since a round after the
+first reads the moved variable, as U12 reads a `move` in a loop's body that does not assign the variable
+again, and what a body that assigns it again gives is U12's rule *(assumed, §6: the point of comment 6897444564 that the answers left
 standing, as U12 marks it)*. A block the moved
 instance shares with other code, its count above one, is deep-copied into the statement's heap at the
 block's start, what the instance holds alone moving with no copy (§6, "Reads and memory", comment
@@ -639,14 +640,14 @@ program ends with the exception at the statement's line, as a crash of the top-l
 *(assumed: the record's "as if the body's code were its own", read in the product pass of issue 525,
 comment 7249734733)*. "Once the other statements stopped" is a wait, not a cancel: the block waits for
 every other statement to end, as rayon's `join` waits for its other closure before it raises a panic
-again, and each runs to its end, but for one the deadline of a `within` block around the block stops
-(Z15), since every statement starts with the block (Z6) and section 6 runs a
+again, and each runs to its end, since every statement starts with the block (Z6) and section 6 runs a
 started body to its end ("Stopping, and the deadline"), and on a target with one thread, where the
 statements run one after another, since every statement runs there after one that crashes (Z8); what
 they did stays done, a line they printed, a call they made and a `send` among it, and the values they
 declared die with the caller's crash *(assumed: the build's reading, which waits on every statement in
 the order they are written before it raises, takes over the heap of every statement that ran to its
-end, whether it ended before the crash or after it, and frees the heap of each that did not)*. A caller that has to
+end, whether it ended before the crash or after it, and frees the heap of each that did not)*. The one statement
+that does not run to its end is a statement that the deadline of a `within` block around the block stops (Z15). A caller that has to
 live writes the block inside `attempt` (U46).
 
 Case: [parallel/crash.kz](../corpus/parallel/crash.kz)
@@ -1131,8 +1132,11 @@ A `within` block (U38) bounds the statements of a `parallel` block inside it,
 `within 2s { parallel { ... } }`, one form for one bound (§6, the `within` bullet, the owner,
 2026-12-04, issue 39, comment 7406997097, Q22a, "The `within` block around it"). A statement that still runs at the deadline stops
 at its first wait or turn of a loop after it, the deadline checked at each wait and at each turn of a
-loop, as Go preempts at a loop's back edge (Q22b, "At its first wait or turn of a loop after the
-deadline"). The code that runs the block gets `call-timeout`, raised at the block's line, as a call past
+loop (Q22b, "At its first wait or turn of a loop after the
+deadline"). A statement that is not stopped and ends past the deadline, as one whose loop stands in a
+function it calls does, raises nothing: the block gives its statements' values, and `call-timeout` is
+raised only where a statement was stopped or dropped (§6, the owner, 2026-12-08, issue 39, comment
+7524666027, Q-a, "Nothing raised, as built", against `call-timeout` at the block's end). The code that runs the block gets `call-timeout`, raised at the block's line, as a call past
 a `within` deadline raises it, so that an `attempt` around it takes it; what the stopped statements
 changed is dropped with them, an actor one spawned ends with it, and a message one sent stays sent
 (Q22c, "`call-timeout`, as `within`"; §6, "Reads and memory"). A turn learns of the deadline by a flag
@@ -1158,8 +1162,11 @@ flag; its waits are
 its calls, its sleeps (S28) and the queueing of a call or of a `parallel` block's statements, a socket's
 wait keeping its own bound (S9); a `within` block in a
 statement bounds that statement's calls and waits, and its loops' turns keep the deadline of the block
-around it; a `within` block around an `attempt` or a call whose code holds the `parallel` block bounds
-that code's calls and waits (U38, U49) and none of its loops' turns; a statement whose message the
+around it; a `within` block around a call on an actor whose method holds the `parallel` block bounds
+that call and its wait (U38) and none of the turns of the block's loops, while a `parallel` block in a
+called function, and one in the block of an `attempt` inside the `within` block, takes on the deadline as
+one written in the `within` block itself does (§6, the owner, 2026-12-08, issue 39, comment 7524666027,
+"Through attempt, not actors"), the wait of that `attempt` keeping no deadline of its own (U49); a statement whose message the
 deadline dropped, or met at its queueing, raises at the block's line too; and where two statements did
 not end, the one written first is raised (Z7), whether the deadline stopped it or it crashed.)* In the top-level code the block's `call-timeout` ends the process,
 an instance a statement took with `move` with it; in the code of an actor, where this build copies such
@@ -1366,4 +1373,302 @@ if Self() != parent {
 
 Wait(-1)
 print("parent at the fork {w}")
+```
+
+Case: [parallel/deadline-through-attempt.kz](../corpus/parallel/deadline-through-attempt.kz)
+```kurz
+start = instant.Now
+
+// a `within` block around an `attempt` bounds a `parallel` block in the block of that `attempt`, as it bounds one in a called
+// function: the statement stops at a turn of its loop once the deadline passed, the block raises `call-timeout` at its line in the
+// child of the `attempt`, whose `else` takes it, and the wait of the `attempt` itself, which has no deadline of its own, raises
+// nothing in the code around it. A loop that no deadline stopped would end by the clock after 3 seconds, a bound of this case and
+// not of the language, and the last line would read `false`
+outer = attempt {
+    within 100ms {
+        v = attempt {
+            parallel {
+                while start.Elapsed < 3s {
+                }
+
+                b = 2
+            }
+
+            print("ran on")
+            return b
+        } else {
+            Crashed e => {
+                print(e.Reason.Kind)
+                print(e.Place.Line)
+                1
+            }
+        }
+
+        print(v)
+    }
+
+    return 0
+} else {
+    Crashed e => {
+        print(e.Reason.Kind)
+        print(e.Place.Line)
+        -1
+    }
+}
+print(outer)
+print(start.Elapsed < 2s)
+```
+
+Case: [parallel/deadline-called-function.kz](../corpus/parallel/deadline-called-function.kz)
+```kurz
+// a `within` block around a call of a function bounds a `parallel` block in that function: the statement stops at a turn of its
+// loop once the deadline passed, and the function raises `call-timeout` at the block's line. A loop that no deadline stopped would
+// end by the clock after 3 seconds, a bound of this case and not of the language, and the last line would read `false`
+int Work() {
+    start = instant.Now
+    parallel {
+        while start.Elapsed < 3s {
+        }
+
+        b = 2
+    }
+
+    print("ran on")
+    return b
+}
+
+since = instant.Now
+v = attempt {
+    within 100ms {
+        return Work()
+    }
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        -1
+    }
+}
+print(v)
+print(since.Elapsed < 2s)
+```
+
+Case: [parallel/deadline-called-actor.kz](../corpus/parallel/deadline-called-actor.kz)
+```kurz
+// a `within` block around a call on an actor bounds the call and no `parallel` block in the actor's method: the statement's loop,
+// which ends by the clock after 800 ms, runs to its end in the actor, and the lines are the method's. What the caller gets is not
+// this case's: `call-timeout` at the call where another thread runs the actor, and the method's value where one thread runs both
+actor Worker {
+    pub int Run() {
+        start = instant.Now
+        parallel {
+            while start.Elapsed < 800ms {
+            }
+
+            b = 2
+        }
+
+        print("ran on")
+        print(b)
+        return b
+    }
+}
+
+w = spawn Worker()
+v = attempt {
+    within 100ms {
+        return w.Run()
+    }
+} else {
+    Crashed c => -1
+}
+Environment.Sleep(2s)
+if v > 2 {
+    print(v)
+}
+```
+
+Case: [parallel/deadline-longer-inside.kz](../corpus/parallel/deadline-longer-inside.kz)
+```kurz
+start = instant.Now
+
+// a `within` block with a longer bound inside a statement does not put off the deadline of the statement's block: the `parallel`
+// block inside it takes on the earlier deadline, its statement stops at a turn of its loop, the statement around it stops with
+// it, and the outer block raises `call-timeout` at its line. A loop that no deadline stopped would end by the clock after 3
+// seconds, a bound of this case and not of the language, and the last line would read `false`
+v = attempt {
+    within 200ms {
+        parallel {
+            within 5s {
+                parallel {
+                    while start.Elapsed < 3s {
+                    }
+
+                    c = 1
+                }
+
+                print(c)
+            }
+
+            b = 2
+        }
+
+        print(b)
+    }
+
+    return 0
+} else {
+    Crashed e => {
+        print(e.Reason.Kind)
+        print(e.Place.Line)
+        1
+    }
+}
+print(v)
+print(start.Elapsed < 2s)
+```
+
+Case: [parallel/deadline-file-lines.kz](../corpus/parallel/deadline-file-lines.kz)
+```kurz
+void Spin(duration d) {
+    since = instant.Now
+    while since.Elapsed < d {
+    }
+}
+
+// the loop over a file's lines written in a statement stops at a turn once the deadline of the `within` block around its block
+// passed, as every loop written in a statement does: each of the 60 lines takes 50 ms in a function, whose own loop tests nothing,
+// so that the loop would end after 3 seconds, a bound of this case and not of the language, and the last line would read `false`
+int | IoError | InvalidUtf8 Read() {
+    mut text = ""
+    for i in 0..<60 {
+        text = "{text}line {i}\n"
+    }
+
+    File.WriteAll("deadline-file-lines.txt", text.Bytes)
+    within 100ms {
+        parallel {
+            for line in File.Open("deadline-file-lines.txt").Lines() {
+                Spin(50ms)
+            }
+
+            b = 2
+        }
+
+        print("ran on")
+        return b
+    }
+}
+
+start = instant.Now
+v = attempt {
+    return Read() else {
+        IoError => -1
+        InvalidUtf8 => -2
+    }
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        0
+    }
+}
+print(v)
+print(start.Elapsed < 2s)
+File.Delete("deadline-file-lines.txt") else {
+    IoError => throw
+}
+```
+
+Case: [parallel/deadline-two-statements.kz](../corpus/parallel/deadline-two-statements.kz)
+```kurz
+start = instant.Now
+xs = [1]
+
+// two statements that the deadline both stopped give one `call-timeout` at the block's line; of a statement the deadline stopped
+// and one that crashed, the first in the written order is raised (Z7): the block's `call-timeout` where the stopped one is written
+// first, the crash at its own line where the crashing one is. A loop that no deadline stopped would end by the clock after 3
+// seconds, a bound of this case and not of the language, and the last line would read `false`
+v = attempt {
+    within 100ms {
+        parallel {
+            while start.Elapsed < 3s {
+            }
+
+            while start.Elapsed < 3s {
+            }
+        }
+    }
+
+    return "ran on"
+} else {
+    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
+}
+print(v)
+u = attempt {
+    within 100ms {
+        parallel {
+            while start.Elapsed < 3s {
+            }
+
+            a = xs[5]
+        }
+
+        print(a)
+    }
+
+    return "ran on"
+} else {
+    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
+}
+print(u)
+t = attempt {
+    within 100ms {
+        parallel {
+            b = xs[5]
+            while start.Elapsed < 3s {
+            }
+        }
+
+        print(b)
+    }
+
+    return "ran on"
+} else {
+    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
+}
+print(t)
+print(start.Elapsed < 2s)
+```
+
+Case: [parallel/deadline-not-stopped.kz](../corpus/parallel/deadline-not-stopped.kz)
+```kurz
+// a statement the deadline does not stop raises nothing: the loop stands in a function the statement calls and tests no flag, so
+// the statement ends past the deadline with its value, the block gives it, and the `attempt` around takes no `call-timeout`. The
+// loop ends by the clock after 500 ms, a bound of this case and not of the language
+int Slow() {
+    start = instant.Now
+    while start.Elapsed < 500ms {
+    }
+
+    return 2
+}
+
+since = instant.Now
+v = attempt {
+    within 100ms {
+        parallel {
+            a = Slow()
+        }
+
+        return a
+    }
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        -1
+    }
+}
+print(v)
+print(since.Elapsed >= 400ms)
 ```
