@@ -240,11 +240,11 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_type_slot_named_like_a_built_in_type_is_reserved_word_at_the_slot()
     {
         // J7: a built-in type's name is a core word, which no slot takes as its name, `<type int>` among them, `reserved-word` at the
-        // pattern's line, as L12 refuses a core word as any name (assumed: the build's reading, which no answer names); the build adds a
-        // `syntax` of two expression slots that follow each other, which no rule gives and which this test does not pin
-        var program = "keyword show <type int> <int x> {\n    List<int> xs = [x, x]\n    print(xs.Count)\n}\n\nshow \"a\"\n";
+        // pattern's line, as L12 refuses a core word as any name (assumed: the build's reading, which no answer names), and the one error of
+        // the declaration: the slot is read as a type slot after its refusal, so that no `syntax` of two expression slots follows
+        var program = "keyword show <type int> <int x> {\n    List<int> xs = [x, x]\n    print(xs.Count)\n}\n";
         var errors = Compile(program).Diagnostics.Items.Where(d => d.IsError).Select(d => (d.Id, d.Line)).ToList();
-        Assert.Contains(("reserved-word", 1), errors);
+        Assert.Equal([("reserved-word", 1)], errors);
     }
 
     [Theory]
@@ -252,7 +252,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     // no expression slot names, at the slot
     [InlineData("keyword show <type K> <int x> {\n    List<K> xs = []\n    print(x + xs.Count)\n}\n\nshow 1\n", "syntax", 1,
         "is named in the type of no expression slot, from which a use would give it its type: write `K` in the type of an expression slot, `<K x>`")]
-    // a limit on a type slot (assumed: Q16) and a type slot in an optional part (Q17, the owner, 2026-12-04, issue 713, comment
+    // a limit on a type slot (Q16 of the product pass, comment 7397062869: a type slot takes T19's limits, the owner, 2026-12-04, issue
+    // 713, comment 7406714338, "Limits and defaults"; assumed: a limit of this build, which reads none on a type slot) and a type slot in an optional part (Q17, the owner, 2026-12-04, issue 713, comment
     // 7406714338, "`not supported`"), at the slot
     [InlineData("keyword show <type K: Shape> <K x> {\n    List<K> xs = [x]\n    print(xs.Count)\n}\n", "not supported", 1,
         "write `<type K>` with no limit, or an expression slot of the limit's type, whose members the template reaches")]
@@ -262,11 +263,11 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     // Q3 of the product pass of issue 39, comment 7404855596, "The build's error, stated", comment 7406616704)
     [InlineData("keyword show <K a> <type K> <K b> {\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\n", "syntax", 1,
         "the expression slots `a` and `b` of `show` follow each other, with no fixed word to end the first")]
-    // assumed: Q16: at the declaration `K` is a type parameter with no limit, which has no member, though the use's `string` has `ToUpper`
+    // assumed: a limit of this build, which reads no limit on a type slot, where the answer on Q16 gives one T19's limits: at the declaration `K` is a type parameter with no limit, which has no member, though the use's `string` has `ToUpper`
     [InlineData("keyword shout <type K> <K x> {\n    K y = x\n    print(y.ToUpper())\n}\n\nshout \"abc\"\n", "unknown-name", 3, "`K` has no member `ToUpper`")]
-    // assumed: Q16: so `==` takes no two values of `K` (T18), and a map keyed by `K` is not supported (M9), at the template's line
+    // assumed: the same limit of this build: so `==` takes no two values of `K` (T18), and a map keyed by `K` is not supported (M9), at the template's line
     [InlineData("keyword same <type K> <K x> {\n    K y = x\n    print(y == x)\n}\n\nsame 1\n", "type-mismatch", 3, "`==` takes no `K` and `K`")]
-    // assumed: Q16: nor do `print` and a string's hole take a value of `K`, `no-text` (A4), at the template's line, though the use's `int` has a text
+    // assumed: the same limit of this build: nor do `print` and a string's hole take a value of `K`, `no-text` (A4), at the template's line, though the use's `int` has a text
     [InlineData("keyword say <type K> <K x> {\n    K y = x\n    print(y)\n}\n\nsay 1\n", "no-text", 3, "a `K` has no text to print")]
     [InlineData("keyword say <type K> <K x> {\n    K y = x\n    print(\"got {y}\")\n}\n\nsay 1\n", "no-text", 3, "a `K` has no text to put into a string")]
     [InlineData("keyword index <type K> <K x> {\n    mut m = Map<K, int>()\n    m[x] = 1\n    print(m.Count)\n}\n\nindex 1\n", "not supported", 2,
@@ -296,6 +297,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         "since `[]` and `null` give none, alone or in a list, and a use writes none")]
     [InlineData("keyword count <type K> <List<K> keys> {\n    List<K> more = keys\n    print(more.Count)\n}\n\ncount [[]]\n", "cannot-infer", 6,
         "since `[]` and `null` give none, alone or in a list, and a use writes none")]
+    // a list of `null` beside a value, `[null, 1]`, is read by the type that came out too, which this build does not lay out: `not
+    // supported` at the use (assumed: a limit of this build)
+    [InlineData("keyword count <type K> <List<K> keys> {\n    List<K> more = keys\n    print(more.Count)\n}\n\ncount [null, 1]\n", "not supported", 6, "a value of type `?`")]
     [InlineData("keyword count <type K> <List<K> keys> {\n    List<K> more = keys\n    print(more.Count)\n}\n\ncount 5\n", "cannot-infer", 6,
         "and a use writes none: give a slot whose type names `K` a value whose type fits that slot's, not `[]` or `null`")]
     // a type slot that only the expression slot of an optional part gives has no type at a use that leaves the part out, at the use (Q26 of
@@ -1232,6 +1236,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword if <block body> {\n    body\n}\n", "keyword-redefined", 1)]
     [InlineData("keyword within <block body> {\n    body\n}\n", "keyword-redefined", 1)]
     [InlineData("keyword parallel <block body> {\n    body\n}\n", "keyword-redefined", 1)]
+    // `allow`, the word of the mark that silences a lint (E5), stands where a statement starts, so it is a word of a form
+    [InlineData("keyword allow <block body> {\n    body\n}\n", "keyword-redefined", 1)]
     [InlineData("keyword twice <block body> {\n    body\n}\n\nkeyword twice <block body> {\n    body\n}\n", "keyword-redefined", 5)]
     [InlineData("keyword twice <block body> <int n> {\n    body\n}\n", "syntax", 1)]
     [InlineData("keyword twice <block body> {\n    f(body)\n}\n", "syntax", 1)]
@@ -1385,7 +1391,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword at \"{1}\" <block body> {\n    body\n}\n", 1, "holds more: write one quoted token for each")]
     [InlineData("keyword pair <int a> \"[\" <int b> \"]\" {\n    print(a + b)\n}\n", 1, "the quoted token \"[\" after the expression slot `a` goes on from an expression as an index")]
     [InlineData("keyword pair <bool a> \"else\" <block b> {\n    print(a)\n    b\n}\n", 1, "the fixed word `else` after the expression slot `a`")]
-    [InlineData("keyword pick <block body> [\"[\" <int i> \"]\"] {\n    body\n    print(i)\n}\n", 1, "the quoted token \"[\" is none: write a word before it")]
+    [InlineData("keyword pick <block body> [\"[\" <int i> \"]\"] {\n    body\n    [print(i)]\n}\n", 1, "the quoted token \"[\" is none: write a word before it")]
     [InlineData("keyword pick <block body> [at \"\"] {\n    body\n}\n", 1, "and \"\" holds none: write the token a use writes")]
     [InlineData("keyword pick <block body> [at <int i> \"[\" <int j> \"]\"] {\n    body\n}\n", 1, "the quoted token \"[\" after the expression slot `i` goes on from an expression as an index")]
     [InlineData("keyword call <int a> \"(\" <int b> \")\" {\n    print(a + b)\n}\n\ncall 1 (2)\n", 1, "the quoted token \"(\" after the expression slot `a` goes on from an expression as a call")]
@@ -1503,6 +1509,23 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var error = Assert.Single(Compile("keyword bump <name c> {\n    print(c)\n    c = 1\n}\n\nmut x = 7\nbump x\nprint(x)\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal(("syntax", 3), (error.Id, error.Line));
         Assert.Contains("assigns `c`, a name slot it reads and does not declare", error.Message, StringComparison.Ordinal);
+
+        // the owner, 2026-12-08, issue 39, comment 7521864534: an assignment to an item or to a field through the slot and the slot
+        // handed to a `mut` parameter are `syntax` at their line in the template, as `c = 1` is; the control of each reads the slot
+        // at the same place and builds
+        foreach (var (line, change, read, use) in new[]
+        {
+            (2, "c[0] = 1", "print(c[0])", "mut x = [7]\nbump x\n"),
+            (2, "c.N = 1", "print(c.N)", "class Box(mut int N)\n\nmut x = Box(7)\nbump x\n"),
+            (6, "Fill(mut c)", "print(c)", "mut x = 7\nbump x\n"),
+        })
+        {
+            var head = line == 6 ? "void Fill(mut int n) {\n    n = 1\n}\n\n" : "";
+            var through = Assert.Single(Compile(head + "keyword bump <name c> {\n    " + change + "\n}\n\n" + use).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+            Assert.Equal(("syntax", line), (through.Id, through.Line));
+            Assert.Contains("`c`, a name slot it reads and does not declare", through.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(Compile(head + "keyword bump <name c> {\n    " + read + "\n}\n\n" + use).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        }
     }
 
     /// <summary>J7: a keyword whose optional part <c>note</c> holds a name slot that the template reads, on lines 1 to 12, a function of the file named by the part's word.</summary>
@@ -1559,6 +1582,34 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         // the control: a name that names nothing where the use stands is the template's variable, which the use's block reads
         Assert.Equal(["1"], Printed("keyword k <name c> <block body> {\n    c = 1\n    body\n}\n\nk y {\n    print(y)\n}\n", "keyword-declared-slot"));
+    }
+
+    [Fact]
+    public void A_use_on_one_line_keeps_its_block_s_own_assignment_apart_from_the_template_s_declaration()
+    {
+        // J7, V9: the block of a use written on one line stands before the template's `c = 1` here, and its own `x = "a"` assigns the
+        // variable `x` of the code around the use, a `string` to an `int`, `type-mismatch` (T1): the template's declaration alone is
+        // `redeclared` at the use, though both statements stand on the use's line
+        const string program = "keyword k <name c> <block body> {\n    body\n    c = 1\n}\n\nmut x = 5\nk x { x = \"a\" }\nprint(x)\n";
+        var errors = Compile(program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.Id, d.Line)).ToList();
+        Assert.Equal([("type-mismatch", 7), ("redeclared", 7)], errors);
+    }
+
+    [Fact]
+    public void A_name_slot_named_only_as_a_member_or_read_by_its_own_declaration_is_an_error_at_the_template()
+    {
+        // J2, J7: a name slot written only after `.` names a member and no slot, so the slot is named nowhere in the template, `syntax`
+        // at the declaration; the control names it as a name too, and the member keeps its own name
+        var member = Assert.Single(Compile("data Point(int c)\n\nkeyword show <name c> <Point p> {\n    print(p.c)\n}\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("syntax", 3), (member.Id, member.Line));
+        Assert.Contains("the slot `c` is named nowhere in the template of `show`", member.Message, StringComparison.Ordinal);
+        Assert.Equal(["1", "2"], Printed("data Point(int c)\n\nkeyword show <name c> <Point p> {\n    c = 2\n    print(p.c)\n    print(c)\n}\n\nshow total Point(1)\n", "keyword-slot-member"));
+
+        // J7, V10: a declaration of the slot whose value reads the slot's own name reads a name that nothing declares, `unknown-name` at
+        // the template's line and nothing more; the control's value reads no name
+        var own = Assert.Single(Compile("keyword bind <name c> {\n    c = c + 1\n    print(c)\n}\n\nbind total\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("unknown-name", 2), (own.Id, own.Line));
+        Assert.Equal(["1"], Printed("keyword bind <name c> {\n    c = 1\n    print(c)\n}\n\nbind total\n", "keyword-slot-own-name"));
     }
 
     [Fact]

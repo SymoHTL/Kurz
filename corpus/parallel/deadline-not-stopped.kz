@@ -1,0 +1,33 @@
+// expect: output
+// | 2
+// | true
+// rules: Z15
+
+// a statement the deadline does not stop raises nothing: the loop stands in a function the statement calls and tests no flag, so
+// the statement ends past the deadline with its value, the block gives it, and the `attempt` around takes no `call-timeout`. The
+// loop ends by the clock after 500 ms, a bound of this case and not of the language
+int Slow() {
+    start = instant.Now
+    while start.Elapsed < 500ms {
+    }
+
+    return 2
+}
+
+since = instant.Now
+v = attempt {
+    within 100ms {
+        parallel {
+            a = Slow()
+        }
+
+        return a
+    }
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        -1
+    }
+}
+print(v)
+print(since.Elapsed >= 400ms)

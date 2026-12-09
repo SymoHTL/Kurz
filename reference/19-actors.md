@@ -44,12 +44,15 @@ where the parameter's limits name `Crosses`, a limit of the prelude, checked onc
 definition, as Rust's `T: Send` (§6, the owner, 2026-11-27, #519, comment 7215317481, I5).
 `Crosses` is no interface: a type meets it by its structure, as Rust's auto trait `Send`, and
 `limit-not-interface` lets it pass and `+` joins it with other limits (T19; §6, the owner,
-2026-12-04, issue 519, comment 7406725057, GA3). A value of a type parameter without it in a message
+2026-12-04, issue 519, comment 7406725057, GA3). The types that meet it are the types that cross with
+no word (U12; §6, the owner, 2026-11-27, I5). A value of a type parameter without it in a message
 is the compile error `param-not-crossing` at the definition, at the line of the method's parameter or
-result whose type is or holds that parameter, with a text that names the parameter and the limit (§6,
+result whose type is or holds that parameter, `Box<T>`, `List<T>` and `T?` each holding `T`, once for each
+such parameter and each such result *(assumed, §6: the build's reading of what holds it, and its
+count)*, with a text that names the parameter and the limit (§6,
 the owner, 2026-12-04, issue 519, comment 7406725057, GA1), "`v` of the message `Cell.Put` is a value
 of `T`, and `T` crosses into an actor only where its limits name `Crosses` (U1, U12, T19)"
-*(assumed: the build's reading, the id's name and the text's words)*, with a word or none, since such
+*(assumed, §6: the build's reading, the id's name and the text's words)*, with a word or none, since such
 a parameter may stand for a type that never crosses, as Rust sends no `T` without `Send`, moved or not
 (U12), so that the error stands with `move` written too, the word it names being the limit `Crosses`
 and not a word at the call *(assumed, as §6 marks it)*; at one line it stands before the errors of
@@ -60,7 +63,7 @@ that names an interface with its own type parameter stands open with T19's quest
 generic class may implement a generic interface with its own type parameter, a fork with no lean: that
 implementation allowed, the actor's `param-not-crossing` standing at its definition or at its `spawn`,
 or refused with an error of its own; the build says `not supported` to it, and to a generic `per node`
-actor, which no `spawn` gives a type argument *(assumed: the build's reading)*.
+actor, which no `spawn` gives a type argument *(assumed, §6: the build's reading)*.
 
 Case: [actors/generic-actor.kz](../corpus/actors/generic-actor.kz)
 ```kurz
@@ -84,6 +87,19 @@ print(b.Get())
 
 Case: [actors/generic-actor-field.kz](../corpus/actors/generic-actor-field.kz)
 ```kurz
+// a type parameter in a field alone needs no `Crosses`
+actor Keep<T>(T start) {
+    T held = start
+
+    pub int Size() => 1
+}
+
+k = spawn Keep(5)
+print(k.Size())
+```
+
+Case: [actors/generic-actor-limits.kz](../corpus/actors/generic-actor-limits.kz)
+```kurz
 interface Shape {
     int Area()
 }
@@ -92,19 +108,11 @@ class Square(int side) : Shape {
     pub int Area() => side * side
 }
 
-// a type parameter in a field alone needs no `Crosses`; one that a message carries names it, beside another limit
-actor Keep<T>(T start) {
-    T held = start
-
-    pub int Size() => 1
-}
-
+// a type parameter that a message carries names `Crosses`, beside another limit
 actor Measure<T: Shape + Crosses>(T start) {
     pub int Area(T s) => s.Area()
 }
 
-k = spawn Keep(5)
-print(k.Size())
 m = spawn Measure(Square(2))
 print(m.Area(Square(3)))
 ```
@@ -2532,6 +2540,21 @@ void Take(move Cart c) {
 
 cart = Cart(1)
 Take(cart)
+```
+
+Case: [actors/attempt-move-reachable-outside.kz](../corpus/actors/attempt-move-reachable-outside.kz)
+```kurz
+class Cart(mut int Items)
+
+int Count(Cart c) => c.Items
+
+// the control of `attempt-move-reachable.kz`: outside the block of an `attempt` the same `move`, before an argument of a parameter
+// not written `move`, is the error of the call
+int Use(Cart p) {
+    return Count(move p)
+}
+
+print(Use(Cart(1)))
 ```
 
 Case: [actors/move-at-call-plain.kz](../corpus/actors/move-at-call-plain.kz)
@@ -7216,8 +7239,9 @@ block bounds a socket's wait stands open in §14, T5 of comment 6967147952)*. Th
 is set at the block's entry and put back at every way out of the block *(assumed in §6, 2026-11-13)*. A block inside another takes
 the smaller of its own deadline and the enclosing block's, as Tokio's outer `timeout` still ends a future that holds an inner one
 (not checked at source) *(assumed in §6)*. The block bounds the statements of a `parallel` block inside it too, each stopping at
-its first wait or turn of a loop after the deadline, a sleep among its waits, and the code that runs that block raises
-`call-timeout` at the block's line (Z15; §6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22a to Q22c).
+its first wait or turn of a loop written in the statement after the deadline, a sleep among its waits, and the code that runs that block raises
+`call-timeout` at the block's line (Z15; §6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22a to Q22c, and
+2026-12-08, comment 7519822150, "As built", for the loops).
 
 Case: [actors/timeout-block.kz](../corpus/actors/timeout-block.kz)
 ```kurz
@@ -7913,8 +7937,9 @@ an instance of a class that is no actor, whose method runs the `attempt`, is tak
 build, proposed with this record and not put to the owner)*. `move` hands the block the instance the variable held and
 ends the variable where the block starts, as at a statement of a `parallel` block (Z5): a read of it in the `else` arm or
 after the `attempt` is `used-after-move`, whose text names the line of the `move` and the block and says that `copy`
-keeps the variable, and so is a read of a value that reaches the instance, while an instance other code shares is
-copied whole into the child's heap (Z5, U12) (§6, the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow
+keeps the variable, and so is a read of a value that reaches the instance, while an instance other code shares, one whose count is more than
+one at run time, is copied whole into the child's heap (Z5), and a `move` of a parameter not written `move`, an instance
+the checker sees the caller hold, is refused at compile time as `move-reachable`, as at a statement of a `parallel` block (U12) (§6, the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow
 Z5", against a rule of its own in which the `else` arm reads the variable); the text of `capture-needs-word` names
 `move` beside `copy`, in the words of Z5 (§6, the owner, 2026-12-04, issue 519, comment 7406725057, AM3, "It names
 `move` too", against `copy` alone); and `move` of a field of the actor or the class whose code runs the `attempt` is
@@ -7930,20 +7955,26 @@ from outside it reads as `copy`, a copy of the instance for each run, which leav
 `retry`, and draws the warning `move-copies` at the `move`, whose text names the `retry` and the copy for each run and
 says to write `copy` (§6, §3, the owner, 2026-12-04, issue 519, comment 7406725057, AM4, "A copy for each run" and "The
 copy warning", against `not supported` with a text that names the second run, the first run alone, and a compile error
-that asks for `copy x` written). So it does in the body of a `retry` inside the block of an `attempt` or a statement of
+that asks for `copy x` written; for the id `move-copies`: §6, the owner, 2026-12-08, issue 39, comment 7523432942, Q-a,
+"Decided by Q2/Q3", against the id kept assumed). So it does in the body of a `retry` inside the block of an `attempt` or a statement of
 a `parallel` block, of a variable from around that block, each run copying from the instance the block took, which
 ends the variable where the block starts (§6, the owner, 2026-12-04, issue 519, comment 7408462055, Q2, "Copy per run
-from the block", against the refusal the build gave); and the block of an `attempt` or a statement of a `parallel` block
-inside the body of a `retry`, moving a variable from outside the `retry`, takes that run's copy with `move`, each run
+from the block", against the refusal the build gave); at that site the warning's text says that the `move` in the body of the `retry` copies the instance on every run,
+from the one the block around the `retry` took, and says to take the value the body needs out of the variable before the block, with no advice to write `copy`,
+and a read of the variable in the block after such a `retry` is `used-after-move` at the read, whose text names the
+`retry` and the block (§6, the owner, 2026-12-08, issue 39, comment 7523432942, Q-c, "Own text for the retry site",
+against one text everywhere, and Q-b, "used-after-move at both", against `capture-needs-word` at that read) *(assumed, §6: the build reports the read with no word, and a `copy` or a `move` of the variable in that block after such a `retry` is not refused, which the answer does not name)*; and the block of an `attempt` or a
+statement of a `parallel` block inside the body of a `retry`, moving a variable from outside the `retry`, takes that run's copy with `move`, each run
 copying the variable with the warning `move-copies` at that `move` (§6, the owner, 2026-12-04, issue 519, comment
 7408462055, Q3, "Copy per run, chain inward", against the refusal the build gave). A `move` in the body of a `retry` is
 the one site at which the build warns `move-copies` *(assumed: the build's reading of AM4's answer with issue 736's
 option)*. A `move` whose instance the checker proves is held elsewhere warns too, with that id, its copy standing in the
 build's report of copies *(assumed: the reading of the owner's answer on copies of the same day, said back in comment
 7406725057, AM5, the warning standing for issue 736)*. Apart from the rule stand the limits of this build: it copies
-such an instance with no warning; as for a statement of a `parallel` block, it says `not supported` to `move` of the
-variable of a `for` loop around the block, but in the body of a `retry` and in a block inside such a body, which take a
-copy for each run, a variable declared before such a loop being `used-after-move` in a round after the first (U12); and
+such an instance with no warning. As for a statement of a `parallel` block, it says `not supported` to `move` of the
+variable of a `for` loop around the block. In the body of a `retry`, and in a block inside such a body, it takes a copy
+of such a loop's variable for each run. A `move` of a variable declared before a loop whose body holds the block, with
+no `retry` around the `move`, is `used-after-move` at the `move` in a round after the first (U12). And
 it deep-copies what `move` takes into the child's heap and lets go of the caller's instance, the variable ended as the
 rule says, as Z5's build does outside the top-level code *(assumed: limits of this build)*.
 
@@ -8064,7 +8095,9 @@ n = attempt { Grow(move cart) } else {
 print(n + cart.Items)
 ```
 
-Case: [actors/attempt-move-reachable.kz](../corpus/actors/attempt-move-reachable.kz)
+Case: [actors/attempt-move-reachable-outside.kz](../corpus/actors/attempt-move-reachable-outside.kz)
+
+Case: [actors/retry-move-loop-variable.kz](../corpus/actors/retry-move-loop-variable.kz)
 ```kurz
 class Cart(mut int Items)
 
@@ -8073,9 +8106,35 @@ int Grow(move Cart c) {
     return c.Items
 }
 
-// `p` is a parameter not written `move`, which the caller still holds, and the block cannot take it with `move`
+// the variable of a `for` loop moved in the body of a `retry`: each run takes a copy of the instance the list holds, and the
+// variable stays; the build warns `move-copies` at the `move` *(assumed: the build's reading)*
+for cart in [Cart(1), Cart(5)] {
+    v = retry 2 { Grow(move cart) } else { 0 }
+    print(v)
+
+    // so too in the block of an `attempt` inside the body of a second `retry`
+    retry 2 {
+        n = attempt { Grow(move cart) } else {
+            Crashed c => 0
+        }
+        print(n)
+    } else {
+        print(0)
+    }
+    print(cart.Items)
+}
+```
+
+Case: [actors/attempt-move-reachable.kz](../corpus/actors/attempt-move-reachable.kz)
+```kurz
+class Cart(mut int Items)
+
+int Count(Cart c) => c.Items
+
+// `p` is a parameter not written `move`, which the caller still holds, and the block cannot take it with `move`; `Count` takes
+// its parameter without `move`, a call the block alone lets a `move` stand before, so the error is the block's
 int Use(Cart p) {
-    n = attempt { Grow(move p) } else {
+    n = attempt { Count(move p) } else {
         Crashed c => 0
     }
 
@@ -8288,6 +8347,27 @@ parallel {
     m = 1
 }
 print(n + m)
+```
+
+Case: [actors/attempt-move-retry-read-after.kz](../corpus/actors/attempt-move-retry-read-after.kz)
+```kurz
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// the block takes `cart` where it starts, since the body of the `retry` inside it writes `move cart`; each run copies from the
+// instance the block took, and a read of `cart` in the block after the `retry` reads what that `move` took
+cart = Cart(2)
+v = attempt {
+    w = retry 2 { Grow(move cart) } else { 0 }
+    return w + cart.Items
+} else {
+    Crashed c => 0
+}
+print(v)
 ```
 
 Case: [actors/attempt-move-retry-in-statement.kz](../corpus/actors/attempt-move-retry-in-statement.kz)

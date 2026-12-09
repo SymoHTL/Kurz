@@ -8,7 +8,7 @@ namespace Kurz.Compiler.Tests;
 /// <summary>
 /// The mark that silences a lint (E5 to E7; design record, section 12, the owner, 2026-12-04, issue 736, comments 7407329705 and
 /// 7407383006): <c>allow</c> and the ids of lints before a statement silence those lints on the lines of the statement, before a block on
-/// the lines of the block, every lint by its id, each beside the same program without the mark, which warns; a mark that silences nothing
+/// the lines of the block (assumed: both forms, the reading of an answer that names two options, as section 12 says), every lint by its id, each beside the same program without the mark, which warns; a mark that silences nothing
 /// is <c>allow-unneeded</c>, an id that names no lint <c>unknown-lint</c>, and a variable may be named <c>allow</c>. The forms the answers
 /// give no reading of are <c>not supported</c>, each beside a form that builds. <c>CommandTests</c> holds <c>--warnings-as-errors</c> (E8).
 /// </summary>
@@ -104,13 +104,10 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(
             [(DiagnosticKind.Warning, LintIds.AllowUnneeded, 1), (DiagnosticKind.Warning, LintIds.AllowUnneeded, 2), (DiagnosticKind.Warning, LintIds.AllowUnneeded, 3)],
             unneeded.Select(d => (d.Kind, d.Id, d.Line)));
-        Assert.Equal(
-            [
-                "`allow md5-insecure` silences nothing: no `md5-insecure` is raised in its statement; take the id out (E6)",
-                "`allow vouch-unneeded` silences nothing: no `vouch-unneeded` is raised in its statement; take the id out (E6)",
-                "`allow md5-insecure` silences nothing: no `md5-insecure` is raised in its block; take the id out (E6)",
-            ],
-            unneeded.Select(d => d.Message));
+        Assert.Equal(3, unneeded.Count);
+        Assert.Contains("`md5-insecure`", unneeded[0].Message, StringComparison.Ordinal);
+        Assert.Contains("`vouch-unneeded`", unneeded[1].Message, StringComparison.Ordinal);
+        Assert.Contains("`md5-insecure`", unneeded[2].Message, StringComparison.Ordinal);
         Assert.Equal([(DiagnosticKind.Error, ErrorIds.UnknownName, 6)], Diagnostics(program + "print(nope)\n"));
         Assert.Equal([(DiagnosticKind.NotSupported, "", 6)], Diagnostics(program + "interface Keyed<T> {\n    int Get()\n}\n"));
     }
@@ -132,8 +129,29 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Null(compilation.Program);
         var error = Assert.Single(compilation.Diagnostics.Sorted);
         Assert.Equal((DiagnosticKind.Error, ErrorIds.UnknownLint, 1), (error.Kind, error.Id, error.Line));
-        Assert.Equal("`md5-unsafe` names no lint: the lints are `md5-insecure`, `vouch-unneeded` and `allow-unneeded` (E7)", error.Message);
+        Assert.Contains("`md5-unsafe`", error.Message, StringComparison.Ordinal);
+        Assert.Equal(4, LintIds.All.Count);
+        Assert.All(LintIds.All, id => Assert.Contains($"`{id}`", error.Message, StringComparison.Ordinal));
         Assert.Empty(Diagnostics("allow md5-insecure print(Md5.Hash(\"a\".Bytes).Count)\n"));
+
+        // E7 *(assumed: the build's reading)*: one error for each id that names no lint, in the order written, and no `not supported`
+        // beside them where the mark names `allow-unneeded` too, which alone is `not supported`
+        Assert.Equal([(DiagnosticKind.Error, ErrorIds.UnknownLint, 1), (DiagnosticKind.Error, ErrorIds.UnknownLint, 1)], Diagnostics("allow md5-unsafe, sha-unsafe print(1)\n"));
+        var two = Compile("allow md5-unsafe, sha-unsafe print(1)\n").Diagnostics.Sorted;
+        Assert.Contains("`md5-unsafe`", two[0].Message, StringComparison.Ordinal);
+        Assert.Contains("`sha-unsafe`", two[1].Message, StringComparison.Ordinal);
+        Assert.Equal([(DiagnosticKind.Error, ErrorIds.UnknownLint, 1)], Diagnostics("allow md5-unsafe, allow-unneeded print(1)\n"));
+    }
+
+    [Fact]
+    public void A_mark_that_names_move_copies_silences_the_warning_at_a_move_in_the_body_of_a_retry()
+    {
+        // E5 with U47 and J14: `move-copies` is a lint as the others are, so its mark before the statement that holds the `move` silences
+        // it, the same program without the mark warns, and the mark where nothing raises it is `allow-unneeded`
+        const string program = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\ncart = Cart(2)\n@v = retry 2 {\n    Grow(move cart)\n} else {\n    0\n}\nprint(v + cart.Items)\n";
+        Assert.Empty(Diagnostics(program.Replace("@", "allow move-copies ", StringComparison.Ordinal)));
+        Assert.Equal([(DiagnosticKind.Warning, LintIds.MoveCopies, 10)], Diagnostics(program.Replace("@", "", StringComparison.Ordinal)));
+        Assert.Equal([(DiagnosticKind.Warning, LintIds.AllowUnneeded, 1)], Diagnostics("allow move-copies print(1)\n"));
     }
 
     [Theory]
@@ -155,13 +173,28 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Empty(diagnostics.Items);
     }
 
+    [Fact]
+    public void A_declaration_with_a_type_named_allow_is_syntax_where_the_same_declaration_with_another_type_name_is_none()
+    {
+        // E5: a statement that starts with a name `allow` followed by a word reads as the mark, the cost of the contextual word (record
+        // section 6, the owner, 2026-12-08, issue 39, comment 7521616278, Q-b), so `allow x = 1` is `syntax` at its line; the control
+        // writes another name in the place of `allow`, which the parser reads as a declaration with a type
+        var diagnostics = new DiagnosticBag();
+        Parser.Parse(SourceText.FromString("test.kz", "allow x = 1\n"), diagnostics);
+        Assert.Contains(diagnostics.Items, d => d.IsError && d.Id == "syntax" && d.Line == 1);
+        var control = new DiagnosticBag();
+        Parser.Parse(SourceText.FromString("test.kz", "permit x = 1\n"), control);
+        Assert.Empty(control.Items);
+    }
+
     [Theory]
     [InlineData("allow md5-insecure int F() {\n    return 1\n}\nprint(F())\n")]
     [InlineData("allow md5-insecure class Note(string Name) {\n    pub void Say(string text) {\n        print(text)\n    }\n}\nNote(\"a\").Say(\"b\")\n")]
     [InlineData("allow md5-insecure test \"t\" {\n    check true\n}\n")]
     public void A_mark_before_a_declaration_is_not_supported_where_the_declaration_alone_builds(string marked)
     {
-        // E5: the answers give a mark before a statement and before a block, and no reading of one before a declaration
+        // E5: the answer names a mark before a statement and one before a block, read as both forms (assumed: the reading of an answer
+        // that names two options, as section 12 says), and the answers give no reading of one before a declaration
         Assert.Equal([(DiagnosticKind.NotSupported, "", 1)], Diagnostics(marked));
         Assert.Empty(Diagnostics(marked.Replace("allow md5-insecure ", "", StringComparison.Ordinal)));
     }

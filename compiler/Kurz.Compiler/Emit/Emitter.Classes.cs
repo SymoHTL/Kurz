@@ -610,7 +610,7 @@ public sealed partial class Emitter
         var table = fn.Value($"extractvalue %kz.obj {value}, 1");
         var holds = "false";
         var found = "null";
-        if (Model.Classes.FirstOrDefault(c => c.IsGeneric && c.Implements(from)) is { } generic)
+        if (Model.Classes.FirstOrDefault(c => c.IsGeneric && c.Implements(from) && c.Implements(arm)) is { } generic)
         {
             // an instance of a generic class gets its tables where the emitter first needs them, so no walk here finds them all (T19)
             throw new NotSupportedException($"an arm of the interface `{arm.Name}` on a value of the interface `{from.Name}`, which the generic class `{generic.Name}` implements (C4, T19)");

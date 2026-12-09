@@ -118,6 +118,7 @@ public sealed class ContractTests(Toolchain toolchain) : IClassFixture<Toolchain
     [InlineData("void Show(int n) ensures result > 0 {\n    print(n)\n}\n\nShow(1)\n", "unknown-name", 1)]
     [InlineData("int Twice(int result) ensures result > 0 => result * 2\n\nprint(Twice(2))\n", "redeclared", 1)]
     [InlineData("int result() => 1\n\nint Twice(int n) ensures result > 0 => n * 2\n\nprint(Twice(2))\n", "redeclared", 3)]
+    [InlineData("class result(int Z)\n\nint Twice(int n) ensures result > 0 => n * 2\n\nprint(Twice(2))\n", "redeclared", 3)]
     [InlineData("class C {\n    pub int result = 1\n\n    pub int F() ensures result > 0 => 2\n}\n\nprint(C().F())\n", "redeclared", 4)]
     [InlineData("class C {\n    pub int result => 1\n\n    pub int F() ensures result > 0 => 2\n}\n\nprint(C().F())\n", "redeclared", 4)]
     [InlineData("class C {\n    pub static int result = 1\n\n    pub int F() ensures result > 0 => 2\n}\n\nprint(C().F())\n", "redeclared", 4)]

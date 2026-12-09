@@ -1,0 +1,12 @@
+// expect: output
+// | 20
+// allow: keywords
+// rules: J7
+
+// the name slot `c` is read as a list, and the use writes its index between the quoted tokens `"["` and `"]"`, bare
+keyword get <name c> "[" <int key> "]" {
+    print(c[key])
+}
+
+xs = [10, 20]
+get xs[1]

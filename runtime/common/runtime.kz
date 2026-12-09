@@ -11775,8 +11775,11 @@ pub void PendingLeft(byte* message) {
 // policy word names its own state, so that its crash is its own to take (`Taker`, whose test it passes as a
 // `restart` passes it) and is taken as an `attempt` takes it (`Fell`); built at once, and ending after its first
 // message (`Run`), as Erlang's `spawn_monitor` starts a process that ends with its function (not checked at
-// source).
+// source). Its fourth word holds the deadline of the `within` block that bounds a `parallel` block that starts where the child is
+// made, 0 for none (`ParallelDeadline`), which a `parallel` block in the block of the `attempt` takes on, as one in a called function
+// does (Z15; design record, section 6: the owner, 2026-12-08, issue 39, comment 7524666027, "Through attempt, not actors").
 pub byte* AttemptNew(byte* name) {
+    long stop = ParallelDeadline()
     byte* heap = ActorHeapNew(64)
     byte* state = ActorNew(heap, 64, 2097152, null, name)
     raw {
@@ -11787,6 +11790,7 @@ pub byte* AttemptNew(byte* name) {
         }
 
         *Ptr<long>(state) = 1
+        *Ptr<long>(state + 24) = stop
         *Ptr<byte*>(state - 80) = state
     }
 
@@ -11857,8 +11861,11 @@ pub byte* ParallelNew(byte* name, long stop) {
 // The deadline of the `within` block that bounds the statements of a `parallel` block that starts here (Z15; design record, section 6,
 // "Stopping, and the deadline": the owner, 2026-12-04, issue 39, comment 7406997097, Q22a), 0 for none: the top-level code's block, or
 // the running message's, bounded by that message's own deadline (assumed), or else, in the code of a statement, the deadline of the statement's
-// block, which a `parallel` block inside the statement takes on (assumed). The emitted code reads it once, before the first statement
-// is queued, and gives it to each statement's child (`ParallelNew`), at the child's fourth word, which no field takes.
+// block, which a `parallel` block inside the statement takes on (assumed), and in the block of an `attempt` the deadline that bounded
+// a block where the `attempt` started (`AttemptNew`; the owner, 2026-12-08, issue 39, comment 7524666027, "Through attempt, not
+// actors"); the code of a called actor finds none of these, so that its blocks stay outside the caller's `within` block. The emitted
+// code reads it once, before the first statement is queued, and gives it to each statement's child (`ParallelNew`), at the child's
+// fourth word, which no field takes.
 pub long ParallelDeadline() {
     raw {
         if running == null {
@@ -11870,9 +11877,14 @@ pub long ParallelDeadline() {
         if block != 0 {
             return Earliest(block, *Ptr<long>(from + 40))
         }
+
+        byte* state = *Ptr<byte*>(running + 320)
+        if *Ptr<byte*>(state - 80) == state {
+            return *Ptr<long>(state + 24)
+        }
     }
 
-    return StatementStop()
+    return 0
 }
 
 // The state of the child of a statement of a `parallel` block whose code runs (`ParallelNew`), null where other code runs.
@@ -11906,7 +11918,7 @@ pub long StatementStop() {
 }
 
 // A turn of a loop of the code of a statement of a `parallel` block whose flag is set (Z15; the owner, 2026-12-04, issue 39, comment
-// 7406997097, Q22b, "a check of the deadline ... at each turn of a loop", as Go preempts at back edges; 2026-12-08, comment 7519822150,
+// 7406997097, Q22b, "a check of the deadline ... at each turn of a loop"; 2026-12-08, comment 7519822150,
 // "Flag set by a timer"): the statement stops there, `call-timeout` raised at the loop's line `line` of the file `file` (`TimedOut`).
 // The emitted code calls it only behind its load of the flag (`StatementFlag`), in the copy of the statement's function that a
 // deadline's block runs, so that a turn before the deadline costs that load and a branch and reads no clock. The clock is read here

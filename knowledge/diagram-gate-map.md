@@ -128,7 +128,7 @@ flowchart TD
         with the log line of each crash left out where its rules name a crash's, U19 to U34, an `attempt`'s, U46 to
         U50, or the crash of a statement of a `parallel` block, Z7, and whole for every other case
         (`RunTests.LeftOut`) (a warning builds the case and passes, as it
-        passes the corpus theory where it is md5-insecure on a line that calls Md5), on a case that expects an id
+        passes the corpus theory where it is md5-insecure on a line that calls Md5 or move-copies on a line that writes move), on a case that expects an id
         the build raises (CorpusTests.BuildIds, which names asm-refused), which the corpus theory holds to no error of the
         checker and the runner builds, counted in no floor, whose build ends other than with that id alone at the
         header's line, on a case

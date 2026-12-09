@@ -1,29 +1,15 @@
 // expect: output
 // | 6
 // | x
-// | r
-// | r
 // allow: keywords
-// rules: J2, J3
+// rules: J2
 
-// `"["` and `"]"` are quoted tokens, which a use writes bare, and `"times"` holds a word, the fixed word `times`
+// `"["` and `"]"` are quoted tokens, which a use writes bare
 keyword at "[" <int i> "]" <block body> {
     print(i * 2)
     body
 }
 
-keyword run <int n> "times" <block body> {
-    mut k = 0
-    while k < n {
-        body
-        k = k + 1
-    }
-}
-
 at [3] {
     print("x")
-}
-
-run 2 times {
-    print("r")
 }

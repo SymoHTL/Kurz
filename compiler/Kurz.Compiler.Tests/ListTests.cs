@@ -5823,7 +5823,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         Ran(BuildAndRun(parallelStopRoot, fenced, "parallel-stop-root-fenced"), 1, ["[1, 2]"], "error: call-timeout at program.kz:10\n");
         // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow Z5"; the copy of a shared instance draws no warning
-        // in this build, where AM5's answer gives it the warning of issue 736): an instance the block of an `attempt` takes with `move`, read
+        // in this build, where AM5's reading, said back and not answered, gives it the warning of issue 736): an instance the block of an `attempt` takes with `move`, read
         // and changed in the child after the caller's variable ended where the block starts and let go of it, from a variable of a function,
         // from one whose list a parameter holds too, which the child takes whole, from a parameter written `move`, and from a variable a loop
         // assigns again after each `attempt`

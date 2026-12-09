@@ -1,16 +1,14 @@
-// expect: error move-reachable at 13
+// expect: error move-reachable at 11
 // rules: U47
 
 class Cart(mut int Items)
 
-int Grow(move Cart c) {
-    c.Items = c.Items + 1
-    return c.Items
-}
+int Count(Cart c) => c.Items
 
-// `p` is a parameter not written `move`, which the caller still holds, and the block cannot take it with `move`
+// `p` is a parameter not written `move`, which the caller still holds, and the block cannot take it with `move`; `Count` takes
+// its parameter without `move`, a call the block alone lets a `move` stand before, so the error is the block's
 int Use(Cart p) {
-    n = attempt { Grow(move p) } else {
+    n = attempt { Count(move p) } else {
         Crashed c => 0
     }
 

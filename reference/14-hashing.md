@@ -175,7 +175,7 @@ print(FixedTime.Equal(Bytes(), Bytes()))
 ### H5 (decided, §12) The lint `md5-insecure`
 
 Every call of a function of `Md5`, `Md5.Hash` and `Md5.New`, is the lint `md5-insecure`: a warning at the
-call, in every build, which builds the program, written as the command writes an error, with `warning:`
+call, in every kind of build, where no mark silences the call's line (E5), which builds the program, written as the command writes an error, with `warning:`
 before the id, `app.kz:3: warning: md5-insecure: <text>` (§12, the owner, 2026-10-31, "A lint at each call"
 and "Warning, build goes on"). A line in `project.kz` silences the lint for its package; the form of that
 line stands open (§14): a table of lint ids with a level, as Cargo's `[lints]`, or a list of the ids
@@ -264,7 +264,7 @@ barriers to the optimizer, so that the code that holds it, a cipher primitive of
 program's own code, keeps its time independent of its secret data, as Jasmin, CT-Wasm and FaCT do (§12, the
 owner, 2026-12-03, issue 727, comment 7387584621, Q5, "Secret type, compiler-checked"). LLVM's own backend
 is still read by a timing test on each target, the cost Q5's answer took (§12) *(proposed: a test of the
-dudect kind, which option (b) of Q5 names, run on each target a primitive builds for; §12 names no test)*.
+dudect kind, which option (b) of Q5 names, run on each target a primitive builds for; §12 names no kind of test)*.
 A value leaves `Secret<T>` through `s.Declassify()`, in a program's code as in `std/`, which gives the plain
 value back, as CT-Wasm's `declassify` and Jasmin's `#declassify` do (§12, the owner, 2026-12-03, issue 727,
 comment 7394478561, Q7, "Explicit Declassify()", against functions of `std/` alone giving results that are
