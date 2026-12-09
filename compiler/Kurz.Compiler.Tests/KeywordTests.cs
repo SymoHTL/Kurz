@@ -1590,10 +1590,11 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J7, V9: the block of a use written on one line stands before the template's `c = 1` here, and its own `x = "a"` assigns the
         // variable `x` of the code around the use, a `string` to an `int`, `type-mismatch` (T1): the template's declaration alone is
-        // `redeclared` at the use, though both statements stand on the use's line
-        const string program = "keyword k <name c> <block body> {\n    body\n    c = 1\n}\n\nmut x = 5\nk x { x = \"a\" }\nprint(x)\n";
+        // `redeclared` at the use, though both statements stand on the use's line; the use stands in a function, since at the top level
+        // the use declares the name at the top level (J17), where a top-level variable's name is J17's `redeclared` alone
+        const string program = "keyword k <name c> <block body> {\n    body\n    c = 1\n}\n\nvoid Run() {\n    mut x = 5\n    k x { x = \"a\" }\n    print(x)\n}\n\nRun()\n";
         var errors = Compile(program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.Id, d.Line)).ToList();
-        Assert.Equal([("type-mismatch", 7), ("redeclared", 7)], errors);
+        Assert.Equal([("type-mismatch", 8), ("redeclared", 8)], errors);
     }
 
     [Fact]
