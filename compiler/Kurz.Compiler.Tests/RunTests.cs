@@ -321,6 +321,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "actors/timeout-chain-nested.kz", "actors/timeout-chain-left.kz", "actors/timeout-gone-queued.kz",
         "system/sleep.kz", "actors/sleep-parks.kz", "actors/sleep-top-level-runs.kz", "actors/sleep-within.kz", "actors/sleep-chain-crash.kz",
         "actors/waitline-sleeper.kz", "actors/interface-within.kz", "parallel/fall-unhooks.kz", "parallel/deadline-wait.kz", "parallel/deadline-fork.kz",
+        "parallel/deadline-called-actor.kz", "parallel/deadline-called-function.kz", "parallel/deadline-file-lines.kz", "parallel/deadline-longer-inside.kz",
+        "parallel/deadline-not-stopped.kz", "parallel/deadline-through-attempt.kz", "parallel/deadline-two-statements.kz",
         "tests/advance-sleep.kz", "tests/advance-call-timeout.kz", "tests/advance-clock.kz", "tests/advance-negative.kz", "tests/advance-overflow.kz",
         "tests/advance-within.kz",
         "keywords/retry-deadline.kz",

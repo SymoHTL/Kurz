@@ -254,13 +254,14 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // In the copy a block with a deadline runs, each loop written in the statement's own code, a `while`, a range of each kind, a
         // list's, a map's, a `loop` and the loop over a file's lines, loads the statement's flag at its turn, an atomic load, and calls `ParallelTurn` only behind it;
         // the copy a block with no deadline runs holds no test, and neither does a loop of the top-level code or of a function a statement
-        // calls
-        var functions = Emit(LinesProgram).Ir.Split("\ndefine ").Skip(1).ToList();
+        // calls; a build for Windows, whose runtime gives no files (S11), reads the program without the loop over a file's lines
+        var statements = OperatingSystem.IsWindows() ? 6 : 7;
+        var functions = Emit(OperatingSystem.IsWindows() ? TurnsProgram : LinesProgram).Ir.Split("\ndefine ").Skip(1).ToList();
         string Head(string f) => f[..f.IndexOf('\n', StringComparison.Ordinal)];
         var bounded = functions.Where(f => Head(f).Contains("(ptr %env, ptr %out, ptr %stop)", StringComparison.Ordinal)).ToList();
         var free = functions.Where(f => Head(f).Contains("(ptr %env, ptr %out)", StringComparison.Ordinal)).ToList();
-        Assert.Equal(7, bounded.Count);
-        Assert.Equal(7, free.Count);
+        Assert.Equal(statements, bounded.Count);
+        Assert.Equal(statements, free.Count);
         foreach (var statement in bounded)
         {
             Assert.Equal(1, Regex.Count(statement, "call void [^(]*ParallelTurn[^(]*\\("));
