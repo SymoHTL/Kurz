@@ -864,7 +864,8 @@ them, reads as a declaration (§9, the cost named with Q32 of that comment). A t
 line in the template (§9, the same comment, Q34, "No, `syntax` at the declaration"). So is an assignment
 to an item or to a field through such a slot, `c[0] = 1` or `c.f = 1`, and such a slot handed to a `mut`
 parameter, each at its line in the template (§9, the owner, 2026-12-08, issue 39, comment 7521864534, "No
-change at all"). A name slot of an
+change at all"). A call of a method that changes the instance through such a slot is not refused
+*(assumed, §9: a limit of this build, the parser holding no types at the declaration; where that call is reported is not answered)*. A name slot of an
 optional part that the template reads and does not declare reads the use's name where the use writes the
 part, inside a group of that part, and a read of it outside such a group is `unknown-name` at its line in
 the template, once, as an expression slot of a left-out part is (J2; §9, the same comment, Q50, "Read
@@ -1938,7 +1939,8 @@ takes that run's copy with `move`, the warning at that `move` (§6, the owner, 2
 comment 7408462055, Q2, "Copy per run from the block", and Q3, "Copy per run, chain inward", each against
 the refusal the build gave). A read of the variable in such a block after the `retry` whose body moved it
 is `used-after-move` at the read, since the block took the variable where it starts (U47) (§6, the owner,
-2026-12-08, issue 39, comment 7523432942, Q-b, "used-after-move at both"). A `move` in the body is the one site at which the build warns `move-copies`
+2026-12-08, issue 39, comment 7523432942, Q-b, "used-after-move at both")
+*(assumed, §6: the build reports the read with no word, and a `copy` or a `move` of the variable in that block after such a `retry` is not refused, which the answer does not name)*. A `move` in the body is the one site at which the build warns `move-copies`
 *(assumed: §6, the build's reading of AM4's answer with issue 736's option)*.
 
 Case: [keywords/retry-move-read-after.kz](../corpus/keywords/retry-move-read-after.kz)

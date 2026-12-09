@@ -7963,7 +7963,7 @@ from the block", against the refusal the build gave); at that site the warning's
 from the one the block around the `retry` took, and says to take the value the body needs out of the variable before the block, with no advice to write `copy`,
 and a read of the variable in the block after such a `retry` is `used-after-move` at the read, whose text names the
 `retry` and the block (§6, the owner, 2026-12-08, issue 39, comment 7523432942, Q-c, "Own text for the retry site",
-against one text everywhere, and Q-b, "used-after-move at both", against `capture-needs-word` at that read); and the block of an `attempt` or a
+against one text everywhere, and Q-b, "used-after-move at both", against `capture-needs-word` at that read) *(assumed, §6: the build reports the read with no word, and a `copy` or a `move` of the variable in that block after such a `retry` is not refused, which the answer does not name)*; and the block of an `attempt` or a
 statement of a `parallel` block inside the body of a `retry`, moving a variable from outside the `retry`, takes that run's copy with `move`, each run
 copying the variable with the warning `move-copies` at that `move` (§6, the owner, 2026-12-04, issue 519, comment
 7408462055, Q3, "Copy per run, chain inward", against the refusal the build gave). A `move` in the body of a `retry` is
