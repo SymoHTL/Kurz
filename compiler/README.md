@@ -3197,7 +3197,10 @@ the checker and the emitter read as code written by hand (J3, J4):
   place, the block of the use records which name stands for which slot (`Block.Reads`), the check at the
   declaration declares the slot as a name of no type (`StandIn`), and where the use's name names nothing
   the checker says so at the use, once, naming the slot, `unknown-name` (`NothingVisible`); a template
-  that assigns such a slot after a read of it is `syntax` at that line in the template, and such a slot
+  that assigns such a slot after a read of it is `syntax` at that line in the template, a call of a
+  method that changes the value it is called on through such a slot is `syntax` at its line in the
+  template where a use's expansion shows it, one report for a template (`ChangedThroughSlot`,
+  `OncePerTemplate`), and such a slot
   of an optional part reads the use's name where the use writes the part, the check at the declaration
   binding it in no set that leaves its part out (J7, J2);
 - a name slot the template declares records the use's name (`Block.Gives`), and where that name names a

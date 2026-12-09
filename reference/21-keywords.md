@@ -866,8 +866,9 @@ them, reads as a declaration (§9, the cost named with Q32 of that comment). A t
 line in the template (§9, the same comment, Q34, "No, `syntax` at the declaration"). So is an assignment
 to an item or to a field through such a slot, `c[0] = 1` or `c.f = 1`, and such a slot handed to a `mut`
 parameter, each at its line in the template (§9, the owner, 2026-12-08, issue 39, comment 7521864534, "No
-change at all"). A call of a method that changes the instance through such a slot is not refused
-*(assumed, §9: a limit of this build, the parser holding no types at the declaration; where that call is reported is not answered)*. A name slot of an
+change at all"). A call of a method that changes the value it is called on (M5) through such a slot, `c.Add(1)`, is `syntax` at the template too: the parser holds no types at the declaration, so the checker reports it at the first use whose expansion shows the change, once for the template whatever the count of its uses, and a template stays unreported while no use shows it (§9, the owner, 2026-12-09, issue 39, comment 7543506745, Q-A2, "Checker, at first use (Recommended)").
+The error stands at the line of the call in the template, and at the line of the declaration where the template's own text does not write the call; a changing method is one that carries `mut`, called on the use's variable or on a value that a path of fields from it reaches, so that a method of a class that assigns the `mut` fields of its instance, which carries none (K7), is not refused, through an interface either; and the value and the block a use gives are the use's own code, which changes the use's variable as any code does
+*(assumed, §9: the line, the reading of a changing method, and the code around the use)*. A name slot of an
 optional part that the template reads and does not declare reads the use's name where the use writes the
 part, inside a group of that part, and a read of it outside such a group is `unknown-name` at its line in
 the template, once, as an expression slot of a left-out part is (J2; §9, the same comment, Q50, "Read
@@ -1073,6 +1074,18 @@ keyword fill <name c> {
 mut x = 7
 fill x
 print(x)
+```
+
+Case: [keywords/name-slot-read-changing-call.kz](../corpus/keywords/name-slot-read-changing-call.kz)
+```kurz
+// the template reads `c` and does not declare it, so `c` stands for the use's name, and `Add` would change the use's list: the use shows it, and the error stands at the template's line
+keyword push <name c> {
+    c.Add(1)
+}
+
+mut xs = [7]
+push xs
+print(xs)
 ```
 
 Case: [keywords/name-slot-read-assigned.kz](../corpus/keywords/name-slot-read-assigned.kz)

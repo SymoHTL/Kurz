@@ -1530,6 +1530,39 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
     }
 
+    [Fact]
+    public void A_template_that_calls_a_changing_method_through_a_name_slot_it_reads_is_syntax_at_its_line_once_a_use_shows_it()
+    {
+        // J7: a call of a method that changes the value it is called on (M5), through a name slot the template reads, changes the use's
+        // variable, `syntax` at the call's line in the template, which the checker reports where a use's expansion shows the call, once for
+        // the template whatever the count of its uses (the owner, 2026-12-09, issue 39, comment 7543506745, Q-A2, "Checker, at first use
+        // (Recommended)"; assumed: the line); the two uses stand on lines 7 and 9, and the text names the first
+        const string Push = "keyword push <name c> {\n    print(c.Count)\n    c.Add(1)\n}\n\n";
+        var error = Assert.Single(Compile(Push + "mut xs = [7]\npush xs\nmut ys = [8]\npush ys\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("syntax", 3), (error.Id, error.Line));
+        Assert.Equal("the template of `push` changes `c`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: `Add` changes the list it is called on, as the use of `push` at line 7 shows (J7, M5)", error.Message);
+
+        // the cost the answer names: a template no use of which shows the call stays unreported
+        Assert.DoesNotContain(Compile(Push + "mut xs = [7]\nprint(xs)\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+
+        // the control: a call through the same slot of a method that changes nothing builds and runs
+        Assert.Equal(["1", "0"], Printed("keyword find <name c> {\n    print(c.Count)\n    print(c.IndexOf(7))\n}\n\nxs = [7]\nfind xs\n", "keyword-read-call"));
+
+        // a variable declared without `mut` is the template's error too, and no `mut-required` at the use follows it (E1)
+        var plain = Assert.Single(Compile(Push + "xs = [7]\npush xs\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("syntax", 3), (plain.Id, plain.Line));
+
+        // a `mut` method of a `data` type, and a list reached through a field of the use's name, at the line of each call
+        var data = Assert.Single(Compile("data Counter(int Start) {\n    pub mut int Count = Start\n\n    pub mut void Increment() {\n        Count = Count + 1\n    }\n}\n\nkeyword bump <name c> {\n    c.Increment()\n}\n\nmut n = Counter(5)\nbump n\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("syntax", 10), (data.Id, data.Line));
+        var field = Assert.Single(Compile("class Box(mut List<int> Items)\n\nkeyword grow <name c> {\n    c.Items.Add(1)\n}\n\nb = Box([7])\ngrow b\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("syntax", 4), (field.Id, field.Line));
+
+        // the code around the use is the use's own: a block and a value the use gives change the use's variable as any code does, on the
+        // use's line too
+        Assert.Equal(["2", "2", "3"], Printed("keyword twice <name c> by <int n> <block body> {\n    print(c.Count)\n    body\n    print(n)\n}\n\nint Grow(mut List<int> l) {\n    l.Add(1)\n    return l.Count\n}\n\nmut xs = [7]\ntwice xs by Grow(mut xs) { xs.Add(1) }\nprint(xs.Count)\n", "keyword-read-around"));
+    }
+
     /// <summary>J7: a keyword whose optional part <c>note</c> holds a name slot that the template reads, on lines 1 to 12, a function of the file named by the part's word.</summary>
     private const string Note = """
         void note(int v) {

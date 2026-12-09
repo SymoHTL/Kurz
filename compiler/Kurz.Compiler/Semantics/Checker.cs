@@ -638,6 +638,7 @@ public sealed partial class Checker
         RefuseRunawayClasses(); // T19: after every body, which can name an instance
         CheckReferenceCycles(); // R2, R4, R9: after every body, the copies' among them, when the lambdas of the file are known
         RefuseRetryMessages(); // J14: after every body, whose calls it reads
+        OncePerTemplate(); // J7: after every use, whose reports it reads
     }
 
     /// <summary>
@@ -1172,7 +1173,7 @@ public sealed partial class Checker
 
         ReadsNoVariable(b, keyword);
         BindTypeSlots(b);
-        var restore = ReadSlots(b, keyword);
+        var restore = ReadSlots(b, keyword, slotsAroundUses.Count);
         try
         {
             if (!RetryUse(b, keyword))
@@ -1191,10 +1192,74 @@ public sealed partial class Checker
         }
     }
 
-    /// <summary>J7: a name a use gives a name slot that its template reads, while the use's block is read, with the slot, the keyword's word and the use's line (Q11).</summary>
-    private sealed record SlotRead(string Slot, string Word, int Line)
+    /// <summary>
+    /// J7: a name a use gives a name slot that its template reads, while the use's block is read, with the slot, the keyword's word and the use's line (Q11),
+    /// and how many uses are open around the template's own code of that block (<see cref="slotsAroundUses"/>), which the code around the use, a value
+    /// or a block the use gives, is not read at (<see cref="AroundUse"/>).
+    /// </summary>
+    private sealed record SlotRead(string Slot, string Word, int Line, int Depth)
     {
         public bool Reported { get; set; }
+    }
+
+    /// <summary>J7: each report of <see cref="ChangedThroughSlot"/> with its keyword's word, of which <see cref="OncePerTemplate"/> keeps one for a template.</summary>
+    private readonly List<(string Word, Diagnostic Report)> slotChanges = [];
+
+    /// <summary>
+    /// J7: whether <paramref name="root"/>, the name the path to the receiver of <paramref name="call"/> starts at, a call of a method that changes
+    /// the value it is called on (M5), is the name a use gives a name slot that its template reads, written by the template's own code: the use's
+    /// expansion shows that the template changes the use's variable through the slot, `syntax` at the line where the template writes the call, the
+    /// first call of that method through the slot that a walk of the template finds, and at the line of the declaration where it finds none (record
+    /// section 9, the owner, 2026-12-09, issue 39, comment 7543506745, Q-A2, "Checker, at first use (Recommended)"; assumed: the line). The code
+    /// around the use, a value or a block the use gives, is the use's own and changes its variable as any code does.
+    /// </summary>
+    private bool ChangedThroughSlot(NameExpression root, CallExpression call, string what)
+    {
+        if (!slotReads.TryGetValue(root.Name, out var read) || read.Line != root.Line || read.Depth != slotsAroundUses.Count)
+        {
+            return false;
+        }
+
+        static string? Root(Expression path) => path switch
+        {
+            NameExpression n => n.Name,
+            MemberAccess m => Root(m.Target),
+            _ => null,
+        };
+
+        var keyword = keywordsByWord[read.Word];
+        var member = (call.Callee as MemberAccess)?.Member;
+        int? written = null;
+        new KeywordWalk((_, _, _) => { }, e =>
+        {
+            if (written is null && e is CallExpression { Callee: MemberAccess m } c && m.Member == member && Root(m.Target) == read.Slot)
+            {
+                written = c.Line;
+            }
+        }).Statements(keyword.Template.Statements);
+
+        var report = Diagnostic.Error(ErrorIds.Syntax, written ?? keyword.Line, $"the template of `{read.Word}` changes `{read.Slot}`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: {what}, as the use of `{read.Word}` at line {read.Line} shows (J7, M5)");
+        slotChanges.Add((read.Word, report));
+        Add(report);
+        if (Lookup(root.Name, capture: false).Variable is { } variable)
+        {
+            variable.Changed = true; // E1: no warning of a `mut` that nothing changes follows the refusal
+        }
+
+        return true;
+    }
+
+    /// <summary>J7: of the reports of <see cref="ChangedThroughSlot"/> that the reading kept, the first of each template stays and the others go: one report for a template, not one for each use (E1).</summary>
+    private void OncePerTemplate()
+    {
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (word, report) in slotChanges)
+        {
+            if (diagnostics.Holds(report) && !reported.Add(word))
+            {
+                diagnostics.Remove(report);
+            }
+        }
     }
 
     /// <summary>J7: the names the uses whose blocks are being read give the name slots their templates read, by the use's name (Q11).</summary>
@@ -1207,13 +1272,13 @@ public sealed partial class Checker
     /// the action puts back what stood there before (record section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q11, and
     /// 2026-12-04, comment 7406714338, Q52).
     /// </summary>
-    private Action ReadSlots(Block b, KeywordDeclaration keyword)
+    private Action ReadSlots(Block b, KeywordDeclaration keyword, int depth)
     {
         var before = new List<(string Name, SlotRead? Read)>();
         foreach (var (name, slot) in b.Reads ?? new Dictionary<string, string>())
         {
             before.Add((name, slotReads.GetValueOrDefault(name)));
-            slotReads[name] = new SlotRead(slot, keyword.Word, b.Line);
+            slotReads[name] = new SlotRead(slot, keyword.Word, b.Line, depth);
         }
 
         var given = new List<(string Name, SlotGiven? Given)>();
@@ -1607,7 +1672,7 @@ public sealed partial class Checker
         {
             ReadsNoVariable(b, keyword);
             BindTypeSlots(b);
-            restore = ReadSlots(b, keyword);
+            restore = ReadSlots(b, keyword, slotsAroundUses.Count + 1); // the use is opened after this read (slotsAroundUses.Add)
             retry = RetryUse(b, keyword);
         }
 
