@@ -708,6 +708,67 @@ match Both([1]) {
 }
 ```
 
+Case: [parallel/deadline-two-statements.kz](../corpus/parallel/deadline-two-statements.kz)
+```kurz
+start = instant.Now
+xs = [1]
+
+// two statements that the deadline both stopped give one `call-timeout` at the block's line; of a statement the deadline stopped
+// and one that crashed, the first in the written order is raised (Z7): the block's `call-timeout` where the stopped one is written
+// first, the crash at its own line where the crashing one is. A loop that no deadline stopped would end by the clock after 3
+// seconds, a bound of this case and not of the language, and the last line would read `false`
+v = attempt {
+    within 100ms {
+        parallel {
+            while start.Elapsed < 3s {
+            }
+
+            while start.Elapsed < 3s {
+            }
+        }
+    }
+
+    return "ran on"
+} else {
+    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
+}
+print(v)
+u = attempt {
+    within 100ms {
+        parallel {
+            while start.Elapsed < 3s {
+            }
+
+            a = xs[5]
+        }
+
+        print(a)
+    }
+
+    return "ran on"
+} else {
+    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
+}
+print(u)
+t = attempt {
+    within 100ms {
+        parallel {
+            b = xs[5]
+            while start.Elapsed < 3s {
+            }
+        }
+
+        print(b)
+    }
+
+    return "ran on"
+} else {
+    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
+}
+print(t)
+print(start.Elapsed < 2s)
+```
+
 ### Z8 (decided, §6) A target with one thread
 
 On a target with one thread, AVR, an ESP32 with one core and WebAssembly, the block runs its statements
@@ -1134,9 +1195,11 @@ A `within` block (U38) bounds the statements of a `parallel` block inside it,
 at its first wait or turn of a loop after it, the deadline checked at each wait and at each turn of a
 loop (Q22b, "At its first wait or turn of a loop after the
 deadline"). A statement that is not stopped and ends past the deadline, as one whose loop stands in a
-function it calls does, raises nothing: the block gives its statements' values, and `call-timeout` is
+function it calls does, such a loop running to its end or to its first wait (§6, the owner, 2026-12-08, issue 39, comment
+7519822150, "As built"), raises nothing: the block gives its statements' values, and `call-timeout` is
 raised only where a statement was stopped or dropped (§6, the owner, 2026-12-08, issue 39, comment
-7524666027, Q-a, "Nothing raised, as built", against `call-timeout` at the block's end). The code that runs the block gets `call-timeout`, raised at the block's line, as a call past
+7524666027, Q-a, "Nothing raised, as built", against `call-timeout` at the block's end), and where the deadline met a statement's
+message at its queueing *(assumed in §6)*. The code that runs the block gets `call-timeout`, raised at the block's line, as a call past
 a `within` deadline raises it, so that an `attempt` around it takes it; what the stopped statements
 changed is dropped with them, an actor one spawned ends with it, and a message one sent stays sent
 (Q22c, "`call-timeout`, as `within`"; §6, "Reads and memory"). A turn learns of the deadline by a flag
@@ -1151,6 +1214,10 @@ only where the block is written inside a `within` block of its own function). Th
 flag are those of the loops written in the statement itself; a loop in a function it calls, in a lambda,
 in the standard library or in the runtime runs to its end or to its first wait ("As built", against a
 second copy of every function a statement reaches and against a test in every loop of every program).
+A `within` block reaches a `parallel` block through an `attempt` and not through an actor: a `parallel` block in the block of
+an `attempt` inside the `within` block takes on the deadline as one in a called function does, and the `parallel` blocks of a
+called actor stay outside it, the `within` block bounding that call and its wait (U38) and none of the turns of those blocks'
+loops (§6, the owner, 2026-12-08, issue 39, comment 7524666027, Q-b, "Through attempt, not actors").
 *(assumed in §6: the deadline is the
 block's, the smaller of it and the time the running message's chain has left, read once where the
 `parallel` block starts, and a `parallel` block in a statement takes on its statement's; the timer is a
@@ -1162,11 +1229,9 @@ flag; its waits are
 its calls, its sleeps (S28) and the queueing of a call or of a `parallel` block's statements, a socket's
 wait keeping its own bound (S9); a `within` block in a
 statement bounds that statement's calls and waits, and its loops' turns keep the deadline of the block
-around it; a `within` block around a call on an actor whose method holds the `parallel` block bounds
-that call and its wait (U38) and none of the turns of the block's loops, while a `parallel` block in a
-called function, and one in the block of an `attempt` inside the `within` block, takes on the deadline as
-one written in the `within` block itself does (§6, the owner, 2026-12-08, issue 39, comment 7524666027,
-"Through attempt, not actors"), the wait of that `attempt` keeping no deadline of its own (U49); a statement whose message the
+around it; a `parallel` block in a
+called function takes on the deadline as
+one written in the `within` block itself does, the wait of an `attempt` inside the `within` block keeping no deadline of its own (U49); a statement whose message the
 deadline dropped, or met at its queueing, raises at the block's line too; and where two statements did
 not end, the one written first is raised (Z7), whether the deadline stopped it or it crashed.)* In the top-level code the block's `call-timeout` ends the process,
 an instance a statement took with `move` with it; in the code of an actor, where this build copies such
@@ -1581,65 +1646,6 @@ File.Delete("deadline-file-lines.txt") else {
 ```
 
 Case: [parallel/deadline-two-statements.kz](../corpus/parallel/deadline-two-statements.kz)
-```kurz
-start = instant.Now
-xs = [1]
-
-// two statements that the deadline both stopped give one `call-timeout` at the block's line; of a statement the deadline stopped
-// and one that crashed, the first in the written order is raised (Z7): the block's `call-timeout` where the stopped one is written
-// first, the crash at its own line where the crashing one is. A loop that no deadline stopped would end by the clock after 3
-// seconds, a bound of this case and not of the language, and the last line would read `false`
-v = attempt {
-    within 100ms {
-        parallel {
-            while start.Elapsed < 3s {
-            }
-
-            while start.Elapsed < 3s {
-            }
-        }
-    }
-
-    return "ran on"
-} else {
-    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
-}
-print(v)
-u = attempt {
-    within 100ms {
-        parallel {
-            while start.Elapsed < 3s {
-            }
-
-            a = xs[5]
-        }
-
-        print(a)
-    }
-
-    return "ran on"
-} else {
-    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
-}
-print(u)
-t = attempt {
-    within 100ms {
-        parallel {
-            b = xs[5]
-            while start.Elapsed < 3s {
-            }
-        }
-
-        print(b)
-    }
-
-    return "ran on"
-} else {
-    Crashed e => "{e.Reason.Kind} {e.Place.Line}"
-}
-print(t)
-print(start.Elapsed < 2s)
-```
 
 Case: [parallel/deadline-not-stopped.kz](../corpus/parallel/deadline-not-stopped.kz)
 ```kurz

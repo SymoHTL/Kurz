@@ -94,7 +94,7 @@ binary operator, the 23 tokens `||`, `&&`, `|`, `^`, `&`, `==`, `!=`, `<`, `<=`,
 29)*, are `syntax` at the line of the pattern (§9, the owner, 2026-12-04, issue
 713, comment 7406714338, Q49, "J2's list takes every token that continues an expression"), and `"?"`,
 which goes on as `c ? a : b`, is too *(assumed: the build's reading of Q49)*; each text names how the
-token goes on and says to put a fixed word between, as the text of `"["` did; a quoted core word is refused
+token goes on and says to put a fixed word between, as the text of `"["` did; a quoted core word right after an expression slot is `syntax` at the line of the pattern
 where the bare word is, `"else"` and `"with"` alone, and "right after" reads across a type slot and across an optional
 part, whose first element and what stands past the part both count, for a quoted token as for a second expression slot
 *(assumed, §9: the build's reading, not probed)*; and a quoted token that
@@ -560,9 +560,9 @@ keyword pick <block body> ["[" <int i> "]"] {
 A use stands where a statement does: the keyword's word first, then what its pattern asks, in its order,
 to the end of the line or the closing brace of the pattern's last block (§9, rule 1). A fixed word is
 written as it stands, and a quoted token bare, as the one token it holds, so that the token written in
-quotes, `"["`, is a string and no `[`, and the use leaves the pattern there (§9, the owner, 2026-12-03,
-issue 713, comment 7384769342, Q10; the token written in quotes is J3's reading of that answer, which names no id
-for it). An expression slot takes an expression, read as the condition of an `if` is, so
+quotes, `"["`, is a string and no `[`, and the use leaves the pattern there, `keyword-no-match` at its line (§9, the owner, 2026-12-03,
+issue 713, comment 7384769342, Q10) *(assumed, §9: the token written in quotes and its id are J3's reading of that answer, which names no id
+for it)*. An expression slot takes an expression, read as the condition of an `if` is, so
 that a `{` after it opens the pattern's block. A block slot takes a block that opens on the line (C1), a
 name slot takes a name, and an optional part is written where the use writes its first word, on the line
 of the brace that closes the slot before it, as an `if`'s `else` is *(assumed: the build's reading)*. A
@@ -611,6 +611,8 @@ keyword sum <int a> "," <int b> {
 
 sum 1, 2
 ```
+
+Case: [keywords/quoted-token.kz](../corpus/keywords/quoted-token.kz)
 
 Case: [keywords/quoted-token-no-match.kz](../corpus/keywords/quoted-token-no-match.kz)
 ```kurz
@@ -873,7 +875,7 @@ where the use gives the part"). A name a use gives a read slot that names nothin
 `unknown-name` at the use, once, its text V10's with the slot's name *(assumed: issue 713, Q37, comment
 7399211727)*; the check at the declaration reads the slot as a name of no type, so that what the use's
 name names is checked at each use (J4), as Rust reports an error in each expansion of a macro (§9, the
-same comment, Q53, "Kept"): at the declaration no error follows on such a name, and every check that hangs on
+same comment, Q53, "Kept"): at the declaration no error follows on what such a name names, and every check that hangs on
 its type waits for each use *(assumed, §9: the build's reading of Q53)*.
 
 A use whose name for a slot the template declares, `c = 1` with no read of `c` before it, names a

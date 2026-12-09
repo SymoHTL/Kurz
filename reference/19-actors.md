@@ -7239,8 +7239,8 @@ block bounds a socket's wait stands open in §14, T5 of comment 6967147952)*. Th
 is set at the block's entry and put back at every way out of the block *(assumed in §6, 2026-11-13)*. A block inside another takes
 the smaller of its own deadline and the enclosing block's, as Tokio's outer `timeout` still ends a future that holds an inner one
 (not checked at source) *(assumed in §6)*. The block bounds the statements of a `parallel` block inside it too, each stopping at
-its first wait or turn of a loop written in the statement after the deadline, a sleep among its waits, and the code that runs that block raises
-`call-timeout` at the block's line (Z15; §6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22a to Q22c, and
+its first wait or turn of a loop written in the statement after the deadline, a sleep among its waits, and where one was stopped the code that runs that block raises
+`call-timeout` at the block's line, Z15 saying where else it is raised and where it is not (Z15; §6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22a to Q22c, and
 2026-12-08, comment 7519822150, "As built", for the loops).
 
 Case: [actors/timeout-block.kz](../corpus/actors/timeout-block.kz)
@@ -7976,7 +7976,8 @@ variable of a `for` loop around the block. In the body of a `retry`, and in a bl
 of such a loop's variable for each run. A `move` of a variable declared before a loop whose body holds the block, with
 no `retry` around the `move`, is `used-after-move` at the `move` in a round after the first (U12). And
 it deep-copies what `move` takes into the child's heap and lets go of the caller's instance, the variable ended as the
-rule says, as Z5's build does outside the top-level code *(assumed: limits of this build)*.
+rule says, as Z5's build does outside the top-level code *(assumed, §6: limits of this build; the copy of a `for` loop's variable for each
+run is the build's reading of the owner's answer of 2026-12-04, issue 519, comment 7408462055, Q3, "Copy per run, chain inward")*.
 
 Case: [actors/attempt-capture-needs-word.kz](../corpus/actors/attempt-capture-needs-word.kz)
 ```kurz

@@ -1611,7 +1611,9 @@ interface"); where the program declares a type of that name, the build says `not
 limit, "the limit `Crosses` of `T` beside a type of the program of that name (U1, T19)" *(assumed,
 §6: the build's reading)*. The types that meet `Crosses` are the types that cross with no word (§6, the
 owner, 2026-11-27, I5), and a type parameter meets it only where its own limits name it *(assumed, §6: the
-build's reading, for a type parameter)*. An interface or a class named twice in one list is
+build's reading, for a type parameter)*. A type that crosses only past a limit of the build, a handle of §12 among them, is
+`not supported` where it is given to a parameter whose limit is `Crosses`, "a `File`, given to `T` of `Send`, whose limit
+`Crosses` the build does not meet with it (U12, T19)" *(assumed, §6: the build's reading)*. An interface or a class named twice in one list is
 `syntax` (Q19), and a name no declaration gives is `unknown-name` (V10, a default of issue 605). The
 build says `not supported` to a second class in one list, "a second class, `Plant`, among the limits
 of `T` (T19)", and to a class after an interface, "the class `Animal` after an interface among the
@@ -1620,7 +1622,7 @@ owner)*. A parameter that holds a constant (T35) takes no limit (a default of is
 interface whose type argument is the parameter itself, `T: Comparable<T>`, stands as a limit (Q15),
 and the build says `not supported` to it, "a generic interface as a limit (Q15 of issue 605, T19)",
 as it does to a generic interface and a method with type parameters of its own, with their limits,
-each by a text that names it (Q18), and to a generic class as a limit, "the generic class `Box` as a
+each by a text that names it (Q18), and to a generic class as a limit, by its name alone or with its type arguments, "the generic class `Box` as a
 limit (T19)" *(assumed, §4: the build's reading)*.
 
 The body of a generic function is checked once, at its definition, on its text (Q1): a value of `T`
@@ -1699,7 +1701,7 @@ or leaves them to be inferred from its arguments, `Box(5)`, as T27 infers a func
 copy of its code (§4, GA6). The body of a generic class is checked once, on its text, as a generic
 function's is (Q1), and the limit of its parameter is checked at every use that names the class with
 its arguments, written or inferred, as a generic `data` type's is (Q16), `type-mismatch` with the text
-"`int` does not implement `Shape`, the limit of `T` of `Holder` (T19)", and for the limit `Crosses` with
+"`int` does not implement `Shape`, the limit of `T` of `Holder` (T19)", and for the limit `Crosses` `type-mismatch` too, with
 a text that starts "does not meet `Crosses`, the limit of `T` of `Cell`: it reaches" and names what the
 type reaches *(assumed, §4: the build's reading)*. The build says
 `not supported` to a type parameter of a class that holds a constant, "a type parameter that holds a
@@ -1709,12 +1711,12 @@ T19)", to a constructor in the body of a generic class, "a constructor in the bo
 class as a base, "the generic class `Box` as a base (K6, T19)", to a base of a generic class, "a base
 class of the generic class `Box` (K6, T19)", and to a generic class whose members name it with ever
 larger type arguments, "the generic class `Node`, whose members name it with ever larger type
-arguments (T19, T34)", to an arm of one interface on a value of another that a generic class implements,
+arguments (T19, T34)", to an arm of one interface on a value of another that a generic class implements beside the arm's,
 "an arm of the interface `Sized` on a value of the interface `Named`, which the generic class `Box`
 implements (C4, T19)", and to the text of a thrown value of such an interface, "the text of a thrown value
 of the interface `Named`, which the generic class `Box` implements (O7, T19)" *(assumed, §4: the build's
 reading)*. A `static` field whose type is or holds the type parameter of its generic class is K18's
-`static-state`, as the row of that id in the error table says. A copy of a generic class does not stand
+`static-state` (K18, the owner, 2026-11-15, issue 519, comment 6891937666, item 3, "Written type, Rust"), as the row of that id in the error table says. A copy of a generic class does not stand
 where another copy is required: a `Box<Square>` where a `Box<Shape>` is required is `type-mismatch` (T1),
 though `Square` implements `Shape` *(assumed, §4: the build's reading, the default of the product pass
 of issue 39, comment 7529862319, which no answer names)*.
