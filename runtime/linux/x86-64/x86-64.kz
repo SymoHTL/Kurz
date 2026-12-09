@@ -1,7 +1,8 @@
 // The runtime's code for Linux on x86-64 (design record, section 2, round 20, "Dir per arch"), read into
 // the folder `sys` beside `runtime/linux/linux.kz`: the switch of a thread to an actor's stack and back
 // under the System V calling convention, the first frame of an actor's stack, the lock word's wait and wake
-// by the number of `futex` on this architecture, and the byte of `st_mode` in the `struct stat` that `stat` fills.
+// by the number of `futex` on this architecture, the byte of `st_mode` in the `struct stat` that `stat` fills, and
+// the kernel timers by the numbers of `timer_create` and `timer_settime`.
 
 // The switch from the side whose save area is `from` to the side whose save area is `to` (design record,
 // section 2; section 3, `naked`, R12), as Rust's stackful coroutines switch (corosensei's
@@ -99,3 +100,10 @@ pub long StatModeAt() => 24
 // there (`EPOLL_PACKED` in its `uapi/linux/eventpoll.h`, not checked at source), where AArch64's is 8; the poller of
 // `runtime/common/` passes it to `PollAdd` and `PollWait` in `runtime/linux/linux.kz`, which copy the data a byte at a time.
 pub long EpollDataAt() => 4
+
+// The numbers of the system calls of a kernel timer on x86-64, `timer_create` and `timer_settime`, 222 and 223
+// (the kernel's `arch/x86/entry/syscalls/syscall_64.tbl`, as a system's `asm/unistd_64.h` gives them; 107 and 110 there are `geteuid` and `getppid`), which the common runtime hands to `StopArm` and `StopDisarm` in
+// `runtime/linux/linux.kz`, for the flag of a statement a deadline bounds in the child of a `fork`.
+pub long TimerMakeCall() => 222
+
+pub long TimerSetCall() => 223

@@ -11968,16 +11968,23 @@ int* StopLock() {
 // Go's `sysmon` sleeps between 20 µs and 10 ms (not checked at source).
 long StopTick() => 1000000
 
-// A flag for a statement whose deadline is `stop` (`StatementFlag`): 32 bytes, the flag's word at 0, the deadline at 8, and at 16 and
-// 24 the flags after and before it in the list of the flags that stand, whose first the shared words hold at 48. The flags are cut
-// from pages of the system that are never given back, 128 a page, a flag given back (`StopLeft`) going to the list of the free ones,
-// at 56 of the shared words, so that the timer's thread reads no memory the system took back; a page the system refuses ends the
-// process as a refused allocation does. The first flag of the process starts the timer's thread (`StopTimer`, `sys.ThreadNew`), whose
-// word at 64 of the shared words holds 0 before that, 1 while the thread runs, 2 while it sleeps with no flag left, which a new flag
-// ends (`sys.LockWake`), and 3 where the system refused the thread: every flag is then made set, and each turn of a loop reads the
-// clock (`ParallelTurn`).
+// A flag for a statement whose deadline is `stop` (`StatementFlag`): 64 bytes, the flag's word at 0, the deadline at 8, at 16 and
+// 24 the flags after and before it in the list of the flags that stand, whose first the shared words hold at 48, and at 32 and 40
+// the kernel timer of the block and the process it was made in, which the child of a `fork` alone writes (`sys.StopArm`). The
+// flags are cut from pages of the system that are never given back, 64 a page, a flag given back (`StopLeft`) going to the list of
+// the free ones, at 56 of the shared words, so that neither the timer's thread nor the handler of a kernel timer's signal reaches
+// memory the system took back; a page the system refuses ends the process as a refused allocation does. The first flag of the
+// process starts the timer's thread (`StopTimer`, `sys.ThreadNew`), whose word at 64 of the shared words holds 0 before that, 1
+// while the thread runs, 2 while it sleeps with no flag left, which a new flag ends (`sys.LockWake`), and 3 where the system
+// refused the thread: every flag is then made set, and each turn of a loop reads the clock (`ParallelTurn`). In the child of a
+// `fork` the word holds 4 (`StopForked`), and no thread is started there (the owner, 2026-12-09, issue 749, comment 7545195842,
+// "Mix: thread, kernel timer in a forked child"): the flag's own kernel timer is armed for its deadline, outside the lock, and its
+// signal's handler sets the flag (`sys.StopArm`); where the system refuses the timer, the flag is made set, as where it refuses the
+// thread. The kernel timer runs by the system's clock: an `advance` of a test in such a child (`Advance`) moves no timer that is
+// armed, where the timer's thread reads the moved clock at each of its turns *(assumed: the owner's answer names no test's clock)*.
 byte* StopNew(long stop) {
     mut byte* node = null
+    mut bool child = false
     Lock(StopLock())
     raw {
         byte* words = Shared()
@@ -11991,7 +11998,7 @@ byte* StopNew(long stop) {
             while i < 4096 {
                 *Ptr<byte*>(page + i + 16) = *Ptr<byte*>(words + 56)
                 *Ptr<byte*>(words + 56) = page + i
-                i = i + 32
+                i = i + 64
             }
         }
 
@@ -12029,9 +12036,19 @@ byte* StopNew(long stop) {
         if state == 3 {
             *Ptr<long>(node) = 1
         }
+
+        child = state == 4
     }
 
     Unlock(StopLock())
+    if child {
+        raw {
+            if sys.StopArm(node, stop - PauseClock(), sys.TimerMakeCall(), sys.TimerSetCall()) < 0 {
+                AtomicLong.FromPtr(Ptr<long>(node)).Store(1, MemoryOrder.Release)
+            }
+        }
+    }
+
     return node
 }
 
@@ -12052,28 +12069,34 @@ extern "C" void StopForkLeft() {
 }
 
 // After a `fork`, in the child (`sys.ForkWatch`), which has no thread of its parent's but the one that forked, the timer's among those
-// it lacks (Z15, assumed there: the child of a `fork` starts the timer again): the word of the timer's thread is put back to 0, so
-// that the child's first flag starts a timer of its own (`StopNew`), and where a flag stands at the `fork`, the flag of the statement
-// that forked or of one whose thread the child lacks, the timer's thread is started here; where the system refuses it there, the word
-// holds 3 and each flag that stands is set, each turn of its loop then reading the clock (`ParallelTurn`). The lock of the flags,
-// which `StopForking` took in this thread, is let go.
+// it lacks, and none of its parent's kernel timers: no thread is started there, and the kernel timers set the child's flags (Z15;
+// the owner, 2026-12-09, issue 749, comment 7545195842, "Mix: thread, kernel timer in a forked child", and 2026-12-09, issue 39,
+// comment 7543600193, against a thread started in the child). The word of the timer's thread is set to 4, so that each flag the
+// child makes arms a kernel timer of its own (`StopNew`), the timers a block held in the parent of this process count as none
+// (`sys.StopChild`), and where a flag stands unset at the `fork`, the flag of the statement that forked or of one whose thread the
+// child lacks, its timer is made and armed here for what is left to its deadline; where the system refuses it, that flag is set,
+// each turn of its loop then reading the clock (`ParallelTurn`). The lock of the flags, which `StopForking` took in this thread, is
+// let go.
 extern "C" void StopForked() {
     raw {
         byte* words = Shared()
-        mut int state = 0
+        sys.StopChild()
         mut byte* at = *Ptr<byte*>(words + 48)
+        mut long now = 0
         if at != null {
-            state = 1
-            if sys.ThreadNew(StopTimer, null) < 0 {
-                state = 3
-                while at != null {
-                    AtomicLong.FromPtr(Ptr<long>(at)).Store(1, MemoryOrder.Release)
-                    at = *Ptr<byte*>(at + 16)
-                }
-            }
+            now = PauseClock()
         }
 
-        AtomicInt.FromPtr(Ptr<int>(words + 64)).Store(state, MemoryOrder.Release)
+        while at != null {
+            AtomicLong flag = AtomicLong.FromPtr(Ptr<long>(at))
+            if flag.Load(MemoryOrder.Relaxed) == 0 && sys.StopArm(at, *Ptr<long>(at + 8) - now, sys.TimerMakeCall(), sys.TimerSetCall()) < 0 {
+                flag.Store(1, MemoryOrder.Release)
+            }
+
+            at = *Ptr<byte*>(at + 16)
+        }
+
+        AtomicInt.FromPtr(Ptr<int>(words + 64)).Store(4, MemoryOrder.Release)
     }
 
     Unlock(StopLock())
@@ -12081,6 +12104,8 @@ extern "C" void StopForked() {
 
 // The flag of the child `state` of a statement of a `parallel` block given back at the child's end (`EndActor`), taken off the list of
 // the flags that stand and put on the list of the free ones (`StopNew`); nothing for another actor and for a statement with no flag.
+// In the child of a `fork` the flag's kernel timer is disarmed first (`sys.StopDisarm`), and kept with the block, whose flags to
+// come arm it again.
 void StopLeft(byte* state) {
     raw {
         if *Ptr<byte*>(state - 80) != state || *Ptr<long>(state + 8) == 0 || *Ptr<byte*>(state + 32) == null {
@@ -12089,8 +12114,12 @@ void StopLeft(byte* state) {
 
         byte* node = *Ptr<byte*>(state + 32)
         *Ptr<byte*>(state + 32) = null
-        Lock(StopLock())
         byte* words = Shared()
+        if AtomicInt.FromPtr(Ptr<int>(words + 64)).Load(MemoryOrder.Relaxed) == 4 {
+            sys.StopDisarm(node, sys.TimerSetCall())
+        }
+
+        Lock(StopLock())
         byte* after = *Ptr<byte*>(node + 16)
         byte* before = *Ptr<byte*>(node + 24)
         if before == null {

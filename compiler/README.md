@@ -2361,7 +2361,7 @@ the statement, a `while`, a `loop`, a range, a list's, a map's and a file's line
 turn, the block a `continue` reaches too, an atomic load, which stays at its turn where a plain one is moved
 out of a loop that writes no memory, and only where the flag is set calls `ParallelTurn`, which raises
 `call-timeout` ("Flag set by a timer"); no loop of another function tests anything ("As built"). The flag
-is the first word of a block of 32 bytes cut from pages that are never given back (`StopNew`), on a list under one lock, given
+is the first word of a block of 64 bytes cut from pages that are never given back (`StopNew`), on a list under one lock, given
 back at the child's end (`StopLeft` in `EndActor`). The timer is one thread of the process beside the
 scheduler's (`StopTimer`), as Go's `sysmon` is a thread with no scheduler under it, since the thread that
 runs a statement's loop reaches no turn of the scheduler, on one thread too, where a timer wheel that a
@@ -2375,10 +2375,35 @@ flag is made set and `ParallelTurn` reads the clock at each turn. The child of a
 parent's threads, the timer's among them, so that the first flag of a process registers three functions for
 a `fork` (`sys.ForkWatch`: `pthread_atfork` on Linux, nothing on Windows, which has no `fork`): before the
 `fork` the thread that forks takes the lock of the flags (`StopForking`), so that no thread the child lacks
-holds it there, the parent lets it go (`StopForkLeft`), and the child puts the timer's word back to 0, so
-that its first flag starts a timer of its own, starts the timer's thread at once where a flag stands at the
-`fork`, and lets the lock go (`StopForked`; assumed in section 6). The case `parallel/deadline-fork.kz`
-holds a flag the child makes and a flag that stands at the `fork`. Measured on Linux x86-64 in a release
+holds it there, the parent lets it go (`StopForkLeft`), and the child lets it go too (`StopForked`). The
+child starts no thread: a kernel timer sets each of its flags, and the parent keeps its thread (the owner,
+2026-12-09, issue 749, comment 7545195842, "Mix: thread, kernel timer in a forked child"; issue 39, comment
+7543600193). `StopForked` sets the timer's word to 4, and from there each flag of that process arms a kernel
+timer for its deadline (`sys.StopArm` in `runtime/linux/linux.kz`): `timer_create` on the monotonic clock
+and `timer_settime`, each made by its number, which each architecture's file gives and the common runtime
+hands on (`TimerMakeCall`, `TimerSetCall`: 222 and 223 on x86-64, 107 and 110 on AArch64), the timer's
+signal sent to the process with the flag's block as its value. The handler (`OnStop`, installed by `sigaction` at the first such flag of the process, with
+`SA_SIGINFO`, `SA_ONSTACK` and `SA_RESTART`) sets the flag by one atomic store and calls nothing; a signal
+of that number which no timer sent sets nothing. A flag that stands unset at the `fork` gets its timer in
+`StopForked`, for what is left to its deadline. A block keeps its timer, its id and the process that made
+it in the block's fifth and sixth words: the flag's end disarms it (`StopLeft`, `sys.StopDisarm`) and the
+flag made of the block after that arms it again, so that a flag costs a system call at its start and one at
+its end, and the child of a child makes its timers again (`sys.StopChild`). A process that never is the
+child of a `fork` installs no handler and makes no kernel timer, and Windows, which has no `fork`, has
+neither. Assumed in section 6, as the build reads the answer: the signal is 40, a real-time signal, taken
+at the child's first flag, so that a handler a program installs there for 40 through C replaces the
+runtime's and nothing sets that child's flags; the system bounds the timers of a process
+(`RLIMIT_SIGPENDING`), which are as many as the most flags that stood at one moment, and a timer it
+refuses makes the flag set from its start, each turn reading the clock; `epoll_wait` and `nanosleep`,
+which `SA_RESTART` does not start again, end with `EINTR`, which `PollWait` answers with no event and
+`Sleep` with a sleep of what is left; a signal the timer sent before its disarm is handled before the
+disarm returns in a process of one thread, as a child is at its start, and where the child started threads
+of its own, one handled on another thread can set the flag made of the block after it early, each turn of
+that flag's loop then reading the clock and stopping at the flag's own deadline; and the kernel timer runs
+by the system's clock, so that an `advance` of a test in such a child moves no timer that is armed. The case `parallel/deadline-fork.kz` holds a
+flag the child makes and a flag that stands at the `fork`, and `parallel/deadline-fork-no-thread.kz` reads
+in the parent and in the child whether the process has a second thread, a handler for the signal and a
+kernel timer, and holds a wait in the poller that the signal ends and the runtime makes again. Measured on Linux x86-64 in a release
 build, the least of 5 runs: outside any `within` block a sum over 1e9 turns in a statement takes 0 ms, folded
 away as in a build with no deadline (217 ms with a compare and a branch at each turn in one copy), and an
 xor over 1e9 turns 46 ms (116 ms in a build with no deadline, 186 ms with the compare); under `within 100s`,

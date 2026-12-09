@@ -1205,7 +1205,10 @@ changed is dropped with them, an actor one spawned ends with it, and a message o
 (Q22c, "`call-timeout`, as `within`"; §6, "Reads and memory"). A turn learns of the deadline by a flag
 that a timer sets when the deadline passes, a load and a branch at the turn, so that a statement stops as
 much after the deadline as the timer is late (§6, the owner, 2026-12-08, issue 39, comment 7519822150,
-"Flag set by a timer", against a read of the clock at each turn and at every 1024th turn). Each statement
+"Flag set by a timer", against a read of the clock at each turn and at every 1024th turn). The child of a
+`fork` made through C (R16), which has none of its parent's threads, starts no thread for its deadlines: a
+timer of the kernel sends a signal there whose handler sets the flag, and the parent keeps its thread (§6,
+the owner, 2026-12-09, issue 749, comment 7545195842, "Mix: thread, kernel timer in a forked child"). Each statement
 is emitted twice, with the test of the flag and without it, and the function of the statement's message
 picks the copy by whether a deadline is set *(assumed: where the copy is picked is the build's reading,
 which the answer does not name)*, so that a statement of a `parallel` block outside every `within` block pays nothing at a
@@ -1222,8 +1225,10 @@ loops (§6, the owner, 2026-12-08, issue 39, comment 7524666027, Q-b, "Through a
 block's, the smaller of it and the time the running message's chain has left, read once where the
 `parallel` block starts, and a `parallel` block in a statement takes on its statement's; the timer is a
 thread of its own beside the threads that run actors, on one thread too, at most 1 ms late beside what
-the system adds to a sleep, where the system refuses that thread each turn reads the clock, and the child
-of a `fork` made through C (R16), which has none of its parent's threads, starts the timer again; the block
+the system adds to a sleep, where the system refuses that thread each turn reads the clock; in the child
+of a `fork` the signal of the kernel's timer is 40, taken at the child's first flag, a timer is kept with the
+memory of a flag, a timer the system refuses makes each turn read the clock, a wait of the runtime that
+the signal ends is made again, and the timer runs by the system's clock, which `advance` does not move; the block
 of an `attempt` and a guarded block in a statement are not the statement itself, and their loops test no
 flag; its waits are
 its calls, its sleeps (S28) and the queueing of a call or of a `parallel` block's statements, a socket's
@@ -1347,9 +1352,10 @@ within 100ms {
 Case: [parallel/deadline-fork.kz](../corpus/parallel/deadline-fork.kz)
 ```kurz
 // The timer that sets the flag of a statement a deadline bounds is a thread of the process, and the child of a `fork` made through C
-// has none of its parent's threads, so that the child starts the timer again (Z15, assumed there). The parent's first block starts
-// the timer's thread, and once the deadline stopped its statement that thread sleeps with no flag left. The first child makes the flag
-// of its statement after the `fork`. The statement of the last block calls `fork` itself, so that its flag stands at the `fork`. In
+// has none of its parent's threads: it starts none, and a timer of the kernel sets its flags by a signal (Z15). The parent's first
+// block starts the timer's thread, and once the deadline stopped its statement that thread sleeps with no flag left. The first child
+// makes the flag of its statement after the `fork`, and arms a timer of the kernel for it. The statement of the last block calls
+// `fork` itself, so that its flag stands at the `fork`, where the child arms a timer for what is left to the deadline. In
 // each child the loop stops at a turn once the deadline passed, and the last block's statement in the parent, where no loop runs,
 // ends. A loop that no deadline stopped would end by the clock after 3 seconds, a bound of this case and not of the language, and
 // its line would read `ran on`
@@ -1438,6 +1444,157 @@ if Self() != parent {
 
 Wait(-1)
 print("parent at the fork {w}")
+```
+
+Case: [parallel/deadline-fork-no-thread.kz](../corpus/parallel/deadline-fork-no-thread.kz)
+```kurz
+// The child of a `fork` made through C starts no thread for its deadlines: the flag of a statement a deadline bounds is set there by
+// the handler of the signal of a timer of the kernel, and the parent keeps the thread of its timer (Z15). After a block that its
+// deadline stopped, each process prints what it holds: whether it has a thread beside its first, read from the count the system
+// gives in `/proc/self/status`; whether a handler stands for the signal 40, which the build takes for those timers, read by
+// `sigaction`; and whether the process has a timer of the kernel, read by `timer_getoverrun` of the timer 0, the first a process
+// makes, which fails where the process made none. The parent, which never arms such a timer, has the thread, no handler and no
+// timer, after its block and at its end; the child has no thread, the handler and the timer, and its loop stopped at a turn, where
+// a loop whose flag nothing set would end by the clock after 3 seconds, a bound of this case and not of the language, and its line
+// would read `ran on`. The child's last block holds a statement that waits on a read of a socket no byte comes on, whose own bound is
+// 300 ms (S9), under a deadline of 100 ms: the signal of the statement's timer comes while the thread waits in the poller, and the
+// wait goes on to the read's bound, so that the read ends with `TimedOut` no earlier than that bound; a wait that the signal ended
+// would give the line another kind or `false`. The lines of the processes do not mix, since the parent waits for the child's end
+// before its last line. Z15 alone is the subject; R16, S9 and U35 it passes through
+extern "C" {
+    int fork()
+    int waitpid(int pid, int* status, int options)
+    void _exit(int code)
+    int open(byte* path, int mode, ...)
+    long read(int fd, byte* bytes, long count)
+    int close(int fd)
+    int sigaction(int number, void* action, void* old)
+    int timer_getoverrun(void* timer)
+}
+
+// Whether the process has a thread beside its first: the count after `Threads:` in `/proc/self/status` is not 1. A file that
+// cannot be read, or one with no such line, gives `false` for the parent, whose line then differs from the expected one.
+bool Threaded() {
+    path = "/proc/self/status\0"
+    mut long count = 0
+    raw {
+        b = List<byte>.Allocate(8192)
+        fd = open(path.Pointer, 0)
+        if fd >= 0 {
+            got = read(fd, b, 8192)
+            close(fd)
+            mut long i = 0
+            while i + 9 < got {
+                // `Threads:` and the tab after it
+                if b[i] == 84 && b[i + 1] == 104 && b[i + 2] == 114 && b[i + 3] == 101 && b[i + 4] == 97 && b[i + 5] == 100 && b[i + 6] == 115 && b[i + 7] == 58 {
+                    mut long j = i + 9
+                    while j < got && b[j] >= 48 && b[j] <= 57 {
+                        count = count * 10 + long(b[j]) - 48
+                        j = j + 1
+                    }
+                }
+
+                i = i + 1
+            }
+        }
+    }
+
+    return count > 1
+}
+
+// Whether a handler stands for the signal 40: the first word of the `struct sigaction` the system gives is not 0, the default.
+bool Handled() {
+    mut bool handled = false
+    raw {
+        old = List<byte>.Allocate(152)
+        *Ptr<long>(old) = 0
+        if sigaction(40, null, Ptr<void>(old)) == 0 {
+            handled = *Ptr<long>(old) != 0
+        }
+    }
+
+    return handled
+}
+
+// Whether the process has the timer 0 of the kernel, whose count of missed runs `timer_getoverrun` gives, or -1 where the process
+// has no such timer.
+bool Timed() {
+    long first = 0
+    mut bool timed = false
+    raw {
+        timed = timer_getoverrun(Ptr<void>(first)) >= 0
+    }
+
+    return timed
+}
+
+string Held() => "handler {Handled()}, timer {Timed()}"
+
+string Bounded() {
+    start = instant.Now
+    v = attempt {
+        within 100ms {
+            parallel {
+                while start.Elapsed < 3s {
+                }
+            }
+        }
+
+        return "ran on"
+    } else {
+        Crashed c => "{c.Reason.Kind}"
+    }
+
+    return v
+}
+
+string | IoError Waited() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(300ms)
+    start = instant.Now
+    mut buffer = Bytes()
+    got = match server.Read(mut buffer, 1) {
+        int n => "{n}"
+        IoError e => "{e.Kind}"
+    }
+
+    client.Close()
+    return "{got}, past its bound {start.Elapsed >= 300ms}"
+}
+
+string Read() {
+    within 100ms {
+        parallel {
+            line = Waited() else {
+                IoError e => "failed {e.Kind}"
+            }
+        }
+
+        return line
+    }
+}
+
+print("parent {Bounded()}, thread {Threaded()}, {Held()}")
+mut int child = 0
+raw {
+    child = fork()
+}
+
+if child == 0 {
+    print("child {Bounded()}, thread {Threaded()}, {Held()}")
+    print("child read {Read()}")
+    raw {
+        _exit(0)
+    }
+}
+
+raw {
+    waitpid(child, null, 0)
+}
+
+print("parent ended, {Held()}")
 ```
 
 Case: [parallel/deadline-through-attempt.kz](../corpus/parallel/deadline-through-attempt.kz)
