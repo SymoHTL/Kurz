@@ -62,8 +62,8 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
   ([knowledge/the-gates-job-runs-in-its-image.md](knowledge/the-gates-job-runs-in-its-image.md)).
   The same gate runs on Windows in the workflow `compiler-windows`, which installs the pinned
   release on every run and which the ruleset does not require: a red Windows run holds no merge
-  (HAZARD #30). The workflow `compiler-arm` runs the gate's tests of the actors' stacks and of `naked`
-  on the forge's hosted Arm runner, `py -3 tools/compiler_gate.py --arm`, installing the pinned release
+  (HAZARD #30). The workflow `compiler-arm` runs the gate's tests of the actors' stacks, of `naked` and of the
+  compiler written in Kurz (`SelfHostTests`) on the forge's hosted Arm runner, `py -3 tools/compiler_gate.py --arm`, installing the pinned release
   as the Windows job does, and is not required either (HAZARD #30). Gate: `compiler-tests`, in every
   gates run.
 - A run of the suite keeps on the disk only the programs of the tests that run at one moment. A build hands its
