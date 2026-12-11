@@ -401,7 +401,7 @@ public sealed partial class Checker
     /// <summary>
     /// J17: a read of a name a use at the top level declares, a value of its type that the emitter gives as its constant, or reads where
     /// the code that made it put it (Q60), and no constant itself, as a <c>static</c> field's read is none (K18), but in a parameter's
-    /// default, a <c>static</c> field's value or state, which read a constant, where the names are made first (the owner, 2026-12-04, issue
+    /// default, a <c>static</c> field's value or state, which read a constant, and a cache's time or bound (J16, K1), where the names are made first (the owner, 2026-12-04, issue
     /// 713, comment 7406714338, Q59) and a name with a constant gives it.
     /// </summary>
     private Typed ReadDeclaredName(NameExpression n, DeclaredNameSymbol name)
@@ -417,7 +417,7 @@ public sealed partial class Checker
         }
 
         model.RecordDeclaredName(n, name);
-        return readingConstant || !namesMade ? new Typed(name.Type, name.Value) : new Typed(name.Type);
+        return readingConstant || readingCacheValue || !namesMade ? new Typed(name.Type, name.Value) : new Typed(name.Type);
     }
 
     /// <summary>J17, V8: the text of an assignment of a name a use declares, which nothing assigns (the owner, 2026-12-04, issue 713, comment 7406714338, Q40).</summary>

@@ -16,6 +16,11 @@ public sealed partial class Checker
 
     private readonly Dictionary<string, CacheSymbol> caches = new(StringComparer.Ordinal); // J16: the caches the file declares and the checker took, by name
 
+    // J16, K1: a time or the bound of a cache is being read, in which a name a use at the top level declares from a constant gives that
+    // constant, as a default value's read gives it (J17, Q59), so that the build refuses it as it refuses a literal (assumed: the build's
+    // reading of K1's "a `const`", which no declaration of Kurz declares)
+    private bool readingCacheValue;
+
     /// <summary>
     /// J16: registers the caches the statements of the file's top level declare, in the order of the file, once the functions, the types,
     /// the state outside a function and the names of J17 are declared: a name that one of them, a top-level variable or a cache before it
@@ -90,6 +95,7 @@ public sealed partial class Checker
                     cache.Value = Types.Error;
                 }
 
+                readingCacheValue = true;
                 CacheDuration(d.Life, $"the time to live of the cache `{d.Name}`");
                 if (d.Idle is { } idle)
                 {
@@ -103,6 +109,7 @@ public sealed partial class Checker
             }
             finally
             {
+                readingCacheValue = false;
                 PopScope();
                 frame = around;
             }

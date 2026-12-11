@@ -14,12 +14,12 @@ namespace Kurz.Compiler.Tests;
 /// </summary>
 public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
-    private Compilation Compile(string program, bool tests = false) =>
-        Builder.Compile(SourceText.FromString("program.kz", program), [], toolchain.Runtime, testBuild: true, tests: tests);
+    private Compilation Compile(string program, bool tests = false, string[]? grants = null) =>
+        Builder.Compile(SourceText.FromString("program.kz", program), grants ?? [], toolchain.Runtime, testBuild: true, tests: tests);
 
-    private (int Code, IReadOnlyList<string> Output, string Error) Run(string program, string name, bool tests = false)
+    private (int Code, IReadOnlyList<string> Output, string Error) Run(string program, string name, bool tests = false, string[]? grants = null)
     {
-        var compilation = Compile(program, tests);
+        var compilation = Compile(program, tests, grants);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         return Toolchain.Run(toolchain.Build(compilation.Program, name), "0", "1");
     }
@@ -31,8 +31,8 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>The errors and the <c>not supported</c> lines of a program, each its id and its line, in the order of their lines.</summary>
-    private List<(string Id, int Line)> Errors(string program) =>
-        Compile(program).Diagnostics.Sorted.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line)).ToList();
+    private List<(string Id, int Line)> Errors(string program, string[]? grants = null) =>
+        Compile(program, grants: grants).Diagnostics.Sorted.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line)).ToList();
 
     /// <summary>The warnings of a program, each its id and its line.</summary>
     private List<(string Id, int Line)> Warnings(string program) =>
@@ -538,6 +538,42 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal([("cache-duration", 1)], Errors(Of("5min", "1s - 2s", "10")));
         Assert.Equal([("type-mismatch", 1)], Errors(Of("5", "1min", "10"))); // C15 (assumed): a bare number is no duration
         Assert.Equal([("type-mismatch", 1)], Errors(Of("5min", "1min", "2s"))); // the bound is an `int`
+    }
+
+    [Fact]
+    public void A_name_declared_from_a_constant_of_zero_or_less_is_refused_by_the_build_as_a_literal_is()
+    {
+        // K1 (the owner, 2026-12-09, comment 7544168498: "A literal or a `const` is refused by the build"): no declaration of Kurz declares
+        // a value with `const`, and the constant the build knows beside a literal and a fold is a name a use at the top level declares
+        // from a constant (J17, Q59), read as K1's `const` (assumed: the build's reading), for `max`, `for` and `idle` alike; names over
+        // zero, the positive control, build, the report naming the bound, and the cache opens
+        string[] grants = ["keywords"];
+        const string program = "keyword table <name n> from <int start> {\n    int n = start\n}\n\nkeyword span <name n> of <duration d> {\n    duration n = d\n}\n\n"
+            + "table bound from BOUND\nspan ttl of LIFE\nspan quiet of IDLE\ncache users<int, int> for ttl idle quiet max bound\nprint(cached users[1] { 2 })\n";
+        string Of(string bound, string life, string idle) =>
+            program.Replace("BOUND", bound, StringComparison.Ordinal).Replace("LIFE", life, StringComparison.Ordinal).Replace("IDLE", idle, StringComparison.Ordinal);
+        Assert.Empty(Errors(Of("3", "1min", "10s"), grants));
+        Assert.Equal(["cache users (line 12): key int, value int, bound 3 entries; a hit copies the value"], Compile(Of("3", "1min", "10s"), grants: grants).Report);
+        Ran(Run(Of("3", "1min", "10s"), "cache-constant-names", grants: grants), 0, ["2"], "");
+        Assert.Equal([("cache-bound", 12)], Errors(Of("0", "1min", "10s"), grants));
+        Assert.Equal([("cache-duration", 12)], Errors(Of("3", "0s", "10s"), grants));
+        Assert.Equal([("cache-duration", 12)], Errors(Of("3", "1min", "0s"), grants));
+    }
+
+    [Fact]
+    public void A_keyword_declared_as_cache_or_cached_is_refused_at_its_word()
+    {
+        // J16 (the owner, 2026-12-11, issue 713, comment 7618904107, "Refuse such a keyword"): a file's keyword never meets the forms, so a
+        // keyword declared with either word is `keyword-redefined` at its word, the id J9 gives the word of another form, its text naming
+        // the form; a keyword of another word, the positive control, builds
+        string[] grants = ["keywords"];
+        const string program = "print(1)\n\nkeyword WORD <block body> {\n    body\n}\n";
+        Assert.Empty(Errors(program.Replace("WORD", "caches", StringComparison.Ordinal), grants));
+        foreach (var (word, form) in new[] { ("cache", "a cache's declaration"), ("cached", "a cache's use") })
+        {
+            var refused = Assert.Single(Compile(program.Replace("WORD", word, StringComparison.Ordinal), grants: grants).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+            Assert.Equal(("keyword-redefined", 3, $"`{word}` is the word of a form of the language, {form}, and no keyword can be declared as it (J16, J9)"), (refused.Id, refused.Line, refused.Message));
+        }
     }
 
     [Fact]
