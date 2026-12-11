@@ -7665,6 +7665,44 @@ pub void BlockExit(long before) {
     }
 }
 
+// The deadline that ends a wait of the running code where it comes before the wait's own bound (issue 750; design record, section 6,
+// the owner, 2026-12-11, comment 7615190478, "Ends at deadline", and comment 7624109333, Q2, "Every within"): in the top-level code the
+// deadline of the `within` block that runs (`rootBlock`), none where none runs; in a message the earlier of the deadline of its `within`
+// block, at 48 of the message, 0 for none, and its chain's, at 40 (U37, U44), none for a chain that carries none (U45), which a statement
+// of a `parallel` block carries as the deadline of the block around it (`ParallelQueued`; Z15). A sleep (`Slept`), a wait in the poller
+// (`SocketWaited`, `ManyWaited`), on the pool of threads for blocking calls (`BlockingWaited`) and on a cache's fill (`CacheJoined`) each
+// take the smaller of their own bound and this one, as a call's reply takes it (`Queued`).
+long WaitDeadline() {
+    raw {
+        if running == null {
+            if rootBlock == 0 {
+                return Never()
+            }
+
+            return rootBlock
+        }
+
+        byte* from = *Ptr<byte*>(running + 328)
+        long block = *Ptr<long>(from + 48)
+        if block == 0 {
+            return *Ptr<long>(from + 40)
+        }
+
+        return Earliest(block, *Ptr<long>(from + 40))
+    }
+}
+
+// A wait the deadline of its code ended before its own bound (`WaitDeadline`), which gives `sys.DeadlineCut()` to the call that made
+// it: `call-timeout` raised at the line `line` of the file `file`, the line of the call of the program that waited, which stops its
+// statement as Z15 stops it, and never an `IoError` that an `else` takes (the owner, 2026-12-11, issue 750, comment 7624109333, Q1,
+// "call-timeout, stopped"); nothing for any other `result`. The emitted code calls it after a call on a file, a socket or a child,
+// once the call let go of its handle, with the failure that call gave (`Emitter.CutAfter`).
+pub void WaitCut(long result, string file, int line) {
+    if result == sys.DeadlineCut() {
+        TimedOut(WaitDeadline(), file, line)
+    }
+}
+
 // The timers of the thread: the replies of the activations that wait inside a message with a deadline, from the
 // earliest deadline on, each reply holding the one before it at 24 and the one after it at 32, as Tokio's timer
 // keeps its entries in lists through the entries themselves (not checked at source); a reply leaves them where
@@ -8088,9 +8126,10 @@ bool Sleeping() {
 // takes it off the timers and waits for no answer (`Fall`), and the calls of its chain are let in above it while it parks, as above
 // an activation that waits (`Moved`; U17). The top-level code runs what its wait on a call runs to the deadline, and sleeps where
 // nothing is left (`RootLoop`), since every actor runs on its thread (U35), as tokio's `sleep` in `block_on` lets the runtime's
-// other tasks run; a deadline past the clock's range is the largest one, a sleep with no end. A sleep of a statement of a `parallel` block
-// that a `within` block bounds ends at the statement's deadline where that comes first, and raises `call-timeout` at the line `line` of
-// the file `file` there (`StatementStop`, `TimedOut`; Z15).
+// other tasks run; a deadline past the clock's range is the largest one, a sleep with no end. A sleep under a deadline, a `within`
+// block's or its message's chain's, a statement's of a `parallel` block among them, ends at that deadline where it comes first, and
+// raises `call-timeout` at the line `line` of the file `file` there (`WaitDeadline`, `TimedOut`; Z15; issue 750, the owner, 2026-12-11,
+// comment 7624109333, Q2, "Every within").
 pub void Slept(long nanoseconds, string file, int line) {
     if nanoseconds <= 0 {
         return
@@ -8102,8 +8141,8 @@ pub void Slept(long nanoseconds, string file, int line) {
         deadline = now + nanoseconds
     }
 
-    long stop = StatementStop()
-    if stop != 0 && stop < deadline {
+    long stop = WaitDeadline()
+    if stop < deadline {
         Park(stop)
         TimedOut(stop, file, line)
     }
@@ -8307,12 +8346,21 @@ void Unwait(int fd, byte* block) {
 // deadline (`RootLoop`). 1 where the descriptor is ready, 0 where the deadline passed first, the wait then taken out of its list
 // and the registration set to the waits left (`Unwait`); the failure of the poller, below 0. A descriptor ready when the deadline
 // passed is the call's (`sys.ReadyNow`), as Tokio's `timeout` polls its future before its timer, so that a scheduler that read
-// no event for it since gives no `TimedOut` for a call the descriptor would answer.
+// no event for it since gives no `TimedOut` for a call the descriptor would answer. The deadline is the smaller of that bound and the
+// deadline of the code that waits (`WaitDeadline`), and where the code's came first and the descriptor is not ready the wait gives
+// `sys.DeadlineCut()`, which the call gives on and the emitted code raises as `call-timeout` (`WaitCut`), no call of the system
+// made, so that the bytes a read would take stay in the socket (issue 750, the owner, 2026-12-11, comment 7624109333, Q1, Q4).
 extern "C" int SocketWaited(int fd, int events, long nanoseconds) {
     long now = PauseClock()
     mut long deadline = Never()
     if nanoseconds < Never() - now {
         deadline = now + nanoseconds
+    }
+
+    long cut = WaitDeadline()
+    bool cutting = cut < deadline
+    if cutting {
+        deadline = cut
     }
 
     mut int result = 0
@@ -8371,6 +8419,8 @@ extern "C" int SocketWaited(int fd, int events, long nanoseconds) {
         } else {
             if sys.ReadyNow(fd, events) != 0 {
                 result = 1
+            } else if cutting {
+                result = int(sys.DeadlineCut())
             }
 
             Unwait(fd, block)
@@ -8394,12 +8444,20 @@ extern "C" int SocketWaited(int fd, int events, long nanoseconds) {
 // event came gives back at 6 of its `struct pollfd` the events it waited for, and the others are taken out of their lists
 // (`Unwait`), so that no thread of the pool waits for a child, as Go's `os/exec` reads a child's pipes through its netpoller: the count
 // of descriptors whose event came, 0 where the deadline passed first, or the failure of the poller, each wait registered before it
-// taken out again where the poller refuses one.
+// taken out again where the poller refuses one. The deadline is the smaller of the bound and the deadline of the code that waits
+// (`WaitDeadline`), and where the code's came first with no event, the wait gives `sys.DeadlineCut()`, at which `Drive` kills the
+// child (issue 750, the owner, 2026-12-11, comment 7624109333, Q3, "Return; kill the child").
 extern "C" int ManyWaited(int* pollfds, int count, long nanoseconds, byte* dropped) {
     long now = PauseClock()
     mut long deadline = Never()
     if nanoseconds < Never() - now {
         deadline = now + nanoseconds
+    }
+
+    long cut = WaitDeadline()
+    bool cutting = cut < deadline
+    if cutting {
+        deadline = cut
     }
 
     mut long result = 0
@@ -8487,6 +8545,10 @@ extern "C" int ManyWaited(int* pollfds, int count, long nanoseconds, byte* dropp
             }
 
             i = i + 1
+        }
+
+        if result == 0 && cutting {
+            result = sys.DeadlineCut()
         }
 
         ManyUnwait(holder)
@@ -8593,7 +8655,7 @@ void PoolLost() {
 
 // The wait of a call on a file or a pipe handed to the pool of threads for blocking calls (`sys.BlockingWaiter`; issue 661; section
 // 12, the owner, 2026-10-30, "Readiness I/O, as Tokio"; S10): the pool's `eventfd` armed in the poller (`PoolArm`), and the
-// job queued (`sys.Submit`) with a block shaped as `SocketWaited`'s, with no deadline, at 40 the mark -1, so that a fall drops the
+// job queued (`sys.Submit`) with a block shaped as `SocketWaited`'s, its deadline the code's (below), at 40 the mark -1, so that a fall drops the
 // job (`Fall`), at 48 the job, whose block at 24 it is, and at 64 and 72 its links among the waits on the pool (`handedWaits`),
 // whose jobs the child of a `fork` drops first (`PoolLost`). Inside a message the activation parks until the job is done, and the
 // calls of its chain are let in above it (U17); the top-level code runs what its wait on a call runs (`RootLoop`); and the wait
@@ -8603,6 +8665,10 @@ void PoolLost() {
 // failure of the pool or of the poller, or the failure that ended the wait (`PoolLost`); a thread the system refuses while no thread
 // of the pool runs ends the process with `error: thread-refused (1)` on standard error and the exit code 1, as U35 ends it at a
 // worker thread the system refuses (issue 661, the product pass, comment 7182792402, Q2, kept as built, comment 7189038013).
+// The wait ends at the deadline of the code that waits (`WaitDeadline`), the block's at 16, where one stands: inside a message among the
+// timers, as a sleep parks (`Park`); the job then runs on in the pool's thread and is dropped, which the scheduler gives back once it is
+// done (`PoolDrain`), as a fall drops it, and the wait gives `sys.DeadlineCut()`, which the call gives on without its job (issue 750, the
+// owner, 2026-12-11, comment 7624109333, Q3, "Return; kill the child", as Rust's `spawn_blocking` runs on).
 extern "C" long BlockingWaited(byte* job) {
     mut long result = 0
     sys.Entered()
@@ -8628,9 +8694,10 @@ extern "C" long BlockingWaited(byte* job) {
 
         byte* block = Allocate(80)
         byte* header = running
+        long deadline = WaitDeadline()
         *Ptr<long>(block) = 0
         *Ptr<byte*>(block + 8) = header
-        *Ptr<long>(block + 16) = Never()
+        *Ptr<long>(block + 16) = deadline
         *Ptr<byte*>(block + 24) = null
         *Ptr<byte*>(block + 32) = null
         *Ptr<long>(block + 40) = -1
@@ -8660,24 +8727,32 @@ extern "C" long BlockingWaited(byte* job) {
         handed = handed + 1
         polled = polled + 1
         if header == null {
-            RootLoop(block, Never())
+            RootLoop(block, deadline)
         } else {
             *Ptr<byte*>(header + 360) = block
             *Ptr<byte*>(header + 432) = null
+            TimerAdd(block)
             byte* heap = std.HeapUse(null)
-            while *Ptr<long>(block) == 0 {
+            while *Ptr<long>(block) == 0 && !Waited(block) {
                 long entries = sys.Inside(0)
                 sys.Switch(header, threadSide)
                 sys.Inside(entries)
             }
 
+            TimerRemove(block)
             std.HeapUse(heap)
             *Ptr<byte*>(header + 360) = null
         }
 
         polled = polled - 1
         HandedOut(block)
-        result = *Ptr<long>(job + 16)
+        if *Ptr<long>(block) == 0 {
+            *Ptr<byte*>(job + 24) = null
+            result = sys.DeadlineCut()
+        } else {
+            result = *Ptr<long>(job + 16)
+        }
+
         std.Free(block, 80)
     }
 
@@ -8689,9 +8764,15 @@ extern "C" long BlockingWaited(byte* job) {
 // top-level code makes it with nothing else left to run, no actor queued, asleep among the timers, waiting in the poller or on the
 // pool, no restart pausing and no child's block for the top-level code to run, since no actor could run while it waits, so that a
 // program with no other actor that runs pays no hop between threads, and on worker threads, which run the actors while the main
-// thread waits in the call (U35); 1 otherwise, an actor's message always handing it.
+// thread waits in the call (U35); 1 otherwise, an actor's message always handing it, and the top-level code under a `within` block,
+// whose wait on the pool ends at its deadline as a call made on its thread could not (`BlockingWaited`; issue 750, the owner,
+// 2026-12-11, comment 7624109333, Q2 and Q3).
 extern "C" int BlockingOffloads() {
     raw {
+        if running == null && rootBlock != 0 {
+            return 1
+        }
+
         if running == null && scheduler != null {
             return 0
         }
@@ -12002,8 +12083,8 @@ byte* StatementState() {
 }
 
 // The deadline of the `within` block that bounds the statement of a `parallel` block whose code runs (`ParallelDeadline`), 0 for none
-// and where other code runs, at which a sleep of the statement ends (`Slept`) and which a turn of its loops reads once its flag is set
-// (`ParallelTurn`).
+// and where other code runs, which a turn of its loops reads once its flag is set (`ParallelTurn`); a wait of the statement ends at
+// the deadline of its message, which holds it (`WaitDeadline`).
 pub long StatementStop() {
     byte* state = StatementState()
     if state == null {
@@ -12288,7 +12369,8 @@ extern "C" byte* StopTimer(byte* none) {
 }
 
 // `call-timeout` raised at the line `line` of the file `file`, where a deadline `deadline` passed: a call's wait (`Wait`), a call whose
-// deadline passed at its queueing (`Queued`), a sleep and a turn of a loop of a statement (`Slept`, `ParallelTurn`), and the code that
+// deadline passed at its queueing (`Queued`), a sleep, a wait the deadline of its code cut and a turn of a loop of a statement (`Slept`,
+// `WaitCut`, `ParallelTurn`), and the code that
 // runs a `parallel` block whose statement its deadline stopped. Where the code that raises is a statement of a `parallel` block, and
 // `deadline` is not before the statement's own (`ParallelDeadline`), its child is marked stopped by it, at the child's third word, which
 // its crash carries to the reply its code waits on (`StopMarked`), so that the code that runs its block raises `call-timeout` at the
@@ -13012,8 +13094,9 @@ bool CacheOwn(byte* entry) {
     }
 }
 
-// The wait of the waiter `waiter` for its word to its deadline at 16, the deadline of the `within` block the read stands in, none
-// where it stands in none (J16; assumed: F5 (a) of issue 713, comment 7533987722): 0 where its word was set, 1 where the top-level
+// The wait of the waiter `waiter` for its word to its deadline at 16, the deadline of the `within` block the read stands in and, in an
+// actor's message, its chain's, the earlier, none where neither stands (`WaitDeadline`; J16; assumed: F5 (a) of issue 713, comment
+// 7533987722; the chain's, Q-c of issue 39, comment 7623210738, taken at its lean): 0 where its word was set, 1 where the top-level
 // code found nothing left to run, 2 where the chain of waits from the fill leads back to the waiting actor, its text in `loop`, and 3
 // where the deadline passed. An activation first walks the chain of waits from the actor that runs the fill, as a call's wait walks
 // its wait line (`Answer`), each wait on a cache's entry a hop to the actor that runs its fill (`Onward`), with no lock on one
@@ -13092,7 +13175,7 @@ int CacheWaited(byte* waiter, mut string loop) {
 // and 96. A waiter woken with the value copies it out and lets go of the entry; one woken to run the body in turn (Q5) is the
 // entry's filler from that wake on. A wait that ends with its word 0 raises at the line: `deadlock` where the top-level code found
 // nothing left to run (U18) or the chain of waits leads back to the waiting actor (F4), with the loop's waits under the error line,
-// and `call-timeout` where the deadline of the `within` block passed (F5), the fill running on.
+// and `call-timeout` where the deadline of the `within` block or of the message's chain passed (F5, Q-c), the fill running on.
 pub int CacheJoined(long id, byte* types, ulong hash, byte* key, byte* out, byte* fill, string file, int line) {
     mut byte* waiter = null
     mut bool own = false
@@ -13117,15 +13200,7 @@ pub int CacheJoined(long id, byte* types, ulong hash, byte* key, byte* out, byte
         } else if CacheOwn(found) {
             own = true
         } else {
-            mut long deadline = rootBlock
-            if running != null {
-                deadline = *Ptr<long>(*Ptr<byte*>(running + 328) + 48)
-            }
-
-            if deadline == 0 {
-                deadline = Never()
-            }
-
+            long deadline = WaitDeadline()
             byte* filler = *Ptr<byte*>(found + 88)
             mut byte* filling = null
             if filler != null {

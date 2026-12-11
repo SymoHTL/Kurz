@@ -1,0 +1,24 @@
+// expect: throws call-timeout at 16
+// | opening
+// rules: S10
+
+// the opening of a FIFO that no writer opens waits on the pool of threads for blocking calls with no bound of its own; in sequential
+// code under a `within` block it ends at the block's deadline with `call-timeout` at its line, which ends the process, the opening
+// running on in the pool's thread with its result dropped, where the wait would last without end
+void | IoError | ExitError Main() {
+    if File.Exists("park-file-fifo-within") {
+        File.Delete("park-file-fifo-within")
+    }
+
+    Command.New("mkfifo").Arg("park-file-fifo-within").Status()
+    print("opening")
+    within 20ms {
+        f = File.Open("park-file-fifo-within")
+        f.Close()
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

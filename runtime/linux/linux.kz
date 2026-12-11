@@ -2123,7 +2123,10 @@ pub long OpenFile(byte* path, bool create) {
         }
 
         long opened = Handed(job)
-        Unhanded(job)
+        if opened != DeadlineCut() {
+            Unhanded(job)
+        }
+
         return opened
     }
 
@@ -2153,6 +2156,10 @@ pub long ReadFile(int fd, byte* bytes, long count) {
     byte* job = Handing(1, fd, count)
     if job != null {
         long got = Handed(job)
+        if got == DeadlineCut() {
+            return got
+        }
+
         raw {
             mut long i = 0
             while i < got {
@@ -2221,7 +2228,10 @@ pub long WriteFile(int fd, byte* bytes, long count) {
         }
 
         long wrote = Handed(job)
-        Unhanded(job)
+        if wrote != DeadlineCut() {
+            Unhanded(job)
+        }
+
         return wrote
     }
 
@@ -3964,6 +3974,12 @@ pub void ManyWaiter(extern "C" (int*, int, long, byte*) => int wait) {
 // from one no thread ends.
 pub long JobUnmade() => -4102
 
+// The mark a wait of the runtime gives where the deadline of the code that waits ended it before its own bound, -4103, which no
+// error number is (`WaitDeadline` in `runtime/common/`; issue 750): each call here gives it on as its failure, with no job of the pool
+// given back, which the scheduler gives back once its thread is done, and with the child it waited for killed (`Drive`), and the
+// emitted code raises it as `call-timeout` (`WaitCut` in `runtime/common/`), so that it is no `IoError`.
+pub long DeadlineCut() => -4103
+
 // The job of a call on `fd` (-1 for a call on a path or the wait for a child) handed to the pool of threads for blocking calls (`BlockingWaiter`), of the
 // kind `kind` (`JobRun`), mapped with `count` bytes of its own at 64: at 0 the next job queued or done, at 8 its kind, at 16 its
 // result, the mark of `JobUnmade` before a thread of the pool made the call (`PoolLost`), at 24 the block of its wait, which the scheduler writes and drops
@@ -4013,7 +4029,8 @@ byte* Handing(long kind, int fd, long count) {
 }
 
 // The call of the job `job` (`Handing`) made on the pool of threads for blocking calls while the caller parks (`BlockingWaiter`):
-// the call's result, its failure among them, or the failure of the pool or of the poller.
+// the call's result, its failure among them, or the failure of the pool or of the poller, or `DeadlineCut()`, where the deadline of
+// the code that waits ended the wait, the job then running on and the scheduler's to give back, so that the caller gives it none.
 long Handed(byte* job) {
     raw {
         byte* held = Endpoints()
@@ -4860,7 +4877,8 @@ long Attempt(byte* address, int length, bool listening, long deadline) {
 // written into each address in the order of the network, its high byte first. A connection is bounded by
 // `nanoseconds` from the moment its addresses are known, after the lookup of a name, which the bound does
 // not cover, as Rust's `connect` leaves `getaddrinfo` (section 12), over every address tried: once it runs
-// out, -4100 ends the call with no other address tried.
+// out, -4100 ends the call with no other address tried, as the deadline of the code that connects does,
+// `DeadlineCut` (issue 750).
 long EachAddress(byte* text, bool listening, long nanoseconds) {
     mut long result = -12
     raw {
@@ -4958,7 +4976,7 @@ long EachAddress(byte* text, bool listening, long nanoseconds) {
                 mut byte* entry = list
                 long deadline = Deadline(held, nanoseconds)
                 result = -4097
-                while entry != null && result < 0 && result != -4100 {
+                while entry != null && result < 0 && result != -4100 && result != DeadlineCut() {
                     byte* address = Ptr<byte>(*Ptr<long>(entry + 24))
                     address[2] = portHigh
                     address[3] = portLow
@@ -5139,12 +5157,18 @@ pub int ErrorCode(long failure) {
 // ---- running a program (design record, section 12) -------------------------------------------------
 
 // A command as `runtime/common/` lays it out (`CommandNew`), run to its end and read: what its child
-// wrote, or the case of the call (S17, S18, S21).
-pub ProcessOutput | IoError | ExitError CommandOutput(List<string> command) {
+// wrote, or the case of the call (S17, S18, S21). `ran` gets what the run gave, the status or the
+// failure, which the emitted code reads for `DeadlineCut()` once the call returned (`WaitCut` in
+// `runtime/common/`; issue 750), as for each call below that waits for a child.
+pub ProcessOutput | IoError | ExitError CommandOutput(List<string> command, long* ran) {
     mut out = List<byte>()
     mut err = List<byte>()
     mut int at = 0
     long result = RunCommand(command, 1, mut out, mut err, mut at, null)
+    raw {
+        *ran = result
+    }
+
     if result < 0 {
         return StartFailure(command, result, at)
     }
@@ -5158,11 +5182,15 @@ pub ProcessOutput | IoError | ExitError CommandOutput(List<string> command) {
 }
 
 // A command run to its end with the program's three streams, unless a member set them (S18).
-pub void | IoError | ExitError CommandStatus(List<string> command) {
+pub void | IoError | ExitError CommandStatus(List<string> command, long* ran) {
     mut out = List<byte>()
     mut err = List<byte>()
     mut int at = 0
     long result = RunCommand(command, 0, mut out, mut err, mut at, null)
+    raw {
+        *ran = result
+    }
+
     if result < 0 {
         return StartFailure(command, result, at)
     }
@@ -5197,10 +5225,14 @@ pub IoError SpawnFailure(List<string> command, long result, int at) {
 // S19: `Wait()` on the child whose state is at `state`, as the emitter lays it out: its number, whether it was
 // waited for, 0 not, 1 yes and 2 at a bound that passed, the deadline of its bound from the 8th byte, -1 where
 // it has none, and the status `waitpid` gave from the 16th; `program` is the path of its errors.
-pub void | IoError | ExitError ChildWait(int* state, string program) {
+pub void | IoError | ExitError ChildWait(int* state, string program, long* ran) {
     mut out = List<byte>()
     mut err = List<byte>()
     long result = WaitSpawned(state, -1, null, -1, null, NoReader, null, mut out, mut err)
+    raw {
+        *ran = result
+    }
+
     if result < 0 {
         return IoError(ErrorKind(result), ErrorCode(result), program)
     }
@@ -5218,10 +5250,14 @@ pub void | IoError | ExitError ChildWait(int* state, string program) {
 // A wait that gives an `IoError` puts what it gathered of each pipe, those bytes first, in `keptOut` and
 // `keptErr`, which the caller gives back to each `File` whose lock it took (the owner, 2026-11-12, issue 174,
 // (a)), the others' having given it nothing.
-pub ProcessOutput | IoError | ExitError ChildWaitWithOutput(int* state, string program, int outFd, byte* outReader, int errFd, byte* errReader, extern "C" (byte*, long*) => long take, int* held, mut Bytes keptOut, mut Bytes keptErr) {
+pub ProcessOutput | IoError | ExitError ChildWaitWithOutput(int* state, string program, int outFd, byte* outReader, int errFd, byte* errReader, extern "C" (byte*, long*) => long take, int* held, mut Bytes keptOut, mut Bytes keptErr, long* ran) {
     mut out = List<byte>()
     mut err = List<byte>()
     long result = WaitSpawned(state, outFd, outReader, errFd, errReader, take, held, mut out, mut err)
+    raw {
+        *ran = result
+    }
+
     if result < 0 {
         keptOut = out
         keptErr = err
@@ -5285,7 +5321,10 @@ long ChildWaited(int pid) {
         }
 
         long got = Handed(job)
-        Unhanded(job)
+        if got != DeadlineCut() {
+            Unhanded(job)
+        }
+
         return got
     }
 
@@ -5305,7 +5344,10 @@ long ChildWaited(int pid) {
 // The child at `state` waited for, its pipes `outFd` and `errFd` read into `out` and `err` until their ends
 // (`Drive`), each from the wake that took the lock of its reader, at `outReader` and `errReader`, null where
 // none is held, by `take`, which `held` names, under its bound: the status `waitpid` gave, or a failure below
-// 0, -4100 where the bound passed, the child killed and waited for. A child waited for before gives the status
+// 0, -4100 where the bound passed, the child killed and waited for, and `DeadlineCut()` where the deadline of the
+// code that waits passed first, the child killed and waited for too, the kill's status kept for a wait after it
+// (issue 750, Q3; the status assumed), and where the wait was the pool's, killed and left to that job to reap.
+// A child waited for before gives the status
 // it gave, or -4100 again, with what its pipes still give, read to their ends or to the deadline. The child's
 // end is polled through the descriptor of its process, with a bound or without one, so that a child with no
 // pipe parks its actor in the poller to its end (S10, issue 661, Q14 (a)); where the system refuses that
@@ -5363,14 +5405,16 @@ long WaitSpawned(int* state, int outFd, byte* outReader, int errFd, byte* errRea
             close(process)
         }
 
-        if state[1] == 0 && (failure == 0 || failure == -4100) && !pooled {
+        if state[1] == 0 && (failure == 0 || failure == -4100 || failure == DeadlineCut()) && !pooled {
             mut int r = waitpid(state[0], state + 4, 0)
             while r < 0 && *__errno_location() == 4 {
                 r = waitpid(state[0], state + 4, 0)
             }
 
             if r < 0 {
-                failure = -long(*__errno_location())
+                if failure != DeadlineCut() {
+                    failure = -long(*__errno_location())
+                }
             } else if failure == -4100 {
                 state[1] = 2
             } else {
@@ -5388,6 +5432,10 @@ long WaitSpawned(int* state, int outFd, byte* outReader, int errFd, byte* errRea
 
         long reaped = ChildWaited(child)
         raw {
+            if reaped == DeadlineCut() {
+                kill(child, 9)
+            }
+
             if reaped < 0 {
                 failure = reaped
             } else {
@@ -6185,8 +6233,16 @@ long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err,
 
     Release(memory, size)
     if pooled {
-        // S10: the wait made once the mapping is given back, so that a fall over it leaves the job alone, which the drain gives back
+        // S10: the wait made once the mapping is given back, so that a fall over it leaves the job alone, which the drain gives back;
+        // where the deadline of the code that waits ended it, the child killed, which the job reaps (issue 750, Q3), where `Drive`
+        // did not kill it already
         long reaped = ChildWaited(child)
+        if reaped == DeadlineCut() && waitResult != DeadlineCut() {
+            raw {
+                kill(child, 9)
+            }
+        }
+
         if waitResult == 0 {
             return reaped
         }
@@ -6200,7 +6256,8 @@ long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err,
 // while a bound holds until `deadline` passes on the monotonic clock, `endSeen` where the child's end was seen
 // before: 0, -errno
 // where `poll` or a write fails, or -4100, `TimedOut`, where the bound passed before the child's end, the
-// child killed with `SIGKILL` (S19, S20). `memory` holds the buffer of a read, 65536 bytes, then the room
+// child killed with `SIGKILL` (S19, S20), or `DeadlineCut()`, where the deadline of the code that waits passed first
+// (`ChildPolled`), the child killed so too. `memory` holds the buffer of a read, 65536 bytes, then the room
 // `RunCommand` lays out, and `staging` the buffer of a write. With `owned` a pipe read to its end is closed;
 // without, it is a `File` the program holds, which is left open (S19). A pipe whose reader is at `outReader` or
 // `errReader` is read only once `take` took the lock of that reader, which it tries at each wake and never
@@ -6516,6 +6573,13 @@ long Drive(byte* memory, int pid, int process, bool endSeen, bool bounded, long 
             if failure == 0 {
                 failure = -4100 // a read that failed before the bound passed stays the call's failure (S18)
             }
+        }
+
+        // the deadline of the code that waits, which ended the wait before the bound (`DeadlineCut`): the child killed, so that
+        // nothing the code started outlives it, as Go's `exec.CommandContext` kills it (issue 750, the owner, 2026-12-11, comment
+        // 7624109333, Q3, "Return; kill the child"), and waited for by the caller as at a bound
+        if failure == DeadlineCut() && !exited && pid > 0 {
+            kill(pid, 9)
         }
     }
 

@@ -534,7 +534,7 @@ print(Use(c, 0))
 
 Case: [actors/interface-within.kz](../corpus/actors/interface-within.kz)
 ```kurz
-// the bound a method declares holds a call through the interface too
+// the bound a method declares holds a call through the interface too, and ends the callee's sleep, the deadline of its chain
 interface Napping {
     int Nap(duration d)
 }
@@ -7210,7 +7210,8 @@ and the message of each call carries the smaller of the call's own bound and the
 comment 6967625156)*. A `send` of the chain carries the chain's deadline and waits in the inbox behind the message it was sent
 from (U17) (§6, the owner, 2026-11-14, #519, comment 6880404917, Q13). A message whose chain's deadline passes while it runs
 goes on, nothing interrupting it: its first call or wait past the deadline
-raises `call-timeout` in it, the crash of its actor, which its supervisor handles (U22) *(assumed: T1 of comment 6967147952)*,
+raises `call-timeout` in it, a wait in progress ending at the deadline as U38 says for a `within` block (§6, the owner,
+2026-12-11, issue 750, comment 7624109333, Q2, "Every within"; a `cached` read's wait, J16), the crash of its actor, which its supervisor handles (U22) *(assumed: T1 of comment 6967147952)*,
 and a message that makes neither runs to its end, its result the call's where it was set before the caller reads its deadline
 (U36, assumed in §6), and going nowhere where the caller already raised `call-timeout`, as the call of a caller that crashed runs
 (§6, the owner, 2026-10-30, "Run it, drop the reply"). The inbox drops a message with no line *(assumed: T3 of comment
@@ -7225,6 +7226,23 @@ Case: [actors/timeout-send.kz](../corpus/actors/timeout-send.kz)
 
 Case: [actors/timeout-chain-left.kz](../corpus/actors/timeout-chain-left.kz)
 
+Case: [actors/sleep-within.kz](../corpus/actors/sleep-within.kz)
+```kurz
+// a call's bound counts the time its callee sleeps, and ends that sleep, the deadline of its chain, the crash of the callee
+actor Napper {
+    pub int Nap(duration d) {
+        Environment.Sleep(d)
+        return 1
+    }
+}
+
+a = spawn Napper()
+print(a.Nap(5ms) within 1s)
+print(a.Nap(200ms) within 20ms)
+```
+
+Case: [actors/interface-within.kz](../corpus/actors/interface-within.kz)
+
 ### U38 (decided, §6) The block `within`
 
 `within d { ... }` is a statement whose entry sets one deadline, `d` from then, for every call inside it, each call taking the
@@ -7236,8 +7254,16 @@ deadline binds the calls that wait, and their waits, made by the code the block 
 message of such a call carries the call's own deadline (U44), which caps the calls its callee makes, each taking its own bound
 (U36, U39) *(assumed in §6: T8 of comment 6967625156)*. A `send` in the block carries the chain's own deadline (U37), and a message of
 another chain or a policy's block that runs in the top-level code's wait is not bound by it (U44, U45). The waits it binds are
-those of calls on actors: a socket's wait keeps its own bound of §12 (S9), which no `within` bounds *(assumed in §6: whether a
-block bounds a socket's wait stands open in §14, T5 of comment 6967147952)*. The deadline
+every wait of the runtime the code makes: a call's, a socket's in the poller (S9), a sleep (S28), one on the pool of threads
+for blocking calls (S10), one for a child process (S19, S20) and a `cached` read's (J16), each taking the smaller of its own
+bound and the deadline, in sequential code, in the top-level code and in an actor's method, so that a wait with no bound of its
+own ends at the deadline too; the wait the deadline cuts raises `call-timeout` at the call's line, never an `IoError` that an
+`else` takes, the code returns while the pool's call for it runs on and its result is dropped, a child it waits for is killed,
+and a cut read stores nothing in the buffer, its bytes staying in the socket (§6, the owner, 2026-12-11, issue 750, comment
+7615190478, "Ends at deadline (Recommended)", and comment 7624109333, Q1 to Q4, which closed T5 of comment 6967147952)
+*(assumed in §6: a descriptor ready when the deadline passes is the call's; a cut call of `std/` raises at its line there)*; the
+top-level code under the block hands its blocking calls to the pool of threads (§6, the owner, 2026-12-11, issue 762, comment
+7628822743, "Hop under within"). The deadline
 is set at the block's entry and put back at every way out of the block *(assumed in §6, 2026-11-13)*. A block inside another takes
 the smaller of its own deadline and the enclosing block's, as Tokio's outer `timeout` still ends a future that holds an inner one
 (not checked at source) *(assumed in §6)*. The block bounds the statements of a `parallel` block inside it too, each stopping at
@@ -7275,6 +7301,30 @@ within 100ms {
 ```
 
 Case: [actors/timeout-capped.kz](../corpus/actors/timeout-capped.kz)
+
+Case: [system/read-within.kz](../corpus/system/read-within.kz)
+```kurz
+// a read of a socket with no bound of its own, in sequential code under a `within` block, ends at the block's deadline with
+// `call-timeout` at its line, which ends the process, where it would wait without end, since no byte comes
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(null)
+    print("waiting")
+    within 20ms {
+        mut buffer = Bytes()
+        n = server.Read(mut buffer, 1)
+        print(n)
+    }
+
+    client.Close()
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
 
 ### U39 (decided, §6) A clause on a call and on a declaration, and their order
 
