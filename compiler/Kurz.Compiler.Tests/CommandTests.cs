@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
@@ -442,6 +443,155 @@ public sealed class CommandTests : IDisposable
         Assert.StartsWith($"{source}:1: unknown-name: ", error, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Holds what <c>--timings</c> wrote to the bounds its rule fixes (section 2): a line for each of the seven phases in their order and a
+    /// line of the total, each a time in milliseconds with one decimal and no sign, so at least 0, the total the sum of the seven as
+    /// written. No upper bound of the wall's time: no rule fixes one
+    /// (knowledge/an-upper-bound-of-wall-clock-time-belongs-in-a-test.md).
+    /// </summary>
+    private static void HoldTimes(string written)
+    {
+        Assert.EndsWith("\n", written, StringComparison.Ordinal);
+        string[] names = ["read", "lex", "parse", "check", "emit", "compile", "link", "total"];
+        var lines = written[..^1].Split('\n');
+        Assert.Equal(names.Length, lines.Length);
+        var tenths = lines.Zip(names, (line, name) =>
+        {
+            var match = Regex.Match(line, $@"^{name} (\d+)\.(\d) ms$");
+            Assert.True(match.Success, written);
+            return (long.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * 10) + long.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+        }).ToList();
+        Assert.Equal(tenths[^1], tenths.SkipLast(1).Sum());
+    }
+
+    /// <summary>A search that finds the clang of this machine, whose builds give <paramref name="watch"/> the arguments of each call of clang.</summary>
+    private static Func<ClangSearch> Watched(Action<IReadOnlyList<string>> watch)
+    {
+        var clang = (Clang.Find().Found ?? throw new InvalidOperationException("no clang of the pinned major found")).Watched(watch);
+        return () => new ClangSearch(clang, clang.Path, clang.Version, []);
+    }
+
+    [Fact]
+    public void Build_with_timings_writes_the_time_of_each_of_its_seven_phases_and_their_total_after_the_lines_of_report()
+    {
+        // section 2 (the owner, 2026-12-03, the flag and its seven phases; 2026-12-11, issue 760, comment 7624032298, Q1, "stdout, after
+        // --report"; assumed there: the words of the rows, milliseconds with one decimal, the total the sum of the rows, the flag where
+        // `--release` stands); without the flag, the control, the report's line alone
+        var source = Path.Combine(root, "timed.kz");
+        File.WriteAllText(source, "cache users<int, string> for 5min\n\nprint(cached users[1] { \"a\" })\n");
+        var output = Path.Combine(root, OperatingSystem.IsWindows() ? "timed.exe" : "timed");
+        const string report = "cache users (line 1): key int, value string, bound 10000 entries; a hit copies the value\n";
+        Assert.Equal((0, report, ""), Kurz("build", "--report", source, "-o", output));
+        var (code, written, error) = Kurz("build", "--timings", "--report", source, "-o", output);
+        Assert.Equal((0, ""), (code, error));
+        Assert.StartsWith(report, written, StringComparison.Ordinal);
+        HoldTimes(written[report.Length..]);
+        Assert.Equal((0, "a\n", ""), Processes.Capture(output, [], null, TimeSpan.FromSeconds(30)));
+        var (after, times, none) = Kurz("build", source, "-o", output, "--timings"); // after the file and its output, as `--release` stands
+        Assert.Equal((0, ""), (after, none));
+        HoldTimes(times);
+    }
+
+    [Fact]
+    public void Build_with_timings_writes_no_time_for_a_build_that_failed()
+    {
+        // section 2 (the owner, 2026-12-11, issue 760, comment 7624032298, Q3, "Nothing, as --report"): a program the compiler refuses and a
+        // clang that does not build get their error and no time; the program accepted and built, the control, gets its times
+        var source = Path.Combine(root, "failed.kz");
+        File.WriteAllText(source, "print(y)\n");
+        var (code, output, error) = Kurz("build", "--timings", source);
+        Assert.Equal((1, ""), (code, output));
+        Assert.StartsWith($"{source}:1: unknown-name: ", error, StringComparison.Ordinal);
+        File.WriteAllText(source, "print(1)\n");
+        var (find, path) = Found(); // an empty file named clang-23, which does not start
+        var (failed, none, said) = Run(find, "build", "--timings", source);
+        Assert.Equal((1, ""), (failed, none));
+        Assert.StartsWith($"error: clang did not build the program\n  note: {path} exited with -1 and wrote:\n", said, StringComparison.Ordinal);
+        var (built, times, quiet) = Run(Clang.Find, "build", "--timings", source);
+        Assert.Equal((0, ""), (built, quiet));
+        HoldTimes(times);
+    }
+
+    [Fact]
+    public void Build_calls_clang_once_and_under_timings_twice_the_ir_to_an_object_then_the_link()
+    {
+        // section 2 (the owner, 2026-12-11, issue 760, comment 7624032298, Q2, "Split only under --timings"): without the flag the one call,
+        // the IR on clang's standard input to the executable, the control; with it the IR to an object, then the object to the executable
+        var source = Path.Combine(root, "calls.kz");
+        File.WriteAllText(source, "print(\"called\")\n");
+        var output = Path.Combine(root, OperatingSystem.IsWindows() ? "calls.exe" : "calls");
+        var calls = new List<List<string>>();
+        var find = Watched(a => calls.Add([.. a]));
+        Assert.Equal((0, "", ""), Run(find, "build", source, "-o", output));
+        var once = Assert.Single(calls);
+        Assert.Contains(" -x ir - ", $" {string.Join(' ', once)} ", StringComparison.Ordinal);
+        Assert.DoesNotContain("-c", once);
+        Assert.Equal(output, once[once.IndexOf("-o") + 1]);
+        Assert.Equal((0, "called\n", ""), Processes.Capture(output, [], null, TimeSpan.FromSeconds(30)));
+        calls.Clear();
+        File.Delete(output);
+        var (code, times, error) = Run(find, "build", "--timings", source, "-o", output);
+        Assert.Equal((0, ""), (code, error));
+        HoldTimes(times);
+        Assert.Equal(2, calls.Count);
+        var (compile, link) = (calls[0], calls[1]);
+        Assert.Contains(" -c -x ir - ", $" {string.Join(' ', compile)} ", StringComparison.Ordinal);
+        Assert.Equal(compile[compile.IndexOf("-o") + 1], link[0]);
+        Assert.DoesNotContain("-x", link);
+        Assert.Equal(output, link[link.IndexOf("-o") + 1]);
+        Assert.Equal((0, "called\n", ""), Processes.Capture(output, [], null, TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public void The_object_of_a_build_under_timings_stands_in_the_builds_own_place_and_goes_with_it()
+    {
+        // section 2 (the owner, 2026-12-11, issue 760, comment 7624032298, Q2: the object in the build's own place), so that no file of the
+        // build stays (knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md): the object is there when the link starts, the
+        // control, beside neither the source nor the output, and neither it nor its directory is there once the command ended
+        var source = Path.Combine(root, "object.kz");
+        File.WriteAllText(source, "print(1)\n");
+        var output = Path.Combine(root, OperatingSystem.IsWindows() ? "object.exe" : "object");
+        var links = new List<(string Object, bool There)>();
+        var find = Watched(a =>
+        {
+            if (!a.Contains("-c"))
+            {
+                links.Add((a[0], File.Exists(a[0])));
+            }
+        });
+        Assert.Equal(0, Run(find, "build", "--timings", source, "-o", output).Code);
+        var (objectFile, there) = Assert.Single(links);
+        Assert.True(there, objectFile);
+        Assert.NotEqual(root, Path.GetDirectoryName(objectFile));
+        Assert.False(File.Exists(objectFile), objectFile);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(objectFile)), objectFile);
+    }
+
+    [Fact]
+    public void A_write_of_the_times_that_fails_is_ignored_and_the_build_keeps_its_exit_code()
+    {
+        // section 2 (assumed there: the default of Q4 of the product pass of issue 760, comment 7624030244): the write was tried, the
+        // control, and failed, and the command ends with 0 and writes nothing about it
+        var source = Path.Combine(root, "write.kz");
+        File.WriteAllText(source, "print(1)\n");
+        using var output = new Refusing();
+        using var error = new StringWriter();
+        Assert.Equal(0, Command.Run(["build", "--timings", source], output, error));
+        Assert.Equal((1, ""), (output.Tried, error.ToString()));
+    }
+
+    /// <summary>A standard output whose every write fails, as one on a closed pipe can.</summary>
+    private sealed class Refusing : StringWriter
+    {
+        public int Tried { get; private set; }
+
+        public override void Write(string? value)
+        {
+            Tried++;
+            throw new IOException("the pipe is closed");
+        }
+    }
+
     [Theory]
     [InlineData]
     [InlineData("build")]
@@ -500,9 +650,16 @@ public sealed class CommandTests : IDisposable
     [InlineData("run", "--warnings-as-errors", "--warnings-as-errors", "a.kz")]
     [InlineData("exec", "--warnings-as-errors")]
     [InlineData("test", "a.kz", "--warnings-as-errors")]
+    [InlineData("build", "--timings", "--timings", "a.kz")] // section 2: the flag once, where `--release` stands, and `build`'s alone
+    [InlineData("build", "a.kz", "--timings", "--timings")]
+    [InlineData("run", "--timings", "a.kz")]
+    [InlineData("run", "a.kz", "--timings")]
+    [InlineData("exec", "--timings", "print(1)")]
+    [InlineData("exec", "print(1)", "--timings")]
+    [InlineData("test", "--timings", "a.kz")]
     public void A_command_line_the_command_cannot_read_gets_the_usage_and_exit_1(params string[] arguments) =>
         Assert.Equal(
-            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] <file.kz> [-o <output>]\n"
+            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]\n"
                 + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
                 + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
                 + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"

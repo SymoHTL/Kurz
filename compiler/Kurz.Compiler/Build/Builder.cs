@@ -136,16 +136,35 @@ public static partial class Builder
     /// function's assembly no <c>!srcloc</c>, names neither, and in a release build a copy after the first of a call the optimiser or the
     /// code generator copied whose text defines again a symbol that a copy clang took defines and that the assembler takes one definition
     /// of, a label or a symbol of <c>.equiv</c>, and not one that defines it by <c>.set</c> or <c>=</c> or as a local label, which the
-    /// assembler takes again. Where none is refused so, the failure stays clang's.
+    /// assembler takes again. Where none is refused so, the failure stays clang's. Where <paramref name="split"/> holds, the build of
+    /// <c>kurz build --timings</c>, clang is called twice, and each call is timed in its row (<see cref="Timings"/>): the IR, on its
+    /// standard input, to an object in the working directory, which goes with that directory, then the link; without it, clang is called
+    /// once (section 2, the owner, 2026-12-11, issue 760, comment 7624032298, Q2, "Split only under --timings").
     /// </summary>
-    public static void Build(EmittedProgram program, Clang clang, string workingDirectory, string outputPath)
+    public static void Build(EmittedProgram program, Clang clang, string workingDirectory, string outputPath, bool split = false)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(clang);
         Directory.CreateDirectory(workingDirectory);
         try
         {
-            clang.Build(program.Ir, outputPath, program.Libraries, program.Release, program.Lines, program.CpuFlag);
+            if (split)
+            {
+                var objectPath = Path.Combine(workingDirectory, OperatingSystem.IsWindows() ? "program.obj" : "program.o");
+                using (Timings.In(Phase.Compile))
+                {
+                    clang.Compile(program.Ir, objectPath, program.Release, program.Lines, program.CpuFlag);
+                }
+
+                using (Timings.In(Phase.Link))
+                {
+                    clang.Link(objectPath, outputPath, program.Libraries, program.Lines);
+                }
+            }
+            else
+            {
+                clang.Build(program.Ir, outputPath, program.Libraries, program.Release, program.Lines, program.CpuFlag);
+            }
         }
         catch (ToolchainException e) when (program.Asms.Count > 0 && (e.Message.Contains(InlineAsm, StringComparison.Ordinal) || e.Message.Contains(InlineAsmFailed, StringComparison.Ordinal)))
         {
