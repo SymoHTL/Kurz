@@ -220,6 +220,7 @@ public sealed partial class Emitter
             declaredGlobals[symbol] = global;
         }
 
+        DeclareCaches(); // J16: the global of each cache's number, before any code that reads it
         Begin(new IrFunction("internal void @kz.main()"), NoMap, Types.Void);
         topLevel = fn;
         Trace("main", "kz.main", 1);
@@ -229,6 +230,7 @@ public sealed partial class Emitter
             {
                 EmitLogStart();
                 EmitThreadsStart();
+                EmitCacheOpenings(); // J16: before the first test (assumed: F3 (a) of issue 713, comment 7544154434)
                 EmitTestRun();
                 return;
             }
@@ -249,6 +251,7 @@ public sealed partial class Emitter
                 EmitMaking(use, names);
             }
 
+            EmitCacheOpenings(); // J16: after the names of J17, which its values may read, and before the first statement (K1)
             EmitStatements(program.Tree.Statements);
         });
 
@@ -991,6 +994,8 @@ public sealed partial class Emitter
                 break; // T37: checked while the program compiles, and nothing of it runs
             case TestDeclaration:
                 break; // Y2, Y7: a test is no code of the top-level code, and only the build of `kurz test` emits it (`EmitTestRun`)
+            case CacheDeclaration:
+                break; // J16: opened at the program's start (`EmitCacheOpenings`)
             case AssertionStatement a:
                 EmitAssertion(a);
                 break;
@@ -1041,6 +1046,9 @@ public sealed partial class Emitter
                 break;
             case KeywordExpression k:
                 EmitStatement(k.Expansion); // J11: the block the use fills, its last statement a call run for what it does
+                break;
+            case CachedExpression cached:
+                Temp(EmitCached(cached), TypeOf(cached)); // J16: a use run for its fill, whose value nothing holds
                 break;
             default:
                 throw Unsupported(line, ExpressionName(expression));

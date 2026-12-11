@@ -3,9 +3,9 @@
 // rules: J17
 
 // the name a use at the top level declares is immutable, so a template declares its name slot without `mut`
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     mut int n = start
 }
 
-cache users from 1
+table users from 1
 print(users)

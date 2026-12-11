@@ -284,6 +284,10 @@ internal sealed class KeywordWalk(Action<Statement, int, bool> statement, Action
             case KeywordExpression k:
                 Statement(k.Expansion, loops, lambda); // J11: the block a use fills, as the block of a use that stands as a statement
                 break;
+            case CachedExpression c:
+                Expression(c.Key, loops, lambda);
+                Block(c.Body, loops, lambda); // J16: a jump that leaves the body is the form's own error, which the checker reports
+                break;
 
             // a literal, a name, `this` and a member of a type hold no expression the walk reads
         }

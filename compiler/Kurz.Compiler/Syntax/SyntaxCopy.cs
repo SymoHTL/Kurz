@@ -134,6 +134,7 @@ public static class SyntaxCopy
                 AttemptExpression a => a with { Body = Block(a.Body) },
                 LoopExpression l => l with { Body = Block(l.Body) },
                 KeywordExpression k => k with { Expansion = Block(k.Expansion) },
+                CachedExpression c => c with { Key = Expression(c.Key), Body = Block(c.Body) },
                 _ => throw new InvalidOperationException($"the expression `{e.GetType().Name}` has no copy"),
             };
         }
@@ -187,6 +188,7 @@ public static class SyntaxCopy
             },
             FunctionDeclaration or TypeDeclaration or ExternBlock or UseStatement or FieldDeclaration or ConstructorDeclaration => s, // not supported in a body (F1)
             TestDeclaration => s, // `syntax` in a body (Y1)
+            CacheDeclaration => s, // `syntax` in a body (J16)
             _ => throw new InvalidOperationException($"the statement `{s.GetType().Name}` has no copy"),
         };
 

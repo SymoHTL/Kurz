@@ -299,6 +299,14 @@ public sealed partial class Parser
                 Report(ErrorIds.KeywordRedefined, keyword.Word.Line, $"`{word}` is the word of a keyword of `std/`, and no file declares it again (J9, J14)");
                 keyword.Broken = true;
             }
+            else if (word is "cache" or "cached")
+            {
+                // J16: the words of the forms, which no keyword takes, so that a file's keyword and the forms never meet, with J9's id for
+                // the word of a form (record section 9, the owner, 2026-12-11, issue 713, comment 7618904107, "Refuse such a keyword")
+                var form = word == "cache" ? "a cache's declaration" : "a cache's use";
+                Report(ErrorIds.KeywordRedefined, keyword.Word.Line, $"`{word}` is the word of a form of the language, {form}, and no keyword can be declared as it (J16, J9)");
+                keyword.Broken = true;
+            }
             else if (!StdKeywordWords.Contains(word) && (keyword.Word.Kind == TokenKind.Keyword || CoreWords.IsReserved(word) || StatementWords.Contains(word)))
             {
                 Report(ErrorIds.KeywordRedefined, keyword.Word.Line, $"`{word}` is a word of the language, and no keyword can be declared as it (J9)");

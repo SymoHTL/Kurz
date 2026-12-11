@@ -11,7 +11,7 @@ namespace Kurz.Compiler;
 /// a case expects. The checker gives it to a construct it does not read, and the emitter to one it does not lay out, a build for
 /// Windows to the calls on files and sockets and the reads of the command line, the environment and the clock among them (S11); a
 /// corpus case that gets one fails its theory unless the theory names the case or its rules lie outside the checker. A <see cref="DiagnosticKind.Warning"/>
-/// is a lint with its id, <c>md5-insecure</c> (H5), <c>vouch-unneeded</c> (U59), <c>move-copies</c> (U47, J14) or <c>allow-unneeded</c> (E6), which builds the program (design record, section 12, "Warning, build goes on").
+/// is a lint with its id, <c>md5-insecure</c> (H5), <c>vouch-unneeded</c> (U59), <c>move-copies</c> (U47, J14), <c>cache-copies</c> (J16) or <c>allow-unneeded</c> (E6), which builds the program (design record, section 12, "Warning, build goes on").
 /// </summary>
 public enum DiagnosticKind
 {
@@ -254,6 +254,11 @@ public static class ErrorIds
     public const string UnknownFormat = "unknown-format";
     public const string FormatMismatch = "format-mismatch";
     public const string UnknownLint = "unknown-lint"; // E7: an id after `allow` that names no lint of LintIds
+    public const string CacheBound = "cache-bound"; // J16: a constant bound of a cache of zero or less
+    public const string CacheDuration = "cache-duration"; // J16: a constant time to live or idle time of a cache of zero or less
+    public const string CacheValueType = "cache-value-type"; // J16: a value type that no copy takes between heaps
+    public const string CachedNotACache = "cached-not-a-cache"; // J16: `cached` before a name that names no cache
+    public const string CachedJump = "cached-jump"; // J16: a `return`, `break` or `continue` that leaves the body of `cached`
 
     /// <summary>L1 names this id in its rule and keeps it out of the table, which lists the ids cases expect: no corpus file can be a file that is not UTF-8.</summary>
     public const string InvalidSource = "invalid-source";
@@ -290,9 +295,15 @@ public static class LintIds
     /// </summary>
     public const string MoveCopies = "move-copies";
 
+    /// <summary>
+    /// J16: a <c>cached</c> use whose value type is or holds a list or a map, which each hit copies out of the table into the reader's
+    /// heap (the owner, 2026-12-09, issue 713, comment 7544168498, K3, "Report line + warning").
+    /// </summary>
+    public const string CacheCopies = "cache-copies";
+
     /// <summary>E6: an id of an <c>allow</c> mark (E5) that silences no lint at its statement or its block.</summary>
     public const string AllowUnneeded = "allow-unneeded";
 
     /// <summary>E5, E7: every lint, the ids an <c>allow</c> mark takes and the text of <c>unknown-lint</c> names, in this order.</summary>
-    public static IReadOnlyList<string> All { get; } = [Md5Insecure, VouchUnneeded, MoveCopies, AllowUnneeded];
+    public static IReadOnlyList<string> All { get; } = [Md5Insecure, VouchUnneeded, MoveCopies, CacheCopies, AllowUnneeded];
 }

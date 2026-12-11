@@ -1,0 +1,29 @@
+// expect: throws call-timeout at 28
+// threads: 1
+// rules: J16
+
+// a read that waits under `within` for another reader's fill ends at the deadline, and the fill runs on
+cache users<int, string> for 5min
+
+string Slow(int id) {
+    Environment.Sleep(1s)
+    return "user {id}"
+}
+
+actor Loader {
+    pub void Load(int id) {
+        print(cached users[id] { Slow(id) })
+    }
+}
+
+actor Pinger {
+    pub int Ping() => 1
+}
+
+loader = spawn Loader()
+pinger = spawn Pinger()
+send loader.Load(1)
+n = pinger.Ping()
+within 50ms {
+    print(cached users[1] { "never {n}" })
+}

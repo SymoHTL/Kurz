@@ -2,11 +2,11 @@
 // allow: keywords
 // rules: J17
 
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     int n = start
 }
 
-cache users from 1
+table users from 1
 
 void Bump(mut int x) {
     x = x + 1
