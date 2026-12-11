@@ -608,11 +608,11 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // J16, J17: the run makes the names a use makes by code before the caches' openings (K1), and so does a test build, before the
         // openings and the first test (assumed: Q-b of the reading of pull request 758's round, taken at its lean by the instruction of
         // issue 39, comment 7543506745), so that a `max` that reads such a name opens the cache in both; the control, a literal `max`,
-        // opens it in both with no name read
+        // first, opens it in both with no name read
         string[] grants = ["keywords"];
         const string program = "int Twice(int k) => k * 2\n\nkeyword table <name n> from <int start> {\n    int n = Twice(start)\n}\n\n"
             + "table bound from 2\ncache users<int, int> for 60s max BOUND\nprint(cached users[1] { bound })\n\ntest \"reads\" {\n    print(cached users[1] { 3 })\n}\n";
-        foreach (var (bound, name) in new[] { ("bound", "cache-made-bound"), ("4", "cache-literal-bound") })
+        foreach (var (bound, name) in new[] { ("4", "cache-literal-bound"), ("bound", "cache-made-bound") })
         {
             var text = program.Replace("BOUND", bound, StringComparison.Ordinal);
             Ran(Run(text, name, grants: grants), 0, ["4"], "");
