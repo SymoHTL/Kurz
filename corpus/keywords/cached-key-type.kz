@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: J16
+
+// the key is of the cache's key type
+cache users<int, string> for 5min
+print(cached users["7"] { "a" })

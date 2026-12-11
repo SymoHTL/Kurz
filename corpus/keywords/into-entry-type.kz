@@ -1,0 +1,17 @@
+// expect: error type-mismatch at 15
+// allow: keywords
+// rules: J12
+
+keyword name <string n> into names {
+    n
+}
+
+keyword num <int n> into names {
+    n
+}
+
+List<string> names
+
+num 3
+
+print(names.Count)

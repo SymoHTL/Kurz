@@ -1,0 +1,13 @@
+// expect: output
+// | 1
+// rules: U1
+
+// a type parameter in a field alone needs no `Crosses`
+actor Keep<T>(T start) {
+    T held = start
+
+    pub int Size() => 1
+}
+
+k = spawn Keep(5)
+print(k.Size())

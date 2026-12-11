@@ -5,6 +5,12 @@ namespace Kurz.Compiler.Semantics;
 /// <summary>What a call is, as the checker read it.</summary>
 public enum CallKind
 {
+    /// <summary>J16: a cache's <c>Remove(key)</c>, which gives whether it dropped an entry that held a value (<see cref="SemanticModel.CacheOf(CallExpression)"/>).</summary>
+    CacheRemove,
+
+    /// <summary>J16: a cache's <c>Clear()</c>, which drops every entry and every fill that runs.</summary>
+    CacheClear,
+
     /// <summary>A call of a function of the file by name (F1), one of the C calling convention among them (R16); <see cref="CallInfo.Function"/> is the one picked (F13).</summary>
     Function,
 
@@ -16,6 +22,9 @@ public enum CallKind
 
     /// <summary><c>print(value)</c> (A1).</summary>
     Print,
+
+    /// <summary><c>eprint(value)</c>, which writes to standard error (A17).</summary>
+    ErrorPrint,
 
     /// <summary>A conversion written as a call of a number or time type (T10); <see cref="CallInfo.Target"/> is that type.</summary>
     Conversion,
@@ -35,17 +44,59 @@ public enum CallKind
     /// <summary>A method of a class (K7), on the value before the dot, or on <c>this</c> where the call names the method alone; <see cref="CallInfo.Function"/> is the method picked (F13).</summary>
     Method,
 
+    /// <summary>
+    /// A method of a <c>data</c> type (D16) on the value before the dot; <see cref="CallInfo.Function"/> is the method picked (F13), whose
+    /// <see cref="FunctionSymbol.Real"/> takes that value first: its place where the method is <c>mut</c> (M5), else the value.
+    /// </summary>
+    DataMethod,
+
     /// <summary>A list's <c>Add</c> (M9).</summary>
     ListAdd,
 
     /// <summary>A list's <c>Where</c> (M9).</summary>
     ListWhere,
 
+    /// <summary>A list's <c>Select</c> (X12).</summary>
+    ListSelect,
+
+    /// <summary>A list's <c>ForEach</c> (X12).</summary>
+    ListForEach,
+
+    /// <summary>A list's <c>Sum</c>, with a selector where the call has an argument (X12).</summary>
+    ListSum,
+
+    /// <summary>A list's <c>Min</c>, with a selector where the call has an argument (X12).</summary>
+    ListMin,
+
+    /// <summary>A list's <c>Max</c>, with a selector where the call has an argument (X12).</summary>
+    ListMax,
+
+    /// <summary>A list's <c>Any</c>, with a test where the call has an argument (X12).</summary>
+    ListAny,
+
+    /// <summary>A list's <c>All</c> (X12).</summary>
+    ListAll,
+
+    /// <summary>A list's <c>Aggregate</c>, from a seed where the call has two arguments (X12).</summary>
+    ListAggregate,
+
+    /// <summary>A list's <c>OrderBy</c> (X12).</summary>
+    ListOrderBy,
+
     /// <summary><c>Ptr&lt;T&gt;(x)</c> (R14); <see cref="CallInfo.Target"/> is the pointer type.</summary>
     PointerConversion,
 
     /// <summary><c>SizeOf&lt;T&gt;()</c> (R14); <see cref="CallInfo.Target"/> is the type whose size it is.</summary>
     SizeOf,
+
+    /// <summary><c>AtomicLong.FromPtr(p)</c> (R19), the view of the word at <c>p</c>; <see cref="CallInfo.Target"/> is the atomic type.</summary>
+    AtomicFromPtr,
+
+    /// <summary>A member of a view (R19), named by the call's member; <see cref="CallInfo.Target"/> is the atomic type.</summary>
+    Atomic,
+
+    /// <summary><c>Fence(order)</c> (R19), Rust's <c>fence</c>.</summary>
+    Fence,
 
     /// <summary><c>string.FromRaw(p, n)</c> or <c>List&lt;T&gt;.FromRaw(p, n)</c> (R15); <see cref="CallInfo.Target"/> is the string or list type it makes.</summary>
     FromRaw,
@@ -65,6 +116,12 @@ public enum CallKind
     /// <summary><c>Plan.From(n)</c> (D18), the value of the <c>enum</c> whose number is <c>n</c> or the case <c>Invalid</c>; <see cref="CallInfo.Target"/> is the enum.</summary>
     EnumFrom,
 
+    /// <summary><c>Access.From(n)</c> (D19), the set of the <c>flags</c> type whose number is <c>n</c> or the case <c>Invalid</c>; <see cref="CallInfo.Target"/> is the flags type.</summary>
+    FlagsFrom,
+
+    /// <summary>A set's <c>Has(flag)</c> (D13, D17): whether it holds every name of <c>flag</c>.</summary>
+    FlagsHas,
+
     /// <summary>A list's <c>Clear</c> (M9).</summary>
     ListClear,
 
@@ -73,6 +130,9 @@ public enum CallKind
 
     /// <summary>A list's <c>IndexOf(value)</c> of a run of items, a list of its own type (X9).</summary>
     ListIndexOfRun,
+
+    /// <summary>A list's <c>Contains(item)</c> (X14).</summary>
+    ListContains,
 
     /// <summary>A list's <c>AddRange(collection)</c> (X9).</summary>
     ListAddRange,
@@ -94,6 +154,42 @@ public enum CallKind
 
     /// <summary>A list's <c>SortBy(keySelector)</c>, by a key made once for each item (X8).</summary>
     ListSortBy,
+
+    /// <summary>A list's <c>Parallel()</c>, its parallel view (Z9).</summary>
+    ViewOpen,
+
+    /// <summary>A parallel view's <c>Select(selector)</c>, a view of each item's result (Z9).</summary>
+    ViewSelect,
+
+    /// <summary>A parallel view's <c>Where(test)</c>, a view of the items the test passes (Z9).</summary>
+    ViewWhere,
+
+    /// <summary>A parallel view's <c>OrderBy(keySelector)</c>, a view of its items in the order of their keys (Z11).</summary>
+    ViewOrderBy,
+
+    /// <summary>A parallel view's <c>ToList()</c>, which reads it into a list (Z9).</summary>
+    ViewToList,
+
+    /// <summary>A parallel view's <c>ForEach(action)</c>, which runs the action for each item (Z9).</summary>
+    ViewForEach,
+
+    /// <summary>A parallel view's <c>Sum()</c> or <c>Sum(selector)</c> (Z9).</summary>
+    ViewSum,
+
+    /// <summary>A parallel view's <c>Any(test)</c> (Z9).</summary>
+    ViewAny,
+
+    /// <summary>A parallel view's <c>All(test)</c> (Z9).</summary>
+    ViewAll,
+
+    /// <summary>A parallel view's <c>Aggregate</c>, in a list's two forms (Z9, X12).</summary>
+    ViewAggregate,
+
+    /// <summary>A parallel view's <c>Min()</c> or <c>Min(selector)</c>, a <c>T?</c>, <c>null</c> for a view with no items (Z9).</summary>
+    ViewMin,
+
+    /// <summary>A parallel view's <c>Max()</c> or <c>Max(selector)</c>, a <c>T?</c>, <c>null</c> for a view with no items (Z9).</summary>
+    ViewMax,
 
     /// <summary>A string's <c>Contains</c>, <c>StartsWith</c>, <c>EndsWith</c> or <c>IndexOf</c>, of a <c>string</c> or of a <c>char</c>, which the argument's type names (X1).</summary>
     StringSearch,
@@ -143,6 +239,9 @@ public enum CallKind
     /// <summary><c>File.ReadAll(path)</c> (S6).</summary>
     FileReadAll,
 
+    /// <summary><c>File.ReadAllLines(path)</c> (S29), the standard library's <c>FileReadAllLines</c>.</summary>
+    FileReadAllLines,
+
     /// <summary><c>File.WriteAll(path, bytes)</c> (S6).</summary>
     FileWriteAll,
 
@@ -191,6 +290,54 @@ public enum CallKind
     /// <summary>A file's <c>Lines()</c>, the collection of a <c>for</c> loop (S16).</summary>
     FileLines,
 
+    /// <summary><c>Stdin.Lines()</c>, the collection of a <c>for</c> loop (S22).</summary>
+    StdinLines,
+
+    /// <summary><c>Stdin.Read(mut into, max)</c> (S22).</summary>
+    StdinRead,
+
+    /// <summary><c>Stdin.ReadLine()</c> (S22).</summary>
+    StdinReadLine,
+
+    /// <summary><c>Stdin.ReadAll()</c> (S22).</summary>
+    StdinReadAll,
+
+    /// <summary><c>Command.New(program)</c> (S17).</summary>
+    CommandNew,
+
+    /// <summary><c>c.Arg(x)</c>, <c>c.Dir(path)</c>, <c>c.Env(name, value)</c>, <c>c.EnvRemove(name)</c> and <c>c.EnvClear()</c>, each a member of strings (S17).</summary>
+    CommandAdd,
+
+    /// <summary><c>c.Args(list)</c> (S17).</summary>
+    CommandArgs,
+
+    /// <summary><c>c.Stdin(s)</c>, <c>c.Stdout(s)</c> and <c>c.Stderr(s)</c> (S17).</summary>
+    CommandStream,
+
+    /// <summary><c>c.Input(bytes)</c> (S19).</summary>
+    CommandInput,
+
+    /// <summary><c>c.Timeout(d)</c> (S20).</summary>
+    CommandTimeout,
+
+    /// <summary><c>c.Output()</c> (S18).</summary>
+    CommandOutput,
+
+    /// <summary><c>c.Status()</c> (S18).</summary>
+    CommandStatus,
+
+    /// <summary><c>c.Spawn()</c> (S19).</summary>
+    CommandSpawn,
+
+    /// <summary><c>child.Wait()</c> (S19).</summary>
+    ChildWait,
+
+    /// <summary><c>child.WaitWithOutput()</c> (S19).</summary>
+    ChildWaitWithOutput,
+
+    /// <summary><c>child.Kill()</c> (S19).</summary>
+    ChildKill,
+
     /// <summary><c>TcpListener.Bind(address)</c> (S9).</summary>
     TcpBind,
 
@@ -224,6 +371,12 @@ public enum CallKind
     /// <summary><c>Environment.Variable(name)</c> (S14).</summary>
     EnvironmentVariable,
 
+    /// <summary><c>Environment.Exit(code)</c> (S23).</summary>
+    EnvironmentExit,
+
+    /// <summary><c>Environment.Sleep(time)</c> (S28).</summary>
+    EnvironmentSleep,
+
     /// <summary><c>Sha256.Hash(bytes)</c>, <c>Md5.Hash(bytes)</c> or <c>Crc32.Hash(bytes)</c> (H1); <see cref="CallInfo.Target"/> is the hasher's type.</summary>
     Hash,
 
@@ -235,6 +388,9 @@ public enum CallKind
 
     /// <summary><c>Hex.Decode(s)</c> (H7), the bytes of the digits or the case <c>HexError</c>.</summary>
     HexDecode,
+
+    /// <summary><c>Regex.New(pattern)</c> (G3): a <c>Regex</c> where the pattern is a literal the checker read, else <c>Regex | RegexError</c>.</summary>
+    RegexNew,
 
     /// <summary><c>Sha256.New()</c>, <c>Md5.New()</c> or <c>Crc32.New()</c> (H3); <see cref="CallInfo.Target"/> is the hasher's type.</summary>
     HasherNew,
@@ -259,6 +415,32 @@ public enum CallKind
 
     /// <summary>An intrinsic of a class under <c>X86</c> or <c>Arm</c>, or a lane operation of a vector (R18); <see cref="CallInfo.Intrinsic"/> is the one picked, and <see cref="CallInfo.Target"/> the vector a lane operation is called on.</summary>
     Intrinsic,
+
+    /// <summary>
+    /// U4: a call of an actor's <c>pub</c> method through its reference, <c>c.Get()</c>, a message whose caller waits for its result;
+    /// <see cref="CallInfo.Function"/> is the method picked (F13), and <see cref="CallInfo.Target"/> the <see cref="ActorType"/> the
+    /// value before the dot has.
+    /// </summary>
+    ActorCall,
+
+    /// <summary>
+    /// U6, U11: the call after <c>send</c>, a message no one waits for: <c>send c.Add(1)</c> through a reference, or
+    /// <c>send Add(1)</c> and <c>send this.Add(1)</c> of the actor's own method inside it; <see cref="CallInfo.Function"/> is the method
+    /// picked, and <see cref="CallInfo.Target"/> the <see cref="ActorType"/> of the actor that receives it.
+    /// </summary>
+    ActorSend,
+
+    /// <summary>
+    /// J14: the call the template of <c>retry</c> makes of <c>RetryCount</c>, a function of <c>std/</c> with no <c>pub</c>, lowered where it
+    /// stands: a count under 1 is <c>retry-count</c> at the use's line; <see cref="CallInfo.Function"/> is that function.
+    /// </summary>
+    RetryCount,
+
+    /// <summary>
+    /// J15: the call the template of <c>every</c> makes of <c>EveryInterval</c>, a function of <c>std/</c> with no <c>pub</c> (J14), lowered where
+    /// it stands: an interval of zero or less is <c>every-interval</c> at the use's line; <see cref="CallInfo.Function"/> is that function.
+    /// </summary>
+    EveryInterval,
 }
 
 /// <summary>
@@ -286,6 +468,12 @@ public sealed record CallInfo(
 
     /// <summary>The nanoseconds of one unit of the count a call of <see cref="CallKind.TimeFrom"/> takes (T38).</summary>
     public long TimeScale { get; init; }
+
+    /// <summary>
+    /// U51: a message of <see cref="CallKind.ActorCall"/> or <see cref="CallKind.ActorSend"/> addressed by the name of a <c>per node</c>
+    /// actor, <c>Cache.Get(1)</c>, whose one actor the call finds, or starts (U52), before its arguments run (U51).
+    /// </summary>
+    public bool ByName { get; init; }
 }
 
 /// <summary>
@@ -295,8 +483,50 @@ public sealed record CallInfo(
 /// </summary>
 public sealed record LogSite(int Level, string? Category, IReadOnlyList<string> Fields);
 
+/// <summary>
+/// Y6: a <c>check</c> as the checker read it: the condition's text as the parser kept it (F10), and where the condition, its parentheses
+/// passed over, is one of the six comparisons whose two sides show their values as <c>Checker.Shows</c> reads them, each a value with a
+/// text (A2 to A15) that holds no raw pointer and no C function value and reaches no <c>Text()</c> without <c>pub</c> (A9, A15), that
+/// comparison with the type of each side, the values its failure shows; null for any other condition, whose failure shows its text alone.
+/// </summary>
+public sealed record Assertion(string Text, BinaryExpression? Comparison, KurzType? Left, KurzType? Right);
+
 /// <summary>A lambda as the checker read it: its parameters, the variables of the functions around it that it reads (F11, F15) and its type.</summary>
 public sealed record LambdaInfo(IReadOnlyList<VariableSymbol> Parameters, IReadOnlyList<VariableSymbol> Captures, FunctionType Type);
+
+/// <summary>
+/// U46, U47: an <c>attempt</c> as the checker read it: the lambda of no parameter its block is read as, the union of its value, the
+/// block's value then <c>Crashed</c> of its <c>Reason</c>, each field of the class whose code runs it that the block names, with the
+/// variable the block reads it through, which the field's value is taken into at the block's start, and <c>this</c> of that code, which
+/// they are read from, null where the block names no field, and the variables around it that the block takes with <c>move</c>, each of
+/// which ends where it starts (U47 with Z5; the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow Z5"), none in the body of a
+/// <c>retry</c>, which takes a copy for each run (AM4, "A copy for each run").
+/// </summary>
+public sealed record AttemptInfo(LambdaExpression Lambda, UnionType Type, IReadOnlyList<(VariableSymbol Variable, FieldSymbol Field)> Fields, VariableSymbol? This, IReadOnlyList<VariableSymbol> Taken);
+
+/// <summary>
+/// Z1, Z5: a statement of a <c>parallel</c> block as the checker read it, which runs as the block of an <c>attempt</c> runs: the
+/// variables from before the block it reads, in the order of their first read, which it takes as copies (section 6, "Copy in, take
+/// over out"), the variables it declares at its own level, which stand after the block (Z2), and those of its captures it takes with
+/// <c>move</c>, whose instance the language hands it with no copy (Z5; section 6, "Reads and memory", the owner, 2026-12-03, issue 717,
+/// comment 7372016977, "No copy, as Rust"), which the build copies where an actor runs the code around the block, in the code of an
+/// actor and in the code of a statement, a block nested in a statement and a function a statement calls among it, a limit of this build
+/// (Z5).
+/// </summary>
+public sealed record ParallelStatement(IReadOnlyList<VariableSymbol> Captures, IReadOnlyList<VariableSymbol> Declares, IReadOnlySet<VariableSymbol> Moves);
+
+/// <summary>
+/// N5: the value a call after <c>?.</c> or <c>?[</c> is called on, the value of <paramref name="Of"/>'s case other than <c>null</c>,
+/// which the chain reads only where it did not stop: no text writes it, and only the call a chain's call is read as names it.
+/// </summary>
+internal sealed record ChainValue(int Line, Expression Of) : Expression(Line);
+
+/// <summary>
+/// N5: a call after <c>?.</c> or <c>?[</c>, read as <paramref name="Call"/>, the same call on <paramref name="Receiver"/>, which runs
+/// only where the chain did not stop; <paramref name="Result"/> is that call's own type, which the chain makes nullable, and
+/// <paramref name="Place"/> whether the call changes the value it is called on, in the place the chain names (M5).
+/// </summary>
+internal sealed record ChainCall(CallExpression Call, ChainValue Receiver, KurzType Result, bool Place);
 
 /// <summary>
 /// What the checker found out about a program, by node, for a code generator: the type and constant
@@ -315,7 +545,9 @@ public sealed class SemanticModel
     private readonly Dictionary<NameExpression, VariableSymbol> names = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<NameExpression, FunctionSymbol> functionNames = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, VariableSymbol> declarations = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<VariableSymbol, object> declaringNodes = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<CallExpression, CallInfo> calls = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<CallExpression, IReadOnlyDictionary<string, (Constant Value, KurzType Type)>> foldedBodies = new(ReferenceEqualityComparer.Instance);
     private readonly List<FunctionSymbol> copies = [];
     private readonly Dictionary<FunctionSymbol, List<FunctionSymbol>> copiesOf = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<FunctionSymbol> readers = new(ReferenceEqualityComparer.Instance);
@@ -324,12 +556,29 @@ public sealed class SemanticModel
     private readonly Dictionary<CallExpression, CallExpression?> made = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<AssignOrDeclare, VariableSymbol> assignments = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<LambdaExpression, LambdaInfo> lambdas = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<AttemptExpression, AttemptInfo> attempts = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<LambdaExpression> attemptLambdas = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Block, IReadOnlyList<ParallelStatement>> parallels = new(ReferenceEqualityComparer.Instance);
+    private readonly List<KurzType> crashReasons = [];
     private readonly HashSet<Expression> heldCopies = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<Expression> copied = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<Expression> waitingArguments = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Expression, LambdaExpression> crossingLambdas = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<Expression> moves = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<VariableSymbol> movedVariables = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<ForInStatement> takingLoops = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<LoopName, ForInStatement> secondNames = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Statement, int> jumpDepths = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypePattern, KurzType> patterns = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<FunctionDeclaration, FunctionSymbol> functions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<ExternFunction, FunctionSymbol> cFunctions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypeDeclaration, DataSymbol> dataTypes = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<TypeDeclaration, UnionSymbol> unions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<MemberAccess, KurzType> chainMembers = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<CallExpression, ChainCall> chainCalls = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<TestDeclaration, FunctionSymbol> tests = new(ReferenceEqualityComparer.Instance);
+    private readonly List<TestDeclaration> testOrder = [];
+    private readonly Dictionary<AssertionStatement, Assertion> assertions = new(ReferenceEqualityComparer.Instance);
 
     // K7: a read of a property, `h.Count` or `Count` inside its class, by the call of its method that the read is
     private readonly Dictionary<Expression, CallExpression> propertyReads = new(ReferenceEqualityComparer.Instance);
@@ -337,6 +586,7 @@ public sealed class SemanticModel
     private readonly HashSet<MemberAccess> monotonicReads = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<CallExpression, LogSite> logSites = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Expression, StaticFieldSymbol> staticFields = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<NameExpression, DeclaredNameSymbol> declaredNames = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<MemberAccess, IntrinsicClass> supportTests = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Node, IReadOnlyList<IntrinsicClass>> guards = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypeDeclaration, ClassSymbol> classes = new(ReferenceEqualityComparer.Instance);
@@ -358,6 +608,9 @@ public sealed class SemanticModel
     /// <summary>The type of an expression, and its value where it is a constant; for a call that stands as a value, its success (O2).</summary>
     public Typed TypeOf(Expression expression) => types.TryGetValue(expression, out var t) ? t : throw Missing("expression", expression.Line);
 
+    /// <summary>The type of an expression the checker read, null for one it did not reach.</summary>
+    internal Typed? TryTypeOf(Expression expression) => types.GetValueOrDefault(expression);
+
     /// <summary>Whether the checker typed the expression.</summary>
     public bool HasType(Expression expression) => types.ContainsKey(expression);
 
@@ -373,12 +626,18 @@ public sealed class SemanticModel
     /// <summary>Whether the name means a function where it stands for no variable.</summary>
     public bool IsFunctionName(NameExpression name) => functionNames.ContainsKey(name);
 
+    /// <summary>Every name the checker read in the file as a function where it stands for no variable, with that function, in no order (R11, R17).</summary>
+    internal IEnumerable<(NameExpression Name, FunctionSymbol Function)> FunctionNames => functionNames.Select(p => (p.Key, p.Value));
+
     /// <summary>
     /// The variable a declaration makes: a <see cref="VariableDeclaration"/> (a local, or state outside a function, R13), an
     /// <see cref="AssignOrDeclare"/> that declares, a <see cref="ForInStatement"/>, a <see cref="Parameter"/> of a function or a
     /// lambda, or a <see cref="TypePattern"/> with a binding.
     /// </summary>
     public VariableSymbol DeclarationOf(object node) => declarations.TryGetValue(node, out var v) ? v : throw Missing("declaration", (node as Node)?.Line ?? (node as Parameter)?.Line ?? 0);
+
+    /// <summary>The declaration that made the variable, <see cref="DeclarationOf"/> read the other way, or null for one no declaration made.</summary>
+    public object? DeclaringNode(VariableSymbol variable) => declaringNodes.TryGetValue(variable, out var node) ? node : null;
 
     /// <summary>Whether the node declares a variable: an <see cref="AssignOrDeclare"/> that assigns does not.</summary>
     public bool Declares(object node) => declarations.ContainsKey(node);
@@ -390,6 +649,16 @@ public sealed class SemanticModel
 
     /// <summary>The call's record, null where the checker kept none.</summary>
     internal CallInfo? TryCallOf(CallExpression call) => calls.GetValueOrDefault(call);
+
+    /// <summary>
+    /// J12, D16: the constant each field of the body of the <c>data</c> value the call makes folds to, by the field's name, with the type
+    /// its initializer reads it in, for a value a list keywords fill lays out as data; empty for a call the checker folded no body of.
+    /// </summary>
+    public IReadOnlyDictionary<string, (Constant Value, KurzType Type)> FoldedBodyOf(CallExpression call) => foldedBodies.GetValueOrDefault(call) ?? new Dictionary<string, (Constant, KurzType)>();
+
+    internal bool HasFoldedBody(CallExpression call) => foldedBodies.ContainsKey(call);
+
+    internal void RecordFoldedBody(CallExpression call, IReadOnlyDictionary<string, (Constant Value, KurzType Type)> fields) => foldedBodies[call] = fields;
 
     /// <summary>Every call the checker read in the file, with its record, in no order: R9 reads a type parameter a lambda captures through their type arguments, and reports a ring at the call that gives one.</summary>
     internal IEnumerable<(CallExpression Call, CallInfo Info)> Calls => calls.Select(p => (p.Key, p.Value));
@@ -421,11 +690,33 @@ public sealed class SemanticModel
 
     public LambdaInfo LambdaOf(LambdaExpression lambda) => lambdas.TryGetValue(lambda, out var l) ? l : throw Missing("lambda", lambda.Line);
 
-    /// <summary>Every lambda the checker read in the file, with what it captures (F15), in no order: R9 judges a field of a function type by them.</summary>
-    internal IEnumerable<(LambdaExpression Lambda, LambdaInfo Info)> Lambdas => lambdas.Select(p => (p.Key, p.Value));
+    /// <summary>
+    /// Every lambda the checker read in the file, with what it captures (F15), in no order: R9 judges a field of a function type by them.
+    /// The block of an <c>attempt</c>, read as a lambda, is none of them: no value of the program holds it, and no call of a function value
+    /// runs it (U46).
+    /// </summary>
+    internal IEnumerable<(LambdaExpression Lambda, LambdaInfo Info)> Lambdas => lambdas.Where(p => !attemptLambdas.Contains(p.Key)).Select(p => (p.Key, p.Value));
 
     /// <summary>Whether the checker read the lambda.</summary>
     public bool HasLambda(LambdaExpression lambda) => lambdas.ContainsKey(lambda);
+
+    /// <summary>U46, U47: whether the lambda is the block of an <c>attempt</c>, which holds what it captures in its environment alone.</summary>
+    public bool IsAttemptLambda(LambdaExpression lambda) => attemptLambdas.Contains(lambda);
+
+    /// <summary>U46: the <c>attempt</c> as the checker read it.</summary>
+    public AttemptInfo AttemptOf(AttemptExpression attempt) => attempts.TryGetValue(attempt, out var a) ? a : throw Missing("attempt", attempt.Line);
+
+    /// <summary>Whether the checker read the <c>attempt</c>.</summary>
+    public bool HasAttempt(AttemptExpression attempt) => attempts.ContainsKey(attempt);
+
+    /// <summary>Z1: the statements of the <c>parallel</c> block as the checker read them, in the order they are written.</summary>
+    public IReadOnlyList<ParallelStatement> ParallelOf(Block block) => parallels.TryGetValue(block, out var p) ? p : throw Missing("parallel block", block.Line);
+
+    /// <summary>
+    /// U30: the <c>Reason</c> of each block of <c>on crash</c> the checker read, in the order it read them, whose cases a <c>throw</c> names
+    /// to the runtime for the copy into the supervisor's heap; none where the file holds no such block.
+    /// </summary>
+    public IReadOnlyList<KurzType> CrashReasons => crashReasons;
 
     /// <summary>
     /// Whether the expression is a read of a copied type that its expression still holds when something changes the place it was
@@ -434,21 +725,98 @@ public sealed class SemanticModel
     /// </summary>
     public bool IsHeldCopy(Expression expression) => heldCopies.Contains(expression);
 
+    /// <summary>U12: whether the expression is an argument of a call that is no message, written after <c>copy</c>, whose value is a deep copy (Q6 of comment 6896192351).</summary>
+    public bool IsCopied(Expression expression) => copied.Contains(expression);
+
+    /// <summary>
+    /// U4, U17: whether the expression is an argument of a message or of a <c>spawn</c> that runs a call as it is evaluated, a call that can
+    /// wait and so let other messages run, a crash of the message's callee among them, as the checker reads every call (<c>Checker.Calls</c>,
+    /// the reading behind M7's count of a read of a <c>mut</c> parameter); the emitter builds a message in a heap of its own where any
+    /// argument is such (<c>Emitter.EmitMessage</c>), and lists the heap of a <c>spawn</c> with its builder where such an argument is
+    /// evaluated after that heap is made (<c>Emitter.EmitActorSpawn</c>).
+    /// </summary>
+    public bool CanWait(Expression argument) => waitingArguments.Contains(argument);
+
+    /// <summary>
+    /// U12: the lambda the checker saw for a function value that crosses into an actor as the argument <paramref name="expression"/>, whose
+    /// environment the crossing copies with what it captures (the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share big
+    /// unbuilt"); null for any other expression.
+    /// </summary>
+    public LambdaExpression? CrossingLambda(Expression expression) => crossingLambdas.GetValueOrDefault(expression);
+
+    /// <summary>U12: whether the expression is an argument written after <c>move</c> that the check of what it ends passed (section 6), which the code generator passes copying nothing.</summary>
+    public bool IsMove(Expression expression) => moves.Contains(expression);
+
+    /// <summary>U12: whether a <c>move</c> names the variable, whose place the code generator empties at the move and lets go of through a test for the empty value, as rustc keeps a drop flag (comment 6897444564).</summary>
+    public bool IsMoved(VariableSymbol variable) => movedVariables.Contains(variable);
+
+    /// <summary>U12: whether the loop's body moves its variable, so that the loop takes its list (the owner, 2026-11-15, #519, comment 6897778812, Q1 (b)).</summary>
+    public bool TakesItsList(ForInStatement loop) => takingLoops.Contains(loop);
+
+    /// <summary>The loop that declares the variable, by its first name or by its second (C6), or null for a variable no loop declares.</summary>
+    public ForInStatement? LoopOf(VariableSymbol variable) => variable.Kind != VariableKind.Loop ? null : DeclaringNode(variable) switch
+    {
+        ForInStatement f => f,
+        LoopName second => secondNames.GetValueOrDefault(second),
+        _ => null,
+    };
+
+    /// <summary>
+    /// C12: how many loops a <c>break</c> or a <c>continue</c> crosses before the loop it leaves or goes on with, which its label names:
+    /// 0 for the loop around it, which a jump without a label takes. A jump with a label that the checker did not count throws, as any
+    /// node it did not read does, so that a path it missed fails where it is read and is not lowered as a jump to the loop around it.
+    /// </summary>
+    public int JumpDepth(Statement jump) => jumpDepths.TryGetValue(jump, out var depth) ? depth
+        : jump is BreakStatement { Label: not null } or ContinueStatement { Label: not null } ? throw Missing("jump with a label", jump.Line)
+        : 0;
+
+    /// <summary>The arguments written after <c>move</c> that the check passed, for a reader of the model.</summary>
+    public IReadOnlyCollection<Expression> Moves => moves;
+
+    /// <summary>The loops that take their lists (<see cref="TakesItsList"/>).</summary>
+    public IReadOnlyCollection<ForInStatement> TakingLoops => takingLoops;
+
+    /// <summary>The variables a <c>move</c> names, for a reader of the model.</summary>
+    public IReadOnlyCollection<VariableSymbol> MovedVariables => movedVariables;
+
     /// <summary>The type an arm's pattern names (C4, O5).</summary>
     public KurzType PatternTypeOf(TypePattern pattern) => patterns.TryGetValue(pattern, out var t) ? t : throw Missing("pattern", pattern.Line);
 
     public FunctionSymbol FunctionOf(FunctionDeclaration declaration) => functions.TryGetValue(declaration, out var f) ? f : throw Missing($"function `{declaration.Name}`", declaration.Line);
+
+    /// <summary>Whether the checker read the function's declaration in this file, and made its symbol.</summary>
+    internal bool HasFunction(FunctionDeclaration declaration) => functions.ContainsKey(declaration);
+
+    /// <summary>The symbol of every function the checker read in this file, the methods of its classes and the copies of T33 among them.</summary>
+    internal IEnumerable<FunctionSymbol> Functions => functions.Values;
 
     /// <summary>The symbol of a declaration of a block of C functions (R16).</summary>
     public FunctionSymbol CFunctionOf(ExternFunction declaration) => cFunctions.TryGetValue(declaration, out var f) ? f : throw Missing($"C function `{declaration.Name}`", declaration.Line);
 
     public DataSymbol DataTypeOf(TypeDeclaration declaration) => dataTypes.TryGetValue(declaration, out var d) ? d : throw Missing($"type `{declaration.Name}`", declaration.Line);
 
+    /// <summary>The symbol of every data type the file declares.</summary>
+    internal IEnumerable<DataSymbol> DataTypes => dataTypes.Values;
+
+    /// <summary>The symbol of a declaration of a named union (D22).</summary>
+    public UnionSymbol UnionOf(TypeDeclaration declaration) => unions.TryGetValue(declaration, out var u) ? u : throw Missing($"union `{declaration.Name}`", declaration.Line);
+
+    /// <summary>The symbol of every named union the file declares (D22).</summary>
+    internal IEnumerable<UnionSymbol> Unions => unions.Values;
+
+    /// <summary>The statements of the file's top level, in their order: the code of the root actor (O6), declarations among them.</summary>
+    internal IReadOnlyList<Statement> TopLevel { get; private set; } = [];
+
+    internal void RecordTopLevel(IReadOnlyList<Statement> statements) => TopLevel = statements;
+
     /// <summary>
     /// Whether the member is read in a chain of <c>?.</c> (N5): it is read only where the chain did not stop, from the value of the type
     /// the type of its target makes nullable, and <paramref name="member"/> is its own type, which <see cref="TypeOf"/> gives nullable.
     /// </summary>
     public bool IsChainMember(MemberAccess access, out KurzType member) => chainMembers.TryGetValue(access, out member!);
+
+    /// <summary>Whether the call stands after <c>?.</c> or <c>?[</c> (N5), and the call it is read as.</summary>
+    internal bool IsChainCall(CallExpression call, out ChainCall chain) => chainCalls.TryGetValue(call, out chain!);
 
     /// <summary>
     /// K7: the call a read of a property is, <c>h.Count</c> or <c>Count</c> inside its class, whose callee is the read itself and which
@@ -470,14 +838,90 @@ public sealed class SemanticModel
     public LogSite LogSiteOf(CallExpression call) => logSites.TryGetValue(call, out var site) ? site : throw Missing("log call", call.Line);
 
     /// <summary>Whether the file holds a log call the checker read, so that the program reads <c>KURZ_LOG</c> at its start (P4).</summary>
-    public bool HasLogSites => logSites.Count > 0;
+    public bool HasLogSites => logSites.Keys.Any(c => !standIns.Contains(c));
+
+    /// <summary>Whether the file holds a <c>spawn</c> the checker read, whose actor's crash writes a log line, so that the program reads <c>KURZ_LOG</c> at its start (P4, U24).</summary>
+    public bool Spawns => calls.Any(p => !standIns.Contains(p.Key) && p.Value.Kind == CallKind.ClassNew && p.Value.Target is ClassType { Symbol.IsActor: true });
+
+    /// <summary>Whether the file holds a <c>parallel</c> block of two or more statements, a form that splits its work, whose statements run on the worker threads, so that the program reads <c>KURZ_THREADS</c> at its start (Z1, U35).</summary>
+    public bool Splits => parallels.Any(p => !standInBlocks.Contains(p.Key) && p.Value.Count > 1);
+
+    /// <summary>Whether the file holds a call on <c>Stdin</c> the checker read, so that the program declares the handle of its standard input (S22).</summary>
+    public bool ReadsStdin => calls.Any(p => !standIns.Contains(p.Key) && p.Value.Kind is CallKind.StdinLines or CallKind.StdinRead or CallKind.StdinReadLine or CallKind.StdinReadAll);
 
     internal void RecordLogSite(CallExpression call, LogSite site) => logSites[call] = site;
+
+    private readonly HashSet<CallExpression> standIns = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// J2: a call of the copy of a template that the checker reads where its keyword is declared, code no program runs, so that it sets
+    /// none of <see cref="HasLogSites"/>, <see cref="Spawns"/> and <see cref="ReadsStdin"/>, while a use of the keyword, which runs its
+    /// expansion, sets them: the check of <c>std/</c> reads <c>every</c>'s template, whose job is an actor, and a program that uses no
+    /// <c>every</c> reads no <c>KURZ_THREADS</c> and no <c>KURZ_LOG</c> for it.
+    /// </summary>
+    internal void RecordStandIn(CallExpression call) => standIns.Add(call);
+
+    private readonly HashSet<Block> standInBlocks = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>J2: a <c>parallel</c> block of such a copy, which sets no <see cref="Splits"/>, while one of a use's expansion sets it.</summary>
+    internal void RecordStandIn(Block block) => standInBlocks.Add(block);
+
+    private readonly HashSet<CallExpression> rootJobs = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// J15: the construction of the job of a use of <c>every</c>, which its template spawns, the root its supervisor wherever the code
+    /// that spawns it runs, the child of an <c>attempt</c> among it, so that the job outlives that child (record section 10, the owner,
+    /// 2026-12-03, issue 39, comment 7372074277, B1, "Root's job"; <c>Emitter.EmitActorSpawn</c>), and the child of a statement of a
+    /// <c>parallel</c> block too (assumed: the build's reading, which B1's question, on the block of an <c>attempt</c> and a keyword's
+    /// template, did not name).
+    /// </summary>
+    internal void RecordRootJob(CallExpression construction) => rootJobs.Add(construction);
+
+    /// <summary>J15: whether <paramref name="construction"/> builds such a job (<see cref="RecordRootJob"/>).</summary>
+    public bool IsRootJob(CallExpression construction) => rootJobs.Contains(construction);
 
     /// <summary>K18: whether the expression, a name inside the class or <c>T.F</c>, reads a <c>static</c> field, whose constant a read gives.</summary>
     public bool IsStaticField(Expression read, out StaticFieldSymbol field) => staticFields.TryGetValue(read, out field!);
 
     internal void RecordStaticField(Expression read, StaticFieldSymbol field) => staticFields[read] = field;
+
+    /// <summary>J17: whether the name reads a name a use at the top level of a file declares, whose constant a read gives.</summary>
+    public bool IsDeclaredName(Expression read, out DeclaredNameSymbol name)
+    {
+        name = null!;
+        return read is NameExpression n && declaredNames.TryGetValue(n, out name!);
+    }
+
+    internal void RecordDeclaredName(NameExpression read, DeclaredNameSymbol name) => declaredNames[read] = name;
+
+    private readonly List<(Block Use, IReadOnlyList<(DeclaredNameSymbol Name, VariableSymbol Variable)> Names)> makings = [];
+    private readonly List<CacheSymbol> caches = [];
+    private readonly Dictionary<CachedExpression, CacheSymbol> cachedUses = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<CallExpression, CacheSymbol> cacheCalls = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>J16: every cache the file declares and the checker took, in the order of the file, which the program's start opens.</summary>
+    public IReadOnlyList<CacheSymbol> Caches => caches;
+
+    /// <summary>J16: the cache a <c>cached</c> use reads.</summary>
+    public CacheSymbol CacheOf(CachedExpression use) => cachedUses.TryGetValue(use, out var cache) ? cache : throw Missing("cached", use.Line);
+
+    /// <summary>J16: the cache whose <c>Remove</c> or <c>Clear</c> the call is (<see cref="CallKind.CacheRemove"/>, <see cref="CallKind.CacheClear"/>).</summary>
+    public CacheSymbol CacheOf(CallExpression call) => cacheCalls.TryGetValue(call, out var cache) ? cache : throw Missing("cache call", call.Line);
+
+    internal void RecordCache(CacheSymbol cache) => caches.Add(cache);
+
+    internal void RecordCached(CachedExpression use, CacheSymbol cache) => cachedUses[use] = cache;
+
+    internal void RecordCacheCall(CallExpression call, CacheSymbol cache) => cacheCalls[call] = cache;
+
+    /// <summary>
+    /// J17: each use at the top level whose code makes its names, in the order of the uses, with each name and the variable its code
+    /// declares, which the emitter runs once before the top-level code (Q41, Q54, Q55, Q60).
+    /// </summary>
+    public IReadOnlyList<(Block Use, IReadOnlyList<(DeclaredNameSymbol Name, VariableSymbol Variable)> Names)> Makings => makings;
+
+    internal void RecordMaking(Block use, IReadOnlyList<(DeclaredNameSymbol Name, VariableSymbol Variable)> names) => makings.Add((use, names));
+
     /// <summary>Every test of a class's <c>IsSupported</c> the checker read, with its class (R18).</summary>
     public IEnumerable<(MemberAccess Access, IntrinsicClass Class)> SupportTests => supportTests.Select(p => (p.Key, p.Value));
 
@@ -520,7 +964,11 @@ public sealed class SemanticModel
 
     internal void RecordFunctionName(NameExpression name, FunctionSymbol function) => functionNames[name] = function;
 
-    internal void RecordDeclaration(object node, VariableSymbol variable) => declarations[node] = variable;
+    internal void RecordDeclaration(object node, VariableSymbol variable)
+    {
+        declarations[node] = variable;
+        declaringNodes[variable] = node;
+    }
 
     internal void RecordCall(CallExpression call, CallInfo info) => calls[call] = info;
 
@@ -547,17 +995,77 @@ public sealed class SemanticModel
 
     internal void RecordLambda(LambdaExpression lambda, LambdaInfo info) => lambdas[lambda] = info;
 
+    internal void RecordAttempt(AttemptExpression attempt, AttemptInfo info) => attempts[attempt] = info;
+
+    internal void RecordAttemptLambda(LambdaExpression lambda) => attemptLambdas.Add(lambda);
+
+    internal void RecordParallel(Block block, IReadOnlyList<ParallelStatement> statements) => parallels[block] = statements;
+
+    internal void RecordCrashReason(KurzType reason) => crashReasons.Add(reason);
+
     internal void RecordHeldCopy(Expression expression) => heldCopies.Add(expression);
+
+    internal void RecordCopied(Expression expression) => copied.Add(expression);
+
+    internal void RecordWaitingArgument(Expression argument) => waitingArguments.Add(argument);
+
+    internal void RecordCrossingLambda(Expression expression, LambdaExpression lambda) => crossingLambdas[expression] = lambda;
+
+    /// <summary>A <c>move</c> of <paramref name="value"/>; the loop of a variable it names takes its list, but where the block of an <c>attempt</c> that took a copy of the variable moves that <paramref name="copy"/> (J14, U47).</summary>
+    internal void RecordMove(Expression value, VariableSymbol? variable, bool copy = false)
+    {
+        moves.Add(value);
+        if (variable is not null)
+        {
+            movedVariables.Add(variable);
+            if (!copy && LoopOf(variable) is { } loop)
+            {
+                takingLoops.Add(loop);
+            }
+        }
+    }
+
+    /// <summary>Z5, U47: a variable a statement of a <c>parallel</c> block or the block of an <c>attempt</c> takes with <c>move</c>, whose place the block empties (<see cref="IsMoved"/>).</summary>
+    internal void RecordTaken(VariableSymbol variable) => movedVariables.Add(variable);
+
+    internal void RecordSecondName(ForInStatement loop) => secondNames[loop.Second!] = loop;
+
+    internal void RecordJumpDepth(Statement jump, int depth) => jumpDepths[jump] = depth;
 
     internal void RecordPattern(TypePattern pattern, KurzType type) => patterns[pattern] = type;
 
     internal void RecordFunction(FunctionDeclaration declaration, FunctionSymbol symbol) => functions[declaration] = symbol;
 
+    /// <summary>
+    /// Y1, Y5: the function a test's body is checked as, with no parameter and a <c>void</c> result, its declaration the test's line, a name
+    /// <c>test "name"</c> and the test's block as its body, which no call can name; <see cref="FunctionOf"/> gives it too, by that declaration.
+    /// </summary>
+    public FunctionSymbol TestOf(TestDeclaration test) => tests.TryGetValue(test, out var f) ? f : throw Missing("test", test.Line);
+
+    /// <summary>Y2: the tests of the file the checker read, in the order of the file, the cluster test's (Y8) not among them.</summary>
+    public IReadOnlyList<TestDeclaration> Tests => testOrder;
+
+    internal void RecordTest(TestDeclaration test, FunctionSymbol symbol)
+    {
+        tests[test] = symbol;
+        testOrder.Add(test);
+        functions[symbol.Declaration!] = symbol;
+    }
+
+    /// <summary>Y6: a <c>check</c> the checker read, with its text and the comparison whose two sides its failure shows.</summary>
+    public Assertion AssertionOf(AssertionStatement check) => assertions.TryGetValue(check, out var a) ? a : throw Missing("check", check.Line);
+
+    internal void RecordAssertion(AssertionStatement check, Assertion assertion) => assertions[check] = assertion;
+
     internal void RecordCFunction(ExternFunction declaration, FunctionSymbol symbol) => cFunctions[declaration] = symbol;
 
     internal void RecordDataType(TypeDeclaration declaration, DataSymbol symbol) => dataTypes[declaration] = symbol;
 
+    internal void RecordUnion(TypeDeclaration declaration, UnionSymbol symbol) => unions[declaration] = symbol;
+
     internal void RecordChainMember(MemberAccess access, KurzType member) => chainMembers[access] = member;
+
+    internal void RecordChainCall(CallExpression call, ChainCall chain) => chainCalls[call] = chain;
 
     internal void RecordPropertyRead(Expression read, CallExpression call) => propertyReads[read] = call;
 
@@ -567,8 +1075,26 @@ public sealed class SemanticModel
     /// <summary>The classes of the file, in the order they are declared.</summary>
     public IEnumerable<ClassSymbol> Classes => classes.Values;
 
-    /// <summary>The variable that holds a method's instance, <c>this</c> (K7).</summary>
-    public VariableSymbol ThisOf(FunctionSymbol method) => receivers.TryGetValue(method, out var v) ? v : throw Missing($"`this` of `{method.Name}`", method.Line);
+    /// <summary>
+    /// K21: the direct descendants of a <c>closed</c> type, whose arms cover it (O8): of a class, the classes of the file that name it as
+    /// their base; of a <c>data</c> type, the <c>data</c> types that do; of an interface, the classes and actors that name it among their
+    /// interfaces, the classes an <c>impl</c> block of it is for, and the interfaces that extend it; null for a type that is not
+    /// <c>closed</c>. A type derived from a direct descendant is that descendant's to cover, as C# 15 reads <c>closed</c>, which does not
+    /// pass on to a derived type.
+    /// </summary>
+    public IReadOnlyList<KurzType>? DirectDescendants(KurzType type) => type switch
+    {
+        ClassType { Symbol.IsClosed: true } k => [.. Classes.Where(c => ReferenceEquals(c.Base, k.Symbol)).Select(c => (KurzType)new ClassType(c))],
+        DataType { Symbol.IsClosed: true } d => [.. DataTypes.Where(x => ReferenceEquals(x.Base, d.Symbol)).Select(x => (KurzType)new DataType(x, []))],
+        InterfaceType { Symbol.IsClosed: true } i => [
+            .. Classes.Where(c => c.Interfaces.Contains(i.Symbol)).Select(c => c.IsActor ? new ActorType(c) : (KurzType)new ClassType(c)),
+            .. i.Symbol.ExtendedBy.Select(e => (KurzType)new InterfaceType(e)),
+        ],
+        _ => null,
+    };
+
+    /// <summary>The variable that holds a method's instance, <c>this</c> (K7); of a method of an instance of a generic class, its class's method's (T19).</summary>
+    public VariableSymbol ThisOf(FunctionSymbol method) => receivers.TryGetValue(method.Declared, out var v) ? v : throw Missing($"`this` of `{method.Name}`", method.Line);
 
     /// <summary>K14: the variable that holds the instance a constructor of a class's body builds, <c>this</c>.</summary>
     public VariableSymbol ThisOf(ConstructorSymbol constructor) => constructorReceivers.TryGetValue(constructor, out var v) ? v : throw Missing($"`this` of the constructor of `{constructor.Owner.Name}`", constructor.Line);
@@ -576,8 +1102,8 @@ public sealed class SemanticModel
     /// <summary>K14: whether an assignment of a field in a constructor is its first, on every path, so that the field holds no value it lets go of.</summary>
     public bool IsFieldInitialization(AssignOrDeclare assignment) => fieldInitializations.Contains(assignment);
 
-    /// <summary>K7: the instance being built, through which the defaults of a class's body fields read the fields above them.</summary>
-    public VariableSymbol FieldsThisOf(ClassSymbol symbol) => buildReceivers.TryGetValue(symbol, out var v) ? v : throw Missing($"the instance the defaults of `{symbol.Name}` read", symbol.Line);
+    /// <summary>K7: the instance being built, through which the defaults of a class's body fields read the fields above them; of an instance of a generic class, its class's (T19).</summary>
+    public VariableSymbol FieldsThisOf(ClassSymbol symbol) => buildReceivers.TryGetValue(symbol.Declared, out var v) ? v : throw Missing($"the instance the defaults of `{symbol.Name}` read", symbol.Line);
 
     /// <summary>
     /// Inside a method, a name that means a field of its instance (K7): a read, a <see cref="NameExpression"/>, or an assignment, an
@@ -598,6 +1124,22 @@ public sealed class SemanticModel
     internal void RecordFieldsThis(ClassSymbol symbol, VariableSymbol thisVariable) => buildReceivers[symbol] = thisVariable;
 
     internal void RecordThis(ConstructorSymbol constructor, VariableSymbol thisVariable) => constructorReceivers[constructor] = thisVariable;
+
+    /// <summary>I4: the methods of interfaces a method of a class or of an actor implements, whose clauses it checks where it runs.</summary>
+    public IReadOnlyList<FunctionSymbol> InheritsOf(FunctionSymbol method) => inherits.TryGetValue(method, out var list) ? list : [];
+
+    internal void RecordInherits(FunctionSymbol method, FunctionSymbol source)
+    {
+        if (!inherits.TryGetValue(method, out var list))
+        {
+            list = [];
+            inherits[method] = list;
+        }
+
+        list.Add(source);
+    }
+
+    private readonly Dictionary<FunctionSymbol, List<FunctionSymbol>> inherits = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>K14: the last reading of a loop's body stands, so a reading that finds the assignment no first one takes the mark back.</summary>
     internal void RecordFieldInitialization(AssignOrDeclare assignment, bool first)

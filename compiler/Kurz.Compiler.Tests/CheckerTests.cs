@@ -24,6 +24,192 @@ public sealed class CheckerTests
         return (diagnostics, checker);
     }
 
+    [Theory]
+    [InlineData("within 2 {\n}", "type-mismatch")]
+    [InlineData("long x = 3\nwithin x {\n}", "type-mismatch")]
+    [InlineData("longduration d = 2s\nwithin d {\n}", "type-mismatch")]
+    [InlineData("duration? d = null\nwithin d {\n}", "nullable-unchecked")]
+    [InlineData("duration d = 2s\nwithin d {\n}", null)]
+    [InlineData("within 2s + 1ms {\n}", null)]
+    [InlineData("void Stop() {\n}\n\nwithin Stop() {\n}", "syntax")]
+    public void The_bound_of_a_within_is_a_duration(string program, string? id)
+    {
+        // U40: a bound of another type is `type-mismatch` at its line, a `longduration` among them; a nullable one is N2's
+        // `nullable-unchecked`, and a call with a `void` success O10's `syntax`, as a condition's are (assumed in section 6, U40: the
+        // forms of section 6 write a duration and name no other type)
+        var line = program.Split('\n').Length - 1;
+        Assert.Equal(id is null ? [] : [(id, line)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("within 0s {\n}", "bound-not-positive")]
+    [InlineData("within -1s {\n}", "bound-not-positive")]
+    [InlineData("within 0ms {\n}", "bound-not-positive")]
+    [InlineData("within (0s) {\n}", "bound-not-positive")]
+    [InlineData("within 0 {\n}", "type-mismatch")]
+    [InlineData("within 0.5ns {\n}", "inexact-literal")]
+    [InlineData("within 0s + 0s {\n}", "bound-not-positive")]
+    [InlineData("within 1s - 1s {\n}", "bound-not-positive")]
+    [InlineData("within 2s * 0 {\n}", "type-mismatch")]
+    [InlineData("within 5000000000s + 5000000000s {\n}", "constant-overflow")]
+    [InlineData("within 1ns {\n}", null)]
+    [InlineData("within 1s + 1s {\n}", null)]
+    [InlineData("duration d = 0s\nwithin d {\n}", null)]
+    public void A_bound_of_zero_or_less_that_the_checker_folds_is_bound_not_positive(string program, string? id)
+    {
+        // U40: a constant bound of 0 ns or less, as T25 reads a constant, a literal or one folded from literals (T6), its unary minus,
+        // brackets, a sum and a difference among them, is `bound-not-positive` at its line (the owner, 2026-11-20, #519, comment
+        // 7051492844, "T4 (2)"; assumed: T77 of comment 7055305138, and T79 of it as corrected on 2026-11-21), where 1 ns and a sum of 2 s
+        // are bounds (the product pass's default, comment 7055304984); a literal of another type, and a product of a time and a number,
+        // which `*` does not take (T18, T13), has its `type-mismatch`, and a literal or a fold with an error of its own that error, alone
+        // (E1); a variable's name, whatever it was given, is read at run time (ActorTests)
+        var line = program.Split('\n').Length - 1;
+        Assert.Equal(id is null ? [] : [(id, line)], Errors(program));
+    }
+
+    [Fact]
+    public void The_text_of_bound_not_positive_names_the_form_and_the_bound()
+    {
+        // U40, U41: the text names the form, a block's, a call's clause's or a declaration's, and the bound as written (assumed: T77 of
+        // comment 7055305138)
+        string Message(string program) => Assert.Single(Check(program).Diagnostics.Items).Message;
+        Assert.Equal("the bound of `within` is 0s; a bound is positive (U40)", Message("within 0s {\n}"));
+        Assert.Equal("the bound of `within` is (-1s); a bound is positive (U40)", Message("within (-1s) {\n}"));
+        Assert.Equal("the bound of `within` is 1s - 1s; a bound is positive (U40)", Message("within 1s - 1s {\n}"));
+        Assert.Equal("the bound of the call's `within` is 0ms; a bound is positive (U41, U40)", Message(Store + "print(s.Get() within 0ms)"));
+        Assert.Equal("the bound of the declaration's `within` is -1s; a bound is positive (U41, U40)",
+            Message("actor Store {\n    pub int Get() within -1s => 1\n}\n\ns = spawn Store()\nprint(s.Get())"));
+    }
+
+    /// <summary>An actor of two methods, <c>Get</c>, whose call waits, and <c>Run</c>, which a <c>send</c> takes, made in <c>s</c>: seven lines.</summary>
+    private const string Store = "actor Store {\n    pub int Get() => 1\n    pub void Run() {\n    }\n}\n\ns = spawn Store()\n";
+
+    [Theory]
+    [InlineData(Store + "print(s.Get() within 2)", "type-mismatch")]
+    [InlineData(Store + "long x = 3\nprint(s.Get() within x)", "type-mismatch")]
+    [InlineData(Store + "longduration d = 2s\nprint(s.Get() within d)", "type-mismatch")]
+    [InlineData(Store + "duration? d = null\nprint(s.Get() within d)", "nullable-unchecked")]
+    [InlineData(Store + "void Stop() {\n}\n\nprint(s.Get() within Stop())", "syntax")]
+    [InlineData(Store + "print(s.Missing() within 2)", "unknown-name")]
+    [InlineData(Store + "duration d = 2s\nprint(s.Get() within d)", null)]
+    [InlineData(Store + "print(s.Get() within (2s + 1ms))", null)]
+    [InlineData(Store + "print(s.Get() within 2s + 1ms)", "type-mismatch")]
+    [InlineData(Store + "print(s.Get() within 0s)", "bound-not-positive")]
+    [InlineData(Store + "print(s.Get() within -1s)", "bound-not-positive")]
+    [InlineData(Store + "print(s.Get() within (1s - 1s))", "bound-not-positive")]
+    [InlineData(Store + "print(s.Get() within 1ns)", null)]
+    public void The_bound_of_a_calls_clause_is_a_duration(string program, string? id)
+    {
+        // U39, U40: the clause's bound is read as a block's is: a value of another type is `type-mismatch` at its line, a nullable one
+        // `nullable-unchecked` and a call with a `void` success `syntax` (O10); a call that reports its own error has its bound read with
+        // no diagnostic of its own (E1); a constant of zero or less, a literal or one folded from literals in brackets, is
+        // `bound-not-positive` (U41; the owner, 2026-11-20, "T4 (2)"; assumed: T77 and T80 of comment 7055305138, and T79 of it as corrected
+        // on 2026-11-21), where 1 ns is a bound; the bound is a unary expression, so that `+ 1ms` adds to the call's `int` (assumed: T12 of
+        // comment 6967625156)
+        var line = program.Split('\n').Length;
+        Assert.Equal(id is null ? [] : [(id, line)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("print(s.Take(move xs) within Bound(xs))", "used-after-move")]
+    [InlineData("print(s.Take(copy xs) within Bound(xs))", null)]
+    [InlineData("print(s.Take(move xs) within Bound([3]))\nprint(xs.Count)", "used-after-move")]
+    [InlineData("print(s.Both(move xs, s.Take([3]) within Bound(xs)))", "used-after-move")]
+    public void The_bound_of_a_calls_clause_runs_after_its_arguments_and_reads_no_variable_they_moved(string tail, string? id)
+    {
+        // U39, U12, F12: the bound runs after the call's arguments, as a later argument does, so a read of what an argument moved is
+        // `used-after-move` at the read's line, and so is a read in the clause of a call that a later argument makes
+        var program = "actor Store {\n    pub int Take(List<int> items) => items.Count\n\n    pub int Both(List<int> items, int n) => items.Count + n\n}\n\n" +
+            "duration Bound(List<int> ys) {\n    print(ys.Count)\n    return 1s\n}\n\ns = spawn Store()\nxs = [1, 2]\n" + tail;
+        Assert.Equal(id is null ? [] : [(id, program.Split('\n').Length)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("print(s.Take(xs, Count(mut xs)))", "changed-while-held")]
+    [InlineData("print(s.Take(xs, 1) within Grow(mut xs))", "changed-while-held")]
+    [InlineData("mut zs = [3]\nprint(s.Take(xs, 1) within Grow(mut zs))", null)]
+    [InlineData("mut zs = [3]\nprint(s.Take(xs, 1) within Pair(zs, Count(mut zs)))", "changed-while-held")]
+    public void The_bound_of_a_calls_clause_changes_nothing_its_arguments_still_hold(string tail, string? id)
+    {
+        // U39, M7, F12: the bound runs after the call's arguments, as a later argument does, so a change it makes of a value an argument
+        // still holds is `changed-while-held` at the bound's line, as one an argument makes is, and the bound's own parts are read as a
+        // call's are
+        var program = "actor Store {\n    pub int Take(List<int> items, int n) => items.Count + n\n}\n\nint Count(mut List<int> ys) {\n    ys.Add(3)\n    return 1\n}\n\n" +
+            "duration Grow(mut List<int> ys) {\n    ys.Add(3)\n    return 1s\n}\n\nduration Pair(List<int> ys, int n) {\n    print(ys.Count + n)\n    return 1s\n}\n\n" +
+            "s = spawn Store()\nmut xs = [1, 2]\n" + tail;
+        Assert.Equal(id is null ? [] : [(id, program.Split('\n').Length)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("print(s.Get() within Swap(mut s))", "changed-while-held")]
+    [InlineData("mut t = spawn Store()\nprint(s.Get() within Swap(mut t))\nprint(t.Get())", null)]
+    [InlineData("mut ss = [s]\nprint(ss[0].Get() within Clear(mut ss))", "changed-while-held")]
+    public void The_bound_of_a_calls_clause_changes_nothing_its_callee_was_read_from(string tail, string? id)
+    {
+        // U39, M7: the callee's reference is read before the arguments and the bound, so a bound that changes the variable it was read
+        // from, or the list it was read from as an item, is `changed-while-held` at its line, as an argument that does is; `Swap`'s and
+        // `Clear`'s parameters are named apart from the program's variables, so that the row has that one error (F16)
+        var program = "actor Store {\n    pub int Get() => 1\n}\n\nduration Swap(mut Store other) {\n    other = spawn Store()\n    return 1s\n}\n\n" +
+            "duration Clear(mut List<Store> held) {\n    held.Clear()\n    return 1s\n}\n\nmut s = spawn Store()\n" + tail;
+        Assert.Equal(id is null ? [] : [(id, program.Split('\n').Length)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData(Store + "send s.Run() within 2s", 8)]
+    [InlineData(Store + "send s.Run() within 2", 8)]
+    [InlineData(Store + "duration d = 2s\nsend s.Run() within d", 9)]
+    [InlineData("int F() => 1\n\nprint(F() within 2s)", 3)]
+    [InlineData("class Box {\n    pub int Get() => 1\n}\n\nb = Box()\nprint(b.Get() within 2s)", 6)]
+    [InlineData("actor Store {\n    pub int Get() => 1\n    pub int Twice() => Get() within 2s\n}", 3)]
+    [InlineData("actor Store {\n    pub int Get() => 1\n    pub int Twice() => this.Get() within 2s\n}", 3)]
+    public void A_clause_on_a_call_that_is_no_call_of_an_actors_method_that_waits_is_syntax(string program, int line)
+    {
+        // U39, U41: a clause bounds a call of an actor's method through a reference, which waits (U4); after `send` (U6), on a function's
+        // call, a class's method's and an actor's own method called inside it it is `syntax`, as `send` before what is no call of an
+        // actor's method is (U14) (U41; assumed: T11 of comment 6967625156), its bound read with no diagnostic, a variable it reads
+        // counted as read and a bound of another type adding no `type-mismatch` (U41, E1; assumed: a reading of the build)
+        Assert.Equal([(ErrorIds.Syntax, line)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("int F() within 2s => 1\n\nprint(F())", 1)]
+    [InlineData("class Box {\n    pub int Get() within 2s => 1\n}\n\nprint(Box().Get())", 2)]
+    [InlineData("data Point(int X) {\n    pub int Twice() within 2s => X * 2\n}\n\nprint(Point(1).Twice())", 2)]
+    [InlineData("interface Shape {\n    int Area() within 2s\n}", 2)]
+    [InlineData("actor Store {\n    int Get() within 2s => 1\n    pub int Twice() => Get() + Get()\n}", 2)]
+    public void A_clause_on_a_declaration_that_is_no_message_is_syntax(string program, int line)
+    {
+        // U39, U41: a declaration's clause bounds the calls through a reference of a message, a `pub` method of an actor (U4, U9); on a
+        // function, a class's, a data type's or an interface's method and an actor's method without `pub` it is `syntax` (U41; assumed:
+        // T11 of comment 6967625156)
+        Assert.Equal([(ErrorIds.Syntax, line)], Errors(program));
+    }
+
+    [Theory]
+    [InlineData("pub int Get() within 2 => 1", "type-mismatch")]
+    [InlineData("pub int Get() within 2.5 => 1", "type-mismatch")]
+    [InlineData("pub int Get() within 2mb => 1", "type-mismatch")]
+    [InlineData("pub int Get() within 2s => 1", null)]
+    [InlineData("pub int Get() within 0s => 1", "bound-not-positive")]
+    [InlineData("pub int Get() within -1s => 1", "bound-not-positive")]
+    [InlineData("pub int Get() within 0 => 1", "type-mismatch")]
+    public void The_literal_of_a_declarations_clause_is_a_duration(string method, string? id)
+    {
+        // U39, U40, U41: the literal is read as a block's bound is, of another type `type-mismatch` at its line, zero or less
+        // `bound-not-positive`, its sign included (U41; the owner, 2026-11-20, "T4 (2)"; assumed: T77 and T80 of comment 7055305138), the
+        // literal standing alone (U41; assumed: T13 of comment 6967625156)
+        Assert.Equal(id is null ? [] : [(id, 2)], Errors($"actor Store {{\n    {method}\n}}\n\ns = spawn Store()\nprint(s.Get())"));
+    }
+
+    [Fact]
+    public void An_actor_the_checker_does_not_read_has_no_error_of_its_declarations_clauses()
+    {
+        // U41, U2, U1, E1: an actor with a constructor in its body has the one diagnostic of that constructor, and one with a `static`
+        // method that method's `not supported`, its methods unread (U41; assumed: a reading of the build)
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("actor Store {\n    Store() {\n    }\n\n    pub int Get() within 2 => 1\n}"));
+        NotSupportedAt(2, "U1", "actor Store {\n    static int F() => 1\n\n    pub int Get() within 2 => 1\n}");
+    }
+
     /// <summary>The compile errors of a program the checker reads in full, by line.</summary>
     private static List<(string Id, int Line)> Errors(string program, string grants = "")
     {
@@ -291,6 +477,28 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void MaxValue_and_MinValue_of_a_number_type_are_constants_that_fold()
+    {
+        // T2, T6: C#'s limits of every number type, each a constant: one past an integer's or a decimal's is constant-overflow, a floating
+        // one folds to an infinity, and one is a parameter's default (F12); a type that is no number has neither
+        foreach (var type in new[] { "sbyte", "byte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal" })
+        {
+            Assert.Empty(Errors($"print({type}.MaxValue)\nprint({type}.MinValue)"));
+        }
+
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("print(int.MaxValue + 1)"));
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("print(ulong.MinValue - 1)"));
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("print(decimal.MaxValue + 1)"));
+        Assert.Empty(Errors("print(int.MaxValue +% 1)"));
+        Assert.Empty(Errors("print(double.MaxValue * 2)"));
+        Assert.Empty(Errors("long x = long(int.MaxValue) + 1\nprint(x)"));
+        Assert.Empty(Errors("void Show(int n = int.MaxValue) {\n    print(n)\n}\nShow()"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(int.Epsilon)"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(bool.MaxValue)"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(duration.MaxValue)"));
+    }
+
+    [Fact]
     public void A_fraction_literal_under_a_written_integer_type_is_type_mismatch_as_a_literal_under_a_string_is()
     {
         // L10, L17
@@ -456,6 +664,19 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void An_eprint_takes_what_a_print_takes_and_refuses_what_it_refuses()
+    {
+        // A17 with A1: `print`'s rules, each refusal naming `eprint`; V9 and F11: a name every file sees, and no value
+        Clean("eprint(1)\nx = 2\neprint(\"text {x}\")\neprint(x)");
+        Assert.Equal("`eprint` takes one value (A1)", ErrorText("eprint(1, 2)"));
+        Assert.Equal("`eprint` changes nothing: no `mut` before its argument (M7)", ErrorText("mut x = 1\neprint(mut x)"));
+        Assert.Equal([(ErrorIds.NoText, 2)], Errors("f = (int x) => x\neprint(f)"));
+        Assert.Equal([(ErrorIds.Syntax, 3)], Errors("void Say() {\n}\neprint(Say())")); // O10
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("f = eprint\nprint(1)"));
+        Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("eprint = 1\nprint(1)"));
+    }
+
+    [Fact]
     public void A_conversion_is_a_call_of_a_number_type_with_one_argument()
     {
         // T10, T13, T20, T26, T29; L17: the target reaches the integer literals inside, so `double(1 / 2)` is 0.5; M7: `mut` before the argument
@@ -541,6 +762,38 @@ public sealed class CheckerTests
         // V10: the constructors of one type are no members of the other
         Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(timestamp.FromSeconds(5))"));
         Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(duration.FromUnixSeconds(5))"));
+    }
+
+    [Fact]
+    public void The_count_of_a_duration_is_a_double_in_each_unit_and_its_whole_nanoseconds_a_long_of_the_narrow_type_alone()
+    {
+        // T39 (section 4, the owner, 2026-11-25, issue 629, comments 7158347507 and 7159373153): a `TotalX` member for each unit of
+        // `duration.FromX`, a `double`, on both widths; `WholeNanoseconds`, a `long`, on a `duration` alone
+        Clean("d = 1s\ndouble a = d.TotalNanoseconds + d.TotalMicroseconds + d.TotalMilliseconds + d.TotalSeconds\nprint(a + d.TotalMinutes + d.TotalHours + d.TotalDays)");
+        Clean("d = 1s\nlong n = d.WholeNanoseconds\nprint(n)");
+        Clean("longduration w = 1s\ndouble x = w.TotalNanoseconds + w.TotalDays\nprint(x)");
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("d = 1s\nlong n = d.TotalSeconds\nprint(n)"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("longduration w = 1s\nprint(w.WholeNanoseconds)"));
+
+        // a unit is one of `duration.FromX`: no bare `Total`, no timestamp's unit, and no member on a timestamp
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("d = 1s\nprint(d.Total)"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("d = 1s\nprint(d.TotalUnixSeconds)"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("t = timestamp.FromUnixSeconds(5)\nprint(t.TotalSeconds)"));
+
+        // the help line of a refusal that asked for a count names the members (comment 7159373153, "Add a help line (Recommended)"):
+        // `/` of two durations, `WholeNanoseconds` where neither is a `longduration`, and a duration converted to a number; a duration
+        // divided by a number, a remainder of two durations, a timestamp converted to a number and a `/` of other types keep none
+        const string Narrow = "read its count with a member: `.TotalMilliseconds` or another unit's, a `double`, or `.WholeNanoseconds`, the exact `long`";
+        const string Wide = "read its count with a member: `.TotalMilliseconds` or another unit's, a `double`";
+        Assert.Equal(Narrow, Assert.Single(Check("d = 1s\nprint(d / 1ms)").Diagnostics.Items).Help);
+        Assert.Equal(Wide, Assert.Single(Check("longduration w = 1s\nprint(w / 1ms)").Diagnostics.Items).Help);
+        Assert.Equal(Wide, Assert.Single(Check("longduration w = 1s\nprint(1ms / w)").Diagnostics.Items).Help);
+        Assert.Equal(Narrow, Assert.Single(Check("d = 1s\nprint(long(d))").Diagnostics.Items).Help);
+        Assert.Equal(Wide, Assert.Single(Check("longduration w = 1s\nprint(double(w))").Diagnostics.Items).Help);
+        Assert.Null(Assert.Single(Check("d = 1s\nprint(d / 2)").Diagnostics.Items).Help);
+        Assert.Null(Assert.Single(Check("d = 1s\nprint(d % 1ms)").Diagnostics.Items).Help);
+        Assert.Null(Assert.Single(Check("t = timestamp.FromUnixSeconds(5)\nprint(long(t))").Diagnostics.Items).Help);
+        Assert.Null(Assert.Single(Check("print(1 / \"a\")").Diagnostics.Items).Help);
     }
 
     [Fact]
@@ -780,7 +1033,7 @@ public sealed class CheckerTests
     public void A_generic_data_type_names_its_type_arguments_or_infers_them()
     {
         // T17, T19, T27, D1: T19 says a use names the type arguments or leaves them to be inferred (T27), the part of T19 the checker reads
-        // beside the limit of a type parameter, which it does not; a written type that leaves them has no argument to infer them from, so
+        // beside the limit of a type parameter; a written type that leaves them has no argument to infer them from, so
         // `Pair p` is T27's `cannot-infer`, as `List()` is, where `Pair<int> p`, a count that is neither, is `syntax` (the test above)
         Clean("data Pair<A, B>(A First, B Second)\n\np = Pair<int, string>(1, \"one\")\nprint(p.First)\nprint(p.Second)");
         Assert.Equal("Pair<int, string>", TypeOf("data Pair<A, B>(A First, B Second)\n\np = Pair(1, \"one\")\nprint(p.First)", "p"));
@@ -803,6 +1056,333 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.CannotInfer, 6)], Errors("data User(string Name)\ndata Admin(int Level) : User\n\nT Put<T>(List<T> items, T item) => item\n\nprint(Put(List<Admin>(), User(\"b\")).Name)")); // a list of the derived type fixes it, and the base is no `Admin`
     }
 
+    // ---- limits of type parameters (T19) -----------------------------------------------------------
+
+    /// <summary>An interface and a class that implements it, on lines 1 to 8, so that a program after it starts at line 9.</summary>
+    private const string Limited = "interface Shape {\n    int Area()\n}\n\nclass Square(int Side) : Shape {\n    pub int Area() => Side * Side\n}\n\n";
+
+    /// <summary>An interface whose only member is <c>string Text()</c> (A10), on lines 1 to 4, so that a program after it starts at line 5.</summary>
+    private const string Texty = "interface Texty {\n    string Text()\n}\n\n";
+
+    /// <summary>A class with a <c>virtual</c> method and a class derived from it that overrides it, on lines 1 to 8, so that a program after it starts at line 9.</summary>
+    private const string Animals = "class Animal {\n    pub virtual string Sound() => \"quiet\"\n}\n\nclass Dog : Animal {\n    pub override string Sound() => \"woof\"\n}\n\n";
+
+    [Fact]
+    public void A_limit_names_an_interface_or_a_class_and_any_other_type_is_limit_not_interface()
+    {
+        // T19 (Q5 and Q6 of issue 605, comment 7051071380): an interface and a class, which can have derived classes (K6), stand as a
+        // limit; a number type, a type parameter, a data type, an enum and an actor are `limit-not-interface` at the limit, and so are a
+        // union and a function type the parser reads there (a reading of Q6); the limit is then not read, so its members and its calls
+        // report nothing more (E1)
+        Clean(Animals + "string Speak<T: Animal>(T a) => a.Sound()\n\nprint(Speak(Dog()))");
+        Assert.Equal([(ErrorIds.LimitNotInterface, 9)], Errors(Limited + "int F<T: int>(T item) => item.Area()\n\nprint(F(1))"));
+        Assert.Equal("`int` is neither an interface nor a class that can have derived classes, which a limit names (T19)", ErrorText(Limited + "int F<T: int>(T item) => 1\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.LimitNotInterface, 9)], Errors(Limited + "U F<T: Shape, U: T>(U item) => item\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.LimitNotInterface, 3)], Errors("data Shape\n\nint AreaOf<T: Shape>(T item) => 1\n\nprint(AreaOf(5))"));
+        Assert.Equal([(ErrorIds.LimitNotInterface, 2)], Errors("data Shape\ndata Box<T: Shape>(T Item)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.LimitNotInterface, 3)], Errors("enum Color { Red, Green }\n\nint F<T: Color>(T item) => 1\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.LimitNotInterface, 4)], Errors("actor Counter {\n}\n\nint F<T: Counter>(T item) => 1\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.LimitNotInterface, 9)], Errors(Limited + "int F<T: Shape | Square>(T item) => 1\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.LimitNotInterface, 9)], Errors(Limited + "int F<T: Shape?>(T item) => 1\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.LimitNotInterface, 9)], Errors(Limited + "int F<T: (int) => int>(T item) => 1\n\nprint(1)"));
+    }
+
+    [Fact]
+    public void Several_limits_are_joined_by_plus_and_one_named_twice_is_syntax()
+    {
+        // T19 (Q4 and Q19 of issue 605, comment 7051071380): `T: Shape + Named` joins two limits (`&` there is the parser's `syntax`,
+        // ParserTests); `T: Shape + Shape` and `T: Animal + Animal` are `syntax` at the second name, and `T` keeps the limit
+        Clean(Limited + "interface Named {\n    string Name()\n}\n\nstring F<T: Shape + Named>(T item) => \"{item.Name()} {item.Area()}\"\n\nprint(1)");
+        Assert.Equal([(ErrorIds.Syntax, 9)], Errors(Limited + "int AreaOf<T: Shape + Shape>(T item) => item.Area()\n\nprint(AreaOf(Square(2)))"));
+        Assert.Equal("`Shape` is named twice among the limits of `T` (T19)", ErrorText(Limited + "int AreaOf<T: Shape + Shape>(T item) => item.Area()\n\nprint(AreaOf(Square(2)))"));
+        Assert.Equal("`Animal` is named twice among the limits of `T` (T19)", ErrorText(Animals + "string Speak<T: Animal + Animal>(T a) => a.Sound()\n\nprint(Speak(Dog()))"));
+        // the limit of the prelude that is no interface, `Crosses` (the owner, 2026-12-04, issue 519, comment 7406725057, GA3), the same
+        Clean("T Keep<T: Crosses>(T x) => x\n\nprint(Keep(1))");
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("T Keep<T: Crosses + Crosses>(T x) => x\n\nprint(Keep(1))"));
+        Assert.Equal("`Crosses` is named twice among the limits of `T` (T19)", ErrorText("T Keep<T: Crosses + Crosses>(T x) => x\n\nprint(Keep(1))"));
+    }
+
+    [Fact]
+    public void A_second_class_or_a_class_after_an_interface_among_the_limits_is_not_supported()
+    {
+        // T19, a reading of the build, as a class's second base and its base after an interface are (K6, K7): `not supported` at the
+        // limit, which is then not read (E1)
+        Assert.Equal(["12: a second class, `Plant`, among the limits of `T` (T19)"], NotSupported(Animals + "class Plant {\n}\n\nstring N<T: Animal + Plant>(T a) => a.Sound()\n\nprint(1)"));
+        Assert.Equal(["13: the class `Animal` after an interface among the limits of `T` (T19)"], NotSupported(Animals + "interface Named {\n    string Name()\n}\n\nstring N<T: Named + Animal>(T a) => a.Sound()\n\nprint(1)"));
+    }
+
+    [Fact]
+    public void A_generic_interface_as_a_limit_is_not_supported_at_the_limit()
+    {
+        // T19 (Q15 of issue 605, comment 7051071380): a generic interface stands as a limit, which the build does not read: `not
+        // supported` at the limit, beside the interface's own, with a text that names Q15, and the function's calls report nothing more (E1)
+        Assert.Equal(
+            ["1: a generic interface (T19, K6)", "5: a generic interface as a limit (Q15 of issue 605, T19)"],
+            NotSupported("interface Comparable<T> {\n    int CompareTo(T other)\n}\n\nT Max<T: Comparable<T>>(T a, T b) => a.CompareTo(b)\n\nprint(Max(1, 2))"));
+    }
+
+    [Fact]
+    public void A_limit_that_names_nothing_is_unknown_name_and_nothing_more()
+    {
+        // V10: the limit's name resolves as a type's does; the parameter's members, its text, the arguments for it and its value passed
+        // to another limit report nothing more (E1), as an argument with no type reports nothing beside its own error
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("int F<T: Shap>(T item) => item.Area()\n\nprint(F(1))"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("int F<T: Shap>(T item) => item.Side\n\nprint(F(1))"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("int F<T: Shap>() => T.Create()\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("void Show<T: Shap>(T item) {\n    print(item)\n}\n\nShow(1)"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("data Box<T: Shap>(T Item)\n\nb = Box(5)\nprint(b.Item)"));
+        Assert.Equal([(ErrorIds.UnknownName, 11)], Errors(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nint Wrap<U: Shap>(U item) => AreaOf(item)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnknownName, 11)], Errors(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nprint(AreaOf(nope))")); // an argument with no type
+    }
+
+    [Fact]
+    public void A_body_reaches_the_methods_of_its_limits_at_its_definition()
+    {
+        // T19 (Q1 and Q2 of issue 605, comment 7051071380): the body is checked once, on its text, whether a call reaches it or not: a
+        // method of a limit, of either of two limits, is called; a method or a field of a class that implements it and an operator (T18,
+        // Q3) are not; a method named without a call is `not supported`, as a class's is (K7, F11); a member of a `T?` needs its check
+        // (N2); a member named through `T` itself that no limit declares as `static` names `T` and the member, on a `T` without a limit too
+        Clean(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nprint(AreaOf(Square(3)))");
+        Clean(Limited + "interface Named {\n    string Name()\n}\n\nstring F<T: Shape + Named>(T item) => item.Name()\n\nprint(1)");
+        Assert.Equal([(ErrorIds.UnknownName, 9)], Errors(Limited + "int Perim<T: Shape>(T item) => item.Perimeter()\n\nprint(1)"));
+        Assert.Equal("a `T` has no member `Perimeter` (V10)", ErrorText(Limited + "int Perim<T: Shape>(T item) => item.Perimeter()\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnknownName, 9)], Errors(Limited + "int F<T: Shape>(T item) => item.Side\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnknownName, 9)], Errors(Limited + "int F<T: Shape>() => T.Create()\n\nprint(1)"));
+        Assert.Equal("`T.Create` names no `static` member of a limit of `T` (V10, T19)", ErrorText(Limited + "int F<T: Shape>() => T.Create()\n\nprint(1)"));
+        Assert.Equal("`T.Size` names no `static` member of a limit of `T` (V10, T19)", ErrorText(Limited + "int F<T: Shape>() => T.Size\n\nprint(1)"));
+        Assert.Equal("`U.Create` names no `static` member of a limit of `U` (V10, T19)", ErrorText("int F<U>() => U.Create()\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 9)], Errors(Limited + "bool Before<T: Shape>(T a, T b) => a < b\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 9)], Errors(Limited + "int F<T: Shape>(T? item) => item.Area()\n\nprint(1)"));
+        Assert.Equal(["10: a method as a value, named without a call (K7, F11)"], NotSupported(Limited + "int F<T: Shape>(T item) {\n    g = item.Area\n    return 1\n}\n\nprint(1)"));
+    }
+
+    [Fact]
+    public void A_class_limit_gives_its_methods_and_its_fields_properties_and_static_members_are_not_supported()
+    {
+        // T19 (Q5 and Q2 of issue 605, comment 7051071380): a value of `T: Animal` reaches the methods of `Animal` as a value of the class
+        // does, a private one among them `not-visible` (F9); a property and a `static` member of the class, which Q2 gives a body, are
+        // `not supported` with a text that names them and Q2; a field, which Q2 does not name, is `not supported` as a reading of the
+        // build; a method of the class and one of an interface limit with the same parameters are `ambiguous-call`, as two interfaces'
+        // are (a default of issue 605)
+        Clean(Animals + "string Speak<T: Animal>(T a) => a.Sound()\n\nprint(Speak(Dog()))");
+        Assert.Equal([(ErrorIds.UnknownName, 9)], Errors(Animals + "string Fly<T: Animal>(T a) => a.Fly()\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.NotVisible, 5)], Errors("class Animal {\n    string Secret() => \"s\"\n}\n\nstring S<T: Animal>(T a) => a.Secret()\n\nprint(1)"));
+        Assert.Equal(["5: the field `Legs` of the limit `Animal` of `T`, read through a value of it (T19)"], NotSupported("class Animal(int Legs) {\n    pub string Sound() => \"quiet\"\n}\n\nint Legs<T: Animal>(T a) => a.Legs\n\nprint(1)"));
+        Assert.Equal(["5: the property `Count` of the limit `Bag` of `T`, read through a value of it (Q2 of issue 605, T19)"], NotSupported("class Bag {\n    pub int Count => 1\n}\n\nint Size<T: Bag>(T b) => b.Count\n\nprint(1)"));
+        Assert.Equal(["5: the `static` member `Create` of the limit `Maker`, reached through `T` (Q2 of issue 605, T19)"], NotSupported("class Maker {\n    pub static int Create() => 1\n}\n\nint Fresh<T: Maker>() => T.Create()\n\nprint(1)"));
+        Assert.Equal(["5: the `static` member `Most` of the limit `Maker`, reached through `T` (Q2 of issue 605, T19)"], NotSupported("class Maker {\n    pub static int Most = 2\n}\n\nint Size<T: Maker>() => T.Most\n\nprint(1)"));
+        Assert.Equal(["10: a method as a value, named without a call (K7, F11)"], NotSupported(Animals + "string S<T: Animal>(T a) {\n    f = a.Sound\n    return \"x\"\n}\n\nprint(1)"));
+        var twin = "interface Named {\n    string Name()\n}\n\nclass Animal : Named {\n    pub string Name() => \"a\"\n}\n\nstring N<T: Animal + Named>(T a) => a.Name()\n\nprint(1)";
+        Assert.Equal([(ErrorIds.AmbiguousCall, 9)], Errors(twin));
+        Assert.Equal("`Name` is declared with the same parameters by the limits `Animal` and `Named` of `T`, so the call fits both (F13, T19)", ErrorText(twin));
+    }
+
+    [Fact]
+    public void A_method_that_two_limits_declare_is_ambiguous_call()
+    {
+        // T19 with F13, as C#'s CS0121 (a default of issue 605, comment 7051071380), with a text that names the method and both limits;
+        // two methods of the name with other parameters are picked by the arguments
+        Assert.Equal([(ErrorIds.AmbiguousCall, 9)], Errors("interface A {\n    int M()\n}\n\ninterface B {\n    int M()\n}\n\nint Both<T: A + B>(T x) => x.M()\n\nprint(1)"));
+        Assert.Equal(
+            "`M` is declared with the same parameters by the limits `A` and `B` of `T`, so the call fits both (F13, T19)",
+            ErrorText("interface A {\n    int M()\n}\n\ninterface B {\n    int M()\n}\n\nint Both<T: A + B>(T x) => x.M()\n\nprint(1)"));
+        Clean("interface A {\n    int M(int n)\n}\n\ninterface B {\n    int M(string s)\n}\n\nint Both<T: A + B>(T x) => x.M(1) + x.M(\"s\")\n\nprint(1)");
+    }
+
+    [Fact]
+    public void A_limit_of_a_text_alone_gives_the_text_and_its_call_and_no_conversion_through_it()
+    {
+        // A10 with T19 (Q21 of issue 605, comment 7051071380): a limit that declares `string Text()` gives `print`, and one whose only
+        // member it is is met by every type with a text; a call of its method is a `string`, the text of the type each copy binds; a
+        // conversion of the value to it stays `not supported`, since a type without the interface meets it
+        Clean(Texty + "void Show<T: Texty>(T item) {\n    print(item)\n}\n\nShow(1)\nShow(\"a\")\nShow([1, 2])");
+        Assert.Equal([(ErrorIds.NoText, 6)], Errors("interface Shape {\n    int Area()\n}\n\nvoid Show<T: Shape>(T item) {\n    print(item)\n}\n\nprint(1)"));
+        Assert.Equal("string", TypeOf(Texty + "string Show<T: Texty>(T item) => item.Text()\n\nr = Show(1)\nprint(r)", "r"));
+        Clean(Texty + "string Show<T: Texty>(T item) {\n    print(T.Kind)\n    return item.Text()\n}\n\nprint(Show(1))");
+        Assert.Equal(["6: a value of `T` where its limit `Texty` is required, which a type meets by its text alone (A10, T19)"], NotSupported(Texty + "void Show<T: Texty>(T item) {\n    Texty t = item\n    print(t)\n}\n\nShow(1)"));
+    }
+
+    [Fact]
+    public void A_type_argument_meets_a_limit_by_naming_the_interface()
+    {
+        // T19 (Q11 and Q17 of issue 605, comment 7051071380): a class that names the interface, itself or through a base (K6), and the
+        // interface itself meet the limit; a class with the method that does not name it, a data type and a number type do not, at the
+        // call's line
+        Clean(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nShape s = Square(2)\nprint(AreaOf(s))");
+        Clean(Limited + "class Base : Shape {\n    pub int Area() => 1\n}\n\nclass Big : Base {\n}\n\nint AreaOf<T: Shape>(T item) => item.Area()\n\nprint(AreaOf(Big()))");
+        Assert.Equal([(ErrorIds.TypeMismatch, 15)], Errors(Limited + "class Dot {\n    pub int Area() => 0\n}\n\nint AreaOf<T: Shape>(T item) => item.Area()\n\nprint(AreaOf(Dot()))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 13)], Errors(Limited + "data Point(int X)\n\nint AreaOf<T: Shape>(T item) => item.Area()\n\nprint(AreaOf(Point(1)))"));
+        Assert.Equal("`int` does not implement `Shape`, the limit of `T` of `AreaOf` (T19)", ErrorText(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nprint(AreaOf(5))"));
+    }
+
+    [Fact]
+    public void A_type_argument_meets_a_class_limit_by_deriving_from_it()
+    {
+        // T19 (Q5 and Q8 of issue 605, comment 7051071380): the class and a class derived from it meet `T: Animal`, a value of either
+        // static type; a class that does not derive from it, an interface type and a number type do not, with a text that says so (this
+        // change's wording); a caller's `U: Dog` meets it, a caller's `U: Animal` does not meet `T: Dog`, and a caller's class limit
+        // that names an interface meets that interface's limit; a data type's class limit holds at its uses
+        Clean(Animals + "string Speak<T: Animal>(T a) => a.Sound()\n\nAnimal pet = Dog()\nprint(Speak(Dog()))\nprint(Speak(Animal()))\nprint(Speak(pet))");
+        var rock = Animals + "class Rock {\n}\n\nstring Speak<T: Animal>(T a) => a.Sound()\n\nprint(Speak(Rock()))";
+        Assert.Equal([(ErrorIds.TypeMismatch, 14)], Errors(rock));
+        Assert.Equal("`Rock` does not derive from `Animal`, the limit of `T` of `Speak` (T19)", ErrorText(rock));
+        Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(Limited + "class Animal {\n    pub string Sound() => \"q\"\n}\n\nstring S<T: Animal>(T a) => a.Sound()\n\nShape s = Square(1)\nprint(S(s))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(Animals + "string Speak<T: Animal>(T a) => a.Sound()\n\nprint(Speak(5))"));
+        Clean(Animals + "string Speak<T: Animal>(T a) => a.Sound()\n\nstring Outer<U: Dog>(U d) => Speak(d)\n\nprint(Outer(Dog()))");
+        var up = Animals + "string Fetch<T: Dog>(T d) => d.Sound()\n\nstring Outer<U: Animal>(U a) => Fetch(a)\n\nprint(1)";
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(up));
+        Assert.Equal("`U` has no limit `Dog`, which `T` of `Fetch` requires (T19)", ErrorText(up));
+        Clean(Limited + "class Base : Shape {\n    pub int Area() => 1\n}\n\nint AreaOf<T: Shape>(T item) => item.Area()\n\nint Wrap<U: Base>(U b) => AreaOf(b)\n\nprint(Wrap(Base()))");
+        Assert.Equal("`int` does not derive from `Animal`, the limit of `T` of `Box` (T19)", ErrorText(Animals + "data Box<T: Animal>(T Item)\n\nb = Box(5)\nprint(1)"));
+    }
+
+    [Fact]
+    public void A_type_parameter_of_the_caller_meets_a_limit_through_its_own_limits()
+    {
+        // T19 (Q8 of issue 605, comment 7051071380): `Wrap<U: Shape>` passes its `U` on, `Wrap<U>` does not, at its definition
+        Clean(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nint Wrap<U: Shape>(U item) => AreaOf(item)\n\nprint(Wrap(Square(3)))");
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nint Wrap<U>(U item) => AreaOf(item)\n\nprint(1)"));
+        Assert.Equal("`U` has no limit `Shape`, which `T` of `AreaOf` requires (T19)", ErrorText(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nint Wrap<U>(U item) => AreaOf(item)\n\nprint(1)"));
+        Clean(Texty + "interface Named {\n    string Text()\n}\n\nvoid Show<T: Texty>(T item) {\n    print(item)\n}\n\nvoid Pass<U: Named>(U item) {\n    Show(item)\n}\n\nPass(7)"); // A10: through a text
+    }
+
+    [Fact]
+    public void A_union_or_a_nullable_type_meets_no_limit_but_a_text_alone()
+    {
+        // T19 (Q12 of issue 605, comment 7051071380): a union of two classes that implement the limit and a nullable one do not meet it;
+        // the interface of a text alone is met by each, as by every type with a text (A10)
+        Assert.Equal([(ErrorIds.TypeMismatch, 15)], Errors(Limited + "class Dot : Shape {\n    pub int Area() => 0\n}\n\nint AreaOf<T: Shape>(T item) => item.Area()\n\nint Use(Square | Dot u) => AreaOf(u)\n\nprint(Use(Dot()))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nint Use(Square? s) => AreaOf(s)\n\nprint(Use(Square(3)))"));
+        Clean(Texty + "void Show<T: Texty>(T item) {\n    print(item)\n}\n\nvoid Use(int | string u) {\n    Show(u)\n}\n\nint? n = null\nShow(n)\nUse(1)");
+    }
+
+    [Fact]
+    public void An_unmet_limit_takes_its_function_out_of_the_pick()
+    {
+        // T19 with F13 (Q10 of issue 605, comment 7051071380): `F<int>`, the exact fit, does not meet its limit, so `F(long)` takes the
+        // call; where no function fits, the call is `argument-mismatch` with the unmet limit as one function's reason
+        Assert.Equal("string", TypeOf(Limited + "int F<T: Shape>(T x) => 1\n\nstring F(long n) => \"long\"\n\nr = F(5)\nprint(r)", "r"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 13)], Errors(Limited + "int F<T: Shape>(T x) => 1\n\nstring F(bool b) => \"bool\"\n\nprint(F(5))"));
+        Assert.Contains("`int F<T>(T x)` at line 9: `int` does not implement `Shape`, the limit of `T` of `F` (T19)", ErrorText(Limited + "int F<T: Shape>(T x) => 1\n\nstring F(bool b) => \"bool\"\n\nprint(F(5))"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_unmet_limit_is_reported_at_the_line_of_the_call_after_the_inference()
+    {
+        // T19 (Q9 and Q20 of issue 605, comment 7051071380): at the call's first line, for an inferred type argument and a written one;
+        // T27's `cannot-infer` comes first, the limit taking no part in the inference (a default of issue 605)
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nprint(AreaOf(\n    5))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nprint(AreaOf<int>(5))"));
+        Assert.Equal([(ErrorIds.CannotInfer, 11)], Errors(Limited + "int Count<T: Shape>() => 1\n\nprint(Count())"));
+    }
+
+    [Fact]
+    public void The_limit_of_a_data_type_holds_at_every_use_and_is_never_implied()
+    {
+        // T19 (Q7, Q16 and Q20 of issue 605, comment 7051071380): a construction, a written type of a parameter or a field, and a
+        // signature over `Box<U>` without the limit are `type-mismatch` at their line, the type declared after its use among them
+        var box = Limited + "data Box<T: Shape>(T Item)\n\n";
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(box + "b = Box(5)\nprint(b.Item)"));
+        Assert.Equal("`int` does not implement `Shape`, the limit of `T` of `Box` (T19)", ErrorText(box + "b = Box(5)\nprint(b.Item)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(box + "b = Box<int>(5)\nprint(b.Item)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(box + "int Count(Box<int> b) => 1\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(box + "int Count<U>(Box<U> b) => 1\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(box + "class Holder(Box<int> B)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 9)], Errors(Limited + "data Bag(Box<int> B)\ndata Box<T: Shape>(T Item)\n\nprint(1)"));
+        Clean(box + "int Count<U: Shape>(Box<U> b) => b.Item.Area()\n\nprint(Count(Box(Square(2))))");
+    }
+
+    [Fact]
+    public void A_value_of_a_type_parameter_converts_to_its_limits()
+    {
+        // T19, as C# converts it (a default of issue 605, comment 7051071380): to an interface among its limits and to no other; with a
+        // class limit, to the class and its bases and to an interface the class implements, and to no class derived from it (a reading
+        // of the build, as C# converts it)
+        Clean(Limited + "int Describe(Shape s) => s.Area()\n\nint Pass<T: Shape>(T item) => Describe(item)\n\nprint(Pass(Square(3)))");
+        Assert.Equal([(ErrorIds.TypeMismatch, 15)], Errors(Limited + "interface Named {\n    string Name()\n}\n\nint Describe(Named n) => 1\n\nint Pass<T: Shape>(T item) => Describe(item)\n\nprint(1)"));
+        Clean(Animals + "string Hear(Animal a) => a.Sound()\n\nstring Pass<T: Dog>(T d) => Hear(d)\n\nprint(Pass(Dog()))");
+        Clean(Limited + "class Base : Shape {\n    pub int Area() => 1\n}\n\nint Describe(Shape s) => s.Area()\n\nint Pass<T: Base>(T b) => Describe(b)\n\nprint(Pass(Base()))");
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(Animals + "string Hear(Dog d) => d.Sound()\n\nstring Pass<T: Animal>(T a) => Hear(a)\n\nprint(1)"));
+    }
+
+    [Fact]
+    public void A_copy_of_a_function_that_reads_its_type_reaches_the_limits_alone()
+    {
+        // T19 with T33 (Q13 of issue 605, comment 7051071380): through a parameter of `T`, a local written `T` and a local that takes one
+        // of them, a copy for `Square` reaches `Area` and neither `Perimeter` nor `Side`, at the line of the copy's text; with a class
+        // limit, a copy for `Dog` reaches the methods of `Animal` and not `Bark`, which `Dog` alone declares (Q5)
+        var square = "interface Shape {\n    int Area()\n}\n\nclass Square(int Side) : Shape {\n    pub int Area() => Side * Side\n    pub int Perimeter() => 4 * Side\n}\n\nint Measure<T: Shape>(T item) {\n    print(T.Kind)\n";
+        Clean(square + "    return item.Area()\n}\n\nprint(Measure(Square(3)))");
+        Assert.Equal([(ErrorIds.UnknownName, 12)], Errors(square + "    return item.Perimeter()\n}\n\nprint(Measure(Square(3)))"));
+        Assert.Equal([(ErrorIds.UnknownName, 12)], Errors(square + "    return item.Side\n}\n\nprint(Measure(Square(3)))"));
+        Assert.Equal([(ErrorIds.UnknownName, 13)], Errors(square + "    T x = item\n    return x.Perimeter()\n}\n\nprint(Measure(Square(3)))"));
+        Assert.Equal([(ErrorIds.UnknownName, 13)], Errors(square + "    x = item\n    return x.Perimeter()\n}\n\nprint(Measure(Square(3)))"));
+        Assert.Equal("`T.Create` names no `static` member of a limit of `T` (V10, T19)", ErrorText(square + "    return T.Create()\n}\n\nprint(Measure(Square(3)))"));
+        var dog = "class Animal {\n    pub virtual string Sound() => \"quiet\"\n}\n\nclass Dog : Animal {\n    pub string Bark() => \"woof\"\n}\n\nstring M<T: Animal>(T a) {\n    print(T.Kind)\n";
+        Clean(dog + "    return a.Sound()\n}\n\nprint(M(Dog()))");
+        Assert.Equal([(ErrorIds.UnknownName, 11)], Errors(dog + "    return a.Bark()\n}\n\nprint(M(Dog()))"));
+    }
+
+    [Fact]
+    public void A_carrier_the_build_does_not_read_is_not_supported_with_its_limit_by_a_text_that_names_it()
+    {
+        // T19 (Q18 of issue 605, comment 7051071380): a generic interface and a method with type parameters of its own with a limit are
+        // `not supported` at their declaration, by the text that names the carrier, their limits unread (E1); a generic class and a generic
+        // actor read theirs (the owner, 2026-12-04, issue 519, comment 7406725057, GA2)
+        Assert.Empty(Check(Limited + "class Box<T: Shape>(T Item)\n\nprint(1)").Diagnostics.Sorted);
+        Assert.Equal(["9: not supported: a generic interface (T19, K6)"], Check(Limited + "interface Store<T: Shape> {\n    int Count()\n}\n\nprint(1)").Diagnostics.Sorted.Select(d => d.ToString()));
+        Assert.Empty(Check(Limited + "actor Worker<T: Shape> {\n}\n\nprint(1)").Diagnostics.Sorted);
+        Assert.Equal(["10: not supported: a method with type parameters of its own (section 4, T19)"], Check(Limited + "class Tool {\n    pub int Same<T: Shape>(T item) => 1\n}\n\nprint(1)").Diagnostics.Sorted.Select(d => d.ToString()));
+    }
+
+    [Fact]
+    public void A_generic_class_infers_its_type_arguments_and_holds_them_to_its_limits_at_every_use()
+    {
+        // T19 with K1 (the owner, 2026-12-04, issue 519, comment 7406725057, GA2, GA5): a construction names the type arguments or leaves
+        // them to be inferred, as T27 infers a function's; a type argument that does not meet the limit is `type-mismatch` at the
+        // construction and at a written type, with the class's name in Q9's text, as Q16 checks a generic `data` type's (assumed: the
+        // build's reading); the body reaches the limit's members alone (Q1)
+        const string holder = Limited + "class Holder<T: Shape>(T item) {\n    pub int Area() => item.Area()\n}\n\n";
+        Assert.Equal("Holder<Square>", TypeOf(holder + "h = Holder(Square(2))\nprint(h.Area())", "h"));
+        Assert.Equal("Holder<Square>", TypeOf(holder + "h = Holder<Square>(Square(2))\nprint(h.Area())", "h"));
+        Assert.Equal("`int` does not implement `Shape`, the limit of `T` of `Holder` (T19)", ErrorText(holder + "h = Holder(5)\nprint(1)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 13)], Errors(holder + "int F(Holder<int> h) => 1\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnknownName, 10)], Errors(Limited + "class Holder<T: Shape>(T item) {\n    pub int Area() => item.Size()\n}\n\nprint(1)"));
+    }
+
+    [Fact]
+    public void A_copy_passes_its_type_parameter_on_by_its_own_limits()
+    {
+        // T19 with T33 (Q22 and Q8 of issue 605, comment 7051071380): a function that reads its type passes its `T` on to a limited
+        // function by the limits it writes for `T`, whatever its copy binds: without the limit, every copy is Q9's `type-mismatch` for a
+        // caller's type parameter at the inner call's line, through a parameter of `T`, a local written `T`, a parameter of `List<T>` and an item of one;
+        // with it, the copy compiles
+        var reader = Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nint M<T>(T item) {\n    print(T.Kind)\n";
+        Assert.Equal([(ErrorIds.TypeMismatch, 13)], Errors(reader + "    return AreaOf(item)\n}\n\nprint(M(Square(3)))"));
+        Assert.Equal("`T` has no limit `Shape`, which `T` of `AreaOf` requires (T19)", ErrorText(reader + "    return AreaOf(item)\n}\n\nprint(M(Square(3)))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 13)], Errors(reader + "    return AreaOf(item)\n}\n\nprint(M(5))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 14)], Errors(reader + "    T x = item\n    return AreaOf(x)\n}\n\nprint(M(Square(3)))"));
+        Clean(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nint M<T: Shape>(T item) {\n    print(T.Kind)\n    return AreaOf(item)\n}\n\nprint(M(Square(3)))");
+        Assert.Equal([(ErrorIds.TypeMismatch, 13)], Errors(Limited + "int Sum<U: Shape>(List<U> xs) => xs[0].Area()\n\nint M<T>(List<T> items) {\n    print(T.Kind)\n    return Sum(items)\n}\n\nmut squares = List<Square>()\nsquares.Add(Square(2))\nprint(M(squares))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 13)], Errors(Limited + "int AreaOf<T: Shape>(T item) => item.Area()\n\nint M<T>(List<T> items) {\n    print(T.Kind)\n    return AreaOf(items[0])\n}\n\nmut squares = List<Square>()\nsquares.Add(Square(2))\nprint(M(squares))"));
+    }
+
+    [Fact]
+    public void The_kind_of_an_interface_type_in_a_copy_is_not_supported_at_the_member()
+    {
+        // T33 with T19 (Q11 of issue 605): a value whose type is an interface gives a copy the interface type, whose kind T33 does not name,
+        // so `T.Kind`, a `match` on it, a loop over `T.Fields` and `T.Make` are `not supported` there, with a limit and without one; the
+        // copy for a class reads its kind
+        const string Shape = "Shape s = Square(4)\n";
+        Clean(Limited + "int Measure<T: Shape>(T item) {\n    print(T.Kind)\n    return item.Area()\n}\n\nprint(Measure(Square(4)))");
+        const string Kind = "`T.Kind` where `T` is the interface type `Shape`, whose kind T33 does not name (T33)";
+        Assert.Equal(["10: " + Kind], NotSupported(Limited + "int Measure<T: Shape>(T item) {\n    print(T.Kind)\n    return item.Area()\n}\n\nShape s = Square(4)\nprint(Measure(s))"));
+        Assert.Equal(["10: " + Kind], NotSupported(Limited + "int Measure<T>(T item) {\n    print(T.Kind)\n    return 1\n}\n\nShape s = Square(4)\nprint(Measure(s))"));
+        Assert.Equal(["9: " + Kind], NotSupported(Limited + "string Name<T: Shape>(T item) => match T.Kind {\n    TypeKind.Class => \"class\"\n    else => \"other\"\n}\n\n" + Shape + "print(Name(s))"));
+        Assert.Equal(["10: `T.Fields` where `T` is the interface type `Shape`, whose kind T33 does not name (T33)"], NotSupported(Limited + "void Walk<T: Shape>(T item) {\n    for f in T.Fields {\n        print(f.Name)\n    }\n}\n\n" + Shape + "Walk(s)"));
+        Assert.Equal(["9: `T.Make` where `T` is the interface type `Shape`, whose kind T33 does not name (T33)"], NotSupported(Limited + "T Fresh<T: Shape>(T item) => T.Make(f => 0)\n\n" + Shape + "print(Fresh(s).Area())"));
+    }
+
     // ---- functions (chapter 8) ----------------------------------------------------------------------
 
     [Fact]
@@ -820,6 +1400,66 @@ public sealed class CheckerTests
         Clean("int Max(int a, int b) {\n    if a > b {\n        return a\n    }\n    return b\n}\n\nprint(Max(2, 3))");
         Clean("int Sign(int n) {\n    if n > 0 {\n        return 1\n    } else if n < 0 {\n        return -1\n    } else {\n        return 0\n    }\n}\n\nprint(Sign(5))");
         Clean("string Name(int n) {\n    match n {\n        0 => return \"zero\"\n        else => return \"many\"\n    }\n}\n\nprint(Name(0))");
+    }
+
+    [Fact]
+    public void A_bare_return_gives_the_void_case_of_the_result_and_a_bare_throw_in_the_arm_of_that_case_is_throw_needs_value()
+    {
+        // F3 (issue 641, assumed): a bare `return` gives the result's `void` case, the success or another, and is `missing-return` only
+        // where the result holds none; the end of a function whose `void` case stands beside another success stays `missing-return`
+        const string find = "data Circle(int R)\n\nCircle | void Find(bool b) {\n    if b {\n        return Circle(1)\n    }\n\n    return\n}\n\n";
+        Clean(find + "print(1)");
+        Assert.Equal([(ErrorIds.MissingReturn, 8)], Errors(find.Replace("Circle | void Find", "Circle | string Find") + "print(1)"));
+        Assert.Equal("a bare `return` in a function whose result holds no `void` case (F3)", ErrorText(find.Replace("Circle | void Find", "Circle | string Find") + "print(1)"));
+        Assert.Equal([(ErrorIds.MissingReturn, 3)], Errors(find.Replace("\n\n    return\n}", "\n}") + "print(1)"));
+
+        // a lambda's bare `return` reads the lambda's result, as a function's does; the control's result holds no `void` case
+        const string show = "data Circle(int R)\n\nstring Show((bool) => Circle | void f, bool b) {\n    return match f(b) {\n        Circle c => \"circle {c.R}\"\n"
+            + "        void => \"none\"\n    }\n}\n\nprint(Show((b) => {\n    if b {\n        return Circle(2)\n    }\n\n    return\n}, true))";
+        Clean(show);
+        Assert.Equal([(ErrorIds.MissingReturn, 15)], Errors(show.Replace("Circle | void f", "Circle | string f").Replace("void => \"none\"", "string s => s")));
+
+        // O7 (issue 641, assumed): the arm of a `void` case holds no value a bare `throw` could throw; the control's arm gives the `void`
+        // case of its own function with a bare `return`
+        const string take = "Circle | void Take(bool b) {\n    Circle c = Find(b) else {\n        void => throw\n    }\n\n    return c\n}\n\nprint(1)";
+        Assert.Equal([(ErrorIds.ThrowNeedsValue, 13)], Errors(find + take));
+        Assert.Equal("a bare `throw` throws the case its arm took, and a `void` case holds none (O7)", ErrorText(find + take));
+        Clean(find + take.Replace("void => throw", "void => return"));
+    }
+
+    [Fact]
+    public void A_bare_throw_in_an_else_arm_that_takes_the_void_case_is_throw_needs_value()
+    {
+        // O7 (issue 650, assumed): the arm `else` takes the cases no arm before it handled; where they hold the `void` case, a bare `throw`
+        // there has no value to throw, as in the arm of a `void` case; the controls: an arm `void =>` before it leaves `else` the case
+        // `NotFound` alone, and a result with no `void` case leaves `else` cases that each hold a value
+        const string find = "data Circle(int R)\ndata NotFound\n\nCircle | void | NotFound Find(bool b) {\n    return Circle(1)\n}\n\n";
+        const string get = "Circle Get(bool b) {\n    return Find(b) else {\n        else => throw\n    }\n}\n\nprint(Get(true).R)";
+        Assert.Equal([(ErrorIds.ThrowNeedsValue, 10)], Errors(find + get));
+        Assert.Equal("a bare `throw` throws the case its arm took, and `else` here takes the `void` case, which holds none (O7)", ErrorText(find + get));
+        Clean(find + get.Replace("        else => throw", "        void => return Circle(0)\n        else => throw"));
+        Clean(find.Replace("Circle | void | NotFound Find", "Circle | NotFound Find") + get);
+    }
+
+    [Fact]
+    public void A_name_an_arm_of_the_void_case_binds_is_syntax_at_the_arm_and_the_arm_without_it_is_clean()
+    {
+        // F4: `void` is no type of a name an arm binds, of a `match` over a value or over a call or of `else` after a call (C4, O5), and the arm
+        // is written `void =>` (the owner, 2026-11-25, issue 632, comment 7158347230); the name is an error, so a read of it carries no second
+        // error, O10's text of a call among them (E1); each row's control is the same arm with no name
+        const string Value = "data Circle(int R)\n\nstring D(Circle | void s) {\n    return match s {\n        Circle c => \"circle {c.R}\"\n        void v => \"none\"\n    }\n}\n\nprint(D(Circle(2)))";
+        const string Call = "data Circle(int R)\n\nvoid | Circle Make(bool b) {\n    if b {\n        return Circle(1)\n    }\n}\n\nstring D(bool b) {\n    return match Make(b) {\n        Circle c => \"circle {c.R}\"\n        void v => \"none\"\n    }\n}\n\nprint(D(true))";
+        const string Else = "data Circle(int R)\n\nCircle | void Find(bool b) {\n    return Circle(1)\n}\n\nint R(bool b) {\n    Circle c = Find(b) else {\n        void v => return 0\n    }\n    return c.R\n}\n\nprint(R(true))";
+        const string Lost = "int R(bool b) {\n    int c = Lost(b) else {\n        void v => return 0\n    }\n    return c\n}\n\nprint(R(true))";
+        Assert.Equal([(ErrorIds.Syntax, 6)], Errors(Value));
+        Assert.Equal([(ErrorIds.Syntax, 6)], Errors("data Circle(int R)\n\nvoid | Circle P(Circle | void s) {\n    return match s {\n        Circle c => c\n        void v => v\n    }\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Syntax, 12)], Errors(Call));
+        Assert.Equal([(ErrorIds.Syntax, 9)], Errors(Else));
+        Assert.Equal([(ErrorIds.UnknownName, 2), (ErrorIds.Syntax, 3)], Errors(Lost));
+        Clean(Value.Replace("void v =>", "void =>"));
+        Clean(Call.Replace("void v =>", "void =>"));
+        Clean(Else.Replace("void v =>", "void =>"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors(Lost.Replace("void v =>", "void =>")));
     }
 
     [Fact]
@@ -1154,6 +1794,7 @@ public sealed class CheckerTests
         Clean(two + "Two(mut p.A, mut p.B)\nprint(p.A.Count)"); // two fields of one variable are two values
         Assert.Equal([(ErrorIds.MutAtCall, 8)], Errors(two + "Two(mut p.A, mut p.A)\nprint(p.A.Count)"));
         Assert.Equal([(ErrorIds.MutAtCall, 9)], Errors("data P(List<int> A)\n\nvoid Both(mut P q, mut List<int> a) {\n    a.Add(q.A.Count)\n}\n\nmut p = P(List<int>())\n\nBoth(mut p, mut p.A)")); // a path and one it is a prefix of; the parameter is not `p`, which F16 keeps for the top-level variable
+        Assert.Equal([(ErrorIds.MutAtCall, 9)], Errors("data Inner(List<int> A)\ndata Outer(Inner In)\n\nvoid Pair(mut Inner i, mut List<int> a) {\n    a.Add(i.A.Count)\n}\n\nmut p = Outer(Inner(List<int>()))\nPair(mut p.In, mut p.In.A)")); // a path beside a longer path into it (`Overlaps`)
         Assert.Equal([(ErrorIds.MutAtCall, 6)], Errors("void FillB(mut List<byte> xs) {\n    xs.Add(1)\n}\n\nmut s = \"abc\"\nFillB(mut s.Bytes)")); // M7: a path of data fields, which `Bytes` is not
         Assert.Equal([(ErrorIds.MutRequired, 2)], Errors("mut s = \"abc\"\ns.Bytes.Add(1)")); // M5 with M4: the same for a receiver
         Assert.Equal([(ErrorIds.TypeMismatch, 6)], Errors("void Bump(mut int n) {\n    n = n + 1\n}\n\nmut short s = 1\nBump(mut s)\nprint(s)")); // M7: the callee writes an `int` back
@@ -1170,6 +1811,13 @@ public sealed class CheckerTests
         Clean(box + "class Box(mut List<int> Items) {\n    pub void Grow() {\n        f = () => Fill(mut Items)\n        f()\n    }\n}\n\nBox([]).Grow()"); // F11: a lambda's `this`
         var (fixedInLambda, _) = Check(box + "class Box(List<int> Items) {\n    pub void Grow() {\n        f = () => Fill(mut Items)\n        f()\n    }\n}\n\nBox([]).Grow()");
         Assert.Equal([(ErrorIds.MutRequired, "11: `Items` is a field without `mut` and cannot be passed as `mut` (M7, K1)")], fixedInLambda.Sorted.Select(d => (d.Id, $"{d.Line}: {d.Message}")));
+
+        // M7 with R3: a `weak` field named alone given to a `mut weak T?` parameter is type-mismatch, as a path that ends at one is
+        // (`values/mut-path-weak-field.kz`), since a read of the field is the strong `T?`; given to a strong `mut T?` the emitter says
+        // `not supported` (the row of `ListTests` that holds "a `weak` field named alone passed as `mut`")
+        var pet = "class Owner(string Name)\n\nvoid Drop(mut weak Owner? x) {\n    x = null\n}\n\nclass Pet(mut weak Owner? Keeper) {\n    pub void Swap() {\n        Drop(mut Keeper)\n    }\n}\n\no = Owner(\"a\")\np = Pet(o)\np.Swap()";
+        Assert.Equal([(ErrorIds.TypeMismatch, 9)], Errors(pet));
+        Clean(pet.Replace("void Drop(mut weak Owner? x)", "void Drop(mut Owner? x)", StringComparison.Ordinal)); // the positive control: the checker lets the strong form through
     }
 
     [Fact]
@@ -1210,6 +1858,7 @@ public sealed class CheckerTests
         Clean("data Inner(int A)\ndata Outer(Inner X, Inner Y)\n\nint Cut(mut Outer o) {\n    o = Outer(Inner(0), Inner(0))\n    return 1\n}\n\nint Value(Outer o, int n) => o.Y.A + n\n\nmut first = Outer(Inner(1), Inner(2))\nprint(Value(first, Cut(mut first)))"); // a type met twice is no type that holds itself
         Assert.Equal([(ErrorIds.ChangedWhileHeld, 13)], Errors("data Person(int Id)\ndata Member(List<int> Items) : Person\n\nint Reset(mut Person q) {\n    q = Person(2)\n    return 0\n}\n\nint Size(Person q, int n) => q.Id + n\n\nmut Person p = Member(1, List<int>())\nprint(p.Id)\nprint(Size(p, Reset(mut p)))")); // a type derived from it holds a list
         Assert.Equal([(ErrorIds.ChangedWhileHeld, 6)], Errors("T Same<T>(mut T a) => a\n\nT Pick<T>(T a, T b) => a\n\nvoid Run<T>(mut T v) {\n    v = Pick(v, Same(mut v))\n}")); // a type parameter is not copied
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 7)], Errors("string Reset(mut Command c) {\n    c = Command.New(\"b\")\n    return \"x\"\n}\n\nmut cmd = Command.New(\"a\")\ncmd = cmd.Arg(Reset(mut cmd))\n")); // a `Command` is not copied, so the chain appended in place (S17) reads the variable before its arguments
         Clean("int Later(mut duration d) {\n    d = d + 1ms\n    return 1\n}\n\nint Keep(duration d, int n) => n\n\nmut duration t = 1ms\nprint(Keep(t, Later(mut t)))"); // a time is copied
         Clean("int Swap(mut (int) => int g) {\n    g = x => x\n    return 1\n}\n\nint Keep((int) => int g, int n) => n\n\nmut (int) => int f = x => x + 1\nprint(Keep(f, Swap(mut f)))"); // a function value is copied (the owner, 2026-10-25, "Copied")
         Clean("data Rule((int) => int Step, int Limit)\n\nint Swap(mut Rule r) {\n    r = Rule(x => x, 0)\n    return 1\n}\n\nint Keep(Rule r, int n) => n\n\nmut rule = Rule(x => x + 1, 5)\nprint(Keep(rule, Swap(mut rule)))"); // and so is a data value of one and a copied type (the owner, 2026-10-25, "Copied too")
@@ -1341,6 +1990,159 @@ public sealed class CheckerTests
         Clean("mut xs = List<int>()\nxs.Add(1)\nfor x in xs {\n    if x == 2 {\n        continue\n    }\n    if x == 4 {\n        break\n    }\n    print(x)\n}");
     }
 
+    [Fact]
+    public void A_break_with_a_value_leaves_a_loop_alone_and_the_values_of_its_breaks_have_one_type()
+    {
+        // C11: the values fit the type written or expected, or have one type where none is
+        Clean("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 3 {\n        break n\n    }\n}\nprint(x)");
+        Clean("long x = loop {\n    break 1\n}\nprint(x)");
+        Clean("string? s = loop {\n    break null\n}\nprint(s ?? \"none\")");
+        Clean("print(loop {\n    break 4\n})");
+        Clean("loop {\n    break 4\n}"); // a statement drops the value
+        Clean("loop = 2\nprint(loop)"); // a name where no `{` follows
+
+        // a name before the block of an `if` and of a `while`, as `attempt` is (U28; assumed, the build's reading), so that no loop is read
+        // there; a `{` on the line after it follows `loop` inside brackets alone, where the line break ends no statement, while a statement ends
+        // at the line break after `loop`, a name there, and its `{` stands where no statement starts
+        Clean("loop = true\nif loop {\n    print(\"if\")\n}\nwhile loop {\n    print(\"while\")\n    break\n}");
+        Clean("print(loop\n{\n    break 4\n})");
+        var parsed = new DiagnosticBag();
+        Parser.Parse(SourceText.FromString("test.kz", "loop = 2\nx = loop\n{\n    print(\"block\")\n}\nprint(x)"), parsed);
+        Assert.Equal([(ErrorIds.Syntax, 3)], parsed.Sorted.Select(d => (d.Id, d.Line)).ToList());
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break \"two\"\n    }\n    break n\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("int x = loop {\n    break \"a\"\n}\nprint(x)"));
+
+        // with no type written or expected, each `break null` is N6's `type-mismatch` and the breaks' types are then not joined, in either
+        // order; otherwise the first `break` of a type the ones before it do not join is the one error
+        const string breaks = "mut i = 0\nx = loop {\n    i = i + 1\n    if i == 1 {\n        break @1\n    }\n    if i == 2 {\n        break @2\n    }\n    break @3\n}\nprint(x)\n";
+        string Breaks(string first, string second, string third) =>
+            breaks.Replace("@1", first, StringComparison.Ordinal).Replace("@2", second, StringComparison.Ordinal).Replace("@3", third, StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(Breaks("1", "2.5", "null")));
+        Assert.Equal([(ErrorIds.TypeMismatch, 5)], Errors(Breaks("null", "1", "2.5")));
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(Breaks("1", "2.5", "\"three\"")));
+        Assert.Equal([(ErrorIds.TypeMismatch, 5), (ErrorIds.TypeMismatch, 7)], Errors("mut i = 0\nx = loop {\n    i = i + 1\n    if i == 1 {\n        break null\n    }\n    break null\n}\nprint(x)\n"));
+
+        // `break-value`: a value out of a `while` or a `for`, the innermost loop among them, and a `break` with none beside breaks with one
+        Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("mut i = 0\nwhile i < 3 {\n    break i\n}"));
+        Assert.Equal([(ErrorIds.BreakValue, 2)], Errors("for i in 1..3 {\n    break i\n}"));
+        Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("x = loop {\n    while true {\n        break 1\n    }\n    break 2\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.BreakValue, 5)], Errors("mut n = 0\nx = loop {\n    n = n + 1\n    if n == 2 {\n        break\n    }\n    break n\n}\nprint(x)"));
+
+        // a lambda has no loop around it (C7); a value of no type, and a `loop` that gives none where a value stands (O10, E4)
+        Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("x = loop {\n    f = () => { break 1 }\n    f()\n    break 2\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nx = loop {\n    break Note()\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("x = loop {\n    break\n}\nprint(x)"));
+
+        // C11: a `loop` used as a statement drops its value, so that a `break` of a call with no value runs the call and gives none, beside
+        // a `break` of a value (J14: `retry`'s template; record section 9, the owner, issue 39, comment 7358749269, Q3, "State the build's")
+        Clean("void Note() {\n}\nloop {\n    break Note()\n}");
+        Clean("void Note() {\n}\nmut n = 0\nloop {\n    n = n + 1\n    if n == 2 {\n        break Note()\n    }\n    break n\n}");
+
+        // a `Crashed` that such a `break` of an `attempt` with no `else` leaves stays a case no arm lists, `unlisted-case` at the `break`,
+        // in a `void` function, one that lists other cases and not that `Crashed` among them (O3, O1; Q3 of that comment), and in a function
+        // of any other success type whose return type does not list it (O3, O1; assumed: the build's reading beyond the top level and the
+        // `void` function that Q3 named), while a function whose return type lists it passes it on (O2), a `void | Crashed<...>` one among
+        // them, which narrows Q3's `void` function (assumed: the build's reading), and a `Crashed` listed with other type arguments,
+        // narrower or wider, is no case that is its type, widens into it or derives from it (O3; assumed: Q13 of the product pass, issue
+        // 39, comment 7394845821)
+        const string boom = "data Bad(string Why)\n\nvoid Boom() {\n    throw Bad(\"boom\")\n}\n\n";
+        Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "int Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nprint(Count())\n"));
+        Assert.Empty(ErrorsSeeingStd(boom + "int | Crashed<Bad | RuntimeError> Count() {\n    loop {\n        break attempt { Boom() }\n    }\n\n    return 1\n}\n\nr = Count() else {\n    Crashed<Bad | RuntimeError> c => 0\n}\nprint(r)\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "void Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun()\n"));
+        Assert.Empty(ErrorsSeeingStd(boom + "void | Crashed<Bad | RuntimeError> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad | RuntimeError> c => print(0)\n}\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 11)], ErrorsSeeingStd(boom + "data NotFound\n\nvoid | NotFound Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    NotFound => print(0)\n}\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 9)], ErrorsSeeingStd(boom + "void | Crashed<Bad> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad> c => print(0)\n}\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 11)], ErrorsSeeingStd(boom + "data Other\n\nvoid | Crashed<Bad | RuntimeError | Other> Run() {\n    loop {\n        break attempt { Boom() }\n    }\n}\n\nRun() else {\n    Crashed<Bad | RuntimeError | Other> c => print(0)\n}\n"));
+    }
+
+    [Fact]
+    public void A_label_names_the_loop_a_break_or_a_continue_leaves_or_goes_on_with()
+    {
+        // C12 (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"): `continue outer` and `break outer` through a loop inside, on a
+        // `for`, a `while` and a `loop` used as a statement, and `break outer v` out of a `loop` that gives a value
+        Clean("outer: for i in 1..3 {\n    for j in 1..3 {\n        if j == 2 {\n            continue outer\n        }\n        if i == 3 {\n            break outer\n        }\n        print(i + j)\n    }\n}");
+        Clean("mut i = 0\nrows: while i < 3 {\n    i = i + 1\n    loop {\n        continue rows\n    }\n}");
+        Clean("mut i = 0\nouter: loop {\n    i = i + 1\n    for j in 1..2 {\n        if i == 2 {\n            break outer\n        }\n    }\n}");
+        Clean("mut n = 0\nx = outer: loop {\n    while true {\n        n = n + 1\n        if n > 3 {\n            break outer n\n        }\n    }\n}\nprint(x)");
+
+        // a value to a `while` or a `for` is `break-value`, as one without a label (C11)
+        Assert.Equal([(ErrorIds.BreakValue, 3)], Errors("outer: for i in 1..3 {\n    loop {\n        break outer i\n    }\n}"));
+
+        // a `break outer` with no value counts among the breaks of the `loop` it names, once, from a loop inside whose body is read more than
+        // once (N3), and with the others giving values it is `break-value` (C11, C12: the owner, 2026-12-04, issue 39, comment 7406616704,
+        // Q8, "One id each, with a case")
+        Assert.Equal([(ErrorIds.BreakValue, 6)], Errors("mut n = 0\nx = outer: loop {\n    for i in 1..5 {\n        n = n + i\n        if n == 3 {\n            break outer\n        }\n        if n > 5 {\n            break outer n\n        }\n    }\n}\nprint(x)"));
+
+        // `unknown-label`: no loop around the jump carries the label, and a loop around a lambda is none of the lambda's (C7); a jump with
+        // no loop of the function or the lambda around it is `break-outside-loop`, its label or none, and `unknown-label` needs such a loop
+        // (C12, the owner, 2026-12-04, issue 39, comment 7406616704, Q10, "The build's order, stated")
+        Assert.Equal([(ErrorIds.UnknownLabel, 3)], Errors("for i in 1..3 {\n    if i == 2 {\n        continue cols\n    }\n}"));
+        Assert.Equal([(ErrorIds.UnknownLabel, 4)], Errors("outer: for i in 1..3 {\n    f = () => {\n        for j in 1..2 {\n            continue outer\n        }\n    }\n    f()\n}"));
+        Assert.Equal([(ErrorIds.BreakOutsideLoop, 2)], Errors("outer: for i in 1..3 {\n    f = () => { continue outer }\n    f()\n}"));
+        Assert.Equal([(ErrorIds.BreakOutsideLoop, 1)], Errors("continue cols"));
+
+        // `duplicate-label` (assumed: Q6 of the product pass of issue 720, comment 7373853594) in the function or the lambda being read
+        // alone (assumed: Q9 of the product pass of issue 39, comment 7394845821, taken at its default); `label-not-loop` is the parser's
+        // (ParserTests)
+        Assert.Equal([(ErrorIds.DuplicateLabel, 2)], Errors("outer: for i in 1..2 {\n    outer: while true {\n        break outer\n    }\n}"));
+        Clean("outer: for i in 1..2 {\n    f = () => {\n        outer: for j in 1..2 {\n            print(j)\n        }\n    }\n    f()\n}");
+        Clean("outer: for i in 1..2 {\n    print(i)\n}\nouter: for j in 1..2 {\n    print(j)\n}");
+
+        // `label-shares-name`: a label that shares its name with a variable in scope or a function, at the label, and a variable declared
+        // in a loop whose label has its name, at the declaration (record section 8, the owner, 2026-12-04, issue 39, comment 7406616704,
+        // Q7b, "Refused, an id of its own"; assumed: the variable declared after the label)
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("n = 4\nx = n: loop {\n    break 1\n}\nprint(x + n)"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 3)], Errors("int Twice(int k) => k * 2\n\nTwice: for i in 1..2 {\n    print(Twice(i))\n}"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("outer: for i in 1..2 {\n    outer = i\n    print(outer)\n}"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("int F(int k) {\n    x = k: loop {\n        break 1\n    }\n\n    return x + k\n}\n\nprint(F(2))"));
+        Assert.Equal([(ErrorIds.LabelSharesName, 2)], Errors("outer: for i in 1..2 {\n    int outer = i\n    print(outer)\n}"));
+
+        // a field of the instance, which a method reads by its name alone (K7), is no variable, so a label of its name is no
+        // `label-shares-name` and is read first after `break` (assumed: the build's reading of Q7b)
+        Clean("class C {\n    int count = 5\n\n    pub int Run() {\n        x = count: loop {\n            break count - 1\n        }\n\n        return x + count\n    }\n}\n\nprint(C().Run())");
+
+        // after `break` a name that no loop around it carries, in the function or the lambda being read, starts the value (C12, assumed:
+        // the build's reading), the lambda's own variable `outer` under a loop outside it that carries the label `outer` among them (C7)
+        Clean("n = 4\nx = loop {\n    break n\n}\nprint(x)");
+        Clean("outer: for i in 1..2 {\n    f = () => {\n        outer = i * 10\n        x = loop {\n            break outer\n        }\n        print(x)\n    }\n    f()\n}");
+
+        // Z1: a jump with a label that leaves a statement of a `parallel` block is `not supported`, as one without a label is, while one
+        // whose loop stands inside the statement is the loop's (assumed: Q7 of the product pass)
+        NotSupportedAt(5, "Z1", "outer: for i in [1, 2] {\n    parallel {\n        for j in [1, 2] {\n            if i > 1 {\n                continue outer\n            }\n        }\n        m = i\n    }\n    print(m)\n}\n");
+        Assert.Empty(Errors("parallel {\n    rows: for i in [1, 2] {\n        for j in [1, 2] {\n            if i > 1 {\n                break rows\n            }\n        }\n        print(i)\n    }\n    m = 1\n}\nprint(m)\n"));
+    }
+
+    [Fact]
+    public void A_move_of_the_value_of_a_loop_ends_what_its_breaks_gave()
+    {
+        // U12, C11: a `loop` joins the regions of its breaks' values, as a `match` joins its arms', so that a `move` of its value ends the
+        // variable a `break` gave, at the read after the `move`
+        Assert.Equal([(ErrorIds.UsedAfterMove, 65)], Errors(MoveShop + "kept = Cart(5)\ngot = loop {\n    break kept\n}\nshop.Add(move got)\nprint(kept.Items)\n"));
+        Clean(MoveShop + "kept = Cart(5)\ngot = loop {\n    break kept\n}\nshop.Add(move got)\n");
+    }
+
+    [Fact]
+    public void A_change_in_a_loop_used_as_a_value_meets_what_the_expression_around_it_holds()
+    {
+        // M7, C11: the statements of a `loop` used as a value and the value of its `break` run while the expression around it holds what
+        // it read, so a call among them that takes `mut numbers` is `changed-while-held`, at that call, as in a keyword's use (J11); the
+        // same `loop` that reads `numbers` reports nothing
+        const string grow = "int Grow(mut List<int> xs) {\n    xs.Add(5)\n    return xs.Count\n}\n\nint Sum(List<int> xs, int n) => xs.Count + n\n\nmut numbers = List<int>()\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(grow + "print(Sum(numbers, loop {\n    Grow(mut numbers)\n    break 0\n}))"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(grow + "print(Sum(numbers, loop {\n    break Grow(mut numbers)\n}))"));
+        Assert.Empty(Errors(grow + "print(Sum(numbers, loop {\n    print(numbers.Count)\n    break numbers.Count\n}))"));
+    }
+
+    [Fact]
+    public void A_copy_of_a_function_that_reads_its_type_reads_the_value_of_a_loop_through_its_breaks()
+    {
+        // T19, C11: in a copy for `Square`, a `loop` whose `break` gives a parameter of `T` gives a value read through `T`'s limits, as
+        // an arm's value is, so that it reaches `Area` and not `Perimeter`, which `Square` alone declares, at the line of the copy's text
+        const string square = "interface Shape {\n    int Area()\n}\n\nclass Square(int Side) : Shape {\n    pub int Area() => Side * Side\n    pub int Perimeter() => 4 * Side\n}\n\nint Measure<T: Shape>(T item) {\n    print(T.Kind)\n    x = loop {\n        break item\n    }\n";
+        Assert.Equal([(ErrorIds.UnknownName, 15)], Errors(square + "    return x.Perimeter()\n}\n\nprint(Measure(Square(3)))"));
+        Clean(square + "    return x.Area()\n}\n\nprint(Measure(Square(3)))");
+    }
+
     [Theory]
     [InlineData("for i in 3..2 {\n    print(i)\n}", ErrorIds.ReversedRange, 1)]
     [InlineData("for i in 3..<2 {\n    print(i)\n}", ErrorIds.ReversedRange, 1)]
@@ -1425,6 +2227,64 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Syntax, 4)], Errors("n = 1\nm = 2\nx = match n {\n    0 => {\n        print(m)\n    }\n    else => 1\n}\nprint(x)")); // the arm's body is read all the same: `m` counts as read
         Assert.Equal([(ErrorIds.Syntax, 5)], Errors("void Note() {\n}\nn = 1\nx = match n {\n    else => Note()\n}\nprint(x)")); // E1: the arm carries the error, the match no second one
         Clean("data User(string Name)\ndata Admin(int Level) : User\ndata NotFound\n\nvoid Show(User | NotFound u) {\n    match u {\n        Admin a => print(\"admin {a.Level}\")\n        User x => print(\"user {x.Name}\")\n        NotFound => print(\"none\")\n    }\n}\n\nShow(Admin(\"Ann\", 2))");
+    }
+
+    [Fact]
+    public void A_match_that_opens_an_arm_that_gives_a_value_is_that_arm_s_value()
+    {
+        // C9, O5, issue 709 (comment 7354292191): a `match` at the start of an arm of a `match` used as a value, or of an arm of a postfix
+        // `else`, is a `match` used as a value, its arms values in turn; a build of `main` read both as statements, `syntax` there
+        var pick = "int | string Pick(int n) {\n    if n == 2 {\n        return \"two\"\n    }\n\n    return n\n}\n\n";
+        Assert.Equal("int", TypeOf(pick + "x = match Pick(1) {\n    int i => match i {\n        1 => 1\n        else => 0\n    }\n    string => 2\n}\nprint(x)", "x"));
+        Assert.Equal("int", TypeOf(pick + "x = match Pick(1) {\n    int i => match i {\n        1 => match i {\n            1 => 1\n            else => 3\n        }\n        else => 0\n    }\n    string => 2\n}\nprint(x)", "x"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 12)], Errors(pick + "x = match Pick(1) {\n    int i => match i {\n        1 => 1\n        else => \"zero\"\n    }\n    string => 2\n}\nprint(x)")); // its arms share one type, as any `match` used as a value's
+        Assert.Equal([(ErrorIds.Syntax, 11)], Errors(pick + "x = match Pick(1) {\n    int i => match i {\n        1 => print(1)\n        else => 0\n    }\n    string => 2\n}\nprint(x)")); // an arm of it is a value, O10
+        var find = "data NotFound\n\nint | NotFound Find(int id) {\n    if id == 1 {\n        return 10\n    }\n    return NotFound\n}\n\n";
+        Assert.Equal("int", TypeOf(find + "k = 2\nx = Find(3) else {\n    NotFound => match k {\n        2 => 1\n        else => 0\n    }\n}\nprint(x)", "x"));
+
+        // a `match` that gives no arm a value, every arm leaving, and one in an arm of an `else` whose success is `void`, stay the statements a
+        // build of `main` read them as; so does a `match` at the start of an arm of a `match` used as a statement
+        Clean(find + "int Get(int n, int k) {\n    v = Find(n) else {\n        NotFound => match k {\n            1 => return 0\n            else => return -1\n        }\n    }\n\n    return v\n}\n\nprint(Get(1, 1))");
+
+        // so does one whose arm opens with a `match` that gives no arm a value in turn, at any depth (MatchExpression.GivesValue)
+        Clean(find + "int Get(int n, int k, int j) {\n    v = Find(n) else {\n        NotFound => match k {\n            1 => match j {\n                1 => return 0\n                else => return 1\n            }\n            else => return -1\n        }\n    }\n\n    return v\n}\n\nprint(Get(1, 1, 1))");
+        Clean("data NotFound\n\nvoid | NotFound Save(int n) {\n    if n == 0 {\n        return\n    }\n\n    return NotFound\n}\n\nSave(1) else {\n    NotFound => match 1 {\n        1 => print(\"one\")\n        else => print(\"other\")\n    }\n}");
+        Clean(pick + "match Pick(1) {\n    int i => match i {\n        1 => print(1)\n        else => print(0)\n    }\n    string => print(2)\n}");
+    }
+
+    [Fact]
+    public void A_match_that_opens_an_arm_of_else_is_refused_where_the_success_type_and_its_arms_say()
+    {
+        // O5, C9, O10, issue 709 (comment 7354292191; assumed, §5: the build's reading): with a `void` success the `match` is a statement,
+        // and an arm of it that is a value is `syntax` at that arm, whatever its other arm is
+        var run = "data Bad\n\nvoid | Bad Run(int n) {\n    if n == 1 {\n        return Bad\n    }\n\n    return\n}\n\n";
+        Assert.Equal([(ErrorIds.Syntax, 13)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => print(2)\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 16)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => {\n            print(1)\n        }\n        else => 7\n    }\n}"));
+
+        // with another success type and no arm an expression, the arm of `else` completes with none: `syntax` at the line of the `match`
+        var get = "data Bad\n\nint | Bad Get(int n) {\n    if n == 1 {\n        return Bad\n    }\n\n    return n\n}\n\n";
+        Assert.Equal([(ErrorIds.Syntax, 12)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => {\n            print(1)\n        }\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
+
+        // with another success type and one arm an expression, the `match` is a value, and each arm that gives none is `syntax` at that
+        // arm: a call with a `void` success (O10), so that every arm of a `match` of such calls is, a block and a statement, an assignment
+        // here (C9)
+        Assert.Equal([(ErrorIds.Syntax, 13), (ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => print(1)\n        else => print(2)\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => print(2)\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 14)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => {\n            print(2)\n        }\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "mut k = 0\nx = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => k = 2\n    }\n}\nprint(x + k)"));
+
+        // B4 (the owner, 2026-12-03, issue 39, comment 7372015498, "Every depth"): a `match` that opens an arm of that `match` reads the
+        // same at depth two: with a `void` success, an arm of it that is a value is `syntax` at that arm; with another success type and
+        // blocks at every depth, `syntax` at the line of the outer `match`; and an inner `match` with one arm a value is a value, whose
+        // block arm is `syntax` at that arm (C9), and so is its arm that is a call with a `void` success (O10)
+        Assert.Equal([(ErrorIds.Syntax, 14)], Errors(run + "Run(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => print(2)\n        }\n        else => print(3)\n    }\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 12)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => {\n                print(1)\n            }\n            else => {\n                print(2)\n            }\n        }\n        else => {\n            print(3)\n        }\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => {\n                print(2)\n            }\n        }\n        else => 7\n    }\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 15)], Errors(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => print(2)\n        }\n        else => 7\n    }\n}\nprint(x)"));
+
+        // the positive controls: every arm a value of the success type, at depth one and at depth two
+        Clean(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => 5\n        else => 6\n    }\n}\nprint(x)");
+        Clean(get + "x = Get(1) else {\n    Bad => match 1 {\n        1 => match 2 {\n            2 => 5\n            else => 6\n        }\n        else => 7\n    }\n}\nprint(x)");
     }
 
     // ---- outcomes (chapter 9) ---------------------------------------------------------------------------
@@ -1697,6 +2557,16 @@ public sealed class CheckerTests
         // O7; O6: a throw is an exception, which ends the actor and is no case of the result, so a function may throw a type its result does
         // not list, and the top level may throw
         Assert.Equal([(ErrorIds.ThrowNeedsValue, 2)], Errors("void Fail() {\n    throw\n}\n\nFail()"));
+
+        // a lambda's body is code of its own, which can run after the arm that makes it, so a bare `throw` there is refused inside an
+        // arm too (section 5, assumed there); the control throws in the arm itself
+        var lookup = "data EBare\n\nint | EBare Lookup(int id) {\n    if id == 1 {\n        return 1\n    }\n\n    return EBare\n}\n\nint Recover(() => int f) => f()\n\n";
+        Assert.Equal([(ErrorIds.ThrowNeedsValue, 16)], Errors(lookup + "int Use(int id) {\n    v = Lookup(id) else {\n        EBare => Recover(() => {\n            throw\n        })\n    }\n\n    return v\n}\n\nprint(Use(1))"));
+        Clean(lookup + "int Use(int id) {\n    v = Lookup(id) else {\n        EBare => throw\n    }\n\n    return v\n}\n\nprint(Use(1))");
+
+        // the arm is the arm again after the lambda's body: a bare `throw` that follows a lambda in the arm's last statement, in the
+        // branches of an `if` whose condition makes it, throws the arm's case
+        Clean(lookup + "bool Pick(() => bool f) => f()\n\nint Use(int id) {\n    v = Lookup(id) else {\n        EBare => {\n            if Pick(() => true) {\n                throw\n            } else {\n                throw\n            }\n        }\n    }\n\n    return v\n}\n\nprint(Use(1))");
         Clean("void Check(int n) {\n    if n < 0 {\n        throw \"negative\"\n    }\n}\n\nCheck(-1)");
         Clean("data ConfigMissing(string Path)\n\nthrow ConfigMissing(\"app.json\")");
         Clean("data NotFound\n\nint Find(int id) {\n    throw NotFound\n}\n\nprint(Find(1))");
@@ -1973,14 +2843,14 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.AssignImmutable, 3)], Errors("long count = 1\nraw {\n    asm(\"add {r}, 1\", r = inout(reg) count)\n}\nprint(count)", grants: "raw"));
         // Rust's template and words: `{{`, a position, a modifier, `options`, `clobber_abi`, `_` as an output, `=>`, `label`, `sym`
         // and `const`; the variables an operand and a `label` block use count as used
-        Clean("raw {\n    asm(\"{{}} {0}\", in(reg) 1)\n    asm(\"{0:e}\", in(reg) 1)\n    asm(\"nop\", options(nomem, nostack), clobber_abi(\"C\"))\n    asm(\"{x}\", x = out(reg) _)\n}", grants: "raw");
+        Clean("raw {\n    asm(\"{{}} {0}\", in(reg) 1)\n    asm(\"inc {0:e}\", in(reg) 1)\n    asm(\"nop\", options(nomem, nostack), clobber_abi(\"C\"))\n    asm(\"{x}\", x = out(reg) _)\n}", grants: "raw");
         Clean("long a = 1\nmut long b = 2\nlong c = 3\nraw {\n    asm(\"{x}\", x = inout(reg) a => b, options(pure, nomem))\n    asm(\"jmp {l}\", l = label {\n        print(c)\n    })\n}\nprint(b)", grants: "raw");
         Clean("void G() {\n}\n\nraw {\n    asm(\"call {f}\", f = sym G)\n    asm(\"mov rax, {c}\", c = const 4)\n}", grants: "raw");
         // a breach of the template's rules is `asm-operand`, one for each defect, and a class or a modifier is read against x86-64
         Assert.Equal([(ErrorIds.AsmOperand, 3), (ErrorIds.AsmOperand, 3)], Errors("mut long count = 1\nraw {\n    asm(\"add {x}, 1\", r = inout(reg) count)\n}\nprint(count)", grants: "raw"));
         Assert.Equal([(ErrorIds.AsmOperand, 3)], Errors("mut long count = 1\nraw {\n    asm(\"nop\", r = inout(reg) count)\n}\nprint(count)", grants: "raw"));
         Assert.Equal([(ErrorIds.AsmOperand, 3)], Errors("mut long count = 1\nraw {\n    asm(\"add {r}, 1\", r = inout(freg) count)\n}\nprint(count)", grants: "raw"));
-        Assert.Equal([(ErrorIds.AsmOperand, 2)], Errors("raw {\n    asm(\"{0:h}\", in(reg) 1)\n}", grants: "raw"));
+        Assert.Equal([(ErrorIds.AsmOperand, 2)], Errors("raw {\n    asm(\"inc {0:h}\", in(reg) 1)\n}", grants: "raw"));
         Assert.Equal([(ErrorIds.AsmOperand, 2)], Errors("raw {\n    asm(\"nop\", options(fast))\n}", grants: "raw"));
         Assert.Equal([(ErrorIds.AsmOperand, 2)], Errors("raw {\n    asm(\"nop\", clobber_abi(\"D\"))\n}", grants: "raw"));
         Assert.Equal([(ErrorIds.AsmOperand, 2)], Errors("raw {\n    asm(\"{x}\", x = in(reg) _)\n}", grants: "raw"));
@@ -1991,6 +2861,20 @@ public sealed class CheckerTests
         // Rust's block of a `label` is a context of its own, so a read through a pointer there stands in a `raw` block of its own
         Assert.Equal([(ErrorIds.RawRequired, 4)], Errors("long* p = null\nraw {\n    asm(\"jmp {l}\", l = label {\n        print(*p)\n    })\n}", grants: "raw"));
         Clean("long* p = null\nraw {\n    asm(\"jmp {l}\", l = label {\n        raw {\n            print(*p)\n        }\n    })\n}", grants: "raw");
+    }
+
+    [Theory]
+    [InlineData("raw {\n    asm(\"inc {r:e }\", r = in(reg) 1)\n}")] // white space at the end of a modifier set aside
+    [InlineData("raw {\n    asm(\"inc {r:}\", r = in(reg) 1)\n}")] // an empty modifier none
+    [InlineData("raw {\n    asm(\"inc {r: }\", r = in(reg) 1)\n}")] // both
+    [InlineData("raw {\n    asm(\"inc {a :e}\", a = in(reg) 1)\n}")] // white space at the end of the text before the `:` set aside
+    [InlineData("raw {\n    asm(\"inc {a }\", a = in(reg) 1)\n}")] // a no-break space among the white space, Unicode's White_Space
+    public void A_placeholder_is_read_as_Rusts_parser_reads_it(string program)
+    {
+        // R11 (assumed: Rust's reading of a template, as section 3 marks it): white space at the end of a placeholder's text before
+        // its `:` and at the end of its modifier is set aside, as Rust's parser sets it aside before the `:` and before the `}`
+        // (rustc_parse_format's `argument` and `next`), and an empty modifier is none, as Rust's `expand_preparsed_asm` reads it
+        Clean(program, grants: "raw");
     }
 
     [Theory]
@@ -2011,7 +2895,7 @@ public sealed class CheckerTests
     [InlineData("long n = 1\nraw {\n    asm(\"{s}\", s = sym n)\n}\nprint(n)", 3)] // `sym` no variable
     [InlineData("raw {\n    asm(\"}\")\n}", 2)] // a brace written twice
     [InlineData("raw {\n    asm(\"{\")\n}", 2)] // a brace closed
-    [InlineData("raw {\n    asm(\"{c:e}\", c = const 4)\n}", 2)] // a modifier after a register operand
+    [InlineData("raw {\n    asm(\"inc {c:e}\", c = const 4)\n}", 2)] // a modifier after a register operand
     [InlineData("raw {\n    asm(\"nop\", o = options(nostack))\n}", 2)] // `options` with no name
     [InlineData("mut long a = 1\nraw {\n    asm(\"{x}\", x = out(reg) a.Count)\n}\nprint(a)", 3)] // a field of a data value
     [InlineData("raw {\n    asm(\"nop\", options(pure, nomem))\n}", 2)] // `pure` an output
@@ -2079,7 +2963,7 @@ public sealed class CheckerTests
         Clean("long* p = null\nmut long n = 0\nraw {\n    asm(\"{r}\", r = inout(reg) p => n)\n}\nprint(n)", grants: "raw");
         Clean("mut long a = 1\nraw {\n    asm(\"{x}\", x = lateout(reg) a)\n}\nprint(a)", grants: "raw");
         Clean("mut long a = 1\nraw {\n    asm(\"{x}\", x = inlateout(reg) a)\n}\nprint(a)", grants: "raw");
-        Clean("raw {\n    asm(\"{0:h}\", in(reg_abcd) 1)\n}", grants: "raw");
+        Clean("raw {\n    asm(\"inc {0:h}\", in(reg_abcd) 1)\n}", grants: "raw");
         Clean("raw {\n    asm(\"{} {}\", in(reg) 1, in(reg) 2)\n}", grants: "raw");
         Clean("static mut long t = 0\n\nraw {\n    asm(\"lea rax, {s}\", s = sym t)\n}", grants: "raw");
         // R11: an operand in an explicit register, which the template names nowhere: a view of a register as the register, an input and
@@ -2167,6 +3051,60 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.NakedNotAllowed, 1), (ErrorIds.NativeNotAllowed, 1)], Errors("naked extern \"C\" void F() {\n    asm(\"ret\")\n}\n\nprint(1)"));
         // the `asm` of a `naked` body takes no `raw` block, and one beside it in the top-level code does
         Assert.Equal([(ErrorIds.RawRequired, 6)], Errors("naked void F() {\n    asm(\"ret\")\n}\n\nmut long n = 1\nasm(\"{x}\", x = inout(reg) n)\nprint(n)", grants: "raw"));
+    }
+
+    [Theory]
+    // R11 (the owner, 2026-11-13, "Refuse as Rust"): a label an `asm` defines by name is `named-asm-label` at its line, and a local label is
+    // clean (the control); a label of only 0 and 1 is `binary-asm-label`, of several digits too, `12:` none, and under `att_syntax` none
+    [InlineData("mut long n = 3\nraw {\n    asm(\"again:\", \"dec {n}\", \"jnz again\", n = inout(reg) n)\n}\nprint(n)", "named-asm-label 3")]
+    [InlineData("mut long n = 3\nraw {\n    asm(\"2:\", \"dec {n}\", \"jnz 2b\", n = inout(reg) n)\n}\nprint(n)", "")]
+    [InlineData("raw {\n    asm(\"1: jmp 1b\")\n}", "binary-asm-label 2")]
+    [InlineData("raw {\n    asm(\"10: jmp 10b\")\n}", "binary-asm-label 2")]
+    [InlineData("raw {\n    asm(\"12: jmp 12b\")\n}", "")]
+    [InlineData("raw {\n    asm(\"1: jmp 1b\", options(att_syntax))\n}", "")]
+    // Rust's reading (rustc_lint's `AsmLabels`): a statement ends at `;` and at a line break; its text from `//` on is set aside, which
+    // changes no label the checker reports, as no label holds a `/` outside a placeholder's braces, and a `//` inside them leaves the
+    // template unread, `{x // }`, or stands after the `:` of a modifier, which ends the label before it; a name starts with an ASCII
+    // letter, `.` or `_` and goes on with ASCII letters, digits, `_` and `$`; every label of a statement counts, up to the first text
+    // before a `:` that is none; a placeholder in a label names it, `{0` of `{0:e}` among them, where the text before its first `{` is
+    // empty, a name or the digits 0 and 1 alone, `1{0}:`, and none where it starts otherwise, `2{0}:`, and outside the braces a `{` opens
+    // another placeholder, `a{0}{1}:`; in a `"""` block the error stands at the label's own line; and an `asm` one of whose templates
+    // cannot be read, `{x // }`, `{` and `{a b}` among them, is read for no label, as Rust's `asm!` is then no expression
+    // (rustc_builtin_macros' `asm.rs`), so its `asm-operand` stands in place of the label's error, and for no template after it, as Rust's loop over the templates
+    // returns at the first it cannot read, so `{` and `}` are one `asm-operand`; white space at the end of a placeholder's text before its
+    // `:` or its `}` is set aside, as Rust's parser sets it aside after the operand (rustc_parse_format's `argument`), so `{ }:` and
+    // `{a }:` are read and name a label (assumed: Rust's reading of a template, as section 3 marks it)
+    [InlineData("raw {\n    asm(\"nop; done: nop\")\n}", "named-asm-label 2")]
+    [InlineData("raw {\n    asm(\"nop\\ndone: nop\")\n}", "named-asm-label 2")]
+    [InlineData("raw {\n    asm(\"{x // }: nop\")\n}", "asm-operand 2")]
+    [InlineData("raw {\n    asm(\"2bar: done: nop\")\n}", "")]
+    [InlineData("raw {\n    asm(\"a: b: nop; .Lc: nop\")\n}", "named-asm-label 2; named-asm-label 2; named-asm-label 2")]
+    [InlineData("raw {\n    asm(\"_x$1: nop\")\n}", "named-asm-label 2")]
+    [InlineData("raw {\n    asm(\"ab cd: nop\")\n    asm(\"mov rax, qword ptr fs:[0]\")\n}", "")]
+    [InlineData("raw {\n    asm(\"{}: nop\", const 10)\n}", "named-asm-label 2")]
+    [InlineData("raw {\n    asm(\"{0:e}\", in(reg) 1)\n}", "named-asm-label 2")]
+    [InlineData("raw {\n    asm(\"\"\"\n        nop\n        done:\n        \"\"\")\n}", "named-asm-label 4")]
+    [InlineData("raw {\n    asm(\"{: nop\")\n}", "asm-operand 2")]
+    [InlineData("raw {\n    asm(\"{a b}: nop\")\n}", "asm-operand 2")]
+    [InlineData("raw {\n    asm(\"{ }: nop\", const 10)\n}", "named-asm-label 2")]
+    [InlineData("raw {\n    asm(\"{a }: nop\", a = const 10)\n}", "named-asm-label 2")]
+    [InlineData("raw {\n    asm(\"{\", \"}\")\n}", "asm-operand 2")]
+    [InlineData("raw {\n    asm(\"1{0}: nop\", const 10)\n}", "named-asm-label 2")]
+    [InlineData("raw {\n    asm(\"2{0}: nop\", const 10)\n}", "")]
+    [InlineData("raw {\n    asm(\"a{0}{1}: nop\", const 1, const 2)\n}", "named-asm-label 2")]
+    // R12: a `naked` function may define any label, as Rust's lint exempts a naked function that is not generic; the checker reads no
+    // `naked` function with type parameters, which R12 and R16 leave open (compiler/README.md)
+    [InlineData("naked long Seven() {\n    asm(\"jmp done\", \"ret\", \"done:\", \"0:\", \"mov eax, 7\", \"ret\")\n}\n\nprint(Seven())", "")]
+    public void A_label_an_asm_defines_is_read_as_Rusts_lint_reads_it(string program, string errors) =>
+        Assert.Equal(errors, string.Join("; ", Errors(program, grants: "raw").Select(e => $"{e.Id} {e.Line}")));
+
+    [Fact]
+    public void A_placeholder_names_a_label_outside_options_raw_alone()
+    {
+        // R11, Rust's reading: under `options(raw)` a brace is a character of the text, which no label holds (the control: the same
+        // template without `options(raw)`)
+        Assert.Contains(ErrorIds.NamedAsmLabel, Errors("raw {\n    asm(\"x{y}: nop\", y = const 10)\n}", grants: "raw").Select(e => e.Id));
+        Assert.DoesNotContain(ErrorIds.NamedAsmLabel, Errors("raw {\n    asm(\"x{y}: nop\", y = const 10, options(raw))\n}", grants: "raw").Select(e => e.Id));
     }
 
     [Fact]
@@ -2415,6 +3353,51 @@ public sealed class CheckerTests
         Assert.Contains("after arms that cover every case", Assert.Single(Check("enum Plan { Free }\n\nmatch Plan.Free {\n    Plan.Free => print(1)\n    else => print(2)\n}").Diagnostics.Items).Message);
     }
 
+    private const string PickOfTwo = "int | string Pick(int n) {\n    if n > 0 {\n        return n\n    }\n\n    return \"none\"\n}\n\n";
+
+    private const string PickOfThree = "int | string | bool Pick(int n) {\n    if n > 0 {\n        return n\n    }\n\n    if n < 0 {\n        return true\n    }\n\n    return \"none\"\n}\n\n";
+
+    [Fact]
+    public void The_name_of_else_has_the_cases_no_arm_before_it_took()
+    {
+        // C9 and O5: `else v` binds the cases no arm before it took, one case being that case, as an arm's `int i` binds its case (section 5,
+        // the owner, 2026-12-02, issue 706, comment 7353285204, Q1 and Q2): `v + 1` reads an `int`, and a `match` over `v` lists its cases
+        // alone; with no arm before it, the subject's whole type, whose `v + 1` is an error
+        Assert.Equal("int", TypeOf(PickOfTwo + "x = match Pick(1) {\n    string => 0\n    else v => v + 1\n}\nprint(x)", "x"));
+        Clean(PickOfThree + "mut x = 0\nmatch Pick(1) {\n    bool => print(0)\n    else v => {\n        x = match v {\n            int i => i\n            string => 1\n        }\n    }\n}\nprint(x)");
+        Assert.Equal("int | string", TypeOf(PickOfTwo + "x = match Pick(1) {\n    else v => v\n}\nprint(x)", "x"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(PickOfTwo + "x = match Pick(1) {\n    else v => v + 1\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 17)], Errors(PickOfThree + "mut x = 0\nmatch Pick(1) {\n    string => print(0)\n    else v => {\n        x = match v {\n            int i => i\n        }\n    }\n}\nprint(x)"));
+
+        // over a `T?`, after the `null` arm the name is not null, as every arm after it knows (N3; assumed: Q8 of the product pass, comment
+        // 7353272790), and before it the name is the nullable type
+        const string say = "void Say(string t) {\n    print(t)\n}\n\n";
+        Clean(say + "void Show(string? s) {\n    match s {\n        null => print(0)\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")");
+        Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(say + "void Show(string? s) {\n    match s {\n        else v => Say(v)\n    }\n}\n\nShow(\"a\")"));
+
+        // in a postfix `else`, the cases no arm before it handled (Q2)
+        const string find = "data NotFound\ndata Denied(string Who)\n\nint Len(Denied d) => 1\n\nint | NotFound | Denied Find(int id) {\n    if id == 1 {\n        return NotFound\n    }\n\n    return Denied(\"Ann\")\n}\n\n";
+        Assert.Equal("int", TypeOf(find + "x = Find(1) else {\n    NotFound => 0\n    else v => Len(v)\n}\nprint(x)", "x"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 15)], Errors(find + "x = Find(1) else {\n    else v => Len(v)\n}\nprint(x)"));
+    }
+
+    [Fact]
+    public void The_name_of_else_is_refused_where_it_takes_void_and_no_case_is_left()
+    {
+        // C9 with O10: a `void` among the cases left holds no value for a name, `syntax` at the arm, as a call with a `void` success used as
+        // a value is (section 5, the owner, 2026-12-02, issue 706, comment 7353285204, Q7), the name an error that a read of it does not
+        // report again (E1); a bare `else` takes such cases
+        const string remove = "data NotFound\n\nvoid | NotFound Remove(int id) {\n    if id == 1 {\n        return\n    }\n\n    return NotFound\n}\n\n";
+        Assert.Equal([(ErrorIds.Syntax, 13)], Errors(remove + "match Remove(1) {\n    NotFound => print(0)\n    else v => print(v)\n}"));
+        Assert.Contains("`void` case", ErrorText(remove + "match Remove(1) {\n    NotFound => print(0)\n    else v => print(v)\n}"));
+        Clean(remove + "match Remove(1) {\n    NotFound => print(0)\n    else => print(1)\n}");
+
+        // no case left: the arm is `unreachable-arm`, as a bare `else` there is (C4; assumed: Q5 of comment 7353272790), and the name reports
+        // nothing more; a call that does not type leaves the name unknown, with the call's one error (E1)
+        Assert.Equal([(ErrorIds.UnreachableArm, 12)], Errors(PickOfTwo + "match Pick(1) {\n    int i => print(i)\n    string s => print(s)\n    else v => print(v)\n}"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("x = Nope() else {\n    else v => v\n}"));
+    }
+
     [Fact]
     public void A_declaration_of_a_built_in_data_type_names_the_rule_that_declares_it()
     {
@@ -2441,12 +3424,12 @@ public sealed class CheckerTests
     private static readonly Lazy<CheckedRuntime> StdRuntime = new(() => Builder.CheckRuntime(Target.Linux));
 
     /// <summary>The checker's reading of a program that sees the types of <c>std/</c> the prelude names, as a build reads it.</summary>
-    private static (DiagnosticBag Diagnostics, Checker Checker) CheckSeeingStd(string program, CheckedRuntime? runtime = null)
+    private static (DiagnosticBag Diagnostics, Checker Checker) CheckSeeingStd(string program, CheckedRuntime? runtime = null, string grants = "")
     {
         var diagnostics = new DiagnosticBag();
         var tree = Parser.Parse(SourceText.FromString("test.kz", program), diagnostics);
         Assert.Empty(diagnostics.Items);
-        return (diagnostics, Checker.Check(tree, diagnostics, [], (runtime ?? StdRuntime.Value).StdChecker));
+        return (diagnostics, Checker.Check(tree, diagnostics, grants.Split(' ', StringSplitOptions.RemoveEmptyEntries), (runtime ?? StdRuntime.Value).StdChecker));
     }
 
     [Fact]
@@ -2624,15 +3607,33 @@ public sealed class CheckerTests
     [InlineData("mut m = Map<HttpError, int>()\nm[e] = 1\nprint(m)")]
     [InlineData("print(Held(e))")]
     [InlineData("print(e.Text())")]
-    [InlineData("print(e.Text() + \"!\")")]
-    public void The_text_of_an_HttpError_is_not_supported_wherever_it_is_taken(string use)
+    [InlineData("print(\"{e.Text()}!\")")]
+    [InlineData("string | IoError | HttpError o = e\nprint(o)")]
+    [InlineData("HttpError? n = null\nprint(n)\nprint(e)")]
+    [InlineData("print(List<HttpError>())\nprint(e)")]
+    public void The_text_of_an_HttpError_is_taken_wherever_a_text_is(string use)
     {
-        // W2: the record gives its text, its detail alone, through a `Text()` in the body of the `data` type (A5), which the checker does
-        // not read (D16), so it takes no text of one, nor of a value that holds one, and a call of that `Text()` has the same answer
-        var (diagnostics, _) = CheckSeeingStd($"data Held(HttpError Error)\n\ne = HttpError(HttpKind.Protocol, \"no request line\")\n{use}\n");
-        var refused = Assert.Single(diagnostics.Items);
-        Assert.Equal((true, 4 + use.Count(c => c == '\n')), (refused.IsNotSupported, refused.Line));
-        Assert.Equal("the text of an `HttpError`, which section 12 gives as its detail alone and the compiler does not give (W2)", refused.Message);
+        // W2 (the owner, 2026-11-02, Q15 (a)): `std/` declares the `Text()` of `HttpError` in its body (A5, D16), so its text, and the text
+        // of a value that holds one, is taken as any other's, and a call of that `Text()` is a call of a method of a data type
+        Assert.Empty(CheckSeeingStd($"data Held(HttpError Error)\n\ne = HttpError(HttpKind.Protocol, \"no request line\")\n{use}\n").Diagnostics.Items);
+    }
+
+    [Fact]
+    public void A_data_type_of_the_file_may_derive_from_a_data_type_of_std_with_a_body()
+    {
+        // D6 with D16: a data type of the file derives from every data type of std/ with a body, `HttpError` and `RegexError` among
+        // them, as from one of its own (the owner, 2026-11-12, issue 457, comment 6833680029, "Every one"), and overrides the `Text()`
+        // of `HttpError`, which std/ declares `virtual` ("Yes, virtual")
+        Assert.Empty(CheckSeeingStd("data Mine(int Code) : HttpError {\n    pub override string Text() => \"{Code} {Detail}\"\n}\ndata Deeper(int More) : Mine\ndata Bad(string Pattern) : RegexError\n\nprint(Deeper(HttpKind.Status, \"bad\", 3, 4))\nprint(Bad(RegexKind.Syntax, 1, \"(\"))\n").Diagnostics.Items);
+
+        // the checker reads the body of std/'s base as a base's: the `Text()` of `RegexError` is not `virtual`, so an override of it is
+        // `override-without-virtual`, and a `Text()` of a type derived from `HttpError` without `override` is `hides-member` (K7)
+        Assert.Equal([(ErrorIds.OverrideWithoutVirtual, 2)], CheckSeeingStd("data Bad : RegexError {\n    pub override string Text() => \"bad\"\n}\n").Diagnostics.Items.Select(d => (d.Id, d.Line)));
+        Assert.Equal([(ErrorIds.HidesMember, 2)], CheckSeeingStd("data Mine : HttpError {\n    pub string Text() => \"mine\"\n}\n").Diagnostics.Items.Select(d => (d.Id, d.Line)));
+
+        // and a field of the derived type's primary constructor named like a field of `HttpError` is `redeclared`, as below a base of the
+        // file (V9, D16); the first program, whose fields take names of their own, is its positive control
+        Assert.Equal([(ErrorIds.Redeclared, 1)], CheckSeeingStd("data Mine(string Kind) : HttpError\n\nprint(Mine(HttpKind.Status, \"a\", \"b\"))\n").Diagnostics.Items.Select(d => (d.Id, d.Line)));
     }
 
     // ---- files (chapter 13) --------------------------------------------------------------------------------
@@ -2755,10 +3756,178 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(Program.Replace("T ", "string ", StringComparison.Ordinal).Replace("V", "\"b\"", StringComparison.Ordinal).Replace("W", "\"a\"", StringComparison.Ordinal)));
     }
 
+    // ---- flags (D13, D17, D19) ------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("flags Access { Read, Write }\n\nprint(Access)", "syntax", 3)] // a type's name is no value, as an enum's (E4)
+    [InlineData("flags Access { Read, Write }\n\nprint(Access(1))", "syntax", 3)] // D19: the set of a number is `From`
+    [InlineData("flags Access { Read, Write }\n\nf = Access.From\nprint(1)", "syntax", 3)]
+    [InlineData("extern \"C\" flags Access { Read, Write }\n\nprint(Access.Read)", "syntax", 1)]
+    [InlineData("flags Access { Read, Write }\n\nprint(Access.Run)", "unknown-name", 3)]
+    [InlineData("flags Access { Read, Write }\n\nprint(Access.Parse(1))", "unknown-name", 3)]
+    [InlineData("flags Access { Read, Write }\n\nprint(Access.Read == 1)", "type-mismatch", 3)] // a set is not an integer (D13, the owner, 2026-11-11, issue 452; its number is `Number`, D19)
+    [InlineData("flags Access { Read, Write }\nflags Mode { Read, Write }\n\nprint(Access.Read == Mode.Read)", "type-mismatch", 4)] // `==` across two flags types is `type-mismatch` (D13, the owner, 2026-11-11, issue 452)
+    [InlineData("flags Access { Read, Write }\n\nprint(Access.Read < Access.Write)", "type-mismatch", 3)] // sets have no order (D13, the owner, 2026-11-11, issue 452)
+    [InlineData("flags Access { Read, Write }\n\nprint(Access.Read >= Access.Write)", "type-mismatch", 3)]
+    [InlineData("flags Access { Read, Write }\n\nmut xs = [1]\nxs.SortBy(x => Access.Read)", "type-mismatch", 4)] // nor does a sort by a set (X8)
+    [InlineData("flags Access { Read, Write }\nflags Mode { Read, Write }\n\nprint(Access.Read | Mode.Read)", "type-mismatch", 4)] // D17 combines sets of one type
+    [InlineData("flags Access { Read, Write }\n\nprint(Access.Read | 1)", "type-mismatch", 3)]
+    [InlineData("flags Access { Read, Write }\n\nprint(Access.Read.Has(1))", "type-mismatch", 3)]
+    [InlineData("flags Access { Read, Write }\nflags Mode { Read, Write }\n\nprint(Access.Read.Has(Mode.Read))", "type-mismatch", 4)]
+    [InlineData("flags Access { Read, Write }\n\nmatch Access.Read {\n    Access.Read => print(1)\n    else => print(2)\n}", "syntax", 3)] // D13, at the `match`
+    [InlineData("flags Access { Read, None }\n\nprint(Access.Read)", "flags-number", 1)] // D17 gives every flags type `None`
+    [InlineData("flags Access { Read = 1, Write = 3 }\n\nprint(Access.Read)", "flags-number", 1)]
+    [InlineData("flags Access { Read = 1, Write = 0 }\n\nprint(Access.Read)", "flags-number", 1)]
+    [InlineData("flags Access { Read = 1, Write = -2 }\n\nprint(Access.Read)", "flags-number", 1)]
+    [InlineData("flags Access { Read = 2, Write = 2 }\n\nprint(Access.Read)", "flags-number", 1)]
+    [InlineData("flags Access { Read = 1, Write }\n\nprint(Access.Read)", "flags-number", 1)] // every name or none, as D20 says of an enum (D19, the owner, 2026-11-11, "All as built")
+    [InlineData("int One() {\n    return 1\n}\n\nflags Access { Read = One(), Write = 2 }\n\nprint(Access.Read)", "flags-number", 5)] // no constant (D19, the owner, 2026-11-11, "All as built")
+    [InlineData("long One() {\n    return 1L\n}\n\nflags Access { Read = One(), Write = 2 }\n\nprint(Access.Read)", "flags-number", 5)] // no constant, whatever its type (D19, the owner, 2026-11-11, "Constant first")
+    [InlineData("flags Access { Read = 1.5, Write = 2 }\n\nprint(Access.Read)", "type-mismatch", 1)] // a constant of another type, as of an enum (D19, D20)
+    [InlineData("flags Access { Read = 5L, Write = 2 }\n\nprint(Access.Read)", "narrowing-conversion", 1)] // as of an enum (D19, D20)
+    [InlineData("flags Access { Read = 2u, Write = 4 }\n\nprint(Access.Read)", "sign-mix", 1)] // as of an enum (D19, D20)
+    [InlineData("flags Access { Read = 1, Write = 2147483648 }\n\nprint(Access.Read)", "constant-overflow", 1)] // the bit of the sign, past the range of an `int` (D19, D20)
+    [InlineData("flags Access { Read, Write }\n\ndata Grant(int N) : Access\n\nprint(Grant(1).N)", "type-mismatch", 3)] // the base of a data type is a data type (D6)
+    [InlineData("flags Access { Read, Read }\n\nprint(Access.Read)", "redeclared", 1)]
+    [InlineData("flags Access { Read }\nflags Access { Write }\n\nprint(Access.Read)", "redeclared", 2)]
+    [InlineData("flags Access { Read }\nenum Access { Write }\n\nprint(1)", "redeclared", 2)]
+    [InlineData("flags Access { Read }\n\nextern \"C\" {\n    int abs(Access p)\n}\n\nprint(1)", "native-type", 4)] // its layout is the compiler's (R16), as an enum's
+    public void A_flags_shape_the_rules_do_not_give_is_its_one_error(string program, string id, int line)
+    {
+        Assert.Equal([(id, line)], Errors(program, grants: "native"));
+    }
+
+    [Fact]
+    public void A_flags_type_has_31_names_at_most()
+    {
+        // D19: an `int` has 31 bits below its sign, one for each name; the 32nd name is the error
+        Clean("flags Many { NAMES }\n\nprint(Many.F30)".Replace("NAMES", string.Join(", ", Enumerable.Range(0, 31).Select(i => $"F{i}")), StringComparison.Ordinal));
+        Assert.Equal([(ErrorIds.FlagsNumber, 1)], Errors("flags Many { NAMES }\n\nprint(Many.F0)".Replace("NAMES", string.Join(", ", Enumerable.Range(0, 32).Select(i => $"F{i}")), StringComparison.Ordinal)));
+
+        // the names are counted before their numbers are read (D19, the owner, 2026-11-11, "All as built"): 32 numbered names are the same error,
+        // not the `constant-overflow` of the 32nd number, 2147483648
+        Clean("flags Many { NAMES }\n\nprint(Many.F30)".Replace("NAMES", string.Join(", ", Enumerable.Range(0, 31).Select(i => $"F{i} = {1L << i}")), StringComparison.Ordinal));
+        Assert.Equal([(ErrorIds.FlagsNumber, 1)], Errors("flags Many { NAMES }\n\nprint(Many.F0)".Replace("NAMES", string.Join(", ", Enumerable.Range(0, 32).Select(i => $"F{i} = {1L << i}")), StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_flags_type_reads_its_names_as_an_enum_does()
+    {
+        // D19: a name may be `From`, `Number` or `Has`, the place of the name telling which is meant, as D20 says of an enum (a
+        // proposed reading there), and a flags type without names is a type whose one set is `None` (D19, the owner, 2026-11-11, "All as built")
+        Clean("flags Access { From, Number, Has }\n\ns = Access.From | Access.Has\nprint(s.Number)\nprint(s.Has(Access.Has))\nprint(Access.Number)");
+        Clean("flags Access { }\n\nprint(Access.None)");
+    }
+
+    [Fact]
+    public void A_set_of_flags_is_a_value_of_its_type_with_its_number_and_its_test()
+    {
+        // D13, D17, D19: a name, a combination and `~` are sets of the type; `Number` is an `int`, `Has` a `bool`, and `From` the set or
+        // `Invalid`
+        const string Flags = "flags Access { Read, Write, Run }\n";
+        Assert.Equal("Access", TypeOf(Flags + "p = Access.Read | Access.Write\nprint(p)", "p"));
+        Assert.Equal("Access", TypeOf(Flags + "p = ~Access.Read & Access.Write ^ Access.None\nprint(p)", "p"));
+        Assert.Equal("int", TypeOf(Flags + "n = (Access.Read | Access.Run).Number\nprint(n)", "n"));
+        Assert.Equal("bool", TypeOf(Flags + "b = Access.Read.Has(Access.Read | Access.Run)\nprint(b)", "b"));
+        Clean(Flags + "match Access.From(3) {\n    Access a => print(a.Has(Access.Read))\n    Invalid => print(0)\n}");
+        Assert.Equal([(ErrorIds.UnlistedCase, 2)], Errors(Flags + "s = Access.From(3)\nprint(s)")); // `Invalid` is a case of the call (O9), as of an enum's `From`
+
+        // F12: a default can be a set, the constant of a combination among them, as an enum's value
+        Clean(Flags + "\nvoid Show(Access a = Access.Read | Access.Write) {\n    print(a)\n}\n\nShow()");
+
+        // M7: a read of a set that a `mut` argument changes in the same expression is a copy, as an enum value's is
+        Clean(Flags + "data Two(Access A, int B)\n\nint Change(mut Access p) {\n    p = Access.Run\n    return 1\n}\n\nmut q = Access.Read\nprint(Two(q, Change(mut q)))");
+    }
+
+    [Fact]
+    public void The_match_on_a_set_of_flags_is_one_error_at_the_match()
+    {
+        // D13: the error is at the line of the `match`, with nothing more for its arms, which name no `else`
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("flags Access { Read, Write }\n\np = Access.Read\nmatch p {\n    Access.Read => print(1)\n    Access.Write => print(2)\n}"));
+    }
+
+    [Theory]
+    [InlineData("print(Access.Read == Access.Write)\nprint(Access.Read != Access.None)")]
+    [InlineData("m = Map<Access, int>()\nprint(m.Count)")]
+    [InlineData("print([Access.Read].IndexOf(Access.Write))")]
+    [InlineData("print(Grant(Access.Read) == Grant(Access.Write))")]
+    [InlineData("m = Map<Grant, int>()\nprint(m.Count)")]
+    public void A_set_of_flags_compares_by_its_names_and_is_a_key_of_a_map(string text)
+    {
+        // D13 (section 4, the owner, 2026-11-11, issue 452, "Equal by names, key, no order"): `==` and `!=` on two sets of one type, a
+        // set as a map's key and in a list's `IndexOf`, and a field of a set in a `data` value that `==` compares and a map hashes; the
+        // order of sets stays `type-mismatch` (the rows above); `Errors` holds the program to no `not supported` either
+        Assert.Empty(Errors("flags Access { Read, Write }\ndata Grant(Access A)\n\n" + text));
+    }
+
     // ---- null (chapter 4) --------------------------------------------------------------------------------------
 
     /// <summary>A function of a nullable result, on lines 1 to 7: a program after it starts on line 8.</summary>
     private const string Email = "string? Email(int id) {\n    if id == 1 {\n        return \"a\"\n    }\n    return null\n}\n\n";
+
+    [Fact]
+    public void A_conditional_is_one_of_its_sides_of_the_type_one_side_widens_to()
+    {
+        // T40: the type the other side widens to, the nullable type beside `null`, or the one written or expected around it
+        Assert.Equal("double", TypeOf("n = 1\nx = n > 0 ? 1 : 2.5\nprint(x)", "x"));
+        Assert.Equal("double", TypeOf("n = 1\nx = n > 0 ? 2.5 : n\nprint(x)", "x"));
+        Assert.Equal("long", TypeOf("n = 1\nlong m = 2\nx = n > 0 ? n : m\nprint(x)", "x"));
+        Assert.Equal("int?", TypeOf("n = 1\nx = n > 0 ? n : null\nprint(x ?? 0)", "x"));
+        Assert.Equal("string?", TypeOf("n = 1\nx = n > 0 ? null : \"a\"\nprint(x ?? \"b\")", "x"));
+        Assert.Equal("uint", TypeOf("uint u = 3\nx = u > 1 ? 1 : u\nprint(x)", "x")); // L17: a side of literals takes the other side's type
+        Assert.Equal([(ErrorIds.ConstantOverflow, 2)], Errors("byte b = 3\nx = b > 1 ? 300 : b\nprint(x)")); // and holds to its range
+        Assert.Equal("int?", TypeOf("n = 1\nx = n > 0 ? (null) : n\nprint(x ?? 0)", "x")); // `null` is read after the other side, in parentheses too
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nx = n > 0 ? null : null\nprint(x)")); // N6: two sides of no type
+        Clean("n = 1\nlong x = n > 0 ? 1 : 2\nprint(x)");
+        Clean("n = 1\nprint(n > 0 ? 1 : 2)");
+        Clean("n = 1\nprint(n > 0 ? \"a\" : n < 0 ? \"b\" : \"c\")");
+        Clean("n = 1\nprint(\"{(n > 0 ? 1 : 2)}\")");
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nx = n > 0 ? 1 : \"a\"\nprint(x)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("n = 1\nx = n > 0 ? \"a\" :\n    2\nprint(x)")); // at the side after the `:`
+        Assert.Equal([(ErrorIds.TypeMismatch, 4)], Errors("n = 1\ns = \"a\"\nx = n > 0 ? s :\n    n +\n    1 +\n    2\nprint(x)")); // at its first line (E1)
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nint x = n > 0 ? 1 : 2.5\nprint(x)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("n = 1\nprint(n ? 1 : 2)")); // C3
+
+        // a side of no value (O10); a value on its own is no statement (F5)
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void Note() {\n}\nn = 1\nx = n > 0 ? Note() : 2\nprint(x)"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("n = 1\nn > 0 ? n : 2"));
+
+        // N3: each side is read with what the condition shows there, and after the conditional holds what both sides keep
+        Clean("string? s = null\nprint(s != null ? s.Bytes.Count : 0)");
+        Clean("string? s = null\nprint(s == null ? 0 : s.Bytes.Count)");
+        Assert.Equal([(ErrorIds.NullableUnchecked, 2)], Errors("string? s = null\nprint(s == null ? s.Bytes.Count : 0)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 3)], Errors("string? s = null\nx = s != null ? s.Bytes.Count : 0\nprint(s.Bytes.Count + x)"));
+    }
+
+    [Fact]
+    public void A_format_after_a_hole_s_colon_is_a_standard_numeric_format_of_a_number()
+    {
+        // X13 (issue 626, Q4, Q-G, Q-E/I, Q-M, Q4-B and Q4-D): D, E, F, G, N, P and X in either case, with a precision of 0 to 99 or none,
+        // read by the build; D and X take an integer, the others every number type, and a nullable number takes its number's formats
+        Clean("n = 5\nprint(\"{n:D3}|{n:x}|{n:E2}|{n:F}|{n:G0}|{n:n1}|{n:P99}|{n:X00}\")");
+        Clean("d = 2.5\nfloat f = 1\nm = 1.5m\nprint(\"{d:F2}|{f:e}|{m:N0}|{d:G17}|{m:p}\")");
+        Clean("int? n = null\ndouble? d = 1.5\nprint(\"{n:D3}|{d:F1}\")");
+        Clean("ulong u = 7\nsbyte s = -1\nprint(\"{u:X16}|{s:X}|{(u > 1 ? 1 : 2):D2}\")");
+        Clean("n = 5\nLog.Information(\"n {n:D3}\")");
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:Q}\")"));
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:F100}\")"));
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:}\")"));
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:C2}\")")); // Q-G: no C, which takes a culture
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:F2 }\")"));
+        Assert.Equal([(ErrorIds.UnknownFormat, 2)], Errors("n = 5\nprint(\"{n:0.00}\")")); // no custom format
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("s = \"a\"\nprint(\"{s:F2}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("string? s = null\nprint(\"{s:F2}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("b = true\nprint(\"{b:D}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("d = 2.5\nprint(\"{d:D}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("m = 2.5m\nprint(\"{m:x2}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("double? d = null\nprint(\"{d:X}\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 3)], Errors("s = \"a\"\nprint(\n    \"{s:F2}\")")); // at the hole's line
+        // in a `"""` block across lines, at the hole's line and not the block's first: a hole closes on its line (E4), which holds its
+        // format, the line of `unknown-format`, and its value's node, the line of `format-mismatch` (E1's smallest part that is wrong)
+        Assert.Equal([(ErrorIds.UnknownFormat, 3)], Errors("n = 5\nprint(\"\"\"\n    {n:Q}\n    \"\"\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 3)], Errors("s = \"a\"\nprint(\"\"\"\n    {s:F2}\n    \"\"\")"));
+        Assert.Equal([(ErrorIds.FormatMismatch, 2)], Errors("s = \"a\"\nLog.Information(\"s {s:F2}\")")); // in a log call's template
+    }
 
     [Fact]
     public void A_nullable_type_is_its_type_or_null_and_a_call_of_one_is_a_value_of_it()
@@ -2895,6 +4064,38 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_mut_method_on_a_path_through_a_nullable_value_changes_it_where_it_is_known_not_null_and_after_the_chain()
+    {
+        // issue 630 (section 4: the build of both forms the owner's answer, 2026-11-24, #624, comment 7135538740, and the place the
+        // product pass's reading, comment 7161590400, assumed): a test's branch and `?.`, through a nullable variable, a nullable field
+        // and a nullable `mut` parameter (N3, N5, M5)
+        const string Config = "data Config(List<int> Items)\ndata Box(Config? Cfg)\n\nConfig? Find() => null\n\n";
+        Clean(Config + "mut c = Find()\nif c != null {\n    c.Items.Add(1)\n}\nc?.Items.Add(2)\nc?.Items.Clear()");
+        Clean(Config + "mut b = Box(Find())\nif b.Cfg != null {\n    b.Cfg.Items.Clear()\n}\nb.Cfg?.Items.Add(2)");
+        Clean(Config + "void Grow(mut Config? c) {\n    if c != null {\n        c.Items.Add(1)\n    }\n    c?.Items.Add(2)\n}\n\nprint(1)");
+        Clean(Config + "mut Config? n = Config(List<int>())\nn.Items.Add(1)");
+
+        // the variable is `mut`, as on a path that is not nullable (M5), and a step not known not null is N2's at its read
+        Assert.Equal([(ErrorIds.MutRequired, 7)], Errors(Config + "c = Find()\nc?.Items.Add(2)"));
+        Assert.Equal([(ErrorIds.MutRequired, 8)], Errors(Config + "c = Find()\nif c != null {\n    c.Items.Add(1)\n}"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(Config + "mut c = Find()\nc.Items.Add(1)"));
+
+        // a class instance on the way: its `mut` field changes, the variable need not be `mut` (K2), and a field without `mut` is
+        // `mut-required`
+        const string Shelf = "class Box {\n    pub mut List<int> Items = [1]\n    pub List<int> Fixed = [1]\n}\n\nclass Shelf(mut Box? B)\n\nint Drop(Shelf s) {\n    s.B = null\n    return 5\n}\n\nshelf = Shelf(Box())\n";
+        Clean(Shelf + "if shelf.B != null {\n    shelf.B.Items.Add(1)\n}\nshelf.B?.Items.Add(2)");
+        Assert.Equal([(ErrorIds.MutRequired, 14)], Errors(Shelf + "shelf.B?.Fixed.Add(2)"));
+
+        // N9: a call in the arguments that can set a nullable field on the way to `null` is that field's read with the call on the
+        // line before it, in the branch and after `?.`; the call run into a variable first stays allowed
+        Assert.Equal([(ErrorIds.NullableUnchecked, 15)], Errors(Shelf + "if shelf.B != null {\n    shelf.B.Items.Add(Drop(shelf))\n}"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 14)], Errors(Shelf + "shelf.B?.Items.Add(Drop(shelf))"));
+        Assert.Equal("`Drop(shelf)` can set `shelf.B` to `null`: run it into a variable before this line", Assert.Single(Check(Shelf + "shelf.B?.Items.Add(Drop(shelf))").Diagnostics.Items).Help);
+        Clean(Shelf + "n = Drop(shelf)\nshelf.B?.Items.Add(n)");
+        Clean(Config + "int Two() => 2\n\nmut c = Find()\nc?.Items.Add(Two())");
+    }
+
+    [Fact]
     public void Coalescing_runs_its_right_side_only_where_the_left_is_null_and_a_chain_stops_at_the_first_null()
     {
         // N4, N5 as C# reads them: a right side of neither type is the mismatch; `?.` makes the member's type nullable, keeps a nullable
@@ -2952,6 +4153,114 @@ public sealed class CheckerTests
 
         // the list is read before its index runs and held without a count, so an index that changes it is refused (M7)
         Assert.Equal([(ErrorIds.ChangedWhileHeld, 8)], Errors("int Pop(mut List<string>? xs) {\n    xs = null\n    return 0\n}\n\nmut List<string>? names = List<string>()\nnames.Add(\"a\")\nprint(names?[Pop(mut names)])"));
+    }
+
+    [Fact]
+    public void A_call_after_a_conditional_access_is_the_call_where_the_chain_did_not_stop()
+    {
+        // N5 with section 4, the owner, 2026-11-24, #624, comment 7130490403, "yes support calls after ?. like c#": the call's result
+        // made nullable, a `T?` as it is, and `void` as it is; the chain goes on after the call, and a call after `?[` reads the item
+        const string Note = "class Note {\n    pub int Size() => 1\n    pub string Text() => \"a\"\n    pub string? Name() => null\n    pub void Say() {\n    }\n}\n\nNote? Find() => null\nList<Note>? All() => null\n\n";
+        Assert.Equal("int?", TypeOf(Note + "n = Find()?.Size()\nprint(n)", "n"));
+        Assert.Equal("string?", TypeOf(Note + "n = Find()?.Name()\nprint(n)", "n"));
+        Assert.Equal("int?", TypeOf(Note + "n = Find()?.Text().Bytes.Count\nprint(n)", "n"));
+        Assert.Equal("int?", TypeOf(Note + "n = All()?[0].Size()\nprint(n)", "n"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 12)], Errors(Note + "print(Find()?.Name().Bytes.Count)"));
+        Clean(Note + "Find()?.Say()");
+
+        // O2, O3: a union result is read as the same call reads it without `?.`, its other cases leaving where the context does not
+        // take them whole, against what a declared type takes; its words and its clause are that call's (U12, U41)
+        const string Parser = "data Failed(string Why)\n\nclass Parser(int Limit) {\n    pub int | Failed Read(int n) {\n        if n > Limit {\n            return Failed(\"too big\")\n        }\n        return n\n    }\n}\n\n";
+        Assert.Equal([(ErrorIds.UnlistedCase, 13)], Errors(Parser + "void Go(Parser? p) {\n    x = p?.Read(9)\n    print(x)\n}\n\nGo(Parser(5))"));
+        Clean(Parser + "void | Failed Go(Parser? p) {\n    int? x = p?.Read(3)\n    print(x)\n}\n\nGo(Parser(5)) else {\n    Failed f => print(f.Why)\n}");
+        Clean("class Bag {\n    pub void Keep(move List<int> items) {\n        print(items)\n    }\n}\n\nactor Sink {\n    pub int Get() => 1\n}\n\nBag? Find() => Bag()\nSink? s = spawn Sink()\n\nmut xs = [1]\nxs.Add(2)\nFind()?.Keep(move xs)\nprint(s?.Get() within 2s)");
+
+        // U12: a result moves as the same call's result does, from the region of the value it was called on
+        Clean("class Box(mut int V)\n\nclass Maker {\n    pub Box Make() => Box(1)\n}\n\nactor Sink {\n    pub void Take(move Box box) {\n        print(box.V)\n    }\n}\n\ns = spawn Sink()\nMaker? mk = Maker()\nb = mk?.Make()\nif b != null {\n    send s.Take(move b)\n}\nprint(mk == null)");
+
+        // U6: `send` before it sends where the chain did not stop, a method with a result being `send-result` as anywhere, and its
+        // arguments' words are the call's (U12)
+        const string Sink = "actor Sink {\n    pub int Get() => 1\n    pub void Take(move List<int> items) {\n        print(items)\n    }\n}\n\nSink? s = spawn Sink()\n";
+        Assert.Equal([(ErrorIds.SendResult, 9)], Errors(Sink + "send s?.Get()"));
+        Assert.Equal([(ErrorIds.Syntax, 12)], Errors(Note + "send Find()?.Say()"));
+        Clean(Sink + "mut xs = [1]\nxs.Add(2)\nsend s?.Take(move xs)");
+
+        // O5: the chain's value is a `T?`, which is no outcome list (N8), so `else` after it has no case to take, and its words are
+        // read once, as the call's (U12)
+        Assert.Equal([(ErrorIds.TypeMismatch, 5)], Errors("data Failed(string Why)\n\nvoid Go(string? s) {\n    x = s?.Trim() else {\n        Failed f => \"\"\n    }\n    print(x)\n}\n\nGo(null)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 12)], Errors("data Failed(string Why)\n\nclass Bag {\n    pub int Keep(move List<int> items) => items.Count\n}\n\nBag? Find() => Bag()\n\nmut xs = [1]\nxs.Add(2)\nn = Find()?.Keep(move xs) else {\n    Failed f => 0\n}\nprint(n)"));
+    }
+
+    [Fact]
+    public void A_mut_call_after_a_conditional_access_changes_the_place_the_chain_names()
+    {
+        // N5, M5 with section 4, the owner, 2026-11-24, #624, comment 7131301981, "Write the place (Recommended)": a variable without
+        // `mut` and a value that is no place are the errors the same call gets without `?.`, and a path through the chain's value is
+        // what the same call in a test's branch is
+        Clean("mut List<int>? xs = [1]\nxs?.Add(2)\nmut m = Map<string, List<int>>()\nm[\"k\"]?.Add(1)\nmut List<List<int>?> ls = [[1]]\nls[0]?.Add(2)");
+        Assert.Equal([(ErrorIds.MutRequired, 2)], Errors("List<int>? xs = [1]\nxs?.Add(2)"));
+        Assert.Equal([(ErrorIds.MutRequired, 7)], Errors("class Box {\n    pub List<int> Copy() => [1]\n}\n\nBox? Find() => null\n\nFind()?.Copy().Add(1)"));
+        Assert.Equal(["2: a `mut` method on an element of a list (M5, M9)"], NotSupported("mut List<List<int>>? ls = [[1]]\nls?[0].Add(1)"));
+
+        // M7: the place is held while the arguments run, as the receiver of the same call without `?.`, of an entry the map, and
+        // after `?[` the list the chain started from
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 7)], Errors("int Pop(mut List<int>? ys) {\n    ys = null\n    return 1\n}\n\nmut List<int>? xs = [1]\nxs?.Add(Pop(mut xs))"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 8)], Errors("int Clear(mut Map<string, List<int>> n) {\n    n = Map<string, List<int>>()\n    return 1\n}\n\nmut m = Map<string, List<int>>()\nm[\"k\"] = [1]\nm[\"k\"]?.Add(Clear(mut m))"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 11)], Errors("class Note(int N) {\n    pub int Plus(int k) => N + k\n}\n\nint Pop(mut List<Note>? ys) {\n    ys = null\n    return 1\n}\n\nmut List<Note>? ns = [Note(1)]\nprint(ns?[0].Plus(Pop(mut ns)))"));
+    }
+
+    [Fact]
+    public void A_write_into_a_path_a_call_can_change_after_a_call_in_its_arguments_is_nullable_unchecked()
+    {
+        // N5, N9 with section 4, the owner, 2026-11-24, #624, comment 7131654435, and #628, comment 7131654741, "Refuse it
+        // (Recommended)": a `mut` call after `?.` on a path a call can change, whose arguments run a call, and the same call, an item
+        // and an entry written in a test's branch, are the error each gets with that call on the line before it; a path no call
+        // changes, a local variable, a path of `data` fields from one, a map one holds and a `mut` parameter, and a call with no call
+        // in its arguments stay allowed, the refusal's text is the one N2 gives the same call in a test's branch, and a receiver the
+        // build does not read keeps its `not supported` and a variable passed as `mut` in them M7's error alone
+        const string Bag = "class Bag(mut List<int>? Items, mut Map<string, List<int>> M)\n\nint Drop(Bag b) {\n    b.Items = null\n    return 5\n}\n\nc = Bag([1], Map<string, List<int>>())\n";
+        Assert.Equal([(ErrorIds.NullableUnchecked, 9)], Errors(Bag + "c.Items?.Add(Drop(c))"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 9)], Errors(Bag + "c.M[\"k\"]?.Add(Drop(c))"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors(Bag + "if c.Items != null {\n    c.Items.Add(Drop(c))\n}"));
+        Clean(Bag + "c.Items?.Add(5)\nc.M[\"k\"]?.Add(5)\nif c.Items != null {\n    c.Items.Add(5)\n}");
+        Clean("int Two() => 2\n\nmut List<int>? xs = [1]\nxs?.Add(Two())\nmut m = Map<string, List<int>>()\nm[\"k\"]?.Add(Two())");
+        Clean("data Inner(List<int>? Items)\ndata Outer(Inner In)\n\nint Two() => 2\n\nmut o = Outer(Inner([1]))\no.In.Items?.Add(Two())");
+        Assert.Equal("`Add` is read from a `List<int>?` without a check (N2)", ErrorText(Bag + "c.Items?.Add(Drop(c))"));
+
+        // N9 with pull request 631, comment 7143447670, "Refuse it in the push (Recommended)": a call in the chain's index or key runs
+        // before the place is taken and is counted as one in the arguments, where the item's position, checked against the list the
+        // field held before the call, would be written into the list the call left; the call run into a variable first, and the same
+        // index on a local list, stay allowed
+        const string Rows = "class Box(mut List<List<int>?> L, mut Map<string, List<int>> M)\n\nint Swap(Box b) {\n    b.L = [null]\n    return 3\n}\n\nstring Key(Box b) => \"k\"\n\nx = Box([[1], [2], [3], [4]], Map<string, List<int>>())\n";
+        Assert.Equal([(ErrorIds.NullableUnchecked, 11)], Errors(Rows + "x.L[Swap(x)]?.Add(2)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 11)], Errors(Rows + "x.M[Key(x)]?.Add(2)"));
+        Assert.Equal("`Swap(x)` can set `x.L[Swap(x)]` to `null`: run it into a variable before this line", Assert.Single(Check(Rows + "x.L[Swap(x)]?.Add(2)").Diagnostics.Items).Help);
+        Clean(Rows + "i = Swap(x)\nx.L[i]?.Add(2)");
+        Clean("int Three() => 3\n\nmut List<List<int>?> ys = [[1], [2], [3], [4]]\nys[Three()]?.Add(2)");
+
+        // section 4, the owner, 2026-11-24, #624, comment 7135538740, "A help line of its own (Recommended)": where a call in the
+        // arguments or the written value ended the check, the help line names that call and the path, "a call in this line" where it
+        // is no call of a function or a method (an assumption there), and every other `nullable-unchecked` keeps N2's, a call earlier
+        // in its line among them
+        const string Ended = "`Drop(c)` can set `c.Items` to `null`: run it into a variable before this line";
+        Assert.Equal(Ended, Assert.Single(Check(Bag + "c.Items?.Add(Drop(c))").Diagnostics.Items).Help);
+        Assert.Equal(Ended, Assert.Single(Check(Bag + "if c.Items != null {\n    c.Items.Add(Drop(c))\n}").Diagnostics.Items).Help);
+        Assert.Equal("check it with `!= null`, or give a value for null with `??`", Assert.Single(Check(Bag + "print(Drop(c) + c.Items.Count)").Diagnostics.Items).Help);
+        Assert.Equal("a call in this line can set `c.Items` to `null`: run it into a variable before this line", Assert.Single(Check("class Note {\n    pub string Text() => \"n\"\n}\n\nclass Bag(mut List<int>? Items)\n\nint Drop(Bag b) {\n    b.Items = null\n    return 5\n}\n\nc = Bag([1])\nn = Note()\nprint(Drop(c))\nif c.Items != null {\n    c.Items.Add(\"{n}\".Bytes.Count)\n}").Diagnostics.Items).Help);
+        // issue 630: a nullable field of an instance on the way to the receiver, narrowed, which the call can set to `null`, is the
+        // error of the field's read with the call on the line before it; with no call in the arguments the instance's field changes
+        const string Nested = "class Inner(mut List<int> Items)\nclass Outer(mut Inner? In)\nint Drop(Outer o) {\n    o.In = null\n    return 5\n}\nOuter c = Outer(Inner([1]))\nif c.In != null {\n";
+        Assert.Equal([(ErrorIds.NullableUnchecked, 9)], Errors(Nested + "    c.In.Items.Add(Drop(c))\n}"));
+        Assert.Equal("`Drop(c)` can set `c.In` to `null`: run it into a variable before this line", Assert.Single(Check(Nested + "    c.In.Items.Add(Drop(c))\n}").Diagnostics.Items).Help);
+        Clean(Nested + "    c.In.Items.Add(5)\n}");
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 8)], Errors("int Pop(mut List<int>? ys) {\n    ys = null\n    return 1\n}\n\nmut List<int>? xs = [1]\nif xs != null {\n    xs.Add(Pop(mut xs))\n}"));
+        Clean("int Two() => 2\n\nvoid Grow(mut List<int>? xs) {\n    xs?.Add(Two())\n    if xs != null {\n        xs.Add(Two())\n    }\n}\n\nmut List<int>? ys = [1]\nGrow(mut ys)");
+
+        const string Box = "class Box(mut List<int>? L, mut Map<string, int>? M)\n\nint Clear(Box b) {\n    b.L = null\n    return 7\n}\n\nx = Box([1], Map<string, int>())\n";
+        Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors(Box + "if x.L != null {\n    x.L[0] = Clear(x)\n}"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors(Box + "if x.M != null {\n    x.M[\"k\"] = Clear(x)\n}"));
+        Assert.Equal("`Clear(x)` can set `x.L` to `null`: run it into a variable before this line", Assert.Single(Check(Box + "if x.L != null {\n    x.L[0] = Clear(x)\n}").Diagnostics.Items).Help);
+        Clean(Box + "if x.L != null {\n    x.L[0] = 7\n}\nif x.M != null {\n    x.M[\"k\"] = 7\n}");
     }
 
     [Fact]
@@ -3622,18 +4931,40 @@ public sealed class CheckerTests
         Assert.Equal(written, Types.A(name));
 
     // a type's name where a value stands cites the rule of the type, D2, D12 or T10, and E4 for its `syntax` id; D12: a value of the
-    // enum by one of its names; S13: `Environment.Args()` puts the program's name first, where `args` does not; a row holds the
-    // citations and leaves the wording free (E2)
+    // enum by one of its names; S13: `Environment.Args()` puts the program's name first, where `args` does not; V10: a name every
+    // file sees whose functions are called on it is no value, and its text cites the rules of those functions, as the text of a
+    // function the name does not have cites them; a row holds the citations and leaves the wording free (E2)
     [Theory]
     [InlineData("data User(string Name)\n\nprint(User)", "`User`", "(D2; E4)")]
     [InlineData("enum Plan { Free, Pro }\n\nprint(Plan)", "`Plan.Free`", "(D12; E4)")]
     [InlineData("print(List)", "`List`", "(T10; E4)")]
     [InlineData("int Count() => args.Count\n\nprint(Count())", "`Environment.Args()`", "(S13, V10)")]
+    [InlineData("print(File)", "`File`", "(S2, S6 to S9, S15, V10)")]
+    [InlineData("print(Directory)", "`Directory`", "(S2, S6 to S9, S15, V10)")]
+    [InlineData("print(TcpListener)", "`TcpListener`", "(S2, S6 to S9, S15, V10)")]
+    [InlineData("print(TcpStream)", "`TcpStream`", "(S2, S6 to S9, S15, V10)")]
+    [InlineData("print(Environment)", "`Environment`", "(S13, S14, V10)")]
+    [InlineData("print(Log)", "`Log`", "(P1, V10)")]
+    [InlineData("print(Hint)", "`Hint`", "(F18, V10)")]
+    [InlineData("print(Sha256)", "`Sha256`", "(H1 to H4, V10)")]
+    [InlineData("print(Md5)", "`Md5`", "(H1 to H4, V10)")]
+    [InlineData("print(Crc32)", "`Crc32`", "(H1 to H4, V10)")]
+    [InlineData("print(Hmac)", "`Hmac`", "(H1 to H4, V10)")]
+    [InlineData("print(Hex)", "`Hex`", "(H2, H7, V10)")]
+    [InlineData("print(FixedTime)", "`FixedTime`", "(H4, V10)")]
     public void The_text_of_a_type_s_name_or_of_args_where_no_value_of_it_stands_cites_its_rules(string program, string shown, string cited)
     {
         var message = Assert.Single(Check(program).Diagnostics.Items).Message;
         Assert.Contains(shown, message, StringComparison.Ordinal);
         Assert.EndsWith(cited, message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_name_every_file_sees_whose_functions_are_called_on_it_is_unknown_name_at_its_line_as_a_value()
+    {
+        // V10, as `Stdin` (S22) and the names of R18 are: the id and the line of the name, which its text does not change
+        string[] names = ["File", "Directory", "TcpListener", "TcpStream", "Environment", "Log", "Hint", "Sha256", "Md5", "Crc32", "Hmac", "Hex", "FixedTime"];
+        Assert.All(names, name => Assert.Equal([(ErrorIds.UnknownName, 2)], Errors($"print(1)\nx = {name}\nprint(2)")));
     }
 
     // ---- intrinsics (R18) ----------------------------------------------------------------------------------------
@@ -3772,7 +5103,11 @@ public sealed class CheckerTests
     [InlineData("List<Vector128<string>> xs = []\nprint(xs.Count)", ErrorIds.TypeMismatch, 3)]
     [InlineData("print(X86.Nope.IsSupported)", ErrorIds.UnknownName, 3)]
     [InlineData("print(X86.Sse41.IsSupported())", ErrorIds.TypeMismatch, 3)]
-    [InlineData("print(X86.Sse41.Extract)", ErrorIds.UnknownName, 3)]
+    [InlineData("print(X86.Sse41.Extract)", ErrorIds.Syntax, 3)] // a function of a type read as a value (F11; section 6, 2026-11-17, comment 6961064484, Q3; assumed for an intrinsic)
+    [InlineData("print(Vector128.Create)", ErrorIds.Syntax, 3)] // the same (Q3)
+    [InlineData("f = Vector256.Create\nprint(1)", ErrorIds.Syntax, 3)]
+    [InlineData("print(X86.Sse41.Nope)", ErrorIds.UnknownName, 3)] // a member that is no function, the control of `print(X86.Sse41.Extract)` (V10)
+    [InlineData("print(Vector128.Nope)", ErrorIds.UnknownName, 3)] // the control of `print(Vector128.Create)` (V10)
     [InlineData("print(X86)", ErrorIds.UnknownName, 3)]
     [InlineData("if X86.Sse41.IsSupported {\n    print(X86.Sse41.Extract(v, 300))\n}", ErrorIds.ConstantOverflow, 4)]
     [InlineData("if X86.Sse41.IsSupported {\n    print(X86.Sse41.Extract(v, -1))\n}", ErrorIds.ConstantOverflow, 4)]
@@ -3791,6 +5126,179 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.LaneOutOfRange, 4)], Errors(Lanes("if X86.Sse41.IsSupported {\n    print(X86.Sse41.Extract(v, 255))\n}")));
         Clean(Lanes("if X86.Sse41.IsSupported {\n    print(X86.Sse41.Extract(v, 3))\n    print(X86.Sse41.Extract(b, 15))\n}")); // the last lanes, the positive control
     }
+
+    // ---- atomic types (R19) ----------------------------------------------------------------------
+
+    /// <summary>A view of each atomic type over a variable of its word, in lines 1 to 9, which read each view, before the program's own lines (R19).</summary>
+    private static string Atomics(string program) =>
+        "mut long w = 5\nmut bool b = false\nmut int i = 1\nmut long* slot = &w\na = AtomicLong.FromPtr(&w)\nc = AtomicBool.FromPtr(&b)\n"
+        + "n = AtomicInt.FromPtr(&i)\np = AtomicPtr<long>.FromPtr(&slot)\nKeep(a, c, n, p)\n" + program
+        + "\n\nvoid Keep(AtomicLong x, AtomicBool y, AtomicInt z, AtomicPtr<long> q) {\n    print(1)\n}\n";
+
+    /// <summary>A compare-exchange of <c>a</c> with the orders given, its result matched, in lines 11 to 14 inside a <c>raw</c> block.</summary>
+    private static string Exchange(string success, string failure) =>
+        Atomics($"raw {{\n    match a.CompareExchange(5, 6, MemoryOrder.{success}, MemoryOrder.{failure}) {{\n        long found => print(found)\n        NotExchanged<long> missed => print(missed.Value)\n    }}\n}}");
+
+    [Theory]
+    [InlineData("raw {\n    print(a.Load(MemoryOrder.Release))\n}", 11)]
+    [InlineData("raw {\n    print(a.Load(MemoryOrder.AcqRel))\n}", 11)]
+    [InlineData("raw {\n    a.Store(1, MemoryOrder.Acquire)\n}", 11)]
+    [InlineData("raw {\n    a.Store(1, MemoryOrder.AcqRel)\n}", 11)]
+    [InlineData("raw {\n    Fence(MemoryOrder.Relaxed)\n}", 11)]
+    [InlineData("raw {\n    print(a.Load((MemoryOrder.AcqRel)))\n}", 11)] // in parentheses, still written at the call
+    [InlineData("raw {\n    print(1)\n    c.Store(true, order: MemoryOrder.Acquire)\n}", 12)]
+    public void An_order_rusts_lint_refuses_written_at_an_atomic_call_is_invalid_ordering_at_its_argument(string program, int line)
+    {
+        // section 6, 2026-11-17, comment 6946657505, Q1, and the default assumed there: Rust's lint `invalid_atomic_ordering` refuses
+        // these orders at compile time; the test pins the id and the line, never the text
+        Assert.Equal([(ErrorIds.InvalidOrdering, line)], Errors(Atomics(program), "raw"));
+    }
+
+    [Fact]
+    public void The_failure_order_of_an_atomic_compare_exchange_is_refused_as_rusts_lint_refuses_it_and_its_success_order_is_not()
+    {
+        Assert.Equal([(ErrorIds.InvalidOrdering, 11)], Errors(Exchange("SeqCst", "Release"), "raw"));
+        Assert.Equal([(ErrorIds.InvalidOrdering, 11)], Errors(Exchange("SeqCst", "AcqRel"), "raw"));
+        Clean(Exchange("Release", "Acquire"), "raw"); // a success order of `Release`, which Rust takes, the positive control
+        Clean(Exchange("AcqRel", "Relaxed"), "raw");
+    }
+
+    [Fact]
+    public void An_atomic_order_rust_takes_or_one_held_in_a_variable_is_no_compile_error()
+    {
+        // the order in a variable is read when the call runs (the emitter's choice among the instruction's forms)
+        Clean(Atomics("o = MemoryOrder.Release\nraw {\n    print(a.Load(o))\n    print(a.Load(MemoryOrder.Acquire))\n    a.Store(1, MemoryOrder.Release)\n    Fence(MemoryOrder.Acquire)\n    print(a.Swap(2, MemoryOrder.AcqRel))\n}"), "raw");
+    }
+
+    [Theory]
+    [InlineData("raw {\n    print(c.FetchAdd(true, MemoryOrder.SeqCst))\n}")] // no `fetch_add` on Rust's `AtomicBool`
+    [InlineData("raw {\n    print(c.FetchSub(true, MemoryOrder.SeqCst))\n}")]
+    [InlineData("raw {\n    print(p.FetchAdd(1, MemoryOrder.SeqCst))\n}")] // Rust's `AtomicPtr` adds through `fetch_ptr_add`, no member of the answer
+    [InlineData("raw {\n    print(a.FetchMax(1, MemoryOrder.SeqCst))\n}")] // a member of Rust's the answer did not list
+    [InlineData("print(AtomicLong.New(1))")]
+    public void A_member_an_atomic_type_does_not_have_is_unknown_name_at_its_line(string program)
+    {
+        var line = program.StartsWith("raw", StringComparison.Ordinal) ? 11 : 10;
+        Assert.Equal([(ErrorIds.UnknownName, line)], Errors(Atomics(program), "raw"));
+    }
+
+    [Fact]
+    public void The_members_rust_gives_each_atomic_type_are_read_with_their_word_types()
+    {
+        // the positive control of the members' test: `FetchAnd`, `FetchOr` and `FetchXor` on all four, an `AtomicPtr`'s taking a `long`
+        Clean(Atomics("raw {\n    print(c.FetchXor(true, MemoryOrder.SeqCst))\n    print(n.FetchSub(1, MemoryOrder.SeqCst))\n    print(long(p.FetchOr(1, MemoryOrder.SeqCst)))\n"
+            + "    print(n.FetchAnd(3, MemoryOrder.SeqCst))\n    print(a.FetchXor(3, MemoryOrder.SeqCst))\n    print(*p.Swap(&w, MemoryOrder.SeqCst))\n}"), "raw");
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(Atomics("raw {\n    print(long(p.FetchOr(&w, MemoryOrder.SeqCst)))\n}"), "raw"));
+    }
+
+    [Fact]
+    public void A_member_of_an_atomic_type_and_fence_stand_in_a_raw_block_and_from_ptr_anywhere()
+    {
+        // lines 5 to 8 make the views outside a `raw` block, the positive control (R19, as `Ptr<T>(x)` of R14)
+        Assert.Equal([(ErrorIds.RawRequired, 10), (ErrorIds.RawRequired, 11)], Errors(Atomics("print(a.Load(MemoryOrder.SeqCst))\nFence(MemoryOrder.SeqCst)\nraw {\n    print(a.Swap(1, MemoryOrder.SeqCst))\n}"), "raw"));
+    }
+
+    [Fact]
+    public void From_ptr_of_an_atomic_type_takes_a_pointer_to_its_word()
+    {
+        Assert.Equal([(ErrorIds.TypeMismatch, 11), (ErrorIds.TypeMismatch, 12)], Errors(Atomics("raw {\n    print(AtomicInt.FromPtr(&w).Load(MemoryOrder.SeqCst))\n    print(*AtomicPtr<int>.FromPtr(&slot).Load(MemoryOrder.SeqCst))\n}"), "raw"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(Atomics("void Take(AtomicPtr<int> x) {\n    raw {\n        print(*x.Load(MemoryOrder.SeqCst))\n    }\n}\n\nTake(p)"), "raw")); // AtomicPtr<long> is no AtomicPtr<int>
+        Clean(Atomics("raw {\n    print(AtomicLong.FromPtr(&w).Load(MemoryOrder.SeqCst))\n    print(*AtomicPtr<long>.FromPtr(&slot).Load(MemoryOrder.SeqCst))\n}"), "raw");
+    }
+
+    [Fact]
+    public void The_t_atomic_ptrs_from_ptr_does_not_write_is_inferred_from_its_argument()
+    {
+        // R19 with T27 (the fix of T2 of the reading of issue 39, comment 6957856856): `&slot`, a `long**`, gives the `T` of a `T**`
+        // its `long`, so the view is an `AtomicPtr<long>`, which no `AtomicPtr<int>` takes
+        Clean(Atomics("raw {\n    print(*AtomicPtr.FromPtr(&slot).Load(MemoryOrder.SeqCst))\n}\n\nKeep(a, c, n, AtomicPtr.FromPtr(&slot))"), "raw");
+        Assert.Equal([(ErrorIds.TypeMismatch, 14)], Errors(Atomics("void Take(AtomicPtr<int> x) {\n    print(1)\n}\n\nTake(AtomicPtr.FromPtr(&slot))"), "raw"));
+    }
+
+    [Theory]
+    [InlineData("enum MemoryOrder { Weak, Strong }\nprint(1)")]
+    [InlineData("data NotExchanged(int X)\nprint(1)")]
+    [InlineData("void Fence() {\n    print(1)\n}\n\nprint(2)")]
+    [InlineData("data AtomicPtr(int X)\nprint(1)")]
+    [InlineData("class AtomicLong {\n}\n\nprint(1)")]
+    [InlineData("Fence = 1\nprint(Fence)")] // a variable (V9; the fix of T8 of the reading of issue 39, comment 6957856856)
+    [InlineData("MemoryOrder = 2\nprint(MemoryOrder)")]
+    [InlineData("void Take(int AtomicLong) {\n    print(AtomicLong)\n}\n\nTake(1)")] // a parameter
+    public void A_files_own_declaration_of_a_name_of_the_atomic_types_is_redeclared(string program) =>
+        Assert.Equal([(ErrorIds.Redeclared, 1)], Errors(program));
+
+    [Fact]
+    public void A_field_may_take_a_name_of_the_atomic_types() =>
+        // R19, as R18's names (chapter 12, `redeclared`): a field so named, a parameter of a primary constructor among them, is no
+        // declaration the names refuse, the control of `A_files_own_declaration_of_a_name_of_the_atomic_types_is_redeclared`
+        Clean("class Box(int Fence)\n\ndata Pair(int AtomicLong, int NotExchanged)\n\nb = Box(3)\np = Pair(1, 2)\nprint(b.Fence + p.AtomicLong + p.NotExchanged)");
+
+    [Fact]
+    public void A_program_may_declare_its_own_ordering_beside_the_atomic_types_memory_order()
+    {
+        // section 6, 2026-11-17, comment 6948910734, Q7: the order's type is `MemoryOrder`, which leaves `Ordering` free for a
+        // comparison's result, as Rust's `std::cmp::Ordering`
+        Clean("enum Ordering { Less, Equal, Greater }\nmut long w = 1\na = AtomicLong.FromPtr(&w)\nraw {\n    print(a.Load(MemoryOrder.SeqCst))\n}\n\nprint(Ordering.Less == Ordering.Equal)", "raw");
+    }
+
+    // R19 (assumed in section 6, the fix of T2 and T3 of the reading of issue 39, comment 6957856856), each row by the rule it follows
+    [Theory]
+    [InlineData("void Take(AtomicPtr x) {\n    print(1)\n}\n\nprint(2)", ErrorIds.CannotInfer, 1)] // a type with no type argument, as `List` is (M9, T17)
+    [InlineData("void Take(AtomicLong<int> x) {\n    print(1)\n}\n\nprint(2)", ErrorIds.Syntax, 1)] // a count of type arguments the type has not, as `List`'s (T17, E4)
+    [InlineData("void Take(AtomicPtr<long, int> x) {\n    print(1)\n}\n\nprint(2)", ErrorIds.Syntax, 1)] // the same (T17, E4)
+    [InlineData("raw {\n    Fence<long>(MemoryOrder.SeqCst)\n}", ErrorIds.Syntax, 2)] // a type argument to a function that has no type parameter (T19, E4)
+    [InlineData("void Take(AtomicPtr<string> x) {\n    print(1)\n}\n\nprint(2)", ErrorIds.CountedPointee, 1)] // `T`, a type a pointer points to (R10)
+    [InlineData("mut long w = 1\nraw {\n    print(long(AtomicPtr.FromPtr(&w).Load(MemoryOrder.SeqCst)))\n}", ErrorIds.CannotInfer, 3)] // a `long*` gives the `T` of a `T**` nothing (T27)
+    [InlineData("raw {\n    print(long(AtomicPtr.FromPtr(&nowhere).Load(MemoryOrder.SeqCst)))\n}", ErrorIds.UnknownName, 2)] // the argument's own error alone (T27, E1)
+    [InlineData("print(AtomicLong.FromPtr)", ErrorIds.Syntax, 1)] // a function of the type read as a value, as every function of a type (F11; section 6, 2026-11-17, comment 6961064484, Q3)
+    [InlineData("f = AtomicBool.FromPtr\nprint(1)", ErrorIds.Syntax, 1)]
+    [InlineData("print(AtomicLong.Nope)", ErrorIds.UnknownName, 1)] // a member the type has not, the control of `print(AtomicLong.FromPtr)` (V10)
+    [InlineData("print(AtomicLong)", ErrorIds.Syntax, 1)] // a type where a value stands (T10, E4)
+    [InlineData("print(Fence)", ErrorIds.Syntax, 1)] // a function where a value stands (F11)
+    public void An_atomic_type_or_fence_written_as_no_atomic_type_takes_it_is_its_error(string program, string id, int line) =>
+        Assert.Equal([(id, line)], Errors(program, "raw"));
+
+    [Theory]
+    [InlineData("print(a == a)")]
+    [InlineData("print(a != a)")]
+    public void Two_views_of_an_atomic_type_take_neither_equality_operator(string program) =>
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(Atomics(program), "raw")); // R19, as Rust's atomic types implement no `PartialEq`
+
+    private const string PointerKeeper = "class Cart(mut int Items)\n\ndata Slot(long* P)\n\ndata Pair(Cart C, long* P)\n\nclass Counter(AtomicLong Word)\n\nint Look(long* q) => 1\n\n"
+        + "actor Keeper {\n    pub void Keep(long* q) {\n        print(1)\n    }\n\n    pub void Put(AtomicLong a) {\n        print(1)\n    }\n\n"
+        + "    pub void Take(move long* q) {\n        print(1)\n    }\n\n    pub void Hold(Slot s) {\n        print(1)\n    }\n\n"
+        + "    pub void Views(List<AtomicLong> xs) {\n        print(xs.Count)\n    }\n\n    pub void Count(Counter c) {\n        print(1)\n    }\n\n"
+        + "    pub void Run(() => int f) {\n        print(f())\n    }\n\n    pub void Both(long* q, Cart c) {\n        print(1)\n    }\n\n"
+        + "    pub void Other(Cart c, long* q) {\n        print(1)\n    }\n\n    pub void Pairs(Pair p) {\n        print(1)\n    }\n\n"
+        + "    pub long* Give() => null\n}\n\nmut long word = 5\nk = spawn Keeper()\n"; // the program's next line is 57
+
+    // U12, R19 (section 6, the owner, 2026-11-17, #572, comment 6961064484, Q1, "Refuse with an id (Recommended)"): a pointer or a view
+    // of an atomic type crosses into no actor, through each path the walk of a crossing takes; the id, the words, what a value reaches,
+    // the result and the stage assumed there
+    [Theory]
+    [InlineData("k.Keep(&word)", 57)] // a message's argument
+    [InlineData("send k.Put(AtomicLong.FromPtr(&word))", 57)] // a view, after `send`
+    [InlineData("ptr = &word\nk.Take(move ptr)", 58)] // with `move`, which made the pointer cross before
+    [InlineData("ptr = &word\nk.Keep(copy ptr)", 58)] // with `copy`
+    [InlineData("ptr = &word\nk.Run(() => Look(ptr))", 58)] // a lambda's capture
+    [InlineData("k.Hold(Slot(&word))", 57)] // a value that holds one: a `data` value
+    [InlineData("k.Views([AtomicLong.FromPtr(&word)])", 57)] // a list
+    [InlineData("k.Count(Counter(AtomicLong.FromPtr(&word)))", 57)] // a class instance
+    [InlineData("k.Pairs(Pair(Cart(1), &word))", 57)] // one that reaches a mutable class instance too: no word makes it cross (assumed)
+    [InlineData("k.Both(&word,\n    Cart(1))", 57)] // the first argument that does not cross (U16)
+    [InlineData("got = k.Give()\nprint(got == null)\nprint(word)", 57)] // a message's result (assumed)
+    public void A_pointer_or_a_view_of_an_atomic_type_crosses_into_no_actor_by_any_path(string program, int line) =>
+        Assert.Equal([(ErrorIds.PointerCrosses, line)], Errors(PointerKeeper + program, "raw"));
+
+    [Fact]
+    public void A_pointer_crosses_into_no_actor_through_a_send_of_its_own_method() =>
+        // U11: `send` of the actor's own method is a message, whose arguments cross (U12)
+        Assert.Equal([(ErrorIds.PointerCrosses, 4)], Errors("actor Keeper {\n    pub void Start() {\n        mut long own = 5\n        send Keep(&own)\n    }\n\n    void Keep(long* q) {\n        print(1)\n    }\n}\n\nk = spawn Keeper()\nk.Start()", "raw"));
+
+    [Fact]
+    public void An_argument_before_a_pointer_that_does_not_cross_has_its_own_error() =>
+        // the control of the row of `k.Both(&word, Cart(1))`: the first argument that does not cross is the one reported (U16)
+        Assert.Equal([(ErrorIds.SendNeedsWord, 57)], Errors(PointerKeeper + "k.Other(Cart(1),\n    &word)", "raw"));
 
     [Theory]
     [InlineData("print(X86.Avx2.IsSupported)", "3: `X86.Avx2`, a class of C#'s whose intrinsics the compiler does not build (R18)")]
@@ -4083,6 +5591,22 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.StaticState, 2)], Errors("class C(int V) {\n    static mut int Total = 0\n\n    pub void Add() {\n        Total = Total + 1\n    }\n}\n\nC(1).Add()"));
         Assert.Equal([(ErrorIds.StaticState, 2)], Errors("class C(int V) {\n    pub static C? None = null\n}\n\nprint(C.None == null)"));
         Assert.Equal([(ErrorIds.StaticState, 4)], Errors("class C(int V)\n\nclass R {\n    pub static List<C> All = []\n}\n\nprint(1)"));
+        // K18 (the owner, 2026-11-15, issue 519, comment 6891937666, "Written type, Rust"): an interface's type and a function type, read
+        // by the field's written type whatever the program puts there, `I` with no class that implements it and a function that captures
+        // nothing, and a type parameter of a generic class, alone and held by a list (T19; the owner, 2026-12-04, issue 519, comment
+        // 7406725057, GA2)
+        Assert.Equal([(ErrorIds.StaticState, 5)], Errors("interface I {\n}\n\nclass C {\n    pub static I? None = null\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.StaticState, 2)], Errors("class C {\n    pub static () => int One = () => 1\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.StaticState, 2)], Errors("class C<T>(T V) {\n    static List<T> all = []\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.StaticState, 2)], Errors("class C<T>(T V) {\n    pub static T? none = null\n}\n\nprint(1)"));
+        // K18, K7: the type K18 reads is always written, a field being written `Type name`; `static mut` with no type, the one field the
+        // front end reads without one (K7 with V2), is `static-state` by its `mut` where its value is of a type K18 admits, and one with
+        // neither is `syntax` (ParserTests)
+        Assert.Equal([(ErrorIds.StaticState, 2)], Errors("class C {\n    pub static mut One = 1\n}\n\nprint(1)"));
+        // K18 (assumed in §4): a name no declaration gives in the written type is `unknown-name`, the type read whole before it is
+        // judged, and an initial value not of that type gives way to `static-state`, the value read after the type
+        Assert.Equal([(ErrorIds.UnknownName, 5)], Errors("interface I {\n}\n\nclass C {\n    pub static Map<I, Nope>? m = null\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.StaticState, 5)], Errors("interface I {\n}\n\nclass C {\n    pub static I x = \"a\"\n}\n\nprint(1)"));
         // V9: a `static` field of the name of another field or of a method is `redeclared`
         Assert.Equal([(ErrorIds.Redeclared, 3)], Errors("class C(int V) {\n    pub static int A = 1\n    pub static int A = 2\n}\n\nprint(C.A)"));
         Assert.Equal([(ErrorIds.Redeclared, 2)], Errors("class C(int V) {\n    pub static int V = 1\n}\n\nprint(C.V)"));
@@ -4094,6 +5618,17 @@ public sealed class CheckerTests
         Assert.Equal(["2: the `static` field `Step` takes no value: it has no `=`, and no constructor assigns a `static` field (K14, K18)"], unassigned.Sorted.Select(d => $"{d.Line}: {d.Message}").ToList());
         Assert.All(unassigned.Items, d => Assert.Equal(ErrorIds.FieldUnassigned, d.Id));
     }
+
+    /// <summary>
+    /// K18 (the owner, 2026-11-15, issue 519, comment 6891937666, "Written type, Rust"): a <c>static</c> field whose written type holds an
+    /// interface's type or a function type, through a list's items, a map's values or a data value's fields, is <c>static-state</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("interface I {\n}\n\nclass C {\n    pub static List<I>? Items = null\n}\n\nprint(1)", 5)] // a list's items
+    [InlineData("class C {\n    pub static Map<string, () => int>? Fs = null\n}\n\nprint(1)", 2)] // a map's values
+    [InlineData("interface I {\n}\n\ndata D(I X)\n\nclass C {\n    pub static D? Held = null\n}\n\nprint(1)", 7)] // a data value's fields
+    public void A_static_field_whose_written_type_holds_an_interface_or_a_function_type_is_static_state(string program, int line) =>
+        Assert.Equal([(ErrorIds.StaticState, line)], Errors(program));
 
     [Fact]
     public void The_initial_value_of_a_static_field_reads_any_static_field_and_a_cycle_among_them_is_static_cycle()
@@ -4412,6 +5947,187 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void The_arms_of_the_direct_descendants_of_a_closed_type_cover_it_and_no_value_is_made_of_it_by_its_name()
+    {
+        // K21 (the owner, 2026-12-03, issue 720, "closed, as C# 15"): a `match` over a `closed` class with an arm for each direct descendant
+        // covers it, where an open class needs `else` (C4, the owner, 2026-11-10, #430); an `else` or an arm of the type after those arms is
+        // `unreachable-arm` (assumed: C9's and C4's reading of arms that cover every case); a descendant's own descendant is that
+        // descendant's to cover, not the closed type's, unless it is `closed` too
+        const string shapes = "closed class Shape\nclass Circle(int R) : Shape()\nclass Square(int S) : Shape()\nclass Big(int B) : Circle\n\n";
+        const string size = "int Size(Shape s) => match s {\n    Circle c => c.R\n    Square q => q.S\n";
+        Clean(shapes + size + "}\n\nprint(Size(Big(1, 2)))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 6)], Errors(shapes.Replace("closed ", "", StringComparison.Ordinal) + size + "}\n\nprint(Size(Big(1, 2)))"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 6)], Errors(shapes + "int Size(Shape s) => match s {\n    Circle c => c.R\n}\n\nprint(Size(Circle(1)))"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 6)], Errors(shapes + "int Size(Shape s) => match s {\n    Big b => b.B\n    Square q => q.S\n}\n\nprint(Size(Square(1)))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 9)], Errors(shapes + size + "    else => 0\n}\n\nprint(Size(Circle(1)))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 9)], Errors(shapes + size + "    Shape x => 0\n}\n\nprint(Size(Circle(1)))"));
+        Assert.EndsWith("the arms above cover every direct descendant of the `closed` `Shape` (C4, K21)", ErrorText(shapes + size + "    Shape x => 0\n}\n\nprint(Size(Circle(1)))"), StringComparison.Ordinal);
+        Clean(shapes + "int Size(Shape | int v) => match v {\n    Circle c => c.R\n    Square q => q.S\n    int n => n\n}\n\nprint(Size(3))");
+        const string nested = "closed class Shape\nclass Circle(int R) : Shape()\nclosed class Poly : Shape\nclass Tri : Poly\nclass Quad : Poly\n\n";
+        Clean(nested + "int Size(Shape s) => match s {\n    Circle c => c.R\n    Tri t => 3\n    Quad q => 4\n}\n\nprint(Size(Tri()))");
+        Assert.Equal([(ErrorIds.UnreachableArm, 11)], Errors(nested + "int Size(Shape s) => match s {\n    Circle c => c.R\n    Tri t => 3\n    Quad q => 4\n    Poly p => 0\n}\n\nprint(Size(Tri()))"));
+        Assert.EndsWith("no type derives from the `closed` `Lone`, so no value reaches its arm (C4, K21)", ErrorText("closed class Lone\n\nint Size(Lone | int v) => match v {\n    Lone l => 0\n    int n => n\n}\n\nprint(Size(1))"), StringComparison.Ordinal);
+
+        // a `closed` `data` type, by the `data` types that name it as their base (D6), and a `closed` interface, by the classes that name it
+        const string datas = "closed data Shape(int Id)\ndata Circle(int R) : Shape\ndata Square(int S) : Shape\n\n";
+        Clean(datas + "int Size(Shape s) => match s {\n    Circle c => c.R\n    Square q => q.S\n}\n\nprint(Size(Circle(1, 2)))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 5)], Errors(datas + "int Size(Shape s) => match s {\n    Circle c => c.R\n}\n\nprint(Size(Circle(1, 2)))"));
+        const string faces = "closed interface Shape {\n    int Area()\n}\nclass Dot : Shape {\n    pub int Area() => 1\n}\nclass Box : Shape {\n    pub int Area() => 2\n}\nclass Leaf : Dot\n\n";
+        const string area = "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Box b => b.Area()\n}\n\nprint(Size(Leaf()))";
+        Clean(faces + area);
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(faces.Replace("closed ", "", StringComparison.Ordinal) + area));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(faces + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n}\n\nprint(Size(Dot()))"));
+
+        // an actor that names a `closed` interface is a direct descendant of it, as a class is (U1)
+        const string store = "closed interface Store {\n    long Get(string key)\n}\nactor Cache : Store {\n    pub long Get(string key) => 5\n}\nclass Disk : Store {\n    pub long Get(string key) => 7\n}\n\n";
+        Clean(store + "long Kind(Store s) => match s {\n    Cache c => c.Get(\"a\")\n    Disk d => d.Get(\"a\")\n}\n\nprint(Kind(Disk()))\nprint(Kind(spawn Cache()))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 11)], Errors(store + "long Kind(Store s) => match s {\n    Disk d => d.Get(\"a\")\n}\n\nprint(Kind(Disk()))"));
+
+        // an arm of a postfix `else` is read as an arm of `match` (O5; section 5, the owner, 2026-11-09, #408, comment 6748445211): the arms
+        // of the direct descendants handle the `closed` case, which leaves the function no more
+        const string call = "int | Shape Find(int id) {\n    if id == 1 {\n        return Circle(1)\n    }\n    return 5\n}\n\nint Run() {\n    v = Find(1) else {\n        Circle c => c.R\n        Square q => q.S\n";
+        Clean(shapes + call + "    }\n    return v\n}\n\nprint(Run())");
+        Assert.Equal([(ErrorIds.UnlistedCase, 14)], Errors(shapes.Replace("closed ", "", StringComparison.Ordinal) + call + "    }\n    return v\n}\n\nprint(Run())"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 17)], Errors(shapes + call + "        else => 0\n    }\n    return v\n}\n\nprint(Run())"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 17)], Errors(shapes + call + "        Shape x => 0\n    }\n    return v\n}\n\nprint(Run())"));
+
+        // `closed-made`: a `closed` class or `data` type is made by the types derived from it alone, as C# 15 makes a closed class abstract;
+        // a class derived from it still calls it as its base, and a `closed` interface is no type a value is made of already (K6)
+        Assert.Equal([(ErrorIds.ClosedMade, 6)], Errors(shapes + "print(Size(Shape()))\n\nint Size(Shape s) => 1"));
+        Assert.EndsWith("`Shape` is `closed`, so a value of it is made by a type derived from it (K21)", ErrorText(shapes + "print(Size(Shape()))\n\nint Size(Shape s) => 1"), StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.ClosedMade, 5)], Errors(datas + "print(Shape(1).Id)"));
+        Assert.Equal([(ErrorIds.ClosedMade, 4)], Errors("closed data Tag\ndata Mark : Tag\n\nprint(Tag == Mark)"));
+        Assert.Equal([(ErrorIds.ClosedMade, 4)], Errors("closed data Tag(int Id)\ndata Mark(int M) : Tag\n\nT Blank<T>() => T.Make(f => 0)\n\nprint(Blank<Tag>())")); // `T.Make` of it (T33)
+        Clean("closed class Animal(string Name)\nclass Dog(int Legs) : Animal\n\nprint(Dog(\"rex\", 4).Name)");
+        NotSupportedAt(1, "K21, T19", "closed data Box<T>(T V)\n\nprint(1)");
+    }
+
+    [Fact]
+    public void A_function_whose_limit_crosses_past_a_limit_of_the_build_names_that_limit_as_its_reason_among_a_call_s_candidates()
+    {
+        // F13 with T19 and U12: a `File` crosses into an actor only past a limit of the build, so among the functions a call fits none
+        // of, the one whose parameter's limit is `Crosses` gives that limit as its reason, in the call's one error; the control gives the
+        // same call an `int`, which crosses, and it fits
+        const string sends = "void Send<T: Crosses>(T x) {\n    print(1)\n}\n\nvoid Send(int a, int b) {\n    print(a + b)\n}\n\n";
+        var error = Assert.Single(Check(sends + "f = File.Open(\"a.txt\") else {\n    IoError => throw\n}\nSend(f)").Diagnostics.Items);
+        Assert.Equal((ErrorIds.ArgumentMismatch, 12), (error.Id, error.Line));
+        Assert.Contains("`void Send<T>(T x)`", error.Message, StringComparison.Ordinal);
+        Assert.Contains("`Crosses`", error.Message, StringComparison.Ordinal);
+        Clean(sends + "Send(3)");
+
+        // T19 with U12: where the call has that one function, the argument that crosses only past a limit of the build is `not supported` at the
+        // call's line, the build not telling whether it meets `Crosses` (assumed: the build's reading); the control gives it an `int`
+        const string one = "void Send<T: Crosses>(T x) {\n    print(1)\n}\n\n";
+        NotSupportedAt(8, "U12, T19", one + "f = File.Open(\"a.txt\") else {\n    IoError => throw\n}\nSend(f)");
+        Clean(one + "Send(3)");
+    }
+
+    [Fact]
+    public void An_instance_of_a_generic_class_left_empty_has_no_fields_at_the_checker_s_end()
+    {
+        // T19, T34: a class whose members name it with ever larger type arguments is refused, and the instance past the deepest nesting
+        // is left empty (`Runaway`), with no field, to the checker's end, where the instances that were filled hold the class's field
+        const string program = "class Node<T>(T V) {\n    pub Node<List<T>>? Next() => null\n}\n\nprint(Node(1).V)";
+        Assert.Contains("ever larger type arguments (T19, T34)", Assert.Single(NotSupported(program)), StringComparison.Ordinal);
+        var instances = Assert.Single(Check(program).Checker.Model.Classes, c => c.Name == "Node").Instances;
+        var empty = instances.Where(i => i.Runaway).ToList();
+        Assert.NotEmpty(empty);
+        Assert.All(empty, i => Assert.Empty(i.Fields));
+        var filled = instances.Where(i => !i.Runaway).ToList();
+        Assert.NotEmpty(filled);
+        Assert.All(filled, i => Assert.Equal("V", Assert.Single(i.Fields).Name));
+    }
+
+    [Fact]
+    public void An_impl_block_of_a_closed_interface_makes_its_class_an_arm_of_it()
+    {
+        // K21 with section 4 (the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): the
+        // class an `impl` block of a `closed` interface is for is a direct descendant of it, so a `match` with its arm is exhaustive and one
+        // without it is `match-not-exhaustive`; its methods are called through the interface
+        const string impls = "closed interface Shape {\n    int Area()\n}\nclass Dot : Shape {\n    pub int Area() => 1\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\n";
+        const string size = "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Disc c => c.R\n";
+        Clean(impls + size + "}\n\nprint(Size(Disc(2)))");
+        Clean(impls + "int Area(Shape s) => s.Area()\n\nprint(Area(Disc(2)))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(impls + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n}\n\nprint(Size(Dot()))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 15)], Errors(impls + size + "    else => 0\n}\n\nprint(Size(Disc(2)))"));
+        Assert.Equal([(ErrorIds.InterfaceMethodPrivate, 9)], Errors(impls.Replace("    pub int Area() => 3", "    int Area() => 3", StringComparison.Ordinal) + "print(Disc(2).R)"));
+
+        // the narrowest form the build reads: a block of a `closed` interface, for a class of the file outside a chain of bases that does
+        // not implement the interface already, of `pub` methods that implement the interface's, which read no instance and are called
+        // through the interface alone; the rest is `not supported`
+        NotSupportedAt(8, "§4, K21", impls.Replace("closed ", "", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(8, "§4", impls.Replace("impl Shape", "pub impl Shape", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(9, "§4, K21", impls.Replace("=> 3", "=> this.R", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(9, "§4, K21", impls.Replace("=> 3", "=> R", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(12, "§4, K21", impls + "print(Disc(2).Area())");
+        NotSupportedAt(10, "§4, K21", impls.Replace("=> 3\n", "=> 3\n    pub int Side() => 2\n", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(12, "§4, K21", impls + "impl Shape for Disc {\n    pub int Area() => 4\n}\n\nprint(Disc(2).R)");
+        NotSupportedAt(7, "§4, K21", "closed interface Shape {\n    int Area()\n}\nclass Disc(int R) : Shape {\n    pub int Area() => 1\n}\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
+        NotSupportedAt(6, "§4, K21", "closed interface Shape {\n    int Area()\n}\nclass Base\nclass Disc(int R) : Base()\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
+        NotSupportedAt(5, "§4, K21", "closed interface Shape {\n    int Area()\n}\ndata Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
+        NotSupportedAt(6, "§4, K21", "closed interface Shape {\n    int Area()\n    int Sides()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)");
+
+        // E1: a method of the interface whose own types are errors carries its error, and the block's method of that name gets no second
+        // one for a signature the interface does not have; the positive control is the row of `Sides` before this one
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("closed interface Shape {\n    Nope Area()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("closed interface Shape {\n    int Area(Nope n)\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nprint(Disc(2).R)"));
+        NotSupportedAt(7, "§4, K21", "closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n    pub int Area(int n) => n\n}\n\nprint(Disc(2).R)");
+
+        // F12: two methods of one name and one list of parameters in a block, at the second
+        Assert.Equal([(ErrorIds.DuplicateFunction, 7)], Errors("closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\nimpl Shape for Disc {\n    pub int Area() => 3\n    pub int Area() => 4\n}\n\nprint(Disc(2).R)"));
+
+        // T27: a construction of a generic class, and a `spawn` of a generic actor, whose type argument no argument gives
+        Assert.Equal([(ErrorIds.CannotInfer, 3)], Errors("class Box<T>(int n)\n\nb = Box(1)\nprint(1)"));
+        Assert.Equal([(ErrorIds.CannotInfer, 5)], Errors("actor Keep<T>(int n) {\n    pub int Size() => 1\n}\n\na = spawn Keep(1)\nprint(1)"));
+        Assert.Empty(Errors("class Box<T>(int N)\n\nb = Box<int>(1)\nprint(b.N)"));
+        NotSupportedAt(7, "F6", "closed interface Shape {\n    int Area()\n}\nclass Disc(int R)\n\nif Disc(1).R == 1 {\n    impl Shape for Disc {\n        pub int Area() => 3\n    }\n}\nprint(Disc(2).R)");
+
+        // an arm of the interface over a case of the block's class, which section 14 leaves open
+        NotSupportedAt(13, "C4, §14", impls + "int Size(Disc | int v) => match v {\n    Shape s => s.Area()\n    int n => n\n}\n\nprint(Size(1))");
+    }
+
+    [Fact]
+    public void An_interface_that_extends_a_closed_interface_is_an_arm_of_it()
+    {
+        // K21 (the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant"): an interface that
+        // extends a `closed` one is a direct descendant of it, whose arm covers every class that implements it. Assumed, and no word of
+        // that answer: it is not `closed` itself, so it is open again and the arms of its classes one by one do not cover it (section 4,
+        // issue 720's reading of Q2 for a direct descendant that is not `closed`), and an arm of a class after its arm is
+        // `unreachable-arm` (C9's and C4's reading of arms that cover every case)
+        const string ext = "closed interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\nclass Dot : Shape {\n    pub int Area() => 1\n}\nclass Disc(int R) : Shape, Round {\n    pub int Area() => 3 * R * R\n    pub int Radius() => R\n}\n\n";
+        const string size = "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Round r => r.Radius()\n";
+        Clean(ext + size + "}\n\nprint(Size(Disc(2)))");
+        Clean(ext + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Disc c => c.R\n    Round r => r.Radius()\n}\n\nprint(Size(Disc(2)))");
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 15)], Errors(ext + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n    Disc c => c.R\n}\n\nprint(Size(Disc(2)))"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 15)], Errors(ext + "int Size(Shape s) => match s {\n    Round r => r.Radius()\n}\n\nprint(Size(Disc(2)))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 18)], Errors(ext + size + "    Disc c => c.R\n}\n\nprint(Size(Disc(2)))"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 18)], Errors(ext + size + "    else => 0\n}\n\nprint(Size(Disc(2)))"));
+        Clean("closed interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\nclass Disc(int R) : Round {\n    pub int Radius() => R\n}\nimpl Shape for Disc {\n    pub int Area() => 3\n}\n\nint Size(Shape s) => match s {\n    Round r => r.Radius()\n}\n\nprint(Size(Disc(2)))");
+
+        // the narrowest form the build reads: one `closed` interface after the `:` of an interface that is not `closed`, whose classes
+        // implement the `closed` one too, and whose values are read as its own; the rest is `not supported`, and arguments are `syntax` (K10)
+        NotSupportedAt(4, "K21", "interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\n\nprint(1)");
+        NotSupportedAt(7, "K21", "closed interface Shape {\n    int Area()\n}\ninterface Named {\n    string Name()\n}\ninterface Round : Shape, Named {\n    int Radius()\n}\n\nprint(1)");
+        NotSupportedAt(4, "K21", "closed interface Shape {\n    int Area()\n}\nclosed interface Round : Shape {\n    int Radius()\n}\n\nprint(1)");
+        NotSupportedAt(5, "K21", "closed interface Shape {\n    int Area()\n}\nclass Dot\ninterface Round : Dot {\n    int Radius()\n}\n\nprint(1)");
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("closed interface Shape {\n    int Area()\n}\ninterface Round : Shape() {\n    int Radius()\n}\n\nprint(1)"));
+        NotSupportedAt(10, "K21", ext.Replace(" : Shape, Round {", " : Round {", StringComparison.Ordinal) + "print(Disc(2).R)");
+        NotSupportedAt(16, "K21", ext + "int A(Shape s) => s.Area()\nint B(Round r) => A(r)\n\nprint(B(Disc(2)))");
+        NotSupportedAt(15, "K21", ext + "int B(Round r) => r.Area()\n\nprint(B(Disc(2)))");
+        NotSupportedAt(7, "K21, U1", "closed interface Shape {\n    int Area()\n}\ninterface Round : Shape {\n    int Radius()\n}\nactor Disc : Shape, Round {\n    pub int Area() => 1\n    pub int Radius() => 2\n}\n\nprint(1)");
+    }
+
+    [Fact]
+    public void No_type_of_std_is_closed()
+    {
+        // K21: a type of another package that derives from a `closed` type is refused, as C# 15 refuses one of another assembly; `std/` is
+        // the one package built beside a program, and it declares no `closed` type, so no check of it is built: this test fails once one is
+        var types = StdRuntime.Value.Std.Statements.OfType<TypeDeclaration>().ToList();
+        Assert.NotEmpty(types);
+        Assert.DoesNotContain(types, t => (t.Modifiers & Modifiers.Closed) != 0);
+    }
+
+    [Fact]
     public void A_mut_marker_on_a_method_of_a_class_is_syntax()
     {
         // K9 gives the marker to the methods of values (M5); a method of a class changes its instance without one (E4)
@@ -4601,7 +6317,7 @@ public sealed class CheckerTests
     [Fact]
     public void A_method_is_checked_as_a_function_and_a_field_as_a_variable_of_its_class()
     {
-        // F4: `void` is no type of a field; K7: a method has a body; T19: a class takes no type arguments (E4)
+        // F4: `void` is no type of a field; K7: a method has a body; T19: a class without type parameters takes no type arguments (E4)
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("class C(void N)\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 2)], Errors("class C(int N) {\n    pub int Get()\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Syntax, 3)], Errors("class C(int N)\n\nprint(C<int>(1).N)"));
@@ -4744,7 +6460,15 @@ public sealed class CheckerTests
     }
 
     [Theory]
-    [InlineData("class Box<T>(T Item)\n\nprint(1)", "1: a generic class (T19, chapter 7)")]
+    [InlineData("class Box<const int N>(int Item)\n\nprint(1)", "1: a type parameter that holds a constant, of a class (T35, T19)")]
+    [InlineData("class Box<T>(T Item) {\n    pub Box(T a, int n) : this(a) { }\n}\n\nprint(1)", "2: a constructor in the body of a generic class (K14, T19)")]
+    [InlineData("class Box<T>(T Item) {\n    pub static int Make() => 1\n}\n\nprint(1)", "2: a `static` method of a generic class (K7, T19)")]
+    [InlineData("class Box<T>(T Item)\nclass IntBox(int Item) : Box<int>\n\nprint(1)", "2: the generic class `Box` as a base (K6, T19)")]
+    [InlineData("class Base(int N)\nclass Box<T>(int N, T Item) : Base\n\nprint(1)", "2: a base class of the generic class `Box` (K6, T19)")]
+    [InlineData("class Box<T>(T Item)\n\nint F<T: Box<int>>(T x) => 1\n\nprint(1)", "3: the generic class `Box` as a limit (T19)")]
+    [InlineData("class Box<T>(T Item)\n\nint F<T: Box>(T x) => 1\n\nprint(1)", "3: the generic class `Box` as a limit (T19)")]
+    [InlineData("class Node<T>(T V) {\n    pub Node<List<T>>? Next() => null\n}\n\nprint(Node(1).V)", "1: the generic class `Node`, whose members name it with ever larger type arguments (T19, T34)")]
+    [InlineData("interface Crosses {\n    int N()\n}\n\nint F<T: Crosses>(T x) => 1\n\nprint(1)", "5: the limit `Crosses` of `T` beside a type of the program of that name (U1, T19)")]
     [InlineData("class Owner(string Name)\nclass Pet(string Name, weak Owner? Keeper) equal by Keeper\n\nprint(1)", "2: `equal by` that names `Keeper`, a field that holds a `weak` reference, which the record makes the error `equal-by-weak` (K8, R3)")]
     [InlineData("class Owner(string Name)\nclass Club(string Name, List<weak Owner?> Members) equal by Members\n\nprint(1)", "2: `equal by` that names `Members`, a field that holds a `weak` reference, which the record makes the error `equal-by-weak` (K8, R3)")]
     [InlineData("class C {\n    prot static int Step = 1\n}\n\nprint(1)", "2: the modifier `prot` of a `static` field (K7, K18, R13)")]
@@ -4784,7 +6508,6 @@ public sealed class CheckerTests
     [InlineData("interface Shape {\n    int N\n}\n\nprint(1)", "2: a member of an interface other than a method (K7)")]
     [InlineData("interface Shape {\n    data D(int X)\n}\n\nprint(1)", "2: a member of an interface other than a method (K7)")]
     [InlineData("interface Shape {\n    int Area()\n}\nclass C(weak Shape? S)\n\nprint(1)", "4: `weak` before the interface `Shape`, which R3 and R5 do not name (K6)")]
-    [InlineData("interface Shape {\n    int Area()\n}\nclass Dot : Shape() {\n    pub int Area() => 1\n}\n\nprint(1)", "4: arguments after the interface `Shape`, which has no constructor (K6, K10)")]
     [InlineData("interface Shape {\n    int Area()\n}\nclass Dot : Shape, Shape {\n    pub int Area() => 1\n}\n\nprint(1)", "4: the interface `Shape` named twice after `:` (K6)")]
     [InlineData("interface Shape {\n    int Area()\n}\nclass A\nclass Dot : Shape, A {\n    pub int Area() => 1\n}\n\nprint(1)", "5: the base class `A` after an interface, where a class names its base class first (K7)")]
     [InlineData("interface Shape {\n    int Area()\n}\n\nprint(Shape)", "5: the interface `Shape` named where a value stands (K6)")]
@@ -4815,7 +6538,10 @@ public sealed class CheckerTests
     [InlineData("class Tag(int Id) equal by Id\nclass Sub(mut string Name) : Tag equal by Name\n\nm = Map<Tag, int>()\nprint(m.Count)", "4: a map with keys of type `Tag`: its derived class `Sub`: `Sub` names a `mut` field in its `equal by`, and whether `mutable-key` reaches a key type that holds it is open (K12, section 14) (M9)")]
     public void A_part_of_a_class_the_checker_does_not_read_is_not_supported(string program, string expected)
     {
-        // generic classes (T19), of an interface its type parameters, the modifiers, type parameters and defaults of its
+        // of a generic class (the owner, 2026-12-04, issue 519, comment 7406725057, GA2) the parts no answer reaches, each by its form
+        // (assumed: the build's reading): a type parameter that holds a constant (T35), a constructor in its body (K14), a `static` method
+        // (K7), its use as a base or a limit and a base of its own (K6), members that name it with ever larger type arguments (T34), and
+        // `Crosses` among a limit beside a type of the program of that name (U1, T19); of an interface its type parameters, the modifiers, type parameters and defaults of its
         // methods and a member that is no method (K7, T19), `weak` before it, arguments after it, it named twice or before the base
         // class, and its name where a value or a call stands (K6, K7), a constructor's modifier other than `pub` and its `mut` parameter
         // (K14), a field there without a written
@@ -5004,7 +6730,6 @@ public sealed class CheckerTests
     [InlineData("class C {\n    prot int Count => 1\n}\n\nprint(1)\n", "2: the modifier `prot` of a property, which section 14 leaves open (K7)")]
     [InlineData("class C {\n    pub extern \"C\" int Count => 1\n}\n\nprint(1)\n", "2: the modifier `extern` of a property (K7, R16)")]
     [InlineData("interface I {\n    int Count => 1\n}\n\nprint(1)\n", "2: a property of an interface, which section 14 leaves open (K7)")]
-    [InlineData("data D(int X) {\n    pub int Twice => X * 2\n}\n\nprint(D(1).X)\n", "2: the body of a data type (D16)")]
     [InlineData("class C {\n    pub void Say => print(1)\n}\n\nprint(1)\n", "2: a property of `void` or of a type that lists cases beside its success (K7, O2, O10)")]
     [InlineData("class C {\n    pub int | IoError Count => 1\n}\n\nprint(1)\n", "2: a property of `void` or of a type that lists cases beside its success (K7, O2, O10)")]
     [InlineData("class C {\n    pub int Count => 1\n}\n\nC? Find() => null\n\nprint(Find()?.Count ?? 0)\n", "7: a property read after `?.` (K7, N5)")]
@@ -5014,7 +6739,7 @@ public sealed class CheckerTests
         // K7: a `static`, `virtual`, `override` or `prot` property, one in an interface or in the body of a `data` type, and one of `void`
         // or of a type that lists cases are open (section 14, the product pass's questions 6 and 7 and #39's readings, at their defaults),
         // and `extern` is not supported on a property as on a method (R16); a read after `?.` is N5's and a read after `&` R10's, which
-        // this checker does not take for a property; a `data` type's body is not supported whatever it holds
+        // this checker does not take for a property; a property in a `data` type's body is open as one in a class (D16)
         Assert.Equal([expected], NotSupported(program));
     }
 
@@ -5195,18 +6920,18 @@ public sealed class CheckerTests
     // ---- what the checker does not read ---------------------------------------------------------------------
 
     [Theory]
-    [InlineData("flags Access { Read, Write }\n\nprint(Access.Read)", "1: a flags type (D13)")]
     [InlineData("data User(List<int> Items)\n\nUser? Find() => null\n\nprint(Find()?.Items[0])", "5: an index after `?.` or `?[` (N5)")]
     [InlineData("List<int>? Find() => null\n\nprint(Find()?[0][1])", "3: an index after `?.` or `?[` (N5)")]
     [InlineData("List<int>? Find() => null\n\nprint(Find()?[0..<1])", "3: a part after `?[` (N5, M9)")]
     [InlineData("mut List<int>? xs = null\nxs?[0] = 1", "2: an assignment through `?[` (N5)")]
-    [InlineData("data User(List<int> Items)\n\nmut User? u = null\nu?.Items.Clear()", "4: a call after `?.` or `?[` (N5)")]
+    [InlineData("class Cell {\n    pub int* At() => null\n}\n\nCell? c = Cell()\nprint(c?.At() == null)", "6: `?.` to an `int*`, which no `?` makes nullable (N1, N5)")]
     [InlineData("int? | string x = 1\nprint(x)", "1: a nullable case of a union, `int?` (N1, D9)")]
     [InlineData("void? F() {\n}\n\nprint(1)", "1: a nullable `void` (N1)")]
     [InlineData("data In(int X)\ndata Out(In? I)\n\nmut o = Out(In(1))\nif o.I != null {\n    o.I.X = 2\n}", "6: an assignment of a field through a nullable variable or field (N3, M4)")]
     [InlineData("Map<string, int>? m = null\nprint(m?[\"a\"] ?? -1)", "2: `?[` on a map (N5, M9)")]
     [InlineData("m = Map<decimal?, int>()\nprint(m)", "1: a map with keys of type `decimal?`: the hash of a `decimal`, which reads 1.5 and 1.50 as one value, is not built (M9)")]
     [InlineData("void F<T>(T x) {\n    xs = List<T?>()\n    print(xs == xs)\n}\n\nF(1)", "3: `==` on a `List<T?>`: its items: `==` on a `T` is not read (D3, M9)")]
+    [InlineData("void F<T>(T x) {\n    xs = List<T>()\n    print(xs.Contains(x))\n}\n\nF(1)", "3: `Contains` on a `List<T>`: `==` on a `T` is not read (X14, X9, M9)")]
     [InlineData("m = Map<decimal, int>()\nprint(m)", "1: a map with keys of type `decimal`: the hash of a `decimal`, which reads 1.5 and 1.50 as one value, is not built (M9)")]
     [InlineData("void F<T>(T x) {\n    m = Map<T, int>()\n    print(m)\n}\n\nF(1)", "2: a map with keys of type `T`: a `T` is no key the checker reads (M9)")]
     [InlineData("data Base\ndata Derived<T>(T V) : Base\n\nvoid Same(Base a, Base b) {\n    print(a == b)\n}\n\nprint(1)", "5: `==` on a `Base`: its derived type `Derived`: its field `V`: `==` on a `T` is not read (D3, M9)")]
@@ -5214,30 +6939,30 @@ public sealed class CheckerTests
     [InlineData("data Box(Map<string, int> M)\n\nmut bs = List<Box>()\nbs[0].M[\"a\"] = 1", "4: an assignment into a map reached through an item or a call, or into a path that goes on after the key (M4, M9)")]
     [InlineData("Map<string, int> Make() => Map<string, int>()\n\nMake()[\"a\"] = 1", "3: an assignment into a map reached through an item or a call, or into a path that goes on after the key (M4, M9)")]
     [InlineData("data P(int X)\n\nmut m = Map<string, P>()\nm[\"a\"].X = 1", "4: an assignment into a map reached through an item or a call, or into a path that goes on after the key (M4, M9)")]
-    [InlineData("data Box(Map<string, int> M)\n\nmut Box? b = Box(Map<string, int>())\nb.M[\"a\"] = 1", "4: an assignment into a path through a nullable variable or field (N3, M4)")]
+    [InlineData("data Box(Map<string, int> M)\n\nmut Box? b = Box(Map<string, int>())\nif b != null {\n    b.M[\"a\"] = 1\n}", "5: an assignment into a path through a nullable variable or field (N3, M4)")]
     [InlineData("data In(Map<string, int> M)\ndata Out(In? I)\n\nmut o = Out(In(Map<string, int>()))\nif o.I != null {\n    o.I.M[\"a\"] = 1\n}", "6: an assignment into a path through a nullable variable or field (N3, M4)")]
-    [InlineData("data Box(List<int> Items)\n\nmut Box? b = Box(List<int>())\nb.Items.Add(1)", "4: a `mut` method on a path through a nullable variable or field (N3, M5)")]
-    [InlineData("data In(List<int> Items)\ndata Out(In? I)\n\nmut o = Out(In(List<int>()))\nif o.I != null {\n    o.I.Items.Clear()\n}", "6: a `mut` method on a path through a nullable variable or field (N3, M5)")]
     [InlineData("data In(int X)\ndata Out(In? I)\n\nvoid Bump(mut int n) {\n    n = n + 1\n}\n\nmut o = Out(In(1))\nif o.I != null {\n    Bump(mut o.I.X)\n}", "10: a path through a nullable variable or field passed as `mut` (N3, M7)")]
+    [InlineData("data Config(List<int> Items)\n\nmut groups = Map<string, Config>()\nkey = \"a\"\ngroups[key]?.Items.Add(2)", "5: a `mut` method on a path through a nullable item, entry or call's result (N5, M5)")]
+    [InlineData("data Config(List<int> Items)\n\nmut xs = List<Config?>()\nxs[0]?.Items.Add(2)", "4: a `mut` method on a path through a nullable item, entry or call's result (N5, M5)")]
+    [InlineData("data Config(List<int> Items)\n\nConfig? Find() => null\n\nFind()?.Items.Add(2)", "5: a `mut` method on a path through a nullable item, entry or call's result (N5, M5)")]
     [InlineData("use tools\nprint(1)", "1: use (F10)")]
     [InlineData("use a/util\nprint(1)", "1: use (F10)")]
-    [InlineData("data Counter(int Count) {\n    pub mut void Increment() {\n        Count = Count + 1\n    }\n}\n\nc = Counter(0)\nprint(c.Count)", "2: the body of a data type (D16)")]
     [InlineData("print(string(1))", "1: a conversion to `string`, a type that is neither a number type nor a time type (T10, T29)")]
     [InlineData("data Box(List<int> Items)\n\nmut bs = List<Box>()\nbs[0].Items[0] = 1", "4: an assignment into a list reached through an item or a call, or into a path that goes on after the item (M4, M9)")]
     [InlineData("data In(List<int> Items)\ndata Out(In? I)\n\nmut o = Out(In(List<int>()))\nif o.I != null {\n    o.I.Items[0] = 1\n}", "6: an assignment into a path through a nullable variable or field (N3, M4)")]
     [InlineData("data P(int X)\n\nmut ps = List<P>()\nps[0].X = 1", "4: an assignment into a list reached through an item or a call, or into a path that goes on after the item (M4, M9)")]
     [InlineData("mut grid = List<List<int>>()\ngrid[0][0] = 1", "2: an assignment into a list reached through an item or a call, or into a path that goes on after the item (M4, M9)")]
     [InlineData("mut grid = List<List<int>>()\ngrid[0].Add(1)", "2: a `mut` method on an element of a list (M5, M9)")]
-    [InlineData("data Shape\n\nint AreaOf<T: Shape>(T item) => 1\n\nprint(AreaOf(5))", "3: the limit of a type parameter (T19)")]
-    [InlineData("data Shape\ndata Box<T: Shape>(T Item)\n\nprint(1)", "2: the limit of a type parameter (T19)")]
     [InlineData("data Box<T>(T Item)\ndata IntBox(int Extra) : Box<int>\n\nprint(1)", "2: a generic data type as a base (T19)")]
     [InlineData("data Box<T>(T Item)\ndata IntBox(int Extra) : Box<int>\n\nb = IntBox(1, 2)\nprint(b.Item)", "2: a generic data type as a base (T19)")]
     [InlineData("uint u = 1\nprint(-u)", "2: `-` on a `uint`, which no rule gives a meaning")]
     [InlineData("ulong u = 1\nprint(-u)", "2: `-` on a `ulong`, which no rule gives a meaning")]
-    [InlineData("void Bump(mut int n) {\n    n = n + 1\n}\n\nmut xs = List<short>()\nBump(mut xs[0])", "6: an element of a list passed as `mut` (M7, M9)")]
-    [InlineData("data Counter(int Count) {\n    pub mut void Increment() {\n        Count = Count + 1\n    }\n}\n\nprint(Counter.Increment)", "2: the body of a data type (D16)")]
-    [InlineData("data Counter(int Count) {\n    pub static Counter Zero() => Counter(0)\n}\n\nprint(Counter.Zero().Count)", "2: the body of a data type (D16)")]
-    [InlineData("data Counter(int Count) {\n    pub mut void Increment() {\n        Count = Count + 1\n    }\n}\ndata Sub(int X) : Counter\n\nmut s = Sub(1, 2)\ns.Increment()", "2: the body of a data type (D16)")]
+    [InlineData("void Bump(mut int n) {\n    n = n + 1\n}\n\nmut xs = List<short>()\nBump(mut xs[0])", "6: an item of a list or an entry of a map, or a path through one, passed as `mut` (M7, M9)")]
+    [InlineData("data Box(Map<string, List<int>> M)\n\nvoid Grow(mut List<int> xs) {\n    xs.Add(4)\n}\n\nmut b = Box(Map<string, List<int>>())\nGrow(mut b.M[\"k\"])", "8: an item of a list or an entry of a map, or a path through one, passed as `mut` (M7, M9)")]
+    [InlineData("data Config(List<int> Items)\ndata Box(List<Config> Cs)\n\nvoid Grow(mut List<int> xs) {\n    xs.Add(4)\n}\n\nmut b = Box(List<Config>())\nGrow(mut b.Cs[0].Items)", "9: an item of a list or an entry of a map, or a path through one, passed as `mut` (M7, M9)")]
+    [InlineData("void Fill(mut List<int> xs) {\n    xs.Add(1)\n}\n\nclass Box(mut List<int> Items)\n\nb = Box(List<int>())\nFill(mut b.Items)", "8: a path through a class instance passed as `mut` (M7)")]
+    [InlineData("void Fill(mut List<int> xs) {\n    xs.Add(1)\n}\n\nclass Box(mut List<int> Items)\ndata Link(weak Box? To)\n\nb = Box(List<int>())\nmut l = Link(b)\nif l.To != null {\n    Fill(mut l.To.Items)\n}", "11: a path through a `weak` reference passed as `mut` (M7, R3)")]
+    [InlineData("void Fill(mut List<int> xs) {\n    xs.Add(1)\n}\n\nclass Box(mut List<int> Items)\n\nb = Box(List<int>())\nmut weak Box? w = b\nif w != null {\n    Fill(mut w.Items)\n}", "10: a path through a `weak` reference passed as `mut` (M7, R3)")]
     [InlineData("static int Twice(int n) {\n    return \"x\"\n}\n\nprint(Twice(\"a\"))", "1: the modifier `static` of a method (K7, M6)")]
     [InlineData("data User(string Name)\n\nmut u = User(\"a\")\nu?.Name = \"b\"", "4: `?.` (N5)")]
     public void A_construct_of_a_chapter_the_checker_does_not_read_is_not_supported_and_carries_no_error(string program, string first)
@@ -5245,6 +6970,240 @@ public sealed class CheckerTests
         // the helper asserts that no diagnostic is an error: what stands inside the construct is read with its diagnostics dropped, so that
         // the variables it uses count as used and nothing of it is reported (E1)
         Assert.Equal(first, NotSupported(program)[0]);
+    }
+
+    // ---- the body of a data type (D16) --------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(2, "D16, T19", "data W<T>(T Value) {\n    pub T Get() => Value\n}\n\nprint(1)")]
+    [InlineData(2, "D16, K5", "data D(int X) {\n    pub bool Equals(D other) => true\n}\n\nprint(1)")]
+    [InlineData(2, "D16, K5", "data D(int X) {\n    pub int GetHashCode() => 1\n}\n\nprint(1)")]
+    [InlineData(2, "D8, D16", "data D {\n    pub int Y = 1\n}\n\nprint(1)")]
+    [InlineData(2, "D16, K18", "data D(int X) {\n    pub static int Y = 1\n}\n\nprint(1)")]
+    [InlineData(2, "D8, D16", "data D {\n    pub int Y\n}\n\nprint(1)")]
+    [InlineData(2, "D16, K18", "data D(int X) {\n    pub static int Y\n}\n\nprint(1)")]
+    [InlineData(2, "D16, F9", "data D(int X) {\n    internal int Y = 1\n}\n\nprint(1)")]
+    [InlineData(2, "D16, V2", "data D(int X) {\n    mut Y = 1\n}\n\nprint(1)")]
+    [InlineData(2, "D16, K14", "data D(int X) {\n    pub D() : this(1) { }\n}\n\nprint(1)")]
+    [InlineData(2, "D16, F9", "data D(int X) {\n    prot int Get() => X\n}\n\nprint(1)")]
+    [InlineData(2, "D16, A5", "data D(int X) {\n    pub mut string Text() => \"d\"\n}\n\nprint(1)")]
+    [InlineData(2, "section 4, T19", "data D(int X) {\n    pub T Id<T>(T v) => v\n}\n\nprint(1)")]
+    [InlineData(5, "D16, F11", "data C(int N) {\n    pub int Get() => N\n}\n\nprint(C(1).Get)")]
+    [InlineData(8, "M5, M9", "data C(int N) {\n    pub mut void Inc() {\n        N = N + 1\n    }\n}\n\nmut cs = [C(1)]\ncs[0].Inc()")]
+    [InlineData(2, "D16, K7", "data D(int X) {\n    pub int Twice => X * 2\n}\n\nprint(D(1).X)\n")]
+    [InlineData(7, "D16, K19", "data Counter(int Count) {\n    pub mut void Increment() {\n        Count = Count + 1\n    }\n}\n\nprint(Counter.Increment)")]
+    public void A_part_of_a_data_body_the_checker_does_not_read_is_not_supported_at_its_line(int line, string rule, string program)
+    {
+        // D16: what a body holds beside its methods and fields, a method or a field with what this build does not read, and a body it does
+        // not read; section 14 leaves open a property, `Equals` and `GetHashCode`, and a `mut` method on an item of a list (question 1b);
+        // a `static` method (question 3), a field of a type without a primary constructor, a `static` field, an `internal` one, one without
+        // a written type, a constructor, `prot`, a method's own type parameters, a `mut` `Text`, the body of a generic type, a member read
+        // through the type's name and a method named without a call are what this build does not read; such a field without `=` is `not
+        // supported` too, before `field-unassigned`
+        NotSupportedAt(line, rule, program);
+    }
+
+    [Fact]
+    public void A_field_of_a_data_body_is_given_by_its_initializer_alone_which_reads_the_fields_above_it()
+    {
+        // D16 (§4, the owner, 2026-11-12, B1, B2, B7, B10 of issue 455, comment 6819137865, and the `with` of comment 6821275386): a field
+        // of the body has an initializer, which reads the primary fields and the fields of the body above it and no field below it, no
+        // method and no `this` (V10, as K7); one named like a field above it, or a method named like it, is `redeclared` (V9); `with`
+        // names none of them, and one without `mut` is assigned by nothing, through a `mut` variable and in a `mut` method too, where one
+        // with `mut` is; one without `pub` is read and assigned inside its type alone (F9), and its assignment outside the type is
+        // `not-visible` where it has no `mut` too, its access read first (line 17, the order D16 assumes)
+        const string order = "data Order(int Price, int Count) {\n    pub int Total = Price * Count\n    int Twice = Total * 2\n    pub mut int Seen = 0\n\n    pub int Get() => Twice\n\n    pub mut void Look() {\n        Seen = Seen + Twice\n    }\n}\n\n";
+        Assert.Empty(Errors(order + "mut o = Order(3, 2)\no.Look()\no.Seen = 4\nprint(o.Total + o.Get() + o.Seen)\nprint(o with { Price = 1 })\n"));
+        Assert.Equal([(ErrorIds.FieldUnassigned, 2)], Errors("data P(int A) {\n    pub int B\n}\n\nprint(P(1))\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 2), (ErrorIds.Redeclared, 4)], Errors("data P(int A) {\n    pub int A = 1\n    pub int B = A\n    pub int B() => 2\n}\n\nprint(P(1))\n"));
+
+        // a lambda's parameter, a local of a lambda's block declared with its type and an arm's binding inside an initializer, named like a
+        // field above it, are `redeclared` (V9), as inside a method, so that no name in an initializer that names a field above it binds
+        // anything else, and the copy of the initializer, which reads each such name as the field, meets none; the same names not taken are
+        // the control; and `B = 1` in a lambda's block there, the form that in a lambda of a method assigns the field, assigns it here too,
+        // a change of the lambda's copy of `this`: `capture-assign` in both (F11, K7, D16)
+        const string shadows = "data P(int A, List<int | string> Xs) {\n    pub int B = A * 2\n    pub int C = Xs.Where(A => true).Count\n    pub int D = Xs.Where(x => {\n        int B = 1\n        return B > 0\n    }).Count\n    pub int E = Xs.Where(x => {\n        match x {\n            int B => return B > 1\n            string s => return false\n        }\n    }).Count\n}\n\nprint(P(1, [1, \"a\"]))\n";
+        Assert.Equal([(ErrorIds.Redeclared, 3), (ErrorIds.Redeclared, 5), (ErrorIds.Redeclared, 10)], Errors(shadows));
+        var unshadowed = shadows.Replace("Where(A =>", "Where(a =>").Replace("int B => return B", "int n => return n");
+        Assert.Empty(Errors(unshadowed.Replace("        int B = 1\n        return B", "        int b = 1\n        return b")));
+        Assert.Equal([(ErrorIds.CaptureAssign, 5)], Errors(unshadowed.Replace("        int B = 1\n", "        B = 1\n")));
+        Assert.Equal([(ErrorIds.CaptureAssign, 5)], Errors("data P(int A, List<int> Xs) {\n    pub int B = A\n\n    pub int Get() => Xs.Where(x => {\n        B = 1\n        return true\n    }).Count\n}\n\nprint(P(1, []).Get())\n"));
+        Assert.Equal([(ErrorIds.UnknownName, 2), (ErrorIds.UnknownName, 3), (ErrorIds.UnknownName, 4)], Errors("data P(int A) {\n    pub int B = C + A\n    pub int C = this.A\n    pub int D = Get()\n\n    pub int Get() => A\n}\n\nprint(P(1))\n"));
+        Assert.Equal([(ErrorIds.AssignImmutable, 14), (ErrorIds.AssignImmutable, 15), (ErrorIds.NotVisible, 16), (ErrorIds.NotVisible, 17)], Errors(order + "mut o = Order(3, 2)\no = o with { Total = 1 }\no.Total = 5\nprint(o.Twice)\no.Twice = 1\n"));
+        Assert.Equal([(ErrorIds.AssignImmutable, 3)], Errors("data P(int A) {\n    pub mut void Set() {\n        B = 2\n    }\n\n    pub int B = A\n}\n\nmut p = P(1)\np.Set()\nprint(p)\n"));
+        Assert.Empty(Errors("data P(int A) {\n    pub mut void Set() {\n        B = 2\n    }\n\n    pub mut int B = A\n}\n\nmut p = P(1)\np.Set()\nprint(p)\n"));
+    }
+
+    [Fact]
+    public void A_data_body_under_inheritance_is_checked_as_a_class_body_its_override_as_mut_as_what_it_overrides()
+    {
+        // D16 (§4, the owner, 2026-11-12, issue 455, comment 6819137865, H1 (a), and H4 at its default): an `override` is `mut` exactly
+        // when the method it overrides is, else `override-mut`, either way round; the rest as a class's (K7): a method with the name and
+        // the parameter types of a base's `pub` one and no `override` is `hides-member`, an `override` of a method neither `virtual` nor
+        // `override` is `override-without-virtual`, as is an `override` in a type without a base, with a type derived from it or without
+        // one, another return type `override-return-type`; a private member of a base's body is visible to the base alone (F9), and a
+        // member of the derived type's body may take the name of a private method of a base's body, which it does not see, and a method of
+        // it the name of a private field of a base's body, whose receiver a call holds as any method's (§4, the owner, 2026-11-13, pull
+        // request 521, comment 6847934004, "Allow, as C#"); an initializer
+        // of a derived type's body reads the fields of every primary constructor and its own body's above it, and a base's field of the
+        // body, computed after it in a class's order, is no name there (V10); a field of the derived type's body named like a field of a
+        // base or a `pub` method of a base's body, a method of it named like a field of a base that it sees, and a field of its primary
+        // constructor named like a base's field of the body, a private one among them, or a `pub` method of a base's body, are
+        // `redeclared` (V9). The base and the control derive and
+        // override as the rules let them, with no error.
+        const string a = "data A(int X) {\n    pub int P = X * 2\n    int Hidden = 1\n\n    pub virtual mut void Bump() {\n        X = X + 1\n    }\n\n    pub virtual int Get() => X\n\n    pub int Plain() => X\n\n    pub int Shown() => Own() + Hidden\n\n    int Own() => 1\n}\n\n";
+        const string tail = "}\n\nprint(B(1, 2))\n";
+        Assert.Empty(Errors(a + "data B(int Y) : A {\n    pub int Q = X + Y\n\n    pub override mut void Bump() {\n        Y = Y + 1\n    }\n\n    pub override int Get() => Y + P\n}\n\nmut b = B(1, 2)\nb.Bump()\nprint(b.Get() + b.Plain() + b.Shown() + b.Q)\n"));
+        Assert.Equal([(ErrorIds.OverrideMut, 19)], Errors(a + "data B(int Y) : A {\n    pub override void Bump() {\n        print(Y)\n    }\n" + tail));
+        Assert.Equal([(ErrorIds.OverrideMut, 19)], Errors(a + "data B(int Y) : A {\n    pub override mut int Get() => Y\n" + tail));
+        Assert.Equal([(ErrorIds.HidesMember, 19)], Errors(a + "data B(int Y) : A {\n    pub int Get() => Y\n" + tail));
+        Assert.Equal([(ErrorIds.OverrideWithoutVirtual, 19)], Errors(a + "data B(int Y) : A {\n    pub override int Plain() => Y\n" + tail));
+        Assert.Equal([(ErrorIds.OverrideReturnType, 19)], Errors(a + "data B(int Y) : A {\n    pub override string Get() => \"y\"\n" + tail));
+        Assert.Equal([(ErrorIds.NotVisible, 19)], Errors(a + "data B(int Y) : A {\n    pub int Peek() => Hidden\n" + tail));
+        Assert.Equal([(ErrorIds.NotVisible, 19)], Errors(a + "data B(int Y) : A {\n    pub int Peek() => Own()\n" + tail));
+        Assert.Equal([(ErrorIds.UnknownName, 19)], Errors(a + "data B(int Y) : A {\n    pub int Q = P + Y\n" + tail));
+        Assert.Equal([(ErrorIds.Redeclared, 19)], Errors(a + "data B(int Y) : A {\n    pub int Get = 1\n" + tail));
+        Assert.Equal([(ErrorIds.Redeclared, 19)], Errors(a + "data B(int Y) : A {\n    pub int P() => Y\n" + tail));
+        Assert.Equal([(ErrorIds.Redeclared, 18)], Errors(a + "data B(int P) : A\n\nprint(B(1, 2))\n"));
+        Assert.Empty(Errors(a + "data B(int Y) : A {\n    pub int Own = Y\n\n    pub int Next() => Own + 1\n" + tail));
+        Assert.Equal([(ErrorIds.Redeclared, 19)], Errors(a + "data B(int Y) : A {\n    pub int Plain = Y\n" + tail));
+        Assert.Equal([(ErrorIds.Redeclared, 18)], Errors(a + "data B(int Plain) : A\n\nprint(B(1, 2))\n"));
+        Assert.Empty(Errors(a + "data B(int Own) : A\n\nprint(B(1, 2))\n"));
+        Assert.Empty(Errors(a + "data B(int Y) : A {\n    pub int Hidden() => Y\n\n    pub int Twice() => Hidden() * 2\n}\n\nb = B(1, 2)\nprint(b.Hidden() + b.Twice() + b.Shown())\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 19)], Errors(a + "data B(int Y) : A {\n    pub int Hidden = Y\n" + tail));
+        Assert.Equal([(ErrorIds.Redeclared, 18)], Errors(a + "data B(int Hidden) : A\n\nprint(B(1, 2))\n"));
+        const string held = "data B(List<int> L) : A {\n    pub int NAME(int n) => L.Count + n\n}\n\nint Reset(mut B q) {\n    q = B(1, List<int>())\n    return 0\n}\n\nmut b = B(1, List<int>())\nprint(b.NAME(Reset(mut b)))\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 28)], Errors(a + held.Replace("NAME", "Peek")));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 28)], Errors(a + held.Replace("NAME", "Hidden")));
+
+        Assert.Equal([(ErrorIds.OverrideWithoutVirtual, 2)], Errors("data R(int X) {\n    pub override int Get() => X\n}\n\ndata S(int Y) : R\n\nprint(S(1, 2).Get())\n"));
+        Assert.Equal([(ErrorIds.OverrideWithoutVirtual, 2)], Errors("data R(int X) {\n    pub override int Get() => X\n}\n\nprint(R(1).Get())\n"));
+        Assert.Empty(Errors("data R(int X) {\n    pub virtual int Get() => X\n}\n\ndata S(int Y) : R {\n    pub override int Get() => Y\n}\n\nprint(S(1, 2).Get())\n"));
+        Assert.Empty(Errors("data R(int X) {\n    pub virtual int Get() => X\n}\n\nprint(R(1).Get())\n"));
+    }
+
+    [Fact]
+    public void A_call_of_a_method_the_checker_refused_is_not_supported_at_the_call_too()
+    {
+        // D16, E1: the call reports `not supported` where the declaration did, and no error
+        var lines = NotSupported("data D(int X) {\n    pub bool Equals(D other) => true\n}\n\nprint(D(1).Equals(D(1)))").Select(d => d.Split(':')[0]);
+        Assert.Equal(["2", "5"], lines);
+
+        // a `static` method, called after the type's name (K19)
+        Assert.Equal(["2", "5"], NotSupported("data Counter(int Count) {\n    pub static Counter Zero() => Counter(0)\n}\n\nprint(Counter.Zero().Count)").Select(d => d.Split(':')[0]));
+    }
+
+    [Fact]
+    public void A_member_no_body_declares_after_the_name_of_a_data_type_is_unknown_as_after_one_without_a_body()
+    {
+        // D1, V10, D16: after the name of a data type, a name its body does not declare is `unknown-name`, read or called, as after the
+        // name of a type without a body; a name the body declares is `not supported` (K19, the theory above)
+        const string types = "data Counter(int N) {\n    pub int Get() => N\n}\n\ndata Plain(int N)\n\n";
+        Assert.Equal([(ErrorIds.UnknownName, 7), (ErrorIds.UnknownName, 8), (ErrorIds.UnknownName, 9), (ErrorIds.UnknownName, 10)], Errors(types + "print(Plain.Missing())\nprint(Counter.Missing())\nprint(Plain.Missing)\nprint(Counter.Missing)\n"));
+        NotSupportedAt(7, "D16, K19", types + "print(Counter.Get())\n");
+    }
+
+    [Fact]
+    public void A_lambda_in_the_expression_body_of_a_method_is_read_as_one_in_its_block_body()
+    {
+        // F11, D16: a lambda that assigns a field of the value is `capture-assign` whether the method's body is an expression or a block
+        const string run = "void Run(() => void f) {\n    f()\n}\n\n";
+        Assert.Equal([(ErrorIds.CaptureAssign, 7), (ErrorIds.CaptureAssign, 12)], Errors(run + "data C(int Count) {\n    pub mut void Set(int v) => Run(() => {\n        Count = v\n    })\n\n    pub mut void SetBlock(int v) {\n        Run(() => {\n            Count = v\n        })\n    }\n}\n\nmut c = C(0)\nc.Set(1)\nc.SetBlock(2)\nprint(c.Count)\n"));
+        Assert.Empty(Errors(run + "data C(int Count) {\n    pub void Show(int v) => Run(() => {\n        print(Count + v)\n    })\n}\n\nC(0).Show(1)\n"));
+    }
+
+    [Fact]
+    public void A_path_from_the_value_a_method_without_mut_was_called_on_counts_as_that_value()
+    {
+        // M5, M6, M7, D16 (assumed, the readings of issue 39's section on pull request 456): in a method without `mut`, an assignment
+        // into a path of fields from its value is `assign-immutable`, and a `mut` method called on such a path, a field passed as `mut`
+        // and a `mut` method of its own type called by its name alone are `mut-required`; in a `mut` method each of them is read
+        const string types = "data In(int Count) {\n    pub mut void Inc() {\n        Count = Count + 1\n    }\n}\n\nvoid Bump(mut int n) {\n    n = n + 1\n}\n\n";
+        const string methods = "data Out(In Inner, int N) {\n    pub void A() {\n        Inner.Count = 1\n    }\n\n    pub void B() {\n        Inner.Inc()\n    }\n\n    pub void C() {\n        Bump(mut N)\n    }\n\n    pub mut void Up() {\n        N = N + 1\n    }\n\n    pub void D() {\n        Up()\n    }\n}\n\nprint(Out(In(0), 0).N)\n";
+        Assert.Equal([(ErrorIds.AssignImmutable, 13), (ErrorIds.MutRequired, 17), (ErrorIds.MutRequired, 21), (ErrorIds.MutRequired, 29)], Errors(types + methods));
+        Assert.Empty(Errors(types + methods.Replace("pub void", "pub mut void")));
+    }
+
+    [Fact]
+    public void A_method_of_a_data_body_without_a_body_is_syntax_as_one_of_a_class_body_is()
+    {
+        // D16, K7, F2: a body lists methods with their bodies, as a class's does; a call of such a method, and its name without a call,
+        // carry no further diagnostic (E1)
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("data D(int X) {\n    pub int Get()\n}\n\nprint(D(1).X)\n"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("data D(int X) {\n    pub int Get()\n}\n\nprint(D(1).Get())\nprint(D(1).Get)\n"));
+    }
+
+    [Fact]
+    public void A_method_of_a_data_type_changes_its_value_when_it_is_mut_and_its_value_is_reachable_through_a_mut_variable()
+    {
+        // M5, M6, D16: a method without `mut` assigns no field and calls no `mut` method on its value, and a `mut` one is called on a
+        // `mut` variable, a path of data fields from one or a `mut` field of an instance (K2, which the fenced program of `ListTests`
+        // calls), and on nothing else (the product pass of issue 455, questions 1 and 2, at their defaults); a body that keeps to that on
+        // a `mut` variable and a path reports nothing
+        const string counter = "data Counter(int Count) {\n    pub void Reset() {\n        Count = 0\n    }\n\n    pub void Again() {\n        Increment()\n    }\n\n    pub mut void Increment() {\n        Count = Count + 1\n    }\n}\n";
+        const string fine = "data Counter(int Count) {\n    pub mut void Twice() {\n        Increment()\n        this.Increment()\n    }\n\n    pub mut void Increment() {\n        Count = Count + 1\n    }\n}\n";
+        Assert.Equal([(ErrorIds.AssignImmutable, 3), (ErrorIds.MutRequired, 7), (ErrorIds.MutRequired, 16), (ErrorIds.MutRequired, 17)], Errors(counter + "\nc = Counter(0)\nc.Increment()\nCounter(1).Increment()\n"));
+        Assert.Empty(Errors(fine + "data Outer(Counter C)\n\nmut c = Counter(0)\nc.Twice()\nmut o = Outer(c)\no.C.Increment()\nprint(c.Count + o.C.Count)\n"));
+    }
+
+    [Fact]
+    public void A_method_or_the_text_of_a_data_type_without_pub_is_visible_inside_its_type_alone()
+    {
+        // F9, A9, A15, D16: a method without `pub` is called inside its type, and is `not-visible` outside it; a `Text()` without `pub`
+        // is `not-visible` wherever `print` or an interpolation takes it, inside its type too, as a class's (the product pass of issue
+        // 455, question 7)
+        Assert.Equal([(ErrorIds.NotVisible, 6)], Errors("data P(int X) {\n    int Hidden() => X\n    pub int Shown() => Hidden()\n}\n\nprint(P(1).Hidden())\nprint(P(1).Shown())\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 5)], Errors("data P(int X) {\n    string Text() => \"p\"\n}\n\nprint(P(1))\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 3)], Errors("data P(int X) {\n    string Text() => \"p\"\n    pub string Show() => \"{this}\"\n}\n\nprint(P(1).Show())\n"));
+        Assert.Empty(Errors("data P(int X) {\n    pub string Text() => \"p\"\n}\n\nprint(\"{P(1)}\")\n"));
+
+        // A5, D16: the text its body declares stands for A3's, so a field of a type that has no text takes none from it
+        Assert.Empty(Errors("class K(int X)\ndata F(K Item) {\n    pub string Text() => \"f\"\n}\n\nprint(F(K(1)))\n"));
+    }
+
+    [Fact]
+    public void String_join_over_a_text_without_pub_is_not_visible_as_print_of_it_is()
+    {
+        // X6 with A9 and A15 (the owner, 2026-11-11, "(a) Join refuses it", issue 455, comment 6790380573): `string.Join` over items
+        // whose `Text()` has no `pub` is `not-visible` at the call, for a data type and a class, with either separator, for an item
+        // that holds such a value, and inside the type too, as `print` of them is; with `pub` the same calls are clean
+        Assert.Equal([(ErrorIds.NotVisible, 5)], Errors("data P(int X) {\n    string Text() => \"p\"\n}\n\nprint(string.Join(\", \", [P(1)]))\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 5)], Errors("class P(int X) {\n    string Text() => \"p\"\n}\n\nprint(string.Join('/', [P(1)]))\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 5)], Errors("data P(int X) {\n    string Text() => \"p\"\n}\n\nprint(string.Join(\", \", [[P(1)]]))\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 3)], Errors("data P(int X) {\n    string Text() => \"p\"\n    pub string All(List<P> ps) => string.Join(\", \", ps)\n}\n\nprint(P(1).All([P(2)]))\n"));
+        Assert.Empty(Errors("data P(int X) {\n    pub string Text() => \"p\"\n}\n\nprint(string.Join(\", \", [P(1)]))\n"));
+        Assert.Empty(Errors("class P(int X) {\n    pub string Text() => \"p\"\n}\n\nprint(string.Join('/', [P(1)]))\n"));
+    }
+
+    [Fact]
+    public void A_method_named_like_a_field_and_a_name_a_method_declares_like_a_member_are_redeclared()
+    {
+        // V9, D16: a method takes no name of a field of its type, and inside a method a parameter and a variable take no name of a
+        // member, as in a class's method (the product pass of issue 455, question 9)
+        Assert.Equal([(ErrorIds.Redeclared, 2), (ErrorIds.Redeclared, 3), (ErrorIds.Redeclared, 5)], Errors("data P(int X) {\n    pub int X() => 1\n    pub int Y(int X) => 2\n    pub int Z() {\n        int X = 2\n        return 3\n    }\n}\n\nprint(1)\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 4)], Errors("data P(int X) {\n    pub int Y() => 1\n    pub int Z() {\n        int Y = 2\n        return 3\n    }\n}\n\nprint(1)\n"));
+
+        // V9, E1: a type that is `redeclared` declares no method of its body, which would read another type's value as its own
+        Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("data File(int X) {\n    pub int Get() => X\n}\n"));
+    }
+
+    [Fact]
+    public void A_mut_method_of_a_data_type_changes_its_value_while_its_arguments_hold_what_they_read()
+    {
+        // M7, D16: the receiver of a `mut` method of a data type changes while the call holds its arguments, as an argument after
+        // `mut` does, so a string read from it is `changed-while-held`, and a number, which is copied, is not
+        const string named = "data C(string Name, int N) {\n    pub mut void Set(string n) {\n        Name = n\n    }\n\n    pub mut void Count(int n) {\n        N = n\n    }\n}\n\nmut c = C(\"a\", 1)\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 12)], Errors(named + "c.Set(c.Name)\nc.Count(c.N)\nprint(c.Name)\n"));
+
+        // M7, D16: a receiver without `mut` is held while its call runs, read from a variable or from an item of a list, so a `mut`
+        // method on it among the arguments, or a `mut` argument that changes its list, is `changed-while-held`; the same calls with that
+        // argument read on a line before report nothing
+        const string shown = "data C(string Name) {\n    pub string Show(string s) => \"{Name}/{s}\"\n\n    pub mut string Renamed() {\n        Name = \"new\"\n        return \"r\"\n    }\n}\n\nmut c = C(\"old\")\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 11)], Errors(shown + "print(c.Show(c.Renamed()))\n"));
+        Assert.Empty(Errors(shown + "r = c.Renamed()\nprint(c.Show(r))\n"));
+        const string cleared = "data D(string S) {\n    pub string Show(int n) => \"{S}{n}\"\n}\n\nint Clear(mut List<D> ys) {\n    ys = []\n    return 1\n}\n\nmut xs = [D(\"a\")]\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 11)], Errors(cleared + "print(xs[0].Show(Clear(mut xs)))\n"));
+        Assert.Empty(Errors(cleared + "k = Clear(mut xs)\nprint(k)\nxs.Add(D(\"b\"))\nprint(xs[0].Show(k))\n"));
     }
 
     [Fact]
@@ -5449,6 +7408,77 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_query_of_a_list_takes_a_function_of_one_item_and_gives_a_new_list_or_a_value()
+    {
+        // X12: the queries beside `Where`, by place and by C#'s parameter names, on a list no `mut` variable holds, since none changes it,
+        // a function value standing for a lambda, and a lambda that reads the list it is called on
+        Assert.Empty(Errors("xs = [3, 1]\nprint(xs.Select(x => \"{x}\"))\nxs.ForEach(x => print(x))\nprint(xs.Any())\nprint(xs.Any(test: x => x > 1))\nprint(xs.All(x => x > 1))\nprint(xs.Sum())\nprint(xs.Sum(selector: x => double(x)))\nprint(xs.Min())\nprint(xs.Max(x => -x))\nprint(xs.Aggregate((a, b) => a + b))\nprint(xs.Aggregate(seed: \"\", func: (acc, x) => \"{acc}{x}\"))\nprint(xs.Aggregate(func: (acc, x) => acc + long(x), seed: 0L))\nprint(xs.OrderBy(keySelector: x => -x))"));
+        Assert.Empty(Errors("f = (int x) => x * 2\nxs = [1]\nprint(xs.Select(f))\nprint(xs.Select(x => xs.Count + x))"));
+        Assert.Empty(Errors("mut xs = [1]\nprint(xs.Select(x => xs.Count + x))"));
+
+        // M7: an argument that changes the list a query is called on, read before the argument runs, is `changed-while-held`, as for a
+        // search; the function it gives taken on a line before reports nothing (issue 39, comment 7310839439)
+        const string picked = "(int) => int Pick(mut List<int> ys) {\n    ys = [0]\n    return x => x + 1\n}\n\nmut xs = [1]\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 7)], Errors(picked + "print(xs.Select(Pick(mut xs)))"));
+        Assert.Empty(Errors(picked + "f = Pick(mut xs)\nprint(xs.Select(f))"));
+
+        // the result types: a list of what the selector gives, the item type's sum, `T?` for `Min`, `Max` and the fold with no seed, the
+        // seed's type for the fold from it, and the list's own type for `OrderBy`
+        Assert.Empty(Errors("List<string> a = [1].Select(x => \"{x}\")\nint? b = [1].Min()\nlong c = [1L].Sum()\nList<int> d = [2, 1].OrderBy(x => x)\nstring e = [1].Aggregate(\"\", (acc, x) => \"{acc}{x}\")\nint? f = [1].Aggregate((p, q) => p + q)\nbool g = [1].Any()\nprint(a)\nprint(b)\nprint(c)\nprint(d)\nprint(e)\nprint(f)\nprint(g)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 1)], Errors("int b = [1].Min()\nprint(b)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 1)], Errors("int f = [1].Aggregate((p, q) => p + q)\nprint(f)"));
+
+        // a form of the call that fits none is `argument-mismatch`, a lambda of another count of parameters among them, as `SortBy`'s
+        // key is (X8)
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(x => x, x => x))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(key: x => x))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Select((a, b) => a))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.OrderBy(selector: x => x))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Any(x => true, x => true))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.All())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(0, func: (a, b) => a, 1))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(start: 0, func: (a, b) => a))"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(0, seed: (a, b) => a))"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("xs = [1]\nprint(xs.Select<int>(x => x))"));
+
+        // a function of another type is `type-mismatch`: no function, another parameter type, one that gives nothing, a test that is no
+        // `bool`, and a function of the fold that gives another type than the seed's
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Select((string s) => 1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Select(x => print(x)))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Any(x => 1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate(\"\", (acc, x) => x))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Aggregate((a, b) => \"s\"))"));
+
+        // `Sum` adds a number type alone, `Min` and `Max` order a type `Sort` orders (X8) but no nullable one, whose null would not say
+        // whether the list was empty, and `OrderBy` sorts by a key `Sort` orders, its nullable form among them
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [\"a\"]\nprint(xs.Sum())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Sum(x => \"a\"))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1]\nprint(xs.Sum())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1]\nprint(xs.Min())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Max(x => x == 1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [[1]]\nprint(xs.Min())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.OrderBy(x => [x]))"));
+        Assert.Empty(Errors("int? Pick(int x) {\n    return null\n}\n\nprint([1].OrderBy(x => Pick(x)))"));
+    }
+
+    [Fact]
+    public void A_fold_with_no_seed_refuses_a_list_of_a_nullable_item_type()
+    {
+        // X12: `Aggregate(func)` on a list of a nullable item type is `type-mismatch`, by place and by name, as `Min` and `Max` refuse that
+        // list, since its null would not say whether the list was empty or the fold gave null (the owner, 2026-12-01, issue 39, comment
+        // 7316469315, "Refuse, as Min/Max (Recommended)")
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1, null]\nprint(xs.Aggregate((a, b) => b))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("List<int?> xs = [1, null]\nprint(xs.Aggregate(func: (a, b) => b))"));
+
+        // the controls: the fold from a seed takes such a list, and the fold with no seed takes a list of a type that is not nullable
+        Assert.Empty(Errors("List<int?> xs = [1, null]\nprint(xs.Aggregate(0, (acc, x) => acc + (x ?? 0)))"));
+        Assert.Empty(Errors("List<int> xs = [1, 2]\nprint(xs.Aggregate((a, b) => a + b))"));
+    }
+
+    [Fact]
     public void A_member_or_a_function_no_rule_names_is_unknown()
     {
         // V10: a member or a function no rule names, and `Parse` on a type that is no number type
@@ -5507,6 +7537,173 @@ public sealed class CheckerTests
         // where every case would: a `byte | short` is no `int`, and a union of two derived types no value of their base (D6)
         Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("void Show(byte | short v) {\n    int i = v\n    print(i)\n}\n\nbyte b = 1\nShow(b)"));
         Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors("data User(string Name)\ndata Admin(int Level) : User\ndata Guest(int N) : User\n\nstring NameOf(User u) => u.Name\n\nvoid Show(Admin | Guest v) {\n    print(NameOf(v))\n}\n\nShow(Guest(\"a\", 1))"));
+    }
+
+    [Fact]
+    public void A_named_union_is_one_type_by_its_name_that_takes_a_value_of_each_of_its_cases()
+    {
+        // D22, D23 (the owner, 2026-12-03, issue 720, Q1, "Nominal, with methods", and Q4, "Strictly nominal"): a value of a case goes in by
+        // D9's rules, and the union goes only where it or a union that lists it is required: `Cat | Dog | Bird` into `Pet`, `Pet` into
+        // `Cat | Dog | Bird` or into a case, and one named union into another of the same cases are `type-mismatch`
+        const string pets = "data Cat(string Name)\ndata Dog(string Name)\ndata Bird(string Song)\n\nunion Pet(Cat, Dog, Bird)\n\n";
+        Clean(pets + "Pet p = Cat(\"Tom\")\nprint(p)");
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(pets + "Cat | Dog | Bird three = Bird(\"la\")\nPet p = three\nprint(p)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(pets + "Pet p = Cat(\"Tom\")\nCat | Dog | Bird three = p\nprint(three)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(pets + "Pet p = Cat(\"Tom\")\nCat c = p\nprint(c)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(pets + "union Kin(Cat, Dog, Bird)\n\nPet p = Cat(\"Tom\")\nKin k = p\nprint(k)"));
+
+        // Q6, "Existing types, as C# 15", and Q7, "One case, Rust's nesting": a union that lists `Pet` takes it whole and a value of its case
+        // through it, and a value that would go into two cases is `type-mismatch`, as D9's is (T8 with D9)
+        Clean(pets + "data NotFound\n\nPet | NotFound v = Dog(\"Rex\")\nprint(v)");
+        Clean(pets + "Pet p = Cat(\"Tom\")\nint | Pet v = p\nprint(v)");
+        Assert.Equal([(ErrorIds.TypeMismatch, 9)], Errors(pets + "union Small(Cat, Dog)\n\nPet | Small v = Cat(\"Tom\")\nprint(v)"));
+
+        // Q8 of the product pass of issue 720, comment 7373853594 (assumed): `==` between two `Pet`s compares as D9's unions do, and a `Pet`
+        // beside a `Cat` is `type-mismatch`;
+        // Q11 (assumed): `Pet?` and `List<Pet>` as of any type (N1, T17)
+        Clean(pets + "Pet a = Cat(\"Tom\")\nPet b = Dog(\"Rex\")\nprint(a == b)");
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(pets + "Pet a = Cat(\"Tom\")\nprint(a == Cat(\"Tom\"))"));
+        Clean(pets + "Pet? p = null\nList<Pet> all = [Cat(\"Tom\"), Bird(\"la\")]\nprint(p == null)\nprint(all.Count)");
+    }
+
+    [Fact]
+    public void A_named_union_is_one_value_which_a_call_gives_whole_and_a_case_passed_on_goes_into_it()
+    {
+        // D23 (the owner, 2026-12-03, issue 720, Q5, "One value"): a call whose result is `Pet` gives it whole, so an `else` after it has no
+        // case to take, and a function whose result is `Pet` lists no case a call in it passes on (O3)
+        const string pets = "data Cat(string Name)\ndata Dog(string Name)\ndata Bird(string Song)\n\nunion Pet(Cat, Dog, Bird)\n\n";
+        Assert.Equal("Pet", TypeOf(pets + "Pet Adopt() => Cat(\"Tom\")\n\nx = Adopt()\nprint(x)", "x"));
+        Assert.Equal([(ErrorIds.UnreachableArm, 10)], Errors(pets + "Pet Adopt() => Cat(\"Tom\")\n\nx = Adopt() else {\n    else => Dog(\"Rex\")\n}\nprint(x)"));
+        const string passes = "data NotFound\n\nCat | NotFound Find() => NotFound\n\nPet Get() {\n    c = Find()\n    return c\n}\n\nprint(Get())";
+        Assert.Equal([(ErrorIds.UnlistedCase, 12)], Errors(pets + passes));
+
+        // comment 7378527000, "One form": a `NotFound` a call inside `Get` passes on goes into `StoreError` without a word, as Rust's `?` with
+        // `From`, and the handler matches nested; an arm of a case of `StoreError` over `User | StoreError` is `type-mismatch` (Q7), and the
+        // nested `match` covers every case of `StoreError` (O8)
+        const string store = "data User(string Name)\ndata NotFound\ndata Rejected(string Why)\n\nunion StoreError(NotFound, Rejected)\n\nUser | NotFound Find(int id) {\n    if id == 1 {\n        return User(\"ann\")\n    }\n    return NotFound\n}\n\nUser | StoreError Get(int id) {\n    u = Find(id)\n    return u\n}\n\n";
+        Clean(store + "match Get(2) {\n    User u => print(u.Name)\n    StoreError e => match e {\n        NotFound => print(\"none\")\n        Rejected r => print(r.Why)\n    }\n}");
+        Clean(store + "User | StoreError r = Rejected(\"no\")\nprint(r)");
+        const string flat = "match Get(2) {\n    User u => print(u.Name)\n    NotFound => print(\"none\")\n    else => print(\"other\")\n}";
+        Assert.Equal([(ErrorIds.TypeMismatch, 21)], Errors(store + flat));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 21)], Errors(store + "match Get(2) {\n    User u => print(u.Name)\n    StoreError e => match e {\n        NotFound => print(\"none\")\n    }\n}"));
+
+        // Q9 of the product pass of issue 720, comment 7373853594 (assumed): a union that lists a named union keeps it as one case, never
+        // spread into its cases
+        const string animals = "data Cat\ndata Dog\ndata Fish\n\nunion Pet(Cat, Dog)\nunion Animal(Pet, Fish)\n\nAnimal a = Cat\nstring s = match a {\n";
+        Clean(animals + "    Pet => \"pet\"\n    Fish => \"fish\"\n}\nprint(s)");
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(animals + "    Cat => \"cat\"\n    else => \"other\"\n}\nprint(s)"));
+
+        // the build's readings (the owner, 2026-12-04, issue 39, comment 7406616704, Q3 of the product pass of comment 7394845821, "Allowed,
+        // as the build runs it"): a case goes into a named union a union
+        // lists, two levels down too, a case of a union too, and a case listed in the union itself first; that fit ranks with widening, so
+        // a case two places take is `type-mismatch` for a value and `unlisted-case` for a case passed on; a written type that names a case
+        // of the call beyond the success keeps the call's cases, one it lists only inside a named union going into it
+        const string levels = "data Timeout\ndata Lost\ndata NotFound\n\nunion DbError(Timeout, Lost)\nunion StoreError(NotFound, DbError)\n\n";
+        Clean(levels + "int | Timeout F() => Timeout\n\nint | StoreError H() {\n    x = F()\n    return x\n}\n\nint | StoreError v = Timeout\nprint(v)\nprint(H() else {\n    StoreError => 0\n})");
+        Clean(levels + "int | NotFound F() => NotFound\n\nint | StoreError H() {\n    int | NotFound r = F()\n    return r\n}\n\nprint(H() else {\n    StoreError => 0\n})");
+        Clean(levels + "int | NotFound F() => NotFound\n\nint | NotFound | StoreError H() {\n    x = F()\n    return x\n}\n\nprint(H() else {\n    else => 0\n})");
+        const string twice = "data Cat\ndata Dog\ndata Bird\ndata X\n\nunion A(Cat, Dog)\nunion B(Cat, Bird)\nunion Small(short, X)\n\n";
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(twice + "int | A | B v = Cat\nprint(v)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors(twice + "short s = 1\nstring | int | Small v = s\nprint(v)"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 13)], Errors(twice + "int | Cat F() => Cat\n\nint | A | B H() {\n    x = F()\n    return x\n}\n\nprint(H() else {\n    else => 0\n})"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 13)], Errors(twice + "bool | short G() => true\n\nstring | int | Small H() {\n    b = G()\n    print(b)\n    return \"ok\"\n}\n\nprint(H() else {\n    else => \"\"\n})"));
+        Clean("data User\ndata NotFound\ndata Rejected\ndata Other\n\nunion StoreError(Rejected, Other)\n\nUser | NotFound | Rejected F() => Rejected\n\nUser | NotFound | StoreError H() {\n    User | NotFound | StoreError v = F()\n    return v\n}\n\nprint(H() else {\n    else => User\n})");
+
+        // a case of the call that such a written type neither names nor holds inside a named union makes it `type-mismatch`, as O4's
+        // type that lists only some of the cases, though the function's result lists the case
+        Assert.Equal([(ErrorIds.TypeMismatch, 12)], Errors("data User\ndata NotFound\ndata Rejected\ndata Other\ndata Busy\n\nunion StoreError(Rejected, Other)\n\nUser | NotFound | Rejected | Busy F() => Busy\n\nUser | NotFound | StoreError | Busy H() {\n    User | NotFound | StoreError v = F()\n    return v\n}\n\nprint(H() else {\n    else => User\n})"));
+
+        // D23: a call whose result is a named union gives it whole, so a written union keeps none of its cases (Q5); a call of `Cat | Dog`
+        // with the same written type keeps them, the control
+        var pet = Check("data Cat\ndata Dog\n\nunion Pet(Cat, Dog)\n\nPet p = Cat\nprint(p)").Checker.TopLevelVariables["p"];
+        var written = new Semantics.UnionType(((Semantics.UnionType)pet).Cases);
+        Assert.False(Types.KeepsCases(written, pet));
+        Assert.True(Types.KeepsCases(written, new Semantics.UnionType(((Semantics.UnionType)pet).Cases)));
+    }
+
+    [Fact]
+    public void A_method_of_a_named_union_reads_its_value_by_a_match_on_this()
+    {
+        // D24 (the owner, 2026-12-03, issue 720, Q1, "Nominal, with methods", and comment 7374070073, Q2, "match on this"): a method reaches the
+        // case by `match this`, which covers every case (O8), and calls another method of the union by its name alone; a method without `pub`
+        // is visible inside the union alone (F9); no member common to every case is a member of the union, and it and a member some cases
+        // have, or none, get one id, `type-mismatch` (the owner, 2026-12-04, issue 39, comment 7406616704, Q4 of the product pass of comment
+        // 7394845821, "Build's reading stated, one id"); `Count = 1` inside the method `Count` declares a name visible already (V9)
+        const string pets = "data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"{Secret()} {this.Title()}\"\n}\n\n";
+        Clean(pets + "Pet p = Cat(\"Tom\")\nprint(p.Title())\nprint(p.Both())");
+        Assert.Equal([(ErrorIds.NotVisible, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Secret())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Name())"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 16)], Errors(pets + "Pet p = Cat(\"Tom\")\nprint(p.Legs)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors("data Cat(string Name)\ndata Dog(string Name, int Age)\n\nunion Pet(Cat, Dog)\n\nPet p = Cat(\"Tom\")\nprint(p.Age)"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 5)], Errors("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) {\n    pub string Title() => match this {\n        Cat c => c.Name\n    }\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Redeclared, 6)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Count() {\n        Count = 1\n        return 1\n    }\n}\n\nprint(1)"));
+
+        // the union holds one value and no field (assumed: `syntax`), and a method has a body (K7, F2); a `mut` method, a `static` one, one
+        // named `Text`, whose text is its case's (Q8 of the product pass of issue 720, comment 7373853594, assumed), and one with another word
+        // but `pub` are `not supported`, as the build reads them (D24; Q4 of comment 7394845821, "Build's reading stated, one id", the owner's
+        // answer of comment 7406616704), each refusal of a word naming its reason; a use of a member refused where it is declared, read or
+        // called, carries no error of its own (E1)
+        Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int count = 0\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub int Size()\n}\n\nprint(1)"));
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24, K19", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    static int Make() => 1\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    string Text() => \"t\"\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    mut void Touch() {\n    }\n}\n\nPet p = Cat\np.Touch()\nprint(p)");
+        NotSupportedAt(5, "D24, K19", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    static int Make() => 1\n}\n\nPet p = Cat\nprint(p.Make())");
+        NotSupportedAt(5, "D24, D9, A4", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub string Text() => \"t\"\n}\n\nPet p = Cat\nprint(p.Text())");
+        Assert.Equal([(ErrorIds.Syntax, 5)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    int Legs = 4\n}\n\nPet p = Cat\nprint(p.Legs)\nprint(p.Legs())"));
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual override string Name() => \"x\"\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    pub mut void Touch() {\n    }\n}\n\nprint(1)");
+        NotSupportedAt(5, "D24", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog) {\n    virtual mut void Touch() {\n    }\n}\n\nprint(1)");
+    }
+
+    [Fact]
+    public void A_named_union_lists_two_or_more_types_each_once_and_never_itself()
+    {
+        // D22 (the product pass of issue 720, Q1, the new ids assumed): a case listed twice is `union-case-twice`, a union of one case
+        // `union-one-case`, a union that lists itself, directly or through other named unions, `union-cycle` once, at the union of the cycle
+        // declared last, and a case that is no type `unknown-name` (V10); a use of such a union carries no error of its own (E1), and a union
+        // reached through a data type's field is no cycle
+        Clean("data Cat\ndata Dog\n\nunion Pet(Cat, Dog)\n\nPet p = Cat\nprint(p)");
+        Assert.Equal([(ErrorIds.UnionCaseTwice, 4)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog, Cat)\n\nPet p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.UnionOneCase, 3)], Errors("data Cat\n\nunion Pet(Cat)\n\nPet p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 3)], Errors("data Cat\n\nunion Pet(Cat, Pet)\n\nPet p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\nunion C(Cat, A)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion B(Dog, A)\nunion A(Cat, B)\n\nprint(1)"));
+        Clean("data Leaf(int Value)\ndata Node(Tree Left, Tree Right)\n\nunion Tree(Leaf, Node)\n\nint Sum(Tree tree) => match tree {\n    Leaf l => l.Value\n    Node n => Sum(n.Left) + Sum(n.Right)\n}\n\nprint(Sum(Node(Leaf(1), Leaf(2))))");
+        Assert.Equal([(ErrorIds.UnknownName, 3)], Errors("data Cat\n\nunion Pet(Cat, Fish)\n\nPet p = Cat\nprint(p)"));
+
+        // a type's name taken twice is V9's `redeclared`, and `extern "C"` before `union` is text no rule gives a meaning, `syntax` (E4)
+        Assert.Equal([(ErrorIds.Redeclared, 4)], Errors("data Cat\ndata Dog\n\nunion Cat(Dog, int)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("extern \"C\" union Pet(int, string)\n\nprint(1)"));
+
+        // the build's places (the owner, 2026-12-04, issue 39, comment 7406616704, Q26 of comment 7396994317, "The build's places, stated"):
+        // a case listed after its first listing is `union-case-twice` at each such listing, and that union no `union-one-case`; a union of
+        // one case that lists itself is both errors, `union-one-case` first (assumed: the order, the build's); a union off a cycle that lists
+        // one on it gets no error of its own but `union-one-case` where that is its one case; a type listed beside a named union that holds
+        // it is listed once (Q4 of comment 7394845821, "Build's reading stated, one id"); type arguments on a refused union carry no error of
+        // their own (E1)
+        Assert.Equal([(ErrorIds.UnionCaseTwice, 3)], Errors("data Cat\n\nunion Pet(Cat, Cat)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCaseTwice, 7), (ErrorIds.UnionCaseTwice, 8)], Errors("data Cat\ndata Dog\n\nunion Pet(\n    Cat,\n    Dog,\n    Cat,\n    Cat\n)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionOneCase, 1), (ErrorIds.UnionCycle, 1)], Errors("union Pet(Pet)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5), (ErrorIds.UnionOneCase, 7)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\nunion Z(A, Dog)\nunion One(A)\n\nZ z = Dog\nprint(z)"));
+        Clean("data Cat\ndata Dog\n\nunion A(Cat, Dog)\nunion B(A, Cat)\n\nB b = Cat\nprint(b)");
+        Assert.Equal([(ErrorIds.UnionOneCase, 3)], Errors("data Cat\n\nunion Pet(Cat)\n\nPet<int> p = Cat\nprint(p)"));
+        Assert.Equal([(ErrorIds.Syntax, 6)], Errors("data Cat\ndata Dog\n\nunion Pet(Cat, Dog)\n\nPet<int> p = Cat\nprint(p)"));
+
+        // the build's readings (Q4 of comment 7394845821, "Build's reading stated, one id"): a case is a type of any kind but those
+        // `not supported` here, and a named union takes `pub`, as a `data` type does
+        Clean("data Cat(string Name)\nclass Kennel {\n    pub int Size = 1\n}\nenum Plan { Free, Pro }\n\nunion Num(int, string)\nunion Many(Cat, List<int>, Map<string, int>, Kennel, Plan, Num)\n\nNum n = 5\nprint(n)");
+        Clean("data Cat\ndata Dog\n\npub union Pet(Cat, Dog)\n\nPet p = Cat\nprint(p)");
+
+        // a generic named union follows T17 (assumed), and is `not supported`; so are a nullable case, a case written with `|` and `void`
+        // (Q4 of comment 7394845821)
+        NotSupportedAt(1, "D22", "union Option<T>(T, int)\n\nprint(1)");
+        NotSupportedAt(4, "N1, D9", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog?)\n\nprint(1)");
+        NotSupportedAt(3, "D22, D9", "data Cat\n\nunion Pet(Cat, int | string)\n\nprint(1)");
+        NotSupportedAt(3, "D22, O10", "data Cat\n\nunion Pet(Cat, void)\n\nprint(1)");
     }
 
     [Fact]
@@ -5653,6 +7850,7 @@ public sealed class CheckerTests
     [InlineData("int | string", "Union")]
     [InlineData("Order", "Data")]
     [InlineData("Shape", "Enum")]
+    [InlineData("Access", "Enum")] // a `flags` type, of C#'s `[Flags]` enum (T33, the owner, 2026-11-11, issue 452)
     [InlineData("(int) => int", "Function")]
     [InlineData("Counter", "Class")]
     [InlineData("duration", "Duration")]
@@ -5667,7 +7865,7 @@ public sealed class CheckerTests
     public void T_Kind_in_a_copy_is_the_constant_of_the_kind_of_its_type(string type, string kind)
     {
         // T33: each copy reads its type's kind, a constant of `TypeKind`, so that a `match` on it takes the arm of that value alone
-        var program = $"data Order(string Id)\nenum Shape {{ Round }}\nclass Counter(int Count)\n\nvoid Only<T>() {{\n    match T.Kind {{\n        TypeKind.{kind} => print(1)\n    }}\n}}\n\nOnly<{type}>()";
+        var program = $"data Order(string Id)\nenum Shape {{ Round }}\nflags Access {{ Read }}\nclass Counter(int Count)\n\nvoid Only<T>() {{\n    match T.Kind {{\n        TypeKind.{kind} => print(1)\n    }}\n}}\n\nOnly<{type}>()";
         Clean(program);
     }
 
@@ -6324,7 +8522,7 @@ public sealed class CheckerTests
     [InlineData("void Mark<const char C, const bool B>() {\n    const assert(B || C != 'x', \"{C} {B}\")\n}\n\nMark<'y', false>()\nMark<'x', true>()\nMark<'x', false>()", "10: const-assert-failed: `Mark<'x', false>`: x false (the `const assert` in `Mark`, T37)")]
     [InlineData("void Need<T>(T value) {\n    const assert(T.Kind == TypeKind.Data, \"{T}\")\n}\n\nvoid Outer<T>(T value) {\n    Need(value)\n}\n\nOuter(1)", "12: const-assert-failed: `Outer<int>`: int (the `const assert` in `Need`, T37)")]
     [InlineData("data Bad(int Id)\n\nvoid NoId<T>(T value) {\n    for f in T.Fields {\n        const assert(f.Name != \"Id\", \"{T}.{f.Name}\")\n    }\n}\n\nNoId(Bad(1))", "12: const-assert-failed: `NoId<Bad>`: Bad.Id (the `const assert` in `NoId`, T37)")]
-    [InlineData("void Later<T>(T value) {\n    check = () => {\n        const assert(T.Kind != TypeKind.Int, \"no {T}\")\n    }\n\n    check()\n}\n\nLater(\"a\")\nLater(1)", "13: const-assert-failed: `Later<int>`: no int (the `const assert` in `Later`, T37)")]
+    [InlineData("void Later<T>(T value) {\n    probe = () => {\n        const assert(T.Kind != TypeKind.Int, \"no {T}\")\n    }\n\n    probe()\n}\n\nLater(\"a\")\nLater(1)", "13: const-assert-failed: `Later<int>`: no int (the `const assert` in `Later`, T37)")]
     [InlineData("const assert(1 + 1 == 3, \"{1 + 1} {'x'} {true} {\"s\"} {Mode.Loud}\")", "4: const-assert-failed: 2 x true s Loud (T37)")]
     [InlineData("void Plain() {\n    const assert(false, \"plain\")\n}", "5: const-assert-failed: plain (T37)")]
     [InlineData("n = 2\nconst assert(n > 1, \"{n}\")", "5: const-assert-failed: the value of `n` is not known while the program compiles, in a condition of a `const assert` (T37)|5: const-assert-failed: the value of `n` is not known while the program compiles, in a hole of the text of a `const assert` (T37)")]
@@ -6348,6 +8546,7 @@ public sealed class CheckerTests
     [Theory]
     [InlineData("bool Check() => true\n\nconst assert(Check(), \"x\")", "6: a call in a `const assert`, which the build does not evaluate while the program compiles (T37)")]
     [InlineData("const assert([1, 2] == [1, 2], \"x\")", "4: a condition of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name` and constant type arguments (T37)")]
+    [InlineData("const assert(true, \"{1:D3}\")", "4: a format in a hole of the text of a `const assert`, `D3`, which the build writes when the program runs (X13, T37)")]
     [InlineData("const assert(true, \"{1.5}\")", "4: a hole of the text of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name` and constant type arguments (T37)")]
     public void A_const_assert_beyond_what_the_build_evaluates_is_not_supported(string program, string expected)
     {
@@ -6362,6 +8561,216 @@ public sealed class CheckerTests
         var program = Modes + "bool Check(int x) => true\n\nn = 1\nconst assert(Check(n), \"x\")";
         Assert.Equal(["7: a call in a `const assert`, which the build does not evaluate while the program compiles (T37)"], NotSupported(program));
         Assert.Equal([(ErrorIds.UnusedVariable, 6)], Errors(program.Replace("Check(n)", "true")));
+    }
+
+    // ---- tests (Y1 to Y10; issue 586, comments 6992687784, 6993110710 and 7051499099) -------------------------------------------
+
+    [Fact]
+    public void A_second_test_of_one_name_is_syntax_at_its_line_naming_the_first()
+    {
+        // Y1 with E4: a test's name is its own in its file, compared by its value; the text of the second names the line of the first
+        // (assumed: D3 of issue 586, comment 6992687784; for the value the owner's answers of 2026-11-20, comment 7051499099, Q10 (a)
+        // of comment 6994632453)
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("test \"a\" {\n}\n\ntest \"a\" {\n}"));
+        Assert.Contains("line 3", ErrorText("print(1)\n\ntest \"a\" {\n}\n\ntest \"a\" {\n}"), StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.Syntax, 6), (ErrorIds.Syntax, 8)], Errors("test \"a\" {\n}\n\ntest \"b\" {\n}\ntest \"a\" {\n}\ntest \"b\" {\n}"));
+        Assert.Empty(Errors("test \"a\" {\n}\n\ntest \"b\" {\n}\n\ntest \"A\" {\n}"));
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("test \"A\" {\n}\n\ntest \"\\u0041\" {\n}")); // one name by its value
+    }
+
+    [Fact]
+    public void A_check_narrows_nothing_after_it()
+    {
+        // Y6: after `check n != null` the variable is still nullable (N2), as Rust's `assert!` narrows no type; an `if` is the control
+        // (the owner's answers of 2026-11-20, issue 586, comment 7051499099, Q9 (a) of comment 6994632453)
+        Assert.Equal([(ErrorIds.NullableUnchecked, 3)], Errors("int? n = null\ncheck n != null\nprint(n + 1)"));
+        Assert.Empty(Errors("int? n = null\nif n != null {\n    print(n + 1)\n}"));
+    }
+
+    [Fact]
+    public void The_body_of_a_test_is_checked_as_a_function_s_body()
+    {
+        // Y5: a test is a function of the file with no parameter and a `void` result: it reads no top-level variable and declares none
+        // (F16), sees no `args` (S13), and a case that can leave it is `unlisted-case` (O3) (assumed: D1 of issue 586, comment
+        // 6992687784, and F17 and F18 of comment 6993110710)
+        Assert.Equal([(ErrorIds.UnknownName, 3)], Errors("x = 1\ntest \"a\" {\n    print(x)\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.Redeclared, 3)], Errors("x = 1\ntest \"a\" {\n    x = 2\n    print(x)\n}\nprint(x)"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("test \"a\" {\n    print(args.Count)\n}"));
+        Assert.Equal([(ErrorIds.UnusedVariable, 2)], Errors("test \"a\" {\n    y = 2\n}"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 6)], Errors("data NotFound\n\nint | NotFound Find(int id) => NotFound\n\ntest \"a\" {\n    value = Find(1)\n    print(value)\n}"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("test \"a\" {\n    return 1\n}"));
+        // controls: a function, a type and a constant of the file are read, and a variable of the test's own
+        Assert.Empty(Errors("data Point(int X, int Y)\n\nint Twice(int n) => n * 2\n\ntest \"a\" {\n    y = Twice(2)\n    p = Point(y, 1)\n    print(p.X)\n    return\n}"));
+        Assert.Empty(Errors("data NotFound\n\nint | NotFound Find(int id) => NotFound\n\ntest \"a\" {\n    value = Find(1) else {\n        NotFound => 0\n    }\n\n    print(value)\n}"));
+    }
+
+    [Theory]
+    [InlineData("check 1", "type-mismatch")]
+    [InlineData("check \"a\"", "type-mismatch")]
+    [InlineData("bool? b = null\ncheck b", "nullable-unchecked")]
+    [InlineData("void Stop() {\n}\n\ncheck Stop()", "syntax")]
+    [InlineData("check true", null)]
+    [InlineData("n = 2\ncheck n == 2 && n > 1", null)]
+    [InlineData("bool? b = null\ncheck b != null", null)]
+    public void The_condition_of_a_check_is_a_bool_as_a_condition_is(string program, string? id)
+    {
+        // Y6 with C3: a condition of another type is `type-mismatch` at its line, a nullable one N2's `nullable-unchecked`, and a call
+        // with a `void` success O10's `syntax`, as Y6 reads a check's condition as a condition is read (the owner's answers of
+        // 2026-11-20, issue 586, comment 7051499099, Q1 of comment 6992687784)
+        var line = program.Split('\n').Length;
+        Assert.Equal(id is null ? [] : [(id, line)], Errors(program));
+    }
+
+    [Fact]
+    public void A_check_stands_in_any_code()
+    {
+        // Y6: in top-level code, a function, a method, a lambda and a test, in every build (the owner's answers of 2026-11-20, issue
+        // 586, comment 7051499099, Q1 of comment 6992687784; assumed: F8 of comment 6993110710)
+        Assert.Empty(Errors("int Twice(int n) {\n    check n >= 0\n    return n * 2\n}\n\nclass Box(int N) {\n    pub int Get() {\n        check N > 0\n        return N\n    }\n}\n\nf = (int x) => {\n    check x != 0\n    return x\n}\n\ncheck Twice(1) == 2\nprint(f(Box(1).Get()))\ntest \"a\" {\n    check Twice(2) == 4\n}"));
+    }
+
+    [Fact]
+    public void The_model_keeps_each_test_in_its_order_and_each_check_s_text_and_the_types_its_failure_shows()
+    {
+        // Y5, Y6 with F10: the tests of the file in their order, each its function; a check's text, and for one of the six comparisons
+        // whose two sides have a text (A4) the comparison and each side's type, which its failure line shows in parentheses (the owner's
+        // answers of 2026-11-20, issue 586, comment 7051499099, Q1 of comment 6992687784, and F10 as comment 6994632453 said it back)
+        var diagnostics = new DiagnosticBag();
+        var tree = Parser.Parse(SourceText.FromString("test.kz", "class Box(int N)\n\nb = Box(1)\nnames = [\"a\"]\ncheck (names.Count == 1)\ncheck b == b\nprint(b.N)\ntest \"second\" {\n    check 1 + 1 == 2\n}\n\ntest \"first\" {\n    check \"a\" != \"b\" && true\n    check 2.5 < 3.0\n}"), diagnostics);
+        var model = Checker.Check(tree, diagnostics, []).Model;
+        Assert.Empty(diagnostics.Items);
+        Assert.Equal(["\"second\"", "\"first\""], model.Tests.Select(t => t.Written));
+        Assert.Equal(["second", "first"], model.Tests.Select(t => t.Name));
+        Assert.All(model.Tests, t => Assert.Equal(Types.Void, model.TestOf(t).ReturnType));
+        Assert.All(model.Tests, t => Assert.Same(t.Body, model.TestOf(t).Declaration!.BlockBody));
+        Assert.All(model.Tests, t => Assert.Same(model.TestOf(t), model.FunctionOf(model.TestOf(t).Declaration!))); // the function a code generator reads
+
+        var topLevel = tree.Statements.OfType<AssertionStatement>().ToList();
+        var paren = model.AssertionOf(topLevel[0]);
+        Assert.Equal("(names.Count == 1)", paren.Text);
+        Assert.Same(((ParenthesizedExpression)topLevel[0].Condition).Inner, paren.Comparison);
+        Assert.Equal(("int", "int"), (paren.Left!.Text, paren.Right!.Text));
+        Assert.Equal(new Assertion("b == b", null, null, null), model.AssertionOf(topLevel[1])); // a class with no `Text()`
+
+        var sum = (AssertionStatement)model.Tests[0].Body.Statements[0];
+        Assert.Equal(new Assertion("1 + 1 == 2", (BinaryExpression)sum.Condition, Types.Int, Types.Int), model.AssertionOf(sum));
+        var first = model.Tests[1].Body.Statements.Cast<AssertionStatement>().ToList();
+        Assert.Equal(new Assertion("\"a\" != \"b\" && true", null, null, null), model.AssertionOf(first[0])); // `&&` is no comparison
+        Assert.Equal(("double", "double"), (model.AssertionOf(first[1]).Left!.Text, model.AssertionOf(first[1]).Right!.Text));
+    }
+
+    [Fact]
+    public void A_side_whose_value_no_print_shows_shows_none_in_the_failure()
+    {
+        // Y6 with F10: a side shows its value as a hole of an interpolation shows it (L6); a `Text()` without `pub` (A9, A15), a raw
+        // pointer (R14) and a vector (R18), whose texts nothing shows, leave the condition its text alone; a `pub` one is the control
+        // (assumed: F10 of issue 586, comment 6993110710)
+        Assert.Null(Assertions("class Secret(int N) {\n    string Text() => \"s\"\n}\n\ns = Secret(1)\ncheck s == s").Single().Comparison);
+        Assert.Null(Assertions("raw {\n    p = Ptr<long>(64)\n    check p == p\n}", "raw").Single().Comparison);
+        Assert.Null(Assertions("v = Vector128.Create(1, 2, 3, 4)\ncheck v == v").Single().Comparison);
+        var shown = Assertions("class Shown(int N) {\n    pub string Text() => \"s\"\n}\n\ns = Shown(1)\ntest \"a\" {\n    check Shown(2) != Shown(3)\n}\n\ncheck s == s").Select(a => a.Left?.Text).ToList();
+        Assert.Equal(["Shown", "Shown"], shown);
+    }
+
+    /// <summary>The model's entry of each check of a program the checker reads with no error, at the top level, in a `raw` block and in a test, in their order.</summary>
+    private static List<Assertion> Assertions(string program, string grants = "")
+    {
+        var diagnostics = new DiagnosticBag();
+        var tree = Parser.Parse(SourceText.FromString("test.kz", program), diagnostics);
+        var model = Checker.Check(tree, diagnostics, grants.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Model;
+        Assert.DoesNotContain(diagnostics.Items, d => d.IsError);
+        return Flatten(tree.Statements).OfType<AssertionStatement>().Select(model.AssertionOf).ToList();
+
+        static IEnumerable<Statement> Flatten(IEnumerable<Statement> statements) =>
+            statements.SelectMany(s => s is RawBlock r ? Flatten(r.Body.Statements) : s is TestDeclaration t ? Flatten(t.Body.Statements) : [s]);
+    }
+
+    [Fact]
+    public void A_change_in_a_check_meets_what_the_expression_around_it_holds()
+    {
+        // Y6 with the walk of `changed-while-held`: a call in a check's condition that takes `mut numbers`, in a statement of an `else`
+        // arm's block, changes what the expression holds, at its line, as such a call in any statement does
+        var program = "data NotFound\n\nint | NotFound Find(int id) => NotFound\n\nint Grow(mut List<int> xs) {\n    xs.Add(5)\n    return xs.Count\n}\n\nint Sum(List<int> xs, int n) => xs.Count + n\n\nmut numbers = List<int>()\nprint(Sum(numbers, Find(2) else {\n    NotFound => {\n        check CHECK\n        5\n    }\n}))";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 15)], Errors(program.Replace("CHECK", "Grow(mut numbers) == 1", StringComparison.Ordinal)));
+        Assert.Empty(Errors(program.Replace("CHECK", "numbers.Count == 0", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_change_in_the_expansion_of_a_keyword_used_as_an_expression_meets_what_the_expression_around_it_holds()
+    {
+        // M7, J11: the statements of a use as an expression run while the expression around it holds what it read, so a call among them
+        // that takes `mut numbers`, a slot's value bound in front (J5) or a statement of the use's block, is `changed-while-held`, as in a
+        // statement of an `else` arm; the same uses that read `numbers` report nothing
+        const string grow = "int Grow(mut List<int> xs) {\n    xs.Add(5)\n    return xs.Count\n}\n\nint Sum(List<int> xs, int n) => xs.Count + n\n\nmut numbers = List<int>()\n";
+        var slot = "keyword twice <int n> {\n    m = n * 2\n    m\n}\n\n" + grow + "print(Sum(numbers, twice SLOT))";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 14)], Errors(slot.Replace("SLOT", "Grow(mut numbers)", StringComparison.Ordinal), "keywords"));
+        Assert.Empty(Errors(slot.Replace("SLOT", "numbers.Count", StringComparison.Ordinal), "keywords"));
+        var block = "keyword orZero <block body> {\n    body\n    0\n}\n\n" + grow + "print(Sum(numbers, orZero {\n    BODY\n}))";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 15)], Errors(block.Replace("BODY", "Grow(mut numbers)", StringComparison.Ordinal), "keywords"));
+        Assert.Empty(Errors(block.Replace("BODY", "print(numbers.Count)", StringComparison.Ordinal), "keywords"));
+    }
+
+    [Fact]
+    public void A_cluster_test_and_mock_are_not_supported()
+    {
+        // Y8: the cluster test of section 13, once at its line, its body unread; Y9: `mock`, whose answers of 2026-11-20 are not built,
+        // once at its line, in a test or not (assumed: D7 of issue 586, comment 6992687784, and F20 of comment 6993110710 for `mock`)
+        NotSupportedAt(1, "Y8", "test cluster 3 seed 42 {\n    a = spawn Store()\n    split 2 | 3\n    check a.Count() == 1\n}");
+        Assert.Empty(Check("test cluster 3 seed 42 {\n}").Checker.Model.Tests); // no test of `kurz test`
+        NotSupportedAt(2, "Y9", "test \"a\" {\n    mock Clock with FakeClock\n}");
+        NotSupportedAt(1, "Y9", "mock Clock with FakeClock");
+    }
+
+    [Fact]
+    public void Advance_stands_among_a_test_s_own_statements_alone()
+    {
+        // Y10 with F11 of issue 586, comment 6993110710: `advance` in a test's body and in a block nested in it, and nowhere else: a
+        // function, the top-level code, and a lambda, a block of `on crash` and the block of an `attempt` inside a test, each read in a
+        // frame of its own, are `advance-outside` at its line, with no other diagnostic, the duration's variables read (E1)
+        Assert.Empty(Errors("test \"a\" {\n    d = 1s\n    advance d\n    if d > 0s {\n        advance d + 1ms\n    }\n}"));
+        var worker = "actor Worker {\n    pub int Run() => 1\n}\n\n";
+        foreach (var (program, line) in new[]
+        {
+            ("void Later() {\n    advance 1h\n}\n\ntest \"a\" {\n    Later()\n}", 2),
+            ("d = 1s\nadvance d + 1ms", 2),
+            ("test \"a\" {\n    f = () => {\n        advance 1h\n    }\n\n    f()\n}", 3),
+            (worker + "test \"a\" {\n    w = spawn Worker() on crash (c) {\n        advance 1h\n        restart\n    }\n\n    check w.Run() == 1\n}", 7),
+            (worker + "test \"a\" {\n    w = spawn Worker()\n    v = attempt {\n        advance 1h\n        return w.Run()\n    } else {\n        Crashed c => 0\n    }\n\n    check v == 1\n}", 8),
+        })
+        {
+            Assert.Equal([(ErrorIds.AdvanceOutside, line)], ErrorsSeeingStd(program)); // `std/` declares `Crashed`, which the block and the `attempt` read
+        }
+
+        // the text the person reads at that line, which the product pass's Q6 chose (issue 655, comment 7178562787) and §11 writes:
+        // the header of an error case holds the id and the line (E2), so this test holds the text
+        Assert.Equal(
+            ["advance-outside 2: `advance` stands among a `test` block's own statements alone (Y10)"],
+            Check("void Later() {\n    advance 1h\n}\n\ntest \"a\" {\n    Later()\n}").Diagnostics.Sorted.Select(d => $"{d.Id} {d.Line}: {d.Message}"));
+
+        // E1 with Y10: outside a test's own statements a duration of another type than `duration` gets its own error beside
+        // `advance-outside`, at the one line
+        Assert.Equal([(ErrorIds.TypeMismatch, 2), (ErrorIds.AdvanceOutside, 2)], Errors("void Later() {\n    advance 5\n}\n\ntest \"a\" {\n    Later()\n}"));
+
+        // T8 with Y10: the duration is checked as any expression is, as the bound of `within` is (U40)
+        foreach (var (program, id) in new[] { ("advance 1", ErrorIds.TypeMismatch), ("long n = 1\n    advance n", ErrorIds.TypeMismatch), ("duration? d = null\n    advance d", ErrorIds.NullableUnchecked) })
+        {
+            Assert.Equal([(id, program.Split('\n').Length + 1)], Errors($"test \"a\" {{\n    {program}\n}}"));
+        }
+
+        Assert.Equal([(ErrorIds.Syntax, 5)], Errors("void Stop() {\n}\n\ntest \"a\" {\n    advance Stop()\n}"));
+    }
+
+    [Fact]
+    public void An_error_in_a_test_refuses_the_build_of_its_program()
+    {
+        // Y7: every command checks every test, so that an error in one refuses `kurz build` and `kurz run` of its file as an error
+        // elsewhere does; the control has no error (the owner's answers of 2026-11-20, issue 586, comment 7051499099, Q5 of comment
+        // 6992687784)
+        var refused = Builder.Compile(SourceText.FromString("program.kz", "test \"a\" {\n    check 1\n}\n\nprint(1)"), [], StdRuntime.Value, testBuild: true);
+        Assert.Null(refused.Program);
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], refused.Diagnostics.Items.Where(d => d.IsError).Select(d => (d.Id, d.Line)));
+        var control = Builder.Compile(SourceText.FromString("program.kz", "test \"a\" {\n    check 1 == 1\n}\n\nprint(1)"), [], StdRuntime.Value, testBuild: true);
+        Assert.DoesNotContain(control.Diagnostics.Items, d => d.IsError);
     }
 
     // ---- T.Make (T33) -------------------------------------------------------------------------------
@@ -6558,7 +8967,7 @@ public sealed class CheckerTests
     [InlineData("T Bad<T>() => T.Make((mut f) => 0)\n\nprint(Bad<Point>())", "7: syntax: `T.Make` takes one lambda of one parameter with no type, `T.Make(f => ...)` (T33)")]
     [InlineData("T Bad<T>() => T.Make(x: f => 0)\n\nprint(Bad<Point>())", "7: syntax: `T.Make` takes one lambda of one parameter with no type, `T.Make(f => ...)` (T33)")]
     [InlineData("T Bad<T>() => T.Make(mut (f => 0))\n\nprint(Bad<Point>())", "7: syntax: `T.Make` takes one lambda of one parameter with no type, `T.Make(f => ...)` (T33)")]
-    [InlineData("T Bad<T>() => T?.Make(f => 0)\n\nprint(Bad<Point>())", "7: unknown-name: no `T` is visible here (V10)|7: : a call after `?.` or `?[` (N5)")]
+    [InlineData("T Bad<T>() => T?.Make(f => 0)\n\nprint(Bad<Point>())", "7: unknown-name: no `T` is visible here (V10)")]
     [InlineData("T Bad<T>() => T.Make(f => f)\n\nprint(Bad<Point>())", "7: syntax: `f` walks the fields of `T`, and stands only in `f.Name`, `f.Type` as a type and `f.Get(value)` (T33)")]
     [InlineData("int Grow(mut List<int> t) {\n    t.Add(9)\n    return 0\n}\n\nint Sum(List<int> xs, Point p) => p.X\n\nint Fill<T>(mut List<int> numbers) => Sum(numbers, T.Make(f => Grow(mut numbers)))\n\nmut list = List<int>()\nprint(Fill<Point>(mut list))", "14: changed-while-held: `numbers` is still in use while the call that takes `mut numbers` runs, and a `List<int>` is not copied: copy it into a variable of its own on a line before (M7)")]
     [InlineData("T Bad<T>(T value) => T.Make(value => 0)\n\nprint(Bad(Point(1, 2)))", "7: redeclared: `value` is visible already (V9)")]
@@ -6581,27 +8990,6 @@ public sealed class CheckerTests
         Assert.Equal(["7: a block as the body of the lambda `T.Make` takes (T33)"], NotSupported(Shapes + "T Bad<T>() => T.Make(f => {\n    return 0\n})\n\nprint(Bad<Point>())"));
     }
 
-    [Theory]
-    [InlineData("print(Regex.New(\"a\").IsMatch(\"a\"))", "1: regular expressions, `Regex` (G1 to G5)")]
-    [InlineData("print(Regex(\"a\"))", "1: regular expressions, `Regex` (G1 to G5)")]
-    [InlineData("print(RegexKind.Syntax)", "1: regular expressions, `RegexKind` (G1 to G5)")]
-    [InlineData("void Show(Match m) {\n}\n\nprint(1)", "1: regular expressions, `Match` (G1 to G5)")]
-    public void A_name_of_regular_expressions_is_not_supported_where_it_stands(string program, string expected) =>
-        // G1 to G5: a name every file sees, which the checker does not read, at a member's call, a call, a value and a type (E1)
-        Assert.Equal([expected], NotSupported(program));
-
-    [Fact]
-    public void A_file_s_own_name_of_regular_expressions_is_redeclared()
-    {
-        // G1 with V9: a type, a function, a variable and a parameter of the name, while a field takes it; a use of the name after a
-        // refused declaration reads the standard library's, which is `not supported`, so these programs use none
-        Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("enum RegexKind { Syntax }\n\nprint(1)"));
-        Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("int Regex() => 1\nprint(1)"));
-        Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("string RegexError = \"a\"\nprint(RegexError)"));
-        Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("void Show(int Match) {\n    print(Match)\n}\n\nShow(1)"));
-        Assert.Empty(Errors("data Found(int Match)\n\nprint(Found(1).Match)"));
-    }
-
     [Fact]
     public void Hint_BlackBox_gives_back_a_value_of_its_arguments_type_and_takes_no_type_arguments()
     {
@@ -6622,5 +9010,1666 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(Hint.Opaque(1))"));
         Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("int Hint(int x) => x\nprint(Hint(1))"));
         Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("Hint = 1\nprint(Hint)"));
+    }
+
+    /// <summary>U1: an actor with a field, a `void` method, one with a result and a private one; a program after it starts at line 13.</summary>
+    private const string ActorCounter = "actor Counter {\n    mut int count = 0\n\n    pub void Add(int n) {\n        count = count + n\n    }\n\n    pub int Get() => count\n\n    int Hidden() => count\n}\n\n";
+
+    [Fact]
+    public void An_actor_is_spawned_called_and_sent_to_in_the_top_level_statements_and_inside_an_actor()
+    {
+        // U2, U4, U6: the top-level statements, in a block of theirs too, spawn, wait on a call and send; U2, U6: an actor's method spawns and
+        // sends (the relay); U10, U11: inside an actor its own method is called by name and through `this`, and sent to, one without `pub`
+        // among them (Q23 of issue 519, comment 6881678834); U2: what follows `spawn Name(args)` applies to the reference (Q25)
+        Assert.Empty(Errors(ActorCounter + "c = spawn Counter()\nsend c.Add(1)\nprint(c.Get())\nif c.Get() > 0 {\n    c.Add(2)\n}\nfor i in 0..<2 {\n    send c.Add(i)\n}\n"));
+        Assert.Empty(Errors(ActorCounter + "print(spawn Counter().Get())\n"));
+        Assert.Empty(Errors(ActorCounter + "actor Maker(Counter Target) {\n    pub void Make() {\n        c = spawn Counter()\n        send c.Add(1)\n        send Target.Add(1)\n    }\n}\n\nm = spawn Maker(spawn Counter())\nm.Make()\n"));
+        Assert.Empty(Errors("actor A {\n    mut int n = 0\n\n    pub void Go() {\n        Step()\n        this.Step()\n        send Step()\n        send this.Step()\n        n = this.n + 1\n    }\n\n    void Step() {\n        n = n + 1\n    }\n}\n\na = spawn A()\na.Go()\n"));
+    }
+
+    [Fact]
+    public void The_arguments_of_a_spawn_are_read_as_a_calls_are()
+    {
+        // U2, M7: the arguments of an actor's constructor are a call's, so that one changed while another holds it is changed-while-held
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 11)], Errors("actor Keeper(List<int> Items, int N) {\n    pub int Count() => Items.Count + N\n}\n\nint Grow(mut List<int> l) {\n    l.Add(1)\n    return 1\n}\n\nmut numbers = List<int>()\nk = spawn Keeper(numbers, Grow(mut numbers))\nprint(k.Count())\n"));
+    }
+
+    [Fact]
+    public void An_actors_name_called_without_spawn_is_spawn_required()
+    {
+        // U2: section 6, Q13
+        Assert.Equal([(ErrorIds.SpawnRequired, 13)], Errors(ActorCounter + "c = Counter()\nprint(c.Get())\n"));
+        Assert.Equal([(ErrorIds.SpawnRequired, 15)], Errors(ActorCounter + "actor Maker {\n    pub void Make() {\n        print(Counter().Get())\n    }\n}\n"));
+    }
+
+    [Fact]
+    public void A_send_of_a_method_that_gives_a_result_is_send_result()
+    {
+        // U6: a result (Q12 of issue 519, comment 6847932993), through a reference and of its own method, and one that crosses no actor,
+        // which a `send` drops (U12); U7: a `void` with cases beside it
+        Assert.Equal([(ErrorIds.SendResult, 14)], Errors(ActorCounter + "c = spawn Counter()\nsend c.Get()\n"));
+        Assert.Equal([(ErrorIds.SendResult, 8)], Errors("class Box(int N)\n\nactor A {\n    pub Box Make() => Box(1)\n}\n\na = spawn A()\nsend a.Make()\n"));
+        Assert.Equal([(ErrorIds.SendResult, 4)], Errors("actor A {\n    pub int Get() => 1\n    pub void Go() {\n        send Get()\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.SendResult, 10)], Errors("data Full\n\nactor Store {\n    pub void | Full Add() {\n        return Full\n    }\n}\n\ns = spawn Store()\nsend s.Add()\n"));
+    }
+
+    [Fact]
+    public void A_field_or_a_private_method_of_an_actor_through_its_reference_is_not_visible()
+    {
+        // U8: nothing outside an actor reaches its fields, read, assigned or called, those of its primary constructor among them; U9: a
+        // call through a reference calls a `pub` method, waiting or sent
+        Assert.Equal([(ErrorIds.NotVisible, 14)], Errors(ActorCounter + "c = spawn Counter()\nprint(c.count)\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 6)], Errors("actor Account(int Start) {\n    pub int Get() => Start\n}\n\na = spawn Account(1)\nprint(a.Start)\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 14)], Errors(ActorCounter + "c = spawn Counter()\nc.count = 1\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 14)], Errors(ActorCounter + "c = spawn Counter()\nc.count()\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 14)], Errors(ActorCounter + "c = spawn Counter()\nprint(c.Hidden())\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 14)], Errors(ActorCounter + "c = spawn Counter()\nsend c.Hidden()\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 15)], Errors(ActorCounter + "actor B(Counter Other) {\n    pub void Go() {\n        send Other.Hidden()\n    }\n}\n"));
+    }
+
+    private const string PerCache = "actor Cache per node {\n    mut int hits = 0\n\n    pub int Get() => hits\n\n    pub void Add(int n) {\n        hits = hits + n\n    }\n\n    int Hidden() => hits\n}\n\n";
+
+    [Fact]
+    public void A_per_node_actor_is_called_and_sent_to_by_its_name_from_any_code()
+    {
+        // U51, U52, U55 (assumed: T27, T31 and T33 of issue 519, comment 6983903100): the top-level statements, a function, another actor
+        // and the actor's own methods call and send through the name, inside the actor as through `this`, which still gives a reference
+        // there; its words after the name with `stack` and a policy, and `()` with no parameter, are read
+        Assert.Empty(Errors(PerCache + "send Cache.Add(1)\nprint(Cache.Get())\n"));
+        Assert.Empty(Errors(PerCache + "void Bump() {\n    send Cache.Add(1)\n    Cache.Add(2)\n}\n\nBump()\nprint(Cache.Get())\n"));
+        Assert.Empty(Errors(PerCache + "actor Worker {\n    pub void Work() {\n        Cache.Add(3)\n        send Cache.Add(4)\n    }\n}\n\nw = spawn Worker()\nw.Work()\n"));
+        Assert.Empty(Errors("actor Cache per node {\n    mut int hits = 0\n\n    pub int Get() => hits\n\n    pub void Bump() {\n        send Cache.Add(1)\n        hits = Cache.Get() + 1\n        me = this\n        print(me.Get())\n    }\n\n    pub void Add(int n) {\n        hits = hits + n\n    }\n}\n\nsend Cache.Bump()\n"));
+        Assert.Empty(Errors("actor Cache per node stack 64kb on crash restart max 2 in 1s {\n    pub int Get() => 1\n}\n\nprint(Cache.Get())\n"));
+        Assert.Empty(Errors("actor Cache() per node {\n    pub int Get() => 1\n}\n\nprint(Cache.Get())\n"));
+    }
+
+    [Fact]
+    public void A_per_node_actors_name_stands_only_before_a_call_and_its_refusals_take_the_ids_of_their_forms()
+    {
+        // U51 (assumed: T31 and T32 of issue 519, comment 6983903100): `spawn` of it is `type-mismatch` (U14), a parameter of its
+        // constructor and its name as a value `syntax` (E4), at the line of each, the parameter's on a line of its own, the
+        // name's text naming U51 where a class's names K1; a field through
+        // its name is `not-visible` (U8), and a method without `pub` (U9), as through a reference; `send` of a method with a result is
+        // `send-result` (U6), as through a reference; an actor that is not `per node` keeps K7's `static-mismatch` for its name's call
+        Assert.Equal([(ErrorIds.TypeMismatch, 13)], Errors(PerCache + "c = spawn Cache()\nprint(c.Get())\n"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors("actor Cache(\n    int Size\n) per node {\n    pub int Get() => Size\n}\n\nprint(Cache.Get())\n"));
+        Assert.Equal([(ErrorIds.Syntax, 13)], Errors(PerCache + "c = Cache\nprint(c)\n"));
+        Assert.EndsWith("(U51, U10; E4)", ErrorText(PerCache + "c = Cache\nprint(c)\n"), StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.Syntax, 14)], Errors(PerCache + "print(1)\nprint(Cache)\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 13)], Errors(PerCache + "print(Cache.hits)\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 13)], Errors(PerCache + "print(Cache.Hidden())\n"));
+        Assert.Equal([(ErrorIds.SendResult, 13)], Errors(PerCache + "send Cache.Get()\n"));
+        Assert.Equal([(ErrorIds.StaticMismatch, 13)], Errors(ActorCounter + "print(Counter.Get())\n"));
+    }
+
+    [Fact]
+    public void A_per_node_actors_name_called_as_a_function_or_a_method_named_through_it_without_a_call_is_not_supported()
+    {
+        // U51 (assumed: a reading of the build, proposed with this record and not put to the owner): `Cache()` neither spawns nor calls,
+        // and a method named without a call is a method as a value, as through a reference (U4, F11)
+        Assert.StartsWith("14: ", Assert.Single(NotSupported(PerCache + "print(1)\nCache()\n")));
+        Assert.StartsWith("14: ", Assert.Single(NotSupported(PerCache + "print(1)\nf = Cache.Get\n")));
+    }
+
+    [Fact]
+    public void A_spawn_of_what_is_no_actor_is_type_mismatch_and_a_send_of_what_is_no_message_is_syntax()
+    {
+        // U14 (issue 519, comment 6866132292, Q3): `spawn` of a class, a data type or a function; a name nothing declares is
+        // `unknown-name` (V10); `send` before a call of a function or of a class's method
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("class Box(int Size)\n\nb = spawn Box(1)\nprint(b.Size)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("data Box(int Size)\n\nb = spawn Box(1)\nprint(b.Size)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("int Box(int n) => n\n\nb = spawn Box(1)\nprint(b)\n"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("b = spawn Box(1)\nprint(b)\n"));
+        Assert.Equal([(ErrorIds.Syntax, 5)], Errors("void Show(int n) {\n    print(n)\n}\n\nsend Show(1)\n"));
+        Assert.Equal([(ErrorIds.Syntax, 7)], Errors("class Box {\n    pub void Show() {\n        print(1)\n    }\n}\n\nsend Box().Show()\n"));
+
+        // U14: `spawn` on its own, its reference dropped, is a value on its own (F5, Q21 of issue 519, comment 6868154068); with a name it
+        // is a declaration
+        Assert.Equal([(ErrorIds.Syntax, 13)], Errors(ActorCounter + "spawn Counter()\n"));
+        Assert.Empty(Errors(ActorCounter + "c = spawn Counter()\nprint(c.Get())\n"));
+    }
+
+    [Theory]
+    [InlineData(1, "U1", "actor A per Id {\n}\n")]
+    [InlineData(1, "U1", "actor A stack 8mb per Id {\n}\n")]
+    [InlineData(1, "U27, U28", "actor A per Id on crash (c) {\n    restart\n} {\n}\n")]
+    [InlineData(1, "U1", "actor A per Id on crash stop {\n}\n")]
+    [InlineData(1, "U1, U51", "actor A per cluster {\n}\n")]
+    [InlineData(1, "U1", "actor A per node per node {\n}\n")]
+    [InlineData(1, "U1", "actor A per node inbox drop {\n}\n")]
+    [InlineData(1, "U27, U28", "actor A per node on crash (c) {\n    restart\n} {\n}\n")]
+    [InlineData(1, "U51, T19", "actor A<T> per node {\n}\n")]
+    [InlineData(2, "U1", "actor A {\n    static int X = 1\n}\n")]
+    [InlineData(2, "U1", "actor A {\n    pub static int Get() => 1\n}\n")]
+    [InlineData(2, "U9", "actor A {\n    prot void Go() {\n    }\n}\n")]
+    [InlineData(1, "U1", "static actor A {\n}\n")]
+    public void What_an_actor_declares_beyond_its_rules_is_not_supported(int line, string rule, string program)
+    {
+        // U1: the clauses after the name (section 6, Q1 of issue 519, comment 6866132292), but `stack` and the words of a policy (U27), so the
+        // block of `on crash` and a `per` actor's policy among them (Q15 of 2026-11-13), a modifier of the actor, the type parameters of a
+        // `per node` actor, which no `spawn` gives a type argument (U51, T19, assumed: the build's reading); `static` members, which U1 reads
+        // as K18 reads a class's and the build does not read; U9: a modifier of a method but `pub`, which Q26 lets a method take as a class's
+        // does and the build does not read
+        NotSupportedAt(line, rule, program);
+    }
+
+    [Fact]
+    public void A_generic_actor_s_message_carries_a_value_of_its_type_parameter_only_where_its_limits_name_Crosses()
+    {
+        // U1, T19 (the owner, 2026-12-04, issue 519, comment 7406725057, GA1): a parameter of `T` and a result that holds one, without
+        // `Crosses`, are `param-not-crossing` at their lines, by a text that names the parameter and the limit (assumed: the build's
+        // reading, the id's name and the words), with `move` written too; GA4: a field alone needs no `Crosses`; GA3: with it, alone or
+        // joined by `+` to an interface, the messages read clean
+        const string cell = "actor Cell<T>(T start) {\n    mut T value = start\n\n    pub void Put(T v) {\n        value = v\n    }\n\n    pub List<T> All() => [value]\n}\n\n";
+        Assert.Equal(
+            [
+                "4: `v` of the message `Cell.Put` is a value of `T`, and `T` crosses into an actor only where its limits name `Crosses` (U1, U12, T19)",
+                "8: the result of the message `Cell.All` is `List<T>`, which holds a value of `T`, and `T` crosses back to the caller only where its limits name `Crosses` (U1, U12, T19)",
+            ],
+            Check(cell + "c = spawn Cell(1)\nc.Put(2)\n").Diagnostics.Sorted.Select(d => $"{d.Line}: {d.Message}"));
+        Assert.Equal([(ErrorIds.ParamNotCrossing, 4)], Errors("actor Cell<T>(T start) {\n    mut T value = start\n\n    pub void Put(move T v) {\n        value = v\n    }\n}\n"));
+        Clean("actor Keep<T>(T start) {\n    T held = start\n\n    pub int Size() => 1\n}\n\nk = spawn Keep(1)\nprint(k.Size())\n");
+        Clean(cell.Replace("Cell<T>", "Cell<T: Crosses>") + "c = spawn Cell(1)\nc.Put(2)\nprint(c.All().Count)\n");
+        Clean(Limited + "actor Measure<T: Shape + Crosses>(T start) {\n    pub int Area(T s) => s.Area()\n}\n\nm = spawn Measure(Square(2))\nprint(m.Area(Square(3)))\n");
+    }
+
+    [Fact]
+    public void A_spawn_of_a_generic_actor_infers_its_type_arguments_and_holds_them_to_Crosses()
+    {
+        // U1, T19 (the owner, 2026-12-04, issue 519, comment 7406725057, GA5): `spawn Cell(5)` infers `T` as T27 infers a function's, and
+        // a type argument that does not meet `Crosses`, written or inferred, is `type-mismatch` at the `spawn` (U1, assumed: the build's
+        // reading); a positive control with a type argument that crosses
+        const string cell = "class Bag(mut int N)\n\nactor Cell<T: Crosses>(T start) {\n    pub int Size() => 1\n}\n\n";
+        Assert.Equal("Cell<int>", TypeOf(cell + "c = spawn Cell(5)\nprint(c.Size())\n", "c"));
+        Assert.Equal("Cell<string>", TypeOf(cell + "c = spawn Cell<string>(\"x\")\nprint(c.Size())\n", "c"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors(cell + "c = spawn Cell<Bag>(Bag(1))\nprint(c.Size())\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 7)], Errors(cell + "c = spawn Cell(Bag(1))\nprint(c.Size())\n"));
+    }
+
+    private const string StoreFace = "interface Store {\n    long Get(string key)\n}\n\n";
+
+    [Fact]
+    public void An_actor_s_reference_is_a_value_of_an_interface_the_actor_implements()
+    {
+        // U1 (#519, comment 7211586386, I1 (a), chosen 2026-11-27, comment 7215317481): an actor names an interface after its name, and its
+        // reference is a value of that interface and of no other; the interface declared before or after it, and its methods implemented
+        // as a class implements them, `missing-member` where one lacks (K7) (assumed, as §6 marks them)
+        const string cache = "actor Cache : Store {\n    pub long Get(string key) => 5\n}\n\n";
+        Assert.Empty(Errors(StoreFace + cache + "long Read(Store s) => s.Get(\"a\")\n\nc = spawn Cache()\nprint(Read(c))\n"));
+        Assert.Empty(Errors(cache + StoreFace + "Store s = spawn Cache()\nprint(s.Get(\"a\"))\n"));
+        Assert.Equal([(ErrorIds.MissingMember, 5)], Errors(StoreFace + "actor Cache : Store {\n}\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(StoreFace + "actor Other {\n}\n\nStore s = spawn Other()\nprint(s.Get(\"a\"))\n"));
+
+        // I2 (a), chosen 2026-11-27, comment 7215317481: every call through the interface waits, so `send` before one is `syntax`, its text naming the interface's method
+        // (comment 7211645920, item 5), while `send` before the actor's own reference stands
+        const string sink = "interface Logger {\n    void Note(string s)\n}\n\nactor Sink : Logger {\n    pub void Note(string s) {\n        print(s)\n    }\n}\n\n";
+        Assert.Equal([(ErrorIds.Syntax, 12)], Errors(sink + "Logger l = spawn Sink()\nsend l.Note(\"a\")\n"));
+        Assert.Contains("`Logger.Note` is a call through an interface", ErrorText(sink + "Logger l = spawn Sink()\nsend l.Note(\"a\")\n"));
+        Assert.Empty(Errors(sink + "k = spawn Sink()\nsend k.Note(\"a\")\n"));
+    }
+
+    [Fact]
+    public void The_methods_of_an_interface_an_actor_implements_take_and_give_what_crosses_into_an_actor()
+    {
+        // U1 with U9 and U12 (#519, comment 7211586386, I3 (a), chosen 2026-11-27, comment 7215317481): a call through the interface on an actor is a message with no word
+        // at its arguments but `move` where the parameter is written `move` (U12; #39, comment 7220200988, "Yes, it crosses"), and none
+        // at its result, so the interface's methods are held at the actor's interface to what crosses with no word: a parameter not
+        // written `move` and a result that cross (I3 (a)), a parameter whose type crosses only with `copy` or `move` and is not written
+        // `move` being `send-needs-word`, and no `mut` parameter (assumed: a reading of I3), each refused at the line that names the
+        // interface
+        const string bag = "class Bag(mut int N)\n\n";
+        Assert.Equal([(ErrorIds.SendNeedsWord, 7)], Errors(bag + "interface Filler {\n    void Fill(Bag b)\n}\n\nactor Worker : Filler {\n    pub void Fill(Bag b) {\n        print(b.N)\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 7)], Errors(bag + "interface Maker {\n    Bag Make()\n}\n\nactor Worker : Maker {\n    pub Bag Make() => Bag(1)\n}\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 5)], Errors("interface Taker {\n    void Take(mut int n)\n}\n\nactor T : Taker {\n    pub void Take(mut int n) {\n        n = 1\n    }\n}\n"));
+        Assert.Empty(Errors("interface Namer {\n    string Name(string prefix)\n}\n\nactor P : Namer {\n    pub string Name(string prefix) => prefix\n}\n"));
+
+        // the texts: item 5 of the product pass (comment 7211645920), kept by the owner (Q8, comment 7215317481), for a parameter and,
+        // with "gives", for a result; a type that never crosses keeps the same head with its reason, a result's text naming its way
+        // back to the caller, as the result's `pointer-crosses` does (assumed)
+        Assert.Equal("`Worker` implements `Filler`, whose method `Fill` takes `Bag`, which crosses into an actor only with `copy` or `move` (U12)",
+            ErrorText(bag + "interface Filler {\n    void Fill(Bag b)\n}\n\nactor Worker : Filler {\n    pub void Fill(Bag b) {\n        print(b.N)\n    }\n}\n"));
+        Assert.Equal("`Worker` implements `Maker`, whose method `Make` gives `Bag`, which crosses into an actor only with `copy` or `move` (U12)",
+            ErrorText(bag + "interface Maker {\n    Bag Make()\n}\n\nactor Worker : Maker {\n    pub Bag Make() => Bag(1)\n}\n"));
+        Assert.StartsWith("`Worker` implements `Caller`, whose method `Call` takes `(int) => int`, which never crosses into an actor: it reaches a function value",
+            ErrorText("interface Caller {\n    void Call((int) => int f)\n}\n\nactor Worker : Caller {\n    pub void Call((int) => int f) {\n        print(f(1))\n    }\n}\n"));
+        Assert.StartsWith("`Worker` implements `Shop`, whose method `Find` gives `Store`, which never crosses back to the caller: it reaches",
+            ErrorText(StoreFace + "interface Shop {\n    Store Find()\n}\n\nclass Fixed : Store {\n    pub long Get(string key) => 7\n}\n\nactor Worker : Shop {\n    pub Store Find() => Fixed()\n}\n"));
+        Assert.StartsWith("`n` of `Taker.Take` is a `mut` parameter, and a call through `Taker` on the actor `T` is a message",
+            ErrorText("interface Taker {\n    void Take(mut int n)\n}\n\nactor T : Taker {\n    pub void Take(mut int n) {\n        n = 1\n    }\n}\n"));
+
+        // the same interface on a class alone holds nothing to the crossing (K6)
+        Assert.Empty(Errors(bag + "interface Filler {\n    void Fill(Bag b)\n}\n\nclass Worker : Filler {\n    pub void Fill(Bag b) {\n        print(b.N)\n    }\n}\n"));
+    }
+
+    [Fact]
+    public void Each_parameter_and_result_of_an_interface_an_actor_implements_that_does_not_cross_gets_its_error()
+    {
+        // U1 with U16 (the owner, 2026-11-27, #39, comment 7220200988, "Each parameter, U16's order (Recommended)"): at the line that
+        // names the interfaces, each parameter and each result that does not cross gets its one error, a second method's and a second
+        // interface's too; on one parameter `send-needs-word` comes before `mut-in-message`, as on a call's argument, and
+        // `pointer-crosses` before both
+        const string worker = "class Bag(mut int N)\n\ninterface Filler {\n    void Fill(Bag b, mut int n)\n    Bag Make()\n}\n\ninterface Taker {\n    void Take(mut int n)\n}\n\n"
+            + "actor Worker : Filler, Taker {\n    pub void Fill(Bag b, mut int n) {\n        n = b.N\n    }\n\n    pub Bag Make() => Bag(1)\n\n    pub void Take(mut int n) {\n        n = 1\n    }\n}\n";
+        Assert.Equal([(ErrorIds.SendNeedsWord, 12), (ErrorIds.MutInMessage, 12), (ErrorIds.SendNeedsWord, 12), (ErrorIds.MutInMessage, 12)], Errors(worker));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 7)], Errors("class Bag(mut int N)\n\ninterface Filler {\n    void Fill(mut Bag b)\n}\n\nactor Worker : Filler {\n    pub void Fill(mut Bag b) {\n        b = Bag(1)\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.PointerCrosses, 5)], Errors("interface Keeper {\n    void Keep(mut long* q)\n}\n\nactor K : Keeper {\n    pub void Keep(mut long* q) {\n        print(1)\n    }\n}\n", "raw"));
+    }
+
+    [Fact]
+    public void A_parameter_written_move_of_an_interface_an_actor_implements_crosses_with_the_move_at_the_call()
+    {
+        // U1 with U12 (the owner, 2026-11-27, #39, comment 7220200988, "Yes, it crosses (Recommended)"): a parameter written `move` of
+        // the interface's method crosses, the call through the interface carrying `move` at its argument, as `move-at-call` asks; a
+        // value that no word makes cross stays `send-needs-word` at the line that names the interface
+        const string till = "class Cart(mut int Items)\n\ninterface Till {\n    void Add(move Cart c)\n}\n\nactor Shop : Till {\n    pub void Add(move Cart c) {\n        print(c.Items)\n    }\n}\n\nTill t = spawn Shop()\nk = Cart(1)\n";
+        Assert.Empty(Errors(till + "t.Add(move k)\n"));
+        Assert.Equal([(ErrorIds.MoveAtCall, 15)], Errors(till + "t.Add(k)\nprint(k.Items)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 5)], Errors("interface Caller {\n    void Call(move (int) => int f)\n}\n\nactor W : Caller {\n    pub void Call(move (int) => int f) {\n        print(f(1))\n    }\n}\n"));
+    }
+
+    [Fact]
+    public void Arguments_after_an_interface_after_a_class_s_or_an_actor_s_name_are_syntax()
+    {
+        // K10 and U1 (the owner, 2026-11-27, #39, comment 7220200988, "syntax, a language error (Recommended)"): an interface has no
+        // constructor to take arguments, after a class's name and after an actor's alike; the same lists without them stand
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("interface Shape {\n    int Area()\n}\nclass Dot : Shape() {\n    pub int Area() => 1\n}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("interface I {\n}\n\nactor A : I(1) {\n}\n"));
+        Assert.Empty(Errors("interface Shape {\n    int Area()\n}\nclass Dot : Shape {\n    pub int Area() => 1\n}\n\nprint(Dot().Area())"));
+        Assert.Empty(Errors("interface I {\n}\n\nactor A : I {\n}\n"));
+    }
+
+    [Fact]
+    public void A_call_through_an_interface_an_actor_implements_waits_on_that_actor()
+    {
+        // U56 with U1 (T46 (a); #519, comment 7211586386, I1 (a), chosen 2026-11-27, comment 7215317481): a call through an interface reaches every actor that implements
+        // it, so an actor's method that calls through it on another of its own actors is a loop, whose text names the interface's method
+        // beside the actor's (comment 7211645920, Q7 (a), chosen the same day), and one whose interface only a class implements is not
+        const string pinger = "interface Pinger {\n    int Ping()\n}\n\n";
+        const string loop = pinger + "actor A : Pinger {\n    pub int Ping() => 1\n\n    pub int Go() {\n        Pinger p = spawn A()\n        return p.Ping()\n    }\n}\n";
+        Assert.Equal([(ErrorIds.CallLoop, 10)], Errors(loop));
+        Assert.StartsWith("`A.Go` waits on `A.Ping` through `Pinger.Ping` (line 10), a call of another `A`", ErrorText(loop));
+        Assert.Empty(Errors(pinger + "class B : Pinger {\n    pub int Ping() => 1\n}\n\nactor A {\n    pub int Go() {\n        Pinger p = B()\n        return p.Ping()\n    }\n}\n"));
+    }
+
+    [Fact]
+    public void An_arm_of_an_actor_s_type_tests_the_reference_a_value_of_its_interface_holds()
+    {
+        // C4 with U1 (#519, comment 7211586386, I4 (a), chosen 2026-11-27, comment 7215317481): an arm of an actor that implements the subject's interface takes the values
+        // that hold its references, as a class's arm takes its instances, and covers no case (O8); an actor that does not implement it is no
+        // case
+        const string cache = "actor Cache : Store {\n    pub long Get(string key) => 5\n}\n\n";
+        Assert.Empty(Errors(StoreFace + cache + "long Kind(Store s) => match s {\n    Cache c => c.Get(\"a\")\n    else => 0\n}\n\nprint(Kind(spawn Cache()))\n"));
+        Assert.Empty(Errors(StoreFace + cache + "long Kind(Store | int s) => match s {\n    Cache c => c.Get(\"a\")\n    Store o => 1\n    int n => n\n}\n\nprint(Kind(3))\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 9)], Errors(StoreFace + "actor Other {\n}\n\nlong Kind(Store s) => match s {\n    Other o => 1\n    else => 0\n}\n"));
+    }
+
+    [Fact]
+    public void The_stack_clause_of_an_actor_is_a_literal_of_bytes_read_as_a_long()
+    {
+        // U1 (the owner, 2026-11-15, #519, comment 6892812780, Q3, "Build it now"): `stack` takes L14's literal of bytes, read as a `long`,
+        // so that a fraction that falls on no byte is `inexact-literal` and a size past the largest `long` is `constant-overflow`, each
+        // at the clause's line; any size a `long` holds is read, since the runtime rounds it up with no message (Q7)
+        Assert.Empty(Errors("actor A stack 8mb {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n"));
+        Assert.Empty(Errors("actor A stack 1kb {\n}\n"));
+        Assert.Empty(Errors("actor A stack 8gb {\n}\n")); // past the largest `int`
+        Assert.Equal([(ErrorIds.InexactLiteral, 1)], Errors("actor A stack 0.1kb {\n}\n"));
+        Assert.Equal([(ErrorIds.ConstantOverflow, 1)], Errors("actor A stack 9000000000gb {\n}\n"));
+    }
+
+    [Fact]
+    public void The_words_of_a_crash_policy_are_read_at_spawn_and_after_an_actors_name()
+    {
+        // U25, U27 (section 6, "Policy at `spawn`"; comment 6902210646, Q2 to Q4): `restart`, `stop` and `escalate` at `spawn` and after an
+        // actor's name, the type's default, which a `spawn`'s own policy overrides, each read
+        Assert.Empty(Errors(ActorCounter + "c = spawn Counter() on crash stop\nprint(c.Get())\n"));
+        Assert.Empty(Errors(ActorCounter + "c = spawn Counter() on crash escalate\nprint(c.Get())\n"));
+        Assert.Empty(Errors(ActorCounter + "c = spawn Counter() on crash restart after 1ms max 2 in 1min\nprint(c.Get())\n"));
+        Assert.Empty(Errors(ActorCounter + "c = spawn Counter() on crash restart max 1 in 1ns after 30s\nprint(c.Get())\n")); // each bound itself
+        Assert.Empty(Errors(ActorCounter + "print(spawn Counter() on crash stop)\n"));
+        Assert.Empty(Errors("actor A stack 8mb on crash restart after 5ms max 3 in 1min {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\nb = spawn A() on crash stop\nprint(b.Get())\n"));
+        Assert.Empty(Errors("actor A on crash escalate {\n}\n"));
+    }
+
+    [Theory]
+    [InlineData("after 5")] // U26: the first pause is a duration (T1)
+    [InlineData("after 5kb")]
+    [InlineData("after 0.5")]
+    [InlineData("after 0ms")] // U26: above 0 (assumed, as Akka's backoff supervisor)
+    [InlineData("after -1ms")]
+    [InlineData("after 31s")] // U26: at most the cap of 30 s (the owner, 2026-11-16, #519, comment 6919351399, "Compile error")
+    [InlineData("max 0 in 1min")] // U26: a count of at least 1 (assumed, U26)
+    [InlineData("max -2 in 1min")]
+    [InlineData("max 2.5 in 1min")] // U26: the count is an `int` (T1)
+    [InlineData("max 2kb in 1min")]
+    [InlineData("max 2 in 5")] // U26: the window is a duration above 0 (assumed, as Erlang's period)
+    [InlineData("max 2 in 0s")]
+    [InlineData("after 1ms max 0 in 1min")]
+    public void A_knob_of_a_crash_policy_that_is_no_value_of_its_kind_is_type_mismatch(string knobs)
+    {
+        // U26 (section 6, "Policy at `spawn`"): the duration of `after` and of `in` and the count of `max`, at `spawn` and after an actor's
+        // name (U27), each at the line of its value
+        Assert.Equal([(ErrorIds.TypeMismatch, 13)], Errors(ActorCounter + $"c = spawn Counter() on crash restart {knobs}\nprint(c.Get())\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 1)], Errors($"actor A on crash restart {knobs} {{\n}}\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 1)], Errors($"actor A stack 8mb on crash restart {knobs} {{\n}}\n\na = spawn A() on crash stop\nprint(a)\n"));
+    }
+
+    [Fact]
+    public void A_knob_of_a_crash_policy_keeps_the_errors_of_its_literal_and_is_read_after_the_arguments()
+    {
+        // U26, L10, L14: a literal's own error stands in a knob as it does elsewhere; U16 (Q27 of comment 6881678834): the policy, written
+        // after the arguments, is read after them, so that an argument's error is the one reported
+        Assert.Equal([(ErrorIds.InexactLiteral, 13)], Errors(ActorCounter + "c = spawn Counter() on crash restart after 0.5ns\nprint(c.Get())\n"));
+        Assert.Equal([(ErrorIds.ConstantOverflow, 13)], Errors(ActorCounter + "c = spawn Counter() on crash restart max 3000000000 in 1min\nprint(c.Get())\n"));
+        Assert.Equal([(ErrorIds.UnknownName, 4)], Errors("actor B(int N) {\n}\n\nb = spawn B(nope) on crash restart max 0 in 1min\nprint(b)\n"));
+    }
+
+    [Theory]
+    [InlineData(3, "class B(int X)\n\nactor A : B {\n}\n")]
+    [InlineData(4, "actor B {\n}\n\nactor A : B {\n}\n")]
+    [InlineData(1, "actor A(int X) equal by X {\n}\n")]
+    [InlineData(2, "actor A {\n    pub A() {\n    }\n}\n")]
+    [InlineData(4, "actor A {\n}\n\nclass B : A\n")]
+    [InlineData(1, "actor A : A {\n}\n")]
+    [InlineData(1, "actor A : B {\n}\n\nactor B : A {\n}\n", 4)]
+    [InlineData(1, "actor A<T>(int X) equal by X {\n}\n")]
+    [InlineData(1, "actor A<T> : List<T> {\n}\n")]
+    [InlineData(6, "interface IShape {\n}\n\nclass Box(int N)\n\nactor A : IShape, Box {\n}\n")]
+    [InlineData(4, "interface IShape {\n}\n\nactor A(int X) : IShape equal by X {\n}\n")]
+    public void What_no_actor_declares_is_syntax(int line, string program, int also = 0)
+    {
+        // U1: a base after an actor's name and an actor after a class's `:` (Q26 of issue 519, comment 6881678834, assumed: the id); U2:
+        // `equal by` and a constructor in the body (Q26), since the actor's `==` and its constructor are U2's. An actor the file declares,
+        // read or not, after an actor's name is a base, so that one that is its own base, and each of two that are each the other's, gets
+        // it; the language's error of a declaration stands in place of the build's `not supported` of another part, its type parameters or
+        // an interface (README, "What the checker does not read"); a type after the name that names the actor's type parameter is read in
+        // its scope (T19)
+        List<(string, int)> expected = [(ErrorIds.Syntax, line)];
+        if (also != 0)
+        {
+            expected.Add((ErrorIds.Syntax, also));
+        }
+
+        Assert.Equal(expected, Errors(program));
+    }
+
+    [Fact]
+    public void A_name_nothing_declares_after_an_actors_name_is_unknown_name()
+    {
+        // V10, as U14 reads a name after `spawn` that nothing declares; a type parameter of the actor that holds a constant names no type
+        // (T35)
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("actor A : Nope {\n}\n"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("actor A<const int N> : N {\n}\n"));
+    }
+
+    [Fact]
+    public void A_static_field_of_an_actor_that_is_mut_or_holds_a_class_is_static_state()
+    {
+        // U1, as K18 reads a class's `static` field (U1, assumed: K18's reading of `static` state); an immutable one of another type is the
+        // build's limit (What_an_actor_declares_beyond_its_rules_is_not_supported)
+        Assert.Equal([(ErrorIds.StaticState, 2)], Errors("actor A {\n    static mut int n = 0\n}\n"));
+        Assert.Equal([(ErrorIds.StaticState, 4)], Errors("class Box(int N)\n\nactor A {\n    static Box b = Box(1)\n}\n"));
+        Assert.Equal([(ErrorIds.StaticState, 4)], Errors("class Box(int N)\n\nactor A {\n    static List<Box> boxes = []\n}\n"));
+
+        // K18 by its written type (the owner, 2026-11-15, issue 519, comment 6891937666, "Written type, Rust"): an interface's type that no
+        // class implements, a function type, and the actor's type parameter, read in its scope (T19), no `unknown-name`
+        Assert.Equal([(ErrorIds.StaticState, 5)], Errors("interface I {\n}\n\nactor A {\n    static I? x = null\n}\n"));
+        Assert.Equal([(ErrorIds.StaticState, 2)], Errors("actor A {\n    static () => int f = () => 1\n}\n"));
+        Assert.Equal([(ErrorIds.StaticState, 2)], Errors("actor A<T> {\n    static List<T> xs = []\n}\n"));
+    }
+
+    [Fact]
+    public void A_construct_that_breaks_two_rules_of_actors_is_the_first_error_read()
+    {
+        // U16 (Q27 of issue 519, comment 6881678834): its form, the name after `spawn`, whom the call reaches, its arguments, then its result;
+        // the form is the parser's, `spawn Box` and `x = send c.Get()` among its rows (ParserTests) and the cases of U16. `spawn Box()` of a
+        // class whose constructor takes an argument: the name's `type-mismatch`, not the arguments' `argument-mismatch`
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("class Box(int Size)\n\nb = spawn Box()\nprint(b)\n"));
+        Assert.Equal([(ErrorIds.SpawnRequired, 5)], Errors("actor Counter(int Start) {\n    pub int Get() => Start\n}\n\nc = Counter(\"x\")\nprint(c.Get())\n"));
+        Assert.Equal([(ErrorIds.NotVisible, 14)], Errors(ActorCounter + "c = spawn Counter()\nsend c.Hidden()\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 10)], Errors("actor A {\n    pub int Bump(mut int n) {\n        n = n + 1\n        return n\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Bump(mut x)\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 4)], Errors("actor A {\n    pub void Go() {\n        mut x = 1\n        send Bump(mut x)\n        print(x)\n    }\n\n    int Bump(mut int n) {\n        n = n + 1\n        return n\n    }\n}\n"));
+
+        // U16, its stage of the arguments: an argument's own error, then `send-needs-word` (U12) of a mutable class instance, one a field
+        // reaches among them, of a function value, an interface's value and what reaches one (the owner, 2026-11-15, #519, comment
+        // 6896192351, Q5), then `mut-in-message`, through a reference and in a `send` of the actor's own method (the owner, 2026-11-14,
+        // #519, comment 6884160133, item 6); a lambda whose captures cross crosses, so that `mut-in-message` stands (Q5)
+        Assert.Equal([(ErrorIds.TypeMismatch, 9)], Errors("actor A {\n    pub void Bump(mut int n, int k) {\n        n = n + k\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Bump(mut x, \"k\")\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 11)], Errors("class Box(mut int N)\n\nactor A {\n    pub void Take(Box b, int k) {\n        print(b.N + k)\n    }\n}\n\na = spawn A()\nsend a.Take(Box(1),\n    \"k\")\n")); // the second argument's own error before the first's `send-needs-word`
+        Assert.Equal([(ErrorIds.SendNeedsWord, 11)], Errors("class Box(mut int N)\n\nactor A {\n    pub void Take(mut int n, Box b) {\n        n = n + b.N\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Box(1))\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 6)], Errors("class Box(mut int N)\n\nactor A {\n    pub void Go() {\n        mut x = 1\n        send Take(mut x, Box(1))\n        print(x)\n    }\n\n    void Take(mut int n, Box b) {\n        n = n + b.N\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 13)], Errors("class Cell(mut int N)\n\nclass Box(Cell C)\n\nactor A {\n    pub void Take(mut int n, Box b) {\n        n = n + b.C.N\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Box(Cell(1)))\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 9)], Errors("actor A {\n    pub void Run(mut int n, (int) => int f) {\n        n = f(n)\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Run(mut x, k => k + 1)\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 4)], Errors("actor A {\n    pub void Go() {\n        mut x = 1\n        send Run(mut x, k => k + 1)\n        print(x)\n    }\n\n    void Run(mut int n, (int) => int f) {\n        n = f(n)\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 11)], Errors("class Box(() => int F)\n\nactor A {\n    pub void Take(mut int n, Box b) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Box(() => 2))\nprint(x)\n")); // a class whose field holds a function value, by its written type
+        Assert.Equal([(ErrorIds.SendNeedsWord, 6)], Errors("class Box(() => int F)\n\nactor A {\n    pub void Go() {\n        mut x = 1\n        send Take(mut x, Box(() => 2))\n        print(x)\n    }\n\n    void Take(mut int n, Box b) {\n        n = n + 1\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 14)], Errors("class Cell(mut int N)\n\nclass Box(weak Cell? C)\n\nactor A {\n    pub void Take(mut int n, Box b) {\n        n = n + 1\n    }\n}\n\nc = Cell(1)\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Box(c))\nprint(x)\nprint(c.N)\n")); // a weak reference to a mutable class instance
+        Assert.Equal([(ErrorIds.SendNeedsWord, 14)], Errors("interface I {\n}\n\nclass Box(int N) : I\n\nactor A {\n    pub void Take(mut int n, I b) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Box(1))\nprint(x)\n")); // an interface's type, read by its written type
+        Assert.Equal([(ErrorIds.SendNeedsWord, 13)], Errors("class Base(int N)\n\nclass Cell(int K, mut int M) : Base(K)\n\nactor A {\n    pub void Take(mut int n, Base b) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Cell(1, 2))\nprint(x)\n")); // a class derived from the parameter's, with a `mut` field (K6)
+        Assert.Equal([(ErrorIds.SendNeedsWord, 11)], Errors("class Cell(mut int N)\n\nactor A {\n    pub void Take(mut int n, List<Cell> cs) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, [Cell(1)])\nprint(x)\n")); // a list's items
+        Assert.Equal([(ErrorIds.SendNeedsWord, 13)], Errors("class Cell(mut int N)\n\ndata Pair(Cell C, int K)\n\nactor A {\n    pub void Take(mut int n, Pair p) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Pair(Cell(1), 2))\nprint(x)\n")); // a data value's fields
+        Assert.Equal([(ErrorIds.SendNeedsWord, 11)], Errors("class Cell(mut int N)\n\nactor A {\n    pub void Take(mut int n, Map<string, Cell> m) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Map<string, Cell>())\nprint(x)\n")); // a map's values
+        Assert.Equal([(ErrorIds.SendNeedsWord, 11)], Errors("class Cell(mut int N)\n\nactor A {\n    pub void Take(mut int n, int | Cell c) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Cell(1))\nprint(x)\n")); // a union's cases
+
+        // U16 after `send-needs-word`: `move`, whose check passes for a variable of the code, and `mut-in-message`, the argument written
+        // first first (the owner, 2026-11-15, issue 519, comment 6891937666, item 4; `move-reachable` against it,
+        // Move_and_mut_in_message_are_read_by_argument_order_after_send_needs_word)
+        const string Take = "class Box(mut int N)\n\nactor A {\n    pub void Take(Box bx, mut int n) {\n        n = n + bx.N\n    }\n\n    pub void Give(mut int n, Box bx) {\n        n = n + bx.N\n    }\n}\n\na = spawn A()\nmut x = 1\nb = Box(1)\n";
+        Assert.Equal([(ErrorIds.MutInMessage, 16)], Errors(Take + "send a.Take(move b, mut x)\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 16)], Errors(Take + "send a.Give(mut x, move b)\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 17)], Errors(Take + "send a.Give(mut x,\n    b)\nprint(x)\n")); // `send-needs-word` before an earlier argument's `mut-in-message`
+        Assert.Equal([(ErrorIds.MutInMessage, 16)], Errors(Take + "send a.Give(mut x, copy b)\nprint(x)\n"));
+        // an argument's own `mut-at-call` (M7) stands alone, before the stage's `send-needs-word` and `mut-in-message`, a `move` or a
+        // `copy` into a `mut` parameter among them (E1, U16)
+        const string Set = "class Box(mut int N)\n\nactor A {\n    pub void Set(mut Box bx) {\n        bx.N = 2\n    }\n\n    pub void Take(Box bx) {\n        print(bx.N)\n    }\n}\n\na = spawn A()\n";
+        Assert.Equal([(ErrorIds.MutAtCall, 15)], Errors(Set + "b = Box(1)\nsend a.Set(move b)\n"));
+        Assert.Equal([(ErrorIds.MutAtCall, 15)], Errors(Set + "b = Box(1)\na.Set(copy b)\n"));
+        Assert.Equal([(ErrorIds.MutAtCall, 15)], Errors(Set + "mut b = Box(1)\nsend a.Take(mut b)\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 11)], Errors("class Node(int N, weak Node? Next)\n\nactor A {\n    pub void Take(mut int n, Node d) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Node(1, null))\nprint(x)\n")); // a class that reaches itself, read once
+        Assert.Equal([(ErrorIds.MutInMessage, 13)], Errors("class Box(int N)\n\ndata Tree(Box B, List<Tree> Kids)\n\nactor A {\n    pub void Take(mut int n, Tree t) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Tree(Box(1), []))\nprint(x)\n")); // a data value that reaches itself, read once
+        Assert.Equal([(ErrorIds.MutInMessage, 11)], Errors("class Box(int N)\n\nactor A {\n    pub void Take(mut int n, Box b) {\n        n = n + b.N\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(mut x, Box(1))\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 6)], Errors("class Box(int N)\n\nactor A {\n    pub void Go() {\n        mut x = 1\n        send Take(mut x, Box(1))\n        print(x)\n    }\n\n    void Take(mut int n, Box b) {\n        n = n + b.N\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 12)], Errors("class Box(int N)\n\nactor A {\n    pub Box Bump(mut int n) {\n        n = n + 1\n        return Box(n)\n    }\n}\n\na = spawn A()\nmut x = 1\nb = a.Bump(mut x)\nprint(b.N)\nprint(x)\n")); // the result's crossing, of U16's stage of the result, after it
+
+        // A declaration that breaks two rules: the error of the word read first, `pub` before `static` (the owner, 2026-11-14, #519, comment
+        // 6884160133, item 7)
+        Assert.Equal([(ErrorIds.ActorFieldPublic, 2)], Errors("actor A {\n    pub static mut int n = 0\n}\n"));
+    }
+
+    private const string MoveShop = "class Cart(mut int Items)\n\nclass Item(mut int N)\n\nclass Big(int Size) : Item\n\ndata Pair(Cart A, int K)\n\nactor Shop {\n    pub void Add(Cart c) {\n        print(c.Items)\n    }\n\n    pub void Two(Cart c, int n) {\n        print(c.Items + n)\n    }\n\n    pub void Name(string t) {\n        print(t)\n    }\n\n    pub void AddItem(Item i) {\n        print(i.N)\n    }\n\n    pub void AddPair(Pair p) {\n        print(p.K)\n    }\n\n    pub void Keep(move Cart c) {\n        print(c.Items)\n    }\n\n    pub void Count(move int k, mut int n) {\n        n = n + k\n    }\n\n    pub void TakeMut(Cart c, mut int n) {\n        n = n + c.Items\n    }\n\n    pub void GiveMut(mut int n, Cart c) {\n        n = n + c.Items\n    }\n}\n\nvoid Take(move Cart c) {\n    print(c.Items)\n}\n\nvoid Show(Cart c) {\n    print(c.Items)\n}\n\nvoid Keep(mut List<Cart> into, Cart k) {\n    into.Add(k)\n}\n\nshop = spawn Shop()\n";
+    [Fact]
+    public void A_use_of_what_a_move_ended_is_used_after_move_at_the_use()
+    {
+        // U12, section 6: a read of a variable a `move` ended, on any path, is `used-after-move` at the read (the owner, 2026-11-15, #519,
+        // comment 6896192351, Q1), a call of a lambda that captured it and a capture after it among them; an assignment makes the variable
+        // live again; a `move` in a loop that does not assign its variable again before the round ends is one at that `move`, read in an
+        // earlier round, and a `break` after it leaves the loop; an argument after a `move` in the same call reads after it (D11), the error
+        // standing at the read where the argument starts on a line before it (the error at the read, comment 6896192351, Q1; the later
+        // argument and that place, section 6, assumed)
+        Assert.Equal([(ErrorIds.UsedAfterMove, 62)], Errors(MoveShop + "cart = Cart(1)\nshop.Add(move cart)\nprint(cart.Items)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 64)], Errors(MoveShop + "cart = Cart(1)\nif args.Count > 0 {\n    shop.Add(move cart)\n}\nprint(cart.Items)\n"));
+        Clean(MoveShop + "mut cart = Cart(1)\nif args.Count > 0 {\n    shop.Add(move cart)\n    cart = Cart(2)\n}\nprint(cart.Items)\n");
+        Assert.Equal([(ErrorIds.UsedAfterMove, 62)], Errors(MoveShop + "cart = Cart(1)\nfor i in 0..<2 {\n    shop.Add(move cart)\n}\n"));
+        Clean(MoveShop + "mut cart = Cart(1)\nfor i in 0..<2 {\n    shop.Add(move cart)\n    cart = Cart(i)\n}\nprint(cart.Items)\n");
+        Clean(MoveShop + "cart = Cart(1)\nwhile true {\n    shop.Add(move cart)\n    break\n}\n");
+        Clean(MoveShop + "mut cart = Cart(1)\nshop.Add(move cart)\ncart = Cart(2)\nprint(cart.Items)\n");
+        Assert.Equal([(ErrorIds.UsedAfterMove, 62)], Errors(MoveShop + "cart = Cart(1)\nshop.Two(move cart,\n    cart.Items)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 62)], Errors(MoveShop + "cart = Cart(1)\nshop.Two(move cart, 1 +\n    cart.Items)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 63)], Errors(MoveShop + "cart = Cart(1)\nf = () => cart.Items\nshop.Add(move cart)\nprint(f())\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 62)], Errors(MoveShop + "cart = Cart(1)\nshop.Add(move cart)\nf = () => cart.Items\nprint(f())\n"));
+    }
+
+    private const string MovedArm = "data Missing\n\nclass Cart(mut int Items)\n\nint | List<int> | Cart | Missing Plain(int id) {\n    if id == 1 {\n        return [id]\n    }\n\n    if id == 2 {\n        return Cart(id)\n    }\n\n    return Missing\n}\n\nint Use(move List<int> l) => l.Count\n\nint Take(move Cart c) => c.Items\n\nint Run(int id) {\n    v = Plain(id) else {\n";
+    [Fact]
+    public void A_bare_throw_after_a_move_of_its_arms_name_is_used_after_move_at_the_throw()
+    {
+        // O7, U12: a bare `throw` throws the case its arm took, a use of the arm's name, so that one after a `move` that may have ended the
+        // name is `used-after-move` at the `throw`, naming the line of the `move` (the owner, 2026-11-20, issue 596, comment 7051500690): for
+        // a list and for a class, whose region a `move` of another name ends, on a path the `move` reaches and in a guarded block (R18), while a `throw` on a path with
+        // no `move`, one after a read and the bare `throw` of an arm inside it that binds no name rethrow, and the arm's own name holds again
+        // after an `else` inside it (section 5, assumed: the readings of comment 7055001448)
+        const string End = "        else => 0\n    }\n\n    return v\n}\n\nprint(Run(1))\n";
+        Assert.Equal([(ErrorIds.UsedAfterMove, 25)], Errors(MovedArm + "        List<int> n => {\n            print(Use(move n))\n            throw\n        }\n" + End));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 26)], Errors(MovedArm + "        Cart n => {\n            m = n\n            print(Take(move m))\n            throw\n        }\n" + End));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 27)], Errors(MovedArm + "        List<int> n => {\n            if id > 0 {\n                print(Use(move n))\n            }\n            throw\n        }\n" + End));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 26)], Errors(MovedArm + "        List<int> n => {\n            print(Use(move n))\n            if X86.Sse41.IsSupported {\n                throw\n            } else {\n                throw\n            }\n        }\n" + End));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 29)], Errors(MovedArm + "        List<int> n => {\n            print(Use(move n))\n            w = Plain(id) else {\n                else => 0\n            }\n            print(w)\n            throw\n        }\n" + End));
+        Clean(MovedArm + "        List<int> n => {\n            if id > 0 {\n                return Use(move n)\n            } else {\n                throw\n            }\n        }\n" + End);
+        Clean(MovedArm + "        List<int> n => {\n            print(n.Count)\n            throw\n        }\n" + End);
+        Clean(MovedArm + "        List<int> n => {\n            print(Use(move n))\n            w = Plain(id) else {\n                Missing => throw\n                else => 0\n            }\n            w\n        }\n" + End);
+    }
+
+    [Fact]
+    public void A_print_of_a_base_without_a_text_is_no_text_where_a_derived_class_declares_one()
+    {
+        // A4, A7: whether a value has a text at a `print` or in an interpolation is decided by its type, so that a value of a base with no
+        // `Text()` is `no-text` there whatever its instance, while a `throw` of it builds and shows the text of the instance's class (O7, the
+        // owner, 2026-11-21, issue 598, comment 7060156252, Q9 of comment 7055578588)
+        const string Animals = "class Animal(string Name)\n\nclass Dog(int Legs) : Animal {\n    pub string Text() => \"dog {Name}\"\n}\n\nAnimal a = Dog(\"rex\", 4)\n";
+        Assert.Equal([(ErrorIds.NoText, 8)], Errors(Animals + "print(a)\n"));
+        Assert.Equal([(ErrorIds.NoText, 8)], Errors(Animals + "print(\"got {a}\")\n"));
+        Assert.Equal([(ErrorIds.NoText, 8)], Errors(Animals + "print([a])\n"));
+        Clean(Animals + "print(Dog(\"tom\", 3))\nthrow a\n");
+    }
+
+    [Fact]
+    public void A_print_of_an_interface_value_without_a_text_is_no_text_where_a_throw_of_it_builds()
+    {
+        // A10: whether a value of an interface has a text at a `print` or in an interpolation is decided by its interface, so that one whose
+        // interface declares no `Text()` is `no-text` there whatever its instance's class declares, while a `throw` of it builds and shows
+        // the text of the instance's class (O7, the owner, 2026-11-21, issue 621, comment 7067091007)
+        const string Sized = "interface Sized {\n    int Size()\n}\n\nclass Dot : Sized {\n    pub int Size() => 1\n    pub string Text() => \"dot\"\n}\n\nSized s = Dot()\n";
+        Assert.Equal([(ErrorIds.NoText, 11)], Errors(Sized + "print(s)\n"));
+        Assert.Equal([(ErrorIds.NoText, 11)], Errors(Sized + "print(\"got {s}\")\n"));
+        Clean(Sized + "print(Dot())\nthrow s\n");
+    }
+
+    [Fact]
+    public void A_move_on_the_right_side_of_and_or_or_may_have_ended_its_variable_after_it()
+    {
+        // U12, section 6: the right side of `&&` runs where the left is true and of `||` where it is false (N3), so that a `move` there may
+        // have ended its variable after the expression, as a branch's may (comment 6897444564, the points taken as following from the
+        // record); a read on the left side runs before the `move`
+        const string Done = "bool Done(move Cart c) => c.Items > 0\n\ncart = Cart(1)\n";
+        Assert.Equal([(ErrorIds.UsedAfterMove, 66)], Errors(MoveShop + Done + "if args.Count > 0 && Done(move cart) {\n    print(1)\n}\nprint(cart.Items)\nsend shop.Name(\"x\")\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 66)], Errors(MoveShop + Done + "if args.Count > 0 || Done(move cart) {\n    print(1)\n}\nprint(cart.Items)\nsend shop.Name(\"x\")\n"));
+        Clean(MoveShop + Done + "if cart.Items > 0 && Done(move cart) {\n    print(1)\n}\nsend shop.Name(\"x\")\n");
+    }
+
+    [Fact]
+    public void A_move_ends_every_variable_its_region_reaches()
+    {
+        // U12, section 6: a `move` ends every path into the value it sends, by regions as Swift's SE-0414 keeps them: a call merges the regions
+        // of its arguments, written `mut` or not, and of what it is called on, a field's read is in its value's region and `move pair.A` ends
+        // `pair` whole, a binding of `match` joins its subject's, one of `else` the call's, and `with` joins both (comment 6897444564); a block
+        // that ends an arm gives the region of its last expression, its own variables' as they stood at its end, as rustc reads a block's
+        // tail; a value that crosses with no word joins no region, so that `move` before it ends the variable it names alone (comment
+        // 6897778812, Q2 (a))
+        Assert.Equal([(ErrorIds.UsedAfterMove, 64)], Errors(MoveShop + "cart = Cart(1)\nmut carts = [Cart(2)]\ncarts.Add(cart)\nshop.Add(move cart)\nprint(carts.Count)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 64)], Errors(MoveShop + "mut carts = [Cart(1)]\nkept = Cart(2)\nKeep(mut carts, kept)\nshop.Add(move kept)\nprint(carts.Count)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 63)], Errors(MoveShop + "pair = Pair(Cart(1), 2)\nfirst = pair.A\nshop.AddPair(move pair)\nprint(first.Items)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 62)], Errors(MoveShop + "pair = Pair(Cart(1), 2)\nshop.Add(move pair.A)\nprint(pair.K)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 75)], Errors(MoveShop + "Cart | Item Find(Cart c) {\n    if c.Items > 1 {\n        return Item(c.Items)\n    }\n    return c\n}\n\nother = Cart(3)\ngot = Find(other) else {\n    Item i => {\n        shop.AddItem(move i)\n        Cart(0)\n    }\n}\nprint(got.Items)\nprint(other.Items)\n"));
+        Clean(MoveShop + "Cart | Item Find(Cart c) {\n    if c.Items > 1 {\n        return Item(c.Items)\n    }\n    return c\n}\n\nother = Cart(3)\ngot = Find(other) else {\n    Item i => {\n        shop.AddItem(move i)\n        Cart(0)\n    }\n}\nprint(got.Items)\n");
+        Assert.Equal([(ErrorIds.UsedAfterMove, 75)], Errors(MoveShop + "Cart | Item Find(Cart c) {\n    if c.Items > 1 {\n        return Item(c.Items)\n    }\n    return c\n}\n\nkept = Cart(5)\ngot = Find(Cart(3)) else {\n    Item i => {\n        made = kept\n        made\n    }\n}\nshop.Add(move got)\nprint(kept.Items)\n"));
+        Clean(MoveShop + "Cart | Item Find(Cart c) {\n    if c.Items > 1 {\n        return Item(c.Items)\n    }\n    return c\n}\n\nkept = Cart(5)\ngot = Find(Cart(3)) else {\n    Item i => {\n        made = kept\n        made\n    }\n}\nshop.Add(move got)\n");
+        Assert.Equal([(ErrorIds.UsedAfterMove, 65)], Errors(MoveShop + "Item it = Big(1, 2)\nmatch it {\n    Big b => shop.AddItem(move b)\n    Item x => print(x.N)\n}\nprint(it.N)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 63)], Errors(MoveShop + "pair = Pair(Cart(1), 2)\nother = pair with { K = 3 }\nshop.AddPair(move other)\nprint(pair.K)\n"));
+        Clean(MoveShop + "cart = Cart(1)\nlabel = \"a\"\ncount = cart.Items\nshop.Name(move label)\nshop.Add(move cart)\nprint(count)\n");
+        Clean(MoveShop + "first = Pair(Cart(1), 2).A\nshop.Add(move first)\n"); // a field of a value the function made is in that value's region, a fresh one
+        Assert.Equal([(ErrorIds.MoveReachable, 62)], Errors(MoveShop + "void Give(Shop s, Pair p) {\n    first = p.A\n    s.Add(move first)\n}\n\nGive(shop, Pair(Cart(1), 2))\n")); // a field of a parameter, outside
+        Assert.Equal([(ErrorIds.UsedAfterMove, 62)], Errors(MoveShop + "label = \"a\"\nshop.Name(move label)\nprint(label)\n"));
+    }
+
+    [Fact]
+    public void A_loop_whose_body_moves_its_variable_takes_its_list()
+    {
+        // U12: a loop whose body moves its variable takes its list, which is dead after the loop, and a list held outside the function is
+        // `move-reachable` (the owner, 2026-11-15, #519, comment 6897778812, Q1 (b), "Rust: loop takes list")
+        Clean(MoveShop + "carts = [Cart(1), Cart(2)]\nfor k in carts {\n    shop.Add(move k)\n}\n");
+        Assert.Equal([(ErrorIds.UsedAfterMove, 64)], Errors(MoveShop + "carts = [Cart(1), Cart(2)]\nfor k in carts {\n    shop.Add(move k)\n}\nprint(carts.Count)\n"));
+        Assert.Equal([(ErrorIds.MoveReachable, 62)], Errors(MoveShop + "void Send(Shop to, List<Cart> carts) {\n    for k in carts {\n        to.Add(move k)\n    }\n}\n\nSend(shop, [Cart(1)])\n"));
+
+        // either of a loop's two names over a map is the loop's, whose `move` is `not supported`
+        NotSupportedAt(63, "U12", MoveShop + "mut m = Map<string, Cart>()\nm[\"a\"] = Cart(1)\nfor k, v in m {\n    Take(move v)\n}\nsend shop.Name(\"x\")\n");
+    }
+
+    [Fact]
+    public void A_move_of_a_loops_variable_that_crosses_with_no_word_takes_its_list_too()
+    {
+        // U12: the variable of a loop over a list, of an item that crosses with no word, ends with the list the loop takes, which is dead
+        // after the loop and `move-reachable` where it is held outside the function (the owner, 2026-11-17, #561, comment 6945857315, Q1); a
+        // loop over a range, either name of a loop over a map and a loop over a list of a type parameter's items are `not supported`, read
+        // before the item's region is
+        const string Say = "void Say(move string s) {\n    print(s)\n}\n\nvoid Num(move int n) {\n    print(n)\n}\n\n";
+        Clean(Say + "names = [\"a\", \"b\"]\nfor s in names {\n    Say(move s)\n}\n");
+        Assert.Equal([(ErrorIds.UsedAfterMove, 13)], Errors(Say + "names = [\"a\", \"b\"]\nfor s in names {\n    Say(move s)\n}\nprint(names)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 13)], Errors(Say + "nums = [1, 2]\nfor n in nums {\n    Num(move n)\n}\nprint(nums)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 6)], Errors("void Two(move string s, int n) {\n}\n\nnames = [\"a\"]\nfor s in names {\n    Two(move s, names.Count)\n    break\n}\n"));
+        // each of the two errors names the loop that took the list by its line, 10 and 5, beside the line of the `move`, 11 and 6
+        Assert.Contains("line 10", Assert.Single(Check(Say + "names = [\"a\", \"b\"]\nfor s in names {\n    Say(move s)\n}\nprint(names)\n").Diagnostics.Items).Message, StringComparison.Ordinal);
+        Assert.Contains("line 5", Assert.Single(Check("void Two(move string s, int n) {\n}\n\nnames = [\"a\"]\nfor s in names {\n    Two(move s, names.Count)\n    break\n}\n").Diagnostics.Items).Message, StringComparison.Ordinal);
+        // two loops over the list on two branches both reach the read after them, which names both loops by their lines, 11 and 15: the
+        // plural and the two lines are held, not the words around them
+        const string Branches = "names = [\"a\", \"b\"]\nif names.Count > 1 {\n    for s in names {\n        Say(move s)\n    }\n} else {\n    for s in names {\n        Say(move s)\n    }\n}\nprint(names)\n";
+        Assert.Equal([(ErrorIds.UsedAfterMove, 19)], Errors(Say + Branches));
+        Assert.Matches(@"\bloops\b\D*\b11\b\D*\b15\b", Assert.Single(Check(Say + Branches).Diagnostics.Items).Message);
+        Assert.Equal([(ErrorIds.MoveReachable, 11)], Errors(Say + "void All(List<string> names) {\n    for s in names {\n        Say(move s)\n    }\n}\n\nAll([\"a\"])\n"));
+        NotSupportedAt(10, "U12", Say + "for n in 0..<2 {\n    Num(move n)\n}\n");
+        NotSupportedAt(12, "U12", Say + "mut m = Map<string, string>()\nm[\"a\"] = \"b\"\nfor k, v in m {\n    Say(move k)\n}\n");
+        NotSupportedAt(12, "U12", Say + "mut m = Map<string, string>()\nm[\"a\"] = \"b\"\nfor k, v in m {\n    Say(move v)\n}\n");
+        NotSupportedAt(12, "U12", Say + "void Each<T>(T a, (move T) => void f) {\n    xs = [a]\n    for x in xs {\n        f(move x)\n    }\n}\n\nEach(\"a\", t => print(t))\n");
+    }
+
+    [Fact]
+    public void A_value_a_round_of_a_loop_makes_is_new_in_each_round()
+    {
+        // U12: a variable declared in the body is new each round (comment 6897444564, the points taken as following from the record), so
+        // that what an earlier round's value was linked to holds no value of a later round, while what holds an earlier round's value stays
+        // linked to all that holds it (section 6, assumed: the checker's reading of a round's value, which no answer named)
+        Clean(MoveShop + "mut carts = [Cart(0)]\nfor i in 0..<2 {\n    c = Cart(i)\n    if i == 0 {\n        shop.Add(move c)\n    } else {\n        Keep(mut carts, c)\n    }\n}\nprint(carts.Count)\n");
+        Assert.Equal([(ErrorIds.UsedAfterMove, 66)], Errors(MoveShop + "mut a = [Cart(0)]\nmut b = [Cart(0)]\nfor i in 0..<2 {\n    c = Cart(i)\n    if i == 1 {\n        shop.Add(move a[0])\n        print(b.Count)\n        break\n    }\n    Keep(mut a, c)\n    Keep(mut b, c)\n}\n"));
+    }
+
+    [Fact]
+    public void A_move_of_what_the_region_outside_the_function_reaches_is_move_reachable()
+    {
+        // U12, section 6: a parameter not written `move`, `this` with its fields, a captured variable and a static form the region outside the
+        // function, whose `move` is `move-reachable`, a value that crosses with no word among them (comment 6897778812, Q2 (a)); a parameter
+        // written `move` starts a region of its own (comment 6897444564)
+        Assert.Equal([(ErrorIds.MoveReachable, 61)], Errors(MoveShop + "void Give(Cart p) {\n    Take(move p)\n}\n\nGive(Cart(1))\nsend shop.Name(\"x\")\n"));
+        Assert.Equal([(ErrorIds.MoveReachable, 61)], Errors(MoveShop + "void Say(Shop to, string t) {\n    to.Name(move t)\n}\n\nSay(shop, \"a\")\n"));
+        Assert.Equal([(ErrorIds.MoveReachable, 61)], Errors(MoveShop + "cart = Cart(1)\ngive = () => shop.Add(move cart)\ngive()\n"));
+        // 551 T6 146: each reading of a loop declares its body's variables again, so the lambda of a later reading holds no tag an
+        // earlier reading ended; its `move` of the captured variable is `move-reachable` once, at the lambda's line
+        Assert.Equal([(ErrorIds.MoveReachable, 62)], Errors(MoveShop + "for i in 0..<2 {\n    m = Cart(i)\n    give = () => shop.Add(move m)\n    give()\n}\n"));
+        Clean(MoveShop + "void Pass(Shop to, move Cart c) {\n    to.Add(move c)\n}\n\nPass(shop, move Cart(1))\n");
+    }
+
+    [Fact]
+    public void A_parameter_written_move_takes_move_or_copy_at_the_call()
+    {
+        // U12, section 6: an argument of a parameter written `move` is written `move`, or `copy`, whose copy is new; no word at a plain call is
+        // `move-at-call` and at a message `send-needs-word` (the owner, 2026-11-15, #519, comment 6897778812, Q3 (a), "Swift/Rust: copy
+        // fits"); `move` before a parameter not written `move` at a plain call is `move-at-call`, before what its caller holds too, since the
+        // call's word is checked first (the reading of comment 6668638888); a lambda's parameter whose type is not written takes `move` from the
+        // function type it is given for, one whose type is written without it is its caller's, and one written `move` where that type has
+        // none is `type-mismatch` (2026-11-05, Q4)
+        Clean(MoveShop + "cart = Cart(1)\nTake(copy cart)\nshop.Keep(copy cart)\nTake(move cart)\n");
+        Assert.Equal([(ErrorIds.MoveAtCall, 61)], Errors(MoveShop + "cart = Cart(1)\nTake(cart)\nsend shop.Name(\"x\")\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 61)], Errors(MoveShop + "cart = Cart(1)\nshop.Keep(cart)\n"));
+        Assert.Equal([(ErrorIds.MoveAtCall, 61)], Errors(MoveShop + "cart = Cart(1)\nShow(move cart)\nsend shop.Name(\"x\")\n"));
+        Assert.Equal([(ErrorIds.MoveAtCall, 61)], Errors(MoveShop + "void Give(Cart p) {\n    Show(move p)\n}\n\nGive(Cart(1))\nsend shop.Name(\"x\")\n"));
+        Clean(MoveShop + "void Run((move Cart) => void f) {\n    f(move Cart(1))\n}\n\nRun(k => shop.Add(move k))\n");
+        Assert.Equal([(ErrorIds.MoveReachable, 64)], Errors(MoveShop + "void Run((move Cart) => void f) {\n    f(move Cart(1))\n}\n\nRun((Cart k) => shop.Add(move k))\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 64)], Errors(MoveShop + "void Plain((Cart) => void f) {\n    f(Cart(1))\n}\n\nPlain((move Cart k) => print(k.Items))\nsend shop.Name(\"x\")\n"));
+
+        // a call of a function value reads the words of its type: no word before a parameter its type writes `move` is `move-at-call`
+        Assert.Equal([(ErrorIds.MoveAtCall, 4)], Errors("class Cart(mut int Items)\n\nvoid Run((move Cart) => void f) {\n    f(Cart(1))\n}\n\nRun(k => print(k.Items))\n"));
+    }
+
+    [Fact]
+    public void Move_and_mut_in_message_are_read_by_argument_order_after_send_needs_word()
+    {
+        // U16: a message's stage of the arguments after `send-needs-word`, by argument order: `move-reachable` and `move-at-call` against
+        // `mut-in-message` (comment 6897778812, U16's order kept), and `send-needs-word` of a later argument before an earlier one's
+        // `mut-in-message`
+        Assert.Equal([(ErrorIds.MoveReachable, 62)], Errors(MoveShop + "void Give(Shop to, Cart p) {\n    mut x = 1\n    send to.TakeMut(move p, mut x)\n    print(x)\n}\n\nGive(shop, Cart(1))\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 62)], Errors(MoveShop + "void Give(Shop to, Cart p) {\n    mut x = 1\n    send to.GiveMut(mut x, move p)\n    print(x)\n}\n\nGive(shop, Cart(1))\n"));
+        Assert.Equal([(ErrorIds.MoveAtCall, 61)], Errors(MoveShop + "mut x = 1\nsend shop.Count(1, mut x)\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 62)], Errors(MoveShop + "mut x = 1\nsend shop.GiveMut(mut x,\n    Cart(1))\nprint(x)\n"));
+
+        // an argument written `mut` whose variable a `move` ended on the line before, filling a `mut` parameter of a message, has
+        // `used-after-move` and then `mut-in-message`, both at its line (section 6, U16, assumed: the checker's reading, which no answer named)
+        const string Ended = "class Cart(mut int Items)\n\nvoid Take(move Cart c) {\n    print(c.Items)\n}\n\nactor Counter {\n    pub int Bump(mut Cart c) {\n        c.Items = c.Items + 1\n        return c.Items\n    }\n}\n\n";
+        Assert.Equal([(ErrorIds.UsedAfterMove, 17), (ErrorIds.MutInMessage, 17)], Errors(Ended + "k = spawn Counter()\nmut cart = Cart(1)\nTake(move cart)\nprint(k.Bump(mut cart))\n"));
+
+        // on one argument the checker reads `used-after-move` first, then `move-at-call`, then `move-reachable`, and the call has the one
+        // error (section 6, U16, assumed: the checker's reading, which no answer named); `move-at-call` before `move-reachable` is the row
+        // `Show(move p)` of the test of a parameter written `move`
+        const string Both = "void Both(move Cart a, move Cart b) {\n    print(a.Items + b.Items)\n}\n\n";
+        Assert.Equal([(ErrorIds.UsedAfterMove, 65)], Errors(MoveShop + Both + "cart = Cart(1)\nBoth(move cart, cart)\nsend shop.Name(\"x\")\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 71)], Errors(MoveShop + Both + "void Give(Cart p) {\n    c = Cart(1)\n    mut v = c\n    if p.Items > 0 {\n        v = p\n    }\n\n    Both(move c, move v)\n}\n\nGive(Cart(1))\nsend shop.Name(\"x\")\n"));
+    }
+
+    [Theory]
+    [InlineData("int Read(Counter c) => c.Get()\n\nprint(Read(spawn Counter()))\n")]
+    [InlineData("c = spawn Counter()\nf = () => c.Get()\nprint(f())\n")]
+    [InlineData("actor B(Counter Other) {\n    pub int Read() => Other.Get()\n}\n")]
+    [InlineData("void Go(Counter c) {\n    send c.Add(1)\n}\n\nGo(spawn Counter())\n")]
+    [InlineData("class Box {\n    pub void Go(Counter c) {\n        send c.Add(1)\n    }\n}\n\nBox().Go(spawn Counter())\n")]
+    [InlineData("Counter Make() => spawn Counter()\n\nprint(Make().Get())\n")]
+    [InlineData("actor B {\n    Counter c = spawn Counter()\n}\n")]
+    [InlineData("actor B(Counter Other) {\n    pub void Go() {\n        f = () => {\n            send Other.Add(1)\n        }\n        f()\n    }\n}\n")]
+    public void A_message_or_a_spawn_stands_wherever_a_call_does(string program)
+    {
+        // U4: a call that waits, in a function, a lambda and an actor's method; U2, U6: `spawn` and `send` in a function, a class's method, a
+        // field's default and a lambda in an actor's method, where a call that waits parks its message (section 6, "Own stack"; the owner,
+        // 2026-11-15, #519, comment 6892835500)
+        Assert.Empty(Errors(ActorCounter + program));
+    }
+
+    [Theory]
+    [InlineData(13, "U46", "x = attempt {\n    print(1)\n}\n")]
+    [InlineData(13, "J14", "x = retry 2 {\n    1\n} else {\n    0\n}\nprint(x)\n")]
+    [InlineData(13, "J14", "retry 2 {\n    print(1)\n} else {\n    print(0)\n}\n")]
+    [InlineData(13, "J15", "every 30s {\n    print(1)\n}\n")]
+    [InlineData(13, "U30", "c = spawn Counter() on crash (c) {\n    stop\n}\nprint(c.Get())\n")]
+    [InlineData(14, "U4, F11", "c = spawn Counter()\nf = c.Get\nprint(f())\n")]
+    public void A_message_or_a_spawn_where_the_build_makes_none_is_not_supported(int line, string rule, string program)
+    {
+        // U46: `attempt { ... }` in a file read without `std/`, which declares `Crashed`; J14: a use of `retry`, as a value and as a
+        // statement, there, and J15: a use of `every`, each its block read with what it reports dropped and its text naming its keyword's
+        // rule (assumed: Q7 of the product pass, issue 39, comment 7355629429);
+        // U30: the block of `on crash` in a file read without `std/`, which declares `Crashed`; U4 with F11: a method of an actor named without a call
+        NotSupportedAt(line, rule, ActorCounter + program);
+    }
+
+    [Fact]
+    public void A_file_read_without_std_that_declares_a_keyword_of_a_word_of_std_is_no_check_of_std()
+    {
+        // J14 with U46: the check of `std/` is the one whose file the parser was told is `std/`'s, so that a file read without `std/` that
+        // declares `every` again, `keyword-redefined` at its line (J9), and types of the names of `std/`'s, reads no `attempt` with its own
+        // `Crashed`: the `attempt` is `not supported` at its line, as in every file read without `std/`
+        const string program = "data Crashed(string Reason)\ndata RuntimeError(string Kind)\n\nkeyword every <block body> {\n    body\n}\n\nx = attempt {\n    1\n}\nprint(x)\n";
+        var diagnostics = new DiagnosticBag();
+        var tree = Parser.Parse(SourceText.FromString("test.kz", program), diagnostics);
+        Checker.Check(tree, diagnostics, ["keywords"]);
+        Assert.Equal([("keyword-redefined", 4), ("not supported", 8)], diagnostics.Sorted.Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line)).ToList());
+    }
+
+    // ---- the block of `on crash` (U28 to U34) ----------------------------------------------------------------------------------
+
+    /// <summary>A child whose code throws a <c>Lost</c>, and the line the program after it starts at, 11.</summary>
+    private const string Thrower = "data Lost(int Code)\n\nactor Worker {\n    pub int Get() => 1\n\n    pub void Fail() {\n        throw Lost(1)\n    }\n}\n\n";
+
+    /// <summary>The errors of a program that sees <c>std/</c>, by id and line, with the grants a case's header line would give it (R7).</summary>
+    private static List<(string Id, int Line)> ErrorsSeeingStd(string program, string grants = "") =>
+        CheckSeeingStd(program, grants: grants).Diagnostics.Sorted.Select(d => (d.Id, d.Line)).ToList();
+
+    [Fact]
+    public void The_block_reads_the_crash_with_its_reason_place_and_chain()
+    {
+        // U30: `c` is a `Crashed<R>`, whose `Reason` is what the child's code can throw and the runtime's error type, its `Place` the file
+        // and the line, its `Chain` the chain's ID (section 5; S4 of comment 6907441402, assumed)
+        Assert.Empty(ErrorsSeeingStd(Thrower + "w = spawn Worker() on crash (c) {\n    match c.Reason {\n        Lost l => print(l.Code)\n        RuntimeError e => print(e.Detail)\n    }\n\n    print(c.Place.File)\n    print(c.Place.Line)\n    print(c.Chain)\n    restart\n}\nprint(w.Get())\n"));
+
+        // the Reason holds both: a `match` that leaves out the child's own type, or the runtime's, is not exhaustive
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], ErrorsSeeingStd(Thrower + "w = spawn Worker() on crash (c) {\n    match c.Reason {\n        RuntimeError e => print(e.Detail)\n    }\n\n    stop\n}\nprint(w.Get())\n"));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], ErrorsSeeingStd(Thrower + "w = spawn Worker() on crash (c) {\n    match c.Reason {\n        Lost l => print(l.Code)\n    }\n\n    stop\n}\nprint(w.Get())\n"));
+
+        // a child that throws nothing of its own has the runtime's error type alone as its Reason
+        Assert.Empty(ErrorsSeeingStd("actor Quiet {\n    pub int Get() => 1\n}\n\nq = spawn Quiet() on crash (c) {\n    print(c.Reason.Detail)\n    stop\n}\nprint(q.Get())\n"));
+
+        // U30: the block names the runtime's error type and its kinds, which every file sees (W1), and a file's own type of that name is
+        // `redeclared` (V9)
+        Assert.Empty(ErrorsSeeingStd("actor Quiet {\n    pub int Get() => 1\n}\n\nq = spawn Quiet() on crash (c) {\n    if c.Reason.Kind == RuntimeKind.Overflow {\n        stop\n    }\n\n    restart\n}\nprint(q.Get())\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 1)], ErrorsSeeingStd("data RuntimeError(int Code)\n\nprint(1)\n"));
+    }
+
+    [Theory]
+    [InlineData(11, "w = spawn Worker() on crash (c) {\n    print(c.Chain)\n}\nprint(w.Get())\n")]
+    [InlineData(11, "w = spawn Worker() on crash (c) {\n    if c.Place.Line > 1 {\n        restart\n    }\n}\nprint(w.Get())\n")]
+    [InlineData(11, "w = spawn Worker() on crash (c) {\n    match c.Reason {\n        Lost l => print(l.Code)\n        RuntimeError e => escalate\n    }\n}\nprint(w.Get())\n")]
+    public void A_path_of_the_block_that_decides_nothing_is_missing_return(int line, string program)
+    {
+        // U29: each path of the block ends with `restart`, `stop`, `escalate` or a `throw`, and one that ends with none is `missing-return`,
+        // as for a lambda whose path ends with no value (F3; issue 519, comment 6919351399, "missing-return error")
+        Assert.Equal([(ErrorIds.MissingReturn, line)], ErrorsSeeingStd(Thrower + program));
+    }
+
+    [Theory]
+    [InlineData("w = spawn Worker() on crash (c) {\n    if c.Place.Line > 1 {\n        restart\n    } else {\n        escalate\n    }\n}\nprint(w.Get())\n")]
+    [InlineData("w = spawn Worker() on crash (c) {\n    match c.Reason {\n        Lost l => stop\n        RuntimeError e => throw e\n    }\n}\nprint(w.Get())\n")]
+    [InlineData("w = spawn Worker() on crash (c) {\n    throw Lost(2)\n}\nprint(w.Get())\n")]
+    [InlineData("w = spawn Worker() on crash (c) {\n    restart = 1\n    print(restart)\n    f = () => {\n        stop = 2\n        print(stop)\n    }\n    f()\n    escalate\n}\nprint(w.Get())\n")]
+    public void Each_path_of_the_block_decides_or_throws(string program)
+    {
+        // U29: a decision ends its path, as `return` does; a throw ends it too, the supervisor's own crash (U32); before `=` and inside a
+        // lambda in the block the words are names (U6)
+        Assert.Empty(ErrorsSeeingStd(Thrower + program));
+    }
+
+    [Fact]
+    public void The_block_at_spawn_reads_the_supervisor_and_takes_locals_by_value()
+    {
+        // U31: a block at `spawn` reads and assigns the fields of the actor whose code spawns, as a message of it, and takes the locals it
+        // names by value, as a lambda does (F15; S7 of comment 6907441402, assumed)
+        var boss = "actor Boss {\n    mut int crashes = 0\n\n    pub void Go() {\n        n = 1\n        w = spawn Worker() on crash (c) {\n            crashes = crashes + n\n            stop\n        }\n        print(w.Get())\n    }\n\n    pub int Crashes() => crashes\n}\n\nb = spawn Boss()\nb.Go()\nprint(b.Crashes())\n";
+        Assert.Empty(ErrorsSeeingStd(Thrower + boss));
+        Assert.Equal([(ErrorIds.CaptureAssign, 13)], ErrorsSeeingStd(Thrower + "mut n = 1\nw = spawn Worker() on crash (c) {\n    n = n + 1\n    stop\n}\nprint(w.Get())\nprint(n)\n"));
+    }
+
+    [Fact]
+    public void The_block_after_an_actor_s_name_reads_c_and_what_a_top_level_function_reads()
+    {
+        // U31: the type's block reads `c` and what the body of a top-level function reads, no field of the actor and no top-level variable
+        // (S6 of comment 6907441402, assumed)
+        var own = "data Lost(int Code)\n\nint Twice(int n) => n * 2\n\nactor Worker on crash (c) {\n    print(Twice(c.Place.Line))\n    restart\n} {\n    pub int Get() => 1\n}\n\nw = spawn Worker()\nprint(w.Get())\n";
+        Assert.Empty(ErrorsSeeingStd(own));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], ErrorsSeeingStd("actor Worker on crash (c) {\n    print(count)\n    restart\n} {\n    mut int count = 0\n\n    pub int Get() => count\n}\n\nw = spawn Worker()\nprint(w.Get())\n"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], ErrorsSeeingStd("actor Worker on crash (c) {\n    print(k)\n    restart\n} {\n    pub int Get() => 1\n}\n\nk = 1\nw = spawn Worker()\nprint(w.Get() + k)\n"));
+        Assert.Equal([(ErrorIds.MissingReturn, 1)], ErrorsSeeingStd("actor Worker on crash (c) {\n    print(c.Chain)\n} {\n    pub int Get() => 1\n}\n\nw = spawn Worker()\nprint(w.Get())\n"));
+    }
+
+    [Fact]
+    public void A_reason_the_crossing_copy_does_not_copy_is_not_supported()
+    {
+        // U30 with U12: the copy that brings the child's throw into the supervisor's heap copies what crosses; a class of std/ is the build's
+        // limit there, as at a message's argument
+        var (diagnostics, _) = CheckSeeingStd("actor Worker {\n    pub int Get() => 1\n\n    pub void Fail() {\n        throw HttpHeaders()\n    }\n}\n\nw = spawn Worker() on crash (c) {\n    stop\n}\nprint(w.Get())\n");
+        var only = Assert.Single(diagnostics.Items);
+        Assert.False(only.IsError);
+        Assert.Equal(9, only.Line);
+        Assert.EndsWith("(U30, U12)", only.Message);
+
+        // the positive control: a child whose throw crosses
+        Assert.Empty(ErrorsSeeingStd(Thrower + "w = spawn Worker() on crash (c) {\n    stop\n}\nprint(w.Get())\n"));
+    }
+
+    [Fact]
+    public void A_reason_that_grows_by_what_the_blocks_read_is_not_supported()
+    {
+        // U30: a block that throws its own `c`, whose child is the actor that spawns it, adds a `Crashed` of the `Reason` it reads to that
+        // `Reason` at each reading, which settles at none; the program is read five times, the first and four more, and the block is `not
+        // supported`, its message naming the five
+        var (diagnostics, _) = CheckSeeingStd("actor A {\n    pub void Go() {\n        a = spawn A() on crash (c) {\n            throw c\n        }\n\n        send a.Go()\n    }\n}\n\nsend spawn A().Go()\n");
+        var only = Assert.Single(diagnostics.Items);
+        Assert.False(only.IsError);
+        Assert.Equal(3, only.Line);
+        Assert.EndsWith("(U30)", only.Message);
+        Assert.Matches(@"\b5\b", only.Message);
+
+        // the positive control: a block that throws a value of its own settles at the second reading
+        Assert.Empty(ErrorsSeeingStd("data Again(int N)\n\nactor A {\n    pub void Go() {\n        a = spawn A() on crash (c) {\n            throw Again(1)\n        }\n\n        send a.Go()\n    }\n}\n\nsend spawn A().Go()\n"));
+    }
+
+    [Fact]
+    public void A_reason_that_holds_an_actors_reference_settles_and_its_arm_matches_it()
+    {
+        // U30: a child that throws a reference to an actor has that actor's type in its `Reason`, the same type at every reading, so that
+        // the readings settle and the block's arm of the type matches it (the reading of 558's round at the cap, `Translated`)
+        const string Throwing = "actor Other {\n    pub int Ping() => 1\n}\n\nactor Worker {\n    pub void Fail() {\n        o = spawn Other()\n        throw o\n    }\n}\n\n";
+        Assert.Empty(ErrorsSeeingStd(Throwing + "w = spawn Worker() on crash (c) {\n    stop\n}\nsend w.Fail()\n"));
+        Assert.Empty(ErrorsSeeingStd(Throwing + "w = spawn Worker() on crash (c) {\n    match c.Reason {\n        Other o => print(o.Ping())\n        RuntimeError e => print(e.Kind)\n    }\n\n    stop\n}\nsend w.Fail()\n"));
+    }
+
+    /// <summary>A child, <c>Mid</c>, whose block of the crash of its own child throws an <c>EInner</c> (U32), and the line the program after it starts at, 19.</summary>
+    private const string Middle = "data EInner(int Code)\n\nactor Grand {\n    pub void Fail() {\n        throw \"grand fails\"\n    }\n}\n\nactor Mid {\n    pub void Go() {\n        g = spawn Grand() on crash (c) {\n            throw EInner(3)\n        }\n\n        send g.Fail()\n    }\n}\n\n";
+
+    [Fact]
+    public void A_block_whose_errors_stand_on_a_reason_not_yet_settled_is_read_again_until_it_settles()
+    {
+        // U30, U32: `Mid`'s `Reason` gains `EInner` from the body of its block, which the first reading leaves out, so the second reading
+        // reads the top-level block's arm `EInner e` against a `Reason` without it; a reading whose errors stand in blocks alone is read
+        // again, and what is reported is the reading's where the `Reason`s settle: none here
+        Assert.Empty(ErrorsSeeingStd(Middle + "m = spawn Mid() on crash (c) {\n    match c.Reason {\n        EInner e => print(e.Code)\n        string s => print(s)\n        RuntimeError e => print(e.Kind)\n    }\n\n    stop\n}\nsend m.Go()\n"));
+
+        // an error of a block that stands where the `Reason`s settle is reported at its line: a `Mid` whose block throws nothing has no
+        // `EInner` in its `Reason`
+        var quiet = Middle.Replace("throw EInner(3)", "stop", StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.TypeMismatch, 21)], ErrorsSeeingStd(quiet + "m = spawn Mid() on crash (c) {\n    match c.Reason {\n        EInner e => print(e.Code)\n        string s => print(s)\n        RuntimeError e => print(e.Kind)\n    }\n\n    stop\n}\nsend m.Go()\n"));
+
+        // a block whose body holds an error is read again without its body in the sets, which read no part of it, and its error is reported
+        Assert.Equal([(ErrorIds.UnknownName, 12)], ErrorsSeeingStd(Thrower + "w = spawn Worker() on crash (c) {\n    throw Nothing(1)\n}\nprint(w.Get())\n"));
+
+        // an error outside the blocks ends the readings as it did, and is reported at its line
+        Assert.Contains((ErrorIds.TypeMismatch, 29), ErrorsSeeingStd(Middle + "m = spawn Mid() on crash (c) {\n    match c.Reason {\n        EInner e => print(e.Code)\n        string s => print(s)\n        RuntimeError e => print(e.Kind)\n    }\n\n    stop\n}\nsend m.Go()\nint k = \"no\"\n"));
+    }
+
+    [Theory]
+    [InlineData("class Box(int N)\n\nactor A {\n    pub void Take(Box b) {\n        print(b.N)\n    }\n}\n\na = spawn A()\nsend a.Take(Box(1))\n")]
+    [InlineData("class Box(int N)\n\nactor A {\n    pub Box Make() => Box(1)\n}\n\na = spawn A()\nprint(a.Make().N)\n")]
+    [InlineData("actor A {\n    pub void Run((int) => int f) {\n        print(f(1))\n    }\n}\n\na = spawn A()\nsend a.Run(n => n)\n")]
+    [InlineData("class Box(int N)\n\ndata Pair(Box B)\n\nactor A {\n    pub void Take(Pair p) {\n        print(p.B.N)\n    }\n}\n\na = spawn A()\nsend a.Take(Pair(Box(1)))\n")]
+    [InlineData("class Box(int N)\n\nactor A(Box B) {\n}\n")]
+    [InlineData("class Box(int N)\n\nactor A {\n    pub void Go() {\n        send Take(Box(1))\n    }\n\n    void Take(Box b) {\n        print(b.N)\n    }\n}\n")]
+    [InlineData("class Cell(mut int N)\n\nclass Box(weak Cell? C)\n\nactor A {\n    pub void Take(Box b) {\n        print(b.C == null)\n    }\n}\n\nc = Cell(1)\na = spawn A()\nsend a.Take(copy Box(c))\nprint(c.N)\n")]
+    [InlineData("class Box(mut int N)\n\nactor A(Box B) {\n    pub int Get() => B.N\n}\n\nb = Box(1)\na = spawn A(copy b)\nprint(a.Get())\n")]
+    [InlineData("actor A {\n    pub void Take(int n) {\n        print(n)\n    }\n}\n\na = spawn A()\nk = 2\nsend a.Take(copy 1)\nsend a.Take(copy k)\n")]
+    [InlineData("class Box(int N)\n\nclass Node(weak Box? B)\n\nactor A {\n    pub void Take(Node d) {\n        print(d.B == null)\n    }\n}\n\nb = Box(1)\na = spawn A()\nsend a.Take(Node(b))\nprint(b.N)\n")]
+    public void What_section_6_lets_cross_crosses(string program)
+    {
+        // U12: an immutable class instance, as an argument, a result or a constructor's argument, a lambda whose captures cross, a data value
+        // that holds an immutable instance, in a message through a reference and in a `send` of the actor's own method (U11); a mutable
+        // instance after `copy`, one a weak reference reaches among them, which points at the copy's target (the owner, 2026-11-15, #519,
+        // comment 6896192351, Q3); `copy` before a value that crosses with no word, a number among them (U12); a weak reference to an
+        // immutable instance, with no word
+        Assert.Empty(Errors(program));
+    }
+
+    [Fact]
+    public void A_mut_parameter_of_a_message_is_mut_in_message()
+    {
+        // U9: a method called through a reference, waiting or sent (Q6 of issue 519, comment 6866132292); U11: a `send` of the actor's own
+        // method, U11's assumed reading of Q6; a direct call of its own method takes the place, as a class's does (U10)
+        const string Bump = "actor A {\n    pub void Bump(mut int n) {\n        n = n + 1\n    }\n}\n\na = spawn A()\nmut x = 1\n";
+        Assert.Equal([(ErrorIds.MutInMessage, 9)], Errors(Bump + "a.Bump(mut x)\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 9)], Errors(Bump + "send a.Bump(mut x)\nprint(x)\n"));
+        Assert.Equal([(ErrorIds.MutInMessage, 4)], Errors("actor A {\n    pub void Go() {\n        mut x = 1\n        send Bump(mut x)\n        print(x)\n    }\n\n    void Bump(mut int n) {\n        n = n + 1\n    }\n}\n"));
+        Assert.Empty(Errors("actor A {\n    pub void Go() {\n        mut x = 1\n        Bump(mut x)\n        print(x)\n    }\n\n    void Bump(mut int n) {\n        n = n + 1\n    }\n}\n"));
+    }
+
+    [Fact]
+    public void A_pub_field_or_a_pub_property_of_an_actor_is_actor_field_public()
+    {
+        // U8: nothing outside an actor reaches its state (Q4 of issue 519, comment 6866132292); a field and a property without `pub` are the
+        // actor's own, as a method without `pub` is (U9)
+        Assert.Equal([(ErrorIds.ActorFieldPublic, 2)], Errors("actor A {\n    pub int x = 1\n}\n"));
+        Assert.Equal([(ErrorIds.ActorFieldPublic, 2)], Errors("actor A {\n    pub int X => 1\n}\n"));
+        Assert.Equal([(ErrorIds.ActorFieldPublic, 3)], Errors("actor A {\n    mut int count = 0\n    pub mut int total = 0\n\n    pub int Get() => count + total\n}\n\na = spawn A()\nprint(a.Get())\n"));
+
+        // In an actor the build does not read, the language's error in place of the build's `not supported` (U1, U16; compiler/README.md)
+        Assert.Equal([(ErrorIds.ActorFieldPublic, 2)], Errors("actor A<T> {\n    pub int x = 1\n}\n"));
+        Assert.Equal([(ErrorIds.ActorFieldPublic, 2)], Errors("actor A<T> {\n    pub int X => 1\n}\n"));
+        Assert.Empty(Errors("actor A {\n    int x = 1\n\n    int Twice => x * 2\n\n    pub int Get() => Twice\n}\n\na = spawn A()\nprint(a.Get())\n"));
+    }
+
+    [Theory]
+    [InlineData("List<Counter> xs = []\nprint(xs.Count)\n")]
+    [InlineData("int Zero(List<Counter> xs) {\n    return 0\n}\n\nprint(Zero([]))\n")]
+    [InlineData("Counter? c = null\nprint(c == null)\n")]
+    [InlineData("c = spawn Counter()\nxs = [c]\nprint(xs.Count)\n")]
+    [InlineData("c = spawn Counter()\nf = (Counter d) => d\nprint(f(c).Get())\n")]
+    [InlineData("T Same<T>(T x) => x\n\nc = spawn Counter()\nprint(Same(c).Get())\n")]
+    [InlineData("data Holder(Counter C)\n\nh = Holder(spawn Counter())\nprint(h.C.Get())\n")]
+    [InlineData("class Holder(Counter C)\n\nh = Holder(spawn Counter())\nprint(h.C.Get())\n")]
+    [InlineData("actor B {\n    pub void Take(List<Counter> cs, Map<Counter, int> m) {\n        send cs[0].Add(m[cs[0]] ?? 0)\n    }\n}\n\nc = spawn Counter()\nmut counts = Map<Counter, int>()\ncounts[c] = 1\nb = spawn B()\nb.Take([c], counts)\nprint(c.Get())\n")]
+    public void An_actors_reference_stands_inside_another_type(string program)
+    {
+        // U12: a reference crosses, alone and inside a list, a `?`, a function type, a type argument, a map's key (the owner, 2026-11-14,
+        // #519, comment 6880404917, Q10), a field of a class or a data type, and inside a message's argument
+        Assert.Empty(Errors(ActorCounter + program));
+    }
+
+    [Fact]
+    public void A_mutable_instance_crosses_with_a_word_alone()
+    {
+        // U12: `send-needs-word` at the argument, through a reference, in a `send` and at `spawn` of a constructor's argument, the argument named
+        // in the text, by section 6's assumed point that each new compile error's text names its id, the argument and the fix in one line
+        // (E2 holds a corpus case to an error's id and line, and this is no case), and `copy` before each makes it cross (the owner, 2026-11-15, #519, comment 6896192351, Q6), and `move` before each makes it cross too
+        // (`corpus/actors/move-mutable.kz`), `move-reachable` and `move-at-call` where it cannot
+        const string Box = "class Box(mut int N)\n\nactor A(Box B) {\n    pub void Take(Box b) {\n        print(b.N)\n    }\n}\n\nitem = Box(1)\n";
+        Assert.Equal([(ErrorIds.SendNeedsWord, 10)], Errors(Box + "a = spawn A(item)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 11)], Errors(Box + "a = spawn A(copy item)\na.Take(item)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 11)], Errors(Box + "a = spawn A(copy item)\nsend a.Take(item)\n"));
+        Assert.Empty(Errors(Box + "a = spawn A(copy item)\na.Take(copy item)\nsend a.Take(copy Box(2))\n"));
+        Assert.Contains("`item`", ErrorText(Box + "a = spawn A(item)\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_result_that_reaches_a_mutable_instance_or_an_interfaces_value_is_send_needs_word_at_the_call()
+    {
+        // U12 (the owner, 2026-11-15, #519, comment 6896192351, Q4, "Rust: send-needs-word"): no word stands at a result, so a call that waits
+        // and gives a mutable instance, an interface's value or a list of either is `send-needs-word` at the line of the call; an immutable
+        // instance crosses back
+        const string A = "interface I {\n}\n\nclass Box(mut int N) : I\n\nclass Label(string Text)\n\nactor A {\n    pub Box Make() => Box(1)\n\n    pub I Face() => Box(2)\n\n    pub List<Box> All() => [Box(3)]\n\n    pub Label Name() => Label(\"a\")\n}\n\nvoid Keep(I x) {\n}\n\na = spawn A()\n";
+        Assert.Equal([(ErrorIds.SendNeedsWord, 22)], Errors(A + "print(a.Make().N)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 22)], Errors(A + "Keep(a.Face())\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 23)], Errors(A + "print(\n    a.All().Count)\n"));
+        Assert.Empty(Errors(A + "print(a.Name().Text)\n"));
+
+        // a function value as a result, read by its written type (comment 6896192351, Q5), and a `send` of such a method, which drops no
+        // result (U6)
+        Assert.Equal([(ErrorIds.SendNeedsWord, 6)], Errors("actor A {\n    pub () => int Job() => () => 1\n}\n\na = spawn A()\nf = a.Job()\nprint(f())\n"));
+        Assert.Equal([(ErrorIds.SendResult, 6)], Errors("actor A {\n    pub () => int Job() => () => 1\n}\n\na = spawn A()\nsend a.Job()\n"));
+    }
+
+    [Fact]
+    public void A_function_value_crosses_where_the_checker_sees_its_lambda()
+    {
+        // U12 (the owner, 2026-11-15, #519, comment 6896192351, Q5, "By written type"): a lambda that is the argument itself or bound to an
+        // immutable local variable of the same function, whose captures cross, cross; a lambda that captures a mutable
+        // instance, with a word or none, one bound to a `mut` variable and a parameter of a function type are `send-needs-word`
+        const string Run = "class Box(mut int N)\n\nactor A {\n    pub void Run(() => int job) {\n        print(job())\n    }\n}\n\nint Two() => 2\n\na = spawn A()\nk = 1\nb = Box(1)\n";
+        Assert.Empty(Errors(Run + "a.Run(() => k)\nf = () => k + 1\na.Run(f)\nprint(b.N + Two())\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 14)], Errors(Run + "a.Run(() => b.N + k)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 14)], Errors(Run + "a.Run(copy () => b.N + k)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 15)], Errors(Run + "f = () => b.N + k\na.Run(f)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 15)], Errors(Run + "mut f = () => k\na.Run(f)\nf = () => 3\nprint(f() + b.N)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 15)], Errors(Run + "void Pass(A target, () => int g) {\n    target.Run(g)\n}\n\nPass(a, () => b.N + k)\n"));
+
+        // a field, an item and the value of a `match` are read by their written type too, whatever lambda they hold, a field written `move`
+        // among them, the word changing nothing
+        const string Held = "class Holder(() => int F)\n\nactor A {\n    pub void Run(() => int job) {\n        print(job())\n    }\n}\n\na = spawn A()\nk = 1\n";
+        Assert.Equal([(ErrorIds.SendNeedsWord, 12)], Errors(Held + "h = Holder(() => k)\na.Run(h.F)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 12)], Errors(Held + "h = Holder(() => k)\na.Run(move h.F)\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 12)], Errors(Held + "List<() => int> fs = [() => k]\na.Run(fs[0])\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 11)], Errors(Held + "a.Run(match k > 0 {\n    true => () => k\n    false => () => 2\n})\n"));
+    }
+
+    [Fact]
+    public void A_map_whose_keys_reach_a_class_instance_crosses_as_its_keys_and_values_do()
+    {
+        // U12 (the owner, 2026-11-16, #519, comment 6923513534, "Rehash each key (Recommended)"): the copy hashes each key again, so such a
+        // map is no limit of the build: it crosses with `copy` where its keys hold a `mut` field, with no word where they hold none, and
+        // stands after `copy` at a call that crosses nothing; with no word before keys that hold a `mut` field it is `send-needs-word`
+        const string Take = "class Box(mut int N)\nclass Tag(string Name)\n\nactor A {\n    pub void Take(Map<Box, int> m, Map<Tag, int> t) {\n        print(m.Count + t.Count)\n    }\n}\n\nint Count(Map<Box, int> m) => m.Count\n\na = spawn A()\n";
+        Assert.Empty(Errors(Take + "send a.Take(copy Map<Box, int>(), Map<Tag, int>())\nprint(Count(copy Map<Box, int>()))\n"));
+        Assert.Equal([(ErrorIds.SendNeedsWord, 13)], Errors(Take + "send a.Take(Map<Box, int>(), Map<Tag, int>())\n"));
+    }
+
+    [Fact]
+    public void What_this_build_does_not_make_cross_is_not_supported()
+    {
+        // U12: a hasher, a handle of section 12; `copy` at a plain call of a function value and of an interface's value, which no word makes
+        // cross; an instance of a class of `std/`, whose classes the walk of the file's classes does not hold
+        // (knowledge/a-class-of-std-is-no-class-of-the-file.md)
+        NotSupportedAt(8, "U12", "actor A {\n    pub void Take(Sha256 h) {\n        print(1)\n    }\n}\n\na = spawn A()\nsend a.Take(Sha256.New())\n");
+        // beside a later argument's `mut-in-message`, an error of the language, which the build's limit does not hide (E1, U16)
+        Assert.Equal([(ErrorIds.MutInMessage, 9)], Errors("actor A {\n    pub void Take(Sha256 h, mut int n) {\n        n = 1\n    }\n}\n\na = spawn A()\nmut x = 1\nsend a.Take(Sha256.New(), mut x)\nprint(x)\n"));
+        NotSupportedAt(5, "U12", "void Call(() => int f) {\n    print(f())\n}\n\nCall(copy () => 1)\n");
+        NotSupportedAt(10, "U12", "interface I {\n}\n\nclass Box(int N) : I\n\nvoid Keep(I x) {\n}\n\nI y = Box(1)\nKeep(copy y)\n");
+        var (diagnostics, _) = CheckSeeingStd("actor A {\n    pub void Take(HttpHeaders h) {\n        print(h.Get(\"a\") ?? \"\")\n    }\n}\n\na = spawn A()\nsend a.Take(HttpHeaders())\n");
+        var only = Assert.Single(diagnostics.Sorted);
+        Assert.False(only.IsError, only.ToString());
+        Assert.Equal(8, only.Line);
+        Assert.EndsWith("(U12)", only.Message, StringComparison.Ordinal);
+
+        // after `move` the limit stands for a handle, a hasher, a command and a child process, whose copy would share the sender's block by
+        // its count, held in the value, in a lambda's capture or in a field of a class of `std/`, `HttpRequest`'s body; it is set aside for
+        // an instance of a class of `std/` that holds none of them, which the copy brings whole into the receiver's heap
+        const string Give = "actor A {\n    pub void Take(@ x) {\n        print(1)\n    }\n}\n\nvoid Give(A a, move @ x) {\n    send a.Take(move x)\n}\n";
+        NotSupportedAt(8, "U12", Give.Replace("@", "File", StringComparison.Ordinal));
+        NotSupportedAt(8, "U12", Give.Replace("@", "Sha256", StringComparison.Ordinal));
+        NotSupportedAt(8, "U12", Give.Replace("@", "Command", StringComparison.Ordinal));
+        NotSupportedAt(8, "U12", Give.Replace("@", "ChildProcess", StringComparison.Ordinal));
+        NotSupportedAt(8, "U12", "actor A {\n    pub void Run(() => string f) {\n        print(f())\n    }\n}\n\nvoid Give(A a, move Sha256 h) {\n    send a.Run(move () => \"{h}\")\n}\n");
+        var (request, _) = CheckSeeingStd(Give.Replace("@", "HttpRequest", StringComparison.Ordinal));
+        var refused = Assert.Single(request.Sorted);
+        Assert.False(refused.IsError, refused.ToString());
+        Assert.Equal(8, refused.Line);
+        Assert.EndsWith("(U12)", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(CheckSeeingStd(Give.Replace("@", "HttpHeaders", StringComparison.Ordinal)).Diagnostics.Items);
+
+        // the walk reads a list's items, a map's keys and values, a union's cases, a `?` among them, a data value's fields, a type argument
+        // a data value met before holds, a class of the file's fields and a weak reference's target, in a list, since no parameter is
+        // written `weak`
+        NotSupportedAt(8, "U12", Give.Replace("@", "List<File>", StringComparison.Ordinal));
+        NotSupportedAt(8, "U12", Give.Replace("@", "Map<string, Sha256>", StringComparison.Ordinal));
+        NotSupportedAt(8, "U12", Give.Replace("@", "Map<Keeper, int>", StringComparison.Ordinal) + "\nclass Keeper(mut File F)\n"); // a key compared by identity (K4)
+        NotSupportedAt(8, "U12", Give.Replace("@", "File?", StringComparison.Ordinal));
+        NotSupportedAt(8, "U12", Give.Replace("@", "Holder", StringComparison.Ordinal) + "\ndata Holder(File F)\n");
+        NotSupportedAt(8, "U12", Give.Replace("@", "Wrap<Wrap<File>>", StringComparison.Ordinal) + "\ndata Wrap<T>(T A)\n");
+        NotSupportedAt(8, "U12", Give.Replace("@", "Keeper", StringComparison.Ordinal) + "\nclass Keeper(File F)\n");
+        NotSupportedAt(8, "U12", Give.Replace("@", "List<weak Keeper?>", StringComparison.Ordinal) + "\nclass Keeper(File F)\n");
+
+        // a value of a type parameter, read on its function's text, is the limit after `move` too, since the copy of the function for a
+        // `Sha256` or a `File` would share the sender's block (probed: the sender's crash and restart, then the receiver's call of the
+        // lambda, ended with exit 139 under the fenced allocator): captured by a lambda of a message, held in a list a lambda captures,
+        // and captured by a lambda among a `spawn`'s arguments; a lambda that captures no such value crosses
+        const string Generic = "actor A {\n    pub void Run(() => int f) {\n        print(f())\n    }\n}\n\nint One<T>(T x) => 1\n\n";
+        NotSupportedAt(10, "U12", Generic + "void Give<T>(A a, move T x) {\n    send a.Run(move () => One(x))\n}\n");
+        NotSupportedAt(11, "U12", Generic + "void Give<T>(A a, move T x) {\n    xs = [x]\n    send a.Run(move () => xs.Count)\n}\n");
+        NotSupportedAt(13, "U12", Generic + "actor B(() => int F) {\n}\n\nvoid Start<T>(move T x) {\n    b = spawn B(move () => One(x))\n    print(b)\n}\n");
+        Clean(Generic + "void Give<T>(A a, T x) {\n    n = One(x)\n    send a.Run(move () => n)\n}\n");
+    }
+
+    [Fact]
+    public void An_actors_reference_has_a_text_and_compares_by_the_actor()
+    {
+        // U2: `print`, an interpolation, `==` and `!=` of two references to actors of one type (Q10 of issue 519, comment 6866132292); two
+        // actors' types are type-mismatch, as two classes that no base joins are (T18, U2)
+        Assert.Empty(Errors(ActorCounter + "c = spawn Counter()\nd = spawn Counter()\nprint(c)\nprint(\"{c} and {d}\")\nprint(c == c)\nprint(c != d)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 18)], Errors(ActorCounter + "actor Other {\n}\n\nc = spawn Counter()\no = spawn Other()\nprint(c == o)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 14)], Errors(ActorCounter + "c = spawn Counter()\nprint(c == 1)\n"));
+    }
+
+    [Fact]
+    public void A_log_call_inside_an_actor_is_checked_as_one_outside_it()
+    {
+        // P8: a log call stands in an actor's method as in a class's (section 12, the owner, 2026-11-27, #274, comment 7216348897), its
+        // template's holes, a field of the actor among them, and its level checked as anywhere else
+        Assert.Empty(Errors("actor A {\n    int n = 1\n\n    pub void Go(int k) {\n        Log.Information(\"go {k} {n}\")\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.UnknownName, 3)], Errors("actor A {\n    pub void Go() {\n        Log.Notice(\"go\")\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.UnknownName, 3)], Errors("actor A {\n    pub void Go() {\n        Log.Information(\"go {missing}\")\n    }\n}\n"));
+    }
+
+    [Fact]
+    public void This_as_a_value_inside_an_actor_is_its_own_reference()
+    {
+        // U10: `this` as a value inside an actor is its reference, of the actor's type (Q7 of issue 519, comment 6866132292), which a message
+        // takes as any reference (U12); before a member it reads the actor's own state
+        Assert.Empty(Errors("actor A {\n    int n = 1\n\n    pub int Me() => Same(this) + this.n\n}\n\nint Same(A a) => 1\n"));
+        Assert.Empty(Errors("actor B {\n    pub void Hello(A from) {\n        send from.Back()\n    }\n}\n\nactor A(B Peer) {\n    pub void Start() {\n        send Peer.Hello(this)\n    }\n\n    pub void Back() {\n        print(this == this)\n    }\n}\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 6)], Errors("class Box(int N)\n\nactor A {\n    int n = 1\n\n    pub Box Me() => this\n}\n"));
+    }
+
+    // ---- the block `attempt { ... }` (U46 to U50) ------------------------------------------------------------------------------
+
+    /// <summary>A function that throws a <c>Bad</c> for a positive argument, and the line the program after it starts at, 11.</summary>
+    private const string Throwing = "data Bad(string Why)\n\nint F(int n) {\n    if n > 0 {\n        throw Bad(\"big\")\n    }\n\n    return n\n}\n\n";
+
+    /// <summary>The one diagnostic of a program that sees <c>std/</c>: <c>not supported</c>, at <paramref name="line"/>, naming <paramref name="rule"/> last.</summary>
+    private static void NotSupportedSeeingStdAt(int line, string rule, string program)
+    {
+        var (diagnostics, _) = CheckSeeingStd(program);
+        var only = Assert.Single(diagnostics.Items);
+        Assert.False(only.IsError, only.Message);
+        Assert.Equal(line, only.Line);
+        Assert.EndsWith($"({rule})", only.Message);
+    }
+
+    [Fact]
+    public void An_attempt_is_the_union_of_its_blocks_value_and_Crashed_read_as_a_calls_union()
+    {
+        // U46 (assumed: T18 of comment 6980152255): a postfix `else` handles the cases its arms name, `Crashed` with no type arguments
+        // naming the case (a reading of the build), and a case it leaves propagates; a written union type keeps the cases; the case passes
+        // through a signature that lists it
+        Assert.Empty(ErrorsSeeingStd(Throwing + "v = attempt { F(1) } else {\n    Crashed c => -1\n}\nprint(v)\n"));
+        Assert.Empty(ErrorsSeeingStd(Throwing + "int | Crashed<Bad | RuntimeError> v = attempt { F(1) }\nmatch v {\n    int n => print(n)\n    Crashed<Bad | RuntimeError> c => print(c.Place.Line)\n}\n"));
+        Assert.Empty(ErrorsSeeingStd(Throwing + "int | Crashed<Bad | RuntimeError> Read(int n) {\n    v = attempt { F(n) }\n    return v\n}\n\nr = Read(1) else {\n    Crashed<Bad | RuntimeError> c => 0\n}\nprint(r)\n"));
+
+        // with no `else` and no written type it propagates: the top-level code has no caller to pass it to (O9), and a function whose
+        // signature lists no case beside its success cannot let it leave (O3)
+        Assert.Equal([(ErrorIds.UnlistedCase, 11)], ErrorsSeeingStd(Throwing + "v = attempt { F(1) }\nprint(v)\n"));
+        Assert.Equal([(ErrorIds.UnlistedCase, 12)], ErrorsSeeingStd(Throwing + "int Read(int n) {\n    v = attempt { F(n) }\n    return v\n}\n\nprint(Read(1))\n"));
+
+        // every file sees `Crashed`, so that a signature names it (a reading of the build), and a file's own type of that name is
+        // `redeclared` (V9)
+        Assert.Equal([(ErrorIds.Redeclared, 1)], ErrorsSeeingStd("data Crashed(int Code)\n\nprint(1)\n"));
+    }
+
+    [Fact]
+    public void The_reason_of_an_attempt_is_what_its_block_can_throw_and_the_runtimes_error_type()
+    {
+        // U46 (assumed: the small defaults of comment 6980152255): a `match` on the `Reason` that leaves out the type the block's code throws,
+        // or the runtime's error type, is not exhaustive
+        const string arms = "v = attempt { F(1) } else {\n    Crashed c => {\n        match c.Reason {\n@        }\n\n        -1\n    }\n}\nprint(v)\n";
+        Assert.Empty(ErrorsSeeingStd(Throwing + arms.Replace("@", "            Bad b => print(b.Why)\n            RuntimeError e => print(e.Detail)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 13)], ErrorsSeeingStd(Throwing + arms.Replace("@", "            Bad b => print(b.Why)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.MatchNotExhaustive, 13)], ErrorsSeeingStd(Throwing + arms.Replace("@", "            RuntimeError e => print(e.Detail)\n", StringComparison.Ordinal)));
+
+        // a block whose code throws nothing has the runtime's error type alone as its `Reason`
+        Assert.Empty(ErrorsSeeingStd("v = attempt { 1 } else {\n    Crashed c => {\n        print(c.Reason.Detail)\n        -1\n    }\n}\nprint(v)\n"));
+    }
+
+    [Fact]
+    public void The_block_of_an_attempt_takes_values_and_a_mutable_instance_only_after_copy()
+    {
+        // U47 (assumed: T19 of comment 6980152255): a value and an immutable instance with no word, a mutable instance after `copy`, and one
+        // read bare is `capture-needs-word` at the name
+        const string box = "class Box(mut int N)\nclass Point(int X)\n\nint Get(Box x) => x.N\n\n";
+        Assert.Empty(ErrorsSeeingStd(box + "b = Box(1)\np = Point(2)\nn = 3\nv = attempt { Get(copy b) + p.X + n } else {\n    Crashed c => 0\n}\nprint(v)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], ErrorsSeeingStd(box + "b = Box(1)\nv = attempt {\n    x = 1\n    return b.N + x\n} else {\n    Crashed c => 0\n}\nprint(v)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], ErrorsSeeingStd(box + "b = Box(1)\nv = attempt {\n    x = Get(copy b)\n    return b.N + x\n} else {\n    Crashed c => 0\n}\nprint(v)\n"));
+
+        // a read inside an `attempt` in the block is the inner block's, which reports it once
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 8)], ErrorsSeeingStd(box + "b = Box(1)\nv = attempt {\n    w = attempt { b.N } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"));
+
+        // the text names `copy` and `move`, in the words of a statement of a `parallel` block (Z5; the owner, 2026-12-04, issue 519, comment
+        // 7406725057, AM3, "It names `move` too"), where the build takes `move`; for a variable of a loop and a field of the actor, which the
+        // build takes with `copy` alone (`What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported`), and a
+        // `retry`'s body, which reads `move` as `copy` (AM4), it names `copy` alone
+        var error = Assert.Single(CheckSeeingStd(box + "b = Box(1)\nv = attempt { b.N } else {\n    Crashed c => 0\n}\nprint(v)\n").Diagnostics.Items);
+        Assert.Equal((ErrorIds.CaptureNeedsWord, 7), (error.Id, error.Line));
+        Assert.Contains("only with `copy` before it, for a deep copy, or with `move` before it, which hands it the instance and ends the variable at the block (U47, U12)", error.Message, StringComparison.Ordinal);
+        string[] copyAlone =
+        [
+            box + "for b in [Box(1)] {\n    v = attempt { b.N } else {\n        Crashed c => 0\n    }\n    print(v)\n}\n",
+            box + "actor A {\n    mut Box box = Box(1)\n\n    pub int Go() {\n        v = attempt { box.N } else {\n            Crashed c => 0\n        }\n\n        return v\n    }\n}\n\na = spawn A()\nprint(a.Go())\n",
+            box + "b = Box(1)\nv = retry 2 {\n    b.N\n} else {\n    0\n}\nprint(v)\n",
+        ];
+        foreach (var program in copyAlone)
+        {
+            var only = Assert.Single(CheckSeeingStd(program).Diagnostics.Items);
+            Assert.Equal(ErrorIds.CaptureNeedsWord, only.Id);
+            Assert.EndsWith("only with `copy` before it, for a deep copy (U47, U12)", only.Message, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>The functions of a pointer, of a view and of a value that holds a pointer; the program's next line is 11.</summary>
+    private const string PointerAttempt = "data Slot(long* P)\n\nint Look(long* q) => 1\n\nint Peek(AtomicLong a) => 1\n\nint Use(Slot s) => 1\n\nlong* Give() => null\n\n";
+
+    // U47, U12, R19 (the owner, 2026-11-21, #582, comment 7062996932, Q25 1): a pointer or a view of an atomic type that the block of an
+    // `attempt` takes, at its first read in the block, or that the block's value reaches, at the `attempt`, is `pointer-crosses`, as for a
+    // message's argument and result
+    [Theory]
+    [InlineData("mut long word = 5\nptr = &word\nv = attempt {\n    x = 1\n    return Look(ptr) + x\n} else {\n    Crashed c => 0\n}\nprint(v)\n", 15)] // a pointer the block takes, at its read
+    [InlineData("mut long word = 5\nview = AtomicLong.FromPtr(&word)\nv = attempt { Peek(view) } else {\n    Crashed c => 0\n}\nprint(v)\n", 13)] // a view
+    [InlineData("mut long word = 5\nslot = Slot(&word)\nv = attempt { Use(slot) } else {\n    Crashed c => 0\n}\nprint(v)\n", 13)] // a value that holds one
+    [InlineData("v = attempt { Give() } else {\n    Crashed c => Give()\n}\nprint(v == null)\n", 11)] // the block's value
+    [InlineData("v = attempt { Slot(Give()) } else {\n    Crashed c => Slot(Give())\n}\nprint(Use(v))\n", 11)] // a value that holds one
+    public void A_pointer_or_a_view_that_the_block_of_an_attempt_takes_or_gives_back_is_pointer_crosses(string program, int line) =>
+        Assert.Equal([(ErrorIds.PointerCrosses, line)], ErrorsSeeingStd(PointerAttempt + program, "raw"));
+
+    [Fact]
+    public void A_block_of_an_attempt_that_takes_and_gives_no_pointer_is_read_clean_beside_pointers()
+    {
+        // the positive controls of the rows of `pointer-crosses`: the pointer read outside the block, whose value alone the block takes, and
+        // a block that reads a pointer of its own and gives a `bool`
+        Assert.Empty(ErrorsSeeingStd(PointerAttempt + "mut long word = 5\nptr = &word\nn = Look(ptr)\nv = attempt { n + 1 } else {\n    Crashed c => 0\n}\nprint(v)\n", "raw"));
+        Assert.Empty(ErrorsSeeingStd(PointerAttempt + "v = attempt { Give() == null } else {\n    Crashed c => false\n}\nprint(v)\n", "raw"));
+    }
+
+    [Fact]
+    public void An_assignment_in_the_block_of_an_attempt_of_what_it_takes_is_capture_assign()
+    {
+        // U47 (assumed: T19 of comment 6980152255): a variable around the block, and a field of the actor whose method runs it, which the
+        // block takes by value at its start; reading the field is no error
+        Assert.Equal([(ErrorIds.CaptureAssign, 3)], ErrorsSeeingStd("mut n = 1\nv = attempt {\n    n = 2\n    return n\n} else {\n    Crashed c => 0\n}\nprint(v + n)\n"));
+        const string actor = "actor A {\n    mut int count = 0\n\n    pub int Go() {\n        v = attempt {\n@        } else {\n            Crashed c => 0\n        }\n\n        return v\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
+        Assert.Equal([(ErrorIds.CaptureAssign, 6)], ErrorsSeeingStd(actor.Replace("@", "            count = 1\n            return count\n", StringComparison.Ordinal)));
+        Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "            return count + 1\n", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Return_in_the_block_of_an_attempt_gives_its_value_and_in_an_arm_leaves_the_function()
+    {
+        // U48 (assumed: T20 of comment 6980152255): the block's `return`s give an `int`, its value, as a lambda's do, and the arm's `return`
+        // gives the function's `string`
+        Assert.Empty(ErrorsSeeingStd(Throwing + "string Read(int n) {\n    v = attempt {\n        if n > 1 {\n            return 2\n        }\n\n        return F(n)\n    } else {\n        Crashed c => return \"crashed\"\n    }\n\n    return \"{v}\"\n}\n\nprint(Read(1))\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 8)], ErrorsSeeingStd("int Read(int n) {\n    v = attempt {\n        return \"two\"\n    } else {\n        Crashed c => return 0\n    }\n\n    return v\n}\n\nprint(Read(1))\n"));
+    }
+
+    [Fact]
+    public void A_block_of_an_attempt_that_holds_one_block_alone_gives_that_block_s_value()
+    {
+        // U46 with J4, J14: the block a keyword's use fills, `retry`'s body, stands alone in its template's `attempt`, and a block of one
+        // expression inside gives that expression's value (assumed: the build's reading); a block of more statements gives none. A file
+        // writes no block alone as a statement, so the use of `std/`'s `retry` is what makes one
+        Assert.Empty(ErrorsSeeingStd("v = retry 2 {\n    1\n} else {\n    0\n}\nprint(v)\n"));
+        Assert.Equal([(ErrorIds.Syntax, 1), (ErrorIds.Syntax, 3)], ErrorsSeeingStd("v = retry 2 {\n    print(0)\n    1\n} else {\n    0\n}\nprint(v)\n"));
+    }
+
+    [Fact]
+    public void What_this_build_does_not_bring_into_or_out_of_the_child_of_an_attempt_is_not_supported()
+    {
+        // U47: `this`, a method or a property of the class whose method runs the `attempt`; U46: a block whose value is a union
+        const string actor = "actor A {\n    pub int Get() => 1\n\n    pub int Go() {\n        v = attempt { @ } else {\n            Crashed c => 0\n        }\n\n        return v\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
+        NotSupportedSeeingStdAt(5, "U47", actor.Replace("@", "this.Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(5, "U47", actor.Replace("@", "Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(3, "U46", "int? Maybe() => null\n\nv = attempt { Maybe() } else {\n    Crashed c => 0\n}\nprint(v)\n");
+
+        // U47 with Z5: a `move` in the block of what the build does not hand it, each at the `move`, with a text that names the form: a field
+        // of the actor that runs the `attempt` (the owner, 2026-12-04, issue 519, comment 7406725057, AM2, "`not supported`") and the variable
+        // of a loop, whose list holds the instance too (Z5)
+        const string grow = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\n";
+        (int Line, string Rule, string Text, string Program)[] moves =
+        [
+            (12, "U47", "`move box` of the field `box` of `Shop`, whose code runs the `attempt`, which the block takes by value at its start and this build does not take out of the instance",
+                "actor Shop {\n    mut Cart box = Cart(1)\n\n    pub int Go() {\n        n = attempt { Grow(move box) } else {\n            Crashed c => 0\n        }\n\n        return n\n    }\n}\n\ns = spawn Shop()\nprint(s.Go())\n"),
+            (9, "U47, Z5, U12", "`move cart` of the variable of a loop in the block of an `attempt`, whose list holds the instance too",
+                "for cart in [Cart(1)] {\n    n = attempt { Grow(move cart) } else {\n        Crashed c => 0\n    }\n    print(n)\n}\n"),
+        ];
+        foreach (var (line, rule, text, program) in moves)
+        {
+            NotSupportedSeeingStdAt(line, rule, grow + program);
+            var only = Assert.Single(CheckSeeingStd(grow + program).Diagnostics.Items);
+            Assert.True(only.IsNotSupported, only.ToString());
+            Assert.Contains(text, only.Message, StringComparison.Ordinal);
+
+            // the positive control of each: the same block with `copy` in place of `move`
+            Assert.Empty(ErrorsSeeingStd(grow + program.Replace("(move ", "(copy ", StringComparison.Ordinal)));
+        }
+
+        // V9 before U47: a parameter of a lambda in the block that has a field's name is `redeclared`, as outside an `attempt`, and its
+        // `move` is no `move` of the field; the control is the field's own `move`, the first row of `moves`
+        var lambda = CheckSeeingStd("class Holder(mut int Held) {\n    pub int Run() {\n        v = attempt {\n            f = (move int Held) => Take(move Held)\n            return f(move 3)\n        } else {\n            Crashed c => 0\n        }\n        return v\n    }\n}\n\nint Take(move int n) => n\n\nprint(Holder(1).Run())\n").Diagnostics.Items;
+        Assert.Contains(lambda, d => (d.Id, d.Line) == (ErrorIds.Redeclared, 4));
+        Assert.DoesNotContain(lambda, d => d.IsNotSupported);
+
+        // the positive control: the same actor whose block names a value of its own
+        Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "1", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void The_block_of_an_attempt_takes_a_variable_with_move_and_ends_it_at_the_attempt()
+    {
+        // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM1, "Follow Z5"): `move` of a variable around the block hands the block its instance, for
+        // a parameter written `move`, for one not written so and in a message, and a parameter written `move` of the function around it is
+        // the block's to take; `copy` keeps the variable
+        const string grow = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\nint Count(Cart c) => c.Items\n\n";
+        Assert.Empty(ErrorsSeeingStd(grow + "a = Cart(1)\nb = Cart(2)\nv = attempt { Grow(move a) + Count(move b) } else {\n    Crashed c => 0\n}\nprint(v)\n"));
+        Assert.Empty(ErrorsSeeingStd(grow + "actor Shop {\n    pub int Take(Cart c) => c.Items\n}\n\nshop = spawn Shop()\ncart = Cart(2)\nv = attempt { shop.Take(move cart) } else {\n    Crashed c => 0\n}\nprint(v)\n"));
+        Assert.Empty(ErrorsSeeingStd(grow + "int F(move Cart p) {\n    v = attempt { Grow(move p) } else {\n        Crashed c => 0\n    }\n\n    return v\n}\n\nprint(F(move Cart(1)))\n"));
+        const string after = "cart = Cart(2)\nv = attempt { Grow(@ cart) } else {\n    Crashed c => #\n}\nprint(v + cart.Items)\n";
+        Assert.Empty(ErrorsSeeingStd(grow + after.Replace("@", "copy", StringComparison.Ordinal).Replace("#", "cart.Items", StringComparison.Ordinal)));
+
+        // the variable ends where the block starts: a read after the `attempt`, and in its `else` arm, is `used-after-move`, whose text names
+        // the `move` and the block, and a read of a value that reaches the instance is too (Z5, U12)
+        var moved = after.Replace("@", "move", StringComparison.Ordinal);
+        var error = Assert.Single(CheckSeeingStd(grow + moved.Replace("#", "0", StringComparison.Ordinal)).Diagnostics.Items);
+        Assert.Equal((ErrorIds.UsedAfterMove, 14), (error.Id, error.Line));
+        Assert.Equal("`cart` is used after `move cart` at line 11, in the block of an `attempt`, which takes `cart` where the block starts; `copy` in place of `move` keeps `cart`, or `cart` is assigned again before this use (U47, U12)", error.Message);
+        Assert.Equal([(ErrorIds.UsedAfterMove, 12)], ErrorsSeeingStd(grow + "cart = Cart(2)\nv = attempt { Grow(move cart) } else {\n    Crashed c => cart.Items\n}\nprint(v)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 18)], ErrorsSeeingStd(grow + "class Holder(Cart C)\n\ncart = Cart(2)\nholder = Holder(cart)\nv = attempt { Grow(move cart) } else {\n    Crashed c => 0\n}\nprint(v)\nprint(holder.C.Items)\n"));
+
+        // a loop around the `attempt` reaches the `move` of an earlier round, and a read in the block before the `move` is `capture-needs-word`
+        Assert.Equal([(ErrorIds.UsedAfterMove, 12)], ErrorsSeeingStd(grow + "cart = Cart(2)\nfor i in 0..<2 {\n    n = attempt { Grow(move cart) } else {\n        Crashed c => 0\n    }\n    print(n + i)\n}\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 12)], ErrorsSeeingStd(grow + "cart = Cart(2)\nn = attempt {\n    x = cart.Items\n    return Grow(move cart) + x\n} else {\n    Crashed c => 0\n}\nprint(n)\n"));
+
+        // a parameter not written `move` is the caller's: `move-reachable`, whose text names the block (U12)
+        error = Assert.Single(CheckSeeingStd(grow + "int F(Cart p) {\n    v = attempt { Grow(move p) } else {\n        Crashed c => 0\n    }\n\n    return v\n}\n\nprint(F(Cart(1)))\n").Diagnostics.Items);
+        Assert.Equal((ErrorIds.MoveReachable, 11), (error.Id, error.Line));
+        Assert.Equal("`move p` cannot hand the block of an `attempt` what it names: `p` is a parameter not written `move`, which the function's caller still holds; `copy` in place of `move` gives the block a copy (U47, U12)", error.Message);
+    }
+
+    [Fact]
+    public void A_move_of_a_variable_from_around_nested_blocks_is_handed_on_from_block_to_block_at_any_depth()
+    {
+        // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM6 and AM8, "Chained block to block"): `move` in an `attempt`
+        // or a statement of a `parallel` block inside the block of an `attempt`, and in the block of an `attempt` inside a statement of a
+        // `parallel` block, of a variable from around the outer block, builds; `copy` keeps the variable
+        const string grow = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\n";
+        const string nested = "cart = Cart(2)\nv = attempt {\n    w = attempt { Grow(@ cart) } else {\n        Crashed c => 0\n    }\n\n    return w + #\n} else {\n    Crashed c => 0\n}\nprint(v + $)\n";
+        const string inParallel = "cart = Cart(2)\nv = attempt {\n    parallel {\n        w = Grow(@ cart)\n        z = 1\n    }\n\n    return w + z + #\n} else {\n    Crashed c => 0\n}\nprint(v + $)\n";
+        const string inStatement = "cart = Cart(2)\nparallel {\n    n = attempt { Grow(@ cart) } else {\n        Crashed c => #\n    }\n    m = 1\n}\nprint(n + m + $)\n";
+        static string With(string program, string word, string inside, string after) => grow + program.Replace("@", word, StringComparison.Ordinal)
+            .Replace("#", inside, StringComparison.Ordinal).Replace("$", after, StringComparison.Ordinal);
+        foreach (var program in new[] { nested, inParallel, inStatement })
+        {
+            Assert.Empty(ErrorsSeeingStd(With(program, "move", "0", "1")));
+            Assert.Empty(ErrorsSeeingStd(With(program, "copy", "0", "cart.Items")));
+        }
+
+        // with `copy`, a read in the outer block after the inner one, or in the statement, is that block's own bare read of the instance
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 14)], ErrorsSeeingStd(With(nested, "copy", "cart.Items", "1")));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 15)], ErrorsSeeingStd(With(inParallel, "copy", "cart.Items", "1")));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 11)], ErrorsSeeingStd(With(inStatement, "copy", "cart.Items", "1")));
+
+        // the variable ends where the outer block starts, a read after it `used-after-move` naming the `move` and the block, and the inner
+        // block takes it from the outer one, a read in the outer block after the inner one `used-after-move` too, and so in the `else` arm
+        // of an `attempt` in a statement
+        var error = Assert.Single(CheckSeeingStd(With(nested, "move", "0", "cart.Items")).Diagnostics.Items);
+        Assert.Equal((ErrorIds.UsedAfterMove, 18), (error.Id, error.Line));
+        Assert.Equal("`cart` is used after `move cart` at line 10, in the block of an `attempt`, which takes `cart` where the block starts; `copy` in place of `move` keeps `cart`, or `cart` is assigned again before this use (U47, U12)", error.Message);
+        Assert.Equal([(ErrorIds.UsedAfterMove, 14)], ErrorsSeeingStd(With(nested, "move", "cart.Items", "1")));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 19)], ErrorsSeeingStd(With(inParallel, "move", "0", "cart.Items")));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 15)], ErrorsSeeingStd(With(inParallel, "move", "cart.Items", "1")));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 15)], ErrorsSeeingStd(With(inStatement, "move", "0", "cart.Items")));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 11)], ErrorsSeeingStd(With(inStatement, "move", "cart.Items", "1")));
+
+        // so at any depth (comment 7408462055, Q1, "Chain at any depth"): three `attempt`s, a statement around two `attempt`s, an `attempt`
+        // around two statements, and four blocks, statements and `attempt`s by turns; a read after the outermost block, and one in a block
+        // after the block inside it, is `used-after-move`, and `copy` keeps the variable
+        string[] deep =
+        [
+            "cart = Cart(2)\nv = attempt {\n    w = attempt {\n        u = attempt { Grow(@ cart) } else {\n            Crashed c => 0\n        }\n\n        return u\n    } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n",
+            "cart = Cart(2)\nparallel {\n    n = attempt {\n        w = attempt { Grow(@ cart) } else {\n            Crashed c => 0\n        }\n\n        return w\n    } else {\n        Crashed c => 0\n    }\n    m = 1\n}\nprint(n + m)\n",
+            "cart = Cart(2)\nv = attempt {\n    parallel {\n        parallel {\n            w = Grow(@ cart)\n            z = 1\n        }\n        y = 2\n    }\n\n    return w + z + y\n} else {\n    Crashed c => 0\n}\nprint(v)\n",
+            "cart = Cart(2)\nparallel {\n    k = attempt {\n        parallel {\n            j = attempt { Grow(@ cart) } else {\n                Crashed c => 0\n            }\n            i = 0\n        }\n\n        return j + i\n    } else {\n        Crashed c => 0\n    }\n    h = 0\n}\nprint(k + h)\n",
+        ];
+        foreach (var program in deep)
+        {
+            Assert.Empty(ErrorsSeeingStd(grow + program.Replace("@", "move", StringComparison.Ordinal)));
+            Assert.Empty(ErrorsSeeingStd(grow + program.Replace("@", "copy", StringComparison.Ordinal)));
+        }
+
+        var three = grow + deep[0].Replace("@", "move", StringComparison.Ordinal);
+        error = Assert.Single(CheckSeeingStd(three.Replace("print(v)", "print(v + cart.Items)", StringComparison.Ordinal)).Diagnostics.Items);
+        Assert.Equal((ErrorIds.UsedAfterMove, 24), (error.Id, error.Line));
+        Assert.StartsWith("`cart` is used after `move cart` at line 11, in the block of an `attempt`", error.Message, StringComparison.Ordinal);
+        Assert.Equal([(ErrorIds.UsedAfterMove, 15)], ErrorsSeeingStd(three.Replace("return u\n", "return u + cart.Items\n", StringComparison.Ordinal)));
+        Assert.Empty(ErrorsSeeingStd(grow + deep[0].Replace("@", "copy", StringComparison.Ordinal).Replace("print(v)", "print(v + cart.Items)", StringComparison.Ordinal)));
+
+        // `capture-needs-word` in an inner block names `move`, which the chain takes (AM3), at any depth
+        const string bare = "cart = Cart(2)\nv = attempt {\n    w = attempt { cart.Items } else {\n        Crashed c => 0\n    }\n\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n";
+        error = Assert.Single(CheckSeeingStd(grow + bare).Diagnostics.Items);
+        Assert.Equal((ErrorIds.CaptureNeedsWord, 10), (error.Id, error.Line));
+        Assert.EndsWith("only with `copy` before it, for a deep copy, or with `move` before it, which hands it the instance and ends the variable at the block (U47, U12)", error.Message, StringComparison.Ordinal);
+        error = Assert.Single(CheckSeeingStd(grow + bare.Replace("attempt { cart.Items }", "attempt { attempt { cart.Items } else {\n        Crashed d => 0\n    } }", StringComparison.Ordinal)).Diagnostics.Items);
+        Assert.Equal((ErrorIds.CaptureNeedsWord, 10), (error.Id, error.Line));
+        Assert.EndsWith("only with `copy` before it, for a deep copy, or with `move` before it, which hands it the instance and ends the variable at the block (U47, U12)", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_move_in_the_body_of_a_retry_reads_as_copy_for_each_run_and_warns()
+    {
+        // U47, J14 (the owner, 2026-12-04, issue 519, comment 7406725057, AM4, "A copy for each run" and "The copy warning"): `move` in the
+        // body of a `retry` of a variable from outside it reads as `copy` for each run, which leaves the variable as it was, and draws the
+        // warning `move-copies` at the `move`, once for the body that the template's two `attempt`s hold, whose text names the `retry`, the
+        // copy for each run and `copy cart`; a variable of a loop is read so too, and `copy` draws no warning
+        const string grow = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\nint Count(Cart c) => c.Items\n\n";
+        const string retry = "cart = Cart(2)\nv = retry 2 {\n    @\n} else {\n    0\n}\nprint(v + cart.Items)\n";
+        foreach (var body in new[] { "Grow(move cart)", "Count(move cart)" })
+        {
+            var (diagnostics, _) = CheckSeeingStd(grow + retry.Replace("@", body, StringComparison.Ordinal));
+            var warning = Assert.Single(diagnostics.Items);
+            Assert.Equal((DiagnosticKind.Warning, LintIds.MoveCopies, 12), (warning.Kind, warning.Id, warning.Line));
+            Assert.Equal("`move cart` in the body of a `retry` reads as `copy cart`, a copy of the instance for each run, since each run reads `cart` from outside the body: write `copy cart` (J14, U47)", warning.Message);
+            Assert.Empty(CheckSeeingStd(grow + retry.Replace("@", body.Replace("move", "copy", StringComparison.Ordinal), StringComparison.Ordinal)).Diagnostics.Items);
+        }
+
+        var loop = Assert.Single(CheckSeeingStd(grow + "for cart in [Cart(1)] {\n    v = retry 2 { Grow(move cart) } else { 0 }\n    print(v + cart.Items)\n}\n").Diagnostics.Items);
+        Assert.Equal((DiagnosticKind.Warning, LintIds.MoveCopies, 11), (loop.Kind, loop.Id, loop.Line));
+
+        // Q2 (comment 7408462055, "Copy per run from the block"): the body of a `retry` inside the block of an `attempt` or a statement of a
+        // `parallel` block copies from the instance the block took, which ends the variable where the block starts; Q3 ("Copy per run,
+        // chain inward"): the block of an `attempt` or a statement of a `parallel` block inside the body takes that run's copy, of the
+        // variable of a loop too; each warns at the `move`, with the same text, and `copy` draws no warning
+        (int Line, string Program)[] sites =
+        [
+            (12, "cart = Cart(2)\nv = attempt {\n    w = retry 2 { Grow(@ cart) } else { 0 }\n    return w\n} else {\n    Crashed c => 0\n}\nprint(v)\n"),
+            (12, "cart = Cart(2)\nparallel {\n    n = retry 2 { Grow(@ cart) } else { 0 }\n    m = 1\n}\nprint(n + m)\n"),
+            (12, "cart = Cart(2)\nv = retry 2 {\n    attempt { Grow(@ cart) } else {\n        Crashed c => 0\n    }\n} else {\n    0\n}\nprint(v + cart.Items)\n"),
+            (13, "cart = Cart(2)\nretry 2 {\n    parallel {\n        n = Grow(@ cart)\n        m = 1\n    }\n\n    print(n + m)\n} else {\n    print(0)\n}\nprint(cart.Items)\n"),
+            (12, "for cart in [Cart(1)] {\n    retry 2 {\n        n = attempt { Grow(@ cart) } else {\n            Crashed c => 0\n        }\n        print(n)\n    } else {\n        print(0)\n    }\n    print(cart.Items)\n}\n"),
+        ];
+        foreach (var (line, program) in sites)
+        {
+            // the owner, 2026-12-08, issue 39, comment 7523432942: where a block around the `retry` took the variable, the first two sites,
+            // the text names that block and the value taken out before it, and gives no advice to write `copy`, which would keep the
+            // variable the written `move` ends
+            var inBlock = ReferenceEquals(program, sites[0].Program) || ReferenceEquals(program, sites[1].Program);
+            var warning = Assert.Single(CheckSeeingStd(grow + program.Replace("@", "move", StringComparison.Ordinal)).Diagnostics.Items);
+            Assert.Equal((DiagnosticKind.Warning, LintIds.MoveCopies, line), (warning.Kind, warning.Id, warning.Line));
+            Assert.Equal(inBlock
+                ? "`move cart` in the body of a `retry` copies the instance on every run, from the one the block around the `retry` took with `cart`: to end that copy, take the value the body needs out of `cart` before the block (J14, U47)"
+                : "`move cart` in the body of a `retry` reads as `copy cart`, a copy of the instance for each run, since each run reads `cart` from outside the body: write `copy cart` (J14, U47)", warning.Message);
+            Assert.Empty(CheckSeeingStd(grow + program.Replace("@", "copy", StringComparison.Ordinal)).Diagnostics.Items);
+        }
+
+        // Q2: the block took the variable with `move`, which ends where the block starts
+        Assert.Equal([(LintIds.MoveCopies, 12), (ErrorIds.UsedAfterMove, 17)], ErrorsSeeingStd(grow + sites[0].Program.Replace("@", "move", StringComparison.Ordinal).Replace("print(v)", "print(v + cart.Items)", StringComparison.Ordinal)));
+
+        // the owner, 2026-12-08, issue 39, comment 7523432942: a read in the block after a `retry` inside it that wrote the `move` is
+        // `used-after-move` at the read, whose text names the `retry` and the block, in the block of an `attempt` and in a statement of
+        // a `parallel` block; the read written before the `retry` stays the error of a variable the block takes without its word
+        foreach (var (program, taker) in new[]
+        {
+            ("cart = Cart(2)\nv = attempt {\n    #w = retry 2 { Grow(move cart) } else { 0 }\n    return w + Count(cart)\n} else {\n    Crashed c => 0\n}\nprint(v)\n", "the block of an `attempt`"),
+            ("cart = Cart(2)\nparallel {\n    if 1 > 0 {\n        #w = retry 2 { Grow(move cart) } else { 0 }\n        print(w + Count(cart))\n    }\n    m = 1\n}\nprint(m)\n", "a statement of a `parallel` block"),
+        })
+        {
+            var at = program.StartsWith("cart = Cart(2)\nv", StringComparison.Ordinal) ? 12 : 13;
+            var after = CheckSeeingStd(grow + program.Replace("#", "", StringComparison.Ordinal)).Diagnostics.Items.Where(d => d.Kind == DiagnosticKind.Error).ToList();
+            var used = Assert.Single(after);
+            Assert.Equal((ErrorIds.UsedAfterMove, at + 1), (used.Id, used.Line));
+            Assert.Contains("`retry`", used.Message, StringComparison.Ordinal);
+            Assert.Contains(taker, used.Message, StringComparison.Ordinal);
+            Assert.Contains(ErrorIds.CaptureNeedsWord, ErrorsSeeingStd(grow + program.Replace("#", "print(Count(cart))\n        ", StringComparison.Ordinal).Replace("w + Count(cart)", "w", StringComparison.Ordinal)).Select(e => e.Item1));
+        }
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_reads_no_variable_another_statement_assigns()
+    {
+        // Z2: the names the statements declare stand after the block, and in the top-level code a top-level function declares none of them
+        // (F16); Z3: a read of another statement's variable, an earlier one's or one a statement written after it declares, in a block, a
+        // lambda or a `parallel` block of the statement, is `sibling-read` at the read
+        Assert.Empty(Errors("parallel {\n    a = 1\n    b = 2\n}\nprint(a + b)\n"));
+
+        // Z2 with V9: a second declaration of a name in another statement is one error at it, `capture-assign` for `name = value` (Z4)
+        // and `redeclared` for one written `mut` or with its type
+        Assert.Equal([(ErrorIds.CaptureAssign, 3)], Errors("parallel {\n    a = 1\n    a = 2\n}\nprint(a)\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 3)], Errors("parallel {\n    mut a = 1\n    mut a = 2\n}\nprint(a)\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 3)], Errors("parallel {\n    int a = 1\n    int a = 2\n}\nprint(a)\n"));
+        Assert.Equal([(ErrorIds.Redeclared, 7)], Errors("parallel {\n    a = 1\n    b = 2\n}\n\nint F() {\n    a = 3\n    return a\n}\n\nprint(a + b + F())\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 2)], Errors("parallel {\n    b = a + 1\n    a = 2\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("n = 3\nparallel {\n    a = 1\n    if n > 1 {\n        print(a)\n    }\n}\nprint(a)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("int Apply(() => int f) => f()\n\nparallel {\n    a = 1\n    b = Apply(() => a)\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.SiblingRead, 5)], Errors("parallel {\n    a = 1\n    parallel {\n        b = 2\n        c = a\n    }\n}\nprint(b + c)\n"));
+
+        // a name a statement declares in a block of its own is the statement's, beside a statement after it that declares the same name
+        Assert.Empty(Errors("n = 3\nparallel {\n    if n > 1 {\n        a = 1\n        print(a)\n    }\n    a = 2\n}\nprint(a)\n"));
+
+        // and only there: a read in another branch of the statement reads the variable of the statement after it (Z3); a loop's
+        // variable, a binding of an arm and a lambda's parameter of that name are the statement's too
+        Assert.Equal([(ErrorIds.SiblingRead, 7)], Errors("n = 3\nparallel {\n    if n > 1 {\n        a = 1\n        print(a)\n    } else {\n        print(a)\n    }\n    a = 2\n}\nprint(a)\n"));
+        Assert.Empty(Errors("parallel {\n    for a in [1, 2] {\n        print(a)\n    }\n    a = 3\n}\nprint(a)\n"));
+        Assert.Empty(Errors("int | string v = 3\nparallel {\n    match v {\n        int a => print(a)\n        string s => print(s)\n    }\n    a = 2\n}\nprint(a)\n"));
+        Assert.Empty(Errors("int Apply((int) => int f) => f(1)\n\nparallel {\n    print(Apply((int a) => a + 1))\n    a = 2\n}\nprint(a)\n"));
+    }
+
+    [Fact]
+    public void Every_statement_of_a_parallel_block_starts_with_it_so_that_one_that_ends_leaves_the_others_reached()
+    {
+        // F3, N3 with Z1: the statement after a `throw` is reached, so what holds at its loop's `break` holds after the loop
+        Clean(Email + "data Stop(int N)\n\nparallel {\n    throw Stop(1)\n    for i in [1] {\n        mut e = Email(i)\n        while true {\n            if e != null {\n                break\n            }\n            e = Email(1)\n        }\n        print(e.Bytes.Count)\n    }\n}\n");
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_assigns_no_variable_declared_before_it_or_by_another_statement()
+    {
+        // Z4 (assumed): an assignment, a change through a path and passing as `mut` of a variable from before the block or of another
+        // statement are `capture-assign` at the change, in the block's own text; a variable of the statement's own changes as any does
+        Assert.Equal([(ErrorIds.CaptureAssign, 3)], Errors("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
+        Assert.Equal("a statement of a `parallel` block cannot assign `n`, which is declared before the block or by another of its statements, since the statements run at once: give the statement a variable of its own, or change `n` after the block (Z4, F11)", ErrorText("mut n = 0\nparallel {\n    n = 1\n    m = 2\n}\nprint(n + m)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 4)], Errors("parallel {\n    mut a = 1\n    b = 2\n    a = 3\n}\nprint(a + b)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 5)], Errors("data P(int X)\n\nmut p = P(1)\nparallel {\n    p.X = 2\n    q = 1\n}\nprint(p.X + q)\n"));
+        Assert.Equal([(ErrorIds.CaptureAssign, 7)], Errors("void Bump(mut int x) {\n    x = x + 1\n}\n\nmut n = 0\nparallel {\n    Bump(mut n)\n    m = 1\n}\nprint(n + m)\n"));
+        Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        mut x = i\n        x = x + 1\n        print(x)\n    }\n    y = 3\n}\nprint(y)\n"));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_takes_values_and_a_mutable_instance_only_after_copy()
+    {
+        // Z5: a value and an immutable instance with no word, a mutable instance after `copy`, and one read bare is `capture-needs-word` at
+        // the name; an instance the statement makes is its own; a read inside a `parallel` block of a statement reports once
+        const string box = "class Box(mut int N)\nclass Point(int X)\n\nint Get(Box x) => x.N\n\n";
+        Assert.Empty(Errors(box + "b = Box(1)\np = Point(2)\nn = 3\nparallel {\n    v = Get(copy b) + p.X + n\n    w = 1\n}\nprint(v + w)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(box + "b = Box(1)\nparallel {\n    v = Get(copy b)\n    w = b.N\n}\nprint(v + w)\n"));
+        Assert.Empty(Errors(box + "parallel {\n    for i in [1] {\n        b = Box(i)\n        print(b.N)\n    }\n    w = 2\n}\nprint(w)\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(box + "b = Box(1)\nparallel {\n    parallel {\n        v = b.N\n        w = 1\n    }\n    z = 2\n}\nprint(v + w + z)\n"));
+    }
+
+    [Fact]
+    public void A_statement_of_a_parallel_block_takes_a_variable_with_move_and_ends_it_at_the_block()
+    {
+        // Z5 (section 6, the owner, 2026-12-03, issue 717, comment 7372016977, "No copy, as Rust"): `move` hands the one statement the
+        // variable, into a parameter written `move` or not, and ends it at the block, so that a read after the block is `used-after-move`,
+        // and so is a read in another statement, written before the moving one or after it, a second `move` among them (assumed: Q2 of
+        // comment 7373993787); a `move` of a parameter of the function around the block that is not written `move` is `move-reachable` (U12)
+        const string box = "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nint Get(Box x) => x.N\n\n";
+        const string block = box + "b = Box(1)\nparallel {\n@}\nprint(v + w)\n";
+        Assert.Empty(Errors(block.Replace("@", "    v = Take(move b)\n    w = 1\n", StringComparison.Ordinal)));
+        Assert.Empty(Errors(block.Replace("@", "    v = Get(move b)\n    w = 1\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 13)], Errors(block.Replace("@", "    v = Take(move b)\n    w = 1\n", StringComparison.Ordinal) + "print(b.N)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 9)], Errors(block.Replace("@", "    w = Get(copy b)\n    v = Take(move b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 10)], Errors(block.Replace("@", "    v = Take(move b)\n    w = Get(copy b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 10)], Errors(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.MoveReachable, 9)], Errors(box + "int F(Box p) {\n    parallel {\n        v = Take(move p)\n        w = 1\n    }\n\n    return v + w\n}\n\nprint(F(Box(1)))\n"));
+
+        // a read with neither word, of a variable whose value needs one, in a statement written before the moving one is
+        // `capture-needs-word` and `used-after-move` at that read, in that order, while a read of a variable whose value needs no word, or
+        // one in a statement written after the moving one, is `used-after-move` alone, and of three statements that write `move` of one
+        // variable the first written takes it, each other `move` being `used-after-move` at its line (Z5, the owner, 2026-12-04, issue 39,
+        // comment 7406616704, Q10 of the product pass of comment 7394845821, "The build's order, stated")
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9), (ErrorIds.UsedAfterMove, 9)], Errors(block.Replace("@", "    w = b.N\n    v = Take(move b)\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 10)], Errors(block.Replace("@", "    v = Take(move b)\n    w = b.N\n", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 5)], Errors("int Total(move List<int> items) => items.Count\n\nxs = [1, 2]\nparallel {\n    w = xs.Count\n    v = Total(move xs)\n}\nprint(v + w)\n"));
+        Assert.Equal([(ErrorIds.UsedAfterMove, 10), (ErrorIds.UsedAfterMove, 11)], Errors(box + "b = Box(1)\nparallel {\n    v = Take(move b)\n    w = Take(move b)\n    y = Take(move b)\n}\nprint(v + w + y)\n"));
+
+        // the second `move`'s error names the line of the first, as the row of `used-after-move` states ("naming the line of each such
+        // `move`", U12, Z5); no other word of its text is pinned, which stays free (E2)
+        Assert.Contains("line 9", ErrorText(block.Replace("@", "    v = Take(move b)\n    w = Take(move b)\n", StringComparison.Ordinal)), StringComparison.Ordinal);
+
+        // a bare read is `capture-needs-word` at its line, its text free (E2)
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 9)], Errors(block.Replace("@", "    v = b.N\n    w = 1\n", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void What_this_build_does_not_read_in_a_parallel_block_is_not_supported()
+    {
+        // Z1 (the owner, #525, comment 7253279135, Q14, "not supported (Recommended)"): a `return` or a `break` that leaves a statement, where one of a loop
+        // inside the statement stays the loop's; Z5: `move` of the variable of a loop around the block, and a method of the actor around it
+        NotSupportedAt(4, "Z1", "int F(int n) {\n    parallel {\n        if n > 1 {\n            return n\n        }\n        m = 1\n    }\n\n    return m\n}\n\nprint(F(1))\n");
+        NotSupportedAt(4, "Z1", "for i in [1, 2] {\n    parallel {\n        if i > 1 {\n            break\n        }\n        m = i\n    }\n    print(m)\n}\n");
+        Assert.Empty(Errors("parallel {\n    for i in [1, 2] {\n        if i > 1 {\n            break\n        }\n        print(i)\n    }\n    m = 1\n}\nprint(m)\n"));
+        NotSupportedAt(7, "Z5, U12", "class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nfor b in [Box(1)] {\n    parallel {\n        v = Take(move b)\n        w = 1\n    }\n    print(v + w)\n}\n");
+        const string actor = "actor A {\n    pub int Get() => 1\n\n    pub int Go() {\n        parallel {\n            x = @\n            y = 1\n        }\n\n        return x + y\n    }\n}\n\na = spawn A()\nprint(a.Go())\n";
+        NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(6, "Z5", actor.Replace("@", "this.Get()", StringComparison.Ordinal));
+        NotSupportedSeeingStdAt(7, "Z5", "actor B {\n    int n = 1\n\n    pub int Go() {\n        parallel {\n            m = 2\n            x = n\n        }\n\n        return x + m\n    }\n}\n\nb = spawn B()\nprint(b.Go())\n");
+        Assert.Empty(ErrorsSeeingStd(actor.Replace("@", "2", StringComparison.Ordinal)));
+
+        // a pointer a statement takes from before the block, which this build does not take across (Z5, U12)
+        var pointer = Assert.Single(NotSupported(PointerAttempt + "mut long word = 5\nptr = &word\nparallel {\n    x = Look(ptr)\n    y = 1\n}\nprint(x + y)\n", "raw"));
+        Assert.StartsWith("14: a statement of a `parallel` block that takes `ptr`", pointer);
+        Assert.EndsWith("(Z5, U12)", pointer);
+    }
+
+    [Fact]
+    public void A_parallel_view_has_the_members_of_section_4_and_no_other()
+    {
+        // Z9: the members of section 4's meaning, each of the type its body gives or a list's member of the name has; another member is
+        // `unknown-name`, `Sum` of what is no number `type-mismatch`, and a body of another form `argument-mismatch` or `type-mismatch`
+        Assert.Equal("List<bool>", TypeOf("ys = [1, 2].Parallel().Select(x => x > 1).ToList()\nprint(ys.Count)\n", "ys"));
+        Assert.Equal("int", TypeOf("n = [1, 2, 3].Parallel().Aggregate(0, (a, b) => a + b)\nprint(n)\n", "n"));
+        // Z9: `Aggregate` in a list's two forms (X12), from the first item a `T?`, from the seed the seed's type, and with no function
+        // `argument-mismatch`
+        Assert.Equal("int?", TypeOf("n = [1, 2].Parallel().Aggregate((a, b) => a + b)\nprint(n ?? 0)\n", "n"));
+        Assert.Equal("string", TypeOf("s = [1, 2].Parallel().Aggregate(\"\", (acc, x) => \"{acc}{x}\")\nprint(s)\n", "s"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate())\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (acc, x) => x))\n"));
+        Assert.EndsWith("(Z9, D11)", ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(start: 0, func: (a, b) => a + b))\n"));
+        Assert.EndsWith("(F11)", ErrorText("xs = [1]\nprint(xs.Parallel().Aggregate(\"\", (int a, int b) => a + b))\n"));
+        Assert.Equal("bool", TypeOf("b = [1, 2].Parallel().OrderBy(x => -x).All(x => x > 0)\nprint(b)\n", "b"));
+        Assert.Empty(Errors("xs = [1, 2]\nxs.Parallel().ForEach(x => print(x))\n"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print([1].Parallel().Count())\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 1)], Errors("print([\"a\"].Parallel().Sum())\n"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 1)], Errors("print([1].Parallel().Select((a, b) => a).ToList())\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 5)], Errors("void Show(int x) {\n    print(x)\n}\n\nprint([1].Parallel().Select(x => Show(x)).ToList())\n"));
+        // Q16: `Min` and `Max` of the items or of each item's result give a `T?`, of a type a sort orders, and of another `type-mismatch`
+        Assert.Equal("int?", TypeOf("m = [3, 1].Parallel().Min()\nprint(m ?? 0)\n", "m"));
+        Assert.Equal("string?", TypeOf("m = [3, 1].Parallel().Max(x => \"{x}\")\nprint(m ?? \"\")\n", "m"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("class Box(int N)\n\nprint([Box(1)].Parallel().Min() == null)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("class Box(int N)\n\nprint([1].Parallel().Max(x => Box(x)) == null)\n"));
+
+        // Z9: `Min`, `Max` and `Aggregate` with no seed of a nullable item type are `type-mismatch` at the call, as a list's are (X12;
+        // assumed: X12's reading for a view, from the reason of the owner's answer of issue 39, comment 7316469315, "Refuse, as
+        // Min/Max"); the form with a seed folds such items
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Min() == null)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Max() == null)\n"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 3)], Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate((a, b) => a) == null)\n"));
+        Assert.Empty(Errors("List<int?> ys = [null, 1]\n\nprint(ys.Parallel().Aggregate(0, (acc, y) => acc + (y ?? 0)))\n"));
+    }
+
+    [Fact]
+    public void A_body_of_a_parallel_view_takes_values_and_a_mutable_instance_only_after_copy()
+    {
+        // Z12: a body takes a value and an immutable instance with no word, a mutable instance, captured or as its item, after `copy`,
+        // and one read bare is `capture-needs-word` at the name; an instance the body makes is its own; an assignment of a variable it
+        // captured is a lambda's `capture-assign` (F11)
+        const string box = "class Box(mut int N)\nclass Point(int X)\n\nint Get(Box x) => x.N\n\n";
+        Assert.Equal([(ErrorIds.CaptureAssign, 3)], Errors("mut n = 0\nprint([1, 2].Parallel().Sum(x => {\n    n = x\n    return x\n}))\nprint(n)\n"));
+        Assert.Empty(Errors(box + "n = 3\np = Point(2)\nb = Box(1)\nprint([1, 2].Parallel().Sum(x => x + n + p.X + Get(copy b)))\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Sum(x => x + b.N))\n"));
+        Assert.Equal("a body of a parallel view takes `b`, which reaches an instance of `Box`, whose field `N` is `mut`, only with `copy` before it, for a deep copy (Z12, U12)", ErrorText(box + "b = Box(1)\nprint([1, 2].Parallel().Sum(x => x + b.N))\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "bs = [Box(1)]\nprint(bs.Parallel().Any(b => b.N > 0))\n"));
+        // the function of `Aggregate` is a body in either form (Z9)
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Aggregate(0, (a, x) => a + b.N))\n"));
+        Assert.Equal([(ErrorIds.CaptureNeedsWord, 7)], Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Aggregate((a, x) => a + b.N) ?? 0)\n"));
+        Assert.Empty(Errors(box + "b = Box(1)\nprint([1, 2].Parallel().Aggregate(0, (a, x) => a + Get(copy b)))\n"));
+        Assert.Empty(Errors(box + "bs = [Box(1)]\nprint(bs.Parallel().Where(b => Get(copy b) > 0).Select(b => Get(copy b)).Sum())\n"));
+        Assert.Empty(Errors(box + "print([1, 2].Parallel().Sum(x => Box(x).N))\n"));
+    }
+
+    [Fact]
+    public void A_change_of_the_list_a_parallel_view_reads_in_an_argument_of_its_read_is_changed_while_held()
+    {
+        // M7, Z9: a view reads the list it was opened on at the read that ends it, so a seed of `Aggregate` that changes that list, through a
+        // `Where` or `Select` between, is `changed-while-held` at the read, as the list's own `Aggregate` is; a seed that changes another
+        // list is clean. Without the refusal the fold read the list's freed block (21 for [1, 2, 3] from a seed of 0)
+        const string reset = "int Reset(mut List<int> ys, mut List<int> k) {\n    ys = [100, 200]\n    k = [7, 7, 7]\n    return 0\n}\n\n"
+            + "mut keep = List<int>()\nmut xs = [1, 2, 3]\n";
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Parallel().Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors(reset + "print(xs.Parallel().Where(x => x > 1).Select(x => x * 2).Aggregate(Reset(mut xs, mut keep), (a, b) => a + b))\n"));
+        Assert.Empty(Errors(reset + "mut other = [4]\nprint(xs.Parallel().Aggregate(Reset(mut other, mut keep), (a, b) => a + b))\nprint(other.Count)\n"));
+
+        // Z10: a body runs where the view is read, after the seed, and reads what it captured in place, so a seed that changes a list a
+        // body reads is `changed-while-held` too; a list the bodies read and the seed leaves is clean. The text is held as well, since
+        // the id and the line are those of a hold of the list the view was opened on, and only the text names the body's capture
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 10)], Errors(reset + "mut zs = [5]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut zs, mut keep), (a, b) => a + b))\n"));
+        Assert.Contains("a lambda that reads `zs`", ErrorText(reset + "mut zs = [5]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut zs, mut keep), (a, b) => a + b))\n"), StringComparison.Ordinal);
+        Assert.Empty(Errors(reset + "zs = [5]\nmut other = [4]\nprint(xs.Parallel().Where(x => x > zs.Count).Aggregate(Reset(mut other, mut keep), (a, b) => a + b))\nprint(other.Count)\n"));
+    }
+
+    [Fact]
+    public void What_this_build_does_not_read_of_a_parallel_view_is_not_supported()
+    {
+        // Z10: a view stands only before a member and as the collection of a `for` loop, this build's own reading, marked assumed in Z10,
+        // while its bodies run one after another on the caller's thread (Q15 (a), which the owner chose in issue 525, comment 7253279135);
+        // Z9: `Sum` of a narrow integer and of a `decimal`; Z12: a body
+        // that is a variable, a body that names a method or a field of the actor around it, and a pointer it takes, where `move` of the item is any lambda's
+        // `move-reachable` (U12); Z13: a body of `Select`, `OrderBy`, `Sum`, `Min` or `Max` whose result is a union, a nullable type among
+        // them, so that `Max` of a selector that gives an `int?` is Z13's
+        NotSupportedAt(1, "Z10", "v = [1, 2].Parallel()\nprint(1)\n");
+        NotSupportedAt(1, "Z10", "print([1, 2].Parallel())\n");
+        NotSupportedAt(3, "Z10", "int Count(List<int> xs) => xs.Count\n\nprint(Count([1].Parallel()))\n");
+        // a view made or read through `?.`, which the hold of the list it reads (M7) therefore never meets
+        NotSupportedAt(2, "Z10", "List<int>? xs = [1, 2]\nprint(xs?.Parallel().Sum())\n");
+        NotSupportedAt(2, "Z10", "xs = [1, 2]\nprint(xs.Parallel()?.Sum())\n");
+        Assert.Empty(Errors("for x in [1, 2].Parallel() {\n    print(x)\n}\nprint(([1, 2].Parallel()).Sum())\n"));
+        NotSupportedAt(2, "Z9", "byte a = 1\nprint([a].Parallel().Sum())\n");
+        NotSupportedAt(2, "Z9", "decimal d = 1.5\nprint([d].Parallel().Sum())\n");
+        Assert.Empty(Errors("long a = 1\nprint([a].Parallel().Sum())\nprint([1.5].Parallel().Sum(x => x * 2.0))\n"));
+        NotSupportedAt(2, "Z12", "f = (int x) => x * 2\nprint([1, 2].Parallel().Sum(f))\n");
+        NotSupportedAt(3, "Z12", "xs = [1]\nfold = (string a, int b) => \"{a}{b}\"\nprint(xs.Parallel().Aggregate(\"\", fold))\n");
+        NotSupportedSeeingStdAt(4, "Z12", "actor A {\n    pub int Get() => 1\n\n    pub int Go() => [1, 2].Parallel().Sum(x => x + Get())\n}\n\na = spawn A()\nprint(a.Go())\n");
+        NotSupportedSeeingStdAt(4, "Z12", "actor B {\n    int n = 1\n\n    pub int Go() => [1, 2].Parallel().Sum(x => x + n)\n}\n\nb = spawn B()\nprint(b.Go())\n");
+        var pointer = Assert.Single(NotSupported(PointerAttempt + "mut long word = 5\nptr = &word\nprint([1].Parallel().Sum(x => Look(ptr)))\n", "raw"));
+        Assert.StartsWith("13: a body of a parallel view that takes `ptr`", pointer);
+        Assert.EndsWith("(Z12, U12)", pointer);
+        Assert.Empty(Errors("int Twice(int x) => x * 2\n\nprint([1, 2].Parallel().Sum(x => Twice(x)))\n"));
+        Assert.Equal([(ErrorIds.MoveReachable, 6)], Errors("class Box(mut int N)\n\nint Take(move Box x) => x.N\n\nbs = [Box(1)]\nprint(bs.Parallel().Sum(b => Take(move b)))\n"));
+        Assert.Empty(Errors("class Box(mut int N)\n\nint Take(Box x) => x.N\n\nbs = [Box(1)]\nprint(bs.Parallel().Sum(b => Take(copy b)))\n"));
+        const string union = "data NotFound\n\nint | NotFound r = NotFound\n";
+        NotSupportedAt(4, "Z13", union + "print([1].Parallel().Select(x => r).ToList().Count)\n");
+        NotSupportedAt(4, "Z13", union + "print([1].Parallel().OrderBy(x => r).ToList().Count)\n");
+        NotSupportedAt(4, "Z13", union + "print([1].Parallel().Sum(x => r))\n");
+        NotSupportedAt(4, "Z13", union + "print([1].Parallel().Min(x => r) == null)\n");
+        NotSupportedAt(3, "Z13", "int? Maybe(int x) => x\n\nprint([1, 2].Parallel().Max(x => Maybe(x)) == null)\n");
     }
 }

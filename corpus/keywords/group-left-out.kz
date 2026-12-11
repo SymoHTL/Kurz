@@ -1,0 +1,21 @@
+// expect: error unknown-name at 14
+// allow: keywords
+// rules: J2
+
+// the group declares `total`, which the code after it reads, so a use that leaves out the part `note` fills code that reads a name
+// it never declares: the declaration's error, at its line in the template, and the use reports nothing more
+void note(string s) {
+    print(s)
+}
+
+keyword act <block body> [note <block extra>] {
+    [note("a")
+    total = 2]
+    print(total)
+    body
+    extra
+}
+
+act {
+    print(1)
+}

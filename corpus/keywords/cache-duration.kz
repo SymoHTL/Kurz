@@ -1,0 +1,6 @@
+// expect: error cache-duration at 5
+// rules: J16
+
+// a time to live or an idle time the build knows, of zero or less, is refused by the build
+cache users<int, string> for 5min idle 0s
+print(1)

@@ -1,0 +1,13 @@
+// expect: error field-unassigned at 8
+// rules: I4
+
+// the `requires` is checked before the default of `balance` runs, so that the field holds no value there (I4; Q20 of comment 7396567255)
+class Account {
+    pub mut int balance = 0
+
+    pub Account(int start) requires balance == 0 {
+        balance = start
+    }
+}
+
+print(Account(5).balance)

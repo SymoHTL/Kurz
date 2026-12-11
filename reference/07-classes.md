@@ -25,6 +25,24 @@ u.Name = "Bea"
 print(u.Name)
 ```
 
+A class takes type parameters after its name, `class Box<T>(T value)`, with their limits, as T19
+gives them to a function and a `data` type, and its construction names its type arguments,
+`Box<int>(5)`, or leaves them to be inferred from its arguments, `Box(5)` (§4, the owner, 2026-12-04,
+issue 519, comment 7406725057, GA2 and GA5; T19, T27).
+
+Case: [classes/generic-class.kz](../corpus/classes/generic-class.kz)
+```kurz
+class Box<T>(T value) {
+    pub T Get() => value
+}
+
+print(Box<int>(5).Get())
+print(Box(5).Get())
+print(Box("hi").Get())
+b = Box(Box(7))
+print(b.Get().Get())
+```
+
 ### K2 (decided, §4) A `mut` field changes through any reference
 
 A `mut` field of a class instance can be assigned through every reference to the instance,
@@ -182,6 +200,89 @@ print(Point(1) == Point(2))
 print(Point(1).Loud)
 ```
 
+Case: [actors/immutable-instance.kz](../corpus/actors/immutable-instance.kz)
+```kurz
+class Order(string Customer, int Items)
+
+actor Shop {
+    mut List<Order> orders = []
+
+    pub void Place(Order o) {
+        orders.Add(o)
+    }
+
+    pub Order First() => orders[0]
+}
+
+order = Order("Ann", 3)
+s = spawn Shop()
+s.Place(order)
+f = s.First()
+print("{f.Customer} {f.Items}")
+// `Order` has no `mut` field and no `weak` one, so it compares by content (K4), and the copy of its copy equals it
+print(f == order)
+```
+
+Case: [actors/copy-map-instance-keys.kz](../corpus/actors/copy-map-instance-keys.kz)
+```kurz
+class Box(mut int N)
+class Tag(string Name, Box Owner)
+data Shelf(Tag First, Map<Tag, int> Counts)
+
+int Found(Map<Box, string> known) {
+    mut found = 0
+    for e in known {
+        if (known[e.Key] ?? "") == e.Value {
+            found = found + 1
+        }
+    }
+
+    return found
+}
+
+string ByBox(Map<Box, string> known, Box a, Box b) => "{known[a] ?? "none"} {known[b] ?? "none"}, {Found(known)} found"
+
+string ByTag(Shelf s) {
+    mut found = 0
+    for e in s.Counts {
+        if (s.Counts[e.Key] ?? 0) == e.Value {
+            found = found + 1
+        }
+    }
+
+    bob = Tag("bob", s.First.Owner)
+    return "{s.Counts[s.First] ?? 0} {s.Counts[bob] ?? 0}, {found} found"
+}
+
+actor Hub {
+    pub string Names(Map<Box, string> known, Box a, Box b) => ByBox(known, a, b)
+
+    pub string Tags(Shelf s) => ByTag(s)
+
+    pub string Moved(Map<Box, string> known) => "{Found(known)} found"
+}
+
+one = Box(1)
+two = Box(2)
+mut names = Map<Box, string>()
+names[one] = "a"
+names[two] = "b"
+box = Box(3)
+ann = Tag("ann", box)
+mut counts = Map<Tag, int>()
+counts[ann] = 3
+counts[Tag("bob", box)] = 4
+h = spawn Hub()
+print(h.Names(copy names, copy one, copy two))
+print(h.Tags(copy Shelf(ann, counts)))
+mut kept = Map<Box, string>()
+kept[Box(5)] = "e"
+kept[Box(6)] = "f"
+print(h.Moved(move kept))
+print(ByBox(copy names, copy one, copy two))
+print(ByTag(copy Shelf(ann, counts)))
+```
+
 ### K13 (decided, §4) Equality across inheritance
 
 What D15 says for `data` holds for classes: instances of different classes are never equal,
@@ -210,8 +311,9 @@ type `==` does not take, among the fields that count of a class that implements 
 key type `type-mismatch`, at the type that names it *(assumed, §4: proposed on #110, comment
 6567439435, and not objected to in the answer, comment 6573113786; the cost is that of K13's reading of
 the classes derived from a class, and a test of the two instances' classes at run time for each `==`)*. This speaks of a value whose
-class implements the interface; one of an actor or of a type an `impl` block declares stands open
-(§14).
+class implements the interface. One of an actor, which may implement an interface (U1), its own
+`==` and hash being those of the actor it names (U2), or of a type an `impl` block declares stands
+open (§14).
 
 Case: [classes/equality-inherited.kz](../corpus/classes/equality-inherited.kz)
 ```kurz
@@ -358,6 +460,272 @@ d = Dog()
 Describe(d)
 print(d.Sound())
 ```
+
+### K21 (decided, §4) `closed`
+
+`closed` before `class`, `data` or `interface` closes the set of the type's direct descendants, as C# 15's `closed` does: a
+`match` over a `closed` type with an arm for each of its direct descendants covers it with no `else` (O8), where the arms of
+every class derived from a class that is not `closed`, or implementing an interface that is not, still need one (C4; §5, the
+owner, 2026-11-10, #430) (§4, the owner, 2026-12-03, issue 720, Q2, "closed, as C# 15"); an `else` or an arm of the type after
+those arms is `unreachable-arm`, in a `match` and among the arms of a postfix `else` (O5) *(assumed, §4: C9's and C4's reading
+of arms that cover every case, which the answer did not name)*. The direct descendants of a class
+are the classes that name it as their base (K6), of a `data` type the `data` types that do (D6), and of an interface the classes
+and actors that name it among their interfaces (K6, U1); a type derived from a direct descendant is that descendant's to cover,
+a direct descendant that is not `closed` is open again, and one that is `closed` is covered by the arms of its own direct
+descendants *(assumed, §4: issue 720's reading of Q2 and the default of Q4 of its product pass)*. An `impl` block of a
+`closed` interface and an interface that extends a `closed` interface are each a direct descendant of it: the block makes its
+type an arm of the interface, and the extending interface is an arm whose implementers a `match` covers by that interface's
+arm (§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant", against a
+refusal with an id of its own). A class that names both interfaces, the `closed` one and the one that extends it, is covered
+by the extending interface's arm and needs no arm of its own *(assumed, §4: a reading of that answer)*. An extending interface that is not `closed` is open again, so the arms of its implementers one
+by one do not cover it, and an arm of an implementer after its arm is `unreachable-arm` *(assumed, §4: issue 720's reading of
+Q2 for a direct descendant that is not `closed`, and C9's and C4's reading of arms that cover every case)*. The build reads the
+narrowest form of both and says `not supported` to the rest *(assumed, §4: the narrowest form of the answer; of the rest, a
+block in another file than its interface and a block for a class with a base or a derived class, for an actor or for a type
+that is no class are covered by the reading of §4's clause on `impl` blocks and `not supported` in this build, a block of an
+interface that is not `closed` and an interface that extends one that is not `closed` are `not supported` by the build's
+reading, as this rule says of them, and the other forms are open, §14, which holds their options: a method of a block that
+reads its instance or is called on its class; an interface that extends two `closed` ones, and a `closed` interface that
+extends another; a class that names an extending interface and implements the `closed` one through it alone; a value of an
+extending interface where the `closed` one is required, and a method of the `closed` one read through it; and an arm of the
+interface over a case whose class implements it by a block; this split is the
+default of the product pass of issue 39, comment 7529862319, which no answer names)*: a block with no modifier, of a `closed` interface, for a class of the program that has no base, that no class derives from, and that does not implement the
+interface already, by naming it or by another block, holding a method for each method of
+the interface and nothing else, each written `pub`, a method without it being `interface-method-private` and no form of the
+rest, whose
+methods read no instance and are called through the interface alone; and one `closed` interface after the `:` of an interface
+that is not `closed`, whose classes implement the `closed` interface too, by naming it or by a block, and whose values are read
+as its own, not as values of the `closed` one. A block of an interface that is not `closed`, and an interface that extends
+one that is not `closed`, are `not supported` too *(assumed, §4: the build's reading)*. A method of a block without `pub` is `interface-method-private`, as a class's
+(K7; §4, the owner, 2026-10-30, "Written pub, as classes"), and arguments after the interface an interface extends are
+`syntax`, as after an interface in a class's list *(assumed, §4: K10's reading)*. `closed` stands on a `data`
+type as on a class *(assumed, §4)*. A `closed` class or `data` type is made by the types derived from it alone: a call of its
+name, its bare name (D8) and `T.Make` of it (T33) are `closed-made`, while a class derived from it calls it as its base (K10)
+*(assumed, §4: the refusal, as C# 15 makes a closed class abstract, and the id)*. A type of another package that derives from
+a `closed` type, or whose `impl` block declares that it meets a `closed` interface, is a compile error *(assumed, §4)*.
+`closed` is a word only right before `class`, `data` or `interface`, and a name everywhere else (L18).
+
+Case: [classes/closed-match.kz](../corpus/classes/closed-match.kz)
+```kurz
+closed class Shape
+class Circle(int R) : Shape()
+class Square(int Side) : Shape()
+class Ring(int Inner) : Circle
+
+string Describe(Shape s) => match s {
+    Circle c => "circle {c.R}"
+    Square q => "square {q.Side}"
+}
+
+print(Describe(Circle(2)))
+print(Describe(Square(3)))
+print(Describe(Ring(5, 1)))
+```
+
+Case: [classes/closed-not-exhaustive.kz](../corpus/classes/closed-not-exhaustive.kz)
+```kurz
+closed class Shape
+class Circle(int R) : Shape()
+class Ring(int Inner) : Circle
+class Square(int Side) : Shape()
+
+string Describe(Shape s) => match s {
+    Ring r => "ring {r.Inner}"
+    Square q => "square {q.Side}"
+}
+
+print(Describe(Square(1)))
+```
+
+Case: [classes/closed-else-unreachable.kz](../corpus/classes/closed-else-unreachable.kz)
+```kurz
+closed class Shape
+class Circle(int R) : Shape()
+class Square(int Side) : Shape()
+
+string Describe(Shape s) => match s {
+    Circle c => "circle {c.R}"
+    Square q => "square {q.Side}"
+    else => "other"
+}
+
+print(Describe(Square(1)))
+```
+
+Case: [classes/closed-data.kz](../corpus/classes/closed-data.kz)
+```kurz
+closed data Mark(int From)
+data Dot : Mark
+data Line(int To) : Mark
+
+string Describe(Mark m) => match m {
+    Dot d => "dot at {d.From}"
+    Line l => "line from {l.From} to {l.To}"
+}
+
+print(Describe(Dot(1)))
+print(Describe(Line(2, 3)))
+```
+
+Case: [classes/closed-interface.kz](../corpus/classes/closed-interface.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int | Shape Find(int id) {
+    if id == 1 {
+        return Dot()
+    }
+    return Square(2)
+}
+
+int Size(int id) {
+    v = Find(id) else {
+        Dot d => d.Area()
+        Square q => q.Area()
+    }
+    return v
+}
+
+print(Size(1))
+print(Size(2))
+```
+
+Case: [classes/closed-impl.kz](../corpus/classes/closed-impl.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R)
+
+impl Shape for Disc {
+    pub int Area() => 12
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+    Disc c => c.R
+}
+
+int Area(Shape s) => s.Area()
+
+print(Size(Dot()))
+print(Size(Disc(2)))
+print(Area(Disc(2)))
+```
+
+Case: [classes/closed-impl-not-exhaustive.kz](../corpus/classes/closed-impl-not-exhaustive.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R)
+
+impl Shape for Disc {
+    pub int Area() => 12
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+}
+
+print(Size(Dot()))
+```
+
+Case: [classes/closed-extends.kz](../corpus/classes/closed-extends.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+interface Round : Shape {
+    int Radius()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R) : Shape, Round {
+    pub int Area() => 3 * R * R
+    pub int Radius() => R
+}
+
+class Ring(int Outer) : Shape, Round {
+    pub int Area() => 3 * Outer * Outer
+    pub int Radius() => Outer
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+    Round r => r.Radius()
+}
+
+print(Size(Dot()))
+print(Size(Disc(2)))
+print(Size(Ring(5)))
+```
+
+Case: [classes/closed-extends-not-exhaustive.kz](../corpus/classes/closed-extends-not-exhaustive.kz)
+```kurz
+closed interface Shape {
+    int Area()
+}
+
+interface Round : Shape {
+    int Radius()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R) : Shape, Round {
+    pub int Area() => 3 * R * R
+    pub int Radius() => R
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+    Disc c => c.Area()
+}
+
+print(Size(Disc(2)))
+```
+
+Case: [classes/closed-made.kz](../corpus/classes/closed-made.kz)
+```kurz
+closed class Shape
+class Circle(int R) : Shape()
+
+void Draw(Shape s) {
+    print("drawn")
+}
+
+Draw(Shape())
+```
+
+No case: a type of another package derived from a `closed` type, since `std/` is the one package built beside a program and
+declares no `closed` type.
 
 ### K7 (decided, §4) The body of a class
 
@@ -559,6 +927,22 @@ class Box(int Side) {
 }
 
 print(Box(3).Area())
+```
+
+Case: [actors/constructor-this-refused.kz](../corpus/actors/constructor-this-refused.kz)
+```kurz
+actor B {
+    pub int Ask(A x) => 0
+}
+
+actor A(B Other) {
+    int first = Other.Ask(this)
+    List<int> items = [1, 2, 3]
+
+    pub int Peek() => items.Count
+}
+
+print(spawn A(spawn B()).Peek())
 ```
 
 Case: [classes/interface-method-inherited-private.kz](../corpus/classes/interface-method-inherited-private.kz)
@@ -951,7 +1335,17 @@ mut`, and a static field whose type is or holds a class, are the compile error `
 instance, mutable or not, lives in one actor's heap, which no other actor reaches into, and so
 does one inside a `List<Button>`. The owner chose this on 2026-10-03, against one copy per actor.
 *(assumed: that the heap is the reason for an immutable class and for a value that holds one, and
-that a static field of a generic class exists once per type argument, as in C#)* The case
+that a static field of a generic class exists once per type argument, as in C#)* A static field
+whose type is or holds an interface's type, a function type or a type parameter is `static-state`
+too, whatever the program puts there: the field is read by its written type, and each of the three
+may hold a class instance, as rustc asks `Sync` of a `static`'s written type (§4, the owner,
+2026-11-15, issue 519, comment 6891937666, item 3, option (a), "Written type, Rust"). The type it
+reads is always written, a field being written `Type name` (K7): a `static` field with no type is
+`syntax`, and `static mut` with no type, the one field the front end reads without one, as a mutable
+variable is written (V2), is `static-state` by its `mut` *(assumed: as §4 marks it)*. A name no
+declaration gives in a static field's written type is that name's `unknown-name` (V10), the type
+read whole before it is judged, and an initial value not of that type gives way to `static-state`,
+the value read after the type *(assumed: as §4 marks it)*. The case
 `static-field` shows a static field that is allowed. R13's state at the top level of a file, in a package granted `allow
 raw`, is the one exception the record decides to the reason of this rule, a C library's global
 variables standing open (§14) (§3, the owner, 2026-10-21), and a `static mut`
@@ -1539,7 +1933,10 @@ then its own constructor (§4, the owner, 2026-11-03, #39, comment 6600033456, a
 classes derived from it (K7). Whether a parameter
 can be passed on without becoming a field of the class is K11; the case computes the argument
 from a field. What the short form follows when the base has further constructors or none, and
-what a listed parameter with a base field's name is in that form, K16 says.
+what a listed parameter with a base field's name is in that form, K16 says. Arguments after an
+interface in the `:` list, `class B : Store(1)`, are `syntax`, since an interface has no
+constructor to take them, as in an actor's `:` list, `actor A : Store(1)` (U1) (§4, the owner, 2026-11-27, #39, comment
+7220200988, "syntax, a language error (Recommended)").
 
 Case: [classes/inherit-constructor.kz](../corpus/classes/inherit-constructor.kz)
 ```kurz
@@ -1555,6 +1952,18 @@ print(a.Level)
 g = Guest(7)
 print(g.Name)
 print(g.Number)
+```
+
+Case: [classes/interface-arguments.kz](../corpus/classes/interface-arguments.kz)
+```kurz
+interface Store {
+    int Get()
+}
+
+// an interface has no constructor to take arguments, so arguments after it in the `:` list are `syntax` (K10)
+class Box : Store(1) {
+    pub int Get() => 1
+}
 ```
 
 ### K16 (decided, §4) The short form against a base with other constructors

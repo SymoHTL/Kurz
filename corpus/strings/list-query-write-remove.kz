@@ -1,0 +1,26 @@
+// expect: output
+// | [1, 2, 3]
+// | [1, 2, 9]
+// | [1, 2, 3]
+// | []
+// rules: X12
+
+class Bag(mut List<int> Items) {
+    pub int Write(int x) {
+        Items[2] = 9
+        return x
+    }
+
+    pub int Drop(int x) {
+        Items.RemoveAt(0)
+        return x
+    }
+}
+
+// a write in place and a removal in the function copy the list first, which the walk shares, and reach the list alone
+a = Bag([1, 2, 3])
+print(a.Items.Select(x => a.Write(x)))
+print(a.Items)
+b = Bag([1, 2, 3])
+print(b.Items.Select(x => b.Drop(x)))
+print(b.Items)

@@ -186,11 +186,65 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void An_argument_after_copy_at_a_plain_call_is_recorded_for_the_copy()
+    {
+        // U12 (the owner, 2026-11-15, #519, comment 6896192351, Q6, "Rust: deep copy anywhere"): the argument after `copy` at a call that is no
+        // message, and not one without the word, nor one at a message, whose crossing copies what it reaches
+        var (tree, model) = Clean("class Box(mut int N)\n\nactor A {\n    pub void Take(Box x) {\n        print(x.N)\n    }\n}\n\nvoid Show(Box x) {\n    print(x.N)\n}\n\nb = Box(1)\nShow(copy b)\nShow(b)\na = spawn A()\na.Take(copy b)\n");
+        var calls = tree.Statements.OfType<ExpressionStatement>().Select(e => (CallExpression)e.Expression).ToList();
+        Assert.Equal([true, false, false], calls.Select(c => model.IsCopied(c.Arguments[0].Value)));
+    }
+
+    [Fact]
+    public void A_move_records_its_argument_its_variable_and_a_loop_that_takes_its_list()
+    {
+        // U12: each argument after `move` that the check passed, the variable it names, whose place the code generator empties, and a loop
+        // whose body moves its variable, which takes its list (the owner, 2026-11-15, #519, comment 6897778812, Q1 (b)); an argument
+        // without the word, its variable and a loop whose body moves nothing are none, and `move` of a new value names no variable
+        var (tree, model) = Clean("class Cart(mut int Items)\n\nvoid Take(move Cart c) {\n    print(c.Items)\n}\n\nvoid Show(Cart c) {\n    print(c.Items)\n}\n\ncart = Cart(1)\nother = Cart(4)\nShow(other)\nTake(move cart)\nTake(move Cart(5))\nfor k in [Cart(2)] {\n    Take(move k)\n}\n\nfor j in [Cart(3)] {\n    Show(j)\n}\n");
+        var calls = new List<CallExpression>();
+        Nodes.Collect(tree, calls);
+        var arguments = calls.Where(c => c.Callee is NameExpression { Name: "Take" or "Show" }).Select(c => c.Arguments[0].Value).ToList();
+        Assert.Equal([false, true, true, true, false], arguments.Select(model.IsMove));
+        Assert.Equal(["cart", "k"], model.MovedVariables.Select(v => v.Name).Order());
+        var loops = tree.Statements.OfType<ForInStatement>().ToList();
+        Assert.Equal([true, false], loops.Select(model.TakesItsList));
+    }
+
+    [Fact]
+    public void A_loop_over_a_parallel_view_reads_a_weak_item_as_a_list_s_loop_reads_it()
+    {
+        // Z9, R3: a `for` loop reads a `weak` item as the nullable type of its target, over a view as over its list, so that the loop's
+        // variable holds no `weak` reference in either
+        foreach (var collection in new[] { "ws", "ws.Parallel()" })
+        {
+            var (tree, model) = Clean("class Person(string Name)\n\np = Person(\"Ann\")\nmut ws = List<weak Person?>()\nws.Add(p)\nfor w in " + collection
+                + " {\n    print(w?.Name ?? \"gone\")\n}\n");
+            var loop = Assert.Single(tree.Statements.OfType<ForInStatement>());
+            Assert.Equal("Person?", model.DeclarationOf(loop).Type.Text);
+        }
+    }
+
+    [Fact]
+    public void The_copy_of_a_body_that_reads_its_type_keeps_the_word_before_an_argument()
+    {
+        // U12 with T33: the copy of a body that reads its type, made for its type arguments, carries each argument's word (SyntaxCopy), so
+        // that `copy` in it is recorded for the copy as in a function that is not generic
+        var (tree, model) = Clean("class Box(mut int N)\n\ndata Order(string Id)\n\nvoid Show(Box x) {\n    print(x.N)\n}\n\nvoid Fields<T>(T value, Box b) {\n    Show(copy b)\n    for f in T.Fields {\n        print(\"{f.Name} {f.Get(value)}\")\n    }\n}\n\nFields(Order(\"a\"), Box(2))\n");
+        var copy = Assert.Single(model.CopiesOf(model.FunctionOf(Find<FunctionDeclaration>(tree, f => f.Name == "Fields"))));
+        var calls = new List<CallExpression>();
+        Nodes.Collect(copy.Declaration!, calls);
+        var show = Assert.Single(calls, c => c.Callee is NameExpression { Name: "Show" });
+        Assert.Equal(ArgumentWord.Copy, show.Arguments[0].Word);
+        Assert.True(model.IsCopied(show.Arguments[0].Value));
+    }
+
+    [Fact]
     public void The_walk_finds_a_node_the_checker_did_not_record()
     {
         // the positive control of the theory: a checked tree with a statement the checker never read, built by hand and put after the others
         var (tree, model) = Clean("x = 4\nprint(x)");
-        var stray = new ExpressionStatement(3, new CallExpression(3, new NameExpression(3, "print"), [], [new Argument(3, null, false, new IntegerLiteral(3, new IntegerLiteralValue("1", 10, "")))]));
+        var stray = new ExpressionStatement(3, new CallExpression(3, new NameExpression(3, "print"), [], [new Argument(3, null, ArgumentWord.None, new IntegerLiteral(3, new IntegerLiteralValue("1", 10, "")))]));
         var walk = new Walk(model);
         walk.Program(new ProgramSyntax([.. tree.Statements, stray]));
         Assert.Contains(walk.Missing, m => m.StartsWith("3: call", StringComparison.Ordinal));
@@ -200,6 +254,22 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
         var unknown = new Walk(model);
         unknown.Program(new ProgramSyntax([.. tree.Statements, new ExpressionStatement(4, new TypeMemberAccess(4, new NamedType(4, "List", [new NamedType(4, "int", [])]), "FromRaw"))]));
         Assert.Contains("4: an expression the walk does not know, TypeMemberAccess", unknown.Missing);
+    }
+
+    [Fact]
+    public void The_walk_reads_each_test_and_each_check()
+    {
+        // Y5, Y6: a code generator reads the function each test is checked as, its body, and each check's entry with its condition; a
+        // test and a check built by hand, which the checker never read, are named (the control)
+        var (tree, model) = Clean("int Twice(int n) => n * 2\n\ncheck Twice(1) == 2\ntest \"twice\" {\n    x = Twice(2)\n    check x == 4\n    print(x)\n}");
+        var walk = new Walk(model);
+        walk.Program(tree);
+        Assert.Empty(walk.Missing);
+        var stray = new TestDeclaration(9, "stray", "\"stray\"", new Block(9, [new AssertionStatement(10, new BoolLiteral(10, true), "true")], 11));
+        var unknown = new Walk(model);
+        unknown.Program(new ProgramSyntax([.. tree.Statements, stray]));
+        Assert.Contains("9: test \"stray\"", unknown.Missing);
+        Assert.Contains("10: `check`", unknown.Missing);
     }
 
     // ---- facts --------------------------------------------------------------------------------
@@ -521,6 +591,76 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
         Assert.Contains("line 9", thrown.Message, StringComparison.Ordinal);
         Assert.Throws<InvalidOperationException>(() => model.VariableOf(stray));
         Assert.False(model.HasType(stray));
+
+        // C12: a jump with a label the checker did not count, beside one without a label, which the model never looks up and reads as
+        // crossing no loop, 0, whether or not the checker read it
+        Assert.Contains("line 9", Assert.Throws<InvalidOperationException>(() => model.JumpDepth(new BreakStatement(9) { Label = "outer" })).Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => model.JumpDepth(new ContinueStatement(9) { Label = "outer" }));
+        Assert.Equal(0, model.JumpDepth(new BreakStatement(9)));
+    }
+
+    [Fact]
+    public void A_call_through_an_actors_reference_is_recorded_as_a_message()
+    {
+        // U2: `spawn` is the actor's reference, and its call the construction of the state; U4: a call through a reference waits, U6: one after
+        // `send` does not, U11: a `send` of its own method inside it is a message to itself, and U10: its own method called directly is a method
+        var (tree, model) = Clean("""
+            actor Counter {
+                mut int count = 0
+
+                pub void Add(int n) {
+                    count = count + n
+                    Note()
+                    send Note()
+                }
+
+                pub void Note() {
+                    print(count)
+                }
+
+                pub int Get() => count
+            }
+
+            c = spawn Counter()
+            send c.Add(1)
+            print(c.Get())
+            """);
+        var spawn = Find<SpawnExpression>(tree);
+        var actor = Assert.IsType<ActorType>(model.TypeOf(spawn).Type);
+        Assert.Equal("Counter", actor.Symbol.Name);
+        var made = model.CallOf(spawn.Call);
+        Assert.Equal(CallKind.ClassNew, made.Kind);
+        Assert.Same(actor.Symbol, Assert.IsType<ClassType>(made.Target).Symbol);
+
+        var add = model.CallOf(Find<CallExpression>(tree, c => c.Callee is MemberAccess { Member: "Add" }));
+        Assert.Equal((CallKind.ActorSend, "Add"), (add.Kind, add.Function!.Name));
+        Assert.Same(actor.Symbol, Assert.IsType<ActorType>(add.Target).Symbol);
+        var get = model.CallOf(Find<CallExpression>(tree, c => c.Callee is MemberAccess { Member: "Get" }));
+        Assert.Equal((CallKind.ActorCall, "Get", "int"), (get.Kind, get.Function!.Name, get.Result.Text));
+        Assert.Same(actor.Symbol, Assert.IsType<ActorType>(get.Target).Symbol);
+
+        var notes = new List<CallExpression>();
+        Nodes.Collect(tree, notes);
+        var direct = model.CallOf(Assert.Single(notes, c => c.Callee is NameExpression { Name: "Note" } && c.Line == 6));
+        Assert.Equal(CallKind.Method, direct.Kind);
+        var sent = model.CallOf(Assert.Single(notes, c => c.Callee is NameExpression { Name: "Note" } && c.Line == 7));
+        Assert.Equal(CallKind.ActorSend, sent.Kind);
+        Assert.Same(actor.Symbol, Assert.IsType<ActorType>(sent.Target).Symbol);
+
+        var walk = new Walk(model);
+        walk.Program(tree);
+        Assert.Empty(walk.Missing);
+    }
+
+    [Fact]
+    public void A_parallel_block_of_a_template_splits_the_work_of_a_program_at_a_use_alone()
+    {
+        // J2 with Z1, U35: the check of a template at its declaration reads a copy no program runs, whose `parallel` block of two
+        // statements sets no `Splits`, so that a program that declares the keyword and uses it nowhere reads no `KURZ_THREADS` for it,
+        // while the block of a use sets it
+        const string both = "keyword both <block body> {\n    parallel {\n        v = 1\n        w = 2\n    }\n\n    print(v + w)\n    body\n}\n\n";
+        Assert.False(Clean(both + "print(0)\n", "keywords").Model.Splits);
+        Assert.True(Clean(both + "both {\n    print(3)\n}\n", "keywords").Model.Splits);
     }
 
     /// <summary>Every node of a tree, found through the properties of its records.</summary>
@@ -618,6 +758,11 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
         {
             switch (s)
             {
+                case Block { Declares: not null } made when model.Makings.Any(m => ReferenceEquals(m.Use, made)):
+                    Block(made); // J17: a use whose names are made by code, whose statements a code generator emits as the making code
+                    break;
+                case Block { Declares: not null }:
+                    break; // J17: a use whose names constants give, which a code generator reads as the constants of the names
                 case Block b:
                     Block(b);
                     break;
@@ -635,6 +780,13 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     break;
                 case ExpressionStatement e:
                     Expression(e.Expression);
+                    break;
+                case SendStatement send:
+                    Expression(send.Call); // U6: the call, a message nobody waits for
+                    break;
+                case WithinStatement within:
+                    Expression(within.Bound); // U38: the bound, then the block it bounds
+                    Block(within.Body);
                     break;
                 case IfStatement i:
                     Expression(i.Condition);
@@ -677,6 +829,17 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     break;
                 case ConstAssertStatement:
                     break; // T37: checked while the program compiles, and nothing of it is emitted
+                case TestDeclaration t:
+                    Need(Try(() => model.TestOf(t)), t.Line, $"test {t.Written}"); // Y5: the function a test is checked as
+                    Block(t.Body);
+                    break;
+                case AssertionStatement a:
+                    Need(Try(() => model.AssertionOf(a)), a.Line, "`check`"); // Y6: its text, and the sides its failure shows
+                    Expression(a.Condition);
+                    break;
+                case AdvanceStatement a:
+                    Expression(a.Duration); // Y10: the duration, which the clock's offset takes
+                    break;
                 case AsmStatement a:
                     foreach (var o in a.Operands)
                     {
@@ -727,6 +890,7 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     }
 
                     Defaults(f.Parameters);
+                    Expression(f.Within); // U39: the literal of the declaration's clause
                     Expression(f.ExpressionBody);
                     if (f.BlockBody is not null)
                     {
@@ -736,9 +900,11 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     break;
                 case TypeDeclaration { Kind: TypeDeclarationKind.Enum }:
                     break; // D12: its values are constants, which the expressions that name them carry
+                case TypeDeclaration { Kind: TypeDeclarationKind.Flags }:
+                    break; // D13, D19: its names are constant sets, which the expressions that name them carry
                 case TypeDeclaration { Kind: TypeDeclarationKind.Interface }:
                     break; // K6, K7: the signatures of its methods, which the calls through it and the classes that implement it carry
-                case TypeDeclaration { Kind: TypeDeclarationKind.Class } t:
+                case TypeDeclaration { Kind: TypeDeclarationKind.Class or TypeDeclarationKind.Actor } t: // U1: an actor's body is a class's
                     Need(Try(() => model.ClassOf(t)), t.Line, $"class `{t.Name}`");
                     Defaults(t.PrimaryConstructor ?? []);
                     foreach (var field in (t.Members ?? []).OfType<FieldDeclaration>().Where(f => (f.Modifiers & Modifiers.Static) == 0 && f.Value is not null))
@@ -758,16 +924,47 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     }
 
                     break;
-                case TypeDeclaration t:
-                    Need(Try(() => model.DataTypeOf(t)), t.Line, $"type `{t.Name}`");
-                    Defaults(t.PrimaryConstructor ?? []);
-                    foreach (var member in t.Members ?? [])
+                case TypeDeclaration { Kind: TypeDeclarationKind.ImplBlock } t: // section 4 with K21: each method a method of the class after `for`, with its `this`
+                    foreach (var method in (t.Members ?? []).OfType<FunctionDeclaration>())
                     {
-                        Statement(member);
+                        Need(Try(() => model.ThisOf(model.FunctionOf(method))), method.Line, $"`this` of `{method.Name}`");
+                        Statement(method);
                     }
 
                     break;
-                case BreakStatement or ContinueStatement:
+                case TypeDeclaration { Kind: TypeDeclarationKind.Union } t:
+                    Need(Try(() => model.UnionOf(t)), t.Line, $"union `{t.Name}`");
+                    if (Try(() => model.UnionOf(t)))
+                    {
+                        foreach (var method in model.UnionOf(t).Methods.Values.SelectMany(m => m))
+                        {
+                            Statement(method.Real!.Declaration!); // D24: as a data type's method, the function it is checked as
+                        }
+                    }
+
+                    break;
+                case TypeDeclaration t:
+                    Need(Try(() => model.DataTypeOf(t)), t.Line, $"type `{t.Name}`");
+                    Defaults(t.PrimaryConstructor ?? []);
+                    if (Try(() => model.DataTypeOf(t)))
+                    {
+                        foreach (var method in model.DataTypeOf(t).Methods.Values.SelectMany(m => m))
+                        {
+                            Statement(method.Real!.Declaration!); // D16: a code generator reads the function each method is checked as, never the body as written
+                        }
+                    }
+
+                    break;
+                case CacheDeclaration d:
+                    Need(model.Caches.Any(cache => ReferenceEquals(cache.Declaration, d)), d.Line, $"cache `{d.Name}`");
+                    Expression(d.Life); // J16: its values, read at the program's start
+                    Expression(d.Idle);
+                    Expression(d.Max);
+                    break;
+                case BreakStatement b:
+                    Expression(b.Value); // C11: the value of `break v`
+                    break;
+                case ContinueStatement:
                     break;
                 default:
                     Missing.Add($"{s.Line}: a statement the walk does not know, {s.GetType().Name}");
@@ -864,15 +1061,19 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                 case NameExpression n:
                     // a variable, a function, a data value without fields, an implicit field (K7), a static field, or the name of a type parameter that
                     // holds a constant, a value of its enum, an integer, a `bool` or a `char` a code generator reads whole (T35)
-                    Need(model.IsVariable(n) || model.IsFunctionName(n) || (model.HasType(n) && model.TypeOf(n).Constant is UnitConstant or EnumConstant or IntegerConstant or BoolConstant or CharConstant) || model.IsImplicitField(n, out _, out _) || model.IsStaticField(n, out _), n.Line, $"what `{n.Name}` means");
+                    Need(model.IsVariable(n) || model.IsFunctionName(n) || (model.HasType(n) && model.TypeOf(n).Constant is UnitConstant or EnumConstant or IntegerConstant or BoolConstant or CharConstant) || model.IsImplicitField(n, out _, out _) || model.IsStaticField(n, out _) || model.IsDeclaredName(n, out _), n.Line, $"what `{n.Name}` means");
                     break;
                 case ThisExpression t:
                     Need(model.IsImplicitField(t, out _, out _), t.Line, "`this`"); // K7
                     break;
                 case MemberAccess when model.HasType(e) && model.TypeOf(e).Constant is EnumConstant:
                     break; // D12: a value of an enum, a constant a code generator reads whole
+                case MemberAccess when model.HasType(e) && model.TypeOf(e).Constant is FlagsConstant:
+                    break; // D13, D19: a name of a flags type or its `None`, a constant set a code generator reads whole
                 case MemberAccess when model.HasType(e) && model.TypeOf(e).Constant is StringConstant:
                     break; // T33: `f.Name` in a pass of a loop over `T.Fields`, a constant a code generator reads whole
+                case MemberAccess when model.HasType(e) && model.TypeOf(e).Constant is IntegerConstant or RealConstant or DecimalConstant:
+                    break; // T2: `int.MaxValue` and `MinValue`, constants a code generator reads whole
                 case MemberAccess m when model.IsClockRead(m):
                     break; // S15: `timestamp.Now`, a read of the clock a code generator reads whole
                 case MemberAccess m when model.IsMonotonicRead(m):
@@ -892,6 +1093,12 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     }
 
                     break;
+                case CallExpression c when model.IsChainCall(c, out var chain):
+                    Expression(((MemberAccess)c.Callee).Target); // N5: the chain before the call, then the call it is read as
+                    Call(chain.Call);
+                    break;
+                case ChainValue:
+                    break; // N5: the value the chain before the call gave, which the walk read there
                 case CallExpression c:
                     Call(c);
                     break;
@@ -907,6 +1114,11 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                 case BinaryExpression b:
                     Expression(b.Left);
                     Expression(b.Right);
+                    break;
+                case ConditionalExpression c:
+                    Expression(c.Condition); // T40
+                    Expression(c.Then);
+                    Expression(c.Else);
                     break;
                 case RangeExpression r:
                     Expression(r.Start);
@@ -942,6 +1154,14 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     Expression(el.Call);
                     Arms(el.Arms);
                     break;
+                case KeywordExpression k:
+                    Block(k.Expansion); // J11: the block the use fills, its last statement the value
+                    break;
+                case CachedExpression c:
+                    Need(Try(() => model.CacheOf(c)), c.Line, "`cached`");
+                    Expression(c.Key);
+                    Block(c.Body); // J16: the body a fill runs, its last statement the value
+                    break;
                 case ListLiteral list:
                     foreach (var item in list.Items)
                     {
@@ -951,6 +1171,26 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     break;
                 case ParenthesizedExpression p:
                     Expression(p.Inner);
+                    break;
+                case SpawnExpression spawn:
+                    Expression(spawn.Call); // U2: the construction of the actor's state
+                    break;
+                case LoopExpression loop:
+                    Block(loop.Body); // C11: the body, whose breaks give its value
+                    break;
+                case AttemptExpression attempt:
+                    Need(model.HasAttempt(attempt), attempt.Line, "`attempt`");
+                    if (model.HasAttempt(attempt))
+                    {
+                        var block = model.AttemptOf(attempt).Lambda; // U46: a code generator reads the block as the lambda it was read as
+                        Need(Try(() => model.LambdaOf(block)), attempt.Line, "the block's lambda");
+                        Expression(block.ExpressionBody);
+                        if (block.BlockBody is not null)
+                        {
+                            Block(block.BlockBody);
+                        }
+                    }
+
                     break;
                 case StringLiteral s:
                     foreach (var hole in s.Segments.OfType<HoleSegment>())
@@ -978,10 +1218,12 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                 case CallKind.ListAdd or CallKind.ListWhere:
                     Expression(((MemberAccess)c.Callee).Target);
                     break;
-                case CallKind.Method when c.Callee is MemberAccess m:
-                    Expression(m.Target); // K7: the instance
+                case CallKind.ActorCall or CallKind.ActorSend when model.CallOf(c).ByName:
+                    break; // U51: the name of a `per node` actor, whose one actor the emitter finds or starts, and reads no value of it
+                case CallKind.Method or CallKind.ActorCall or CallKind.ActorSend when c.Callee is MemberAccess m:
+                    Expression(m.Target); // K7: the instance; U4, U6: the actor's reference, or `this` (U11)
                     break;
-                case CallKind.Method:
+                case CallKind.Method or CallKind.ActorSend:
                     Need(model.IsImplicitField(c.Callee, out _, out _), c.Line, "the `this` of a method called by its name"); // K7
                     break;
                 default:
@@ -991,6 +1233,11 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
             foreach (var a in c.Arguments)
             {
                 Expression(a.Value);
+            }
+
+            foreach (var bound in c.Clause())
+            {
+                Expression(bound); // U39: the bound of the call's clause
             }
         }
 

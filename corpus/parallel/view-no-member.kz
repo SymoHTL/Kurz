@@ -1,0 +1,7 @@
+// expect: error unknown-name at 7
+// rules: Z9
+
+xs = [1, 2]
+
+// a parallel view has the members Z9 names, and `Count` is none of them
+print(xs.Parallel().Count())

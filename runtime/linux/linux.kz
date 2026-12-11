@@ -13,6 +13,9 @@ extern "C" {
     void* signal(int number, void* handler)
     int* __errno_location()
     int open(byte* path, int mode, ...)
+    int fcntl(int fd, int command, ...)
+    int dup(int fd)
+    void abort()
     long pread(int fd, byte* bytes, long count, long offset)
     long lseek(int fd, long offset, int whence)
     byte* getenv(byte* name)
@@ -33,6 +36,7 @@ extern "C" {
     int stat(byte* path, void* status)
     int fstat(int fd, void* status)
     int clock_gettime(int clock, void* time)
+    int nanosleep(void* asked, void* left)
     void* opendir(byte* path)
     void* readdir(void* directory)
     int closedir(void* directory)
@@ -53,6 +57,30 @@ extern "C" {
     void freeaddrinfo(void* list)
     long getrandom(byte* bytes, long count, uint options)
     long syscall(long number, ...)
+    int fork()
+    int execve(byte* path, void* arguments, void* environment)
+    int pipe2(int* fds, int options)
+    int dup2(int from, int to)
+    int chdir(byte* path)
+    int waitpid(int pid, int* status, int options)
+    int waitid(int type, int id, void* info, int options)
+    int getrlimit(int resource, long* limits)
+    int kill(int pid, int number)
+    int epoll_create1(int options)
+    int epoll_ctl(int poller, int operation, int fd, void* event)
+    int epoll_wait(int poller, void* events, int count, int timeout)
+    int pthread_atfork(extern "C" () => void prepare, extern "C" () => void parent, extern "C" () => void child)
+    int pthread_attr_init(void* attributes)
+    int pthread_attr_setstacksize(void* attributes, long size)
+    int pthread_attr_setdetachstate(void* attributes, int state)
+    int pthread_create(long* thread, void* attributes, extern "C" (byte*) => byte* start, byte* argument)
+    int pthread_mutex_lock(void* mutex)
+    int pthread_mutex_unlock(void* mutex)
+    int pthread_cond_signal(void* condition)
+    int pthread_cond_timedwait(void* condition, void* mutex, void* time)
+    int eventfd(int value, int options)
+    int sched_getaffinity(int pid, long size, void* mask)
+    long sysconf(int name)
 }
 
 // The platform's unwinder, libgcc_s's, which the trace walks the stack with (design record, section 6),
@@ -67,15 +95,57 @@ extern "C" in "gcc_s" {
 static mut int argumentCount = 0
 static mut byte* argumentValues = null
 
-// The start of the process: the arguments kept, then the signal of a closed pipe, `SIGPIPE` (13), set to
+// The start of the process: first a closed standard descriptor opened again on `/dev/null`
+// (`Standard`), then the arguments kept, then the signal of a closed pipe, `SIGPIPE` (13), set to
 // ignored, so that a write to a closed pipe returns an error, which `print` raises as `print-failed`
-// (design record, section 6); `SIG_IGN` is the handler 1. Then the handler of a fault, `Faults`.
+// (design record, section 6); `SIG_IGN` is the handler 1. Then the handler of a fault, `Faults`, and the page of the words the
+// threads of the process share (`sysWords`), with the 1 that wakes a thread of the scheduler at 16 (`EventSignal`).
 pub void Start(int count, byte* values) {
+    Standard()
     raw {
         argumentCount = count
         argumentValues = values
         signal(13, Ptr<void>(1))
         Faults()
+        sysWords = Memory(4096)
+        if sysWords != null {
+            *Ptr<long>(sysWords + 16) = 1
+        }
+    }
+}
+
+// Each of the standard descriptors 0, 1 and 2 that is closed, opened again on `/dev/null` for reading and
+// writing (`O_RDWR`, 2), so that no file the program opens takes one of their numbers, and a read of
+// `Stdin` or a `print` reaches `/dev/null` and not that file (S22, A1, A17; design record, section 12:
+// the owner, 2026-11-11, "0, 1, 2 as Rust"), as Rust's `sanitize_standard_fds` does at the start of a
+// process (`library/std/src/sys/pal/unix/mod.rs` of rust-lang/rust, read on 2026-11-11). A descriptor is
+// closed where `fcntl` with `F_GETFD` (1) fails with `EBADF` (9), the check Rust falls back to where its
+// one `poll` of the three cannot run: three calls of the system where Rust's `poll` makes one. The
+// runtime keeps no place for the three structures `poll` takes before the program's first allocation;
+// one could be made, as a new form of the runtime for a place of 24 bytes, and the owner chose the three
+// calls against it (2026-11-11, "Three fcntl, as built", issue 174, comment 6798189188). The
+// `/dev/null` opened first is taken again by `dup` for the next closed one, as Rust takes it; `open` and
+// `dup` give the lowest free number, the closed one, since the lower ones are open by then. Where
+// neither can be had the process ends by `abort`, as Rust's does, with no report, since the descriptor
+// the report would go to may be the closed one.
+void Standard() {
+    raw {
+        int* error = __errno_location()
+        string path = "/dev/null\0"
+        mut int opened = -1
+        mut int fd = 0
+        while fd < 3 {
+            if fcntl(fd, 1) == -1 && *error == 9 {
+                if opened < 0 || dup(opened) == -1 {
+                    opened = open(path.Pointer, 2)
+                    if opened == -1 {
+                        abort()
+                    }
+                }
+            }
+
+            fd = fd + 1
+        }
     }
 }
 
@@ -89,6 +159,21 @@ pub long Write(int fd, byte* bytes, long count) {
         written = write(fd, bytes, count)
         while written < 0 && *error == 4 {
             written = write(fd, bytes, count)
+        }
+    }
+
+    return written
+}
+
+// `Write` to standard output or standard error for `print` and `eprint` (A1, A17): a write the system
+// fails with `EBADF` (9), a descriptor open but not for writing, counts as written whole, as Rust's
+// `handle_ebadf` reads it for its `Stdout` and `Stderr` (`library/std/src/io/stdio.rs` of rust-lang/rust,
+// read on 2026-11-11; design record, section 12: the owner, 2026-11-11, "Success, as Rust").
+pub long WriteOut(int fd, byte* bytes, long count) {
+    mut long written = Write(fd, bytes, count)
+    raw {
+        if written < 0 && *__errno_location() == 9 {
+            written = count
         }
     }
 
@@ -117,15 +202,19 @@ pub void Release(byte* p, long bytes) {
     }
 }
 
-// What `Random` keeps for the process, as Rust's standard library keeps it in two `static` `AtomicBool`s
-// read and written with `Relaxed` order and a `OnceLock<File>`: whether `getrandom` takes the flag
-// `GRND_INSECURE`, whether the system refused `getrandom` itself, and the descriptor of `/dev/urandom`,
-// -1 where it is not open. Kurz has no atomic form, so they are plain `static mut`s: the runtime starts
-// no thread, and two threads a program starts through C (R16) that ask for random bytes at once, each
-// thread's first map among them, race on them, where Rust's atomics and `OnceLock` do not.
-static mut bool insecureTaken = true
-static mut bool getrandomRefused = false
-static mut int urandom = -1
+// What `Random` keeps for each thread, where Rust's standard library keeps it for the process in two `static`
+// `AtomicBool`s read and written with `Relaxed` order and a `OnceLock<File>`: whether `getrandom` takes the flag
+// `GRND_INSECURE`, whether the system refused `getrandom` itself, and the descriptor of `/dev/urandom`, -1 where
+// it is not open. An atomic view takes the address of its word (R19), and the runtime's code takes the address
+// of no `static` (R10, R13), so each thread keeps its own, which no other thread reads: each thread learns the
+// system's answer at its own first call, and opens its own descriptor where the system refuses `getrandom`
+// (assumed: each thread's own, as the `rand` crate's `ThreadRng` is one per thread, not checked at source). Nothing
+// closes a thread's descriptor when the thread ends, so that each thread a program starts through C (R16) that
+// opened one leaves it open to the end of the process, where Rust keeps one descriptor for the process, opened
+// once (its `OnceLock`, not checked at source).
+thread static mut bool insecureTaken = true
+thread static mut bool getrandomRefused = false
+thread static mut int urandom = -1
 
 // `count` bytes of the system's randomness at `bytes`, taken as Rust's standard library takes the keys of
 // a map's hash on Linux (`library/std/src/sys/pal/unix/rand.rs`, checked at the tag 1.82.0): true where
@@ -247,6 +336,103 @@ pub void Exit(int code) {
     }
 }
 
+// ---- the stacks of actors (design record, section 6) ---------------------------------------------
+
+// The system's page, the unit of a mapping, from `AT_PAGESZ` (6), as `Faults` reads it.
+pub long PageSize() {
+    raw {
+        return long(getauxval(6))
+    }
+}
+
+// An actor's stack of `size` bytes, a multiple of the page, with its guard page below it, as Rust's
+// stackful coroutines map one (corosensei's `DefaultStack::new` in `src/stack/unix.rs`): one mapping of
+// the size and the page with no access (`PROT_NONE`, `MAP_PRIVATE | MAP_ANONYMOUS` is 34), then read and
+// write (3) on its top 64 KiB, the depth of the trim, and on all of it where it is no larger or where the
+// thread has no handler of a fault, so that the stack is two mappings (design record, section 6, "Keep
+// guard page", "Close all pages past depth") and the system gives memory to a page at its first touch.
+// The pages past the depth stay closed, joined to the guard page, until a message touches them and the
+// handler opens them (`OnFault`). Its header keeps, at 416, the lowest address of the mapping, where the
+// guard page starts, and at 408, zero from the system, whether the pages past the depth are open. The
+// stack's base, its highest address, or null where the system refuses either call.
+pub byte* StackNew(long size) {
+    raw {
+        long unit = long(getauxval(6))
+        void* got = mmap(null, size + unit, 0, 34, -1, 0)
+        if long(got) == -1 {
+            return null
+        }
+
+        byte* top = Ptr<byte>(got) + unit + size
+        mut long openBytes = size
+        if size > 65536 && handling {
+            openBytes = 65536
+        }
+
+        if mprotect(Ptr<void>(top - openBytes), openBytes, 3) != 0 {
+            munmap(got, size + unit)
+            return null
+        }
+
+        *Ptr<long>(top - 512 + 416) = long(got)
+        return top
+    }
+}
+
+// The stack whose base is `top`, of `size` bytes, given back to the system with its guard page.
+pub void StackFree(byte* top, long size) {
+    raw {
+        long unit = long(getauxval(6))
+        munmap(Ptr<void>(top - size - unit), size + unit)
+    }
+}
+
+// The bounds the handler of a fault reads of the stack whose base is `top`, of `size` bytes, before the
+// thread switches to it, and none, `top` null, after it switched back, since a thread holds several
+// stacks, of which the one it runs on is the one whose guard page a fault can reach (design record,
+// section 2): its guard page, and its pages past the depth where they are closed.
+pub void StackGuard(byte* top, long size) {
+    raw {
+        stackGuardLow = 0
+        stackGuardHigh = 0
+        closedLow = 0
+        closedHigh = 0
+        if top != null {
+            stackGuardLow = *Ptr<long>(top - 512 + 416)
+            stackGuardHigh = long(top) - size
+            if size > 65536 && *Ptr<long>(top - 512 + 408) == 0 {
+                closedLow = long(top) - size
+                closedHigh = long(top) - 65536
+            }
+
+            openedMark = top - 512 + 408
+        }
+    }
+}
+
+// The trim of the stack whose base is `top`, of `size` bytes, as it goes back to the pool: where a
+// message opened its pages past the depth, a new mapping with no access takes their place (`MAP_FIXED |
+// MAP_PRIVATE | MAP_ANONYMOUS` is 50), which gives their memory back to the system, as `madvise` with
+// `MADV_DONTNEED` would, and closes them again joined to the guard page, so that the stack keeps 64 KiB of
+// memory and is two mappings again (design record, section 6, the owner, 2026-11-13, #519, comments
+// 6853074601 and 6855469829; the call assumed there): after an `madvise` and an `mprotect` Linux keeps
+// the range an area of its own beside the guard page's, a third mapping. Where the system refuses the call,
+// the stack stays marked, and the next trim tries again.
+pub void StackTrim(byte* top, long size) {
+    raw {
+        if *Ptr<long>(top - 512 + 408) != 0 {
+            void* got = mmap(Ptr<void>(top - size), size - 65536, 0, 50, -1, 0)
+            if long(got) == long(top - size) {
+                *Ptr<long>(top - 512 + 408) = 0
+            }
+        }
+    }
+}
+
+// The target's first act on an actor's stack: nothing on Linux, whose guard page holds no room to set.
+pub void StackFirst() {
+}
+
 // ---- the trace of the calls (design record, section 6) ---------------------------------------------
 
 // The trace's state on its thread: two pages from the system, the first a window on the executable's
@@ -266,15 +452,34 @@ thread static mut bool ended = false
 thread static mut bool failed = false
 thread static mut bool tracing = false
 
-// The handler's state on its thread: the guard page of the thread's stack, from `guardLow` up to
-// `guardHigh`; whether the thread's crash path runs; where the walk of a stack overflow stands, 1 while
-// it passes the handler's frames and the signal's, 2 while it looks for the frame that holds the line,
-// and 0 from that frame on; and whether `KURZ_TRACE=0` switched the trace off.
+// The handler's state on its thread: whether it is installed; the guard page of the thread's stack, from
+// `guardLow` up to `guardHigh`, and that of the actor's stack the thread runs on, from `stackGuardLow` up
+// to `stackGuardHigh`, with that stack's closed pages past the depth, from `closedLow` up to `closedHigh`,
+// and the word of its header that marks them open, each 0 where the thread runs on its own stack or the
+// pages are open (`StackGuard`); whether the thread's crash path runs; where the walk of
+// a stack overflow stands, 1 while it passes the handler's frames and the signal's, 2 while it looks for
+// the frame that holds the line, and 0 from that frame on; and whether `KURZ_TRACE=0` switched the trace
+// off.
+thread static mut bool handling = false
 thread static mut long guardLow = 0
 thread static mut long guardHigh = 0
+thread static mut long stackGuardLow = 0
+thread static mut long stackGuardHigh = 0
+thread static mut long closedLow = 0
+thread static mut long closedHigh = 0
+thread static mut byte* openedMark = null
 thread static mut bool crashing = false
 thread static mut int seeking = 0
 thread static mut bool quiet = false
+
+// The page an actor's stack overflow is written into (U19): at its first word the runtime's function that
+// takes the crash (`Overflowed`), null until the runtime names it, and from 16 the error line of the
+// overflow, `captured` bytes, which the walk writes there while `capturing` holds; and whether the
+// executable's file was opened for such a walk, which opens it once.
+thread static mut byte* overflowPage = null
+thread static mut long captured = 0
+thread static mut bool capturing = false
+thread static mut bool openedOnce = false
 
 // Where the sections the trace reads lie in the file, 0 for one the file lacks: the symbols and their
 // names, the line tables and their names, the debug information and the tables it refers to; and what
@@ -323,8 +528,8 @@ thread static mut long rangesAttribute = -1
 thread static mut long linesAttribute = -1
 
 // The trace of the calls below the error line of an exception that ends the process (design record,
-// section 6), on standard error, from the frame that raised to `main`, innermost first, the runtime's
-// frames left out where the symbol table names them: `  at <function> in <file>:<n>`, `  at <function>`
+// section 6), on standard error, from the frame that raised to `main`, or on an actor's stack to the
+// message's method, innermost first, the runtime's frames left out where the symbol table names them: `  at <function> in <file>:<n>`, `  at <function>`
 // where the line tables hold no line there, and `  at <unknown> (0x55d2a8c5b2e4)` where the executable's
 // file cannot be read or names no function there. Where the file cannot be read or holds no symbol
 // table, every frame the unwinder gives is written so, the runtime's and the C library's start below
@@ -382,7 +587,8 @@ pub void Crashing() {
 // fault in its own walk reaches it again (design record, section 6); a fault outside the guard page
 // returns through that frame once the default action is set back. Where any of it cannot be had, no
 // handler is installed and the mapping is given back, and a stack overflow ends the process as the
-// system ends it.
+// system ends it; an actor's stack is then mapped open to its guard page, since nothing would open its
+// pages past the depth (`StackNew`).
 void Faults() {
     raw {
         // `AT_PAGESZ`
@@ -432,7 +638,7 @@ void Faults() {
         *Ptr<extern "C" (int, void*, void*) => void>(scratch + 128) = OnFault
         *Ptr<int>(scratch + 264) = 1207959556
         if sigaltstack(Ptr<void>(scratch + 64), null) == 0 {
-            sigaction(11, Ptr<void>(scratch + 128), null)
+            handling = sigaction(11, Ptr<void>(scratch + 128), null) == 0
             sigaction(7, Ptr<void>(scratch + 128), null)
         } else {
             munmap(got, size + 65536 + size)
@@ -440,28 +646,138 @@ void Faults() {
     }
 }
 
-// The handler of a fault (design record, section 6), on its own stack. A fault whose address is
-// outside the guard page is not the handler's: it sets the signal's default action back and returns,
-// so that the instruction faults again and the system ends the process, as Rust's handler does (the
-// owner, 2026-10-29, "Guard page first, as Rust"). A fault in the guard page while the thread's crash
-// path runs, a walk of a raise that overflowed among it, ends the process with the exit code 1 of the
-// error line and no second trace; any other is a stack overflow of the top-level code, the root actor,
-// whose error line and trace `Overflow` writes before the process ends with the exit code 1.
+// The handler of a fault (design record, section 6), on its own stack. A fault in the closed pages past
+// the depth of the actor's stack the thread runs on opens them, marks the stack for the trim and returns,
+// so that the instruction runs again; the handler tells them from the guard page by the fault's address
+// (section 6, the owner, 2026-11-13, #519, comments 6853074601 and 6855469829, the address assumed
+// there), and where the system refuses to open them the fault is the system's to end. A fault whose address is
+// outside the guard page of the thread's stack and outside that of the actor's stack it runs on is not the
+// handler's: it sets the signal's default action back and returns, so that the instruction faults again
+// and the system ends the process, as Rust's handler does (the owner, 2026-10-29, "Guard page first, as
+// Rust"). A fault in a guard page while the thread's crash path runs, a walk of a raise that overflowed
+// among it, ends the process with the exit code 1 of the error line and no second trace. One in the guard
+// page of an actor's stack, where no entry into the allocator or the scheduler is under way (`inside`), is
+// that actor's crash, which the runtime's function in the overflow page takes with the error line (U19);
+// any other is a stack overflow, of the top-level code, the root actor, in the thread's guard, or of a
+// message inside the allocator or the scheduler, or where the overflow page could not be had, in the
+// actor's, whose error line and trace `Overflow` writes before the process ends with the exit code 1 (O11).
 extern "C" void OnFault(int number, void* details, void* context) {
     raw {
         // `si_addr` of `siginfo_t`
         long address = *Ptr<long>(Ptr<byte>(details) + 16)
-        if address < guardLow || address >= guardHigh {
+        if address >= closedLow && address < closedHigh {
+            if mprotect(Ptr<void>(closedLow), closedHigh - closedLow, 3) != 0 {
+                signal(number, null)
+                return
+            }
+
+            *Ptr<long>(openedMark) = 1
+            closedLow = 0
+            closedHigh = 0
+            return
+        }
+
+        if (address < guardLow || address >= guardHigh) && (address < stackGuardLow || address >= stackGuardHigh) {
             signal(number, null)
             return
         }
 
         if !crashing {
             crashing = true
+            if overflowPage != null && inside == 0 && address >= stackGuardLow && address < stackGuardHigh {
+                Locate()
+                crashing = false
+                extern "C" (byte*, long) => void handler = *Ptr<extern "C" (byte*, long) => void>(overflowPage)
+                // `Out` captures through `TraceBytes`, and every walk writes `error: stack-overflow` and the place or a
+                // note through it, or the line of a stack that could not be walked, so that `captured` is above 8
+                handler(overflowPage + 23, captured - 8)
+            }
+
             Overflow()
         }
 
         _exit(1)
+    }
+}
+
+// The function of the runtime that takes the crash of an actor whose stack overflowed (U19), kept in the
+// overflow page, which this maps at its first call: the handler of the fault calls it, on its own stack,
+// with the error line of the overflow from its id on and with no line feed, and never returns there, the
+// thread switched to the scheduler's stack, which the system allows as the signal is not blocked while its
+// handler runs (`SA_NODEFER`, `Faults`). Where the page cannot be had, an actor's overflow ends the process.
+pub void Overflowed(extern "C" (byte*, long) => void handler) {
+    raw {
+        if overflowPage == null {
+            overflowPage = Memory(4096)
+        }
+
+        if overflowPage != null {
+            *Ptr<extern "C" (byte*, long) => void>(overflowPage) = handler
+        }
+    }
+}
+
+// The count of the entries under way into the allocator and the scheduler on the thread (design record,
+// section 6, "End the process"; O11): each entry raises it (`Entered`) and its exit lowers it (`Left`), a
+// count and not a flag, since the scheduler calls the allocator inside a change, and the scheduler saves
+// and clears it on its way to an actor's stack and puts it back on its way back (`Inside`), so that a fault
+// in an actor's code counts as none inside them. The handler takes an overflow in an actor's guard page as
+// that actor's crash only where the count is 0 (`OnFault`).
+thread static mut long inside = 0
+
+// An entry into the allocator or the scheduler begun: the count of the entries under way raised.
+pub void Entered() {
+    raw {
+        inside = inside + 1
+    }
+}
+
+// An entry into the allocator or the scheduler ended: the count of the entries under way lowered.
+pub void Left() {
+    raw {
+        inside = inside - 1
+    }
+}
+
+// The count of the entries under way into the allocator and the scheduler set to `count` from now on: the
+// count before, which the side of a switch puts back when the thread comes back to it.
+pub long Inside(long count) {
+    mut long before = 0
+    raw {
+        before = inside
+        inside = count
+    }
+
+    return before
+}
+
+// The error line of a stack overflow on an actor's stack, as `Overflow` writes it, into the overflow page,
+// with no trace below it, by the walk `Overflow` makes, the executable's file opened at the first such walk
+// alone; then the walk's state set back, so that a later walk starts afresh.
+void Locate() {
+    raw {
+        capturing = true
+        captured = 0
+        tracing = true
+        quiet = true
+        if !openedOnce {
+            readable = Open()
+            openedOnce = true
+        }
+
+        seeking = 1
+        frames = 0
+        ended = false
+        failed = false
+        _Unwind_Backtrace(OnFrame, null)
+        if seeking != 0 {
+            Out("error: stack-overflow (no line: the stack could not be walked)\n")
+        }
+
+        seeking = 0
+        tracing = false
+        quiet = false
+        capturing = false
     }
 }
 
@@ -471,7 +787,8 @@ extern "C" void OnFault(int number, void* details, void* context) {
 // guard page, that frame holds the line, the call's own; otherwise the fault came in the prologue of the
 // frame that did not fit, and the frame below it holds the line, at its return address less one. Where
 // that frame is the runtime's, a helper's or the C library's, the innermost frame outside them holds it
-// ("Caller outside runtime"). The trace starts at the frame that holds the line.
+// ("Caller outside runtime"), a frame of the scheduler among those outside where the fault came inside an
+// entry into the allocator or the scheduler (O11). The trace starts at the frame that holds the line.
 void Overflow() {
     raw {
         tracing = true
@@ -510,7 +827,9 @@ bool IsCall(long ip) {
 
 // Whether the frame at `at` holds the line of a stack overflow: a frame of the program or of the
 // standard library does, one of the runtime, of the emitted code's helpers or of the C library is
-// passed, and where the file cannot be read or names no function the first frame does. For that frame
+// passed, but for one of the runtime's common file, the scheduler's own, where an entry into the
+// allocator or the scheduler was under way at the fault (`inside`, O11), and where the file cannot be
+// read or names no function the first frame does. For that frame
 // it writes the error line, `error: stack-overflow at <file>:<n>`, or with the note that stands in
 // place of the place, the first that holds of the file's, the tables' and the frame's entry's (design
 // record, section 6).
@@ -518,7 +837,11 @@ bool Located(long at) {
     raw {
         if readable && symbols > 0 {
             long symbol = FunctionAt(at)
-            if symbol < 0 || KindOf(symbol) == 0 {
+            if symbol < 0 {
+                return false
+            }
+
+            if KindOf(symbol) == 0 && (inside == 0 || !Starts(symbol, "rt.common.")) {
                 return false
             }
         }
@@ -656,7 +979,8 @@ bool Open() {
 // One frame of the walk, as the unwinder hands it over: its address, which is the return address, or
 // the address of the instruction itself where the unwinder says so, and whose line is looked up at
 // the call, the return address less one, as unwinders look a return address up (design record,
-// section 6); the walk ends at `main`, at a write that failed, and where the unwinder has no frame.
+// section 6); the walk ends at `main`, at the first frame of an actor's stack, whose return address of
+// zero ends the unwinder's walk (`Enter`), at a write that failed, and where the unwinder has no frame.
 extern "C" int OnFrame(void* context, void* argument) {
     raw {
         mut int before = 0
@@ -710,7 +1034,8 @@ extern "C" int OnFrame(void* context, void* argument) {
 // and before it one for each call inlined there, named by the debug information, innermost first (the
 // owner, 2026-10-29, "As Rust: a frame each"), each with the line of its call in the frame outside it;
 // `  at <unknown> (0x...)` with the return address where the file cannot be read or names no function
-// there (the owner, 2026-10-29). The frame of `main`, the actor's entry, is the last.
+// there (the owner, 2026-10-29). The frame of `main`, the root actor's entry, is the last, and on an
+// actor's stack the frame of the message's method, whose entry is the runtime's.
 void Frame(long ip, long at) {
     raw {
         if frames >= 100 {
@@ -1676,9 +2001,21 @@ void FileBytes(long from, long to) {
 }
 
 // `count` bytes written on standard error in as many calls as it takes; a write the system refuses, or
-// one that takes nothing, ends the trace there (design record, section 6).
+// one that takes nothing, ends the trace there (design record, section 6). While `capturing` holds they go
+// into the overflow page instead, as far as it holds them (`Locate`).
 void TraceBytes(byte* bytes, long count) {
     raw {
+        if capturing {
+            mut long i = 0
+            while i < count && captured < 4080 {
+                overflowPage[16 + captured] = bytes[i]
+                captured = captured + 1
+                i = i + 1
+            }
+
+            return
+        }
+
         mut long done = 0
         while done < count && !failed {
             long written = Write(2, bytes + done, count - done)
@@ -1764,6 +2101,32 @@ long Checked(long result) {
 // it: `O_RDONLY` is 0 and `O_WRONLY | O_CREAT | O_TRUNC` 577, each with `O_CLOEXEC`, 524288, since
 // Rust's standard library opens every descriptor close-on-exec.
 pub long OpenFile(byte* path, bool create) {
+    mut long length = 0
+    raw {
+        while int(path[length]) != 0 {
+            length = length + 1
+        }
+    }
+
+    byte* job = Handing(3, -1, length + 1)
+    if job != null {
+        raw {
+            mut long i = 0
+            while i <= length {
+                job[64 + i] = path[i]
+                i = i + 1
+            }
+
+            if create {
+                *Ptr<long>(job + 40) = 1
+            }
+        }
+
+        long opened = Handed(job)
+        Unhanded(job)
+        return opened
+    }
+
     mut int options = 524288
     if create {
         options = 524288 + 577
@@ -1781,14 +2144,45 @@ pub long OpenFile(byte* path, bool create) {
     return Checked(result)
 }
 
-// Up to `count` bytes of the file `fd` read to `bytes`: their count, 0 at the end of the file.
+// Up to `count` bytes of the file `fd` read to `bytes`: their count, 0 at the end of the file. A read of a socket, which the
+// runtime makes non-blocking, that would block (`EAGAIN`, 11) waits in the poller for `EPOLLIN` (1) within the socket's bound
+// (`Ready`) and is made again, as Tokio's `PollEvented` reads (issue 658): a socket with bytes ready costs no call of the
+// poller. A file or a pipe keeps its `EAGAIN`. A read the pool of threads for blocking calls makes (`Handing`) reads into the job's
+// own bytes, copied to `bytes` once it is done.
 pub long ReadFile(int fd, byte* bytes, long count) {
+    byte* job = Handing(1, fd, count)
+    if job != null {
+        long got = Handed(job)
+        raw {
+            mut long i = 0
+            while i < got {
+                bytes[i] = job[64 + i]
+                i = i + 1
+            }
+        }
+
+        Unhanded(job)
+        return got
+    }
+
     mut long result = -1
-    raw {
-        int* error = __errno_location()
-        result = read(fd, bytes, count)
-        while result < 0 && *error == 4 {
+    mut bool blocked = true
+    while blocked {
+        raw {
+            int* error = __errno_location()
             result = read(fd, bytes, count)
+            while result < 0 && *error == 4 {
+                result = read(fd, bytes, count)
+            }
+
+            blocked = result < 0 && *error == 11
+        }
+
+        if blocked {
+            long waited = Ready(fd, 1, 20)
+            if waited < 0 {
+                return waited
+            }
         }
     }
 
@@ -1810,36 +2204,27 @@ pub long Seek(int fd, long offset) {
     return result
 }
 
-// The thread put to sleep while the lock word of a file at `word` holds `expected`, by `futex` (202,
-// its number on x86-64, the one target of this runtime) with `FUTEX_WAIT_PRIVATE` (128) and no time
-// limit, where Rust's `futex_wait` always uses `FUTEX_WAIT_BITSET_PRIVATE` with a full mask, which
-// with no time limit waits as `FUTEX_WAIT_PRIVATE` does: 0, or the failure, which the caller does not read, since it tries the lock
-// again after every wake (S16).
-pub long LockWait(int* word, int expected) {
-    mut long result = 0
-    raw {
-        result = syscall(202, word, long(128), long(expected), long(0))
-    }
-
-    return result
-}
-
-// One thread that sleeps on the lock word of a file at `word` woken, by `futex` (202 on x86-64) with
-// `FUTEX_WAKE_PRIVATE` (129), as Rust's `futex_wake` wakes one: the count woken, or the failure, which
-// the caller does not read (S16).
-pub long LockWake(int* word) {
-    mut long result = 0
-    raw {
-        result = syscall(202, word, long(129), long(1))
-    }
-
-    return result
-}
-
 // The `count` bytes at `bytes` written to the file `fd`, `write` called again with the rest where it
 // took a part, as `print` writes and Rust's `write_all` does: `count`, or the bytes written before a
-// call that took none, which is `WriteZero` to the caller, or the failure of the call that failed.
+// call that took none, which is `WriteZero` to the caller, or the failure of the call that failed. A write of a socket that
+// would block (`EAGAIN`, 11) waits in the poller for `EPOLLOUT` (4) within the socket's bound and is made again (`Writable`). A
+// write the pool of threads for blocking calls makes (`Handing`) writes the job's own bytes, which `bytes` are copied to first.
 pub long WriteFile(int fd, byte* bytes, long count) {
+    byte* job = Handing(2, fd, count)
+    if job != null {
+        raw {
+            mut long i = 0
+            while i < count {
+                job[64 + i] = bytes[i]
+                i = i + 1
+            }
+        }
+
+        long wrote = Handed(job)
+        Unhanded(job)
+        return wrote
+    }
+
     mut long done = 0
     while done < count {
         mut long written = -1
@@ -1848,23 +2233,41 @@ pub long WriteFile(int fd, byte* bytes, long count) {
         }
 
         if written < 0 {
-            return Checked(written)
-        }
-
-        if written == 0 {
+            long waited = Writable(fd)
+            if waited <= 0 {
+                return waited
+            }
+        } else if written == 0 {
             return done
+        } else {
+            done = done + written
         }
-
-        done = done + written
     }
 
     return done
 }
 
+// After a write of the socket `fd` that failed: where it would block (`EAGAIN`, 11), the wait in the poller for `EPOLLOUT` (4)
+// within the socket's bound for its writes (`SO_SNDTIMEO`, 21), 1 where the socket is ready for the write to be made again, -11
+// where the bound passed; the failure of the write, or of the poller, else.
+long Writable(int fd) {
+    mut bool blocked = false
+    raw {
+        blocked = *__errno_location() == 11
+    }
+
+    if !blocked {
+        return Checked(-1)
+    }
+
+    return Ready(fd, 4, 21)
+}
+
 // The file `fd` closed: 0, or the failure of `close`, of which an interrupt is none: Linux lets go of
 // the descriptor before the signal, so that it is not closed again, as Rust's standard library does
-// not close it again.
+// not close it again. A socket's mark is taken off (`Mark`), since its number is the next descriptor's.
 pub long CloseFile(int fd) {
+    Mark(fd, false)
     mut long result = 0
     raw {
         int* error = __errno_location()
@@ -1920,8 +2323,9 @@ pub long DeleteDirectory(byte* path) {
 
 // The status of what has the path, by `stat`, which follows a link, as Rust's `fs::metadata` does,
 // into the thread's page: 0, or the failure, `ENOMEM` (12) where the page cannot be mapped. The page
-// holds x86-64's `struct stat` (the trace above reads x86-64's forms of a call): `st_mode` at its
-// byte 24 and `st_size` at its byte 48.
+// holds the `struct stat` of the architecture, x86-64's or AArch64's, the kernel's generic one, which
+// agree on `st_size` at byte 48 and `st_mtime` at byte 88 and differ in `st_mode`: at byte 24 on x86-64
+// and at byte 16 on AArch64, where 24 is `st_uid`, which each architecture's file gives (`StatModeAt`).
 long Status(byte* path) {
     mut long result = -12
     raw {
@@ -2015,15 +2419,16 @@ pub long FileModified(byte* path, mut long nanoseconds) {
     return 0
 }
 
-// Whether a directory has the path: its type in `st_mode` (`S_IFMT`, 0o170000) is `S_IFDIR` (0o40000).
-bool IsDirectory(byte* path) {
+// Whether a directory has the path: its type in `st_mode` (`S_IFMT`, 0o170000), at the byte `modeAt` of
+// the page (`Status`), is `S_IFDIR` (0o40000).
+bool IsDirectory(byte* path, long modeAt) {
     if Status(path) < 0 {
         return false
     }
 
     mut bool directory = false
     raw {
-        directory = (*Ptr<int>(status + 24) & 61440) == 16384
+        directory = (*Ptr<int>(status + modeAt) & 61440) == 16384
     }
 
     return directory
@@ -2031,14 +2436,15 @@ bool IsDirectory(byte* path) {
 
 // `mkdir` of the path with the permissions 0777 (511) less the `umask`: 0 where it made the directory,
 // or where a directory has the path and the failure is not `ENOENT` (2), as Rust's `create_dir_all`
-// takes a directory that is there; else the failure.
-long MakeDirectory(byte* path) {
+// takes a directory that is there, which `st_mode` at the byte `modeAt` of the status says (`IsDirectory`);
+// else the failure.
+long MakeDirectory(byte* path, long modeAt) {
     mut long result = 0
     raw {
         result = Checked(long(mkdir(path, 511)))
     }
 
-    if result < 0 && result != -2 && IsDirectory(path) {
+    if result < 0 && result != -2 && IsDirectory(path, modeAt) {
         return 0
     }
 
@@ -2049,8 +2455,10 @@ long MakeDirectory(byte* path) {
 // missing, as Rust's `fs::create_dir_all` creates them: where `mkdir` finds no directory above, the
 // one above is created first and `mkdir` made again. An empty path is created already. The byte after
 // the `count` is written NUL while the call runs and given back after it, so that a path ends where the
-// directory above ends: at its last `/` with bytes in front of it, without the `/`s at its end.
-pub long CreateDirectories(byte* path, long count) {
+// directory above ends: at its last `/` with bytes in front of it, without the `/`s at its end. `modeAt`
+// is the byte of `st_mode` in the architecture's `struct stat`, which the emitted call reads from the
+// architecture's file (`StatModeAt`), since this file calls none of that file's functions.
+pub long CreateDirectories(byte* path, long count, long modeAt) {
     if count == 0 {
         return 0
     }
@@ -2059,7 +2467,7 @@ pub long CreateDirectories(byte* path, long count) {
     raw {
         byte kept = path[count]
         path[count] = 0
-        result = MakeDirectory(path)
+        result = MakeDirectory(path, modeAt)
         if result == -2 {
             mut long end = count
             while end > 1 && path[end - 1] == 47 {
@@ -2074,9 +2482,9 @@ pub long CreateDirectories(byte* path, long count) {
                 end = end - 1
             }
 
-            result = CreateDirectories(path, end)
+            result = CreateDirectories(path, end, modeAt)
             if result == 0 {
-                result = MakeDirectory(path)
+                result = MakeDirectory(path, modeAt)
             }
         }
 
@@ -2157,6 +2565,19 @@ pub bool Now(mut long nanoseconds) {
     return true
 }
 
+// The page of the thread that `stat` fills (`status`) mapped where it is not, at the start of a worker thread (`WorkerMain`), so
+// that each read of the clock on that thread finds it (the owner, 2026-11-28, issue 673, comment 7236862307, Q2): true, or false
+// where the system refuses it.
+pub bool StatusMapped() {
+    raw {
+        if status == null {
+            status = Memory(4096)
+        }
+
+        return status != null
+    }
+}
+
 // The monotonic clock in nanoseconds, put in `nanoseconds` (S25), read by `clock_gettime` with
 // `CLOCK_MONOTONIC` (1), as Rust's `Instant::now` reads it, into the page of the thread that `stat` fills:
 // true, or false where the page cannot be mapped. The clock counts from a zero the record does not name,
@@ -2178,6 +2599,30 @@ pub bool MonotonicNow(mut long nanoseconds) {
     }
 
     return true
+}
+
+// `nanoseconds` slept, by `nanosleep`, called again for what a signal left of it (`EINTR`, 4), the timespec
+// of the asked time and of what is left of it in the page `stat` fills, from 2048 (the top-level code's wait
+// for the end of a restart's pause, U23); nothing where that page cannot be mapped.
+pub void Sleep(long nanoseconds) {
+    raw {
+        if status == null {
+            status = Memory(4096)
+        }
+
+        if status == null || nanoseconds <= 0 {
+            return
+        }
+
+        byte* asked = status + 2048
+        byte* left = status + 2064
+        *Ptr<long>(asked) = nanoseconds / 1000000000
+        *Ptr<long>(asked + 8) = nanoseconds % 1000000000
+        while nanosleep(Ptr<void>(asked), Ptr<void>(left)) != 0 && *__errno_location() == 4 {
+            *Ptr<long>(asked) = *Ptr<long>(left)
+            *Ptr<long>(asked + 8) = *Ptr<long>(left + 8)
+        }
+    }
 }
 
 // The arguments of the process from the one at `skip` on, added to `list` in their order (S13): 0, or the
@@ -2248,6 +2693,665 @@ pub int Variable(byte* key, mut string value) {
     return 0
 }
 
+// ---- the count of worker threads (U35) ----------------------------------------------------------------
+
+// The cores the process may use (U35), as Rust 1.82.0's `available_parallelism` counts them on Linux
+// (`library/std/src/sys/pal/unix/thread.rs` of rust-lang/rust, read on 2026-11-26): the processors of its
+// affinity, a set of 1024 (`sched_getaffinity`, 128 bytes), or where that gives none those online (`sysconf` of
+// `_SC_NPROCESSORS_ONLN`, 84), and no more than the CPU quota of its control group (`CpuQuota`). Where neither
+// count can be read, where Rust's call fails, the count is 1, as tokio takes at least 1 core.
+pub int Cores() {
+    long quota = CpuQuota()
+    mut long count = 0
+    raw {
+        byte* set = Memory(4096)
+        if set != null {
+            if sched_getaffinity(0, 128, Ptr<void>(set)) == 0 {
+                mut long i = 0
+                while i < 128 {
+                    mut long bits = long(set[i]) & 255
+                    while bits != 0 {
+                        count = count + (bits & 1)
+                        bits = bits >> 1
+                    }
+
+                    i = i + 1
+                }
+            }
+
+            Release(set, 4096)
+        }
+
+        if count == 0 {
+            long online = sysconf(84)
+            if online > 0 {
+                count = online
+            }
+        }
+    }
+
+    if count == 0 {
+        return 1
+    }
+
+    if count > quota {
+        count = quota
+    }
+
+    if count > 2147483647 {
+        count = 2147483647
+    }
+
+    return int(count)
+}
+
+// The CPU quota of the process's control group in whole cores, rounded down and at least 1, as Rust 1.82.0's
+// `cgroups::quota` reads it (`Cores`): the group a line of `/proc/self/cgroup` names, of version 2 where the line's
+// controllers are empty and of version 1 where they hold `cpu`, a line of version 1 taking the place of any line
+// before it and one of version 2 only of no line; then the least quota of that group and of each group it stands in
+// (`QuotaV2`, `QuotaV1`). The greatest `long` where no quota can be read or none is set.
+long CpuQuota() {
+    mut long quota = 9223372036854775807
+    raw {
+        mut long room = 4096
+        mut byte* text = Memory(room)
+        byte* path = Memory(12288)
+        if text != null && path != null {
+            long count = FileBytes("/proc/self/cgroup\0".Pointer, mut text, mut room)
+            mut long version = 0
+            mut long group = 0
+            mut long groupCount = 0
+            mut long at = 0
+            while at < count {
+                mut long end = at
+                while end < count && text[end] != 10 {
+                    end = end + 1
+                }
+
+                mut long first = at
+                while first < end && text[first] != 58 {
+                    first = first + 1
+                }
+
+                if first < end {
+                    mut long second = first + 1
+                    while second < end && text[second] != 58 {
+                        second = second + 1
+                    }
+
+                    mut long kind = 0
+                    if second == first + 1 {
+                        kind = 2
+                    } else if Listed(text + first + 1, second - first - 1, "cpu") {
+                        kind = 1
+                    }
+
+                    if kind != 0 && (version == 0 || kind == 1) {
+                        if second < end {
+                            version = kind
+                            group = second + 1
+                            groupCount = end - group
+                            if groupCount > 0 {
+                                group = group + 1
+                                groupCount = groupCount - 1
+                            }
+                        } else {
+                            version = 0
+                        }
+                    }
+                }
+
+                at = end + 1
+            }
+
+            if version == 2 {
+                quota = QuotaV2(text + group, groupCount, path)
+            } else if version == 1 {
+                quota = QuotaV1(text + group, groupCount, path)
+            }
+        }
+
+        if text != null {
+            Release(text, room)
+        }
+
+        if path != null {
+            Release(path, 12288)
+        }
+    }
+
+    if quota < 1 {
+        return 1
+    }
+
+    return quota
+}
+
+// The quota of a group of version 2 (`CpuQuota`), `count` bytes at `group`, the leading `/` taken off, with `path` a buffer
+// of 12288 bytes: where `/sys/fs/cgroup/<group>/cgroup.controllers` is there, the least of `limit / period` read from the
+// first line of `cpu.max`, `limit period`, in that group's directory and in each above it to `/sys/fs/cgroup`, a file that
+// cannot be read or a `limit` of `max` passed over, and the walk ended at a first line that is missing or holds no space, as
+// Rust's `?` ends it.
+long QuotaV2(byte* group, long count, byte* path) {
+    mut long quota = 9223372036854775807
+    raw {
+        mut long n = Put(path, 0, "/sys/fs/cgroup".Pointer, 14)
+        if count > 0 {
+            if count > 8192 {
+                return quota
+            }
+
+            path[n] = 47
+            n = Put(path, n + 1, group, count)
+        }
+
+        Put(path, n, "/cgroup.controllers\0".Pointer, 20)
+        if !There(path) {
+            return quota
+        }
+
+        mut long room = 4096
+        mut byte* text = Memory(room)
+        if text == null {
+            return quota
+        }
+
+        mut long dir = n
+        while true {
+            Put(path, dir, "/cpu.max\0".Pointer, 9)
+            long got = FileBytes(path, mut text, mut room)
+            if got >= 0 {
+                mut long end = 0
+                while end < got && text[end] != 10 {
+                    end = end + 1
+                }
+
+                if end > 0 && text[end - 1] == 13 {
+                    end = end - 1
+                }
+
+                mut long space = 0
+                while space < end && text[space] != 32 {
+                    space = space + 1
+                }
+
+                if got == 0 || space == end {
+                    break
+                }
+
+                mut long periodEnd = space + 1
+                while periodEnd < end && text[periodEnd] != 32 {
+                    periodEnd = periodEnd + 1
+                }
+
+                long limit = WholeOf(text, space)
+                long period = WholeOf(text + space + 1, periodEnd - space - 1)
+                if limit >= 0 && period > 0 && limit / period < quota {
+                    quota = limit / period
+                }
+            }
+
+            if dir == 14 {
+                break
+            }
+
+            mut long k = dir - 1
+            while k > 14 && path[k] != 47 {
+                k = k - 1
+            }
+
+            dir = k
+        }
+
+        Release(text, room)
+    }
+
+    return quota
+}
+
+// The quota of a group of version 1 (`CpuQuota`), `count` bytes at `group`, with `path` a buffer of 12288 bytes: the
+// controller's mount tried at `/sys/fs/cgroup/cpu`, then at `/sys/fs/cgroup/cpu,cpuacct`, then where `/proc/self/mountinfo`
+// names it (`Mounted`), the first under which the group's directory is there taken, and in that directory and in each above it
+// to the mount the least of `cpu.cfs_quota_us / cpu.cfs_period_us`, each read with the white space around it taken off, a
+// quota of -1, which is none, passed over, as Rust's `quota_v1` reads them.
+long QuotaV1(byte* group, long count, byte* path) {
+    mut long quota = 9223372036854775807
+    raw {
+        if count > 4096 {
+            return quota
+        }
+
+        mut long room = 4096
+        mut byte* text = Memory(room)
+        if text == null {
+            return quota
+        }
+
+        mut int tried = 0
+        while tried < 3 {
+            mut long m = 0
+            mut byte* within = group
+            mut long withinCount = count
+            if tried == 0 {
+                m = Put(path, 0, "/sys/fs/cgroup/cpu".Pointer, 18)
+            } else if tried == 1 {
+                m = Put(path, 0, "/sys/fs/cgroup/cpu,cpuacct".Pointer, 26)
+            } else {
+                m = Mounted(group, count, path, mut within, mut withinCount)
+            }
+
+            tried = tried + 1
+            if m > 0 {
+                mut long n = m
+                if withinCount > 0 {
+                    path[n] = 47
+                    n = Put(path, n + 1, within, withinCount)
+                }
+
+                path[n] = 0
+                if There(path) {
+                    mut long dir = n
+                    while true {
+                        Put(path, dir, "/cpu.cfs_quota_us\0".Pointer, 18)
+                        long limit = TrimmedWhole(path, mut text, mut room)
+                        Put(path, dir, "/cpu.cfs_period_us\0".Pointer, 19)
+                        long period = TrimmedWhole(path, mut text, mut room)
+                        if limit >= 0 && period > 0 && limit / period < quota {
+                            quota = limit / period
+                        }
+
+                        if dir <= m {
+                            break
+                        }
+
+                        mut long k = dir - 1
+                        while k > m && path[k] != 47 {
+                            k = k - 1
+                        }
+
+                        dir = k
+                    }
+
+                    tried = 3
+                }
+            }
+        }
+
+        Release(text, room)
+    }
+
+    return quota
+}
+
+// The mount of the controller `cpu` of version 1 that holds the group, `count` bytes at `group` (`QuotaV1`), from
+// `/proc/self/mountinfo`, as Rust's `find_mountpoint` reads it: the first line whose type, the third field from its end, is
+// `cgroup` and whose options, its last field, list `cpu`, and whose root, its fourth field after its leading `/`, is the group
+// or a directory the group stands in; its mount point, its fifth field, put at the start of `path`, and the rest of the group
+// after that root put in `within`. The count of the mount point's bytes, or 0 where no line is such, or where a line has fewer
+// than eight fields, the four `nth(3)` takes, the mount point, the options and the two of `nth_back(1)`, or is such a line whose
+// root is empty or does not start with `/`, each of which ends the search as Rust's `?` ends it.
+long Mounted(byte* group, long count, byte* path, mut byte* within, mut long withinCount) {
+    mut long found = 0
+    raw {
+        mut long room = 65536
+        mut byte* text = Memory(room)
+        if text == null {
+            return 0
+        }
+
+        long got = FileBytes("/proc/self/mountinfo\0".Pointer, mut text, mut room)
+        mut long at = 0
+        while found == 0 && at < got {
+            mut long end = at
+            while end < got && text[end] != 10 {
+                end = end + 1
+            }
+
+            mut long first = at
+            while first < end && (text[first] == 32 || text[first] == 9) {
+                first = first + 1
+            }
+
+            mut long last = end
+            while last > first && (text[last - 1] == 32 || text[last - 1] == 9 || text[last - 1] == 13) {
+                last = last - 1
+            }
+
+            mut long fields = 1
+            mut long i = first
+            while i < last {
+                if text[i] == 32 {
+                    fields = fields + 1
+                }
+
+                i = i + 1
+            }
+
+            mut bool stop = fields < 8 || first == last
+            if !stop {
+                long rootAt = Field(text, first, last, 3)
+                long rootEnd = FieldEnd(text, rootAt, last)
+                long mountAt = rootEnd + 1
+                long mountEnd = FieldEnd(text, mountAt, last)
+                mut long optionsAt = last
+                while optionsAt > first && text[optionsAt - 1] != 32 {
+                    optionsAt = optionsAt - 1
+                }
+
+                mut long typeEnd = optionsAt - 1
+                while typeEnd > first && text[typeEnd - 1] != 32 {
+                    typeEnd = typeEnd - 1
+                }
+
+                typeEnd = typeEnd - 1
+                mut long typeAt = typeEnd
+                while typeAt > first && text[typeAt - 1] != 32 {
+                    typeAt = typeAt - 1
+                }
+
+                if typeEnd - typeAt == 6 && Same(text + typeAt, "cgroup".Pointer, 6) &&
+                    Listed(text + optionsAt, last - optionsAt, "cpu") {
+                    if rootEnd == rootAt || text[rootAt] != 47 {
+                        stop = true
+                    } else {
+                        byte* root = text + rootAt + 1
+                        long rootCount = rootEnd - rootAt - 1
+                        if rootCount == 0 || (rootCount <= count && Same(group, root, rootCount) &&
+                            (rootCount == count || group[rootCount] == 47)) {
+                            if mountEnd - mountAt <= 4096 {
+                                found = Put(path, 0, text + mountAt, mountEnd - mountAt)
+                                if rootCount == 0 {
+                                    within = group
+                                    withinCount = count
+                                } else if rootCount == count {
+                                    within = group + count
+                                    withinCount = 0
+                                } else {
+                                    within = group + rootCount + 1
+                                    withinCount = count - rootCount - 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if stop {
+                at = got
+            } else {
+                at = end + 1
+            }
+        }
+
+        Release(text, room)
+    }
+
+    return found
+}
+
+// The start of the field `index` of the line from `first` to `last` in `text`, its fields parted by single spaces.
+long Field(byte* text, long first, long last, long index) {
+    mut long at = first
+    mut long seen = 0
+    raw {
+        while seen < index && at < last {
+            if text[at] == 32 {
+                seen = seen + 1
+            }
+
+            at = at + 1
+        }
+    }
+
+    return at
+}
+
+// The end of the field that starts at `at` in `text`, the next space or `last`.
+long FieldEnd(byte* text, long at, long last) {
+    mut long end = at
+    raw {
+        while end < last && text[end] != 32 {
+            end = end + 1
+        }
+    }
+
+    return end
+}
+
+// Whether the `count` bytes at `list`, items parted by `,`, hold the item `item`.
+bool Listed(byte* list, long count, string item) {
+    long itemCount = long(item.Bytes.Count)
+    raw {
+        mut long at = 0
+        while at <= count {
+            mut long end = at
+            while end < count && list[end] != 44 {
+                end = end + 1
+            }
+
+            if end - at == itemCount && Same(list + at, item.Pointer, itemCount) {
+                return true
+            }
+
+            at = end + 1
+        }
+    }
+
+    return false
+}
+
+// Whether the `count` bytes at `a` and at `b` are the same.
+bool Same(byte* a, byte* b, long count) {
+    raw {
+        mut long i = 0
+        while i < count {
+            if a[i] != b[i] {
+                return false
+            }
+
+            i = i + 1
+        }
+    }
+
+    return true
+}
+
+// The `count` bytes at `from` put into `to` at `at`: the place after them.
+long Put(byte* to, long at, byte* from, long count) {
+    raw {
+        mut long i = 0
+        while i < count {
+            to[at + i] = from[i]
+            i = i + 1
+        }
+    }
+
+    return at + count
+}
+
+// Whether the file at `path`, a NUL-ended path, is there, as Rust's `exists` reads it: `stat` gives it.
+bool There(byte* path) {
+    mut bool there = false
+    raw {
+        byte* found = Memory(4096)
+        if found != null {
+            there = stat(path, Ptr<void>(found)) == 0
+            Release(found, 4096)
+        }
+    }
+
+    return there
+}
+
+// The whole number in the file at `path`, a NUL-ended path, the white space around it taken off (`WholeOf`), read
+// into `text` of `room` bytes, which `FileBytes` grows; -1 where it cannot be read or holds no such number.
+long TrimmedWhole(byte* path, mut byte* text, mut long room) {
+    long got = FileBytes(path, mut text, mut room)
+    if got < 0 {
+        return -1
+    }
+
+    mut long first = 0
+    mut long last = got
+    raw {
+        while first < last && (text[first] == 32 || (text[first] >= 9 && text[first] <= 13)) {
+            first = first + 1
+        }
+
+        while last > first && (text[last - 1] == 32 || (text[last - 1] >= 9 && text[last - 1] <= 13)) {
+            last = last - 1
+        }
+    }
+
+    return WholeOf(text + first, last - first)
+}
+
+// The whole number written in the `count` bytes at `text`, in decimal digits after a `+` that may stand first, as Rust
+// reads a `usize`, no greater than the greatest `long`; -1 where they hold none.
+long WholeOf(byte* text, long count) {
+    mut long value = -1
+    raw {
+        mut long i = 0
+        if count > 0 && text[0] == 43 {
+            i = 1
+        }
+
+        if i < count {
+            value = 0
+        }
+
+        while i < count && value >= 0 {
+            long digit = long(text[i]) - 48
+            if digit < 0 || digit > 9 || value > (9223372036854775807 - digit) / 10 {
+                value = -1
+            } else {
+                value = value * 10 + digit
+            }
+
+            i = i + 1
+        }
+    }
+
+    return value
+}
+
+// The bytes of the file at `path`, a NUL-ended path, read to its end into `text`, memory of `room` bytes that `Memory`
+// gave, grown by `Resize` to twice its size where the file fills it: their count, or -1 where the file cannot be opened or
+// read, or the memory cannot be grown. `O_CLOEXEC` is 524288.
+long FileBytes(byte* path, mut byte* text, mut long room) {
+    mut long count = 0
+    raw {
+        int fd = open(path, 524288)
+        if fd < 0 {
+            return -1
+        }
+
+        while count >= 0 {
+            if count == room {
+                byte* grown = Resize(text, room, room * 2)
+                if grown == null {
+                    close(fd)
+                    return -1
+                }
+
+                text = grown
+                room = room * 2
+            }
+
+            long got = read(fd, text + count, room - count)
+            if got == 0 {
+                close(fd)
+                return count
+            }
+
+            if got < 0 {
+                if *__errno_location() != 4 {
+                    count = -1
+                }
+            } else {
+                count = count + got
+            }
+        }
+
+        close(fd)
+    }
+
+    return count
+}
+
+// ---- the worker threads (U35) -------------------------------------------------------------------------
+
+// A worker thread of the scheduler started at `entry` with `argument` (section 6; U35), detached (1), with the stack the C library
+// gives a thread by default, since its actors' messages run on stacks of their own: 0, or the error `pthread_create` gave, negated,
+// where the system refuses it, -12 where the page of this thread cannot be mapped. The attributes of the start stand at 1280 of
+// that page (`Endpoints`) and the identity of the thread at 1408.
+pub long ThreadNew(extern "C" (byte*) => byte* entry, byte* argument) {
+    raw {
+        byte* held = Endpoints()
+        if held == null {
+            return -12
+        }
+
+        void* attributes = Ptr<void>(held + 1280)
+        pthread_attr_init(attributes)
+        pthread_attr_setdetachstate(attributes, 1)
+        int refused = pthread_create(Ptr<long>(held + 1408), attributes, entry, argument)
+        pthread_attr_destroy(attributes)
+        return -long(refused)
+    }
+}
+
+// The start of a worker thread (U35): the handler of a fault and the stack it runs on for this thread, as for the main thread
+// (`Faults`), the handler the process's already and the stack, its guard page and the bounds of the thread's own stack each
+// thread's own.
+pub void ThreadStart() {
+    raw {
+        Faults()
+    }
+}
+
+// An `eventfd` with `EFD_CLOEXEC | EFD_NONBLOCK` (526336), which a thread of the scheduler waits on in its poller and another
+// thread wakes it by (`EventSignal`; section 6, T88): its descriptor, or the failure negated.
+pub long EventNew() {
+    raw {
+        int made = eventfd(0, 526336)
+        if made < 0 {
+            return -long(*__errno_location())
+        }
+
+        return long(made)
+    }
+}
+
+// The thread that waits on the `eventfd` `fd` in its poller woken: 1 added to its count, the 8 bytes at 16 of `sysWords`, or at 232
+// of this thread's page where the start mapped no `sysWords`; a count that stands already wakes it all the same, and so does the
+// largest count, which refuses the write (`EAGAIN`).
+pub void EventSignal(long fd) {
+    raw {
+        if sysWords != null {
+            write(int(fd), sysWords + 16, 8)
+            return
+        }
+
+        byte* held = Endpoints()
+        if held != null {
+            *Ptr<long>(held + 232) = 1
+            write(int(fd), held + 232, 8)
+        }
+    }
+}
+
+// The count of the `eventfd` `fd` read, which sets it to 0, into 8 bytes at 240 of this thread's page, so that each event it
+// gives after this one comes from a wake after this read.
+pub void EventDrain(long fd) {
+    raw {
+        byte* held = Endpoints()
+        if held != null {
+            read(int(fd), held + 240, 8)
+        }
+    }
+}
+
 // ---- sockets (design record, section 12) ------------------------------------------------------------
 
 // The calls on sockets of a program built for Linux (S9), over TCP, as Rust 1.82's `TcpListener` and
@@ -2272,8 +3376,15 @@ pub int Variable(byte* key, mut string value) {
 // byte 0, with room for one of IPv6, 28 bytes; the length `getsockname` takes at 32; the 1 that
 // `setsockopt` sets at 36; the 0 that `ioctl` takes at 40; the hints for `getaddrinfo` at 64, 48 bytes;
 // the list it gives at 112; the `struct timeval` of a bound at 128, 16 bytes; the `struct pollfd` of a
-// connection in progress at 144, 8 bytes; the error `SO_ERROR` gives at 152 and its length at 156; and
-// the `struct timespec` of the monotonic clock at 160, 16 bytes.
+// connection in progress at 144, 8 bytes; the error `SO_ERROR` gives at 152 and its length at 156; the
+// `struct timespec` of the monotonic clock at 160, 16 bytes; the `struct epoll_event` of a registration in the
+// poller at 176, 16 bytes, and the 8 bytes of its data at 192 (`PollAdd`, `PollWait`); the wait of a call that would
+// block at 200, 8 bytes (`Waiter`); the wait of a call handed to the pool of threads for blocking calls at 208 and
+// whether a call is handed at 216, 8 bytes each (`BlockingWaiter`); the wait of `Drive` in the poller at 224, 8 bytes
+// (`ManyWaiter`); the 8 bytes that wake a thread of the scheduler at 232 and those read off its `eventfd` at 240 (`EventSignal`,
+// `EventDrain`); the events `epoll_wait` gives at 256, at most 64 of 16 bytes; the attributes of the start of a worker thread at
+// 1280 and its identity at 1408 (`ThreadNew`); and the `struct sigevent` of a kernel timer at 2048, 64 bytes, its `struct itimerspec`
+// at 2112, 32 bytes, and the `struct sigaction` of its signal at 2176, 152 bytes (`StopArm`, `StopDisarm`).
 thread static mut byte* endpoints = null
 
 // The page above, mapped where this thread has none yet: its address, or null where the system refuses it.
@@ -2290,9 +3401,1077 @@ byte* Endpoints() {
     return held
 }
 
+// The poller of the thread (section 6, the owner, 2026-11-26, #519, comment 7189038384, T88: one poller under `epoll` for each
+// thread that runs actors, as Seastar's and Glommio's, so that the wake of a wait that parked on a thread stays on that thread; issue
+// 658): the descriptor `epoll_create1` gave, with `EPOLL_CLOEXEC` (524288), at the thread's first socket or, on a thread of the
+// scheduler, at its start (`Poller`), -1 before it.
+thread static mut int poller = -1
+
+// The poller of the thread, made where it has none (`poller`): its descriptor, or the failure of `epoll_create1` or of
+// `pthread_atfork`, which gives a child of a `fork` its own (`Forked`). The opening of a socket makes it first (`Attempt`), so
+// that it takes the descriptor before the first socket's in every run, as Go's `netpollGenericInit` makes its poller at the
+// first descriptor it polls, and on one thread a program with no socket opens none; a worker thread of the scheduler makes its
+// own at its start (U35), whether or not the program opens a socket.
+long Poller() {
+    raw {
+        if poller < 0 {
+            int made = epoll_create1(524288)
+            if made < 0 {
+                return -long(*__errno_location())
+            }
+
+            if !forkHeld {
+                int held = pthread_atfork(ForkPassed, ForkPassed, Forked)
+                if held != 0 {
+                    close(made)
+                    return -long(held)
+                }
+
+                forkHeld = true
+            }
+
+            poller = made
+        }
+
+        return long(poller)
+    }
+}
+
+// What `pthread_atfork` runs before a `fork` and after it in the parent for the poller and the pool, which need neither: nothing, a
+// function in the place of the null that no function type takes (N6).
+extern "C" void ForkPassed() {
+}
+
+// Whether `Forked` is registered with `pthread_atfork`, once in the process, since a handler registered twice runs twice.
+static mut bool forkHeld = false
+
+// The poller dropped in the child of a `fork`, which shares its parent's (`pthread_atfork`): one `epoll` that two processes wait
+// on gives an event to the wait of either, with a block of the other's memory, so that the child's next registration makes a
+// poller of its own (`Poller`), as libuv's `uv_loop_fork` and libevent's `event_reinit` make the loop again in a child. The pool of
+// threads for blocking calls is dropped too (`pool`), whose threads the child has none of and whose mutex a thread of the parent
+// may have held at the `fork`, so that the child's first job makes a pool of its own (`PoolMade`).
+extern "C" void Forked() {
+    raw {
+        if poller >= 0 {
+            close(poller)
+            poller = -1
+        }
+
+        if pool != null {
+            close(*Ptr<int>(pool + 160))
+            pool = null
+        }
+    }
+}
+
+// The three functions the common runtime gives for a `fork` registered with `pthread_atfork` (`StopNew` in `runtime/common/`):
+// `before` runs in the thread that forks before the `fork`, `parent` after it in the parent and `child` after it in the child, as the
+// C library runs them: 0, or the error `pthread_atfork` gave, negated.
+pub long ForkWatch(extern "C" () => void before, extern "C" () => void parent, extern "C" () => void child) {
+    raw {
+        return -long(pthread_atfork(before, parent, child))
+    }
+}
+
+// Whether the handler of the signal of the kernel timers is installed in this process (`StopArm`), which the child of a child has
+// from its parent as it has this word.
+static mut bool stopHandled = false
+
+// A count that goes up in each child of a `fork` whose parent held a flag before it (`StopChild`), 1 in the first process: a flag's
+// block names at 40 the count its timer was made under, so that a timer of a parent, which a child has none of, is not taken for
+// the child's.
+static mut long stopEpoch = 1
+
+// The signal of the kernel timers of the child of a `fork`, 40 *(assumed: the owner's answer names "one signal number" and no number)*:
+// a real-time signal, six past the first the C library leaves a program on Linux (`SIGRTMIN`, 34 with glibc, not checked at
+// source), so that none of the signals with a meaning of their own is taken. It is taken in the child of a `fork` alone, at its
+// first flag: a handler the program installed there for 40 through C is replaced, and one it installs after that replaces this
+// one, so that the flags of that child are set by nothing and its statements stop at no turn of a loop.
+long StopSignal() => 40
+
+// The handler of the signal of a kernel timer (`StopArm`): the flag whose block the timer's value names (`si_value`, at 24 of the
+// `siginfo_t`) is set, by one atomic store of a word, which the code the signal stopped reads by one atomic load at a turn of a loop
+// and writes only while the block's timer is disarmed (`StopNew` in `runtime/common/`), so that the store meets no write half
+// done. It calls nothing, of the system or of the runtime. A signal of that number that no timer sent (`si_code`, at 8, is not
+// `SI_TIMER`, -2), which carries no block, sets nothing.
+extern "C" void OnStop(int number, void* details, void* context) {
+    raw {
+        byte* told = Ptr<byte>(details)
+        if *Ptr<int>(told + 8) == -2 {
+            AtomicLong.FromPtr(Ptr<long>(*Ptr<byte*>(told + 24))).Store(1, MemoryOrder.Release)
+        }
+    }
+}
+
+// The kernel timer of the flag at `node` armed `left` nanoseconds from now, in the child of a `fork`, which starts no thread for its
+// deadlines (`StopNew` and `StopForked` in `runtime/common/`; the owner, 2026-12-09, issue 749, comment 7545195842, "Mix: thread,
+// kernel timer in a forked child"): 0, or the failure negated, which the caller answers with a set flag. The first call in a process
+// installs the handler (`OnStop`, `sigaction`), with `SA_SIGINFO` (4), `SA_ONSTACK` (0x08000000), so that it runs on the stack of
+// the fault handler where the thread has one and not on an actor's, and `SA_RESTART` (0x10000000); a call that waits and is not
+// started again by it, `epoll_wait` and `nanosleep`, ends with `EINTR`, which `PollWait` answers with no event and `Sleep` with a
+// sleep of what is left. A block keeps its timer: made at the block's first use in this process (`timer_create`, by its number
+// `make`, on the monotonic clock, 1, its signal sent to the process, `SIGEV_SIGNAL`, with the block as its value), its id, an `int`
+// the kernel writes, at 32 of the block and at 40 the count of `stopEpoch` it was made under, and armed again at each flag made of
+// the block (`timer_settime`, by its number `set`, with no flag and no place for the time it held), so that
+// a flag costs one system call at its start and one at its end (`StopDisarm`) *(assumed: a timer kept with its block, against one
+// made and deleted for each flag, which costs a third call)*. The timers of a process are as many as the most flags that stood at
+// one moment; the system bounds them with the signals a user may have pending (`RLIMIT_SIGPENDING`), and a timer past that bound
+// is a refusal here. A time that passed arms the timer for 1 ns, since 0 would disarm it. The two system calls are made by their
+// numbers, which each architecture's file gives (`TimerMakeCall`, `TimerSetCall`), and not through the C library's `timer_create`,
+// whose timer is another value and which a C library before glibc 2.34 keeps in a library of its own (not checked at source).
+pub long StopArm(byte* node, long left, long make, long set) {
+    raw {
+        byte* held = Endpoints()
+        if held == null {
+            return -12
+        }
+
+        if !stopHandled {
+            mut long i = 0
+            while i < 152 {
+                held[2176 + i] = 0
+                i = i + 1
+            }
+
+            *Ptr<extern "C" (int, void*, void*) => void>(held + 2176) = OnStop
+            *Ptr<int>(held + 2312) = 402653188
+            if sigaction(int(StopSignal()), Ptr<void>(held + 2176), null) != 0 {
+                return -long(*__errno_location())
+            }
+
+            stopHandled = true
+        }
+
+        if *Ptr<long>(node + 40) != stopEpoch {
+            mut long j = 0
+            while j < 64 {
+                held[2048 + j] = 0
+                j = j + 1
+            }
+
+            *Ptr<byte*>(held + 2048) = node
+            *Ptr<int>(held + 2056) = int(StopSignal())
+            if syscall(make, long(1), held + 2048, node + 32) != 0 {
+                return -long(*__errno_location())
+            }
+
+            *Ptr<long>(node + 40) = stopEpoch
+        }
+
+        mut long wait = left
+        if wait <= 0 {
+            wait = 1
+        }
+
+        *Ptr<long>(held + 2112) = 0
+        *Ptr<long>(held + 2120) = 0
+        *Ptr<long>(held + 2128) = wait / 1000000000
+        *Ptr<long>(held + 2136) = wait % 1000000000
+        if syscall(set, long(*Ptr<int>(node + 32)), long(0), held + 2112, long(0)) != 0 {
+            return -long(*__errno_location())
+        }
+
+        return 0
+    }
+}
+
+// The kernel timer of the flag at `node` disarmed at the flag's end (`StopLeft` in `runtime/common/`), a time of 0 by `timer_settime`, its number `set`, and kept with
+// the block; nothing for a block with no timer of this process. A signal the timer sent before this call is handled before the
+// call returns in a process of one thread, as the child of a `fork` is at its start, so that it sets no flag made of the block
+// after it; where the child started threads of its own, a signal handled on another of them after this call can set such a flag
+// early, and each turn of that flag's loop then reads the clock and stops at the flag's own deadline (`ParallelTurn`) *(assumed)*.
+pub void StopDisarm(byte* node, long set) {
+    raw {
+        if *Ptr<long>(node + 40) != stopEpoch {
+            return
+        }
+
+        byte* held = Endpoints()
+        if held == null {
+            return
+        }
+
+        *Ptr<long>(held + 2112) = 0
+        *Ptr<long>(held + 2120) = 0
+        *Ptr<long>(held + 2128) = 0
+        *Ptr<long>(held + 2136) = 0
+        syscall(set, long(*Ptr<int>(node + 32)), long(0), held + 2112, long(0))
+    }
+}
+
+// In the child of a `fork`, which has none of its parent's kernel timers (`StopForked` in `runtime/common/`): the count of
+// `stopEpoch` goes up, so that each block's timer is made again at the block's first use in this process (`StopArm`).
+pub void StopChild() {
+    raw {
+        stopEpoch = stopEpoch + 1
+    }
+}
+
+// The pool of threads for blocking calls of the process (issue 661; section 12, the owner, 2026-10-30, "Readiness I/O, as Tokio";
+// S10), as Tokio's blocking pool runs `std::fs` under `spawn_blocking`: a call on a file or a pipe that an actor's message makes
+// is handed to it as a job (`Handing`), and the actor parks while a thread of the pool makes the call (`Handed`). Mapped at the
+// first job, null before it (`PoolMade`): at 0 its mutex and at 64 its condition, zeroed as the C library's initializers are,
+// with room for either architecture's; at 128 and 136 the first and the last job queued; at 144 and 176 the first and the last
+// job done; at 152 the count of idle threads, at 156 the count of threads, at 160 the `eventfd` that a job done signals, at 168
+// the count of idle threads woken for a job that have not taken one (Tokio's `num_notify`); at 184 the 8 bytes the scheduler
+// reads that `eventfd` into, and at 192 whether the `eventfd`'s registration in the poller is armed (`PoolFlag`). A job whose
+// word at 56 names the box of the jobs done of the thread that handed it, on worker threads (U35), goes to that box and wakes that
+// thread (`PoolThread`), which neither the pool's list of jobs done nor its `eventfd` hears of.
+static mut byte* pool = null
+
+// The pool of threads for blocking calls made where it is not (`pool`): 0, or the failure of the memory, of `eventfd`, made with
+// `EFD_CLOEXEC | EFD_NONBLOCK` (526336), or of `pthread_atfork`, which drops the pool in the child of a `fork` (`Forked`).
+long PoolMade() {
+    raw {
+        if pool != null {
+            return 0
+        }
+
+        byte* made = Memory(4096)
+        if made == null {
+            return -12
+        }
+
+        int event = eventfd(0, 526336)
+        if event < 0 {
+            long failure = -long(*__errno_location())
+            Release(made, 4096)
+            return failure
+        }
+
+        if !forkHeld {
+            int held = pthread_atfork(ForkPassed, ForkPassed, Forked)
+            if held != 0 {
+                close(event)
+                Release(made, 4096)
+                return -long(held)
+            }
+
+            forkHeld = true
+        }
+
+        *Ptr<int>(made + 160) = event
+        pool = made
+    }
+
+    return 0
+}
+
+// The `eventfd` of the pool of threads for blocking calls, which the scheduler registers in the poller and whose event takes the
+// jobs done at (`PoolDone`), the pool made where it is not (`PoolMade`): the descriptor, or the failure.
+pub long PoolEvent() {
+    long made = PoolMade()
+    if made < 0 {
+        return made
+    }
+
+    raw {
+        return long(*Ptr<int>(pool + 160))
+    }
+}
+
+// The `eventfd` of the pool of threads for blocking calls where the pool is made, with no pool made for it, -1 where none is, as in
+// the child of a `fork` before its first job (`Forked`), where a descriptor of the child can take the number the parent's had.
+pub long PoolHeld() {
+    raw {
+        if pool == null {
+            return -1
+        }
+
+        return long(*Ptr<int>(pool + 160))
+    }
+}
+
+// The flag of the pool of threads for blocking calls at 192, 1 while the registration of its `eventfd` in the poller is armed,
+// which the scheduler sets where it arms it and `PoolDone` clears at its event: its address, after `PoolEvent` made the pool.
+pub int* PoolFlag() {
+    raw {
+        return Ptr<int>(pool + 192)
+    }
+}
+
+// The job `job` queued for the pool of threads for blocking calls (`Handing`), made where it is not (`PoolMade`), and an idle
+// thread woken for it, or a thread started where none is idle and fewer than 512 run, Tokio's default bound, with no setting (issue
+// 661, the product pass, comment 7182792402, Q1, kept as built, comment 7189038013), as Tokio's `Spawner::spawn_task` wakes or
+// starts one; a job queued while 512 threads are busy waits for the first
+// that is free (issue 661, the product pass, comment 7182792402, Q5, kept as built, comment 7189038013): 0, the failure of the
+// pool, or -4101, which no error number is, where the system refuses a thread and no thread of the pool runs (`Started`).
+pub long Submit(byte* job) {
+    long made = PoolMade()
+    if made < 0 {
+        return made
+    }
+
+    mut bool start = false
+    raw {
+        byte* at = pool
+        pthread_mutex_lock(Ptr<void>(at))
+        *Ptr<byte*>(job) = null
+        if *Ptr<byte*>(at + 128) == null {
+            *Ptr<byte*>(at + 128) = job
+        } else {
+            *Ptr<byte*>(*Ptr<byte*>(at + 136)) = job
+        }
+
+        *Ptr<byte*>(at + 136) = job
+        if *Ptr<int>(at + 152) > 0 {
+            *Ptr<int>(at + 152) = *Ptr<int>(at + 152) - 1
+            *Ptr<int>(at + 168) = *Ptr<int>(at + 168) + 1
+            pthread_cond_signal(Ptr<void>(at + 64))
+        } else if *Ptr<int>(at + 156) < 512 {
+            *Ptr<int>(at + 156) = *Ptr<int>(at + 156) + 1
+            start = true
+        }
+
+        pthread_mutex_unlock(Ptr<void>(at))
+    }
+
+    if start {
+        return Started(job)
+    }
+
+    return 0
+}
+
+// A thread of the pool started for the job `job` (`Submit`), detached (1), with 2 MiB of stack, Tokio's default (issue 661, the
+// product pass, comment 7182792402, Q9, a default the pass took and listed there, on which no question was put to the owner
+// *(assumed)*), and a page of its own (`PoolThread`), the attributes of its start and its identity standing in a second page, at 0
+// and at 256, which this call gives back once `pthread_create` returned, so that two threads that start one each write no word in
+// common (U35) and no word of the start is read or written in the thread's page, which the thread gives back where it ends: 0.
+// Where the system refuses a page or the thread, the
+// count of threads is lowered again: 0 where another thread of the pool runs, which takes the job from the queue (issue 661, the
+// product pass, comment 7182792402, Q2, (c), kept as built, comment 7189038013), else -4101 with the job taken out of the queue,
+// where the scheduler ends the process (the same comment's Q2, (a)).
+long Started(byte* job) {
+    raw {
+        byte* at = pool
+        byte* own = Memory(4096)
+        if own != null {
+            *Ptr<byte*>(own) = at
+            byte* start = Memory(4096)
+            mut int refused = 1
+            if start != null {
+                void* attributes = Ptr<void>(start)
+                pthread_attr_init(attributes)
+                pthread_attr_setstacksize(attributes, 2097152)
+                pthread_attr_setdetachstate(attributes, 1)
+                refused = pthread_create(Ptr<long>(start + 256), attributes, PoolThread, own)
+                pthread_attr_destroy(attributes)
+                Release(start, 4096)
+            }
+
+            if refused == 0 {
+                return 0
+            }
+
+            Release(own, 4096)
+        }
+
+        pthread_mutex_lock(Ptr<void>(at))
+        *Ptr<int>(at + 156) = *Ptr<int>(at + 156) - 1
+        bool none = *Ptr<int>(at + 156) == 0
+        if none {
+            mut byte* previous = null
+            mut byte* each = *Ptr<byte*>(at + 128)
+            while each != null && each != job {
+                previous = each
+                each = *Ptr<byte*>(each)
+            }
+
+            if each == job {
+                if previous == null {
+                    *Ptr<byte*>(at + 128) = *Ptr<byte*>(job)
+                } else {
+                    *Ptr<byte*>(previous) = *Ptr<byte*>(job)
+                }
+
+                if *Ptr<byte*>(at + 136) == job {
+                    *Ptr<byte*>(at + 136) = previous
+                }
+            }
+        }
+
+        pthread_mutex_unlock(Ptr<void>(at))
+        if none {
+            return -4101
+        }
+    }
+
+    return 0
+}
+
+// A thread of the pool of threads for blocking calls (`Started`), its page at `own`: the pool at 0, at 16 the deadline of its idle
+// wait, at 32 the 8 bytes it adds to the pool's `eventfd`, or to the `eventfd` of the worker thread that handed the job (U35), a
+// count of 1 it stores there at its start. It takes the queue's jobs first in, first out, makes each call outside
+// the pool's mutex (`JobRun`), puts the job among the jobs done and signals the `eventfd`; with none queued it waits idle for 10
+// seconds, Tokio's default keep-alive, with no setting (issue 661, the product pass, comment 7182792402, Q1, kept as built, comment
+// 7189038013), on the clock `pthread_cond_timedwait` reads by default,
+// `CLOCK_REALTIME` (0), and ends where no job woke it within them (`ETIMEDOUT`, 110), as Tokio's `Inner::run` ends a thread, its
+// page and the page of its calls (`Endpoints`) given back.
+extern "C" byte* PoolThread(byte* own) {
+    raw {
+        byte* at = *Ptr<byte*>(own)
+        *Ptr<long>(own + 32) = 1
+        pthread_mutex_lock(Ptr<void>(at))
+        mut bool running = true
+        while running {
+            while *Ptr<byte*>(at + 128) != null {
+                byte* job = *Ptr<byte*>(at + 128)
+                *Ptr<byte*>(at + 128) = *Ptr<byte*>(job)
+                if *Ptr<byte*>(at + 128) == null {
+                    *Ptr<byte*>(at + 136) = null
+                }
+
+                pthread_mutex_unlock(Ptr<void>(at))
+                JobRun(job)
+                byte* box = *Ptr<byte*>(job + 56)
+                if box != null {
+                    // U35: the box of the jobs done of the worker thread that handed it, a queue of many producers and one
+                    // consumer as `runtime/common/`'s `Pushed` keeps one, at 0 its end and at 16 its stub, and at 24 that
+                    // thread's `eventfd`, which wakes it (`runtime/common/`'s `DoneDrain`)
+                    AtomicPtr<byte>.FromPtr(Ptr<byte*>(job)).Store(null, MemoryOrder.Relaxed)
+                    byte* before = AtomicPtr<byte>.FromPtr(Ptr<byte*>(box)).Swap(job, MemoryOrder.AcqRel)
+                    AtomicPtr<byte>.FromPtr(Ptr<byte*>(before)).Store(job, MemoryOrder.Release)
+                    write(int(*Ptr<long>(box + 24)), own + 32, 8)
+                    pthread_mutex_lock(Ptr<void>(at))
+                    continue
+                }
+
+                pthread_mutex_lock(Ptr<void>(at))
+                *Ptr<byte*>(job) = null
+                if *Ptr<byte*>(at + 144) == null {
+                    *Ptr<byte*>(at + 144) = job
+                } else {
+                    *Ptr<byte*>(*Ptr<byte*>(at + 176)) = job
+                }
+
+                *Ptr<byte*>(at + 176) = job
+                pthread_mutex_unlock(Ptr<void>(at))
+                write(*Ptr<int>(at + 160), own + 32, 8)
+                pthread_mutex_lock(Ptr<void>(at))
+            }
+
+            *Ptr<int>(at + 152) = *Ptr<int>(at + 152) + 1
+            mut bool waiting = true
+            while waiting {
+                clock_gettime(0, Ptr<void>(own + 16))
+                *Ptr<long>(own + 16) = *Ptr<long>(own + 16) + 10
+                int waited = pthread_cond_timedwait(Ptr<void>(at + 64), Ptr<void>(at), Ptr<void>(own + 16))
+                if *Ptr<int>(at + 168) > 0 {
+                    *Ptr<int>(at + 168) = *Ptr<int>(at + 168) - 1
+                    waiting = false
+                } else if waited == 110 {
+                    *Ptr<int>(at + 152) = *Ptr<int>(at + 152) - 1
+                    *Ptr<int>(at + 156) = *Ptr<int>(at + 156) - 1
+                    waiting = false
+                    running = false
+                }
+            }
+        }
+
+        pthread_mutex_unlock(Ptr<void>(at))
+        if endpoints != null {
+            Release(endpoints, 4096)
+            endpoints = null
+        }
+
+        Release(own, 4096)
+    }
+
+    return null
+}
+
+// The call of the job `job` made on the thread of the pool that took it (`PoolThread`), by the code that makes it on any thread,
+// since that thread's page holds no waiter of blocking calls (`Handing`), its result put at 16: kind 1 a read of the descriptor at
+// 40 into the job's bytes at 64, 2 a write of them, 3 the opening of the path at 64, to write where 40 holds 1, 4 the wait for the
+// child whose number stands at 64, its status written at 68 (`ChildWaited`).
+void JobRun(byte* job) {
+    mut long result = -22
+    raw {
+        long kind = *Ptr<long>(job + 8)
+        int fd = int(*Ptr<long>(job + 40))
+        long count = *Ptr<long>(job + 48)
+        if kind == 1 {
+            result = ReadFile(fd, job + 64, count)
+        } else if kind == 2 {
+            result = WriteFile(fd, job + 64, count)
+        } else if kind == 3 {
+            result = OpenFile(job + 64, *Ptr<long>(job + 40) == 1)
+        } else if kind == 4 {
+            result = Reaped(*Ptr<int>(job + 64), Ptr<int>(job + 68))
+        }
+
+        *Ptr<long>(job + 16) = result
+    }
+}
+
+// The jobs of the pool of threads for blocking calls done since the last look, in the order they were done, linked at 0, taken out
+// of the pool, at the event of its `eventfd`, which disarmed its registration (`EPOLLONESHOT`, `PoolFlag`), the `eventfd` read
+// first, so that a job done after the look signals it again: null where none is done or the pool is not made.
+pub byte* PoolDone() {
+    mut byte* done = null
+    raw {
+        byte* at = pool
+        if at == null {
+            return null
+        }
+
+        *Ptr<int>(at + 192) = 0
+        read(*Ptr<int>(at + 160), at + 184, 8)
+        pthread_mutex_lock(Ptr<void>(at))
+        done = *Ptr<byte*>(at + 144)
+        *Ptr<byte*>(at + 144) = null
+        *Ptr<byte*>(at + 176) = null
+        pthread_mutex_unlock(Ptr<void>(at))
+    }
+
+    return done
+}
+
+// The wait of a call handed to the pool of threads for blocking calls set to `wait`, and whether a call is handed set to
+// `offloads`, which `runtime/common/` gives at the start of the process, as it gives `Waiter`: given the job, `wait` queues it
+// (`Submit`) and parks the actor that called, or the top-level code, until the job is done, and gives its result, or the failure of
+// the pool or of the poller. They stand in the page of the thread that starts the process at 208 and 216 (`Endpoints`), and of each
+// worker thread, which sets them at its start (U35), so that a thread of the pool, whose page holds neither, makes its jobs' calls
+// itself.
+pub void BlockingWaiter(extern "C" (byte*) => long wait, extern "C" () => int offloads) {
+    raw {
+        byte* held = Endpoints()
+        if held != null {
+            *Ptr<extern "C" (byte*) => long>(held + 208) = wait
+            *Ptr<extern "C" () => int>(held + 216) = offloads
+        }
+    }
+}
+
+// The wait of `Drive` for its child in the poller set to `wait`, which `runtime/common/` gives at the start of the process, as it
+// gives `Waiter`: given the `struct pollfd`s of `poll`, their count, the bound in nanoseconds and the room of the call of `Drive`
+// (`ChildDropped`), it parks the actor that called, or the top-level code, until the first of their descriptors is ready or the
+// bound passed, and gives what `poll` gives, each ready descriptor's events set to those it waits for, or the failure of the poller,
+// below 0. It stands in the page of the thread that starts the process at 224 (`Endpoints`), and of each worker thread, which sets
+// it at its start (U35).
+pub void ManyWaiter(extern "C" (int*, int, long, byte*) => int wait) {
+    raw {
+        byte* held = Endpoints()
+        if held != null {
+            *Ptr<extern "C" (int*, int, long, byte*) => int>(held + 224) = wait
+        }
+    }
+}
+
+// The mark a job's result holds before a thread of the pool made its call (`Handing`), -4102, which no error number is, the one
+// definition that `PoolLost` reads too (`sys.JobUnmade`), so that the child of a `fork` tells a job its parent's thread ended
+// from one no thread ends.
+pub long JobUnmade() => -4102
+
+// The job of a call on `fd` (-1 for a call on a path or the wait for a child) handed to the pool of threads for blocking calls (`BlockingWaiter`), of the
+// kind `kind` (`JobRun`), mapped with `count` bytes of its own at 64: at 0 the next job queued or done, at 8 its kind, at 16 its
+// result, the mark of `JobUnmade` before a thread of the pool made the call (`PoolLost`), at 24 the block of its wait, which the scheduler writes and drops
+// where the caller's actor fell (`BlockingWaited`), at 32 its size, one page where `count` fits in it, taken from `keptJobs`
+// where one is kept, at 40 the descriptor and at 48 `count`. Null
+// where the call is made on the calling thread: a thread whose page holds no waiter of blocking calls, a thread of the pool among
+// them; a socket the runtime made (`Socketed`), whose call that would block waits in the poller; a call the scheduler makes there
+// (`offloads`: the top-level code's, with nothing else left to run); or memory the system refuses, where the call is made as it was.
+byte* Handing(long kind, int fd, long count) {
+    raw {
+        byte* held = Endpoints()
+        if held == null || *Ptr<long>(held + 208) == 0 || Socketed(fd) {
+            return null
+        }
+
+        extern "C" () => int offloads = *Ptr<extern "C" () => int>(held + 216)
+        if offloads() == 0 {
+            return null
+        }
+
+        mut long size = 64 + count
+        mut byte* job = null
+        if size <= 4096 {
+            size = 4096
+            if keptJobs != null {
+                job = keptJobs
+                keptJobs = *Ptr<byte*>(job)
+                keptJobCount = keptJobCount - 1
+            }
+        }
+
+        if job == null {
+            job = Memory(size)
+            if job == null {
+                return null
+            }
+        }
+
+        *Ptr<long>(job + 8) = kind
+        *Ptr<long>(job + 16) = JobUnmade()
+        *Ptr<long>(job + 32) = size
+        *Ptr<long>(job + 40) = long(fd)
+        *Ptr<long>(job + 48) = count
+        *Ptr<byte*>(job + 56) = null
+        return job
+    }
+}
+
+// The call of the job `job` (`Handing`) made on the pool of threads for blocking calls while the caller parks (`BlockingWaiter`):
+// the call's result, its failure among them, or the failure of the pool or of the poller.
+long Handed(byte* job) {
+    raw {
+        byte* held = Endpoints()
+        extern "C" (byte*) => long wait = *Ptr<extern "C" (byte*) => long>(held + 208)
+        return wait(job)
+    }
+}
+
+// The wait of `Drive` on its four descriptors, the four `struct pollfd`s at `polled`, for `wait` milliseconds, -1 for no bound: in
+// the poller where the thread's page holds its waiter (`ManyWaiter`) and the scheduler hands calls (`BlockingWaiter`'s `offloads`),
+// so that the actor that waits for its child parks while its output, which it reads into its own heap, comes (issue 661, Q14 (a),
+// comment 7189038013), with the room of the call, 64 bytes before `polled` (`RunCommand`), which a fall over the wait gives back
+// (`ChildDropped`); `poll` on this thread otherwise, and for the last look of a bound, 0 milliseconds, which waits for nothing.
+// What `poll` gives, or -1 with `errno` set to its failure or to the poller's.
+int ChildPolled(int* polled, int wait) {
+    raw {
+        byte* held = Endpoints()
+        if held != null && wait != 0 && *Ptr<long>(held + 224) != 0 {
+            extern "C" () => int offloads = *Ptr<extern "C" () => int>(held + 216)
+            if offloads() != 0 {
+                mut long nanoseconds = 9223372036854775807
+                if wait > 0 {
+                    nanoseconds = long(wait) * 1000000
+                }
+
+                extern "C" (int*, int, long, byte*) => int many = *Ptr<extern "C" (int*, int, long, byte*) => int>(held + 224)
+                int got = many(polled, 4, nanoseconds, Ptr<byte>(polled) - 64)
+                if got < 0 {
+                    *__errno_location() = -got
+                    return -1
+                }
+
+                return got
+            }
+        }
+
+        return poll(Ptr<void>(polled), 4, wait)
+    }
+}
+
+// The job `job` given back (`Handing`) by its call once it read the result: a job of one page kept for the next (`keptJobs`), any
+// other given back to the system.
+void Unhanded(byte* job) {
+    raw {
+        if *Ptr<long>(job + 32) == 4096 && keptJobCount < 64 {
+            *Ptr<byte*>(job) = keptJobs
+            keptJobs = job
+            keptJobCount = keptJobCount + 1
+            return
+        }
+
+        Release(job, *Ptr<long>(job + 32))
+    }
+}
+
+// The jobs of one page given back (`Unhanded`) and kept for the next (`Handing`), linked at 0, at most 64 (`keptJobCount`), so
+// that a small call maps and gives back no memory, as Tokio's blocking pool takes its task's memory from the allocator; each
+// thread's own, since a job is handed and taken back by the thread whose actor makes its call, its jobs done reaching that thread
+// on worker threads (U35, `PoolThread`).
+thread static mut byte* keptJobs = null
+
+// The count of `keptJobs`.
+thread static mut long keptJobCount = 0
+
+// The job `job` given back by the scheduler where the call's actor fell while the job ran (`PoolDrain`), the descriptor an opening
+// gave closed, since no handle holds it (issue 661, the product pass, comment 7182792402, Q3, kept as built, comment 7189038013),
+// as Rust drops the `File` of a result nobody takes; a job whose end the scheduler took before the fall is given back so too
+// (`Fall`).
+pub void JobDropped(byte* job) {
+    raw {
+        if *Ptr<long>(job + 8) == 3 && *Ptr<long>(job + 16) >= 0 {
+            close(int(*Ptr<long>(job + 16)))
+        }
+    }
+
+    Unhanded(job)
+}
+
+// The call of `Drive` whose wait for its child in the poller a fall of its actor ended (`ChildPolled`), its room at `record`, 65536
+// bytes into the mapping `RunCommand` or `WaitSpawned` made: the pipes it holds to the child closed where it owns them (at 36), the
+// input's among them, as `RunCommand` closes them after `Drive`, the descriptor of the child's process (at 40) closed, which the
+// call opened for the child's end, `RunCommand` for S10's and S20's and `WaitSpawned` for each wait of S19 whose child's end it had
+// not seen, and closes after `Drive`, -1 where it opened none, the system refusing it, and no handle holds, and the mapping, of the
+// size at 44, given back, so that a crash over the
+// wait leaves none of them behind; the child is left to run and is not waited for, as Rust's `Child` that is dropped leaves it
+// (section 12 of the record, *(assumed)* there, which S10 cites).
+pub void ChildDropped(byte* record) {
+    raw {
+        int* fds = Ptr<int>(record)
+        if *Ptr<int>(record + 36) != 0 {
+            if fds[1] >= 0 {
+                close(fds[1])
+            }
+
+            if fds[2] >= 0 {
+                close(fds[2])
+            }
+
+            if fds[4] >= 0 {
+                close(fds[4])
+            }
+        }
+
+        int process = *Ptr<int>(record + 40)
+        if process >= 0 {
+            close(process)
+        }
+
+        Release(record - 65536, long(*Ptr<int>(record + 44)))
+    }
+}
+
+// The words of the process this file shares between its threads, a page mapped at the start, while the main thread is the one
+// thread (`Start`), null where the system refused it: at 0 the table of the sockets the runtime made (`Mark`), stored with release
+// and loaded with acquire, and at 64 the mutex its changes hold, zeroed as the C library's initializer is.
+static mut byte* sysWords = null
+
+// The sockets the runtime made, a table at 0 of `sysWords`: its count of slots at 0, then an `int` for each descriptor, 1 for a
+// socket (`Mark`): a call on a socket that would block waits in the poller, so that it is handed to no thread of the pool
+// (`Handing`). Whether `fd` is one, its slot loaded through an atomic view, since another thread may mark one while this reads (U35).
+bool Socketed(int fd) {
+    raw {
+        if sysWords == null || fd < 0 {
+            return false
+        }
+
+        byte* table = AtomicPtr<byte>.FromPtr(Ptr<byte*>(sysWords)).Load(MemoryOrder.Acquire)
+        if table == null || long(fd) >= *Ptr<long>(table) {
+            return false
+        }
+
+        return AtomicInt.FromPtr(Ptr<int>(table + 8 + long(fd) * 4)).Load(MemoryOrder.Relaxed) != 0
+    }
+}
+
+// The descriptor `fd` marked as a socket the runtime made, or as none (`Socketed`), under the mutex of `sysWords`, the table grown to
+// hold it, to twice its slots or to the descriptor's number and 1024 more, whichever is more, the slots it held copied and the
+// table before it kept, never given back, since a thread may read it still (U35). A mark the system gives no memory for is lost,
+// and the socket's calls are then handed to the pool, where a call that would block waits in `poll` (`Blocked`).
+void Mark(int fd, bool on) {
+    raw {
+        if fd < 0 || sysWords == null {
+            return
+        }
+
+        pthread_mutex_lock(Ptr<void>(sysWords + 64))
+        AtomicPtr<byte> at = AtomicPtr<byte>.FromPtr(Ptr<byte*>(sysWords))
+        mut byte* table = at.Load(MemoryOrder.Relaxed)
+        mut long slots = 0
+        if table != null {
+            slots = *Ptr<long>(table)
+        }
+
+        if long(fd) >= slots && on {
+            mut long grown = slots * 2
+            if grown < long(fd) + 1024 {
+                grown = long(fd) + 1024
+            }
+
+            byte* made = Memory(8 + grown * 4)
+            if made != null {
+                *Ptr<long>(made) = grown
+                mut long i = 0
+                while i < slots {
+                    *Ptr<int>(made + 8 + i * 4) = *Ptr<int>(table + 8 + i * 4)
+                    i = i + 1
+                }
+
+                at.Store(made, MemoryOrder.Release)
+                table = made
+                slots = grown
+            }
+        }
+
+        if long(fd) < slots {
+            mut int mark = 0
+            if on {
+                mark = 1
+            }
+
+            AtomicInt.FromPtr(Ptr<int>(table + 8 + long(fd) * 4)).Store(mark, MemoryOrder.Relaxed)
+        }
+
+        pthread_mutex_unlock(Ptr<void>(sysWords + 64))
+    }
+}
+
+// The wait of a call on a socket that would block (`EAGAIN`, 11) set to `wait`, which `runtime/common/` gives at the start of the
+// process, since this file calls none of that file's functions: given the descriptor, the events of `epoll` it waits for,
+// `EPOLLIN` (1) or `EPOLLOUT` (4), and the bound in nanoseconds, it parks the actor that called, or the top-level code, until the
+// descriptor is ready, 1, or the bound passed, 0, or gives the failure of the poller, below 0. It stands in the page of the thread
+// that starts the process, at 200 (`Endpoints`), and of each worker thread, which sets it at its start (U35), since a function is no constant that a
+// `static` can start at (R13); a thread with no waiter in its page waits in `poll` (`Blocked`).
+pub void Waiter(extern "C" (int, int, long) => int wait) {
+    raw {
+        byte* held = Endpoints()
+        if held != null {
+            *Ptr<extern "C" (int, int, long) => int>(held + 200) = wait
+        }
+    }
+}
+
+// The wait of a thread whose page holds no waiter (`Waiter`): `poll` on `fd` for `events`, `POLLIN` (1) or `POLLOUT` (4), the
+// numbers of `epoll`'s, for `nanoseconds` in whole milliseconds, rounded up, at most the largest `int`, with no bound where it is
+// the largest `long`: 1 where it is ready or a signal interrupted the wait, after which the call is made again, 0 where the time
+// ran out, or the failure of `poll`.
+int Blocked(int fd, int events, long nanoseconds, byte* held) {
+    mut long wait = -1
+    if nanoseconds < 9223372036854775807 {
+        wait = nanoseconds / 1000000
+        if nanoseconds % 1000000 != 0 {
+            wait = wait + 1
+        }
+
+        if wait > 2147483647 {
+            wait = 2147483647
+        }
+    }
+
+    mut int got = 0
+    raw {
+        int* error = __errno_location()
+        *Ptr<int>(held + 144) = fd
+        *Ptr<int>(held + 148) = events
+        int polled = poll(Ptr<void>(held + 144), 1, int(wait))
+        if polled > 0 || (polled < 0 && *error == 4) {
+            got = 1
+        } else if polled < 0 {
+            got = -*error
+        }
+    }
+
+    return got
+}
+
+// The call that would block on `fd` waited for (`Waiter`, `Blocked`): 1 where the call is to be made again, its failure, or
+// `EAGAIN` negated, -11, where the bound passed first, the number the system gave a blocking socket whose bound ran out, which the
+// kinds give as `TimedOut` (S9; section 12, 2026-11-13, "Keep 11"), -12 (`ENOMEM`) where the thread's page cannot be mapped.
+long WaitReady(int fd, int events, long nanoseconds) {
+    mut int got = 0
+    raw {
+        byte* held = Endpoints()
+        if held == null {
+            return -12
+        }
+
+        if *Ptr<long>(held + 200) == 0 {
+            got = Blocked(fd, events, nanoseconds, held)
+        } else {
+            extern "C" (int, int, long) => int wait = *Ptr<extern "C" (int, int, long) => int>(held + 200)
+            got = wait(fd, events, nanoseconds)
+        }
+    }
+
+    if got == 0 {
+        return -11
+    }
+
+    if got < 0 {
+        return long(got)
+    }
+
+    return 1
+}
+
+// The bound of the socket `fd` for its reads and its `accept`, with `option` `SO_RCVTIMEO` (20), or for its writes, with
+// `SO_SNDTIMEO` (21), in nanoseconds, which `SetTimeout` keeps in the option and the poller's timer measures (section 12,
+// 2026-11-13, "Same bounds, poller timer"), since the socket does not block and the kernel measures nothing: the largest `long`
+// where the option holds no bound, -1 where it cannot be read, a descriptor that is no socket among them (`Ready`). Linux keeps
+// the option in its ticks (`sock_set_timeout`), so that a bound reads back rounded up to the tick of the kernel's `HZ`, 4 ms at
+// an `HZ` of 250, and a bound past the kernel's greatest reads back as none.
+long SocketBound(int fd, int option) {
+    mut long bound = 9223372036854775807
+    raw {
+        byte* held = Endpoints()
+        if held == null {
+            return bound
+        }
+
+        *Ptr<long>(held + 128) = 0
+        *Ptr<long>(held + 136) = 0
+        *Ptr<int>(held + 156) = 16
+        if getsockopt(fd, 1, option, Ptr<void>(held + 128), Ptr<int>(held + 156)) == 0 {
+            long seconds = *Ptr<long>(held + 128)
+            long micros = *Ptr<long>(held + 136)
+            if (seconds != 0 || micros != 0) && seconds < 9223372036 {
+                bound = seconds * 1000000000 + micros * 1000
+            }
+        } else {
+            bound = -1
+        }
+    }
+
+    return bound
+}
+
+// The wait of a call on `fd` that would block (`EAGAIN`, 11) for the `events` of `epoll` within the socket's bound that `option`
+// names (`SocketBound`, `WaitReady`): 1 where the call is to be made again, -11 where the bound passed, the failure of the poller;
+// -11 at once, the `EAGAIN` as the system gave it, where `fd` is no socket, so that a file or a pipe a program made non-blocking
+// keeps the kind `WouldBlock` for it, as every `EAGAIN` but a socket's bound keeps it (S9).
+long Ready(int fd, int events, int option) {
+    long bound = SocketBound(fd, option)
+    if bound < 0 {
+        return -11
+    }
+
+    return WaitReady(fd, events, bound)
+}
+
+// The descriptor `fd` registered in the poller for the `events` of `epoll`, with `EPOLLONESHOT` (1 << 30), so that one event
+// disarms it, its data the descriptor itself, whose waits the runtime keeps in a list per descriptor (`SocketWaited`), as Tokio's
+// `ScheduledIo` keeps the readers and the writers of one registration: `EPOLL_CTL_MOD` (3) for a descriptor registered before,
+// armed or disarmed, its events then the union of its waits', `EPOLL_CTL_ADD` (1) where the poller has none (`ENOENT`, 2). The
+// data stands at `dataAt` of the 12 bytes of x86-64's packed struct and the 16 of AArch64's, which each architecture's file gives
+// (`EpollDataAt`), copied a byte at a time. 0, or the failure, -12 (`ENOMEM`) where the thread's page cannot be mapped.
+pub long PollAdd(int fd, int events, long dataAt) {
+    mut long result = -12
+    raw {
+        byte* held = Endpoints()
+        if held == null {
+            return result
+        }
+
+        int* error = __errno_location()
+        long made = Poller()
+        if made < 0 {
+            return made
+        }
+
+        *Ptr<long>(held + 176) = 0
+        *Ptr<long>(held + 184) = 0
+        *Ptr<int>(held + 176) = events | 1073741824
+        *Ptr<long>(held + 192) = long(fd)
+        mut long i = 0
+        while i < 8 {
+            held[176 + dataAt + i] = held[192 + i]
+            i = i + 1
+        }
+
+        mut int done = epoll_ctl(poller, 3, fd, Ptr<void>(held + 176))
+        if done != 0 && *error == 2 {
+            done = epoll_ctl(poller, 1, fd, Ptr<void>(held + 176))
+        }
+
+        result = 0
+        if done != 0 {
+            result = -long(*error)
+        }
+    }
+
+    return result
+}
+
+// Whether `fd` is ready for `events` now, `POLLIN` (1) or `POLLOUT` (4), the numbers of `epoll`'s, by `poll` with no wait, an
+// error or a hang-up among what it gives: 1 where it is, 0 where it is not or `poll` fails. The look of a wait whose bound passed
+// before the scheduler read the poller, so that a descriptor made ready before its deadline is the call's (`SocketWaited`), as
+// Tokio's `timeout` polls its future before its timer. The page's `struct pollfd` at 144, which `Connected` fills too, with no wait
+// between its write and its read in either.
+pub int ReadyNow(int fd, int events) {
+    mut int ready = 0
+    raw {
+        byte* held = Endpoints()
+        if held == null {
+            return 0
+        }
+
+        *Ptr<int>(held + 144) = fd
+        *Ptr<int>(held + 148) = events
+        if poll(Ptr<void>(held + 144), 1, 0) > 0 {
+            ready = 1
+        }
+    }
+
+    return ready
+}
+
+// The registration of `fd` taken out of the poller, `EPOLL_CTL_DEL` (2), where the last of its waits ended by its bound or by its
+// actor's fall; a failure ignored, a descriptor closed since among them.
+pub void PollRemove(int fd) {
+    raw {
+        byte* held = Endpoints()
+        if held != null && poller >= 0 {
+            epoll_ctl(poller, 2, fd, Ptr<void>(held + 176))
+        }
+    }
+}
+
+// The wait of the scheduler that has nothing to run (section 6): `epoll_wait` for at most `nanoseconds`, in whole milliseconds,
+// rounded up so that a deadline is not passed before it comes, as Tokio's driver rounds its timeout, and at most the largest
+// `int`, with no wait where `nanoseconds` is 0, the look of a busy scheduler (`RunTurn`); each event written to `ready` as two
+// words, its data, the descriptor `PollAdd` registered, and the events it gives, at most `count` of them: their count, 0 where a
+// signal interrupted the wait (`EINTR`, 4), or any other failure of `epoll_wait` negated, as Go's `netpoll` throws on every
+// failure but `EINTR` and the scheduler here gives it to the calls that wait (`Polled`). With no poller, in the child of a `fork`
+// (`Forked`) or before the first socket, the time asked is slept and 0 given, so that a scheduler that counts registrations its
+// process does not hold waits on its timers and does not spin. The events of `epoll_wait` stand `dataAt` + 8 bytes apart.
+pub long PollWait(long nanoseconds, byte* ready, long count, long dataAt) {
+    mut long given = 0
+    raw {
+        byte* held = Endpoints()
+        if held == null {
+            return 0
+        }
+
+        if poller < 0 {
+            Sleep(nanoseconds)
+            return 0
+        }
+
+        mut long wait = 0
+        if nanoseconds > 0 {
+            wait = nanoseconds / 1000000
+            if nanoseconds % 1000000 != 0 {
+                wait = wait + 1
+            }
+
+            if wait > 2147483647 {
+                wait = 2147483647
+            }
+        }
+
+        mut long most = count
+        if most > 64 {
+            most = 64
+        }
+
+        long size = dataAt + 8
+        int got = epoll_wait(poller, Ptr<void>(held + 256), int(most), int(wait))
+        if got < 0 {
+            int number = *__errno_location()
+            if number == 4 {
+                return 0
+            }
+
+            return -long(number)
+        }
+
+        while given < long(got) {
+            byte* event = held + 256 + given * size
+            mut long i = 0
+            while i < 8 {
+                held[192 + i] = event[dataAt + i]
+                i = i + 1
+            }
+
+            *Ptr<long>(ready + given * 16) = *Ptr<long>(held + 192)
+            *Ptr<long>(ready + given * 16 + 8) = long(*Ptr<int>(event))
+            given = given + 1
+        }
+    }
+
+    return given
+}
+
 // The bound of a read, a write and `Connect` on a socket where the program sets none, 5 seconds in
-// nanoseconds (S9).
-long DefaultBound() => 5000000000
+// nanoseconds (S9, section 12), and of a call that waits where no `within` names another, the 5 seconds of
+// section 6 (U36): one constant for both is the build's reading, which the design record does not state;
+// Windows's runtime holds the same value, which a test holds equal.
+pub long DefaultBound() => 5000000000
 
 // The monotonic clock in nanoseconds, read by `clock_gettime` with `CLOCK_MONOTONIC` (1) into the page at
 // `held`, as Rust's `Instant::now` reads it; it fails only for a clock the kernel lacks, which Linux for
@@ -2444,14 +4623,15 @@ long WrittenWithin(int fd, byte* bytes, long count, long nanoseconds) {
         }
 
         if written < 0 {
-            return Checked(written)
-        }
-
-        if written == 0 {
+            long waited = Writable(fd)
+            if waited <= 0 {
+                return waited
+            }
+        } else if written == 0 {
             return done
+        } else {
+            done = done + written
         }
-
-        done = done + written
     }
 
     return done
@@ -2469,36 +4649,42 @@ long Bounded(int fd) {
 }
 
 // The connection in progress on the socket `fd` waited for until `deadline`, a time of `Monotonic`, with
-// the page at `held`, as Rust's `poll_connected` waits for it on Linux (S9): `poll` for `POLLOUT` (4) for
-// the time left in whole milliseconds, cut down, at least 1 and at most the largest `int`, made again where
-// a signal interrupted it (`EINTR`, 4) or where it gave no event, until the clock read again says the time
-// ran out; an event without `POLLERR` (8) or `POLLHUP` (16) is the connection made, and one with either is
-// the error `SO_ERROR` (4) gives. 0; -4100 where the time ran out; the failure of `poll` or of the
-// connection; or -4099, `Other` with the number 0, where `SO_ERROR` holds none, where Rust gives
-// `Uncategorized`.
+// the page at `held`, as Rust's `poll_connected` waits for it on Linux (S9): a wait in the poller for
+// `EPOLLOUT` (4) for the time left (`WaitReady`; issue 658), then `poll` for `POLLOUT` (4) with no time, which
+// reads the events, made again where a signal interrupted it (`EINTR`, 4) or where it gave no event, until
+// the clock read again says the time ran out; an event without `POLLERR` (8) or `POLLHUP` (16) is the
+// connection made, and one with either is the error `SO_ERROR` (4) gives. 0; -4100 where the time ran out;
+// the failure of the poller, of `poll` or of the connection; or -4099, `Other` with the number 0, where
+// `SO_ERROR` holds none, where Rust gives `Uncategorized`. The wait in the poller lets the calls of the activation's chain run
+// above it (U17), and they may use the page at `held`: nothing written to the page before the wait is read after it, since the
+// clock, the `pollfd` and the option are each written and read with no wait between.
 long Connected(int fd, long deadline, byte* held) {
     mut long result = -4099
-    raw {
-        int* error = __errno_location()
-        mut bool waiting = true
-        while waiting {
-            long now = Monotonic(held)
-            if now >= deadline {
-                return -4100
-            }
+    mut bool waiting = true
+    while waiting {
+        mut long now = 0
+        raw {
+            now = Monotonic(held)
+        }
 
-            mut long wait = (deadline - now) / 1000000
-            if wait == 0 {
-                wait = 1
-            }
+        if now >= deadline {
+            return -4100
+        }
 
-            if wait > 2147483647 {
-                wait = 2147483647
-            }
+        long waited = WaitReady(fd, 4, deadline - now)
+        if waited == -11 {
+            return -4100
+        }
 
+        if waited < 0 {
+            return waited
+        }
+
+        raw {
+            int* error = __errno_location()
             *Ptr<int>(held + 144) = fd
             *Ptr<int>(held + 148) = 4
-            int polled = poll(Ptr<void>(held + 144), 1, int(wait))
+            int polled = poll(Ptr<void>(held + 144), 1, 0)
             if polled < 0 && *error != 4 {
                 return -long(*error)
             }
@@ -2507,6 +4693,10 @@ long Connected(int fd, long deadline, byte* held) {
                 waiting = false
             }
         }
+    }
+
+    raw {
+        int* error = __errno_location()
 
         if (held[150] & 24) == 0 {
             return 0
@@ -2594,21 +4784,22 @@ long ScopeOf(byte* text, long count) {
 // listening with room for 128 connections that wait, as Rust's `TcpListener::bind` sets them; else
 // connected to it by `deadline`, a time of `Monotonic`, as Rust's `connect_timeout` connects: the socket
 // opened with `SOCK_NONBLOCK` (2048), `connect` made again where a signal interrupted it (`EINTR`, 4) and
-// a socket that is connected already (`EISCONN`, 106) taken, as Rust's `connect` takes it, the socket made
-// blocking again by `ioctl` with `FIONBIO` (21537) and 0, as Rust's `set_nonblocking`, and a connection in
+// a socket that is connected already (`EISCONN`, 106) taken, as Rust's `connect` takes it, and a connection in
 // progress (`EINPROGRESS`, 115) waited for by `Connected`; then the default bound set on its reads and
-// writes (`Bounded`): the descriptor, or the failure with the socket closed.
+// writes (`Bounded`): the descriptor, or the failure with the socket closed. Every socket stays non-blocking,
+// the listener among them, so that a call on it that would block waits in the poller (issue 658), where Rust's
+// `connect_timeout` makes the socket blocking again.
 long Attempt(byte* address, int length, bool listening, long deadline) {
     mut long result = -1
     raw {
         int* error = __errno_location()
         int family = int(address[0]) + int(address[1]) * 256
-        mut int blocking = 2048
-        if listening {
-            blocking = 0
+        long made = Poller()
+        if made < 0 {
+            return made
         }
 
-        int fd = socket(family, 524289 + blocking, 0)
+        int fd = socket(family, 526337, 0)
         if fd < 0 {
             return -long(*error)
         }
@@ -2636,13 +4827,12 @@ long Attempt(byte* address, int length, bool listening, long deadline) {
 
             bool progress = done != 0 && *error == 115
             if done == 0 || progress {
-                *Ptr<int>(endpoints + 40) = 0
-                done = ioctl(fd, 21537, Ptr<void>(endpoints + 40))
-                if done == 0 && progress {
+                done = 0
+                if progress {
                     failure = Connected(fd, deadline, endpoints)
                 }
 
-                if done == 0 && failure == 0 {
+                if failure == 0 {
                     failure = Bounded(fd)
                 }
             }
@@ -2657,6 +4847,7 @@ long Attempt(byte* address, int length, bool listening, long deadline) {
             return failure
         }
 
+        Mark(fd, true)
         result = long(fd)
     }
 
@@ -2827,13 +5018,28 @@ pub long ConnectWithin(byte* text, long nanoseconds) {
 // where a signal interrupted it, as Rust's `accept` takes it, with the default bound set on its reads and
 // writes (`Bounded`), which the listener's own bound would otherwise give it, since Linux copies a
 // listener's options to the sockets it accepts: its descriptor, or the failure with the connection closed.
+// The connection is non-blocking, `SOCK_NONBLOCK` (2048), as the runtime makes every socket, and an `accept4`
+// that would block (`EAGAIN`, 11) waits in the poller for `EPOLLIN` (1) within the listener's bound and is made
+// again (issue 658).
 pub long Accept(int fd) {
     mut long result = -1
-    raw {
-        int* error = __errno_location()
-        result = long(accept4(fd, null, null, 524288))
-        while result < 0 && *error == 4 {
-            result = long(accept4(fd, null, null, 524288))
+    mut bool blocked = true
+    while blocked {
+        raw {
+            int* error = __errno_location()
+            result = long(accept4(fd, null, null, 526336))
+            while result < 0 && *error == 4 {
+                result = long(accept4(fd, null, null, 526336))
+            }
+
+            blocked = result < 0 && *error == 11
+        }
+
+        if blocked {
+            long waited = Ready(fd, 1, 20)
+            if waited < 0 {
+                return waited
+            }
         }
     }
 
@@ -2851,6 +5057,7 @@ pub long Accept(int fd) {
         return bounded
     }
 
+    Mark(int(accepted), true)
     return accepted
 }
 
@@ -2927,4 +5134,1390 @@ pub int ErrorCode(long failure) {
     }
 
     return int(-failure)
+}
+
+// ---- running a program (design record, section 12) -------------------------------------------------
+
+// A command as `runtime/common/` lays it out (`CommandNew`), run to its end and read: what its child
+// wrote, or the case of the call (S17, S18, S21).
+pub ProcessOutput | IoError | ExitError CommandOutput(List<string> command) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    mut int at = 0
+    long result = RunCommand(command, 1, mut out, mut err, mut at, null)
+    if result < 0 {
+        return StartFailure(command, result, at)
+    }
+
+    output = ProcessOutput(ExitOf(result), out, err)
+    if !output.Status.Success {
+        return ExitError(command[0], output)
+    }
+
+    return output
+}
+
+// A command run to its end with the program's three streams, unless a member set them (S18).
+pub void | IoError | ExitError CommandStatus(List<string> command) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    mut int at = 0
+    long result = RunCommand(command, 0, mut out, mut err, mut at, null)
+    if result < 0 {
+        return StartFailure(command, result, at)
+    }
+
+    childStatus = ExitOf(result)
+    if !childStatus.Success {
+        return ExitError(command[0], ProcessOutput(childStatus, out, err))
+    }
+}
+
+// S19: the command started beside the program: 0, with the child's number, the program's ends of its piped
+// standard input, output and error, -1 where a stream is not piped, and the deadline of its bound, -1 where
+// it has none, at `spawned` (the deadline a `long` from its 24th byte), or a failure below 0 with what failed
+// in `spawned[4]`, as `RunCommand` gives them.
+pub long CommandSpawn(List<string> command, int* spawned) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    mut int at = 0
+    long result = RunCommand(command, 2, mut out, mut err, mut at, spawned)
+    raw {
+        spawned[4] = at
+    }
+
+    return result
+}
+
+// The `IoError` of a `Spawn()` that failed (S19, S21), as `StartFailure` gives it.
+pub IoError SpawnFailure(List<string> command, long result, int at) {
+    return StartFailure(command, result, at)
+}
+
+// S19: `Wait()` on the child whose state is at `state`, as the emitter lays it out: its number, whether it was
+// waited for, 0 not, 1 yes and 2 at a bound that passed, the deadline of its bound from the 8th byte, -1 where
+// it has none, and the status `waitpid` gave from the 16th; `program` is the path of its errors.
+pub void | IoError | ExitError ChildWait(int* state, string program) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    long result = WaitSpawned(state, -1, null, -1, null, NoReader, null, mut out, mut err)
+    if result < 0 {
+        return IoError(ErrorKind(result), ErrorCode(result), program)
+    }
+
+    childStatus = ExitOf(result)
+    if !childStatus.Success {
+        return ExitError(program, ProcessOutput(childStatus, out, err))
+    }
+}
+
+// S19: `WaitWithOutput()` on the child at `state`, as `ChildWait` reads it: what the pipes `outFd` and `errFd`
+// still give, -1 where the child's `File` is `null` or closed, read to their ends after the bytes their `File`
+// read ahead, which `take` gives once it took the lock of the reader at `outReader` and `errReader` (`Drive`),
+// `held` saying whose lock it took, 1 at the first `int` for the output's and at the second for the error's.
+// A wait that gives an `IoError` puts what it gathered of each pipe, those bytes first, in `keptOut` and
+// `keptErr`, which the caller gives back to each `File` whose lock it took (the owner, 2026-11-12, issue 174,
+// (a)), the others' having given it nothing.
+pub ProcessOutput | IoError | ExitError ChildWaitWithOutput(int* state, string program, int outFd, byte* outReader, int errFd, byte* errReader, extern "C" (byte*, long*) => long take, int* held, mut Bytes keptOut, mut Bytes keptErr) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    long result = WaitSpawned(state, outFd, outReader, errFd, errReader, take, held, mut out, mut err)
+    if result < 0 {
+        keptOut = out
+        keptErr = err
+        return IoError(ErrorKind(result), ErrorCode(result), program)
+    }
+
+    output = ProcessOutput(ExitOf(result), out, err)
+    if !output.Status.Success {
+        return ExitError(program, output)
+    }
+
+    return output
+}
+
+// S19: `Kill()` on the child at `state`, `SIGKILL` (9), as Rust's `Child::kill` sends it; none to a child
+// that was waited for, whose number the system may have given to another process.
+pub void | IoError ChildKill(int* state, string program) {
+    mut long failure = 0
+    raw {
+        if state[1] == 0 && kill(state[0], 9) < 0 {
+            failure = -long(*__errno_location())
+        }
+    }
+
+    if failure < 0 {
+        return IoError(ErrorKind(failure), ErrorCode(failure), program)
+    }
+}
+
+// The child `pid` waited for in `waitpid` on this thread, the call made again where a signal interrupted it (`EINTR`, 4), its
+// status written at `into`: the status, which is never less than 0, or the failure, less than 0.
+long Reaped(int pid, int* into) {
+    mut long result = 0
+    raw {
+        mut int r = waitpid(pid, into, 0)
+        while r < 0 && *__errno_location() == 4 {
+            r = waitpid(pid, into, 0)
+        }
+
+        if r < 0 {
+            result = -long(*__errno_location())
+        } else {
+            result = long(*into)
+        }
+    }
+
+    return result
+}
+
+// S10: the child `pid` waited for with no bound where the system refuses the descriptor of its process, `ENOSYS` (38), as a kernel
+// before Linux 5.3 does: its status, or the failure, less than 0. The wait is a job on the pool of threads for blocking calls (`Handing`,
+// kind 4), so that the actor that waits parks while the child runs and the thread that runs it stays free, as Tokio hands a blocking
+// call to `spawn_blocking` (section 12: the owner, 2026-11-28, issue 39, comment 7240793758, "Job on the pool"), at the cost of a
+// thread of the pool for each such child; where no job is handed, the top-level code's wait with nothing else left to run among
+// them (`Handing`), it is made on this thread, its status in a page of its own.
+long ChildWaited(int pid) {
+    byte* job = Handing(4, -1, 8)
+    if job != null {
+        raw {
+            *Ptr<int>(job + 64) = pid
+        }
+
+        long got = Handed(job)
+        Unhanded(job)
+        return got
+    }
+
+    mut long waited = -12
+    byte* room = Memory(4096)
+    if room != null {
+        raw {
+            waited = Reaped(pid, Ptr<int>(room))
+        }
+
+        Release(room, 4096)
+    }
+
+    return waited
+}
+
+// The child at `state` waited for, its pipes `outFd` and `errFd` read into `out` and `err` until their ends
+// (`Drive`), each from the wake that took the lock of its reader, at `outReader` and `errReader`, null where
+// none is held, by `take`, which `held` names, under its bound: the status `waitpid` gave, or a failure below
+// 0, -4100 where the bound passed, the child killed and waited for. A child waited for before gives the status
+// it gave, or -4100 again, with what its pipes still give, read to their ends or to the deadline. The child's
+// end is polled through the descriptor of its process, with a bound or without one, so that a child with no
+// pipe parks its actor in the poller to its end (S10, issue 661, Q14 (a)); where the system refuses that
+// descriptor to a wait with no bound, `ENOSYS` alone, `Drive` looks at the child at each wake while a lock another
+// holder holds is still to take, so that that lock is given up at the child's end, and the wait for it after the
+// pipes is a job on the pool of threads for blocking calls, made once the mapping is given back (`ChildWaited`); any
+// other failure of the descriptor ends the wait with it, as it ends one with a bound (S10, S20; section 12: the
+// owner, 2026-11-28, issue 39, comment 7240793758).
+long WaitSpawned(int* state, int outFd, byte* outReader, int errFd, byte* errReader, extern "C" (byte*, long*) => long take, int* held, mut Bytes out, mut Bytes err) {
+    mut long failure = 0
+    mut bool pooled = false
+    raw {
+        if state[1] == 2 {
+            return -4100
+        }
+    }
+
+    byte* memory = Memory(65536 + 128)
+    if memory == null {
+        return -12
+    }
+
+    raw {
+        long deadline = *Ptr<long>(Ptr<byte>(state) + 8)
+        mut int process = -1
+        if state[1] == 0 {
+            process = int(syscall(434, long(state[0]), long(0)))
+            if process < 0 {
+                int refusal = *__errno_location()
+                if deadline >= 0 || refusal != 38 {
+                    failure = -long(refusal)
+                } else {
+                    pooled = true
+                }
+
+                process = -1
+            }
+        }
+
+        int* fds = Ptr<int>(memory + 65536)
+        mut long k = 0
+        while k < 9 {
+            fds[k] = -1
+            k = k + 1
+        }
+
+        fds[2] = outFd
+        fds[4] = errFd
+        if failure == 0 {
+            *Ptr<int>(memory + 65536 + 44) = 65536 + 128
+            failure = Drive(memory, state[0], process, state[1] != 0, deadline >= 0, deadline, false, fds, outReader, errReader, take, held, null, "", false, mut out, mut err)
+        }
+
+        if process >= 0 {
+            close(process)
+        }
+
+        if state[1] == 0 && (failure == 0 || failure == -4100) && !pooled {
+            mut int r = waitpid(state[0], state + 4, 0)
+            while r < 0 && *__errno_location() == 4 {
+                r = waitpid(state[0], state + 4, 0)
+            }
+
+            if r < 0 {
+                failure = -long(*__errno_location())
+            } else if failure == -4100 {
+                state[1] = 2
+            } else {
+                state[1] = 1
+            }
+        }
+    }
+
+    Release(memory, 65536 + 128)
+    if pooled && failure == 0 {
+        mut int child = 0
+        raw {
+            child = state[0]
+        }
+
+        long reaped = ChildWaited(child)
+        raw {
+            if reaped < 0 {
+                failure = reaped
+            } else {
+                state[4] = int(reaped)
+                state[1] = 1
+            }
+        }
+    }
+
+    if failure < 0 {
+        return failure
+    }
+
+    raw {
+        return long(state[4])
+    }
+}
+
+// The `aheadCount` bytes at `ahead`, which a `File` read ahead of `WaitWithOutput()`, as a list of their own (S19).
+Bytes AheadBytes(byte* ahead, long aheadCount) {
+    mut gathered = List<byte>()
+    raw {
+        if aheadCount > 0 {
+            byte* items = Bytes.Allocate(aheadCount)
+            mut long i = 0
+            while i < aheadCount {
+                items[i] = ahead[i]
+                i = i + 1
+            }
+
+            gathered.AddRange(Bytes.FromRaw(items, aheadCount))
+        }
+    }
+
+    return gathered
+}
+
+// S19: the lock of the reader at `reader` tried once by `take`, which never waits on it: where it took it, the
+// bytes the reader held ahead of the program, whose address it wrote at `ahead`, added to `into`, and true.
+bool Took(byte* reader, extern "C" (byte*, long*) => long take, long* ahead, mut Bytes into) {
+    mut long count = -1
+    raw {
+        count = take(reader, ahead)
+        if count > 0 {
+            into.AddRange(AheadBytes(Ptr<byte>(*ahead), count))
+        }
+    }
+
+    return count >= 0
+}
+
+// S19: the `take` of a wait that holds no reader, `Wait()`'s and a run's of `RunCommand`, which never calls it.
+extern "C" long NoReader(byte* reader, long* ahead) {
+    return -1
+}
+
+// The bound of `Timeout(d)` in nanoseconds, as `CommandTimeout` writes it in decimal; a bound below 0 is read
+// as 0, which has passed at the start as it has (S20).
+long BoundOf(string text) {
+    mut long parsed = 0
+    for b in text.Bytes {
+        if b == 45 {
+            return 0
+        }
+
+        parsed = parsed * 10 + (long(b) - 48)
+    }
+
+    return parsed
+}
+
+// The `IoError` of a start that failed (S21), of a read of the child's output that failed (S18), or of a bound
+// that passed (S20, `TimedOut`): its path is the program, or the directory `Dir` named where that is what failed
+// (`at` 1); a NUL byte in a string of the
+// command (`at` 2) is `InvalidInput` with the number 0, as Rust's `CString::new` refuses it before any call of
+// the system.
+IoError StartFailure(List<string> command, long result, int at) {
+    if at == 2 {
+        return IoError(IoKind.InvalidInput, 0, command[0])
+    }
+
+    mut string path = command[0]
+    if at == 1 {
+        mut int i = 1
+        while i + 2 < command.Count {
+            if command[i] == "d" {
+                path = command[i + 1]
+            }
+
+            i = i + 3
+        }
+    }
+
+    return IoError(ErrorKind(result), ErrorCode(result), path)
+}
+
+// The status `waitpid` gave, read as `ExitStatus` (S18): an end by `exit` gives its code and no signal, an end
+// by a signal the code 128 and the signal's number, as a shell gives it, and the signal.
+ExitStatus ExitOf(long waited) {
+    long ending = waited & 127
+    if ending == 0 {
+        int code = int((waited >> 8) & 255)
+        return ExitStatus(code, null, code == 0)
+    }
+
+    return ExitStatus(128 + int(ending), int(ending), false)
+}
+
+// Whether the string holds a NUL byte, which no C string can carry (S21).
+bool HoldsNul(string text) {
+    for b in text.Bytes {
+        if b == 0 {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The bytes of `text` and a NUL byte, written at `at`: the address after them.
+byte* PutText(byte* at, string text) {
+    long count = long(text.Bytes.Count)
+    raw {
+        byte* from = text.Pointer
+        mut long i = 0
+        while i < count {
+            at[i] = from[i]
+            i = i + 1
+        }
+
+        at[count] = 0
+    }
+
+    return at + count + 1
+}
+
+// The bytes of `variable`, `=`, `value` and a NUL byte, written at `at`: the address after them.
+byte* PutVariable(byte* at, string variable, string value) {
+    byte* end = PutText(at, variable)
+    raw {
+        end[-1] = 61
+    }
+
+    return PutText(end, value)
+}
+
+// Whether the variable `entry` of the environment, `NAME=value` and a NUL byte, is named `variable`.
+bool Names(byte* entry, string variable) {
+    long count = long(variable.Bytes.Count)
+    raw {
+        byte* from = variable.Pointer
+        mut long i = 0
+        while i < count {
+            if entry[i] != from[i] || entry[i] == 0 {
+                return false
+            }
+
+            i = i + 1
+        }
+
+        return entry[count] == 61
+    }
+}
+
+// Where `variable` stands among the variables a command set or took away, or -1.
+int IndexOfName(List<string> names, string variable) {
+    mut int i = 0
+    while i < names.Count {
+        if names[i] == variable {
+            return i
+        }
+
+        i = i + 1
+    }
+
+    return -1
+}
+
+// The value of `variable` in the environment the program started with, of which the child's environment is made,
+// so that the `PATH` a program is looked up in is the one the child gets (S21), or null where it holds none.
+byte* Started(string variable) {
+    raw {
+        byte** environment = Ptr<byte*>(argumentValues + (long(argumentCount) + 1) * 8)
+        mut long j = 0
+        while environment[j] != null {
+            if Names(environment[j], variable) {
+                return environment[j] + long(variable.Bytes.Count) + 1
+            }
+
+            j = j + 1
+        }
+    }
+
+    return null
+}
+
+// A pipe for a stream the command pipes, mode 1, its two ends at `fds`: 0, or -errno where `pipe2` fails;
+// nothing for the other modes (S21).
+long StreamPipe(int mode, int* fds) {
+    mut long result = 0
+    raw {
+        if mode == 1 {
+            result = Checked(long(pipe2(fds, 524288)))
+        }
+    }
+
+    return result
+}
+
+// The descriptor `fds[k]` moved to 3 or above where it is below 3, which the system gives where the program's
+// own native code closed one of its three streams (the start opens `/dev/null` in place of one closed before
+// it), so that the child's `dup2` onto its stream always changes the number and so takes away the close-on-exec
+// mark (S21): 0, or -errno where `fcntl` fails (`F_DUPFD_CLOEXEC` is 1030).
+long Lift(int* fds, long k) {
+    raw {
+        if fds[k] >= 0 && fds[k] < 3 {
+            int moved = fcntl(fds[k], 1030, 3)
+            if moved < 0 {
+                return -long(*__errno_location())
+            }
+
+            close(fds[k])
+            fds[k] = moved
+        }
+    }
+
+    return 0
+}
+
+// The command run: the child's status as `waitpid` gives it, 0 or above, or -errno where its start or a read of
+// its output failed, with `at` naming what failed, 0 the program, 1 the directory `Dir` named, 2 a NUL byte
+// (S18, S21), or -4100, `TimedOut` with the number 0 and `at` 0, where the bound of `Timeout(d)` passed (S20).
+//
+// The members are applied in the order of their calls, the later one winning (S21). The child gets the
+// program's environment, less what `EnvRemove` and `EnvClear` took away and with what `Env` set, the
+// arguments as they are, with no shell, the default action of `SIGPIPE` back, and no descriptor but its three
+// streams: every descriptor this runtime opens is opened with `O_CLOEXEC`, and the child marks every other
+// one so with `close_range` (436, `CLOSE_RANGE_CLOEXEC` 4) before its `execve`, or, where the system refuses
+// that call, with `fcntl` on each descriptor up to the soft limit of open files. A program named without a `/`
+// is looked up in the `PATH` the child gets, or in the C library's default path, `/bin:/usr/bin`, where it
+// gets none, as `execvp` looks it up, a directory that refuses the program (`EACCES`) passed over and named
+// at the end where no other took it. A start that fails in the child, its `chdir` or its `execve`, is
+// written back to the program through a pipe that its `execve` closes, as Rust's `Command` writes it.
+//
+// With `purpose` 1, `Output()`, standard input is `/dev/null` and standard output and standard error are
+// pipes that `poll` reads to their ends into `out` and `err`, so that a child that fills one does not wait
+// while the program reads the other; with 0, `Status()`, and 2, `Spawn()`, the child takes the program's three
+// streams. A member's stream wins over these, and a pipe the call does not read, a piped standard input
+// among them, has the program's end closed at once (S19), so that a child that writes there is ended by
+// `SIGPIPE` and one that reads there reads its end; with 2 the program keeps the ends of every piped stream,
+// which the call gives at `spawned` with the child's number and the deadline of its bound, and returns 0 once
+// the child started, without waiting for it (`CommandSpawn`). With `Input(bytes)` standard input is a pipe whose end the program makes non-blocking and
+// writes, in pieces of the second buffer, under the same `poll` as it reads, so that neither side waits on a
+// full pipe, as Python's `communicate` writes it, and closes after the last byte, so that the child reads
+// its end; a child that ends before it read the whole input, `EPIPE`, leaves the rest unwritten (S19).
+// `Input` beside a member `Stdin`, or beside `Spawn()`, is `InvalidInput`, at 2 (S19). All that the child
+// calls between `fork` and `execve` is written to memory mapped before the `fork`, so that the child
+// allocates nothing.
+//
+// With `Timeout(d)` the bound runs from the start the child's report says, read on the monotonic clock and
+// held at the largest `long` where it passes it; the child's end is polled with its pipes through a
+// descriptor of the process, `pidfd_open` (434 on every architecture), as Rust's `Child` waits on one on Linux, which a
+// call with no bound opens too (S10). When the
+// bound has passed, a bound of 0 or below at the first look, the pipes are closed unread, so that a descriptor
+// another process still holds does not hold the call; a child that has not ended is killed with `SIGKILL` (9)
+// and waited for, and the call gives `TimedOut`, while one that ended gives its own status, the child's end
+// deciding. With `purpose` 2 the deadline is given at `spawned`, and the wait for the child holds it
+// (`WaitSpawned`).
+long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err, mut int at, int* spawned) {
+    string program = command[0]
+    mut arguments = List<string>()
+    mut string directory = ""
+    mut bool moved = false
+    mut names = List<string>()
+    mut values = List<string>()
+    mut sets = List<bool>()
+    mut bool cleared = false
+    mut bool bounded = false
+    mut long bound = 0
+    mut bool fed = false
+    mut string feed = ""
+    mut bool stdinSet = false
+    mut int input = 0
+    mut int standard = 0
+    mut int error = 0
+    if purpose == 1 {
+        input = 2
+        standard = 1
+        error = 1
+    }
+
+    // S21: a NUL byte in the program, an argument, any directory `Dir` was given, or a name or a value of the environment the
+    // child gets, before any call of the system, as Rust's `Command` remembers one (`saw_nul`) where it makes each C string (the
+    // owner, 2026-11-11, "Rust's split", issue 174, comment 6802725183)
+    mut bool nul = HoldsNul(program)
+    mut int i = 1
+    while i + 2 < command.Count {
+        string tag = command[i]
+        string first = command[i + 1]
+        if tag == "a" {
+            arguments.Add(first)
+        } else if tag == "d" {
+            directory = first
+            moved = true
+            nul = nul || HoldsNul(first) // a directory a later `Dir` replaces too, as Rust's `current_dir` remembers it
+        } else if tag == "e" || tag == "r" {
+            int held = IndexOfName(names, first)
+            if held >= 0 {
+                names.RemoveAt(held)
+                values.RemoveAt(held)
+                sets.RemoveAt(held)
+            }
+
+            names.Add(first)
+            values.Add(command[i + 2])
+            sets.Add(tag == "e")
+        } else if tag == "c" {
+            cleared = true
+            names = List<string>()
+            values = List<string>()
+            sets = List<bool>()
+        } else if tag == "t" {
+            bounded = true
+            bound = BoundOf(first)
+        } else if tag == "b" {
+            fed = true
+            feed = first
+        } else {
+            mut int mode = 2
+            if first == "i" {
+                mode = 0
+            } else if first == "p" {
+                mode = 1
+            }
+
+            if tag == "0" {
+                input = mode
+                stdinSet = true
+            } else if tag == "1" {
+                standard = mode
+            } else {
+                error = mode
+            }
+        }
+
+        i = i + 3
+    }
+
+    for a in arguments {
+        nul = nul || HoldsNul(a)
+    }
+
+    i = 0
+    while i < names.Count {
+        nul = nul || (sets[i] && (HoldsNul(names[i]) || HoldsNul(values[i]))) // a variable taken away is none the child gets
+        i = i + 1
+    }
+
+    if nul || (fed && (stdinSet || purpose == 2)) {
+        at = 2
+        return -22
+    }
+
+    if fed {
+        input = 1
+    }
+
+    if program.Bytes.Count == 0 {
+        at = 0
+        return -2 // S21: an empty program is `NotFound`, with the empty path
+    }
+
+    // the path the program is looked up in: the child's `PATH`, or the default path, read as bytes where it
+    // is laid out
+    mut bool slash = false
+    for b in program.Bytes {
+        slash = slash || b == 47
+    }
+
+    mut string path = "/bin:/usr/bin"
+    mut bool inheritedPath = false
+    int named = IndexOfName(names, "PATH")
+    if named >= 0 {
+        if sets[named] {
+            path = values[named]
+        }
+    } else if !cleared {
+        raw {
+            inheritedPath = Started("PATH") != null
+        }
+    }
+
+    // the environment the child gets: the program's, less what the command named or cleared, then what it set
+    mut long inherited = 0
+    mut long size = 65536 + 128
+    raw {
+        byte** environment = Ptr<byte*>(argumentValues + (long(argumentCount) + 1) * 8)
+        if !cleared {
+            while environment[inherited] != null {
+                size = size + 8
+                inherited = inherited + 1
+            }
+        }
+    }
+
+    size = size + long(arguments.Count + 2) * 8 + long(program.Bytes.Count) + 1 + long(directory.Bytes.Count) + 1
+    for a in arguments {
+        size = size + long(a.Bytes.Count) + 1
+    }
+
+    size = size + long(names.Count + 1) * 8
+    i = 0
+    while i < names.Count {
+        size = size + long(names[i].Bytes.Count) + long(values[i].Bytes.Count) + 2
+        i = i + 1
+    }
+
+    mut long parts = 1
+    raw {
+        mut byte* source = Ptr<byte>(path.Pointer)
+        mut long sourceCount = long(path.Bytes.Count)
+        if inheritedPath {
+            source = Started("PATH")
+            sourceCount = strlen(source)
+        }
+
+        if !slash {
+            mut long x = 0
+            while x < sourceCount {
+                if source[x] == 58 {
+                    parts = parts + 1
+                }
+
+                x = x + 1
+            }
+
+            size = size + sourceCount
+        }
+    }
+
+    size = size + (parts + 1) * 8 + parts * (long(program.Bytes.Count) + 3)
+
+    if fed {
+        size = size + 65536
+    }
+
+    byte* memory = Memory(size)
+    if memory == null {
+        at = 0
+        return -12
+    }
+
+    mut long waitResult = 0
+    mut bool pooled = false
+    mut int child = 0
+    raw {
+        // the layout of the memory: the buffer of a read, 65536 bytes; 128 bytes for the nine descriptors (0),
+        // the room a fall over the wait for the child reads (36, `ChildDropped`), the child's report (48), the four
+        // entries of `poll` (64), the status of `waitpid` (96) and the time
+        // `clock_gettime` reads (104); then the three tables of addresses and their strings; and with an input,
+        // the buffer of a write, 65536 bytes, at the end; the limits of open files are read into the buffer before
+        // the `fork`, while no read uses it
+        int* fds = Ptr<int>(memory + 65536)
+        byte* report = memory + 65536 + 48
+        int* waited = Ptr<int>(memory + 65536 + 96)
+        byte* clock = memory + 65536 + 104
+        byte** argv = Ptr<byte*>(memory + 65536 + 128)
+        byte** envp = argv + long(arguments.Count + 2)
+        byte** paths = envp + (inherited + long(names.Count) + 1)
+        mut byte* at2 = Ptr<byte>(paths + (parts + 1))
+        argv[0] = at2
+        at2 = PutText(at2, program)
+        mut long k = 0
+        while k < long(arguments.Count) {
+            argv[k + 1] = at2
+            at2 = PutText(at2, arguments[int(k)])
+            k = k + 1
+        }
+
+        argv[k + 1] = null
+        mut long e = 0
+        if !cleared {
+            byte** environment = Ptr<byte*>(argumentValues + (long(argumentCount) + 1) * 8)
+            mut long j = 0
+            while j < inherited {
+                mut bool named2 = false
+                mut int n = 0
+                while n < names.Count {
+                    named2 = named2 || Names(environment[j], names[n])
+                    n = n + 1
+                }
+
+                if !named2 {
+                    envp[e] = environment[j]
+                    e = e + 1
+                }
+
+                j = j + 1
+            }
+        }
+
+        k = 0
+        while k < long(names.Count) {
+            if sets[int(k)] {
+                envp[e] = at2
+                at2 = PutVariable(at2, names[int(k)], values[int(k)])
+                e = e + 1
+            }
+
+            k = k + 1
+        }
+
+        envp[e] = null
+        // the places `execve` is given: the program where its name holds a `/`, else the program in each
+        // directory of the path, an empty directory read as the working directory, as `execvp` reads it
+        if slash {
+            paths[0] = at2
+            at2 = PutText(at2, program)
+            paths[1] = null
+        } else {
+            mut byte* source = Ptr<byte>(path.Pointer)
+            mut long sourceCount = long(path.Bytes.Count)
+            if inheritedPath {
+                source = Started("PATH")
+                sourceCount = strlen(source)
+            }
+
+            mut long from = 0
+            mut long x = 0
+            k = 0
+            while x <= sourceCount {
+                if x == sourceCount || source[x] == 58 {
+                    paths[k] = at2
+                    if x == from {
+                        at2[0] = 46
+                        at2 = at2 + 1
+                    }
+
+                    while from < x {
+                        at2[0] = source[from]
+                        at2 = at2 + 1
+                        from = from + 1
+                    }
+
+                    at2[0] = 47
+                    at2 = PutText(at2 + 1, program)
+                    from = x + 1
+                    k = k + 1
+                }
+
+                x = x + 1
+            }
+
+            paths[k] = null
+        }
+        byte* where = at2
+        at2 = PutText(at2, directory)
+
+        // the descriptors: fds[0..1] standard input's pipe, [2..3] output's, [4..5] error's, [6..7] the report's,
+        // [8] `/dev/null`; -1 where none
+        k = 0
+        while k < 9 {
+            fds[k] = -1
+            k = k + 1
+        }
+
+        mut long failure = 0
+        if input == 2 || standard == 2 || error == 2 {
+            fds[8] = open(Ptr<byte>("/dev/null\0".Pointer), 2 + 524288)
+            if fds[8] < 0 {
+                failure = -long(*__errno_location())
+            }
+        }
+
+        if failure == 0 {
+            failure = StreamPipe(input, fds)
+        }
+
+        if failure == 0 {
+            failure = StreamPipe(standard, fds + 2)
+        }
+
+        if failure == 0 {
+            failure = StreamPipe(error, fds + 4)
+        }
+
+        if failure == 0 {
+            failure = Checked(long(pipe2(fds + 6, 524288)))
+        }
+
+        k = 0
+        while k < 9 {
+            if failure == 0 {
+                failure = Lift(fds, k)
+            }
+
+            k = k + 1
+        }
+
+        // the soft limit of open files, up to which the child marks each descriptor where the system refuses
+        // `close_range`; `RLIMIT_NOFILE` is 7, and no limit, or one past the kernel's default ceiling of open files,
+        // `nr_open`, is read as that ceiling, 1048576
+        mut long files = 1048576
+        long* limits = Ptr<long>(memory)
+        if getrlimit(7, limits) == 0 && limits[0] > 0 && limits[0] < files {
+            files = limits[0]
+        }
+
+        mut int pid = -1
+        if failure == 0 {
+            pid = fork()
+            if pid < 0 {
+                failure = -long(*__errno_location())
+            }
+        }
+
+        if pid == 0 {
+            // the child: from here to `execve` only calls that are safe after a `fork`, and no allocation
+            signal(13, Ptr<void>(0))
+            if input == 1 {
+                dup2(fds[0], 0)
+            } else if input == 2 {
+                dup2(fds[8], 0)
+            }
+
+            if standard == 1 {
+                dup2(fds[3], 1)
+            } else if standard == 2 {
+                dup2(fds[8], 1)
+            }
+
+            if error == 1 {
+                dup2(fds[5], 2)
+            } else if error == 2 {
+                dup2(fds[8], 2)
+            }
+
+            if syscall(436, long(3), long(4294967295), long(4)) < 0 {
+                mut long d = 3
+                while d < files {
+                    fcntl(int(d), 2, 1) // `F_SETFD`, `FD_CLOEXEC`: a descriptor that is not open refuses it, which changes nothing
+                    d = d + 1
+                }
+            }
+
+            int* number = __errno_location()
+            if moved && chdir(where) < 0 {
+                *Ptr<int>(report) = *number
+                *Ptr<int>(report + 4) = 1
+                write(fds[7], report, 8)
+                _exit(127)
+            }
+
+            mut int last = 2
+            mut bool refused = false
+            mut long c = 0
+            while paths[c] != null {
+                execve(paths[c], Ptr<void>(argv), Ptr<void>(envp))
+                last = *number
+                if last == 13 {
+                    refused = true
+                } else if !(last == 2 || last == 20 || last == 19 || last == 110 || last == 116) {
+                    paths[c + 1] = null
+                }
+
+                c = c + 1
+            }
+
+            if refused && (last == 2 || last == 20 || last == 19 || last == 110 || last == 116) {
+                last = 13
+            }
+
+            *Ptr<int>(report) = last
+            *Ptr<int>(report + 4) = 0
+            write(fds[7], report, 8)
+            _exit(127)
+        }
+
+        // the program: its ends of the child's descriptors closed, and a pipe it does not read
+        k = 0
+        while k < 9 {
+            bool kept = (k == 2 && standard == 1 && purpose != 0) || (k == 4 && error == 1 && purpose != 0) || k == 6 || (k == 1 && (fed || (input == 1 && purpose == 2)))
+            if fds[k] >= 0 && !kept {
+                close(fds[k])
+                fds[k] = -1
+            }
+
+            k = k + 1
+        }
+
+        if failure == 0 {
+            mut long got = read(fds[6], report, 8)
+            while got < 0 && *__errno_location() == 4 {
+                got = read(fds[6], report, 8)
+            }
+
+            if got == 8 {
+                failure = -long(*Ptr<int>(report))
+                at = *Ptr<int>(report + 4)
+            }
+        }
+
+        if fds[6] >= 0 {
+            close(fds[6])
+        }
+
+        // S20: the bound from the start
+        mut long deadline = -1
+        mut int process = -1
+        if failure == 0 && bounded {
+            clock_gettime(1, Ptr<void>(clock))
+            long now = *Ptr<long>(clock) * 1000000000 + *Ptr<long>(clock + 8)
+            deadline = 9223372036854775807
+            if bound <= 9223372036854775807 - now {
+                deadline = now + bound
+            }
+        }
+
+        // S10: the child's end as an entry of `poll` with a bound or without one (issue 661, Q14 (a)); where the system refuses
+        // the descriptor, `ENOSYS` alone, a call with no bound waits for the child after its pipes in a job on the pool of threads
+        // for blocking calls (`ChildWaited`), and any other failure of the descriptor ends the call with it, the child killed and
+        // waited for, as a call with a bound ends (§12: the owner, 2026-11-28, issue 39, comment 7240793758; the kill assumed there)
+        if failure == 0 && purpose != 2 {
+            process = int(syscall(434, long(pid), long(0)))
+            if process < 0 {
+                int refusal = *__errno_location()
+                if bounded || refusal != 38 {
+                    failure = -long(refusal)
+                    kill(pid, 9)
+                } else {
+                    pooled = true
+                    child = pid
+                }
+
+                process = -1
+            }
+        }
+
+        // S19: a child beside the program, its number, the program's ends of its piped streams and the deadline
+        // of its bound given to the caller, which waits for it
+        if failure == 0 && purpose == 2 {
+            spawned[0] = pid
+            spawned[1] = fds[1]
+            spawned[2] = fds[2]
+            spawned[3] = fds[4]
+            *Ptr<long>(Ptr<byte>(spawned) + 24) = deadline
+            Release(memory, size)
+            return 0
+        }
+
+        if failure == 0 {
+            *Ptr<int>(memory + 65536 + 44) = int(size)
+            failure = Drive(memory, pid, process, false, bounded, deadline, true, fds, null, null, NoReader, null, memory + size - 65536, feed, fed, mut out, mut err)
+            if failure == -4100 {
+                at = 0
+            }
+        }
+
+        if fds[1] >= 0 {
+            close(fds[1])
+        }
+
+        k = 2
+        while k < 6 {
+            if fds[k] >= 0 {
+                close(fds[k])
+            }
+
+            k = k + 2
+        }
+
+        if pid > 0 && !pooled {
+            mut int r = waitpid(pid, waited, 0)
+            while r < 0 && *__errno_location() == 4 {
+                r = waitpid(pid, waited, 0)
+            }
+
+            if r < 0 && failure == 0 {
+                failure = -long(*__errno_location())
+            }
+
+            if process >= 0 {
+                close(process)
+            }
+
+            if failure == 0 {
+                waitResult = long(*waited)
+            }
+        }
+
+        if failure < 0 {
+            waitResult = failure
+        }
+    }
+
+    Release(memory, size)
+    if pooled {
+        // S10: the wait made once the mapping is given back, so that a fall over it leaves the job alone, which the drain gives back
+        long reaped = ChildWaited(child)
+        if waitResult == 0 {
+            return reaped
+        }
+    }
+
+    return waitResult
+}
+
+// The pipes at `fds[2]` and `fds[4]` read into `out` and `err` until their ends, with `fed` the input `feed`
+// written to `fds[1]` as `RunCommand` says, the child's end polled through `process` where it is not -1, and
+// while a bound holds until `deadline` passes on the monotonic clock, `endSeen` where the child's end was seen
+// before: 0, -errno
+// where `poll` or a write fails, or -4100, `TimedOut`, where the bound passed before the child's end, the
+// child killed with `SIGKILL` (S19, S20). `memory` holds the buffer of a read, 65536 bytes, then the room
+// `RunCommand` lays out, and `staging` the buffer of a write. With `owned` a pipe read to its end is closed;
+// without, it is a `File` the program holds, which is left open (S19). A pipe whose reader is at `outReader` or
+// `errReader` is read only once `take` took the lock of that reader, which it tries at each wake and never
+// waits on, and from then on after the bytes the reader held ahead; `held` gets 1 for each lock it took, at
+// the first `int` for the output's and at the second for the error's (S19, the owner, 2026-11-12, issue 174,
+// comment 6821985043, "Try the lock inside the poll"). A lock it did not take is tried once more at the wake
+// after the child's end and then no more, and that pipe is left to the holder of its lock, with or without a
+// bound (S19, the owner, 2026-11-12, issue 174, comment 6825493833, "Child's end decides"); where `process` is
+// -1 and `pid` is not 0, that end is seen by a look at the child at each wake while such a lock is still to
+// take, `waitid` with `WNOHANG` and `WNOWAIT`, which leaves the child to be waited for.
+long Drive(byte* memory, int pid, int process, bool endSeen, bool bounded, long deadline, bool owned, int* fds, byte* outReader, byte* errReader, extern "C" (byte*, long*) => long take, int* held, byte* staging, string feed, bool fed, mut Bytes out, mut Bytes err) {
+    mut long failure = 0
+    raw {
+        byte* buffer = memory
+        int* polled = Ptr<int>(memory + 65536 + 64)
+        byte* clock = memory + 65536 + 104
+        // the room a fall over the wait for the child reads (`ChildDropped`): at 36 whether the call owns the pipes and at 40 the
+        // descriptor of the child's process, which the caller opened for the child's end and owns in both calls, -1 where it opened
+        // none, the system refusing it or the end seen before (`ChildDropped`), beside the size of the mapping, which the caller put at 44
+        mut int owns = 0
+        if owned {
+            owns = 1
+        }
+
+        *Ptr<int>(memory + 65536 + 36) = owns
+        *Ptr<int>(memory + 65536 + 40) = process
+        // `poll` on the pipes still open, each read into its list until its end, and on the child's end
+        // where `process` is not -1, to that end, a bound holding the wait until the bound passes
+        mut int pending = 0
+        mut bool polling = true
+        mut bool exited = endSeen
+        mut bool late = false
+        mut bool unread = false // a read of a pipe failed
+        polled[0] = fds[2]
+        polled[1] = 1
+        polled[2] = fds[4]
+        polled[3] = 1
+        polled[4] = process
+        polled[5] = 1
+        // S19: a pipe whose reader's lock is still to take, polled from the wake that takes it, the address of the
+        // bytes its reader held ahead given in the 8 bytes after the clock
+        long* ahead = Ptr<long>(memory + 65536 + 120)
+        mut bool outWaits = outReader != null && fds[2] >= 0
+        mut bool errWaits = errReader != null && fds[4] >= 0
+        if outWaits {
+            polled[0] = -1
+        }
+
+        if errWaits {
+            polled[2] = -1
+        }
+        // S19: the input, decoded from the command's string into the buffer of a write, piece by piece
+        byte* text = Ptr<byte>(feed.Pointer)
+        long textCount = long(feed.Bytes.Count)
+        mut long decoded = 0
+        mut long sent = 0
+        mut long staged = 0
+        mut bool writing = fed && fds[1] >= 0
+        if writing && textCount == 0 {
+            close(fds[1])
+            fds[1] = -1
+            writing = false
+        }
+
+        if writing {
+            fcntl(fds[1], 4, 2048)
+        }
+
+        polled[6] = fds[1]
+        polled[7] = 4
+        if !writing {
+            polled[6] = -1
+        }
+        if fds[2] >= 0 {
+            pending = pending + 1
+        }
+
+        if fds[4] >= 0 {
+            pending = pending + 1
+        }
+
+        while polling && (pending > 0 || writing || ((bounded || process >= 0) && !exited)) {
+            // S19: each lock still to take tried once at each wake, the output's first; one another holder holds
+            // is tried again at the next, and its pipe, which that holder reads, is not polled until then
+            if outWaits && Took(outReader, take, ahead, mut out) {
+                outWaits = false
+                held[0] = 1
+                polled[0] = fds[2]
+            }
+
+            if errWaits && Took(errReader, take, ahead, mut err) {
+                errWaits = false
+                held[1] = 1
+                polled[2] = fds[4]
+            }
+
+            // S19: the child's end decides: once it ended, a lock that the try just made did not take is given up,
+            // its pipe left to its holder with the bytes it holds, and the call ends once the pipes whose lock it took
+            // are read to their ends (the owner, 2026-11-12, issue 174, comment 6825493833, "Child's end decides")
+            if exited && (outWaits || errWaits) {
+                if outWaits {
+                    outWaits = false
+                    pending = pending - 1
+                }
+
+                if errWaits {
+                    errWaits = false
+                    pending = pending - 1
+                }
+
+                if pending == 0 && !writing {
+                    break
+                }
+            }
+
+            mut int wait = -1
+            if bounded {
+                clock_gettime(1, Ptr<void>(clock))
+                long now = *Ptr<long>(clock) * 1000000000 + *Ptr<long>(clock + 8)
+                if now >= deadline {
+                    late = true
+                    polling = false
+                }
+
+                // the time left in whole milliseconds, cut down, at least 1 and at most the largest `int`,
+                // as `Connected` waits, the clock read again after each `poll`
+                mut long remaining = (deadline - now) / 1000000
+                if remaining < 1 {
+                    remaining = 1
+                }
+
+                if remaining > 2147483647 {
+                    remaining = 2147483647
+                }
+
+                wait = int(remaining)
+                if late {
+                    wait = 0 // a last look at the bound, so that a child that ended before it gives its own status
+                }
+            }
+
+            // S19: while another holder holds a lock, the next wake within 4 ms, so that the lock is tried again
+            // soon after that holder lets go of it
+            if (outWaits || errWaits) && (wait < 0 || wait > 4) {
+                wait = 4
+            }
+
+            *Ptr<short>(Ptr<byte>(polled) + 6) = 0
+            *Ptr<short>(Ptr<byte>(polled) + 14) = 0
+            *Ptr<short>(Ptr<byte>(polled) + 22) = 0
+            *Ptr<short>(Ptr<byte>(polled) + 30) = 0
+            int ready = ChildPolled(polled, wait)
+
+            if ready < 0 && *__errno_location() != 4 {
+                failure = -long(*__errno_location())
+                polling = false
+            }
+
+            mut int s = 0
+            while ready > 0 && s < 2 && failure == 0 {
+                int fd = polled[s * 2]
+                short events = *Ptr<short>(Ptr<byte>(polled) + long(s) * 8 + 6)
+                if fd >= 0 && events != 0 {
+                    long n = read(fd, buffer, 65536)
+                    if n > 0 {
+                        byte* items = Bytes.Allocate(n)
+                        mut long b = 0
+                        while b < n {
+                            items[b] = buffer[b]
+                            b = b + 1
+                        }
+
+                        if s == 0 {
+                            out.AddRange(Bytes.FromRaw(items, n))
+                        } else {
+                            err.AddRange(Bytes.FromRaw(items, n))
+                        }
+                    } else if n == 0 {
+                        if owned {
+                            close(fd)
+                        }
+
+                        polled[s * 2] = -1
+                        fds[2 + s * 2] = -1 // closed once: the loop after this one closes what is still open
+                        pending = pending - 1
+                    } else if *__errno_location() != 4 {
+                        // S18: a read that fails is the call's `IoError`, named by the program, once every pipe it
+                        // holds to the child is closed and the child's end waited for (the owner, 2026-11-11, "The program" and "Close
+                        // pipes, wait", issue 174, comment 6802725183); Rust's `output` panics on it. With `owned`
+                        // the pipes are closed here, the input's among them, so that a child that writes ends and
+                        // none waits on a write, and a bound still holds the wait (S20); without, they are the
+                        // program's `File`s, which stay open and are read no further, and the wait of a spawned
+                        // child ends here, under a bound as without one, waiting for no child (S19, the owner,
+                        // 2026-11-11, "Error, no wait", issue 174, comment 6806240267)
+                        failure = -long(*__errno_location())
+                        unread = true
+                        if !owned {
+                            polling = false
+                        }
+
+                        mut int p = 0
+                        while p < 2 {
+                            if polled[p * 2] >= 0 {
+                                if owned {
+                                    close(polled[p * 2])
+                                }
+
+                                polled[p * 2] = -1
+                                fds[2 + p * 2] = -1
+                            }
+
+                            p = p + 1
+                        }
+
+                        if writing {
+                            close(fds[1])
+                            fds[1] = -1
+                            polled[6] = -1
+                            writing = false
+                        }
+
+                        pending = 0
+                    }
+                }
+
+                s = s + 1
+            }
+
+            if ready > 0 && *Ptr<short>(Ptr<byte>(polled) + 22) != 0 {
+                exited = true
+                polled[4] = -1
+            }
+
+            // S19: without the descriptor of the child's process, the child's end looked at once a wake while a lock
+            // another holder holds is still to take: `waitid` on `P_PID` (1) with `WEXITED` (4), `WNOHANG` (1) and
+            // `WNOWAIT` (0x01000000) fills the `siginfo_t` in the read's buffer, whose `si_pid`, at 16, the call
+            // cleared, and is not 0 once the child ended, which it leaves to be waited for
+            if process < 0 && pid > 0 && !exited && (outWaits || errWaits) && failure == 0 {
+                *Ptr<int>(buffer + 16) = 0
+                if waitid(1, pid, Ptr<void>(buffer), 16777221) < 0 {
+                    if *__errno_location() != 4 {
+                        failure = -long(*__errno_location())
+                        polling = false
+                    }
+                } else if *Ptr<int>(buffer + 16) != 0 {
+                    exited = true
+                }
+            }
+
+            if ready > 0 && writing && *Ptr<short>(Ptr<byte>(polled) + 30) != 0 {
+                if sent == staged {
+                    sent = 0
+                    staged = 0
+                    while staged < 65536 && decoded < textCount {
+                        byte lead = text[decoded]
+                        if lead < 128 {
+                            staging[staged] = lead
+                            decoded = decoded + 1
+                        } else {
+                            staging[staged] = byte(((int(lead) & 31) << 6) | (int(text[decoded + 1]) & 63))
+                            decoded = decoded + 2
+                        }
+
+                        staged = staged + 1
+                    }
+                }
+
+                long wrote = write(fds[1], staging + sent, staged - sent)
+                mut bool done = false
+                if wrote > 0 {
+                    sent = sent + wrote
+                    done = sent == staged && decoded == textCount
+                } else if wrote < 0 && *__errno_location() == 32 {
+                    done = true // the child ended its input, `EPIPE`: the rest unwritten
+                } else if wrote < 0 && *__errno_location() != 11 && *__errno_location() != 4 {
+                    // S19, as a read that fails (S18): every pipe the call holds to the child is closed, so that a
+                    // child that writes ends and none waits on a write, and its end is waited for under the bound
+                    // (S20), the write's `IoError` the call's whatever status it ends with (assumed, §12)
+                    failure = -long(*__errno_location())
+                    mut int p = 0
+                    while p < 2 {
+                        if polled[p * 2] >= 0 {
+                            if owned {
+                                close(polled[p * 2])
+                            }
+
+                            polled[p * 2] = -1
+                            fds[2 + p * 2] = -1
+                        }
+
+                        p = p + 1
+                    }
+
+                    pending = 0
+                    done = true
+                }
+
+                if done {
+                    close(fds[1])
+                    fds[1] = -1
+                    polled[6] = -1
+                    writing = false
+                }
+            }
+        }
+
+        // the child's end deciding (S20): one that ended before the bound gives its own status, with what the
+        // call read of the pipes a process it left behind still holds; a spawned child's wait whose read failed
+        // on the last look waits for no child and kills none, as one whose read failed before it (S19, the
+        // owner, 2026-11-11, "Error, no wait", issue 174, comment 6806240267)
+        if late && !exited && (owned || !unread) {
+            kill(pid, 9)
+            if failure == 0 {
+                failure = -4100 // a read that failed before the bound passed stays the call's failure (S18)
+            }
+        }
+    }
+
+    return failure
 }

@@ -1,0 +1,30 @@
+// expect: output
+// | run 1 reads 2
+// | run 2 reads 2
+// | run 3 reads 2
+// | 30
+// | 2
+// rules: U47, J14
+
+class Cart(mut int Items)
+
+int Grow(move Cart c, int run) {
+    print("run {run} reads {c.Items}")
+    c.Items = c.Items + 1
+    if run < 3 {
+        throw "run {run} fails"
+    }
+
+    return c.Items * 10
+}
+
+// `move` in the body of a `retry` of a variable from outside it reads as `copy`: each run takes a copy of the instance, so
+// each run reads `cart` as it was, and `cart` stays; the build warns `move-copies` at the `move`
+cart = Cart(2)
+v = retry 3 as k {
+    Grow(move cart, k)
+} else {
+    -1
+}
+print(v)
+print(cart.Items)

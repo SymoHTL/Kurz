@@ -29,6 +29,54 @@ C#'s `nint` and `nuint` are not among them: a size or an index is an `int` or a 
 2026-10-09, against pointer-sized types whose width follows the target, under which
 `constant-overflow` (T6) would depend on the target and a value of that type could not be sent
 between machines without naming a width; the cost is that ported interop code writes `long`).
+Each number type has C#'s `MaxValue` and `MinValue`, its largest and its smallest value: the ends of
+an integer type's range (T3), an unsigned type's `MinValue` 0, the largest finite `float` or `double`
+and its negation, and `decimal`'s (§4, the owner, 2026-11-29, issue 626, comments 7253279344, Q3, and
+7258003647, Q-M). *(assumed, §4: that each is a constant of the type whose member it is, `int.MaxValue` an `int`
+and `ulong.MaxValue` a `ulong`, which folds as a literal does (T6), and
+stands where a constant does, a parameter's default (F12) among them)* A limit of `float` or
+`double` in a constant expression whose result leaves the type's range folds to the value IEEE 754
+gives it, an infinity or NaN among them, as every floating-point constant expression does and as C#
+folds it, so that `double.MaxValue * 2` is an infinity where `int.MaxValue * 2` is
+`constant-overflow` *(assumed, §4: T6's fold for a limit, which rests on the reading of each limit as a
+constant that folds as a literal does)*. Another type has no such limits: a
+member of a type's name that it does not have is `unknown-name`, as any such member is.
+
+Case: [types/number-limits.kz](../corpus/types/number-limits.kz)
+```kurz
+print(sbyte.MaxValue)
+print(sbyte.MinValue)
+print(byte.MaxValue)
+print(byte.MinValue)
+print(int.MaxValue)
+print(int.MinValue)
+print(ulong.MaxValue)
+print(long.MinValue)
+print(float.MaxValue)
+print(double.MinValue)
+print(decimal.MaxValue)
+```
+
+Case: [types/number-limit-default.kz](../corpus/types/number-limit-default.kz)
+```kurz
+void Show(int n = int.MaxValue) {
+    print(n)
+}
+
+Show()
+Show(5)
+```
+
+Case: [types/number-limit-infinity.kz](../corpus/types/number-limit-infinity.kz)
+```kurz
+print(double.MaxValue * 2)
+print(double.MinValue * 2)
+```
+
+Case: [types/number-limit-unknown.kz](../corpus/types/number-limit-unknown.kz)
+```kurz
+print(bool.MaxValue)
+```
 
 Case: [types/long.kz](../corpus/types/long.kz)
 ```kurz
@@ -78,7 +126,9 @@ print(x)
 ### T6 (decided, §4) A constant that overflows is an error
 
 An expression made only of literals whose result leaves the range of its type is the compile error
-`constant-overflow`. Under `+%`, `-%` and `*%` (T12) such an expression folds to the wrapped value
+`constant-overflow`, and so is one with a `MaxValue` or a `MinValue` (T2) among them,
+`int.MaxValue + 1` *(assumed, §4: Q-N of issue 626, comment 7256204901, that each is a constant)*.
+Under `+%`, `-%` and `*%` (T12) such an expression folds to the wrapped value
 instead, as the operator promises for every value: `2147483647 +% 1` is `-2147483648`. A conversion
 (T10) to an integer type written on a constant that does not fit its target, `byte(300)`, is
 `constant-overflow`, as C# refuses a constant cast that does not fit (the owner, 2026-10-09, against both being
@@ -134,6 +184,11 @@ Case: [types/constant-conversion-overflow.kz](../corpus/types/constant-conversio
 ```kurz
 print(byte(300))
 // 300 lies outside the range of byte, so the written conversion of the constant is the error (T6)
+```
+
+Case: [types/number-limit-overflow.kz](../corpus/types/number-limit-overflow.kz)
+```kurz
+print(int.MaxValue + 1)
 ```
 
 ### T7 (decided, §4) No implicit narrowing
@@ -363,6 +418,23 @@ Case: [types/unsigned-takes-no-signed.kz](../corpus/types/unsigned-takes-no-sign
 int i = 5
 uint u = i
 print(u)
+```
+
+Case: [types/conditional-widening.kz](../corpus/types/conditional-widening.kz)
+```kurz
+// a fraction literal beside an `int` side keeps its own type, which the `int` widens to
+n = 7
+half = n > 5 ? n / 2 : 0.5
+print(half)
+print(half / 2)
+```
+
+Case: [types/conditional-two-literals.kz](../corpus/types/conditional-two-literals.kz)
+```kurz
+// two sides of literals take the type one widens to
+n = 7
+one = n > 5 ? 1 : 2.5
+print(one / 2)
 ```
 
 ### T9 (decided, §4) No mixing of signed and unsigned
@@ -816,7 +888,7 @@ value widens. *(assumed, §4: the defaults of the product pass that the answer t
 among them, and NaN and an infinity read as Rust's `try_from_secs_f64` reads them, one error with the
 overflow, and a constant one as T6 reads `int(1.0 / 0.0)`.)* A constructor of one time type called on
 the other, `timestamp.FromSeconds(5)`, is `unknown-name` (V10). How a program reads a count back from
-a time is open (§14).
+a duration is T39's, and from a timestamp open (§14).
 
 Case: [types/duration-from-count.kz](../corpus/types/duration-from-count.kz)
 ```kurz
@@ -915,6 +987,109 @@ Case: [types/timestamp-from-seconds.kz](../corpus/types/timestamp-from-seconds.k
 ```kurz
 // a timestamp counts from 1970 with `FromUnixSeconds`; `FromSeconds` is a duration's, and no member of `timestamp`
 print(timestamp.FromSeconds(5))
+```
+
+### T39 (decided, §4) The count of a duration
+
+`d.TotalSeconds` is the count of seconds in the duration `d`, a `double`, as C#'s
+`TimeSpan.TotalSeconds`, and there is one for each unit of a duration literal (L14):
+`TotalNanoseconds`, `TotalMicroseconds`, `TotalMilliseconds`, `TotalSeconds`, `TotalMinutes`,
+`TotalHours` and `TotalDays`. Each is the count of nanoseconds as a `double` divided by the
+nanoseconds of the unit, as `TimeSpan` divides its ticks, and a `double` holds a count of
+nanoseconds exactly up to 2^53, about 104 days. `d.WholeNanoseconds` is the exact count, a `long`
+(§4, the owner, 2026-11-25, issue 629, comment 7158347507, Q1 "C# TotalX doubles" and Q2
+"WholeNanoseconds long"). The `TotalX` members stand on a `longduration` too (T29), and
+`WholeNanoseconds` on a `duration` alone, since no integer type holds the count of a
+`longduration`, where the name is `unknown-name` (V10). `d / 1ms` stays `type-mismatch` under T18,
+and so does a duration converted to a number, `long(d)`, under T10, each with a help line that names
+`TotalMilliseconds` and, on a `duration`, `WholeNanoseconds` (§4, the owner, 2026-11-25, issue 629,
+comment 7159373153, "TotalX on both" and "Add a help line").
+*(assumed, §4: the defaults of the product pass, issue 629, comment 7158421176: C#'s component
+members, `d.Seconds` and the others that give the part of one unit, are no members of a duration,
+and such a name is `unknown-name` (V10); a count past 2^53 nanoseconds is rounded without a word,
+no warning and no raise; the texts of an unknown member and of a write to a member are the ones
+of a member of any primitive; a write to a count, `d.TotalSeconds = 1.0`, is `assign-immutable`,
+as a write to a list's `Count` is; a negative duration gives a negative count, and a zero one `0`.
+And readings nobody was asked: "as `TimeSpan` divides its ticks" is read as the count converted to
+the nearest `double`, ties to even, then divided, two roundings, and a `longduration`'s 128 bits
+are rounded to the nearest `double` once, ties to even; the help line reads "read its count with a
+member: `.TotalMilliseconds` or another unit's, a `double`", with ", or `.WholeNanoseconds`, the
+exact `long`" where no operand is a `longduration`.)* A count read back from a timestamp is open
+(§14).
+
+Case: [types/duration-total.kz](../corpus/types/duration-total.kz)
+```kurz
+d = 1500000ns
+print(d.TotalNanoseconds)
+print(d.TotalMicroseconds)
+print(d.TotalMilliseconds)
+print(d.TotalSeconds)
+print(90s.TotalMinutes)
+print(90min.TotalHours)
+print(36h.TotalDays)
+
+// a negative duration gives a negative count, and a zero one 0
+neg = -1500ms
+print(neg.TotalSeconds)
+print(neg.WholeNanoseconds)
+z = 0ns
+print(z.TotalSeconds)
+
+// `WholeNanoseconds` is the exact `long`; a `double` holds a count of nanoseconds exactly up to 2^53, and 2^53 + 1 is
+// rounded to 2^53
+long n = d.WholeNanoseconds
+print(n)
+odd = duration.FromNanoseconds(9007199254740993)
+print(odd.TotalNanoseconds)
+print(odd.WholeNanoseconds)
+```
+
+Case: [types/longduration-total.kz](../corpus/types/longduration-total.kz)
+```kurz
+// the `TotalX` members stand on a `longduration` too, beyond the range of a `duration`
+w = 110000days
+print(w.TotalDays)
+longduration nw = -1500ms
+print(nw.TotalSeconds)
+
+// the nearest `double` of the 128 bits, ties to even: 2^64 + 2^63 + 2049 is 2^64 + 2^63 + 4096, where a conversion of the
+// two 64-bit halves, the lower one rounded to 2^63 + 2048 first, would make a tie and give 2^64 + 2^63; 2^64 + 2^63 + 2047
+// is 2^64 + 2^63
+big = 27670116110564329473ns
+print(big.TotalNanoseconds)
+print((-big).TotalNanoseconds)
+low = 27670116110564329471ns
+print(low.TotalNanoseconds)
+
+// 2^63, the first count beyond 64 bits signed; 2^64 + 2048, a tie, to the even 2^64; 2^127 - 1, the largest, is 2^127
+first = 9223372036854775808ns
+print(first.TotalNanoseconds)
+tie = 18446744073709553664ns
+print(tie.TotalNanoseconds)
+largest = 170141183460469231731687303715884105727ns
+print(largest.TotalNanoseconds)
+```
+
+Case: [types/longduration-whole.kz](../corpus/types/longduration-whole.kz)
+```kurz
+// no integer type holds the count of a `longduration`, so it has no `WholeNanoseconds`
+longduration w = 1s
+print(w.WholeNanoseconds)
+```
+
+Case: [types/duration-total-write.kz](../corpus/types/duration-total-write.kz)
+```kurz
+// a count is read from a duration, never written into it
+mut d = 1500ms
+d.TotalSeconds = 1.0
+print(d)
+```
+
+Case: [types/duration-component.kz](../corpus/types/duration-component.kz)
+```kurz
+// C#'s component members, the part of one unit such as `Seconds`, are no members of a duration
+d = 1500ms
+print(d.Seconds)
 ```
 
 ### T36 (decided, §12) `instant`, a reading of the monotonic clock
@@ -1416,8 +1591,188 @@ argument whose type does not meet the limit is the compile error `type-mismatch`
 may take type parameters too, and each list of type arguments gives each class that implements it
 a table of its own (§4, the owner, 2026-11-02, #110, comment 6573113786, against a compile error).
 Whether one class may implement such an interface with two lists of type arguments, whether a
-generic class may implement it with its own type parameter, whether it may stand as a limit, and
-what a class that names it without type arguments is stand open (§14).
+generic class may implement it with its own type parameter, and what a class that names it without
+type arguments is stand open (§14).
+
+The owner's answers of 2026-11-20 on issue 605 (comment 7051071380) decide the rest of this rule
+(§4), each named by its question, Qn of issue 605, or as one of the six defaults the issue states.
+Several limits are joined by `+`: `T: Shape + Named` limits `T` to the types that implement both,
+and `&` there is `syntax`, as any other token there is (Q4). A limit names an interface, or a class
+that can have derived classes (Q5): every class, since Kurz has no `sealed` (K7), and no actor,
+since no class derives from an actor (U1). A class of `std/` that the prelude brings, `HttpHeaders`
+(W1, W4), stands as a limit as any class does *(assumed: a reading of Q5 (b) under W1)*. A limit
+that names any other type, a `data` type, an
+`enum`, a number type, an actor, a type parameter or a nullable type, is the compile error
+`limit-not-interface` at the limit (Q6), and so are a union and a function type there *(assumed: a
+reading of Q6 (c) of comment 7051071380)*. `Crosses`, a limit of the prelude that is no interface
+and that a type meets by its structure (U1), passes there, and `+` joins it with other limits (§4,
+§6, the owner, 2026-12-04, issue 519, comment 7406725057, GA3, "A limit of the prelude that is no
+interface") *(assumed, §6: that a type meets it by its structure, a reading of GA3, by the owner's
+instruction of 2026-12-09, issue 39, comment 7543506745, which takes question 1 (b) of comment
+7529862319)*; where the program declares a type of that name, the build says `not supported` to the
+limit, "the limit `Crosses` of `T` beside a type of the program of that name (U1, T19)" *(assumed,
+§6: the build's reading)*. The types that meet `Crosses` are the types that cross with no word (§6, the
+owner, 2026-11-27, I5), and a type parameter meets it only where its own limits name it *(assumed, §6: the
+build's reading, for a type parameter)*. A type that crosses only past a limit of the build, a handle of §12 among them, is
+`not supported` where it is given to a parameter whose limit is `Crosses`, "a `File`, given to `T` of `Send`, whose limit
+`Crosses` the build does not meet with it (U12, T19)" *(assumed, §6: the build's reading)*. An interface or a class named twice in one list is
+`syntax` (Q19), and a name no declaration gives is `unknown-name` (V10, a default of issue 605). The
+build says `not supported` to a second class in one list, "a second class, `Plant`, among the limits
+of `T` (T19)", and to a class after an interface, "the class `Animal` after an interface among the
+limits of `T` (T19)" *(assumed: a reading of the build, proposed with this record and not put to the
+owner)*. A parameter that holds a constant (T35) takes no limit (a default of issue 605). A generic
+interface whose type argument is the parameter itself, `T: Comparable<T>`, stands as a limit (Q15),
+and the build says `not supported` to it, "a generic interface as a limit (Q15 of issue 605, T19)",
+as it does to a generic interface and a method with type parameters of its own, with their limits,
+each by a text that names it (Q18), and to a generic class as a limit, by its name alone or with its type arguments, "the generic class `Box` as a
+limit (T19)" *(assumed, §4: the build's reading)*.
+
+The body of a generic function is checked once, at its definition, on its text (Q1): a value of `T`
+has the methods of its limits, the visible methods of a class limit and of its bases among them, and
+a method no limit declares is `unknown-name` at its line, whether a call reaches the function or
+not. A body reaches a limit's properties and its `static` members too, `T.Make()` (Q2), and the
+build says `not supported` to a property of a class limit read through a value of `T`, "the property
+`Count` of the limit `Bag` of `T`, read through a value of it (Q2 of issue 605, T19)", and to a
+`static` member of a class limit reached through `T`, "the `static` member `Create` of the limit
+`Maker`, reached through `T` (Q2 of issue 605, T19)". `T.Make` names T33's construction, so
+`T.Make()` is T33's `syntax` in a copy *(assumed: a reading of the build: Q2 writes `T.Make()` for a
+`static` member, and T33 gives that name to the construction of a copy's type)*. A field of a class
+limit read through a value of `T` is `not supported` too, "the field `Legs` of the limit `Animal` of
+`T`, read through a value of it (T19)" *(assumed: a reading of the build: Q2 names methods,
+properties and `static` members, and no field)*. A name through `T` that no limit declares as a
+`static` member is `unknown-name`, "`T.Create` names no `static` member of a limit of `T` (V10,
+T19)" *(assumed: the wording of this change, proposed with this record and not put to the owner)*. A
+method of a limit named without a call is `not supported`, as a class's method named so is (K7, F11)
+*(assumed: a reading of the build, proposed with this record and not put to the owner)*. A method
+that two limits declare with the same parameters is `ambiguous-call` at the call (F13), as C#'s
+CS0121 (a default of issue 605), "`M` is declared with the same parameters by the limits `A` and `B`
+of `T`, so the call fits both (F13, T19)" *(assumed: the wording of this change, proposed with this
+record and not put to the owner)*, and a class limit and an interface that both declare it are two
+such limits *(assumed: a reading of the build, where C# takes the class's member)*. No operator
+reaches through a limit: `a < b` on two values of `T` is `type-mismatch` (T18), and `a.CompareTo(b)
+< 0` compares them (Q3). A value of `T` stands where an interface among its limits is required, as
+C# converts it, and a member of a `T?` needs its check (N2) (two defaults of issue 605); it stands
+where its class limit, a base of the class or an interface the class implements is required, and has
+the class's text (A10) *(assumed: a reading of the build, as C# converts a value of a type parameter
+to its class constraint)*.
+
+A function that reads its type (T33), which is checked in its copies alone, reaches in each copy the
+limits' members alone through a value whose type its text writes `T` (Q13). Q8 holds in its copies
+too, so such a function writes the limits its calls need (Q22): a call that passes on a value whose
+type the function's text writes with `T`, or that writes `T` as a type argument, to a function whose
+limit the function's own limits do not meet, is `type-mismatch` at the call's line, with Q9's text
+for a type parameter of the caller, whatever the copy binds. Such a value is one that a parameter, a
+local, a parameter of a lambda, the name of a loop, an item, a field, a call, `Id(item)` among them,
+a `with`, a `??`, a list, a `match` or an `else` gives, and one of `T?` that a check narrowed to `T`
+(N2), since Q22 holds Q8 for every value of `T`.
+In a copy that binds an interface type, which a value whose type is the interface gives `T`,
+`T.Kind`, a loop over `T.Fields` and `T.Make` are `not supported`, since T33 names no kind of an
+interface type *(assumed: a reading of the build, proposed with this record and not put to the
+owner)*.
+
+A type argument, inferred or written, meets an interface limit where it is a class that names the
+interface, itself or through a base (K6), or the interface itself (Q11, Q17), or a type parameter of
+the caller whose own limits name the interface, or name a class that implements it (Q8); it meets a
+class limit where it is the class or a class derived from it, itself or through a base (Q5, K6), or
+a type parameter of the caller whose class limit is one of them (Q8). A `data` type, a built-in
+type, a union and a nullable type meet no limit (Q12, Q17), but an interface whose only member is
+`string Text()`, which every type with a text meets (A10). Through such a limit a call of its method
+gives, in each copy, the text of the type the copy binds, and a value of `T` where the interface is
+required is `not supported`, since a type without the interface meets it (Q21). Inference comes
+first (T27): `cannot-infer` is reported before a limit, which takes no part in the inference (a
+default of issue 605), and the type inferred, or written (Q20), is checked against it. An argument
+whose type does not meet the limit is `type-mismatch` at the first line of the call, "`int` does not
+implement `Shape`, the limit of `T` of `AreaOf` (T19)", and for a type parameter of the caller "`U`
+has no limit `Shape`, which `T` of `AreaOf` requires (T19)" (Q9); for a class limit it says "`Rock`
+does not derive from `Animal`, the limit of `T` of `Speak` (T19)" *(assumed: the wording of this
+change, proposed with this record and not put to the owner)*. A function whose limit a call does not
+meet does not fit the call (F13), so that another function of the name can take it, and a call that
+fits none of them is `argument-mismatch` (Q10).
+
+The limit of a generic `data` type's parameter, `data Box<T: Shape>(T Item)`, is checked at every
+use that names the type with its arguments, written or inferred: a construction, and the type of a
+parameter, a field or a variable, with the type's name in the text, "`int` does not implement
+`Shape`, the limit of `T` of `Box` (T19)" (Q16). It is never implied: a signature over `Box<U>`
+writes the limit on its own `U` (Q7).
+
+A class takes type parameters with their limits, and an actor takes them on the same mechanism (§4,
+the owner, 2026-12-04, issue 519, comment 7406725057, GA2, "Generic actors on generic classes",
+against an actor's type parameters alone). A construction names the type arguments, `Box<int>(5)`,
+or leaves them to be inferred from its arguments, `Box(5)`, as T27 infers a function's, and so does a
+`spawn` (U1) (§4, GA5, "`T` inferred, as T27"), and each list of type arguments gives the class a
+copy of its code (§4, GA6). The body of a generic class is checked once, on its text, as a generic
+function's is (Q1), and the limit of its parameter is checked at every use that names the class with
+its arguments, written or inferred, as a generic `data` type's is (Q16), `type-mismatch` with the text
+"`int` does not implement `Shape`, the limit of `T` of `Holder` (T19)", and for the limit `Crosses` `type-mismatch` too, with
+a text that starts "does not meet `Crosses`, the limit of `T` of `Cell`: it reaches" and names what the
+type reaches *(assumed, §4: the build's reading)*. The build says
+`not supported` to a type parameter of a class that holds a constant, "a type parameter that holds a
+constant, of a class (T35, T19)", and to its default, "a default of a type parameter of a class (T35,
+T19)", to a constructor in the body of a generic class, "a constructor in the body of a generic class
+(K14, T19)", to its `static` method, "a `static` method of a generic class (K7, T19)", to a generic
+class as a base, "the generic class `Box` as a base (K6, T19)", to a base of a generic class, "a base
+class of the generic class `Box` (K6, T19)", and to a generic class whose members name it with ever
+larger type arguments, "the generic class `Node`, whose members name it with ever larger type
+arguments (T19, T34)", to an arm of one interface on a value of another that a generic class implements beside the arm's,
+"an arm of the interface `Sized` on a value of the interface `Named`, which the generic class `Box`
+implements (C4, T19)", and to the text of a thrown value of such an interface, "the text of a thrown value
+of the interface `Named`, which the generic class `Box` implements (O7, T19)" *(assumed, §4: the build's
+reading)*. A `static` field whose type is or holds the type parameter of its generic class is K18's
+`static-state` (K18, the owner, 2026-11-15, issue 519, comment 6891937666, item 3, "Written type, Rust"), as the row of that id in the error table says. A copy of a generic class does not stand
+where another copy is required: a `Box<Square>` where a `Box<Shape>` is required is `type-mismatch` (T1),
+though `Square` implements `Shape` *(assumed, §4: the build's reading, the default of the product pass
+of issue 39, comment 7529862319, which no answer names)*.
+
+Case: [classes/generic-class-limit.kz](../corpus/classes/generic-class-limit.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int side) : Shape {
+    pub int Area() => side * side
+}
+
+class Holder<T: Shape>(T item) {
+    pub int Area() => item.Area()
+    pub T Item() => item
+}
+
+int AreaOf<T: Shape>(Holder<T> h) => h.Item().Area()
+
+print(Holder(Square(3)).Area())
+print(Holder<Square>(Square(2)).Area())
+print(AreaOf(Holder(Square(3))))
+```
+
+Case: [classes/generic-class-limit-unmet.kz](../corpus/classes/generic-class-limit-unmet.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Holder<T: Shape>(T item)
+
+h = Holder(5)
+print(1)
+```
+
+Case: [actors/generic-actor-spawn-not-crossing.kz](../corpus/actors/generic-actor-spawn-not-crossing.kz)
+```kurz
+class Bag(mut int n)
+
+actor Cell<T: Crosses>(T start) {
+    pub int Size() => 1
+}
+
+a = spawn Cell<Bag>(move Bag(1))
+print(a.Size())
+```
+
+In each copy (§4, "Copy per instance"), a call through a limit calls the method of the type the copy
+binds: the class's method, the one a class derived from a class limit runs among them, directly, or
+through the class's own table where the method is `virtual` and the class has derived classes (K7),
+and through the interface's table where the copy binds the interface (Q14).
 
 Case: [types/generic-function.kz](../corpus/types/generic-function.kz)
 ```kurz
@@ -1464,6 +1819,1329 @@ interface Shape {
 int AreaOf<T: Shape>(T item) => item.Area()
 
 print(AreaOf(5))
+```
+
+Case: [types/generic-limit-several.kz](../corpus/types/generic-limit-several.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+interface Named {
+    string Name()
+}
+
+class Square(int Side) : Shape, Named {
+    pub int Area() => Side * Side
+    pub string Name() => "square"
+}
+
+void Show<T: Shape + Named>(T item) {
+    print(item.Area())
+    print(item.Name())
+}
+
+Show(Square(3))
+```
+
+Case: [types/generic-limit-several-unmet.kz](../corpus/types/generic-limit-several-unmet.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+interface Named {
+    string Name()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape + Named>(T item) => item.Area()
+
+print(AreaOf(Square(3)))
+```
+
+Case: [types/generic-limit-ampersand.kz](../corpus/types/generic-limit-ampersand.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+interface Named {
+    string Name()
+}
+
+int AreaOf<T: Shape & Named>(T item) => item.Area()
+
+print(1)
+```
+
+Case: [types/generic-limit-twice.kz](../corpus/types/generic-limit-twice.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+int AreaOf<T: Shape + Shape>(T item) => item.Area()
+
+print(1)
+```
+
+Case: [types/generic-limit-class.kz](../corpus/types/generic-limit-class.kz)
+```kurz
+class Animal {
+    pub virtual string Sound() => "quiet"
+}
+
+class Dog : Animal {
+    pub override string Sound() => "woof"
+}
+
+string Speak<T: Animal>(T a) => a.Sound()
+
+Animal pet = Dog()
+print(Speak(Dog()))
+print(Speak(Animal()))
+print(Speak(pet))
+```
+
+Case: [types/generic-limit-class-unmet.kz](../corpus/types/generic-limit-class-unmet.kz)
+```kurz
+class Animal {
+    pub virtual string Sound() => "quiet"
+}
+
+class Dog : Animal {
+    pub override string Sound() => "woof"
+}
+
+class Rock {
+}
+
+string Speak<T: Animal>(T a) => a.Sound()
+
+print(Speak(Rock()))
+```
+
+Case: [types/generic-limit-std-class.kz](../corpus/types/generic-limit-std-class.kz)
+```kurz
+string Host<T: HttpHeaders>(T headers) => headers.Get("host") ?? "none"
+
+void | HttpError Fill(HttpHeaders headers) {
+    headers.Add("Host", "example.com")
+}
+
+h = HttpHeaders()
+Fill(h) else {
+    HttpError e => print(e.Detail)
+}
+print(Host(h))
+```
+
+Case: [types/generic-limit-type-parameter.kz](../corpus/types/generic-limit-type-parameter.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+U Pick<T: Shape, U: T>(U u) => u
+
+print(1)
+```
+
+Case: [types/generic-limit-number.kz](../corpus/types/generic-limit-number.kz)
+```kurz
+int Twice<T: int>(T n) => 2
+
+print(Twice(1))
+```
+
+Case: [types/generic-limit-member-missing.kz](../corpus/types/generic-limit-member-missing.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+int Perim<T: Shape>(T item) => item.Perimeter()
+
+print(1)
+```
+
+Case: [types/generic-limit-static.kz](../corpus/types/generic-limit-static.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+int Fresh<T: Shape>() => T.Create()
+
+print(1)
+```
+
+Case: [types/generic-limit-operator.kz](../corpus/types/generic-limit-operator.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+bool Before<T: Shape>(T a, T b) => a < b
+
+print(1)
+```
+
+Case: [types/generic-limit-ambiguous.kz](../corpus/types/generic-limit-ambiguous.kz)
+```kurz
+interface A {
+    int M()
+}
+
+interface B {
+    int M()
+}
+
+int Both<T: A + B>(T x) => x.M()
+
+print(1)
+```
+
+Case: [types/generic-limit-to-interface.kz](../corpus/types/generic-limit-to-interface.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int Describe(Shape s) => s.Area()
+
+int Pass<T: Shape>(T item) => Describe(item)
+
+print(Pass(Square(3)))
+```
+
+Case: [types/generic-limit-reader.kz](../corpus/types/generic-limit-reader.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+    pub int Perimeter() => 4 * Side
+}
+
+int Measure<T: Shape>(T item) {
+    print(T.Kind)
+    return item.Perimeter()
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-call.kz](../corpus/types/generic-limit-reader-call.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int Measure<T: Shape>(T item) {
+    print(T.Kind)
+    return item.Area()
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-passes.kz](../corpus/types/generic-limit-reader-passes.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    return AreaOf(item)
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-result.kz](../corpus/types/generic-limit-reader-result.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+T Id<T>(T x) => x
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    return AreaOf(Id(item))
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-result-member.kz](../corpus/types/generic-limit-reader-result-member.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+    pub int Perimeter() => 4 * Side
+}
+
+T Id<T>(T x) => x
+
+int Measure<T: Shape>(T item) {
+    print(T.Kind)
+    return Id(item).Perimeter()
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-field.kz](../corpus/types/generic-limit-reader-field.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+data Box<T>(T Item)
+
+int Measure<T>(Box<T> b) {
+    print(T.Kind)
+    return AreaOf(b.Item)
+}
+
+print(Measure(Box(Square(3))))
+```
+
+Case: [types/generic-limit-reader-made.kz](../corpus/types/generic-limit-reader-made.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+data Box<T>(T Item)
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    b = Box(item)
+    return AreaOf(b.Item)
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-map.kz](../corpus/types/generic-limit-reader-map.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Opt<U: Shape>(U? v) {
+    if v != null {
+        return v.Area()
+    }
+    return 0
+}
+
+int Measure<T>(Map<string, T> m) {
+    print(T.Kind)
+    return Opt(m["a"])
+}
+
+mut squares = Map<string, Square>()
+squares["a"] = Square(3)
+print(Measure(squares))
+```
+
+Case: [types/generic-limit-reader-with.kz](../corpus/types/generic-limit-reader-with.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+data Box<T>(T Item)
+
+int Measure<T>(Box<T> b) {
+    print(T.Kind)
+    return AreaOf((b with { Item = b.Item }).Item)
+}
+
+print(Measure(Box(Square(3))))
+```
+
+Case: [types/generic-limit-reader-function.kz](../corpus/types/generic-limit-reader-function.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(T item, (T) => T f) {
+    print(T.Kind)
+    return AreaOf(f(item))
+}
+
+print(Measure(Square(3), s => s))
+```
+
+Case: [types/generic-limit-reader-coalesce.kz](../corpus/types/generic-limit-reader-coalesce.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(T? item, T other) {
+    print(T.Kind)
+    return AreaOf(item ?? other)
+}
+
+print(Measure(null, Square(2)))
+```
+
+Case: [types/generic-limit-reader-narrowed.kz](../corpus/types/generic-limit-reader-narrowed.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(T? item) {
+    print(T.Kind)
+    if item != null {
+        return AreaOf(item)
+    }
+    return 0
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-match.kz](../corpus/types/generic-limit-reader-match.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    return AreaOf(match T.Kind {
+        TypeKind.Class => item
+        else => item
+    })
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-else.kz](../corpus/types/generic-limit-reader-else.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+data Missing(int Code)
+
+T | Missing First<T>(List<T> items) {
+    if items.Count == 0 {
+        return Missing(1)
+    }
+    return items[0]
+}
+
+int Measure<T>(List<T> items, T other) {
+    print(T.Kind)
+    return AreaOf(First(items) else {
+        Missing e => other
+    })
+}
+
+print(Measure([Square(3)], Square(2)))
+```
+
+Case: [types/generic-limit-reader-list.kz](../corpus/types/generic-limit-reader-list.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Sum<U: Shape>(List<U> items) => items[0].Area()
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    return Sum([item, item])
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-conditional.kz](../corpus/types/generic-limit-reader-conditional.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+data Box<T>(T Item)
+
+int Measure<T>(Box<T>? b, T other) {
+    print(T.Kind)
+    return AreaOf(b?.Item ?? other)
+}
+
+print(Measure(Box(Square(3)), Square(2)))
+```
+
+Case: [types/generic-limit-reader-local.kz](../corpus/types/generic-limit-reader-local.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(List<T> items) {
+    print(T.Kind)
+    List<T> xs = items
+    return AreaOf(xs[0])
+}
+
+print(Measure([Square(3)]))
+```
+
+Case: [types/generic-limit-reader-local-nullable.kz](../corpus/types/generic-limit-reader-local-nullable.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    T? x = item
+    if x != null {
+        return AreaOf(x)
+    }
+    return 0
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-local-map.kz](../corpus/types/generic-limit-reader-local-map.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Opt<U: Shape>(U? v) {
+    if v != null {
+        return v.Area()
+    }
+    return 0
+}
+
+int Measure<T>(Map<string, T> m) {
+    print(T.Kind)
+    Map<string, T> held = m
+    return Opt(held["a"])
+}
+
+mut squares = Map<string, Square>()
+squares["a"] = Square(3)
+print(Measure(squares))
+```
+
+Case: [types/generic-limit-reader-local-data.kz](../corpus/types/generic-limit-reader-local-data.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+data Box<T>(T Item)
+
+int Measure<T>(Box<T> b) {
+    print(T.Kind)
+    Box<T> held = b
+    return AreaOf(held.Item)
+}
+
+print(Measure(Box(Square(3))))
+```
+
+Case: [types/generic-limit-reader-local-function.kz](../corpus/types/generic-limit-reader-local-function.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(T item, (T) => T f) {
+    print(T.Kind)
+    (T) => T g = f
+    return AreaOf(g(item))
+}
+
+print(Measure(Square(3), s => s))
+```
+
+Case: [types/generic-limit-reader-lambda.kz](../corpus/types/generic-limit-reader-lambda.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    f = (T x) => AreaOf(x)
+    return f(item)
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-lambda-inferred.kz](../corpus/types/generic-limit-reader-lambda-inferred.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Apply<U>(U v, (U) => int f) => f(v)
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    return Apply(item, x => AreaOf(x))
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-loop.kz](../corpus/types/generic-limit-reader-loop.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(List<T> items) {
+    print(T.Kind)
+    mut total = 0
+    for x in items {
+        total = total + AreaOf(x)
+    }
+    return total
+}
+
+print(Measure([Square(3)]))
+```
+
+Case: [types/generic-limit-reader-loop-entry.kz](../corpus/types/generic-limit-reader-loop-entry.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(Map<string, T> m) {
+    print(T.Kind)
+    mut total = 0
+    for e in m {
+        total = total + AreaOf(e.Value)
+    }
+    return total
+}
+
+mut squares = Map<string, Square>()
+squares["a"] = Square(3)
+print(Measure(squares))
+```
+
+Case: [types/generic-limit-reader-loop-map.kz](../corpus/types/generic-limit-reader-loop-map.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Measure<T>(Map<string, T> m) {
+    print(T.Kind)
+    mut total = 0
+    for k, v in m {
+        total = total + AreaOf(v)
+    }
+    return total
+}
+
+mut squares = Map<string, Square>()
+squares["a"] = Square(3)
+print(Measure(squares))
+```
+
+Case: [types/generic-limit-reader-type-argument.kz](../corpus/types/generic-limit-reader-type-argument.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Count<U: Shape>() => 1
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    return Count<T>()
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-data-type-argument.kz](../corpus/types/generic-limit-reader-data-type-argument.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+data Tag<U: Shape>(int Count)
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    t = Tag<T>(1)
+    return t.Count
+}
+
+print(Measure(Square(3)))
+```
+
+Case: [types/generic-limit-reader-values.kz](../corpus/types/generic-limit-reader-values.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+T Id<T>(T x) => x
+
+data Box<T>(T Item)
+
+data Missing(int Code)
+
+T | Missing First<T>(List<T> items) {
+    if items.Count == 0 {
+        return Missing(1)
+    }
+    return items[0]
+}
+
+int Opt<U: Shape>(U? v) {
+    if v != null {
+        return v.Area()
+    }
+    return 0
+}
+
+int Sum<U: Shape>(List<U> items) => items[0].Area()
+
+int Apply<U>(U v, (U) => int f) => f(v)
+
+int Count<U: Shape>() => 1
+
+data Tag<U: Shape>(int Count)
+
+int ByResult<T: Shape>(T item) {
+    print(T.Kind)
+    return AreaOf(Id(item))
+}
+
+int ByField<T: Shape>(Box<T> b) {
+    print(T.Kind)
+    return AreaOf(b.Item)
+}
+
+int ByMade<T: Shape>(T item) {
+    print(T.Kind)
+    b = Box(item)
+    return AreaOf(b.Item)
+}
+
+int ByMap<T: Shape>(Map<string, T> m) {
+    print(T.Kind)
+    return Opt(m["a"])
+}
+
+int ByWith<T: Shape>(Box<T> b) {
+    print(T.Kind)
+    return AreaOf((b with { Item = b.Item }).Item)
+}
+
+int ByFunction<T: Shape>(T item, (T) => T f) {
+    print(T.Kind)
+    return AreaOf(f(item))
+}
+
+int ByCoalesce<T: Shape>(T? item, T other) {
+    print(T.Kind)
+    return AreaOf(item ?? other)
+}
+
+int ByNarrowed<T: Shape>(T? item) {
+    print(T.Kind)
+    if item != null {
+        return AreaOf(item)
+    }
+    return 0
+}
+
+int ByMatch<T: Shape>(T item) {
+    print(T.Kind)
+    return AreaOf(match T.Kind {
+        TypeKind.Class => item
+        else => item
+    })
+}
+
+int ByElse<T: Shape>(List<T> items, T other) {
+    print(T.Kind)
+    return AreaOf(First(items) else {
+        Missing e => other
+    })
+}
+
+int ByList<T: Shape>(T item) {
+    print(T.Kind)
+    return Sum([item, item])
+}
+
+int ByConditional<T: Shape>(Box<T>? b, T other) {
+    print(T.Kind)
+    return AreaOf(b?.Item ?? other)
+}
+
+int ByLocal<T: Shape>(List<T> items) {
+    print(T.Kind)
+    List<T> xs = items
+    return AreaOf(xs[0])
+}
+
+int ByLocalNullable<T: Shape>(T item) {
+    print(T.Kind)
+    T? x = item
+    if x != null {
+        return AreaOf(x)
+    }
+    return 0
+}
+
+int ByLocalMap<T: Shape>(Map<string, T> m) {
+    print(T.Kind)
+    Map<string, T> held = m
+    return Opt(held["a"])
+}
+
+int ByLocalData<T: Shape>(Box<T> b) {
+    print(T.Kind)
+    Box<T> held = b
+    return AreaOf(held.Item)
+}
+
+int ByLocalFunction<T: Shape>(T item, (T) => T f) {
+    print(T.Kind)
+    (T) => T g = f
+    return AreaOf(g(item))
+}
+
+int ByLambda<T: Shape>(T item) {
+    print(T.Kind)
+    f = (T x) => AreaOf(x)
+    return f(item)
+}
+
+int ByLambdaInferred<T: Shape>(T item) {
+    print(T.Kind)
+    return Apply(item, x => AreaOf(x))
+}
+
+int ByLoop<T: Shape>(List<T> items) {
+    print(T.Kind)
+    mut total = 0
+    for x in items {
+        total = total + AreaOf(x)
+    }
+    return total
+}
+
+int ByLoopEntry<T: Shape>(Map<string, T> m) {
+    print(T.Kind)
+    mut total = 0
+    for e in m {
+        total = total + AreaOf(e.Value)
+    }
+    return total
+}
+
+int ByLoopMap<T: Shape>(Map<string, T> m) {
+    print(T.Kind)
+    mut total = 0
+    for k, v in m {
+        total = total + AreaOf(v)
+    }
+    return total
+}
+
+int ByTypeArgument<T: Shape>(T item) {
+    print(T.Kind)
+    return Count<T>()
+}
+
+int ByDataTypeArgument<T: Shape>(T item) {
+    print(T.Kind)
+    t = Tag<T>(1)
+    return t.Count
+}
+
+mut squares = Map<string, Square>()
+squares["a"] = Square(3)
+print(ByResult(Square(3)))
+print(ByField(Box(Square(3))))
+print(ByMade(Square(3)))
+print(ByMap(squares))
+print(ByWith(Box(Square(3))))
+print(ByFunction(Square(3), s => s))
+print(ByCoalesce(null, Square(2)))
+print(ByNarrowed(Square(3)))
+print(ByMatch(Square(3)))
+print(ByElse([Square(3)], Square(2)))
+print(ByList(Square(3)))
+print(ByConditional(Box(Square(3)), Square(2)))
+print(ByLocal([Square(3)]))
+print(ByLocalNullable(Square(3)))
+print(ByLocalMap(squares))
+print(ByLocalData(Box(Square(3))))
+print(ByLocalFunction(Square(3), s => s))
+print(ByLambda(Square(3)))
+print(ByLambdaInferred(Square(3)))
+print(ByLoop([Square(3)]))
+print(ByLoopEntry(squares))
+print(ByLoopMap(squares))
+print(ByTypeArgument(Square(3)))
+print(ByDataTypeArgument(Square(3)))
+```
+
+Case: [types/generic-limit-interface-argument.kz](../corpus/types/generic-limit-interface-argument.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+Shape s = Square(3)
+print(AreaOf(s))
+```
+
+Case: [types/generic-limit-caller-limited.kz](../corpus/types/generic-limit-caller-limited.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Wrap<U: Shape>(U item) => AreaOf(item)
+
+print(Wrap(Square(3)))
+```
+
+Case: [types/generic-limit-caller-unlimited.kz](../corpus/types/generic-limit-caller-unlimited.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Wrap<U>(U item) => AreaOf(item)
+
+print(1)
+```
+
+Case: [types/generic-limit-union.kz](../corpus/types/generic-limit-union.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+class Dot : Shape {
+    pub int Area() => 0
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Use(Square | Dot u) => AreaOf(u)
+
+print(Use(Dot()))
+```
+
+Case: [types/generic-limit-nullable.kz](../corpus/types/generic-limit-nullable.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+int Use(Square? s) => AreaOf(s)
+
+print(Use(Square(3)))
+```
+
+Case: [types/generic-limit-written.kz](../corpus/types/generic-limit-written.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+print(AreaOf<int>(5))
+```
+
+Case: [types/generic-limit-unmet-line.kz](../corpus/types/generic-limit-unmet-line.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+print(AreaOf(
+    5))
+```
+
+Case: [types/generic-limit-overload.kz](../corpus/types/generic-limit-overload.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+string F<T: Shape>(T x) => "generic"
+
+string F(long n) => "long"
+
+print(F(5))
+```
+
+Case: [types/generic-limit-overload-none.kz](../corpus/types/generic-limit-overload-none.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+string F<T: Shape>(T x) => "generic"
+
+string F(bool b) => "bool"
+
+print(F(5))
+```
+
+Case: [types/generic-limit-data.kz](../corpus/types/generic-limit-data.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+data Box<T: Shape>(T Item)
+
+b = Box(5)
+print(b.Item)
+```
+
+Case: [types/generic-limit-data-use.kz](../corpus/types/generic-limit-data-use.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+data Box<T: Shape>(T Item)
+
+int Count(Box<int> b) => 1
+
+print(1)
+```
+
+Case: [types/generic-limit-data-not-implied.kz](../corpus/types/generic-limit-data-not-implied.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+data Box<T: Shape>(T Item)
+
+int Count<U>(Box<U> b) => 1
+
+print(1)
+```
+
+Case: [types/generic-limit-virtual.kz](../corpus/types/generic-limit-virtual.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+class Base : Shape {
+    pub virtual int Area() => 1
+}
+
+class Big : Base {
+    pub override int Area() => 4
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+Base b = Big()
+print(AreaOf(b))
+```
+
+Case: [classes/text-through-limit.kz](../corpus/classes/text-through-limit.kz)
+```kurz
+interface Texty {
+    string Text()
+}
+
+void Show<T: Texty>(T item) {
+    print(item)
+}
+
+Show(1)
+```
+
+Case: [classes/text-through-limit-union.kz](../corpus/classes/text-through-limit-union.kz)
+```kurz
+interface Texty {
+    string Text()
+}
+
+void Show<T: Texty>(T item) {
+    print(item)
+}
+
+void Use(int | string u) {
+    Show(u)
+}
+
+Use("hi")
+```
+
+Case: [classes/text-call-through-limit.kz](../corpus/classes/text-call-through-limit.kz)
+```kurz
+interface Texty {
+    string Text()
+}
+
+class Tag {
+    pub string Text() => "tag"
+}
+
+data Point(int X, int Y)
+
+string Show<T: Texty>(T item) => item.Text()
+
+print(Show(1))
+print(Show("ok"))
+print(Show(Point(1, 2)))
+print(Show(Tag()))
+n = 4
+s = "n={n}"
+print(Show(s))
+print(s)
+```
+
+Case: [actors/generic-reference.kz](../corpus/actors/generic-reference.kz)
+```kurz
+actor Counter {
+    mut int count = 0
+
+    pub int Bump() {
+        count = count + 1
+        return count
+    }
+}
+
+T Same<T>(T x) => x
+
+c = spawn Counter()
+print(Same(c).Bump())
 ```
 
 ### T27 (decided, §4) How type arguments are inferred
@@ -1606,7 +3284,12 @@ Report(Find(2))
 A generic function (T19) reads the type each of its copies is made for, while the program compiles,
 through members of a type parameter, as Zig's `@typeInfo` reads a type. `T.Kind` is the kind of the
 type: a number type, `string`, `bool`, a list, a map, a nullable form, a `data` type, an `enum` or a
-union, and a `match` on it tells the kinds apart. A loop over `T.Fields` walks a `data` type's
+union, and a `match` on it tells the kinds apart; a `flags` type is of the kind `TypeKind.Enum`, as
+C#'s `[Flags]` type is an enum (§4, the owner, 2026-11-11, issue 452, "All as built"). A copy for a
+`flags` type is checked as any copy, so that `<` on two `T` values in its arm `TypeKind.Enum` is
+`type-mismatch` at the `<` (D13), where the copy for an `enum` value builds (§4, the owner,
+2026-11-11, issue 452, "All as built, decided", against a refusal of a set at a generic call whose
+copy compares with `<`, at the cost of a change of the checker and a text of its own). A loop over `T.Fields` walks a `data` type's
 fields in the order of their declaration, unrolled in each copy: `f.Name` is a constant `string`,
 `f.Type` stands as a type argument, and `f.Get(value)` is the field's value, typed as the field.
 `T.Make(f => ...)` makes a value of a `data` type: it is unrolled into one call of the type's
@@ -1645,7 +3328,7 @@ makes for a function checked in its copies alone, so not at all where no call re
 with the build: each is reported once, at the declaration, however many copies give it (below))* *(assumed, §4: `T.Kind` is a value of `enum TypeKind`, a name every file sees, so that a
 file's own `TypeKind` is `redeclared` (V9); it has a value for each built-in type, named as the
 type, `TypeKind.Int` and `TypeKind.Char` among them, and one for each other kind, `TypeKind.Data`
-and `TypeKind.List` among them, a file, a socket and a hasher being of the kind `TypeKind.Class`; an arm of a `match`
+and `TypeKind.List` among them, a file, a socket, a hasher, a command and a child being of the kind `TypeKind.Class`; an arm of a `match`
 on `T.Kind` is checked only in the copies whose kind it names; `Kind`, `Fields` and `Make` are
 members of a type parameter alone; `f.Get(value)` reads as `value.Field`; `f` stands in `f.Name`, `f.Type` and
 `f.Get(value)` alone, and anywhere else is `syntax`; `f.Get` takes a value of `T` or of a type derived from it, and one of
@@ -1801,6 +3484,25 @@ print(Lazy<Label>())
 Twin(Order("b2", 4))
 ```
 
+Case: [types/type-fields-body.kz](../corpus/types/type-fields-body.kz)
+```kurz
+data Order(int Price, int Count) {
+    pub int Total = Price * Count
+    string Note = "{Total} in all"
+}
+
+void ShowFields<T>(T value) {
+    for f in T.Fields {
+        print("{f.Name} = {f.Get(value)}")
+    }
+}
+
+T Remake<T>(T value) => T.Make(f => f.Get(value))
+
+ShowFields(Order(3, 2))
+print(Remake(Order(5, 2)))
+```
+
 Case: [types/type-make-kind-not-read.kz](../corpus/types/type-make-kind-not-read.kz)
 ```kurz
 T Zero<T>() => T.Make(f => 0)
@@ -1926,6 +3628,18 @@ void Show<T>(T value, Invoice other) {
 }
 
 Show(Order("a1"), Invoice("b2"))
+```
+
+Case: [types/type-kind-flags-order.kz](../corpus/types/type-kind-flags-order.kz)
+```kurz
+flags Access { Read, Write }
+
+bool Before<T>(T a, T b) => match T.Kind {
+    TypeKind.Enum => a < b
+    else => false
+}
+
+print(Before(Access.Read, Access.Write))
 ```
 
 ### T34 (decided, §4) A cycle of generic calls whose type argument grows
@@ -2585,3 +4299,250 @@ print(1 << 33)
 ```
 
 Case: [types/promotion.kz](../corpus/types/promotion.kz)
+
+### T40 (decided, §4) The conditional operator `c ? a : b`
+
+`c ? a : b` is `a` where the condition `c` holds and `b` where it does not, as C#'s conditional
+operator: the condition is a `bool` (C3), and each side runs on its branch alone (§4, the owner,
+2026-11-29, issue 626, comment 7253279344, Q1). Its type is the type of the side the other widens
+to (T8, T23), so that an `int` and a `double` give a `double`, and beside `null` the other side's
+nullable type (N1), so that `c ? 1 : null` is an `int?`; two sides neither of which widens to the
+other, an `int` and a `string`, are `type-mismatch` (§4, the owner, 2026-11-29, comment 7258003647,
+Q-B of comment 7256204901). *(assumed, §4: a type written or expected around it is its type, which
+each side fits (T1), as a written type reaches an operand (L17), so `long x = c ? 1 : 2` is a `long`
+and a side of another type is `type-mismatch` at that side. The places that give it its type so are a
+declaration's written type, the type of the variable, the field or the place an assignment or a
+`with` writes, the function's result at a `return` and in an expression body, a lambda's among them,
+a field's type at its initial value, `bool` at a condition and at an operand of `&&` and `||` (C3),
+an index's type, `int` for a list's and the key's for a map's, the type of the left side of `??` at
+its right side (N4), and the type around a `match`, a `loop`'s `break`, a keyword's use as an
+expression (J11) or another conditional, which reaches the arms, the breaks, the value and the
+sides. Everywhere else the widening decides, a call's argument, a conversion's, `print`'s and an
+operand of an arithmetic operator or a comparison among them, so `print(n > 5 ? n / 2 : 0.5)` is a
+`double`. Two sides of `null` with none of those types around them are `type-mismatch` at the
+`null` after the `?`, as a `null` that no nullable type takes is (N6). The error of two sides stands
+at the side after the `:`, at the line where that side starts (E1))* *(assumed, §4: Q-B2 of comment
+7256204901, at its default, with the spaces as the build reads them: it binds less tightly than `??`
+and groups to the right, as in C#, so `a ?? b ? c : d` is `(a ?? b) ? c : d` and
+`c ? x : d ? y : z` is `c ? x : (d ? y : z)`; a `?` that `.` or `?` follows with no space between is
+N5's `?.` or N4's `??`, and one that a space parts from them is the conditional's, so `c ? .5 : 1.5`
+is a conditional of the fraction literal `.5` (L11); a `?` that `[` follows on its line, with a space
+between or none, is N5's `?[`, so a list literal after the `?` stands in parentheses, `c ? ([1]) : [2]`;
+and the line goes on after the `?` and after the `:`, as after an operator at a line's end (L4), so
+that a `?` at a line's end before a `[` on the line after it is the conditional's, `c ?` and then
+`[1] : [2]` a conditional of the list `[1]`)*
+*(assumed, §4: Q-A of that comment, at its default: a conditional that is the whole expression of a
+hole of an interpolation is `syntax`, as in C#, where a `:` there starts the hole's format, nested
+conditionals among them, and one anywhere else in the hole stands, in parentheses,
+`{(c ? a : b)}`, or in a call's, an index's or a list's brackets, `{f(c ? a : b)}`)* *(assumed, §4:
+the readings C# takes, and for a side of literals the reach a literal operand has: each side is read
+with what the condition shows on its branch (N3) and with what was moved before the conditional
+(U12), so `s != null ? s.Bytes.Count : 0` reads `s` as not null after the `?`; after the
+conditional a variable stays narrowed where both sides narrow it (N3), and a value moved on either
+side counts as moved (U12); a side of a fraction literal beside a side of an integer type keeps its own
+type, which that side widens to, as a fraction literal operand does (L17), so `n > 5 ? n / 2 : 0.5` is a
+`double`; two sides of literals alone each keep their own
+type and take the type one widens to (T8, T23), so `c ? 1 : 2.5` is a `double`; a side of no value,
+a call with a `void` success, is `syntax` (O10); and a conditional on its own is no statement (F5))* An integer
+literal on one side beside a side of a number type takes that side's type, as a literal operand does
+(L17): `u > 1 ? 1 : u` on a `uint` is a `uint`, and `b > 1 ? 300 : b` on a `byte` is
+`constant-overflow`, where C# gives an `int` (§2, the owner, 2026-12-01, issue 39, comment
+7313102556, Q-B, "constant-overflow, as L17 (Recommended)").
+
+Case: [types/conditional.kz](../corpus/types/conditional.kz)
+```kurz
+// the side after the `?` where the condition holds, the side after the `:` where it does not
+n = 7
+print(n > 5 ? "big" : "small")
+print(n > 10 ? "big" : "small")
+```
+
+Case: [types/conditional-runs.kz](../corpus/types/conditional-runs.kz)
+```kurz
+// each side runs on its branch alone: `Loud(2)` does not run
+int Loud(int v) {
+    print("ran {v}")
+    return v
+}
+
+n = 7
+print(n > 5 ? Loud(1) : Loud(2))
+```
+
+Case: [types/conditional-nested.kz](../corpus/types/conditional-nested.kz)
+```kurz
+// a conditional groups to the right, as in C#: the side after the first `:` is a conditional of its own
+n = 7
+print(n < 0 ? "negative" : n == 0 ? "zero" : "positive")
+z = 0
+print(z < 0 ? "negative" : z == 0 ? "zero" : "positive")
+```
+
+Case: [types/conditional-narrowing.kz](../corpus/types/conditional-narrowing.kz)
+```kurz
+// each side is read with what the condition shows on its branch: `name` is not null after the `?`
+mut string? name = null
+print(name != null ? name.Bytes.Count : 0)
+name = "kurz"
+print(name != null ? name.Bytes.Count : 0)
+```
+
+Case: [types/conditional-widening.kz](../corpus/types/conditional-widening.kz)
+
+Case: [types/conditional-two-literals.kz](../corpus/types/conditional-two-literals.kz)
+
+Case: [types/conditional-literal-reach.kz](../corpus/types/conditional-literal-reach.kz)
+```kurz
+// an integer literal beside a `uint` side takes `uint`, as a literal operand does, so the conditional is a `uint`
+uint u = 7
+x = u > 1 ? 1 : u
+uint y = x
+print(y)
+```
+
+Case: [types/conditional-byte-reach.kz](../corpus/types/conditional-byte-reach.kz)
+```kurz
+// an integer literal beside a `byte` side takes the `byte`'s type, as a literal operand does, and 300 does not fit it
+byte b = 2
+print(b > 1 ? 300 : b)
+```
+
+Case: [types/conditional-null.kz](../corpus/types/conditional-null.kz)
+```kurz
+// `null` after the `:`, beside a side of a type, is that type's `null`
+n = 7
+found = n > 5 ? n : null
+print(found ?? -1)
+missing = n > 10 ? n : null
+print(missing ?? -1)
+```
+
+Case: [types/conditional-null-first.kz](../corpus/types/conditional-null-first.kz)
+```kurz
+// `null` after the `?`, beside a side of a type, is that type's `null`
+n = 7
+first = n > 5 ? null : n
+print(first ?? -1)
+```
+
+Case: [types/conditional-lines.kz](../corpus/types/conditional-lines.kz)
+```kurz
+// the line goes on after the `?` and after the `:`
+n = 7
+size = n > 5 ?
+    "big" :
+    "small"
+print(size)
+other = n > 10 ?
+    "big" :
+    "small"
+print(other)
+```
+
+Case: [types/conditional-list.kz](../corpus/types/conditional-list.kz)
+```kurz
+// a `?` that `[` follows is `?[`, so a list literal after the `?` stands in parentheses
+n = 7
+xs = n > 5 ? ([1]) : [2, 3]
+print(xs.Count)
+```
+
+Case: [types/conditional-list-index.kz](../corpus/types/conditional-list-index.kz)
+```kurz
+// a `?` that `[` follows on its line is `?[`, an index read through `?`, so the `:` after it ends no conditional and the
+// statement ends before it
+n = 7
+xs = n > 5 ? [1] : [2, 3]
+print(xs.Count)
+```
+
+Case: [types/conditional-list-next-line.kz](../corpus/types/conditional-list-next-line.kz)
+```kurz
+// a `?` at the end of its line is the conditional's, though a `[` starts the line after it
+c = true
+x = c ?
+    [1] : [2]
+print(x)
+```
+
+Case: [types/conditional-dot.kz](../corpus/types/conditional-dot.kz)
+```kurz
+// a space parts the `?` from the `.` of the fraction literal `.5`, so the `?` is the conditional's and not `?.`
+n = 7
+print(n > 5 ? .5 : 1.5)
+```
+
+Case: [types/conditional-hole-brackets.kz](../corpus/types/conditional-hole-brackets.kz)
+```kurz
+// a conditional stands in a hole inside parentheses or a call's brackets, where its `:` starts no format
+int Twice(int v) {
+    return v * 2
+}
+
+n = 7
+print("half: {(n > 5 ? n / 2 : 0)}")
+print("twice: {Twice(n > 5 ? n : 0)}")
+```
+
+Case: [types/conditional-sides.kz](../corpus/types/conditional-sides.kz)
+```kurz
+// neither side widens to the other's type, an `int` and a `string`: the error stands at the line where the side after the `:` starts
+n = 7
+x = n > 5 ?
+    1 :
+    "one"
+print(x)
+```
+
+Case: [types/conditional-written-type.kz](../corpus/types/conditional-written-type.kz)
+```kurz
+// a written type reaches each side, which fits it: `2.5` does not fit an `int`, and the error stands at that side
+n = 7
+int x = n > 5 ?
+    1 :
+    2.5
+print(x)
+```
+
+Case: [types/conditional-condition.kz](../corpus/types/conditional-condition.kz)
+```kurz
+// the condition is a `bool`: an `int` is no condition
+n = 7
+print(n ? 1 : 2)
+```
+
+Case: [types/conditional-two-nulls.kz](../corpus/types/conditional-two-nulls.kz)
+```kurz
+// two sides of `null` with no type around them: the `null` after the `?` has no nullable type to take
+n = 7
+x = n > 5 ?
+    null :
+    null
+print(x)
+```
+
+Case: [types/conditional-no-value.kz](../corpus/types/conditional-no-value.kz)
+```kurz
+// a side of no value, a call with a `void` success, gives the conditional no value
+void Note() {
+    print("note")
+}
+
+n = 7
+x = n > 5 ? Note() : 2
+print(x)
+```
+
+Case: [types/conditional-statement.kz](../corpus/types/conditional-statement.kz)
+```kurz
+// a conditional on its own is no statement: its value goes nowhere
+n = 7
+n > 5 ? n : 0
+```
+
+Case: [types/conditional-in-hole.kz](../corpus/types/conditional-in-hole.kz)
+```kurz
+// a `:` in a hole starts its format in C#, so a conditional stands there in parentheses, `{(n > 5 ? 1 : 2)}`
+n = 7
+print("{n > 5 ? 1 : 2}")
+```

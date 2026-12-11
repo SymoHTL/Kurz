@@ -21,9 +21,14 @@ Case: [functions/expression-body.kz](../corpus/functions/expression-body.kz)
 ### F3 (assumed, §8) Block body and `return`
 
 A body between braces holds statements. `return expression` ends the function with that result,
-as in C#. As there, a function with a result whose end can be reached without a `return`, and a
-bare `return` in such a function, are the compile error `missing-return`; `return` with a value in
+as in C#. As there, a function with a result whose end can be reached without a `return` is the
+compile error `missing-return`; `return` with a value in
 a `void` function (F4), and a value of another type than the result, are `type-mismatch`.
+A bare `return` gives the result's `void` case, the success or another (O10), in a lambda's body
+the `void` case of the lambda's result (F11), so it is `missing-return` only where the result holds no
+`void` case, "a bare `return` in a function whose
+result holds no `void` case (F3)"; the end of a function whose result holds a `void` case beside
+another success stays `missing-return` *(assumed: §5, issue 641, comment 7165561768)*.
 Whether the end can be reached is read as N3 reads a block that always leaves, its `while true`
 form included.
 *(proposed: C#'s rules with Kurz's ids; the reading of the end is N3's, which the record marks as
@@ -50,6 +55,68 @@ int Sign(int n) {
 }
 
 print(Sign(3))
+```
+
+Case: [functions/void-case-return.kz](../corpus/functions/void-case-return.kz)
+```kurz
+data Circle(int R)
+
+// a bare `return` gives the result's `void` case, which is not its success here
+Circle | void Find(bool b) {
+    if b {
+        return Circle(1)
+    }
+    return
+}
+
+string Show(bool b) {
+    return match Find(b) {
+        Circle c => "circle {c.R}"
+        void => "none"
+    }
+}
+
+print(Show(true))
+print(Show(false))
+```
+
+Case: [functions/void-case-return-lambda.kz](../corpus/functions/void-case-return-lambda.kz)
+```kurz
+data Circle(int R)
+
+string Show((bool) => Circle | void f, bool b) {
+    return match f(b) {
+        Circle c => "circle {c.R}"
+        void => "none"
+    }
+}
+
+// a lambda's bare `return` gives the `void` case of the lambda's result, as a function's does
+(bool) => Circle | void find = (b) => {
+    if b {
+        return Circle(2)
+    }
+
+    return
+}
+
+print(Show(find, true))
+print(Show(find, false))
+```
+
+Case: [functions/bare-return-no-void-case.kz](../corpus/functions/bare-return-no-void-case.kz)
+```kurz
+data Circle(int R)
+
+// a result with no `void` case has nothing a bare `return` gives
+Circle | string Find(bool b) {
+    if b {
+        return Circle(1)
+    }
+    return
+}
+
+print("unreached")
 ```
 
 Case: [functions/while-true-end.kz](../corpus/functions/while-true-end.kz)
@@ -213,8 +280,13 @@ print(Either())
 
 A function that has no result is declared with `void`, as in C# and in the record's samples. `void`
 is no type of a value: a parameter a function or a method declares, `static` or not, a field or a
-variable of type `void` is `syntax`, as C# refuses each (CS1536, CS0670, CS1547), while the success case of a union may be
-`void` (§5) and so may the result of a function type (F11) (§8, the owner, 2026-11-04). A parameter
+variable of type `void` is `syntax`, as C# refuses each (CS1536, CS0670, CS1547), while a case of a union may be
+`void`, the success case or another, a case with no payload (§5, the owner, 2026-11-24, issue 625, comment 7141775138, Q1), and so may the result of a function type (F11) (§8, the owner, 2026-11-04). A name an arm of a `match` binds
+(C4) is no exception: an arm of a `void` case binds none and is written `void =>`, and `void v =>`
+is `syntax` at the arm (§8, the owner, 2026-11-25, issue 632, comment 7158347230), "`void` is no type
+of a name an arm binds: write `void =>` (F4)" *(assumed: the text, a reading of the build)*, and so is a
+name an arm of `else` after a call binds (O5) *(assumed: the reading of "an arm" in the owner's answer, §8,
+said back on issue 632, comment 7161338758)*. A parameter
 of a function type, `(void) => int`, is read as it is (§8, the owner, 2026-11-04): the type has one
 parameter, a lambda with no type on its parameter, `(v) => 1`, is a value of it, and no call of it
 can be written, since `f()` gives that parameter no argument (D11) and a call of a `void` function is
@@ -251,6 +323,72 @@ Case: [functions/void-variable.kz](../corpus/functions/void-variable.kz)
 ```kurz
 // `void` is no type of a variable: the case pins that refusal, and the value `1` is not checked against `void`
 void done = 1
+```
+
+Case: [functions/void-arm-name.kz](../corpus/functions/void-arm-name.kz)
+```kurz
+// an arm of the `void` case binds no name: `void v =>` is refused as a variable of type `void` is, and the arm is written `void =>`
+data Circle(int R)
+
+string Describe(Circle | void s) {
+    return match s {
+        Circle c => "circle {c.R}"
+        void v => "none"
+    }
+}
+
+print(Describe(Circle(2)))
+```
+
+Case: [functions/void-else-arm-name.kz](../corpus/functions/void-else-arm-name.kz)
+```kurz
+// an arm of `else` of the `void` case binds no name either: `void v =>` is refused at the arm
+data Circle(int R)
+
+Circle | void Find(bool b) {
+    return Circle(1)
+}
+
+int R(bool b) {
+    Circle c = Find(b) else {
+        void v => return 0
+    }
+    return c.R
+}
+
+print(R(true))
+```
+
+Case: [outcomes/void-arm-value.kz](../corpus/outcomes/void-arm-value.kz)
+```kurz
+data Circle(int R)
+data NotFound
+
+string Describe(Circle | void s) {
+    return match s {
+        Circle c => "circle {c.R}"
+        void => "none"
+    }
+}
+
+void | NotFound Remove(int id) {
+    if id < 0 {
+        return NotFound
+    }
+}
+
+void Show(void | NotFound v) {
+    match v {
+        void => print("removed")
+        NotFound => print("not found")
+    }
+}
+
+print(Describe(Circle(2)))
+void | NotFound kept = Remove(1)
+Show(kept)
+void | NotFound lost = Remove(-1)
+Show(lost)
 ```
 
 ### F5 (decided, §8) Top-level statements
@@ -362,6 +500,27 @@ c.Add()
 c.Add()
 print(c.count)
 print(Counter.Twice(5))
+```
+
+Case: [data/body-inherit-private-field-method.kz](../corpus/data/body-inherit-private-field-method.kz)
+```kurz
+data A(int X) {
+    int Hidden = X + 1
+
+    pub int Shown() => Hidden
+}
+
+data B(int Y) : A {
+    pub int Hidden() => Y
+
+    pub int Twice() => Hidden() * 2
+}
+
+b = B(1, 5)
+print(b)
+print(b.Hidden())
+print(b.Shown())
+print(b.Twice())
 ```
 
 No case shows the folder part, a member without `pub` or one marked `internal` used from another
@@ -598,7 +757,7 @@ call of one of them without `mut` is M7's `mut-at-call`, never a quiet pick of t
 parameter can have a default value, and an argument can be passed by name (D11). Which function a
 call picks when more than one fits is F13. *(proposed: what "differ" is, and the id)* Arguments are
 evaluated from left to right, as in C# *(assumed: proposed on 2026-10-09 and not objected to)*, in the
-order written at the call, named arguments included (the owner, 2026-10-10). A parameter's default value is a constant expression, as C# requires of it: a literal, `null`, a
+order written at the call, named arguments included (the owner, 2026-10-10). A method's receiver is evaluated before its arguments: its value, or for a `mut` method the place of its value, so that an argument that assigns the variable the receiver of a method without `mut` reads leaves that call with the value the receiver read, as Rust evaluates a method's receiver first, and as C# evaluates the target of a call first where it is an instance of a class; for a struct C# passes the variable as `ref this`, which its method reads after the arguments ran, so that `c.Show(Set(ref c))` gives `901` there where Kurz gives `101`, and a `mut` method works on what its place holds when its body runs (D16) (§8, the owner, 2026-11-12, issue 39, comment 6819138235, item 12, and comment 6821484835, which kept the value read first for a `data` value against C#'s order for a struct). A parameter's default value is a constant expression, as C# requires of it: a literal, `null`, a
 value of an `enum` or `flags`, a `data` value without fields, or an expression of literals that T6
 folds (the owner, 2026-10-11, confirming the reading proposed after the review of round 14), and a
 `data` value made by its name whose every argument is such a constant, `Rate(240, 5s)`, which goes
@@ -633,6 +792,70 @@ int Show(string s, int v) {
 int Add(int a, int b) => a + b
 
 print(Add(b: Show("b", 2), a: Show("a", 1)))
+```
+
+Case: [functions/receiver-first.kz](../corpus/functions/receiver-first.kz)
+```kurz
+data P(int N) {
+    pub int Show(int k) => N * 100 + k
+}
+
+int Set(mut P p) {
+    p = P(9)
+    return 1
+}
+
+mut c = P(1)
+print(c.Show(Set(mut c)))
+print(c.N)
+```
+
+Case: [values/mut-method-place.kz](../corpus/values/mut-method-place.kz)
+```kurz
+data D(int N, string S) {
+    pub mut void Add(int k) {
+        N = N + k
+        S = "{S}+"
+    }
+}
+
+class Inner(mut D V)
+class H(mut Inner In)
+
+int Replace(H h) {
+    h.In = Inner(D(5, "new{2}"))
+    return 1
+}
+
+top = H(Inner(D(1, "old{1}")))
+old = top.In
+top.In.V.Add(Replace(top))
+print(top.In.V.N)
+print(top.In.V.S)
+print(old.V.N)
+print(old.V.S)
+```
+
+Case: [values/mut-method-field-assigned.kz](../corpus/values/mut-method-field-assigned.kz)
+```kurz
+data D(int N, string S) {
+    pub mut void Add(int k) {
+        N = N + k
+        S = "{S}+"
+    }
+}
+
+class Inner(mut D V)
+
+int SetV(Inner i) {
+    i.V = D(7, "set{1}")
+    return 1
+}
+
+box = Inner(D(1, "old{1}"))
+box.V.Add(SetV(box))
+print(box.V.N)
+print(box.V.S)
 ```
 
 Case: [functions/default-not-constant.kz](../corpus/functions/default-not-constant.kz)
@@ -797,6 +1020,16 @@ class B : A {
 A a = B()
 print(a.F())
 print(B().F())
+```
+
+Case: [control/label-named-argument.kz](../corpus/control/label-named-argument.kz)
+```kurz
+// `outer:` in a call's parentheses names an argument, not a label (C12), and `Twice` has no parameter `outer` (F12)
+int Twice(int n) => n * 2
+
+print(Twice(outer: loop {
+    break 3
+}))
 ```
 
 ### F13 (decided, §8) Which overload a call picks
@@ -1059,6 +1292,32 @@ match Run() {
 }
 ```
 
+Case: [types/generic-limit-overload.kz](../corpus/types/generic-limit-overload.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+string F<T: Shape>(T x) => "generic"
+
+string F(long n) => "long"
+
+print(F(5))
+```
+
+Case: [types/generic-limit-overload-none.kz](../corpus/types/generic-limit-overload-none.kz)
+```kurz
+interface Shape {
+    int Area()
+}
+
+string F<T: Shape>(T x) => "generic"
+
+string F(bool b) => "bool"
+
+print(F(5))
+```
+
 ### F14 (decided, §8) A literal as an argument of an overloaded function
 
 For the pick of an overload (F13), a literal argument has the type it has on its own (L10, L11):
@@ -1159,7 +1418,10 @@ function, since a function's signature is checked from its text in every case (T
 2026-11-05, "redeclared: N is a top-level variable (S13)", against the parameter hiding the variable inside its
 function, as C# and Rust let it; the cost is that a generic function cannot reuse a top-level name). The parameter
 stands for the rest of the function, so a read of its name in the body reports nothing more, and `redeclared` at the
-parameter is the one error (E1).
+parameter is the one error (E1). A name a use at the top level of a file declares (J17) is no top-level variable, by its
+kind: an immutable value every function reads, which nothing assigns, so no read of it in a function or an actor is `unknown-name`, and a
+declaration of its name in a function is `redeclared`, as a top-level variable reserves its name (§9, the owner,
+2026-12-04, issue 713, comment 7406714338, Q40 and Q42).
 
 Case: [functions/top-level-function-reads-no-variable.kz](../corpus/functions/top-level-function-reads-no-variable.kz)
 ```kurz
@@ -1249,10 +1511,13 @@ print(f(4))
 A `return` with a value among the top-level statements, `return 2`, ends the program with that value as
 its exit code, and the end of the top-level code, and a bare `return` among its statements, end it with
 0, whether or not a `return` with a value stands beside them (§12, the owner, 2026-11-01, "Top-level
-return n + Exit" and "0, silently"). The value is an `int`, and a value of another type is
-`type-mismatch`. Linux takes the low 8 bits of the value, as of `Environment.Exit`'s (S23), and a build
-for Windows says `not supported` to a `return` with a value among the top-level statements (S11), as to
-`Environment.Exit`. *(assumed, §12: the type, the low 8 bits and Windows)*
+return n + Exit" and "0, silently"). The value is held to `int` as anywhere an `int` is required: a
+narrower integer widens into it, `byte`, `short` and `ushort` (T23); a wider integer is
+`narrowing-conversion`, whatever its signedness (T7); a `uint` is `sign-mix` (T23); and a value of any
+other type is `type-mismatch` (T1) (§12, the owner, 2026-11-11, "narrowing-conversion"). Linux takes the
+low 8 bits of the value, as of `Environment.Exit`'s (S23), and Windows its 32 bits (§12, the owner,
+2026-11-11, "Build it for Windows"). *(assumed, §12: the low 8 bits, and a negative value's bits on
+Windows)*
 
 No case for a code other than 0: a case that expects output ends with 0.
 
@@ -1282,6 +1547,14 @@ Case: [functions/top-level-return-mismatch.kz](../corpus/functions/top-level-ret
 print("a")
 if args.Count == 0 {
     return "stop"
+}
+```
+
+Case: [functions/top-level-return-narrowing.kz](../corpus/functions/top-level-return-narrowing.kz)
+```kurz
+long code = 3
+if args.Count == 0 {
+    return code
 }
 ```
 

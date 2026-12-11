@@ -1,0 +1,17 @@
+// expect: output
+// | true
+// | false
+// | 16
+// | 120
+// | -1
+// rules: Z9
+
+xs = [3, 5, 8]
+none = List<int>()
+
+// `Any` and `All` test the items, and `Aggregate` folds them from its seed or from the first item, as a list's does (X12), here a sum and a product, which no order of the items changes
+print(xs.Parallel().Any(x => x > 7))
+print(xs.Parallel().All(x => x > 3))
+print(xs.Parallel().Aggregate(0, (a, b) => a + b))
+print(xs.Parallel().Aggregate((a, b) => a * b) ?? -1)
+print(none.Parallel().Aggregate((a, b) => a + b) ?? -1)

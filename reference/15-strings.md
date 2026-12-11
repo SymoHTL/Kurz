@@ -213,7 +213,9 @@ print(s.Replace("-", '+'))
 
 `string.Join(separator, values)` takes a list of any item type and writes the text of each item (A4)
 with the separator between two items, as C#'s `Join` calls `ToString`; an item type that has no text
-is `no-text` (§12, the owner, 2026-10-31, "Any list"). The separator is a `string` or a `char`, as
+is `no-text` (§12, the owner, 2026-10-31, "Any list"). An item type whose text is a `Text()` without
+`pub`, of a class or a `data` type, is `not-visible` at the call, inside the type too, as `print` of it
+is (A9, A15) (§12, the owner, 2026-11-11, "(a) Join refuses it"). The separator is a `string` or a `char`, as
 C#'s `Join(char, ...)` (§12, the owner, 2026-10-31, "Join(char, items)"). A call that fits neither
 form, a separator of another type or values that are no list, is `argument-mismatch`, with a line for
 each form (F13). An empty list literal, `string.Join(",", [])`, is a list from which no item type is
@@ -233,6 +235,16 @@ print(string.Join(", ", ["a", "b", "c"]))
 print(string.Join("-", [1, 2, 3]))
 print(string.Join(", ", List<string>()) == "")
 print(string.Join('/', ["a", "b"]))
+```
+
+Case: [strings/join-private-text.kz](../corpus/strings/join-private-text.kz)
+```kurz
+// `Point`'s `Text()` has no `pub`, so `string.Join` reaches no text of it, as `print` reaches none (A9)
+data Point(int X, int Y) {
+    string Text() => "({X}, {Y})"
+}
+
+print(string.Join(", ", [Point(1, 2)]))
 ```
 
 Case: [strings/join-no-text.kz](../corpus/strings/join-no-text.kz)
@@ -886,6 +898,95 @@ xs.AddRange([2])
 print(xs)
 ```
 
+### X14 (decided, §12) Whether a list holds an item
+
+`xs.Contains(item)` is whether an item of `xs` equals `item`, a `bool`, as C#'s `List<T>.Contains(T item)`
+(§12, the owner, 2026-12-02, issue 695, comment 7338241614, "Both, as in C#"), by the `==` that `IndexOf`
+compares by (X9): a `data` value by its content (D3), a nullable item as N10 lifts `==`, so that `null`
+is found in a list of a nullable type that holds a null item, and a `double` or a `float` by IEEE's `==`,
+so that `Contains` finds no NaN, whatever the list holds, as Rust's `contains` finds none, where C#'s
+`Contains` finds NaN by `Equals`. `Contains` has one form, so that a literal argument takes the item's
+type (F14), `b.Contains(13)` on a `Bytes` among them; `null` beside a list of a type that is not
+nullable is `type-mismatch`, as `s == null` beside a `string` is (N6), and items of a type `==` does
+not take give `type-mismatch`, as `IndexOf`'s do (X9) *(assumed, §12: the defaults of the product pass,
+issue 695, comment 7338480829, the `type-mismatch` of Q4 and the `null` of Q5; one form, as C#'s; and
+NaN by `==`, which the option the owner took names, "by `==` of the item type")*. Items whose `==` the
+build does not read, of a type parameter among them, are `not supported`, as `==` on two of them is,
+and an argument of another type than the item's converts as an argument to a parameter of the item's
+type does, so that a `string?` beside a `List<string>` is `nullable-unchecked` (N2) and a `long`
+beside a `List<int>` `narrowing-conversion` (T7) *(assumed, §12: the readings of the build, which the
+product pass did not name)*.
+
+Case: [strings/list-contains.kz](../corpus/strings/list-contains.kz)
+```kurz
+data P(int X, string Y)
+
+xs = ["a", "b"]
+print(xs.Contains("a"))
+print(xs.Contains(item: "c"))
+// a null item is found by `null`, a value by its own (N10)
+List<string?> ys = ["a", null]
+print(ys.Contains(null))
+print(ys.Contains("b"))
+// one form, so the literal takes the item's type, `byte` (F14)
+b = "ab\r".Bytes
+print(b.Contains(13))
+print(b.Contains(10))
+// a `data` value by its content (D3), and a list of lists by its items
+ps = [P(1, "a")]
+print(ps.Contains(P(1, "a")))
+grid = [[1], [2]]
+print(grid.Contains([2]))
+// NaN is unequal to itself, so `Contains` finds none, though the list holds one, and `-0.0 == 0.0`
+double z = 0.0
+nan = z / z
+ds = [nan, -z]
+print(ds.Contains(nan))
+print(ds.Contains(z))
+// 100 items of `int`, which the standard library's search of their width searches
+mut many = List<int>()
+for i in 0..<100 {
+    many.Add(i)
+}
+
+print(many.Contains(99))
+print(many.Contains(100))
+print(List<int>().Contains(0))
+```
+
+Case: [strings/contains-functions.kz](../corpus/strings/contains-functions.kz)
+```kurz
+mut fs = List<() => int>()
+fs.Add(() => 1)
+print(fs.Contains(() => 1))
+```
+
+Case: [strings/contains-null.kz](../corpus/strings/contains-null.kz)
+```kurz
+// `null` beside a list of a type that is not nullable, as `s == null` beside a `string` (N6)
+xs = ["a"]
+print(xs.Contains(null))
+```
+
+Case: [strings/contains-nullable-argument.kz](../corpus/strings/contains-nullable-argument.kz)
+```kurz
+string? Find(bool b) => b ? "a" : null
+
+// the argument converts as an argument to a parameter of the item's type does, and a `string?` is no `string` (N2)
+xs = ["a", "b"]
+s = Find(true)
+print(xs.Contains(s))
+```
+
+Case: [strings/list-contains-long.kz](../corpus/strings/list-contains-long.kz)
+```kurz
+// an argument of another type than the item's converts as an argument to the item's type does, and a `long` narrows to an `int`
+// only through a conversion (T7)
+xs = [1, 2]
+long n = 1
+print(xs.Contains(n))
+```
+
 ### X10 (decided, §12) Where the error line of `not-char-boundary` names the position
 
 The position of the cut stands on the line below the error line, where the text of a `throw` stands
@@ -1014,4 +1115,444 @@ Case: [strings/list-remove-at-without-mut.kz](../corpus/strings/list-remove-at-w
 ```kurz
 xs = [1]
 print(xs.RemoveAt(0))
+```
+
+### X12 (decided, §12) Queries of a list
+
+A list has the members of the parallel view (§6) beside `Where` (M9), each giving a new list or a value at
+once: `xs.Select(selector)`, a new list of what `selector` gives for each item, in their order;
+`xs.ForEach(action)`, which calls `action` for each item and gives nothing; `xs.Any()`, whether the list
+has an item, and `xs.Any(test)` and `xs.All(test)`, whether `test` gives `true` for an item and for every
+item; `xs.Sum()` and `xs.Sum(selector)`, the items, or what `selector` gives for them, added; `xs.Min()`
+and `xs.Max()`, the least and the greatest item, and `xs.Min(selector)` and `xs.Max(selector)`, the least
+and the greatest value `selector` gives, each `null` for an empty list, as the view's `Min` and `Max` give
+it (§6); and `xs.OrderBy(keySelector)`, a new list of the items sorted by the key, as C#'s LINQ names them
+(§12, the owner, 2026-11-29, issue 626, comment 7253279344, Q2, "The view's names, eager").
+`xs.Aggregate(func)` folds the items from the first one and gives `T?`, `null` for an empty list, and
+`xs.Aggregate(seed, func)` folds them from `seed` and gives the seed's type, `func` taking the value so far
+and the item, the two of C#'s three forms that have no result selector (§12, the owner, 2026-11-29, issue
+626, comment 7258003647, Q-D, "C#'s two forms"). `func` gives the type of the value so far, the item type `T` without a seed and the seed's type
+with one; the seed is read with no type expected, so that a literal takes its own type, `0` an `int` and
+`0L` a `long`, as C#'s inference takes `TAccumulate` from the seed, and a seed of `null`, which has no
+type of its own, is `type-mismatch`, as a `null` that no nullable type takes is (N6), where the
+function's parameters are written with their types too; a function of another type is `type-mismatch`
+*(assumed, §12: the build's reading)*. `xs.Aggregate(func)` on a list whose item type is
+nullable is `type-mismatch`, as `Min` and `Max` of that list are: its `null` would not say whether the
+list was empty or the fold gave `null`, and `xs.Aggregate(seed, func)` folds such a list (§12, the
+owner, 2026-12-01, issue 39, comment 7316469315, "Refuse, as Min/Max (Recommended)", against a `null` that
+cannot tell an empty list from a fold that gave `null`, and against `not supported` in this build with
+the question left open).
+
+Case: [strings/list-aggregate-of-nullables.kz](../corpus/strings/list-aggregate-of-nullables.kz)
+```kurz
+List<int?> xs = [1, null]
+// a null result would not say whether the list was empty or the fold gave null
+print(xs.Aggregate((a, b) => b))
+```
+
+Case: [strings/list-queries.kz](../corpus/strings/list-queries.kz)
+```kurz
+xs = [1, 3, 2]
+print(xs.Select(x => x * 10))
+print(xs.Select(x => "#{x}"))
+xs.ForEach(x => print(x))
+print(xs.Any())
+print(xs.Any(x => x > 2))
+print(xs.All(x => x > 2))
+print(xs.Sum())
+print(xs.Sum(x => long(x) * 1000000000))
+print(xs.Min())
+print(xs.Max())
+print(xs.Max(x => -x))
+print(xs.Aggregate((a, b) => a * b))
+print(xs.Aggregate("", (acc, x) => "{acc}{x}"))
+print(xs.OrderBy(x => -x))
+```
+
+An empty list's `Sum` is 0 of its type, its `Any` is `false` and its `All` `true`. `Sum` adds the values
+of a number type of T2 alone, and the sum keeps that type, with no widening, as C#'s `Sum` keeps it;
+`Min` and `Max`, with a selector and without one, order the types `Sort` orders, a `double` as X8 orders
+it; and `OrderBy` sorts as `SortBy` does (X8), stable, a nullable key with `null` before every value,
+the key called once for each item, into a new list, the list it is called on left as it was. A list these
+members make, the list of `OrderBy` aside, stands in the build report as an allocation, not as a copy (§3)
+*(assumed, §12: the defaults of the build's product pass, issue 626, comment 7256204901, Q-D2, Q-D3, Q-D4
+and Q-F, proposed in the pass the owner answered, comment 7258003647, and not objected to)*. The list
+`OrderBy` makes stands there as a copy, as the build makes it: a copy of the block of the list it is
+called on, sorted in place (M3) (§12, the owner, 2026-12-01, issue 39, comment 7316469315, "Report says
+copy (Recommended)", against a sort into a block the build allocates, at the cost of a change to the
+emitter).
+
+Case: [strings/list-queries-empty.kz](../corpus/strings/list-queries-empty.kz)
+```kurz
+xs = List<int>()
+print(xs.Select(x => x * 10))
+print(xs.Any())
+print(xs.Any(x => x > 2))
+// every item of an empty list passes, as it has none
+print(xs.All(x => x > 2))
+print(xs.Sum())
+// the least and the greatest of no items, and a fold with no seed of no items, are null
+print(xs.Min())
+print(xs.Max(x => -x))
+print(xs.Aggregate((a, b) => a * b))
+print(xs.Aggregate(7, (acc, x) => acc + x))
+print(xs.OrderBy(x => -x))
+```
+
+Case: [strings/list-orderby.kz](../corpus/strings/list-orderby.kz)
+```kurz
+xs = ["bb", "a", "cc", "d"]
+// a new list sorted by the key, items of equal keys in the order of the list
+print(xs.OrderBy(s => s.Bytes.Count))
+// the list called on stays as it was
+print(xs)
+print([3.5, -1.0, 2.0].OrderBy(x => x))
+```
+
+Case: [strings/list-query-source-written.kz](../corpus/strings/list-query-source-written.kz)
+```kurz
+// a list a query makes is a list of its own: a write to the list it was called on does not reach it,
+// for a list of one item, of two and of none
+mut xs = [3]
+ys = xs.OrderBy(x => x)
+xs[0] = 5
+print(ys)
+print(xs)
+mut zs = [2, 1]
+ws = zs.OrderBy(x => x)
+zs[0] = 9
+print(ws)
+print(zs)
+mut es = List<int>()
+fs = es.OrderBy(x => x)
+es.Add(4)
+print(fs)
+print(es)
+mut one = [7]
+two = one.Select(x => x)
+one[0] = 8
+print(two)
+```
+
+Case: [strings/list-orderby-nullable-key.kz](../corpus/strings/list-orderby-nullable-key.kz)
+```kurz
+data Person(string Name, int? Age)
+
+people = [Person("Ann", 31), Person("Bo", 40), Person("Cy", null)]
+// a nullable key sorts with `null` before every value, as a key of `SortBy` does
+print(people.OrderBy(p => p.Age).Select(p => p.Name))
+```
+
+A function an argument gives is called once for each item, in order, as `Where`'s test is (M9); `Any`
+and `All` end at the first item that decides, as C#'s `Any` and `All` and Rust's `any` and `all` end; and
+`Aggregate(func)` of a list of one item gives that item with no call, as C#'s does *(assumed, §12)*.
+
+Case: [strings/list-query-calls.kz](../corpus/strings/list-query-calls.kz)
+```kurz
+bool Big(int x) {
+    print("test {x}")
+    return x > 1
+}
+
+int Key(int x) {
+    print("key {x}")
+    return -x
+}
+
+xs = [1, 2, 3]
+// a function is called once for each item, in order
+print(xs.Select(x => Key(x)))
+print(xs.OrderBy(x => Key(x)))
+// `Any` and `All` end at the first item that decides
+print(xs.Any(x => Big(x)))
+print(xs.All(x => Big(x)))
+// an empty list calls none
+print(List<int>().Any(x => Big(x)))
+```
+
+Case: [strings/list-aggregate.kz](../corpus/strings/list-aggregate.kz)
+```kurz
+xs = [1, 2, 3, 4]
+// without a seed, from the first item; a list of one item gives it with no call
+print(xs.Aggregate((a, b) => a * 10 + b))
+print([5].Aggregate((a, b) => a * 10 + b))
+// from the seed, whose type the result takes
+print(xs.Aggregate("", (acc, x) => "{acc}{x}"))
+print(xs.Aggregate(seed: 100L, func: (acc, x) => acc - long(x)))
+print(["b", "c"].Aggregate("a", (acc, x) => "{acc}{x}"))
+```
+
+`Sum` starts at 0 of its type and adds the items, or the values its selector gives, one at a time in the
+order of the list, so that where an `overflow` stands and how a sum rounds follow that order *(assumed,
+§12: the build's reading)*. A sum of an integer type that leaves its type raises `overflow` in a test build and wraps in any other,
+as `+` does (T4, T5), and a `decimal` sum raises it in every build, as `+` on two `decimal` values does
+(T30) *(assumed, §12: the product pass's reading, issue 626, comment 7256204901, item 2)*. A `float`
+sum, of a `float` list or of a selector that gives a `float`, is added in a `double` and made a `float`,
+as .NET's `Sum` adds `float` values *(assumed, §12)*.
+
+Case: [strings/list-sum-float.kz](../corpus/strings/list-sum-float.kz)
+```kurz
+// a `float` list is added in a `double`, as .NET's `Sum` adds `float` values, and the sum made a `float`
+xs = [float(16777216), float(1), float(1)]
+print(xs.Sum())
+// added in a `float`, each step rounds back
+mut float total = float(0)
+for x in xs {
+    total = total + x
+}
+print(total)
+```
+
+Case: [strings/list-sum-float-selector.kz](../corpus/strings/list-sum-float-selector.kz)
+```kurz
+// a selector that gives a `float` is added in a `double`, as a `float` list is
+print([16777216, 1, 1].Sum(x => float(x)))
+```
+
+Case: [strings/list-sum-overflow.kz](../corpus/strings/list-sum-overflow.kz)
+```kurz
+xs = [2147483647, 1]
+// the sum keeps the item type, as `+` does
+print(xs.Sum())
+```
+
+Case: [strings/list-sum-decimal.kz](../corpus/strings/list-sum-decimal.kz)
+```kurz
+xs = [1.5m, 2.25m]
+// a `decimal` sum keeps the digits after the point, as `+` on two `decimal` values does
+print(xs.Sum())
+print(xs.Sum(x => x * 2m - 1m) + 1m)
+```
+
+Case: [strings/list-sum-decimal-overflow.kz](../corpus/strings/list-sum-decimal-overflow.kz)
+```kurz
+xs = [79228162514264337593543950335m, 1m]
+// a `decimal` sum raises `overflow` in every build, as `+` on two `decimal` values does
+print(xs.Sum())
+```
+
+`Sum` of a type that is no number is `type-mismatch`, a nullable number among them, items or values of
+the selector, since the sum adds the number types of T2 alone, where C#'s `Sum` of a nullable type skips
+the nulls; and so is `Min` or `Max` of a type `Sort` does not order, an `enum` that numbers none aside,
+and of a nullable type, items or
+values of the selector: its `null` would not say whether the list was empty, where C#'s `Min` of a
+nullable type skips the nulls *(assumed, §12: the reading of Q-D2 and Q-D4 of comment 7256204901, whose
+types are the number types and the types `<` orders, and `<` takes no nullable operand)*. An `enum` that
+numbers none is `enum-number` for `Min`, `Max` and a key of `OrderBy`, and so is its nullable form as a
+key of `OrderBy`, as a sort of its values is (X8), while `Min` and `Max` of its nullable form, items or
+values of the selector, are `type-mismatch`, as of any nullable type *(assumed, §12: the build's reading)*.
+
+Case: [strings/list-min-of-enums-without-numbers.kz](../corpus/strings/list-min-of-enums-without-numbers.kz)
+```kurz
+enum Plan { Free, Pro }
+plans = [Plan.Pro, Plan.Free]
+print(plans.Min())
+```
+
+Case: [strings/list-sum-of-strings.kz](../corpus/strings/list-sum-of-strings.kz)
+```kurz
+xs = ["a", "b"]
+print(xs.Sum())
+```
+
+Case: [strings/list-min-of-nullables.kz](../corpus/strings/list-min-of-nullables.kz)
+```kurz
+List<int?> xs = [1, null]
+// a null result would not say whether the list was empty
+print(xs.Min())
+```
+
+Case: [strings/list-sum-of-nullables.kz](../corpus/strings/list-sum-of-nullables.kz)
+```kurz
+List<int?> xs = [1, null]
+// a nullable number is no number the sum adds
+print(xs.Sum())
+```
+
+The parameters take C#'s names, `selector`, `action`, `keySelector`, `seed` and `func`, and `test` for
+`Any` and `All`, as `Where` names its test (M9), where C# names it `predicate`; the two arguments of
+`Aggregate` may be named in either order, as C#'s named arguments may (F12). A call that fits none of a
+member's forms, a lambda of another count of parameters than one among them, or two for `Aggregate`'s
+function, is `argument-mismatch`, and a function of another type `type-mismatch`, as for the key of
+`SortBy` (X8) *(assumed, §12)*. A selector gives a value of any type, which `Select` makes the item type
+of its list, and one that gives nothing is `type-mismatch`; `ForEach`'s action gives nothing, as a
+parameter of a function type whose result is `void` takes it: a lambda whose body is a call leaves what
+the call gives, one whose body is another expression that gives a value is `syntax` (F11, E4), and a
+function value whose result is not `void` is `type-mismatch` (T1) *(assumed, §12: the build's reading)*.
+
+Case: [strings/list-select-two-parameters.kz](../corpus/strings/list-select-two-parameters.kz)
+```kurz
+xs = [1, 2]
+print(xs.Select((a, b) => a))
+```
+
+A function that changes the list through an instance whose field holds it (K2) leaves its change
+standing, and the query reads the list as it was read, which it holds with a count of its own across the
+calls, as `SortBy` reads it (X8), so that a `ForEach` that adds to the list calls its action for the items
+it read *(assumed, §12: the default of Q-C of comment 7256204901, a change held as one made by `SortBy`'s
+key is)*. The query reads the storage of the list it read, which its count shares with the list, so that a
+write in place or a `RemoveAt` in such a function copies the list first, as any write to shared storage
+does (M3), and reaches the list and not the walk *(assumed, §12: the build's reading)*.
+
+Case: [strings/list-foreach-change.kz](../corpus/strings/list-foreach-change.kz)
+```kurz
+class Bag(mut List<int> Items) {
+    pub void Push(int x) {
+        Items.Add(x * 10)
+    }
+}
+
+b = Bag([1, 2])
+// the walk reads the list as it was read, and the change stands
+b.Items.ForEach(x => b.Push(x))
+print(b.Items)
+```
+
+Case: [strings/list-query-write-remove.kz](../corpus/strings/list-query-write-remove.kz)
+```kurz
+class Bag(mut List<int> Items) {
+    pub int Write(int x) {
+        Items[2] = 9
+        return x
+    }
+
+    pub int Drop(int x) {
+        Items.RemoveAt(0)
+        return x
+    }
+}
+
+// a write in place and a removal in the function copy the list first, which the walk shares, and reach the list alone
+a = Bag([1, 2, 3])
+print(a.Items.Select(x => a.Write(x)))
+print(a.Items)
+b = Bag([1, 2, 3])
+print(b.Items.Select(x => b.Drop(x)))
+print(b.Items)
+```
+
+### X13 (decided, §12) A format in a hole
+
+A hole of an interpolated string takes a format after a colon, `{x:F2}`, `{n:D3}`, `{n:N0}`, `{n:X}`,
+as C# writes one (§12, the owner, 2026-11-29, issue 626, comment 7253279344, Q4). A format is one of the
+letters `D`, `E`, `F`, `G`, `N`, `P` and `X`, the seven that the option the owner chose lists, ".NET's set
+without C": "D, E, F, G, N, P and X: .NET's standard numeric formats, without C, which needs a culture",
+so that .NET's `R` and `B` stand outside them, as `C` does (§12, comment 7258003647, Q-G of comment 7256204901),
+with a precision of 0 to 99 digits after it or none (§12, comment 7307110030, Q4-B), in either case, `x`
+and `e` writing lower-case digits and exponent *(assumed, §12)*. It writes what .NET 10 writes for that
+format with its invariant culture, the digits grouped by three with `,` and `.` before the decimals
+(§12, comment 7253279344, measured on 2026-11-29, comment 7260178559, and on .NET 10.0.15, comment
+7313909004) *(assumed, §12: `P` as that culture writes it, `12.50 %`)*: a `double` or a `float` is
+formatted from its exact value, a tie at the cut going to the even digit, and a `decimal` or an integer
+takes a tie away from zero (§12); `X` writes the bits of the value's own type; and `G` with no precision
+writes .NET 10's text, as .NET 10.0.15 writes it (§12, comment 7313909004; measured again on 2026-12-02
+with .NET 10.0.15 and with this build, identical for every value): for a `double`, the shortest digits
+that read back as the value, in full where the decimal exponent of its first digit is from -4 to 16,
+`0.0001`, `10000000000000000` for `1e16` and `12345678901234568`, and otherwise one digit, a point and
+the rest of the digits where there are more, then `E`, the exponent's sign, `+` or `-`, and at least two
+digits of the exponent, `1E+17`, `1.2345678901234568E+17`, `1E-05`, `1.234E-05`, `1E+100` and `-2E+20`;
+and where a patch's text does not read back as the value, as .NET 10.0.13 and 10.0.14 wrote 2^-958 and
+2^-25, the shortest digits that do, as the text of a `double` does (A14) *(assumed, §12)*. A format of a `decimal` keeps the sign of a result whose
+digits are all zero, `-0.001m` with `F2` as `-0.00`, as a `double`'s format does (§12, comment
+7307110030, Q4-A). The build says `not supported` to a format in a hole of a `const assert`'s text
+(T37), which it makes while the program compiles, "a format in a hole of the text of a `const assert`,
+`D3`, which the build writes when the program runs (X13, T37)", as `compiler/README.md` lists among its
+limits *(assumed, §12: a limit of the build)*.
+
+Case: [strings/format-numbers.kz](../corpus/strings/format-numbers.kz)
+```kurz
+// a letter, then the count of digits it writes or none: groups of three with `,`, hexadecimal, lower case with a lower-case letter
+n = 1234567
+neg = -1234567
+print("{n:N0}|{n:X8}|{neg:x}|{neg:E2}|{n:D9}|{neg:P0}")
+// a `double` rounds its exact value, a tie to the even digit: 2.5 to 2, 0.125 to 0.12, and 2.675, a little less than 2.675, to 2.67
+d = 2.5
+e = 0.125
+f = 2.675
+print("{d:F0}|{e:F2}|{f:F2}|{d:E3}|{e:P1}")
+// a `decimal` rounds a tie away from zero, and `G` without a count keeps its trailing zeros
+m = 2.5m
+k = 0.125m
+z = 1.230m
+print("{m:F0}|{k:F2}|{z:G}|{z:G0}|{m:N3}")
+// a negative value whose digits round to zero keeps its sign, a `decimal` as a `double`
+small = -0.001m
+tiny = -0.001
+print("{small:F2}|{tiny:F2}")
+// `G` without a count writes .NET 10's text, a `double` in full up to 17 places before the point and with an exponent past them,
+// and where that text does not read back as the value, the shortest digits that do
+big = 1e16
+bigger = 123456789012345678.0
+print("{big:G}|{bigger:G}")
+// `G` with a count writes at most that many digits, and `g` as `G` with a lower-case exponent
+third = 1.0 / 3.0
+print("{third:G5}|{third:g3}")
+float h = 2.5
+print("{h:F0}|{h:E1}")
+// `X` writes the bits of the type's own width
+sbyte s = -1
+byte b = 255
+print("{s:X}|{b:X4}|{s:D3}")
+```
+
+A format on a nullable number writes `null` where the value is null, as the hole without a format
+writes it (A4), and the format otherwise (§12, comment 7307110030, Q4-D).
+
+Case: [strings/format-nullable.kz](../corpus/strings/format-nullable.kz)
+```kurz
+// a nullable number writes `null` where it is null, as its hole without a format writes it, and its format otherwise
+int? a = 5
+int? b = null
+double? c = 2.5
+double? d = null
+print("{a:D3}|{b:D3}|{c:F2}|{d:E1}")
+```
+
+The format of a hole runs from its first `:` token outside the hole's parentheses, brackets and braces to
+the hole's end, so that `{xs[i]:D3}` and `{F(a: 1):X}` take a format, a `:` in a string or a char
+literal, `{c == ':'}`, is a part of the literal's token and starts none, and a conditional in a hole
+stands in parentheses, `{(c ? a : b)}`, or inside a call's, an index's or a list's brackets,
+`{f(c ? a : b)}`, one that is the hole's whole expression being `syntax` (T40) *(assumed, §12)*. In a hole of a log call's template (P2) the message takes the
+format and the field the value's own text (§12, comment 7307110030, Q4-C).
+
+A text after the colon that is no format is the compile error `unknown-format`, and a format on a value
+that is neither a number nor a nullable number, or `D` or `X` on a number or a nullable number whose number is no integer, is the
+compile error `format-mismatch` (§12, comment 7258003647, Q-E and Q-I) *(assumed, §12: the two ids and
+what each covers)*. A hole whose format is none and whose value takes no format is `unknown-format`
+alone, as E1 puts an unknown name before the fit of an argument (§12, the owner, 2026-12-02, issue 39,
+comment 7338240726, on comment 7328722017, "unknown-format alone"). Each stands at the line of the hole, which closes on the
+line it opens on (E4), so that its format and its value stand on that line too *(assumed, §12: E1's
+smallest part that is wrong, the build's reading)*.
+
+Case: [strings/format-precision-too-large.kz](../corpus/strings/format-precision-too-large.kz)
+```kurz
+n = 5
+// a count of 0 to 99 digits
+print("{n:F100}")
+```
+
+Case: [strings/format-letter-unknown.kz](../corpus/strings/format-letter-unknown.kz)
+```kurz
+n = 5
+// `C` writes a currency, which takes a culture, and Kurz has none
+print("{n:C}")
+```
+
+Case: [strings/format-not-a-number.kz](../corpus/strings/format-not-a-number.kz)
+```kurz
+name = "Ann"
+print("{name:F2}")
+```
+
+Case: [strings/format-d-on-double.kz](../corpus/strings/format-d-on-double.kz)
+```kurz
+d = 2.5
+print("{d:D}")
+```
+
+Case: [strings/format-unknown-on-text.kz](../corpus/strings/format-unknown-on-text.kz)
+```kurz
+name = "Ann"
+// `Q` is no format, and a text takes none: the format is the one error
+print("{name:Q}")
 ```

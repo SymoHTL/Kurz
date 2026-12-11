@@ -1,0 +1,9 @@
+// expect: error syntax at 7
+// rules: C12
+
+// a `continue` gives no value, so anything after its label is `syntax` (C12)
+outer: for i in 1..3 {
+    for j in 1..3 {
+        continue outer 5
+    }
+}

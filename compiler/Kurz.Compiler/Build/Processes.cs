@@ -14,7 +14,12 @@ public static class Processes
 
     /// <summary>
     /// Runs a program to its end with both of its streams captured, or ends it when the time is up;
-    /// the exit code with what it wrote. A program that is not there or does not start answers with
+    /// the exit code with what it wrote. Its standard input is an empty pipe whose writing end is closed, so that it
+    /// runs with nothing on it, as chapter 0 runs a case, and a read of it ends at once, wherever the
+    /// caller's own input comes from (S22); where <paramref name="input"/> is given, the pipe carries that text in UTF-8, written
+    /// while the program runs and its streams are read, and is closed after it, so that clang reads a program's IR from it and the
+    /// IR reaches no file. A program that ends, or closes its input, before it read the whole text ends the write, and what it
+    /// wrote says why. A program that is not there or does not start answers with
     /// the code -1 and says so on its error stream. The variables given are set for it, a null one
     /// taken away. The streams are waited for within what remains of the limit: a child the program
     /// left running holds them past the program's end, and no end of the program's tree reaches it once
@@ -23,7 +28,7 @@ public static class Processes
     /// found by the pipes it holds and ended, and the run answers -1 with each one's pid on the error
     /// stream, and whether it was ended (knowledge/an-orphan-holds-the-output-of-its-program.md).
     /// </summary>
-    public static (int Code, string Output, string Error) Capture(string file, IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan limit, IReadOnlyDictionary<string, string?>? environment = null)
+    public static (int Code, string Output, string Error) Capture(string file, IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan limit, IReadOnlyDictionary<string, string?>? environment = null, string? input = null)
     {
         ArgumentNullException.ThrowIfNull(arguments);
         var info = new ProcessStartInfo(file)
@@ -31,10 +36,12 @@ public static class Processes
             UseShellExecute = false,
             CreateNoWindow = true,
             WorkingDirectory = workingDirectory ?? string.Empty,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, // what clang and the command write, whatever the console's page
             StandardErrorEncoding = Encoding.UTF8,
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), // the text alone, with no mark of its order before it
         };
         foreach (var a in arguments)
         {
@@ -54,10 +61,16 @@ public static class Processes
                 return (-1, string.Empty, $"`{file}` did not start");
             }
 
+            if (input is null)
+            {
+                process.StandardInput.Close(); // nothing on its standard input (S22)
+            }
+
             var clock = Stopwatch.StartNew();
             var pipes = Pipes(process);
             var output = process.StandardOutput.ReadToEndAsync();
             var error = process.StandardError.ReadToEndAsync();
+            var fed = input is null ? Task.CompletedTask : Feed(process.StandardInput, input);
             var answered = process.WaitForExit((int)limit.TotalMilliseconds);
             var stood = string.Empty;
             if (!answered)
@@ -68,6 +81,7 @@ public static class Processes
                 process.WaitForExit();
             }
 
+            fed.Wait(Drain); // a write the program's end broke has ended by now; one it did not end is left to its task
             var ending = answered ? "ended" : $"gave no answer within {limit.TotalSeconds} s and was ended{stood}";
             var rest = limit - clock.Elapsed;
             if (!Task.WaitAll([output, error], rest > Drain ? rest : Drain))
@@ -91,6 +105,24 @@ public static class Processes
             return (-1, string.Empty, $"`{file}` did not start: {e.Message}");
         }
     }
+
+    /// <summary>
+    /// Writes <paramref name="text"/> on a program's standard input and closes it, on a task of its own, so that a program that writes
+    /// while it reads is read meanwhile. A write the program's end or its close of its input breaks ends the task, and the run answers
+    /// with what the program wrote.
+    /// </summary>
+    private static Task Feed(StreamWriter input, string text) => Task.Run(() =>
+    {
+        try
+        {
+            input.Write(text);
+            input.Close();
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            // the program ended, or closed its input, before it read the whole text: what it wrote says why
+        }
+    });
 
     /// <summary>
     /// The pipes of the program's two streams as Linux names them, <c>pipe:[inode]</c>, read from this process's own ends of

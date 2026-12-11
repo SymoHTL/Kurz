@@ -1,0 +1,9 @@
+// expect: output
+// | big
+// | small
+// rules: T40
+
+// the side after the `?` where the condition holds, the side after the `:` where it does not
+n = 7
+print(n > 5 ? "big" : "small")
+print(n > 10 ? "big" : "small")

@@ -1,0 +1,19 @@
+// expect: output
+// | seed
+// | where 1
+// | where 2
+// | 3
+// rules: Z10
+
+int Seed() {
+    print("seed")
+    return 0
+}
+
+xs = [1, 2]
+
+// the seed is an argument of the read, so it runs before the read, and the body of `Where` runs where the view is read
+print(xs.Parallel().Where(x => {
+    print("where {x}")
+    return x > 0
+}).Aggregate(Seed(), (a, b) => a + b))

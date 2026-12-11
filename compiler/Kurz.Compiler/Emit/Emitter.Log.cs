@@ -18,25 +18,36 @@ public sealed partial class Emitter
     private readonly Dictionary<CallExpression, string> logStates = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
-    /// P4, P5: in a program built for Linux with a log call in one of its files, <c>KURZ_LOG</c> read before the first statement, which the
-    /// runtime's <c>LogFilter</c> keeps or refuses, and the lowest level a call site may be on at; a program with no log call reads none.
+    /// P4, P5: in a program built for Linux with a log call or a <c>spawn</c> in one of its files, <c>KURZ_LOG</c> read before the first
+    /// statement, which the runtime's <c>LogFilter</c> keeps or refuses, and the lowest level a call site may be on at, so that the filter
+    /// holds for the log line of an actor's crash too (U24); a program with neither reads none.
     /// </summary>
     private void EmitLogStart()
     {
-        if (target != Target.Linux || !units.Any(u => u.Model.HasLogSites))
+        if (target != Target.Linux || !units.Any(u => u.Model.HasLogSites || u.Model.Spawns))
         {
             return;
         }
 
         module.Global($"{LogLowest} = internal global i32 6");
-        var name = StringValue("KURZ_LOG");
+        var (found, value) = EmitVariable("KURZ_LOG", "filter");
+        var lowest = fn.Value($"call i32 {RuntimeFunction("LogFilter")}(i32 {found}, %kz.str {value})");
+        fn.Emit($"store i32 {lowest}, ptr {LogLowest}");
+    }
+
+    /// <summary>
+    /// The read of the environment's variable <c>key</c> at the start (P4, U35): what the target's <c>Variable</c> gave, 0 where the
+    /// variable is set, 1 where it is not and 2 where its value is not UTF-8, and its value, empty where it gave none.
+    /// </summary>
+    private (string Found, string Value) EmitVariable(string key, string label)
+    {
+        var name = StringValue(key);
         var copy = fn.Value($"call ptr {RuntimeFunction("CPath")}(%kz.str {name})");
-        var value = fn.Alloca("%kz.str", "filter");
+        var value = fn.Alloca("%kz.str", label);
         fn.Emit($"store %kz.str {StringValue(string.Empty)}, ptr {value}");
         var found = fn.Value($"call i32 {SysFunction("Variable")}(ptr {copy}, ptr {value})");
         FreePath(copy, name);
-        var lowest = fn.Value($"call i32 {RuntimeFunction("LogFilter")}(i32 {found}, %kz.str {fn.Value($"load %kz.str, ptr {value}")})");
-        fn.Emit($"store i32 {lowest}, ptr {LogLowest}");
+        return (found, fn.Value($"load %kz.str, ptr {value}"));
     }
 
     /// <summary>
@@ -105,9 +116,23 @@ public sealed partial class Emitter
                 continue;
             }
 
-            var hole = ((HoleSegment)segment).Expression;
-            var piece = Hole(hole);
-            message.Add(piece);
+            var holeSegment = (HoleSegment)segment;
+            var hole = holeSegment.Expression;
+            InterpolationPiece piece;
+            if (holeSegment.Format is { } format)
+            {
+                // X13: the message takes the format, and the field the value's own text, as .NET's message templates keep the value of
+                // `{Price:F2}` for its field (the owner, 2026-11-29, issue 626, Q4-C, "Message only")
+                var value = EmitExpression(hole);
+                message.Add(RegionPiece(FormattedPiece(value, TypeOf(hole), format)));
+                piece = RegionPiece(PieceOf(value, TypeOf(hole), hole.Line));
+            }
+            else
+            {
+                piece = Hole(hole);
+                message.Add(piece);
+            }
+
             fields.Add(LiteralPiece($" {site.Fields[field++]}="));
             fields.Add(TypeOf(hole) is PrimitiveType { Kind: Primitive.String }
                 ? new InterpolationPiece(Temp(fn.Value($"call %kz.str {RuntimeFunction("LogQuoted")}(%kz.str {piece.Value})"), Types.String), null, true)

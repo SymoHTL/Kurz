@@ -1,0 +1,10 @@
+// expect: output
+// | ended
+// rules: J15
+
+// a job ends with the top-level code, as every actor does (U13): the program ends at its last statement, an hour before the first tick
+every 1h {
+    print("never")
+}
+
+print("ended")

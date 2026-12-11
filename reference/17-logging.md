@@ -3,8 +3,9 @@
 A program logs through `Log`, which every file sees, with C#'s six levels as the names of its
 functions and Kurz's interpolated string as the template, as `ILogger`'s surface reads, and each
 call is a call site with a static record, as Rust's `tracing` gives each of its macros a
-`Callsite` (§12, the owner, 2026-11-04, Q1 (a) and Q2 (a)). Spans, sinks, the inspector's levels,
-a `deploy` block's ceiling, `secret-logged` and the instruments of §12 have no rule here.
+`Callsite` (§12, the owner, 2026-11-04, Q1 (a) and Q2 (a)). Spans that P8 does not set, a span a program opens itself among them, sinks, the inspector's levels,
+a `deploy` block's ceiling, `secret-logged` but for an actor's key in a span, which P8 names, and the
+instruments of §12 have no rule here.
 
 ### P1 (decided, §12) `Log` and its functions
 
@@ -136,9 +137,10 @@ No case: as P4's.
 ### P6 (decided, §12) The line
 
 By default each event a call site that is on makes is one text line on standard error, with its
-time, level, category, chain ID, message and fields (§12, the owner, 2026-11-04, Q6 (a)); where the
-chain ID and the actor's parts stand in a line, and what a line written outside an actor holds in
-their place, stands open (P8). The
+time, level, category, chain ID, message and fields (§12, the owner, 2026-11-04, Q6 (a)); the chain
+ID stands only in the span of P8, with the actor's parts, where an actor's message runs, and a line
+written outside every actor's message holds nothing in their place, but for the line of an actor's crash, which takes the span of
+the actor it names whether a message runs or not (P8). The
 category of a call is the name of the type whose method holds it, as C#'s `ILogger<T>` names a
 category by its type, taken with no container (§12, the owner, 2026-11-04, Q1 (a)): the name as
 written, `Orders` for a method of `Orders`. A call in a constructor, in a property or in a field's
@@ -171,7 +173,8 @@ type `string` stands in double quotes, with `"` and `\` in it after a `\`. A lin
 message or in a field is written as `\n`. The category of top-level code is the name of its file
 without `.kz`, `main` for `main.kz`. Where lines were dropped (P9), the line
 `<time> Warning Kurz.Log: dropped <n> lines` stands before the next line written (§12, the owner,
-2026-11-05, answers L3, L4 and L8). The layout has no place for the chain ID while P8 stands open.
+2026-11-05, answers L3, L4 and L8). A line written while an actor's message runs holds the span P8
+gives it, between the level and the category (P8).
 The fields stand in the template's order, a value of any type but `string` is its text (A2 to
 A16), a carriage return is written as `\r` and a `\` in the message as `\\`, as Rust's
 `escape_debug` writes them, so that a `\n` in a line is a line feed; one dropped line is
@@ -180,13 +183,48 @@ level the filter gives the category `Kurz.Log`. *(proposed)*
 
 No case: as P6's.
 
-### P8 (open) The chain ID and the actor in a line
+### P8 (decided, §12) The chain ID and the actor in a line
 
-A line holds the chain ID, and names the actor's type, its key or name where it has one, and the
-node (§12, assumed there). Where they stand in a line of P7's layout, and what a line written
-outside an actor holds in their place, nobody chose: (a) after the category in brackets,
-`Orders[4bf92f35…]:`, as .NET's console logger writes an event id; (b) as fields after the
-template's, `chain=4bf92f35…`, as Rust's `tracing_subscriber::fmt` writes a span's fields.
+A line written while an actor's message runs holds that actor as a span between the level and the
+category, as Rust's `tracing_subscriber::fmt` writes a span before the target: the name of the
+actor's type, then in braces its key or its name where it has one, the node where the program names
+nodes, and `chain=` with the chain's ID in 32 hexadecimal digits, lowercase, the text a block's
+`Crashed.Chain` reads (U30) (§12, assumed there), then a colon,
+`2026-11-05T01:23:45.678Z Information Cache{key="eu" chain=4bf92f35a1b2c3d4e5f60718293a4b5c}: Orders: Paid 17 order.Id=17`,
+so that a call in the actor's own method names its type as the span and as the category (§12, the
+owner, 2026-11-27, #274, comment 7216348897, Q1 "Rust span first (Recommended)" and Q3 "All 32 hex
+digits (Recommended)"). A key or a name is written as a `string` field's value is (P7; Q4, "As is
+(Recommended)"), and the node stands there only in a program that names nodes (Q6, "Only where nodes
+are named (Recommended)"), written as a `string` field's value is *(assumed in §12)*. A key that is a
+`secret`, or holds a secret field, is the compile error `secret-logged` at each log call written in
+the body of such an actor, in its methods, its properties, its fields' defaults and the lambdas they
+hold, as the category of a call counts those members, at the call's line, whatever its level, which
+P3 reads when the program runs (§12, the owner, 2026-11-27, #39, comment 7223019465, "Compile error
+(Recommended)"; the calls and their line, the owner, 2026-11-28, issue 39, comment 7236862019, "Calls
+in its methods (Recommended)", to question 2 of comment 7228411861; the members, the owner,
+2026-11-28, issue 39, comment 7240793758, "Every call in the body (Recommended)", at the cost of a
+check of every member's body in the compiler), every other line written while such an actor's message
+runs, a top-level function's, a lambda's written outside that body, or a method's or a property's of
+another type, writes the key as `[secret]` (§12, the owner, 2026-11-28, issue 39, comment
+7236862019, question 2 of comment 7228411861), and the line of such an actor's crash writes the key as `[secret]` (§12, the owner,
+2026-11-27, #39, comment 7223109037, "Key as [secret] (Recommended)"). A line written outside every
+actor's message, the top-level code's among them, holds nothing in their place (Q2, "Nothing
+(Recommended)"), the line of an actor's crash aside, which Q7 gives the span of the actor it names
+whether a message runs or not; a line that a function writes while a
+message runs carries that message's span, its category staying the function's (Q5, "Yes, the message's
+span (Recommended)"); `print` writes no span, the line of an actor's crash takes the span of the
+actor it names (U24), and the line of `Kurz.Log` that names dropped lines takes none (Q7, "print
+plain, crash gets span (Recommended)"). A build for Windows keeps the `not supported` of a log call
+(S11), the span is read after the level's test (P3), the fields are named `key`, `node` and `chain`, in that order,
+a name written under `key` as a key is, and a test's own actor of `kurz test`, which the program does
+not declare, writes no span, as the top-level code writes none, and the line of a crash that carries
+no chain, the `restart-limit` of a supervisor that runs no message, leaves out the field `chain` alone,
+its key, its name and its node standing as in any span, and writes the type's name alone, `Sup:`, where
+no field is left, as `tracing_subscriber::fmt` writes a span with no field *(assumed in §12)*. The build has no
+actor with a key or a name and no program that names nodes, so its span holds the chain alone, and no field on a crash line that carries no chain, `Sup:`
+(`compiler/README.md`).
+
+No case: as P6's.
 
 ### P9 (decided, §12) The writer, and the lines dropped
 
@@ -210,7 +248,8 @@ No case: as P6's.
 Where a program declares a `Logging` part of its settings type, which wins (P4), the part and
 `KURZ_LOG` combine entry by entry: the part's entry wins for its prefix, and the variable's entries
 stand for every prefix the part does not name, as ASP.NET's configuration layers its providers key
-by key. The two lists are merged once, before the program's first statement, and a category takes
+by key. The two lists are merged before the program's first statement, and again at each reload
+that changes the part, a level the inspector set staying above both (B17), and a category takes
 its level from the merged list as P5 takes it, by the longest prefix it starts with, so that an
 operator turns a category up or down through `KURZ_LOG` where the part does not name its prefix:
 beside the part's `Orders=Warning`, `KURZ_LOG="OrdersAudit=Debug"` gives the category of a type

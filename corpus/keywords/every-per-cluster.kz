@@ -1,0 +1,7 @@
+// expect: error keyword-no-match at 5
+// rules: J15
+
+// `per node` is fixed words of the pattern, so that another word after `per` matches no pattern of `every`
+every 5min per cluster {
+    print(1)
+}

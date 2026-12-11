@@ -1,0 +1,5 @@
+// expect: error unknown-name at 5
+// rules: J16
+
+// a name that names nothing
+print(cached nothing[1] { "a" })

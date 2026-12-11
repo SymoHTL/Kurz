@@ -1,0 +1,24 @@
+// expect: output
+// | 6
+// rules: Z5
+
+class Cart(mut int Items)
+
+class Bag(mut List<Cart> Items)
+
+int Grow(Bag b) {
+    b.Items.Add(Cart(5))
+    b.Items.Add(Cart(6))
+    b.Items.Add(Cart(7))
+    first = b.Items[0]
+    first.Items = first.Items + 1
+    return b.Items.Count + first.Items
+}
+
+// the statement grows the list of the instance it took with `move`, past the room the list had, and changes its first item, through a parameter and a variable with no `mut`, as a `mut` field changes through every reference (K2)
+bag = Bag([Cart(1)])
+parallel {
+    n = Grow(move bag)
+    m = 0
+}
+print(n + m)

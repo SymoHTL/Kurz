@@ -1,0 +1,103 @@
+// expect: output
+// | parent CallTimeout
+// | child CallTimeout
+// | parent done
+// | child at the fork CallTimeout
+// | parent at the fork ran on
+// allow: raw native
+// threads: 1
+// rules: Z15
+
+// The timer that sets the flag of a statement a deadline bounds is a thread of the process, and the child of a `fork` made through C
+// has none of its parent's threads: it starts none, and a timer of the kernel sets its flags by a signal (Z15). The parent's first
+// block starts the timer's thread, and once the deadline stopped its statement that thread sleeps with no flag left. The first child
+// makes the flag of its statement after the `fork`, and arms a timer of the kernel for it. The statement of the last block calls
+// `fork` itself, so that its flag stands at the `fork`, where the child arms a timer for what is left to the deadline. In
+// each child the loop stops at a turn once the deadline passed, and the last block's statement in the parent, where no loop runs,
+// ends. A loop that no deadline stopped would end by the clock after 3 seconds, a bound of this case and not of the language, and
+// its line would read `ran on`
+extern "C" {
+    int fork()
+    int getpid()
+    int waitpid(int pid, int* status, int options)
+    void _exit(int code)
+}
+
+int Fork() {
+    mut int child = 0
+    raw {
+        child = fork()
+    }
+
+    return child
+}
+
+int Self() {
+    raw {
+        return getpid()
+    }
+}
+
+void Leave() {
+    raw {
+        _exit(0)
+    }
+}
+
+void Wait(int child) {
+    raw {
+        waitpid(child, null, 0)
+    }
+}
+
+string Bounded() {
+    start = instant.Now
+    v = attempt {
+        within 100ms {
+            parallel {
+                while start.Elapsed < 3s {
+                }
+            }
+        }
+
+        return "ran on"
+    } else {
+        Crashed c => "{c.Reason.Kind}"
+    }
+
+    return v
+}
+
+print("parent {Bounded()}")
+first = Fork()
+if first == 0 {
+    print("child {Bounded()}")
+    Leave()
+}
+
+Wait(first)
+print("parent done")
+parent = Self()
+since = instant.Now
+w = attempt {
+    within 100ms {
+        parallel {
+            if Fork() == 0 {
+                while since.Elapsed < 3s {
+                }
+            }
+        }
+    }
+
+    return "ran on"
+} else {
+    Crashed c => "{c.Reason.Kind}"
+}
+
+if Self() != parent {
+    print("child at the fork {w}")
+    Leave()
+}
+
+Wait(-1)
+print("parent at the fork {w}")

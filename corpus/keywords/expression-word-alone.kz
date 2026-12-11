@@ -1,0 +1,12 @@
+// expect: output
+// | 8
+// allow: keywords
+// rules: J11
+
+// a keyword whose pattern is empty starts a use at its word alone (J11; the owner, 2026-12-01, issue 39, comment 7313102556, Q-A,
+// "Keep as built")
+keyword seven {
+    7
+}
+
+print(seven + 1)

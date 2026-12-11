@@ -1,0 +1,12 @@
+// expect: error used-after-move at 10
+// rules: Z5
+
+int Total(move List<int> items) => items.Count
+
+// one statement takes `xs` with `move`, and another statement of the block reads it: a list of numbers reaches no mutable class instance, the value Z5 asks a word for, so the read's one error is `used-after-move`
+xs = [1, 2, 3]
+parallel {
+    n = Total(move xs)
+    m = xs.Count
+}
+print(n + m)

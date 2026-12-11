@@ -1,0 +1,33 @@
+// expect: output
+// | 1
+// | a
+// | 2
+// | b
+// | 3
+// allow: keywords
+// rules: J2
+
+void note(int n) {
+    print(n)
+}
+
+void then(int n) {
+    print(n)
+}
+
+// a `[` first on its line starts a group though a `]` ends the line before it: a line break between them makes no index
+keyword act <block body> [note <block a>] [then <block b>] {
+    [note(1)
+    a]
+    [then(2)
+    b]
+    body
+}
+
+act {
+    print(3)
+} note {
+    print("a")
+} then {
+    print("b")
+}

@@ -6,9 +6,10 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
 - `Kurz.Compiler/`: the library. `Text/` reads a source file (L1: UTF-8, a byte-order mark
   skipped, the two-byte line break of Windows editors read as one, in a `"""` block too), `Syntax/`
   turns it into tokens and a syntax tree (the syntax of chapters 1 to 11: every declaration,
-  statement and expression form the reference shows), `Semantics/` checks a tree the parser read
+  statement and expression form the reference shows; and chapter 21's keywords, each use where a
+  statement stands filled from its template, the section "What the parser fills of a keyword", chapter 22's `parallel` block and chapter 23's `requires` and `ensures`), `Semantics/` checks a tree the parser read
   without an error against the rules of chapters 1 to 3, 5, 6, 8 to 10, the raw forms of 11 and
-  the calls on files of 13 and the hashes of 14 (the section "What the checker reads" below) and says `not supported` to a construct of the
+  the calls on files of 13, the hashes of 14 and, of 21, the grant `keywords` and the names a template reads (J7, J10), and 22's `parallel` block and parallel view and 23's contracts (the section "What the checker reads" below) and says `not supported` to a construct of the
   other chapters, and keeps what it found out, node by node, for a code generator
   (`Semantics/SemanticModel.cs`: the type and constant of every expression, the variable or
   function every name means, the variable every declaration makes, the function every call picks
@@ -154,17 +155,18 @@ so a test cannot move that directory through a child's environment
 `--verbose` stands before or after `--version`, as rustc takes `-v` and `-V` in either order (the
 owner, 2026-10-23).
 
-`kurz build [--release] [--lines] [--cpu name] file.kz [-o output]` builds the program for the machine that
+`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] [--report] [--timings] file.kz [-o output]` builds the program for the machine that
 builds, the test build unless `--release` says otherwise, a release build with the line tables a
 test build has where `--lines` says so (the owner, 2026-10-29, "build, run and exec"), into the
 executable beside the source, named
 after it, `hello.exe` on Windows, or where `-o` says (design record, section 2). It writes over an
-executable that is there, writes nothing on standard output, and exits with 0. A program the
-compiler refuses gets its lines on standard error, one per diagnostic in the order of their lines,
-and no executable, and the command exits with 1:
+executable that is there, writes nothing on standard output but under `--report`, whose lines, one for each `cache`
+declaration, it writes there after a build that succeeded (J16), and under `--timings`, whose lines follow them, and exits with 0. A program the
+compiler refuses gets its lines on standard error, one per diagnostic in the order of their lines, but an
+`asm-refused` line in the order LLVM meets its `asm` (R11), and no executable, and the command exits with 1:
 
-    hello.kz:3: unknown-name: `y` is not declared
-    hello.kz:2: not supported: `s.Chars` as a list (T15)
+    hello.kz:2: assign-immutable: `x` was declared without `mut` (V7)
+    hello.kz:3: unknown-name: no `y` is visible here (V10)
 
 The file is named as the command line gave it. The command grants a program neither `raw` nor
 `native` (R7, R16): a program that needs them is refused with the grant's error. It refuses to
@@ -235,8 +237,8 @@ has, and for a CPU beyond the baseline on a 64-bit Arm machine, where no check i
     error: not supported: `neoverse-v2`, a 64-bit Arm CPU with sets beyond the baseline, which no start check reads (R18)
       help: build without --cpu
 
-`kurz run [--release] [--lines] [--cpu name] file.kz` builds the file as `build` does and runs it, and
-`kurz exec [--release] [--lines] [--cpu name] "program text"` builds its argument and runs it, the argument's lines named
+`kurz run [--release] [--lines] [--cpu name] [--warnings-as-errors] file.kz` builds the file as `build` does and runs it, and
+`kurz exec [--release] [--lines] [--cpu name] [--warnings-as-errors] "program text"` builds its argument and runs it, the argument's lines named
 `exec` in a refusal and in a failure the program reports (`exec:2: unknown-name: ...`,
 `error: overflow at exec:2`) (design record, section 2). Each builds into a place of its own,
 `place-` and 32 hexadecimal digits, under the directory `kurz` in the user's cache directory as
@@ -283,12 +285,53 @@ words (the owner, 2026-10-29, "Keep these words"), the first on Linux and the se
 no child inherits the lock file, they check on Linux alone, reading `/proc`: on Windows nothing
 checks either.
 
+`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>` builds the file's tests in place of its
+top-level code, which does not run, and runs them in a place of its own as `kurz run` runs a program,
+with no word for the program: `--`, an argument and an option after the file are the usage's, since a test reads no
+`args` (Y2, F17, Y11). It writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of the run, for each test, in the order of
+the file, after the lines the test printed, the words of a failed test's crash indented under its
+`FAILED` line, and then the counts, `2 tests: 1 passed, 1 failed`, `1 test:` for one (Y3), and ends with
+0 where every test passed and 1 where one failed (Q4). A program the checker accepts with no test gets
+`error: no test in <file>` and a `help:` line naming the form, and the exit code 1 (Y4, Q6).
+The run takes the seed `--seed` gives, a `ulong` in digits alone, the word after the flag whatever it is,
+or a new one that the command draws from the system's randomness with .NET's `RandomNumberGenerator`
+before the build, and a failed test's line names it; a value that is no `ulong` gets `error: seed (<the
+value>)` and the exit code 1, before the build, and a `--seed` that is the last word gets the usage (Y11).
+A draw the generator refuses gets `error: seed (the system gave no random number)` and the exit code 1,
+before the build (Y11). On Linux a count of threads of 1, `KURZ_THREADS` set to 1 or a process that may
+use one core where it is not set, runs the tests' ready actors first in, first out under any seed (Y11,
+U35); a build for Windows reads no count and takes the seed's order. `CommandTests` holds each of these.
+
+With `--warnings-as-errors`, which `build`, `run`, `exec` and `test` take once among their options, before the file
+or the text, a lint no mark silences fails the build as an error does: its line is written as an error's,
+`hello.kz:3: md5-insecure: <text>`, no program is built, and the command exits with 1 (E8; design record, section
+12, the owner, 2026-12-04, issue 736, comment 7407329705). `CommandTests` holds it on each command.
+
+With `--timings`, which `build` alone takes, once, where it takes `--release`, a build that succeeded writes on standard
+output, after the lines of `--report`, the wall time of each of its seven phases, a line each, then their total, in
+milliseconds with one decimal, the runtime and the standard library in the rows of the program (design record, section 2,
+the owner, 2026-12-03 and 2026-12-11, issue 760, comment 7624032298):
+
+    read 0.4 ms
+    lex 3.1 ms
+    parse 5.2 ms
+    check 20.3 ms
+    emit 15.0 ms
+    compile 210.4 ms
+    link 35.2 ms
+    total 289.6 ms
+
+The total is the sum of the rows as written. Under the flag clang is called twice, the IR to an object in the build's own
+place, which goes with it, then the link; without it the build makes its one call. A build that fails writes its error and
+no time, and a write of the times that fails is ignored. `CommandTests` holds each of these.
+
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
-           kurz build [--release] [--lines] [--cpu <name>] <file.kz> [-o <output>]
-           kurz run [--release] [--lines] [--cpu <name>] <file.kz> [-- <argument>...]
-           kurz exec [--release] [--lines] [--cpu <name>] "<program text>" [-- <argument>...]
+           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]
+           kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
+           kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
            run and exec pass the words after -- to the program
 
 ### Readings the record leaves open to the command
@@ -328,6 +371,9 @@ ask about it.
   `flock`, called directly: .NET's own open of a file takes a `flock` of its own that does not
   wait, under which the maker the record lets wait would fail
   ([a .NET open takes a lock that does not wait](../knowledge/a-dotnet-open-takes-a-lock-that-does-not-wait.md)).
+  A removal on Linux walks the place by descriptors, `openat` with `O_NOFOLLOW`, `fdopendir` and
+  `unlinkat`, so that a directory a program swaps for a link while the removal runs is not followed,
+  and leaves a path of 4096 bytes or more, as a call on a whole path does.
   Pinned by `PlaceTests`.
 - The classes of a CPU are those whose macro clang defines for it, and the classes under `Arm` are
   none, since the compiler builds the intrinsics of x86-64 alone (R18). Its sets beyond the baseline
@@ -367,25 +413,28 @@ both, by its path from the top of the repository (`Build/Runtime.cs`, `Runtime.F
 compiles `std/` with every program as it compiles the runtime. Code in `common/` reaches the functions of the target it is built for as the
 folder `sys`: it writes `use sys` and calls `sys.Write(...)`, and `sys` is that target's directory
 with the directory of the build's architecture read into it (the owner, 2026-10-23, "Rust's sys"),
-a directory this compiler does not read (below). The checker reads `use sys` at the top of a file of
+`runtime/linux/x86-64/` for a build for Linux on x86-64 (below). The checker reads `use sys` at the top of a file of
 `common/`, and a call qualified by `sys` picks among the folder's `pub` functions; a function of the
 folder that is not `pub` is `not-visible` there (F9), and a name the folder does not declare is
 `unknown-name` (V10). `std/` reaches the target's directory as `sys` in the same way, and `common/`
 reaches `std/` as the folder `std`, `use std` and `std.Allocate(...)` (the owner, 2026-10-24, "As built").
 
-`Runtime.CheckEveryTarget` checks the runtime for every target, each folder granted `raw` and
-`native` (R7, R16): the target's directory on its own, then `std/` with it as `sys`, then `common/`
-with it as `sys` and `std/` as `std`. It is also red where a function `common/` or `std/` calls has
-other parameters or another result in one target's directory than in another's, the line naming
-which of the two calls it; a function only its own directory calls can differ freely (record,
-section 2, round 20). A line of `common/` or `std/` that the check for every target reports stands
-once, and one that the check for some targets reports names them, `(in the check for windows)`. The
-compiler reads one file in each of the four directories and no directory inside them: a second file
-of a directory, which section 8 makes one folder, the directory of an architecture inside a
-target's (`runtime/linux/x86-64/`, where round 20 places that code) and a directory inside `std/`
-are `not supported`, and a
-directory of a target it does not know, a directory inside `common/` and a directory of no file are
-refused, each named by its path. The checks and the layout are pinned by `RuntimeTests`, which also
+`Runtime.CheckEveryTarget` checks the runtime for every target on each architecture, Linux and
+Windows each on x86-64 and on 64-bit Arm, each folder granted `raw` and `native` (R7, R16): the
+target's directory with its architecture's read into it, then `std/` with them as `sys`, then
+`common/` with them as `sys` and `std/` as `std`. It is also red where a function `common/` or `std/`
+calls has other parameters or another result in one pair's `sys` than in that of Linux on x86-64, the
+line naming which of the two calls it; a function only its own directory calls can differ freely
+(record, section 2, round 20). A line of `common/` or `std/` that the check for every pair reports
+stands once, and one that the check for some pairs reports names them, a target by its name alone
+where the check for each of its architectures reports it, `(in the check for windows)`, and else the
+pair, `(in the check for windows/arm64)`. The compiler reads one file in each directory of the
+runtime: `common/`, a target's, an architecture's inside a target's (`runtime/linux/x86-64/`,
+`runtime/linux/arm64/`, where round 20 places that code) and `std/`; a name the target's file and its
+architecture's both declare is `redeclared` at the architecture's line. A second file of a directory,
+which section 8 makes one folder, and a directory inside `std/` are `not supported`, and a directory
+of a target or an architecture it does not know, a directory inside an architecture's or inside
+`common/`, and a directory of no file are refused, each named by its path. The checks and the layout are pinned by `RuntimeTests`, which also
 holds what the compiler carries to the files of the tree.
 
 A build checks the runtime for its target and emits it into the program's module, its functions
@@ -393,30 +442,70 @@ under IR names of their own; nothing of it is compiled apart (record, section 2,
 emitted `main` takes the count and the addresses of the process's arguments, as C's `main` does, and
 calls the runtime's `Start` with them, then the program's top level, then `Finish`, which ends
 the process with the exit code 0 through the target's `Exit`, the runtime's one exit (section 6).
+`Environment.Exit(code)` and a top-level `return` with a value call that `Exit` with their code
+instead, and no path goes on after the call (S23, F17).
 `common/` gives what the emitted code calls: `Print`, the text of an integer, of a `char` and of a
 `float` and a `double` (below), the arithmetic, the conversions and the text of a `decimal` (below), the
 text of a duration and of a timestamp (below), the
 joining and the comparison of two strings, the text of a list from the texts of its items,
 `Raise` for an exception of the run-time table and `Throw`, `AllocateString`, the room of a new string in
-a block of `std/` (R15, below), and `Allocate`, which takes its memory
-from the allocator's entry, `std/`'s `Allocate` (record, section 2), and ends the process where the
-entry gives null (the owner, 2026-10-24, "Null, runtime ends it"), as Rust's `GlobalAlloc::alloc`
+a block of `std/` (R15, below), and `Allocate`, `AllocateOwn` and `AllocateIn`, which take their
+memory from the allocator's entry, `std/`'s `Allocate` (record, section 2), the first in the heap the
+entry serves, the second in the thread's own heap and the third in the heap it is given, and end the
+process where the entry gives null (the owner, 2026-10-24, "Null, runtime ends it"), as Rust's `GlobalAlloc::alloc`
 returns null and leaves the end of the process to a caller, which its documentation encourages to
-call `handle_alloc_error`. The entry gives a block of one of fifteen size classes, the powers of two
-from 16 to 262144 bytes: the block of its class freed last, else one carved from the thread's
-memory, which it takes from the system's `Memory` a mebibyte at a time; an allocation of more than
-262144 bytes takes the smallest such block the thread keeps that holds it and takes no more than twice
-its bytes, the headers counted, given out whole, as glibc's `malloc` takes the smallest free chunk that
-holds a large request, else memory of its own from `Memory`, each with a header of 16 bytes in front
-that names the bytes the system gave it (record, section 2: the owner, 2026-10-30, "Keep them, as
-glibc" and "Only if at least half used"). It gives null where the system refuses. `std/`'s
-`Free` takes a block back with the size it was asked for, as Rust's `GlobalAlloc::dealloc` takes
-the layout a block was allocated with: a block of a size class to the front of its class's free
-blocks, where a request of the class takes it first, and a larger one to the front of the blocks the
-thread keeps where they take no more than 32 mebibytes with it, else to the system through the
-target's `Release`; the mebibytes a thread carved from and the blocks it keeps stay its own. `Reallocate` grows a block with
-its bytes, as Rust's `GlobalAlloc::realloc`: one of more than 262144 bytes stays where it is where its
-header names room enough, as a kept block given out whole can, else moves into the smallest kept
+call `handle_alloc_error`. The entry serves a heap (record, section 3): the one the runtime's `Run` sets before each
+switch to an actor's stack and puts back after it, the running actor's, which a waiting call sets
+aside while it waits (`Wait`); the new actor's, while `spawn` runs its constructor and the defaults
+of its body; the heap of a copy's session, from `CopyUse` to `CopyLeft`; else the thread's own, which
+holds what the top-level code allocates and what lives as long as the process ("The runtime"). The
+thread holds the heap the entry serves and that heap's table of free blocks by size class in two words
+of its own, kept true wherever the heap that serves or its table changes (`HeapUse`, `HeapCurrent`,
+`HeapNew`, `HeapReset`, `Heads`), as mimalloc's thread-local `_mi_heap_default` names the heap that
+serves, so that the entry finds the free block of its class by one load of the thread, where it loaded
+the heap set to serve, then the thread's own, then that heap's table, and `Free` takes that table for a
+block of the heap that serves; the entry stays a call at every caller (`Emitter.OutOfLine`), as Rust's
+`__rust_alloc` is a call into the global allocator (the owner, 2026-11-20, issue 157, comment
+7051500158, S4, against the allocator as it stood, an exception to "no row slower beyond noise": eight
+rows of that issue's sweep ran slower by 0.6% to 5.7%, `hex-encode-16mib` and `equal` the most, and
+`hex-decode-64-digits` 9% to 14% faster and `substring` 6% to 7%; with the alignment of loops, S2,
+`parse-decimal` 1.1% to 1.9% slower, the cost of the two together, read as their placement, the owner's
+S6 of 2026-11-23, comment 7095824731, recorded in `kurz-design.md` beside S2; pinned by
+`ListTests.The_heap_the_allocation_entry_serves_and_its_table_are_set_where_either_changes` and
+`ListTests.The_allocation_entry_stays_a_call_where_its_size_is_a_constant`). A heap
+takes its memory in pages, its first page sized to what it holds first, from 256 bytes, each later page
+twice the size of the one before it, up to 65536 bytes, and larger, the smallest power of two that holds
+the block, only where one block needs more (record, section 3: the owner, 2026-11-15, #519, comment
+6902210646, Q6, "Small growing pages"); a page starts with 16 bytes, the page before it and its size,
+and the first page of a heap holds the heap's record, 48 bytes, and its first block behind them. The
+pages are carved from pieces of a mebibyte at an address that is a multiple of a mebibyte, the aligned
+mebibyte of a mapping of 2 mebibytes that the thread takes from the system's `Memory`, as mimalloc
+aligns its segments, the build's own way to the aligned piece, of which the record names no mapping (record, section 3);
+a piece starts with its table, a word for each 256 bytes of it, 32768 bytes in
+all, which names the heap whose page holds those bytes, so that `Free` finds a block's heap by a mask,
+a shift and a load. The entry gives a block of one of fifteen size classes, the powers of two from 16
+to 262144 bytes, of the heap it serves: the block of its class the heap freed last, else one carved
+from the heap's newest page, else from a new page; an allocation of more than 262144 bytes takes the
+smallest such block the thread keeps that holds it and takes no more than twice its bytes, the headers
+counted, given out whole, as glibc's `malloc` takes the smallest free chunk that holds a large request,
+else memory of its own from `Memory`, each with a header of 48 bytes in front that names the bytes the
+system gave it, its heap and its neighbours in its heap's list of such blocks (record, section 2: the
+owner, 2026-10-30, "Keep them, as glibc" and "Only if at least half used"). It gives null where the
+system refuses. `std/`'s `Free` takes a block back with the size it was asked for, as Rust's
+`GlobalAlloc::dealloc` takes the layout a block was allocated with, to the heap it came from,
+whichever heap the entry serves: a block of a size class to the front of its heap's free blocks of its
+class, where a request of the class takes it first, and a larger one off its heap's list and to the
+front of the blocks the thread keeps where they take no more than 32 mebibytes with it, else to the
+system through the target's `Release`. `HeapFree` frees a heap whole, as the end of its actor does
+(record, section 3): its blocks of more than 262144 bytes join the blocks the thread keeps as `Free`
+gives them, and its pages go to the pools of the thread that carved them, one for each size, from which a heap
+that needs a page of that size takes it first: a page of another thread's piece is held by the thread that frees it,
+at most 31 of one owner, the 32nd pushed at once, and pushed with one exchange onto a list of the thread that carved it, which the word at byte
+512 of its piece names (`Freed`, `Given`, which a worker calls too when it parks and the main thread before it sleeps),
+and that thread takes the list into its pools where an allocation finds its pool of a size empty (`Returned`; record,
+section 3, issue 673); the pieces a thread carved and the blocks it keeps stay its own.
+`Reallocate` grows a block with its bytes in the heap it came from, as Rust's `GlobalAlloc::realloc`:
+one of more than 262144 bytes stays where it is where its header names room enough, as a kept block given out whole can, else moves into the smallest kept
 block that holds the grown block and that the grown block takes at least half of, its bytes copied
 and the old block freed (record, section 2: the owner, 2026-11-01, "Kept block first"), else grows
 through the target's `Resize`, which can grow it without a copy, else, and where `Resize` gives null,
@@ -433,6 +522,81 @@ giving null, as a region `VirtualAlloc` reserved cannot grow, and `Random` calli
 `bcryptprimitives.dll`, and false where the library or the call is missing (below). The
 Linux file is the code of 64-bit Linux, where C's `size_t` is 64 bits as `long` is.
 
+A target's directory also gives `PageSize`, `StackNew`, `StackFree`, `StackGuard`, `StackTrim` and
+`StackFirst`, and an architecture's directory `Switch` and `Enter`: the stacks of section 6, on which
+every message runs (the owner, 2026-11-13, #519, comment 6847932993, Q1, "Own stack (Recommended)").
+`StackNew` maps a stack whole with a guard page under it and gives the address of its top, on Linux
+by an `mmap` of the size and a page with no access, then an `mprotect` that opens its top 64 KiB, the
+depth of the trim, the pages past it staying closed with the guard page until a fault in them, which
+the handler tells from one in the guard page by its address, opens them and marks the stack (section 6,
+the owner, 2026-11-13, #519, comment 6855469829, "Close all pages past depth"), and on
+Windows by a `VirtualAlloc` that reserves the size, then commits its top page, and the page under it
+with `PAGE_GUARD`, through which the system grows the stack, as round 17's fiber layout has it, and
+writes into the stack's header the four words of the thread environment block that the switch keeps
+with it, its base, its limit, the deallocation stack and no guaranteed bytes; `StackGuard` sets the
+bounds the handler of a fault reads on Linux, the stack's guard page and its closed pages, before
+each switch to a stack and clears them after the switch back, as section 2 has it, and does nothing
+on Windows, whose switch keeps the stack's limit; `StackTrim` gives back the memory of the pages past
+the depth when a stack goes back to the pool, on Linux where the handler opened them, by a mapping
+with no access and `MAP_FIXED` over them, which gives their memory back as `madvise` with
+`MADV_DONTNEED` would and which the system joins to the guard page, so that the stack is two mappings
+again (section 6, the owner, 2026-11-13, #519, comment 6855469829, and the call, 2026-11-16, comment 6919351399, "Keep MAP_FIXED"), and on Windows where the stack's limit
+lies past the depth, by a `VirtualFree` that decommits them from the base of the reservation, a
+`VirtualAlloc` that sets the page under the depth as the guard page again and the limit moved to the
+depth (section 6, the owner, 2026-11-13, #519, comment 6853074601, the guard page and the limit
+assumed there); `StackFree` gives a stack back, and `StackFirst` runs once on each stack, at that stack's first run (`ActorStart`), on Windows calling
+`SetThreadStackGuarantee` for 0x5000 bytes, as `Start` does for the main thread's stack. A stack's
+header is its top 512 bytes: the save area of the switch, 320 bytes, which holds on Windows the four
+words at 288 to 312, then the actor whose message runs on it, the message, a word that marks its
+first run, the message's chain ID, the reply it waits on, the activation below it on its actor, the
+first and the last message of its side list, the next stack of its thread's pool, its size, and from
+408 its target's words, on Linux the mark of its opened pages and the lowest address of its mapping
+(the owner, 2026-11-15, #519, comment 6892812780, Q1, "Save area at stack base"); the thread's own side is a save area in a
+thread-local static of `common/`. `Switch` is a `naked` function (R12) of each architecture's file
+that stores the registers its calling convention keeps across a call and the stack pointer into the
+save area at its first argument, loads them from the one at its second and goes on where that side
+left off: on System V's x86-64 rsp, rbx, rbp and r12 to r15; on Windows' x64 rsp, rbx, rbp, rdi,
+rsi, r12 to r15, xmm6 to xmm15 and the four words of the thread environment block, read through
+`gs`; on AArch64 sp, x19 to x30, the address it resumes at and d8 to d15, and on Windows on Arm the
+four words through x18, at the offsets of x86-64's block (the owner, 2026-11-15, #519, comment
+6892812780, Q2, "Rust: AArch64 switch now"). `Enter` sets a save area so that the switch to it enters
+a function on a fresh stack with a return address of zero, where an unwinder's walk ends. `common/`'s
+`RunOne` takes the first actor of the run queue and holds it by a compare-exchange of its state word
+that sets RUNNING (`Claimed`), or, where a thread holds it or its constructor runs, sets NOTIFIED and
+leaves it to its holder, which queues it again as it lets go (`LetGo`), or to `ActorBuilt` at the
+constructor's end, and a restart holds it outside the queue by a compare-exchange from a word no thread
+holds (`HeldAlone`), waiting while a take holds it: the first message of an idle actor's inbox starts on
+a stack of its thread's pool, the first call of the side list of an actor that waits starts on another
+above the activation it waits in, and an activation whose reply is set goes on, each by a switch from
+the thread's side, where `ActorStart`, a stack's entry, runs the message and switches back. A stack
+whose message ended goes back to the pool, trimmed, which keeps at most 64 for each thread and gives
+the next one back to the system (section 6, the owner, 2026-11-14, #519, comment 6880404917, Q12);
+the top-level code runs on the thread's own stack, the main thread's, as section 6 has it (the
+owner, 2026-11-14, #519, comment 6880404917, Q11). On Linux a fault on a stack's guard page is a
+`stack-overflow` as one on the main thread's is (below), and a stack the system refuses ends the
+process with `allocation-failed` and the size asked for. `common/`'s copy of a crossing (U12) works
+in the session of a call, nine words in the caller's frame, the ninth the heap the copies go into, the
+receiver's, or none for a `copy` at a call that crosses nothing, which copies every block on a path to a
+class instance and shares by its count only a block that reaches none (`CopyWhole`), since the copies one call makes share
+one memo and a result has one of its own (section 6): the memo, open addressing on a block's address
+and never more than half full, which `CopyFind` reads and `CopyKeep` fills with each block held more
+than once, or every block in a call of more than one copy, its copy and the function that lets go
+of the count the memo takes of the block; the `weak` references of the copies, which `CopyWeak`
+keeps with a weak count of their target; and the copies left, which `CopyLeft` counts down, the
+last pointing each `weak` reference at its target's copy, or at null, and letting go of the memo's
+counts. Each run of a copy names its session first (`CopyUse`), which has the allocation entry serve
+the session's heap until the run's end (`CopyLeft`), since an argument whose call waits
+lets other sessions run between two copies of one call, and `CopyAbort` ends a session whose call
+was left before its last copy. The work list, which `CopyPush` fills with a block, its copy and the
+function that fills the copy, and `CopyNext` empties, the last first, is the thread's own, from the
+thread's own heap (`AllocateOwn`), as the memo and the room of the `weak` references are, grown by doubling and kept for the thread's next copy, since a run runs no program code
+and leaves it empty; so is the list of the copies of maps whose keys reach a class instance, which
+`CopyAfter` fills with a copy and the function that places its entries again, and `CopyAfterNext`
+empties once the work list is empty (section 6, 2026-11-16). `ActorTests` pins the stacks, the guard page,
+the overflow, the refusal, the sizes, the pool, the trim and the registers a switch keeps, `RuntimeTests` the directories
+of the architectures, and `EmitterTests.The_switch_of_every_target_and_architecture_is_assembled_by_clang_for_its_machine`
+that clang assembles each switch for its machine.
+
 The Linux file also gives the calls on files and sockets of chapter 13 (section 12), which the emitted
 code of a program and of `std/`'s reader of requests (W5) calls and nothing of `common/` does, so that the Windows file gives none of
 them (S11). Each takes
@@ -445,9 +609,11 @@ below (S1). `OpenFile` opens close-on-exec, a file it
 creates with the permissions 0666 less the `umask` (S2); `OpenFile` and `ReadFile` call again where a
 signal interrupted them; `WriteFile` calls `Write` again with the rest and returns the bytes written
 before a call that took none (S4); `CloseFile` takes an interrupt for no failure; `FileSize` and
-`FileExists` read `stat` into a page each thread maps at its first use, at the offsets of x86-64's
-`struct stat`; `CreateDirectories` creates the directories above that are missing, as Rust's
-`fs::create_dir_all` does, and `ListDirectory` reads the names `readdir` gives at byte 19 of the GNU C
+`FileExists` read `stat` into a page each thread maps at its first use, at the offsets of the
+architecture's `struct stat`, which agree on `st_size` and `st_mtime`; `CreateDirectories` creates the
+directories above that are missing, as Rust's `fs::create_dir_all` does, reading `st_mode` at the byte
+the architecture's file gives, 24 on x86-64 and 16 on AArch64 (`StatModeAt`, whose result the emitted call of
+`Directory.Create` passes to `CreateDirectories`), and `ListDirectory` reads the names `readdir` gives at byte 19 of the GNU C
 library's `struct dirent` (S8). `Listen` and `Connect` take an address as `CPath` copies it, read
 its port after its last `:` and its host by `inet_pton` where it is a literal of IPv4, or of IPv6 inside
 `[` and `]` with a scope id in digits after a `%` and a port without a `+`, as Rust's parse of a socket
@@ -462,31 +628,39 @@ it and takes `EISCONN`; `Accept` calls `accept4` close-on-exec, again where a si
 socket is opened close-on-exec (S9). A read, a write and `Connect` on a socket wait at most 5 seconds where
 the program sets no other time, `DefaultBound` being the one definition of the 5 seconds (S9). `Connect`, and
 `ConnectWithin`, its second form, connect as Rust's `connect_timeout` does: the socket opened with
-`SOCK_NONBLOCK`, made blocking again by `ioctl` with `FIONBIO`, and a connection in progress waited for by
-`poll` in whole milliseconds, cut down and at least 1, until a deadline of the monotonic clock, after which the
+`SOCK_NONBLOCK`, which it keeps (S10), and a connection in progress waited for in the poller (`WaitReady`, in the
+item of a call on a socket that would block), until a deadline of the monotonic clock, after which the
 call fails with -4100, `TimedOut` with the number 0, as Rust's gives no error of the system. The deadline is set
 once the addresses are known, after the lookup of a name, which it does not bound, as Rust's `connect` leaves
 `getaddrinfo`, and holds over every address tried, one bound over the addresses of a name, whose cost is that a
 first address that never answers spends the whole bound, and the later addresses are not tried (section 12). A stream `Connect`
 made and one `Accept` gave get `SO_RCVTIMEO` and `SO_SNDTIMEO` of 5 seconds, two calls of `setsockopt` for each
 stream; a listener gets neither, so that `Accept` waits without a bound until `SetAcceptTimeout` sets its `SO_RCVTIMEO`,
-which bounds an `accept` (socket(7)), and the stream it gives is set explicitly, since Linux copies a listener's options to the sockets it accepts. `SetTimeout` sets either option,
+and the stream it gives is set explicitly, since Linux copies a listener's options to the sockets it accepts. The options
+bound no call on a socket that does not block (socket(7)): they hold the time, which each wait in the poller reads back by
+`getsockopt` as its bound (`SocketBound`), no bound where they are zeros, rounded up to the tick of the kernel's `HZ`, in
+which Linux keeps them. `SetTimeout` sets either option,
 for a stream's two setters and a listener's alike, as Rust's `set_timeout` does: a time of zero or below is -4097, `InvalidInput`; a bound is the whole seconds and
 the microseconds cut from the rest, a positive time that comes to no microsecond raised to 1, and no bound the
 `timeval` of zeros. Rust also bounds the seconds by `time_t::MAX`, which is not written here: a `duration` of 64
 bits in nanoseconds holds at most about 292 years, far below it. A stream's read and write and a listener's `Accept` take their kind
-from `SocketErrorKind`, which gives `TimedOut` for `EAGAIN`, with which a blocking socket's call returns when its time
-runs out, the number staying the system's 11; every other `EAGAIN` keeps `WouldBlock`. The bound holds for each
-system call, as Rust's `SO_RCVTIMEO` and `SO_SNDTIMEO` do: a `Write` of many bytes waits at most the bound for
+from `SocketErrorKind`, which gives `TimedOut` for `EAGAIN`, -11, which the wait in the poller gives where the bound
+passed first, the number a blocking socket's call gives when its time runs out, 11; every other `EAGAIN` keeps
+`WouldBlock`. The bound holds for each wait of a system call, as Rust's `SO_RCVTIMEO` and `SO_SNDTIMEO` do: a `Write` of many bytes waits at most the bound for
 each piece the system takes, as Rust's `write_all` does, and can take longer in all. `ShutdownWrite` calls `shutdown` with
 `SHUT_WR` (1) and keeps the descriptor, so that the stream still reads, and gives the system's answer as it is: a second
 call passes, and one on a stream whose peer reset the connection fails with `ENOTCONN`, 107, `NotConnected`.
 `SetNoDelay` sets `TCP_NODELAY` (1) at the level `IPPROTO_TCP` (6), the stream's member that only `std/`'s checker
 resolves, for the writer of a streamed response (W11), as Kestrel sets it on every connection: a small write then goes
 out at once, and not after the peer's acknowledgement of the one before.
-`LockWait` puts the thread to sleep on a file's lock word while it holds
-the value given, and `LockWake` wakes one thread that sleeps on it, each by the `futex` call through `syscall`,
-as Rust's `futex_wait` and `futex_wake` do (S16). `std/` gives the room a read makes in a list of bytes before it,
+`LockWait` puts the thread to sleep on a lock word, a file's or one of the runtime's, while it holds
+the value given, and `LockWake` wakes one thread that sleeps on it, each by the `futex` call through `syscall`
+(S16): the wait by `FUTEX_WAIT_PRIVATE` (128), where Rust's `futex_wait` waits by
+`FUTEX_WAIT_BITSET` with `FUTEX_PRIVATE_FLAG` and a bitset of every bit, and the wake by `FUTEX_WAKE_PRIVATE` (129),
+as Rust's `futex_wake` does (Rust's operations as `library/std/src/sys/sync/futex/unix.rs` of Rust 1.100.0 gives them, read on
+2026-11-19); each Linux architecture's file gives the two with the number of
+`futex` there, 202 on x86-64, and 98 on AArch64, where 202 is `accept`, and the Windows runtime waits by
+`WaitOnAddress` and wakes by `WakeByAddressSingle`, as Rust's futex does there. `std/` gives the room a read makes in a list of bytes before it,
 `BytesReserve`, `BytesPiece`, `BytesEnd` and `BytesAdded`, and `ListClear` (S3, S6, M9), and the
 block of a map, its growth and the hash of its keys (M9, below).
 
@@ -547,10 +721,20 @@ the units read off with `BigInteger`, and that of 4000 timestamps and the edges 
 
 The error lines are the record's (section 6): `error: <id> at <file>:<n>` for an exception of the
 run-time table, the file named as the command line gave it, and `error: thrown at <file>:<n>:` for
-a `throw`, with the thrown value's text on the line below it. A `print` passes its file and its line
+a `throw`, with the thrown value's text on the line below it, the text of the instance's own class for an
+instance thrown as a class or an interface with no `Text()`, or the name of the instance's own class where that class's chain declares none (O7). A `print` passes its file and its line
 to `Print`, which raises `print-failed` there where the system refuses the write or a write takes
 no byte, as Rust's `write_all` fails on a write of zero bytes, in every build (the owner,
-2026-10-23, "Caller passes it"). An allocation the system refuses ends the process with
+2026-10-23, "Caller passes it"), but for error 9 on Linux: there a write the system fails with error
+9 counts as written instead (`WriteOut`), as Rust's `handle_ebadf` reads it for its `Stdout` and
+`Stderr` (the owner, 2026-11-11, "Success, as Rust"; Linux alone is assumed), and the runtime's
+`Start` first opens `/dev/null` in the place of a descriptor 0, 1 or 2 the caller closed, as Rust's
+`sanitize_standard_fds` does (the owner,
+2026-11-11, "0, 1, 2 as Rust"): `Standard` finds it closed by `fcntl` with `F_GETFD` and takes
+`/dev/null` by `open` or `dup` (the owner, 2026-11-11, "Three fcntl, as built"), and ends the process
+by `abort` where neither can be had (assumed, as Rust's). An `eprint` passes the same to `Print`, with standard error in place of
+standard output; where its write failed, the report of the error goes to standard error too and is
+dropped where that write is refused or takes no byte, and the process ends with the code 1 (A17). An allocation the system refuses ends the process with
 `error: allocation-failed (<n> bytes)`, the size asked for, and no place (the owner, 2026-10-23, "Id +
 size"), for a string's block the 16 bytes of its counts among them (section 4, as for any allocation). A
 thread's first map on a system that gives no randomness for the keys of its hash ends the process with
@@ -568,7 +752,15 @@ pinned clang compiles unoptimised, at `-O0`, in a test build, as Cargo's `dev` p
 `-O2` in a release build (the owner, 2026-10-29, "As Rust's dev profile, -O0"), every function of which
 it aligns at 64 bytes through LLVM's `-align-all-functions=6`, where LLVM, and rustc with it, aligns one
 at 16 (the owner, 2026-11-02, issue 156, comment 6580739215; pinned by
-`ClangTests.A_release_build_aligns_every_function_at_64_bytes_and_a_test_build_leaves_llvms_alignment`), and links with the C
+`ClangTests.A_release_build_aligns_every_function_at_64_bytes_and_a_test_build_leaves_llvms_alignment`),
+and the head of every loop at 64 bytes through clang's `-falign-loops=64`, which reaches IR, where LLVM
+aligns one at 16 on x86-64 and leaves it unaligned on 64-bit Arm (the owner, 2026-11-20, issue 157,
+comment 7051500158, S2, against leaving the loops to LLVM, an exception to "no row slower beyond noise"
+as the alignment of functions is: the Cyrillic rows of `ToLower` and `ToUpper` ran 16.1% faster, and 42
+of the 102 rows of that issue's sweep slower beyond the band of two copies of a build, by up to 12.2%, in
+a larger binary; measured with the build of the option, five rows slower beyond the noise of S3 in two
+runs and 10.3% to 13.6% more text in each program of that sweep; pinned by
+`ClangTests.A_release_build_aligns_every_loop_at_64_bytes_and_a_test_build_leaves_llvms_alignment`), and links with the C
 library as the platform links it, on Linux its math library `libm` with it, as Rust's standard
 library links it through its `libc` crate (checked 2026-10-29: the `libc` crate's `src/unix/mod.rs`,
 which links `m` beside `c` on Linux), whose `fmod` an unoptimised `%` of a `double` calls, and with the
@@ -632,12 +824,19 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `index-out-of-range` where it reaches outside the string, read first, and else `not-char-boundary` where its start or
   then its end falls on a byte of the form 10xxxxxx, the runtime's `NotCharBoundary` writing the position on the line
   below the error line, as Rust's `&s[a..b]` reads a cut (X2, X10); an integer type's `Parse(s)`, which the standard
-  library's `ParseInteger` reads in C#'s Integer style, checking each digit against the type's range before it adds it,
-  as Rust's `from_str_radix` checks its multiplication, and reading a byte the form does not take before the range, as
-  C#'s `Parse` does, and whose case `ParseError` writes the words of its kind (X7); `double.Parse(s)` and `float.Parse(s)`,
+  library's `ParseInteger` reads in C#'s Integer style, adding the first 19 digits with no check, which a `ulong`
+  holds, as Rust's `from_str_radix` adds unchecked where the count of the digits proves that the type holds them, and
+  holding the number to the type's range once after them, then checking each digit past them against the range before
+  it adds it, as Rust checks its multiplication where the count does not prove it, and reading a byte the form does not
+  take before the range, as C#'s `Parse` does, and whose case `ParseError` writes the words of its kind (X7); `double.Parse(s)` and `float.Parse(s)`,
   which the standard library's `ParseDouble` and `ParseFloat` read as Rust's `parse` reads an `f64` and an `f32`, the
-  digits scanned once, then Clinger's fast path, Eisel-Lemire's with the 128-bit powers of five the emitter computes
-  as fast_float's table holds them and writes into the program once, `parse.fives`, and the slow path over at most 768
+  digits read 8 at a time, as Rust's `try_parse_digits` reads them, with .NET's `,` among those before the point, and
+  past 19 significant digits, counted from the first digit that is not 0, the first 19 read again, as Rust's
+  `parse_partial_number` reads them again, but 8 at a time where Rust reads one at a time, where fewer than 19
+  significant digits stand before the point only the fraction's digits that make up the 19, added to the sum the first read made of those
+  before it, and where a `,` stands among 19 or more before the point one at a time, then Clinger's fast path, Eisel-Lemire's with the 128-bit powers of five the emitter computes
+  as fast_float's table holds them and writes into the program once, `parse.fives`, and its count of leading zeros LLVM's
+  `ctlz`, into which the emitter turns a call of std's `LeadingZeros` (issue 694), and the slow path over at most 768
   digits in a buffer the emitter's helper `parse.double` or `parse.float` takes on the stack, the result the nearest
   value, ties to the even one, with .NET's forms but a NUL after the number, which is `invalid digit`, as Rust reads
   it (X7); `decimal.Parse(s)`,
@@ -678,6 +877,26 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   data type every file sees, and the text of a value is a literal of its name (A4); a value named
   `From` or `Number` is the value where no call follows `Plan.From` and where `Number` follows the
   type's name (D20);
+- `flags` (D13, D17, D19): a set is an `i32` that holds the bits of its names, each name's bit 1, 2, 4
+  and so on in their order or the number its declaration writes, the 31 bits below the sign at most;
+  a declaration's names are counted before their numbers are read, then whether a number is a
+  constant, then a constant's type and range, then its bit, a negative number being no bit (D19, the
+  owner, 2026-11-11, "Constant first"); a name may be `From`, `Number` or `Has`, as an
+  enum's value may be `From` or `Number` (D20, a proposed reading of D19), while a call on the type by
+  any name other than `From`, `Access.Has(x)` and `Access.Number(...)` among them, is `unknown-name`
+  whatever names it declares (D19, the owner, 2026-11-11, issue 452); `|`, `&` and `^` are the bit operations, `~` flips
+  the bits and keeps those of the type's names (D17, assumed there), `Has(flag)` tests that the set
+  holds every bit of `flag`, `.Number` is the set
+  itself, `Access.From(n)` is the set where `n` holds no bit that no name has, the sign's among them,
+  so that `From(0)` is `Access.None`, and the case `Invalid` where it holds one; the text of a set is
+  its names in the order of the declaration with ` | ` between them, written in one block as an
+  interpolation writes its pieces, or `None` (A13); two sets of one type are equal when their bits are,
+  one compare of the two `i32`s, a set is the key of a map, hashed by its bits widened to a word, and a
+  field of a `data` value that `==` compares and a map hashes, and `<`, `<=`, `>` and `>=` on two sets,
+  a sort by a set, and `==` and `!=` on sets of two types or on a set and another value are
+  `type-mismatch` (D13, the owner, 2026-11-11, issue 452); a `flags` type's
+  kind for `T.Kind` is `TypeKind.Enum`, since C#'s `[Flags]` type is an enum (T33, the owner,
+  2026-11-11, issue 452);
 - variables, assignments, functions with their defaults and arguments by name (D11), `mut`
   parameters given a variable (M7), and a generic function once per list of type arguments it is
   called with (T19, T27); a call in a generic function's body whose type argument holds a type
@@ -750,18 +969,49 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   fraction, 3.5 to 3, where ties to even give 4 (every other unit is an even count of nanoseconds, so
   its whole units keep the parity the fraction's rounding picked), each raising `overflow` in every
   build where the time leaves the range, NaN and an infinity among them;
+- the count of a duration (T39): `d.TotalSeconds` and its siblings, one for each unit of `duration.FromX`,
+  the nanoseconds converted to a `double` and divided by the unit's, and `d.WholeNanoseconds`, the `i64`
+  itself; a `longduration`'s 128 bits are rounded to the nearest `double` of 64-bit conversions, the
+  magnitude shifted until it fits 64 bits with bit 0 set where the shift dropped a bit that is not zero,
+  so that no target needs the runtime library's `__floattidf`; `d / 1ms` and `long(d)` stay `type-mismatch`, with a help line
+  that names the members (the diagnostic's own help line, which N9's call sets too);
 - a reading of the monotonic clock, an `instant` (T36), as the `i64` of its nanoseconds: the difference
   of two readings a `duration`, a reading plus or less a narrow duration a reading, each raising
   `overflow` in every build where it leaves the range, the comparisons, a field, a map's key and its
   text, a duration's (S25);
 - `if`, `while`, `for` over a range, which raises `reversed-range-at-run-time` (C8), `break`,
-  `continue` and `return` (chapter 10), and `throw` of a value (O6);
+  `continue` and `return` (chapter 10), `loop` and its `break v`, whose value goes into a slot of the
+  loop's type before the jump lets go of the body's temporaries and variables, as an arm's value goes into a
+  `match`'s, a `break v` out of a guarded block being `not supported` (C11), a `break` or a `continue` with a
+  label, which leaves the loops inside the one it names as a `return` leaves them (C12), and `throw` of a value (O6);
 - `data` types and their values, made with defaults and arguments by name (D1, D2, D8, D11), their
   fields (D14), `with` (D5), an assignment into a path, its value first (M4), each `mut` member of a list or a map
   at the end of one, `Add`, `Clear`, `Remove`, `list[i] = value` and `map[key] = value` (M5, M9), a value of a
   derived type where its base is required (D6, D7), `==` field by field, a `float` or a `double` field as C#'s `Equals`
   compares it, NaN equal to NaN (D3), and never equal across types (D3, D15), and their
-  text, a generic type's under the name its declaration gives (A3);
+  text, a generic type's under the name its declaration gives (A3), or the `Text()` its body declares (A5);
+  the methods of a body, each a function of the module whose first parameter is the value, the place of
+  the variable or the path that holds it for a `mut` method, as Rust passes `&mut self`, and the value
+  itself for another, borrowed as an argument is, as Rust's `&self` borrows it (D16, M5, M7): one read
+  from an item of a list is kept by its list, so that a `mut` argument of the call that changes the list is
+  `changed-while-held` (M7), and the place of a `mut` receiver inside an instance's block is kept by the read
+  of that instance, whose count holds the block to the end of the statement (K2), so that a method that
+  replaces the field holding the instance writes into a block still alive; a new value as the receiver, a
+  construction or the result of a call, is a temporary of its statement (K7); a `mut` method on a value of a
+  map meets the map's nullable read first, which is `nullable-unchecked` (N2); the fields of a body, after
+  the primary constructor's in the value, each computed by its initializer, a function of the module whose
+  one parameter is the value being made, borrowed, whose fields above it are set, at each construction, `T.Make`
+  among them, and again at each `with`, whose copy lets go of the values a block's slots of the body held
+  (D16), one without `pub` read inside its type alone (F9), and one without `mut` assigned by nothing else;
+  a body in a relation of inheritance (D16, section 4): the value of a derived type holds each type's fields
+  of the primary constructor and of the body together, the base's first, and a construction computes the
+  derived type's fields of the body first and each base's after, in a class's order; a `virtual` method
+  called on a block of a type from which a type that overrides it derives is a helper that branches on the
+  number of the type the block holds to the nearest override, as Rust matches an enum, and the block's text
+  and a `with` on it branch the same way, the `with`'s copy keeping the type the block holds and computing
+  that type's fields of the body again; a `virtual` method of a type that derives from none and from which
+  none derives is called as any method of the type, which nothing overrides, and an `override` in any type
+  without a base overrides nothing, `override-without-virtual`, as in a class without a base (D16, K7);
 - classes (chapter 7): an instance is the address of its block, as Rust's `Rc<T>` is the address of its
   `RcBox` (section 3): the count of the references that hold it, the count of the weak ones, one for all
   the strong ones together, then the fields in their order (K1); construction with defaults and
@@ -773,7 +1023,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   held by a field of an instance, and an item or an entry written into one (M4, M5, M9); a method, a function of the module whose first parameter is
   the instance, `this`, borrowed from the caller as a parameter is (K7); a read of a property, `b.Count` or `Count` inside its
   class, the call of its method, whose result is a temporary of its statement, as a call's is (K7); the text of an instance, which
-  its `Text()` gives (A5); a class some class derives from (K6), whose reference is two words, the
+  its `Text()` gives (A5), or at a `throw` where its class has none the text of the instance's own class, or its name where
+  that class's chain declares none, both read off the table where a class derives from its type (O7); a class some class derives from (K6), whose reference is two words, the
   address of the instance's block and the table of the instance's class, as Rust lays out
   `Rc<dyn Trait>`, while the reference to a class nothing derives from, a derived one among them, stays
   the address alone, and no block holds a table; the table, one constant per class, holds the release of
@@ -807,7 +1058,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   a derived class a function that makes the pair `this` is from the address; an instance given where an
   interface is expected takes that table, a constant where its static type is a class nothing derives
   from, and else read from the table the reference holds, in the slot of the interface; a call through an interface calls its slot with the address,
-  the text of such a value is its `Text()` through its slot (A10), and `==` and a key compare and hash it
+  the text of such a value is its `Text()` through its slot (A10), or at a `throw` where the interface declares
+  none the text of the instance's own class, or its name where that class's chain declares none, the class
+  found by comparing the table with each implementing class's table for the interface (O7), and `==` and a key compare and hash it
   as through a reference that holds a table (K13); an arm of a class over a value of an interface or of a
   class some class derives from tests the class of the instance (C4, O5, K6): a comparison of the table
   for the interface with the arm's class's where that class has no base and no derived class, else of the
@@ -821,15 +1074,237 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   (comment 6748445211); an arm of an interface over a case that is another interface compares the
   instance's table for that interface with the one of each class of the program that implements both,
   and its name holds the pair of the address and that class's table for the arm's interface (C4, O5, comment
-  6748445211, "Test at run time, as C#"). The
+  6748445211, "Test at run time, as C#"); a `match` over a `closed` type whose arms take each of its direct
+  descendants tests them as any arms of classes, of `data` types or of actors, and after the last arm nothing runs,
+  since the checker refuses a value of the `closed` type itself, and an `else` after a call whose arms take a `closed`
+  case so leaves the function with it no more (K21); the methods of an `impl` block of a `closed` interface fill its class's
+  table for the interface as the class's own methods would, and an arm of an interface that extends a `closed` one tests the
+  instance as an arm of an interface over another interface does (K21). The
   counting is below;
+- actors (chapter 19), on the one thread the runtime runs, as tokio's `current_thread` runtime runs
+  its tasks ("What the emitter does not emit" names what of section 6 this does not build): `spawn`
+  constructs the state as an instance of the actor's body is constructed, both its counts at one (K1,
+  K7), in the first block of the actor's own heap, which the runtime's `ActorHeapNew` makes and
+  `ActorNew` fills, the actor's record in the 144 bytes in front of it, the build's own layout, which no rule of the record names, as a string's block stands in front of its bytes, a multiple of 16 so that the state keeps
+  the alignment of the allocator's block, as Rust's `ArcInner` pads its counts to what it holds, a
+  `Vector128` field's 16 among it: the queue of many senders its messages are put on and the queue its
+  blocks are posted on, 24 bytes each, an intrusive queue of many producers and one consumer (not checked at source),
+  which a sender appends to by one atomic swap of its end and a release store of the link and which the
+  thread that holds the actor moves into the inbox and the side list of the activation that waits in the
+  message's chain, the blocks to the front of the inbox, at its take, at `Ready`, at its crash's fall and at its
+  end, and which a child's thread moves on its supervisor, with no hold of it, where the child's crash escalates
+  through the supervisor (`Fall`) or ends it as the crash's taker (`EndActor`), as the list of what holds only
+  while one thread runs every program names that move (U35; the runtime's `Pushed`, `Popped`, `Moved`; section 6), the name of its type and two words the emitted code holds (U2),
+  whether it runs, waits for its restart or ended (U19, U22), an `int`,
+  and beside it the actor's state word, an `int` reached only through `AtomicInt` (R19), whose bits say
+  whether a thread holds the actor (RUNNING), whether an entry of it stands in the run queue (QUEUED),
+  whether a take found it held and left the entry to its holder (NOTIFIED), whether its constructor
+  runs (BUILDING) and whether it ends after its current message, which the end of its supervisor sets by one
+  atomic `or` before it acts on the actor under its hold (ENDING; the runtime's `EndChildren`), as tokio's
+  task state keeps RUNNING and NOTIFIED bits (not checked at source), the
+  block of its restart, which its supervisor's heap holds, null where it does not restart (U22), its
+  supervisor, null for the top-level code (U13), its heap, the index of its slot in the runtime's
+  table of the process (below), the size of the stack its messages run on, 2 MiB or what its
+  `stack` clause sets (U1), the actor's number, the first and the last
+  message of its inbox, the actor after it in the run queue, and the activation at the top of its
+  stacks, the one that runs or waits, none while it is idle and none while its constructor runs,
+  which runs inside `spawn` and whose defaults read neither `this` nor its methods (K7), while the
+  state word's BUILDING marks it, so that no message starts before its `spawn` returns, the block of a
+  child's crash posted while the constructor waits among them (U17, U28), and the life of the record
+  marks it, so that a crash passed up into an actor whose constructor runs at its `spawn` goes on to its spawner (U25, U3). The number
+  counts the actors of every type from 1, in the order `ActorNew` makes them, by one relaxed atomic add (U2). The reference is
+  two words, 16 bytes, the index of the actor's slot in the runtime's table of the process and the
+  actor's number, which nothing counts (section 6, the owner, 2026-11-16, comment 6919351399, "Erlang:
+  id + generation"; the two words assumed there): a slot holds the address of the state and the
+  number, the end of an actor clears the number from its slot and frees its heap whole, its first page
+  with it, the next `spawn` takes the slot freed last again, and a call or a `send` through a reference
+  whose number its slot no longer holds finds no actor and raises `actor-gone` at its line (the
+  runtime's `Lookup`, `ActorHeap` and `Enqueue`; U6, U20); the table's pages double from 64 slots and
+  never move (assumed in section 6), their directory made once, by the first take of a slot under the table's
+  lock, in the own heap of that take's thread, the main thread's while one thread runs every program (U35), and
+  never moved, grown or freed while the process runs, so that a lookup with no lock finds it made, since an index
+  it reads was given by a take after the directory was stored (inferred). The table is taken and freed
+  under a lock of its own and looked up with none, by three loads with acquire, the number, the state and the
+  number again, against the stores with release of `SlotTake` and `SlotFree` (section 6). The words the threads
+  share are one block the runtime's `Start` makes, or the first `spawn` where the system refused it there
+  (`Shared`): the locks of the streams of `print` and of the log, of the
+  table of slots, of the queue of the pauses and of the blocks the top-level code's wait runs, each of Rust's
+  futex shape (`library/std/src/sys/sync/mutex/futex.rs`, not checked at source: a compare-exchange from 0 to 1, a spin, a swap of 2
+  and a sleep on the word while it holds 2, a swap of 0 and a wake where it found 2), the count of the actors
+  and the table of every block's message, made there once; a `print` writes its line whole under its stream's
+  lock, and a log line under the lock of standard error. Of the state the threads share, these are read to hold
+  on any number of threads, a reading that no run on more than one thread checks (inferred): the lock word (`Lock`,
+  `LockTried`, `LockSpun`, `Unlock`), whose model in `ModelTests` takes every interleaving of three threads on one
+  lock; the lock of the table of slots and its lookup with none (`SlotTake`, `SlotFree`, `SlotsUsed`, `Lookup`),
+  whose model takes every interleaving of a lookup of each of two actors while a third thread frees the first's
+  slot and takes it for the second, but for the life of the table's directory and pages; and the futex's wait and wake
+  (`sys.LockWait`, `sys.LockWake`), the wake as Rust's `futex_wake` and the wait by `FUTEX_WAIT_PRIVATE`, where
+  Rust's waits by `FUTEX_WAIT_BITSET` (`library/std/src/sys/sync/futex/unix.rs` of Rust 1.100.0, read on 2026-11-19: on
+  Linux `futex_wait` calls `futex` with `libc::FUTEX_WAIT_BITSET | libc::FUTEX_PRIVATE_FLAG` and `!0u32`, "A full bitmask,
+  to make it behave like a regular FUTEX_WAIT", and `futex_wake` with `libc::FUTEX_WAKE | libc::FUTEX_PRIVATE_FLAG` and 1,
+  which is `FUTEX_WAKE_PRIVATE`). The models' moves are
+  sequentially consistent, so that no model checks the orders of the atomic operations: they are the ones the
+  runtime's source writes, each of which `EmitterTests` holds to one instruction of the IR of that order
+  (`An_atomic_member_with_its_order_written_is_one_llvm_instruction_of_that_order_aligned_to_its_word`). These hold only while one thread runs every program (U35), each a reading of the code that no run on
+  more than one thread checks (inferred): the run queue,
+  a plain `static mut` (`Queue`, `RunOne`); the life of the table's directory and pages, each made in the own
+  heap of the thread whose take made it, the main thread's (`SlotTake`, `Lookup`); the life of an actor a sender
+  reads by a plain load after its push
+  (`Enqueue`, `Post`); the queues of a supervisor the thread does not hold, moved where a child's crash
+  escalates through it or ends it (`Moved` in `Fall` and `EndActor`); the reads that find a supervisor's
+  children with no hold, the ENDING bit set before the child's hold, and the siblings of a crashed child held
+  in no one order (`EndChildren`); the gap between a restart's take off the queue of the pauses and its hold
+  (`PauseEnded`, `Restart`); a block for the top-level code posted with no wake, which the main thread finds at
+  its wait's following turn (`Post`); the make of the words the threads share by the first `spawn`, where the
+  system refused them at the start, with no lock (`Shared`); the log line of a block's decision, which reads the child's record, the
+  return of the stack it raised on and the free of the block's message, made before the child's hold
+  (`Decided`); and the plain stores that clear the table's slots at the end of the process (`EndActors`).
+  `==` of two references
+  compares their numbers, a reference's hash as a map's key is its number's, `this` as a value inside
+  an actor is the reference its record holds (U2, U10), and the runtime's `ActorText` makes the text of
+  a reference from its number, the name of the actor's type, `#` and its number, `Counter#1`, all three
+  as before the end of an actor that ended (U2; assumed in section 6). A `spawn` past the largest `long`
+  ends the process with `allocation-failed`, naming the bytes of the actor's record and its state (U2;
+  assumed in section 6). The constructor and the defaults of
+  the body run inside `spawn`, so that what they print comes before what the spawner prints after it
+  (U3). A call through a reference, a `send` and a `send` of the actor's own method (U11) make a
+  message, one block of the receiver's heap, as actix packs a message and the sender of its reply into one
+  envelope: the message after it in its list, the function that runs it, the reply, none after
+  `send`, the chain ID, 16 bytes, and the arguments, each with a count of its own; the runtime's
+  `Enqueue` stamps the chain, a new one in the top-level code, drawn from the thread's generator, and
+  the running message's inside a message (section 6), and puts a call that waits, of the chain that
+  the actor's top activation waits in, at the end of that activation's side list, and every other
+  message at the end of the inbox, a `send` of the chain among them, and wakes the actor (`Wake`):
+  one atomic `or` sets QUEUED in its state word, and where the mark was clear the actor goes to the
+  end of the run queue, so that an inbox keeps the order its messages were sent in
+  (U5, U15, U17). The function of a method's messages, made at its first use and named outside the
+  program's functions, so that a trace leaves its frame out with the runtime's, calls the method on
+  the state, lets go of the arguments, so that a crash in that release, an overflow of the actor's
+  stack among it, finds the reply still on the message and is answered `callee crashed` (U20), takes
+  the reply off the message by the runtime's `ReplyTaken`,
+  one atomic swap that leaves null there, so that of it and the crash of the waiter's actor, which
+  unhooks the reply by the same swap, exactly one owns the reply, as tokio's `oneshot` decides
+  between its two ends by one word (not checked at source), and where it owns the reply moves the
+  result beside it and calls the runtime's `Replied`, which reads the reply's waiter, then stores the
+  reply's word with release, then wakes the actor where the activation that waits on it is its top,
+  as tokio's `oneshot` stores its value and wakes its receiver, lets go of the method's own result
+  once the reply is set, so that no code whose fault is the actor's crash stands between the swap and
+  `Replied`, and frees the message. An argument of a message or of `spawn` crosses as the type of its parameter says,
+  where it is evaluated, before a later argument's call that waits can change what it reads, and a
+  result crosses before it moves beside the reply, while the method's count of it still holds it
+  (U12): a value that holds a block is copied deep into the receiver's heap, the actor's or, for a
+  result, the caller's, which the reply names, by its type's copy function, every block it reaches
+  copied, a string's bytes among them, which no program tells from a block shared by its count
+  (section 6: the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share big unbuilt"),
+  a function value with the values its lambda captures, and an instance of a
+  derived class through the copy slot of its class's table, slot 5, so that an instance held as its base arrives as its own class; a block whose count
+  says it is held more than once, or any block in a call of more than one copy, where a later
+  argument may reach it by a path that holds no count of it, is looked up in the memo of the call's
+  session, which the copies of all its arguments share and a result has of its own, so that two
+  paths to one block, in one argument or in two, arrive as two paths to one copy (Q2), and once the
+  call's last copy is made each `weak` reference in its copies points at the copy of its target
+  where they hold that target, and is null otherwise, with its weak count taken there (Q3), so that
+  the call reads each copy after its last, or makes it in the place its callee reads, a restart's
+  kept arguments and a message a crash copies among them, and a `weak` reference an argument holds
+  in its own bytes, a `weak T?` or a field of a plain `data` value, is pointed too. The
+  session is zero from the function's start, begun at the call where it makes more than one copy,
+  and ended by the region's end, or a jump out of it, where a case a later argument propagates left
+  the call before its last copy (section 6). `copy` before an argument of any other call copies the
+  same way, the copy a temporary the call reads and its statement lets go of (Q6). The copy walks a
+  work list and never recurses ("The runtime"). `ActorTests` pins a chain of a million links copied,
+  10,000 references to one instance arriving as references to one copy, a weak parent link pointing
+  at the copy, a `weak` reference an argument holds in its own bytes pointing at its copy at a
+  restart and in a message a crash copies, and the allocations equal to the frees; the line `actor-crossing-fenced` of
+  `ListTests` a field's list copied before a later argument's wait replaces it, the memo, the weak
+  fix-up, a result copied from a field, and two arguments of one message that reach one instance
+  arriving as one copy across a later argument's wait whose chain crosses a result; the cases
+  `corpus/actors/copy-two-arguments.kz`, `copy-two-at-call.kz`, `copy-weak-across-arguments.kz`,
+  `copy-weak-argument.kz` and `copy-weak-at-call.kz` the memo of a call, `copy-left-to-right.kz` the order, `copy-memo-keeps-block.kz` a block the memo
+  holds living to the call's last copy and `copy-left-early.kz` a call left before it, whose copies
+  the call had not read yet are let go of (`ActorTests`, by the count of blocks, and, issue 569, by the
+  count and by the order of the frees for a construction, a plain call and a function value's call,
+  and by the count alone for a parameter written `move`, whose slot takes its copy); and
+  `corpus/actors/copy-derived.kz` an instance of a derived class held as its base. The copy of a map whose
+  keys reach a class instance is the copy of its block's bytes, with its source's hash and keys, each key
+  and each value copied in its slot, and then each entry placed again under its copied key's hash, by
+  identity or by content as the key's class compares, by the helper a lookup past the bound rehashes with,
+  once the run's work list is empty, since a key's hash reads the fields of the instances it reaches and a
+  copy the memo gave can still wait there to be filled (`CopyAfter`; section 6, the owner, 2026-11-16, #519,
+  comment 6923513534, "Rehash each key (Recommended)"); it compares no two keys, placing its entries again
+  allocates nothing (`MapRehashMark`, `MapRehashPlace`), and it runs no program code, since a key's hash is the
+  one the map's type takes, built from the fields its class compares. `corpus/actors/copy-map-instance-keys.kz` sends maps
+  keyed by instances that compare by identity and by content, one of whose keys the memo gives before its
+  fields are filled, and finds each copied key in the receiver's map, at a message, after `move` at a
+  message, which copies the moved map into the receiver's heap by the same copy, and after `copy` at a
+  plain call.
+  A `move` before an argument of a call that crosses nothing copies nothing and, of a value whose
+  place it empties, changes no count (U12): a variable's value leaves its place, which is stored null, or a string of no block, the count
+  it held going to the parameter written `move` the argument fills, which its function owns and lets go of where it
+  leaves, a lambda's too where the type of the function value called writes `move` there, whose call hands the argument
+  over as a direct call does (issue 587); the item of a loop that takes its list leaves its place in the list the same way where the
+  place has an empty value, an address or a string, an item of another type staying there, counted
+  once more, and the release of a list of an item type such a loop takes, read from every unit's model before the first
+  helper is built, tests each item for null, so that the list lets go of every item it still holds
+  and of no moved one; a value of another type, inline, a fat class reference or a function value, is counted once more. A
+  place a `move` names is let go of through a test for null, at its scope's end and where an
+  assignment replaces it, as rustc keeps a drop flag, and a message's function lets go of no
+  argument of a parameter written `move`, which the method owns. A `move` into a message or a `spawn`
+  copies the value into the receiver's heap, in the call's session, as an argument with no word
+  crosses, a function value with a copy of its lambda's environment, and lets go of the moved value,
+  which frees it (section 6). A function value whose parameter is
+  not written `move` where its type writes it, and a loop that takes a list of `weak` references,
+  are the emitter's `not supported`. `ActorTests` pins a moved instance whose copy the receiver changes and
+  keeps, a moved lambda whose environment the receiver's heap holds, a `move` into an actor that copies into its heap and frees the original where `copy` frees
+  nothing, and the allocations equal
+  to the frees on a branch, in a loop that takes its list, after a reassignment and through a
+  parameter written `move`; the line `actor-move-fenced` of `ListTests` a branch, a loop that takes
+  its list, a variable moved and assigned again in a loop, and a parameter written `move` left by a
+  `return` or moved on; and the calls of a function value whose type writes `move` at a parameter, given a new value, a moved
+  variable, a loop's item, an inline `data` value, a copy, the first of two copies and a lambda that moves its parameter on,
+  and left by an argument after the `move`, `ActorTests` by the count of blocks and the line `value-move-fenced` of `ListTests` under the
+  fence (issue 587).
+  A call that waits (U4), wherever it stands, passes a reply in its own frame, the
+  one-shot slot of section 6, an `int` word, the activation that waits on it and the result, whose
+  waiter the runtime's `ReplyWaiter` stores before `Enqueue` queues the message, so that whoever
+  answers finds it, and its file and line to the runtime's `Wait`, which loads the word with acquire:
+  in the top-level code it runs the first actor of the run queue ("The runtime"),
+  in a loop until the word is set, as tokio's `block_on` runs its queue until its future is ready, so
+  that a call behind any count of messages takes the stack of one, and ends the process with
+  `deadlock` at the call's line where the queue is empty, no restart's pause runs and the word is not set
+  (U18, U42), or at the line of a call that an actor's start keeps out where one closes the loop, a place
+  `Enqueue` stores in that call's reply (U22, U52), the first place's in source order where more than one closes it
+  (`KeptSorted`), with a line `kept out at <file>:<n>` for each further place under the error line, a place with the
+  count of its calls where more than one, at most 10 such lines and then `... and K more` (`KeptLines`,
+  `DeadlockKept`), and with `call-timeout` there once its deadline passes (U36); inside a
+  message it parks the activation, switching to the thread's side until the word is set or a timer of the
+  thread, the timers kept in the order of their deadlines, wakes it at its deadline (U37, U38), on one thread the timer
+  storing the clock of its turn in a call's reply with no answer, so that a result set after that turn is `call-timeout`
+  at the wait (`Fire`; U36, U38; the owner, 2026-12-11, issue 39, comment 7618949822), and the scheduler drops
+  a message whose deadline passed before it starts it, its reply's word set to 4 (`ActorTests`).
+  `ModelTests` explores every interleaving of two and three threads over a transcription of the state
+  word's protocol and the reply's into C#, as loom explores a Rust test's (not checked at source), each
+  move naming the runtime's function it transcribes, which a test holds to `runtime/common/runtime.kz`,
+  and finds no lost wake, no two owners of a reply, no two threads holding one actor and no message
+  while its constructor runs, and with the deadlines no lost wake of a drop or of a timer and no reply read or
+  kept among the timers once its frame was gone, and each of these in a model broken so; `EmitterTests` holds the orders
+  of the atomic operations in the IR, which one thread does not show;
 - unions (D9), whose tag is the number of the case's type in the program, as wide as the largest
-  number among the cases needs (section 5, round 19), their text, the text of the case's value
+  number among the cases needs (section 5, round 19), a data type's number that of its name, as the IR names it, so
+  that a built-in type the runtime's files see as one symbol and a program's as another, `IoError` or `ExitError`,
+  has one number, and a union the runtime gives, as `CommandOutput` does (S18), holds the tags the program reads, their text, the text of the case's value
   (A4), `==` on a field of one, by the case and its value (D3), a call whose result is one, kept
   whole (O4) or used where its success is required, with its other cases passed on to the caller
   (O1, O2), a success case without a value (O10), `match` with arms of a type, of a value and
-  `else` (C4, C9, O8), postfix `else` after a call (O5) and after a loop over a file's lines (S16), and `throw` of a data value and the bare
+  `else` (C4, C9, O8), `else v` among them, whose name holds the cases no arm before it took, the payload of the one case left or a
+  union of the cases left made by the tag, with a count of its own in a `match` and the count of the call's result in a postfix `else`
+  (C9, O5; issue 706), postfix `else` after a call (O5) and after a loop over a file's lines (S16), and `throw` of a data value and the bare
   `throw` of an arm of `else`, which throws the case that reached it (O7);
+- named unions (D22 to D24), laid out as the union of their cases is, a case's tag the number of its type, so that a
+  value of a case goes in and a passed-on case goes into a named union that a union lists by the same conversion as into a
+  union written with `|`, a named union being one case of a union that lists it, whose payload is the named union's value,
+  and a `match` on its arm's value reaching its cases; its text and `==` those of its case (A4, D3); a method of its body a
+  function whose first parameter is the union's value, `this`, called as a method of a `data` body is (D16); and a
+  `T?` of one that union with `null` beside it, the named union one case there;
 - nullable types (N1): `T?` is the union `T | null`, laid out as every union is, its `null` a case
   of no size, `{}` in the IR, whose value is `zeroinitializer` and whose text is `null` (A4), and a
   `T?` of a list or of a data type laid out as a block is the address alone, its `null` an address no
@@ -848,7 +1323,12 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   of its type (N3); `==` with a nullable side is `false` for one `null` and `true` for two, `!=` the
   reverse, and both compare the values otherwise (N10); `a ?? b` runs `b` only where `a` is null, and a chain of
   `?.` and `?[` reads each member and item only where the value before it is not null, the index of
-  `?[` among it, each a value of its own that takes a count of what it read, and of a `weak` item its read (N4, N5, R3); a `T?` of a
+  `?[` among it, each a value of its own that takes a count of what it read, and of a `weak` item its read (N4, N5, R3); a call
+  there runs with its arguments only where the value before it is not null, on that value's case, and one that changes its
+  receiver tests the place the chain names, a variable, a path of fields, an item of a list or an entry of a map, without a
+  count of its value, and changes it where it is, a block other values hold copied first, as `Add` copies it (N5, M3); a path
+  of fields through the chain's value, `cfg?.Items.Add(1)`, is the field's place in the value without its `null`, and in a
+  test's branch that knows the value not null the same call writes that place (N3, N5, M5); a `T?` of a
   type parameter that a nullable type fills is that type, as `Substitute` flattens a union (N11);
 - lists (M9): `List<T>()`, `Bytes()` and the type `Bytes`, the second name of `List<byte>`, which a
   message names so (section 4, the owner, 2026-10-29, "Bytes = List<byte>"), `Add`, `Count`, `list[i]`,
@@ -877,7 +1357,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   items of a list, a list of one-byte items through the standard library's `Find`, as a string, a list
   of 64 bytes or more of an integer type of 2, 4 or 8 bytes or of `char`s through its `FindShort`,
   `FindInt` and `FindLong`, 16 bytes at a time where the CPU has SSE2 (R18), and a run of other items at
-  each position in turn, as Rust's `windows`; `AddRange(collection)`, which
+  each position in turn, as Rust's `windows`; `Contains(item)`, a `bool`, whether `IndexOf(item)`'s
+  search finds a position (X14); `AddRange(collection)`, which
   reads its argument first and holds it with a count of its own while the list makes room for all of its
   items at once, as Rust's `extend_from_slice`, so that `xs.AddRange(xs)` appends in the block's room, or
   grows the block, where only the list and the argument hold it, as Rust's `extend_from_within`, else
@@ -919,7 +1400,15 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   of `double` items of eight shapes, runs that rise and that fall among them, of up to 64,000 items and
   one of 1,100,000, and over lists of `decimal` items whose equal values print apart; and the quicksorts
   of both sorts to lists McIlroy's adversary built against their pivots, which reach the heapsort and
-  the driftsort they fall back on;
+  the driftsort they fall back on; and the queries `Select`, `ForEach`, `Any`, `All`, `Sum`, `Min`, `Max`,
+  `Aggregate` and `OrderBy` (X12), each a helper of the list's type and of what its function gives, which
+  holds the list with a count of its own across the calls, so that a function that changes it through an
+  instance leaves its change standing and every call is made over the items as they were read (X12,
+  assumed), `Any` and `All` ending at the item that decides; `Sum` emitted in the function of its call, so
+  that its `overflow` names the call's line, a `float` list added in a `double`; `Min` and `Max` ordered as
+  `Sort` orders, of equal ones the first; `Aggregate` holding the value so far with a count of its own;
+  and `OrderBy` a new list that holds the block of the one called on, sorted by `SortBy`'s helper, which
+  copies that block before it moves an item (M3);
 - list literals (M11): `[1, 2, 3]` and `[]`, read as a call of one function `List<T> Of<T>(T a, T b, T c)`, so
   that the list type where one stands, a parameter's among them, reaches the items as a parameter's type
   reaches a call's literals and lambdas, and where none stands the items infer `T` as T27 infers it (section
@@ -1030,12 +1519,15 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   one order in every run of one build (M10), and a block takes its keys with it;
   the Linux runtime's `Random` takes them as Rust's standard library takes the seed of a `HashMap`
   (`library/std/src/sys/pal/unix/rand.rs`, checked at the tag 1.82.0): `getrandom` with
-  `GRND_INSECURE`, `GRND_NONBLOCK` for the rest of the process where the kernel refuses that flag with
-  `EINVAL`, the call made again for the bytes left and where `EINTR` interrupted it, and
+  `GRND_INSECURE`, `GRND_NONBLOCK` where the kernel refuses that flag with `EINVAL`, for the rest of the
+  thread, where Rust's holds for the rest of the process, the call made again for the bytes left and where `EINTR` interrupted it, and
   `/dev/urandom`, opened with `O_CLOEXEC` at its first read and kept open, where the system refuses
-  `getrandom` with `ENOSYS` or `EPERM`, the process keeping to the file from then on, or where the
-  pool is not ready, `EAGAIN`; the two flags and the descriptor are plain `static mut`s where Rust
-  keeps `AtomicBool`s and a `OnceLock`, Kurz having no atomic form, and the runtime runs one thread.
+  `getrandom` with `ENOSYS` or `EPERM`, the thread keeping to the file from then on, or where the
+  pool is not ready, `EAGAIN`; the two flags and the descriptor are `thread static mut`s where Rust
+  keeps `AtomicBool`s and a `OnceLock`, each thread finding the kernel's answer and opening the file for itself,
+  since an atomic view takes the address of its word (R19) and the runtime's code takes the address of no
+  static (R10, R13) (assumed: each thread's own, as the `rand` crate's `ThreadRng` is one per thread, not
+  checked at source).
   Where Rust panics, with any other error of `getrandom`, an open or a read of the file that fails or
   a file that ends first, `Random` gives false and the first write into the thread's first map ends
   the program with `random-failed` before it takes a block (M9; the owner, 2026-10-30, "End with an
@@ -1098,7 +1590,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   room the list has, else 8192 bytes more, no more than the largest `int` of items leaves, while a read
   gives bytes; a list full at that size, or that holds the largest `int` of items, reads one byte more,
   none being the end of the file, and one added after room for it, which past the limit raises
-  `allocation-failed` (S6). `FileTests` pins what no case can: 200 opens of a
+  `allocation-failed` (S6); `File.ReadAllLines` is `std/`'s `FileReadAllLines`, which reads the file with
+  `File.ReadAll`, makes its bytes a string by `string.FromUtf8`, steps over a byte order mark at the start and
+  cuts a new string for each line at `\r\n`, `\n` and a lone `\r` (S29), and the emitter calls it with the
+  path, as it calls `RegexNew`. `FileTests` pins what no case can: 200 opens of a
   file, and the files and directories the calls on a path open for themselves, under a limit of 32
   descriptors, and the same files all held, which reach the limit; a close through a copy; a read,
   a pull, a write, an `Accept` and each setter that a close through another holder meets in flight, which the IR of the program
@@ -1113,7 +1608,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   file the system names no size for; files of 1 to 1048579 bytes read without their list grown, under
   a library that ends the process where a read would grow one, and read whole where the size the
   system names is 3 bytes short, 3 bytes long or a failure; a file whose room a system that refuses
-  more than a mebibyte refuses, one of more bytes than a list holds whose room it refuses, and one
+  more than 2 mebibytes, the mapping of a piece, refuses, one of more bytes than a list holds whose room it refuses, and one
   whose room it gives; the room of the list a whole read gives,
   under a library that ends the process where an `Add` would grow one; a read and a write in
   the wrong direction; the modes under two masks; the close-on-exec flag the system shows; a directory
@@ -1121,6 +1616,118 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   longer than two reads and a last `\r` with no `\n`; a pull and a read after a close; a close in the block of a loop over its lines, which releases the
   descriptor at once, as `F_GETFD` shows, and the pull after it, the system's error 9; an assignment to the file in the block of a
   loop over its lines; and the refusal for Windows, at a call and at such a loop;
+- standard input (S22), in a build for Linux: `Stdin` is a handle of the layout above that the module holds, made with the program
+  and never freed or closed, its descriptor 0, its path `<stdin>`, which its `IoError` names, and the one reader that every read of
+  the process goes through: `Stdin.Read` reads as a file's `Read` does, `for line in Stdin.Lines()` pulls as a loop over a file's
+  lines does, and `Stdin.ReadLine()` pulls one line through the same helper, `null` where none is left, so that each goes on where
+  the one before it stopped; `Stdin.ReadAll()` takes, under the lock, the bytes the buffer holds and then reads the descriptor to
+  its end, with room for 8192 more bytes made before each read; each is a call in flight. A read that gives the system's error 9,
+  of a descriptor 0 open for writing alone, gives the end of the input (`EndAtClosedStdin`), as Rust's `handle_ebadf` does; a
+  descriptor 0 the caller closed is `/dev/null` from the start (`Standard`), which reads as empty. Where the
+  read of `ReadAll` fails otherwise, the bytes it took go back to the reader's buffer from its start (`KeepRest`), made again with
+  room for them where it has less, and the handle keeps that room after a handle's fields, so that the next one frees it with its
+  size. The module declares the handle where a file of the program calls a member of `Stdin`, and a build for Windows says
+  `not supported` to each such call and loop. `StdinTests` pins what no case can: lines given on standard input and read across a
+  loop, `ReadLine`, `Read` and `ReadAll`; a line that is not UTF-8; a descriptor 0 open for writing alone, and a directory, whose read fails; a
+  `ReadAll` whose stream is reset after a line and more, which `python3` puts on descriptor 0, the `python3` of the image the
+  `gates` job runs in, which no file pins (HAZARD #15); a closed descriptor 0, 1 or 2, which a file the program opens does not
+  take; a `print` and an `eprint` whose write fails with error 9; and the refusal for Windows. The suite runs every program with an empty pipe
+  whose writing end is closed as its standard input (`Processes.Capture`), as chapter 0 runs a case;
+- running a program (S17 to S21), in a build for Linux: a `Command` is the block of a list of strings, the program and then
+  three strings for each member in the order of its calls, its tag and its two values, which `CommandAdd` of `runtime/common/`
+  appends through a `mut` list. A member takes over the result of the member before it in a chain, which no other value holds,
+  and changes it in place, and `cmd = cmd.Arg(x)` appends to the variable itself, its members' arguments read before the first
+  append; a command another value holds is copied by the first `Add`, as a list a write finds shared is (M3), so that it stays as
+  it was (section 12, the owner, 2026-11-01, P1). The checker holds a borrowed argument unchanged across its own call alone
+  (M7), so in `cmd = cmd.Arg(s).Arg(Take(mut s))` each argument of a member before the last is counted for the statement, since
+  an argument of a later member can give its place another block (the line `command-chain-fenced` of `ListTests`); an argument
+  that changes the variable itself, `cmd = cmd.Arg(Reset(mut cmd))`, is `changed-while-held`, since a `Command` is not copied
+  (M7, a row of `CheckerTests`), so the command the members are appended to is the one read before the arguments.
+  `Output()` and `Status()` call `CommandOutput` and `CommandStatus` of the Linux file, which apply the members in their order,
+  the later one winning, refuse a NUL byte in the program, an argument, any directory `Dir` was given and the environment the
+  child gets before any call of the system, lay out the arguments, the environment and the places the program is looked up in,
+  from the `PATH` the child gets (S21), which comes from the environment the program started with, as the rest of the child's
+  environment does, so that native code that changes the program's own environment changes neither, in one region mapped before
+  the `fork`, so that the child allocates nothing, move a descriptor they open below 3, which the system gives where the
+  program's own native code closed one of its streams (the start opens `/dev/null` in place of one closed before it), to 3 or
+  above, and start the child with `fork` and `execve`: the child takes back the default action of `SIGPIPE`, takes its three
+  streams with `dup2`, marks every other descriptor close-on-exec with `close_range`, or, where the system refuses that call,
+  with `fcntl` on each descriptor up to the soft limit of open files, changes its directory with `chdir` and tries each place
+  in turn as `execvp` does, a directory that refuses the program passed over, and writes a failure to the program through a
+  pipe that its `execve` closes, as Rust's `Command` does. `Output()` reads standard output and standard error under `poll` as
+  they fill, each to its end, as Rust's `output()` does, so that a process the child leaves behind holding a pipe holds the
+  call too, up to the bound of `Timeout(d)`; a read that fails ends the call with an `IoError` named by the program, once both
+  pipes are closed and the child waited for, under its bound where it has one, whatever status the child ends with (S18),
+  where Rust's `output()` panics; a pipe the
+  call does not read is closed at once (S19). `Input(bytes)` appends the tag `b` and the input as a string, `Input(text)` the
+  text's UTF-8 bytes so (`CommandInputText`), each byte above 127
+  as the two bytes of its code point, as Latin-1 reads it, since a string holds UTF-8 alone (R15); with it standard input is a
+  pipe whose end the program makes non-blocking and writes under the same `poll`, in pieces decoded into a second buffer, so
+  that neither side waits on a full pipe, as Python's `communicate` writes it, and closes after the last byte; a child that ends
+  before it read the whole input leaves the rest unwritten (`EPIPE`), and `Input` beside a member `Stdin` is `InvalidInput`
+  before any call of the system (S19). `Timeout(d)` appends the tag `t` and its nanoseconds; with it the call takes its
+  bound from the start the child's report says, held at the largest `long`, polls the child's end beside its pipes through a
+  descriptor `pidfd_open` gives, killing the child and giving the system's error where the system refuses it, and where the bound passes, a bound of 0 or below at the first look, closes the pipes unread; a
+  child still running is killed with `SIGKILL` and the call gives `TimedOut` with the program as its path, while a child that
+  ended gives its own status, the child's end deciding (S20), a last `poll` at the bound looking for that end. `Output()` and
+  `Status()` wait for the child on every path. `Spawn()` calls `CommandSpawn`, which starts the child as they do, the program's
+  three streams its default, as Rust's `spawn()` gives them, keeps the program's end of each piped stream and gives back the
+  child's number, those ends and the deadline of its bound; `Input` beside `Spawn()` is `InvalidInput` before any call of the
+  system (S19). A `ChildProcess` is a counted block of 72 bytes, as a file's handle is: its count, the handle of each piped
+  stream or null, each a `File` whose path is the program, the program, and the state `ChildWait`, `ChildWaitWithOutput` and
+  `ChildKill` read and write, the child's number, whether it was waited for, at its end or at its bound, the deadline and the
+  status `waitpid` gave. Its last holder lets go of the handles, each of which closes its pipe at its own last holder (S5), and
+  neither waits for the child nor kills it (S19). `Wait()` and `WaitWithOutput()` close the program's end of a piped standard
+  input first, as Rust's `wait` drops `stdin`, and wait under the bound through the same `poll` as `Output()` (`Drive` of the
+  Linux file), the pipes read with no close at their ends, since the program's `File` holds them; `WaitWithOutput()` takes the
+  bytes a `File` read ahead (S24) first, and a read that fails ends it at once with that `IoError`, under a bound as without
+  one, the pipes left open and no child waited for or killed; a wait that gives an `IoError`, that read's or `TimedOut`, gives
+  what it gathered of each pipe, the bytes its `File` read ahead first, back to that `File`'s buffer, which is made again with
+  more room than its 8 KiB where they need it, so that a later read takes them before the rest of the pipe. The wait never
+  waits on a reader's lock: at each wake of its poll `Drive` tries each lock it does not hold yet through the emitter's
+  `try.reader`, which it gets as a C function (R17), the runtime's code reaching the lock through none of R19's types, and which reads the bytes ahead only once it
+  took the lock; a pipe is polled from the wake that took its lock, the next wake comes within 4 ms while another holder holds
+  one, and the emitter lets go of each lock the runtime took once the bytes are taken or given back, so that `Timeout(d)`
+  bounds the whole call and a read through the `File` on another thread waits for the call only while the call holds its lock
+  (S19, the owner's "Try the lock inside the poll"). Once the child ended, a lock another holder holds is tried once more at the
+  wake that follows and then no more, its pipe left to that holder, so that the call gives the child's status with a bound and
+  without one; the child's end is polled through a descriptor of its process (`pidfd_open`) with a bound or without one,
+  so that a child with no pipe parks its actor in the poller to its end (S10), and where the system refuses one to a wait with
+  no bound with `ENOSYS` the wait looks at the child (`waitid`, which leaves it to be waited for) at each wake while a lock is
+  held elsewhere and waits for it after its pipes in `waitpid`, in a job of the pool of threads for blocking calls (`ChildWaited`,
+  the job's kind 4) made once the call gave its mapping back, so that the thread that runs its actor stays free, while any other
+  failure of the descriptor ends the wait with it, `Output()`'s and `Status()`'s child killed and waited for as at a bound
+  (§12: the owner, 2026-11-28, issue 39, comment 7240793758), and a look
+  the system refuses ends the
+  wait with the system's error at once, the child left to a later `Wait()` or `Kill()` and the bytes read given back, as a
+  read that failed ends it (S19, the owner's "Child's end decides"; S20). The call is in flight on each pipe's `File` (S5) from before the runtime's call
+  until it let go of the lock, so that a `Close` through another holder meanwhile leaves the descriptor open to it. The wake
+  within 4 ms, each lock held until the bytes are taken or given back, the bytes ahead read under the lock, the output's lock
+  tried before the error's, the last try after the child's end, how that end is seen with a bound and without one, what a refused look gives, the call in
+  flight on each `File` and the order of the bytes
+  given back are among S19's assumed readings. A later wait after one that waited for the child gives the first one's
+  status, or `TimedOut` again, and one after a `WaitWithOutput()` whose read failed waits for the child, which that call left to
+  a later `Wait()` or `Kill()` (S19, the owner's "Error, no wait"), and `Kill()` sends
+  `SIGKILL` to a child not yet waited for alone, whose number the system cannot have given away. The result is a
+  union the runtime makes, whose tags are the program's (D9, above); `ExitError`'s text is `ExitErrorText` of
+  `runtime/common/`. `Command`, `Stdio`, `ExitStatus`, `ProcessOutput`, `ExitError` and `ChildProcess` are names every file sees, so that a
+  file's own declaration of one is `redeclared` (V9). A build for Windows says `not supported` at the first call on a command,
+  where the build stops. `ChildTests` pins what no case can: a chain and `cmd = cmd.Arg(x)` built with no copy, under a runtime
+  whose copy of a list fails; both pipes filled past what a pipe holds; the environment a child gets; the places a program is
+  looked up in; the path of a start that fails, and a second `Dir` that replaces the first; a NUL byte in each string the child
+  gets and in a replaced directory, and none in a variable taken away; a read of the output that fails, under a runtime whose
+  read fails, and the call's close of both pipes, and of the input's, and its wait for the child after it; a lookup where the program's native code
+  cleared its environment; the descriptors a child gets, also under a runtime whose `close_range` the system does not have; its
+  standard input where the program's native code closed its own; the streams of `Status()` and those `Output()` does not read; a
+  bound that passes, of 0 and below among them, and one that passes after a read of the output failed, whose `IoError` stays
+  the call's error, as where the child ends before it; a kill at the bound that reaches the child alone, a process it started
+  living on; two bounds, the later holding; a bound where the system refuses `pidfd_open`; a child that ends before its bound, the largest bound among them, and one whose
+  pipe a process it left behind holds past the bound; every byte of an input and its end, an input given as a string, the rest of an input a child did not
+  read, an input that holds the call to its bound, and `Input` beside a `Stdin` member; a spawned child's status for every wait,
+  its pipes read from where the program stopped, its piped input closed by the wait, a wait with output whose read fails, `Kill()` before and after the wait, its
+  bound under the wait, a child let go of whose pipe the program still reads, a copy of a child and a command spawned again, and
+  a write through a pipe whose child ended or that the program closed; the refusal for Windows; and a use of a command or a
+  child outside its members and a declaration of one of its names;
 - the command line, the environment and the clocks (S13 to S15, S25), in a build for Linux: `args` is a
   slot of `kz.main`, the list `Arguments` fills from the second argument on before the first
   statement of a top-level code that names `args`, and `Environment.Args()` the list from the first
@@ -1136,6 +1743,87 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   a variable set, empty, not set, not UTF-8 and of a name that is empty or holds `=` or a NUL byte,
   the clock against the test's, the time of a file and of a directory at both edges of a
   `timestamp`, and the refusal for Windows;
+- the exit code (S23, F17), in a build for Linux and for Windows: `Environment.Exit(code)` and a `return` with an `int` among
+  the top-level statements call the target's `Exit` with the code, on Linux the C library's `_exit`, which runs none of its
+  handlers, on Windows `ExitProcess`, which takes the code's 32 bits, read through a pointer so that no conversion checks a
+  negative one, and the block ends there; the code is held to `int` as anywhere an `int` is required, a narrower integer widened (T23), a wider
+  one `narrowing-conversion` (T7), a `uint` `sign-mix` (T23) and a value of any other type `type-mismatch` (T1), each
+  refusal at the line of the value (E1). `ProcessTests` pins what no case can, since a case that expects output ends with 0: the code
+  from the top level and from a function, the low 8 bits of 256, 257 and -1 and on Windows their 32 bits, a narrower integer
+  widened, a bare `return`, the lines printed before the end and none after it, the refusals, and a build for Windows of either
+  form, made on any machine;
+- a wait for a time (S28), in a build for Linux: `Environment.Sleep(d)` calls the runtime's `Slept` with the nanoseconds,
+  which returns at once for zero or less; inside a message the activation parks on a block of its heap shaped as a reply
+  that is never set, among the thread's timers, which its header names with no message, so that a fall takes it off the
+  timers and waits for no answer, and the calls of its chain run above it; the top-level code runs the loop of its wait
+  on a call to the deadline (`RootLoop`), which, with nothing left to run, sleeps to the first timer or the deadline, and
+  so does that wait where an actor sleeps among the timers (`Sleeping`), where it raised `deadlock` before; a build for
+  Windows says `not supported`, as for `instant.Now`;
+- `advance d` in a test (Y10), in a build for Linux: the emitted code reads the duration, raises `advance-negative` at the
+  statement for one of less than zero, and calls the runtime's `Advance`, which adds it to the clock's offset `ahead`,
+  refuses a sum that would move the wall clock or the monotonic clock past the range of a `long`, which the emitted code
+  raises as `overflow` at the statement, and parks the test's activation among the timers to the moved clock (`Park`, which
+  `Slept` parks through too), after every timer whose deadline is not later, so that the timers and the restarts' pauses
+  the moved clock passed fire at the turn of `RootLoop` after it, the timers in the order of their deadlines, and the
+  actors they woke run before the test goes on. `PauseClock` and the time of a crash's log line add `ahead`; the program's
+  `instant.Now` and `timestamp.Now`, and so the time of a log call, add it through the runtime's `Ahead` in a build of
+  `kurz test` alone, `--release` among them, while every other build reads the system's clock directly and stores nothing
+  to `ahead`, a global the optimiser folds to 0 there (`EmitterTests`); `TestEnded` sets it back to 0. A socket's bound is
+  a deadline among the timers, as a sleep's is (`SocketWaited`, in the item of a call on a socket that would block), which
+  `advance` passes; a child process's wait waits in the poller where the scheduler hands calls (`ManyWaited`), each turn
+  of it under a deadline among the timers, which `advance` passes, and `Drive` reads the bound of the child's run (S20)
+  from the system's monotonic clock after each turn, so that `advance` ends a turn of the wait and does not shorten that
+  bound, and elsewhere in `poll`, whose timeout `advance` does not reach; a build for Windows says `not supported`,
+  as for `instant.Now`;
+- a call on a socket that would block (S10), in a build for Linux: every socket is opened with `SOCK_NONBLOCK` and stays so,
+  a read, a write, an `Accept` and a connect in progress are tried first, and one that fails with `EAGAIN` on a socket, which
+  `getsockopt` tells from a file or a pipe that keeps its `EAGAIN` (`Ready`), waits through the
+  waiter that `Start` puts into the page of the thread at 200 (`Waiter`), `SocketWaited`. Its block, shaped as a sleep's whose
+  word the event sets, holds the descriptor plus one at 40, the next wait of the same descriptor at 48 and its events at 56: the
+  waits of a descriptor stand in one list (`WaitsOf`), and its one registration in the process's one `epoll`, with
+  `EPOLLONESHOT` (`PollAdd`, `EPOLL_CTL_MOD` first and `EPOLL_CTL_ADD` where it has none), carries the descriptor as its data and
+  the events of every wait in the list (`Interest`), as Tokio's `ScheduledIo` keeps the readers and the writers of one
+  registration apart. An event ends each wait whose events it gives, or every wait at `EPOLLERR` or `EPOLLHUP`, and the
+  registration is armed again for the waits left, or taken out where none is (`Polled`, `Rearm`). Inside a message
+  the activation parks on its wait among the timers, to the bound that `SocketBound` reads back from the socket's
+  `SO_RCVTIMEO` or `SO_SNDTIMEO`, so that the calls of its chain run above it and a fall takes the wait out of its list
+  (`Fall`, `Unwait`), and the top-level code runs `RootLoop` to the event or the bound. 1 makes the call again; a bound that
+  passed first, where `poll` with no wait finds the descriptor not ready either (`ReadyNow`), as Tokio's `timeout` polls its
+  future before its timer, gives -11, `TimedOut` with the number 11, the wait taken out of its list; and a connect in progress,
+  whose bound is `ConnectWithin`'s deadline, turns it into -4100, `TimedOut` with the number 0
+  (`Connected`). A failure of `epoll_wait` but `EINTR`, which is made again, ends every wait in the poller with it, as the
+  call's `IoError` of the system's kind and number (`Fail`, S1). While a registration waits (`polled`), the scheduler that has
+  nothing to run waits in `epoll_wait` to the first timer, in whole milliseconds rounded up (`IdleWait`, `Polled`), a scheduler
+  that never runs out of work reads the poller with no wait at every 61st turn, as Tokio's `event_interval` (`RunTurn`), and
+  `RootLoop` raises no `deadlock`. The poller is made before the first socket (`Poller`), so that it takes the same descriptor
+  in every run, and a child of a `fork` drops it at the fork (`Forked`, by `pthread_atfork`), since one `epoll` that two
+  processes wait on gives either one's event to the other; with no poller `PollWait` sleeps the time it was asked for and
+  gives no event, so that a child's scheduler waits on its timers. The offset of the event's data is the architecture's
+  (`EpollDataAt`): 4 in x86-64's packed `struct epoll_event`, 8 in AArch64's. A thread whose page holds no waiter waits in
+  `poll` (`Blocked`); a build for Windows gives no call on a socket (S11), and its runtime's functions of the poller are stubs;
+- the pool of threads for blocking calls (S10; issue 661), in a build for Linux: an opening, a read and a write of a file or a
+  pipe, a read of standard input among them, is handed to the pool as a job where the thread's page holds the waiter `Start`
+  puts in at 208 (`BlockingWaiter`), the descriptor is no socket the runtime made (`Mark`, `Socketed`), and `BlockingOffloads`
+  says so: always inside a message, and for the top-level code only where something else is left to run (a queued actor, a
+  timer, a wait in the poller or on the pool, a restart's pause or a child's block), since otherwise nothing could run while it
+  waits. The job (`Handing`) is mapped with the call's bytes or its path at 64, the bytes copied in before a write and out after
+  a read, so that a crash of the actor frees nothing a thread of the pool writes. The scheduler's side (`BlockingWaited`) arms
+  the pool's `eventfd` in the poller, queues the job (`Submit`) and parks as a socket's wait does, its block holding -1 at 40 and
+  the job at 48, counted in `polled`; a thread of the pool (`PoolThread`) makes the call with the code a thread with no waiter
+  runs (`JobRun`), puts the job among the jobs done and adds 1 to the `eventfd`, whose event the scheduler takes (`Polled`,
+  `PoolDrain`): each job's wait ends with 1, or the job is given back where its actor fell (`Fall`, `JobDropped`, which closes
+  the descriptor an opening gave). The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
+  stack, and ends one that waited 10 seconds idle, Tokio's defaults, under a mutex and a condition of the C library; where the
+  system refuses a thread and no thread of the pool runs, the process ends with `error: thread-refused (1)`. A child of a `fork`
+  drops the pool (`Forked`), and the scheduler takes the event of the pool's `eventfd` only while that descriptor is the pool's
+  (`PoolHeld`), so that a descriptor of the child that took its number reaches its own waits. The wait for a child and its
+  output (`Drive`, `ChildPolled`) waits in the poller instead, where
+  the thread's page holds the waiter `Start` puts in at 224 (`ManyWaiter`) and `BlockingOffloads` says so, as Go's `os/exec`
+  reads a child's pipes through its netpoller: each of the child's pipes and its descriptor (`pidfd_open`) registered with a
+  block of its own, which `Ended` marks in the block that holds them (`ManyWaited`, -2 at 40, each wait -3), the actor parked
+  until the first event or the bound, and the waits whose event did not come taken out again (`ManyUnwait`), at a fall too;
+  the output is read on the actor's thread into its heap, and the last look of a bound is a `poll` of 0 milliseconds. A build
+  for Windows hands nothing (S11), and its runtime's functions of the pool are stubs;
 - logging (P1 to P7 and P9), in a build for Linux: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
   `Variable` before its first statement, after `args`, and hands it to `LogFilter`,
@@ -1150,7 +1838,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   the line together in a buffer of its thread and hands it to one write call on standard error, the
   line of the lines dropped before it in the same write; a refused write counts the line as dropped,
   and after a line the system took in part, the next write starts with a line feed. The count of the
-  lines dropped and the flag of a line cut short are plain `static mut`s, Kurz having no atomic form,
+  lines dropped and the flag of a line cut short are plain `static mut`s,
   and the runtime starts no thread: two threads a program starts through C (R16) that log at once race on
   them, as the runtime's comment on them says. The corpus's runner
   takes `KURZ_LOG` away from every case it runs. `LogTests` pins what no case can: the layout of a line
@@ -1196,8 +1884,11 @@ library a block of C functions names (R16), the Linux runtime's own block among 
 - lambdas (F7) and function values (F11): a function value is the address of its lambda's code and
   of its environment, which holds the values the lambda read when it was made (F15); a lambda that
   reads no variable has none and allocates nothing, and a call of a function value calls its code
-  with its environment (section 4, the owner, 2026-10-25, "Pair + heap env");
-- `print` and the text of a value in a string's holes (A1, A2, A8, L6), `==` on strings by
+  with its environment (section 4, the owner, 2026-10-25, "Pair + heap env") and takes its arguments as a direct call takes
+  them: an argument of a parameter its type writes `move` is handed over to the lambda, which lets go of it at its end, and
+  every other is borrowed for the call (U12; issue 587);
+- `print`, `eprint`, which writes the same line to standard error (A17), and the text of a value in
+  a string's holes (A1, A2, A8, L6), `==` on strings by
   their bytes (T18), and `<`, `<=`, `>` and `>=` on strings by the first byte in which they differ,
   the shorter first where one starts the other, which in UTF-8 is the order of their code points (T32), the
   runtime's `Same` and `Order` comparing the first byte first, `Order` taking the difference of two that differ
@@ -1216,7 +1907,64 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   over"), state outside a function, `thread static` among it, laid out
   after the layout knows the program's data types, a `data` value without fields as its initial
   value (R13),
-  calls of C functions with `...` (R16) and of a C function value (R17).
+  calls of C functions with `...` (R16) and of a C function value (R17);
+- inline assembly (R11), lowered as rustc lowers `asm!`: one LLVM `asm` call whose constraints are the
+  outputs (`=&` for `out` and `inout`, `=` for `lateout` and `inlateout`), then the inputs, an `inout`'s tied
+  to its output, then the clobbers: `~{dirflag},~{fpsr},~{flags}` unless `preserves_flags`, `~{memory}`
+  unless `nomem`, and for `clobber_abi` every register the convention lets a callee change, as Rust 1.91
+  lists them: a late output where no output names it (System V: `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8` to
+  `r11`, `xmm0` to `xmm15`; Windows x64: `rax`, `rcx`, `rdx`, `r8` to `r11`, `xmm0` to `xmm15`, whose upper
+  halves no callee keeps), and a clobber of each register no operand can name: `xmm16` to `xmm31` and `k0` to
+  `k7` of AVX-512, the x87 and MMX registers and `tmm0` to `tmm7` of AMX; the call is
+  `sideeffect` unless `pure`, `alignstack` unless `nostack`, Intel syntax unless `att_syntax`, `nounwind`, under
+  `pure` `willreturn` and of `memory(none)` with `nomem` or `memory(read)` with `readonly`, of
+  `memory(inaccessiblemem: readwrite)` under `nomem` alone, and `unreachable` follows it under `noreturn`; the call of an
+  `asm` of the program carries its line as its mark, `!srcloc`, in a test build as in a release build, as rustc puts one on each call
+  where the build uses no LTO, not even the thin-local LTO of its default optimised build of several codegen units, and needs no bitcode. The template takes LLVM's placeholders, a modifier as Rust's table maps it, `$` doubled, a
+  `const` as its digits and a `sym` as its symbol. An operand's value is read, and the place an output writes through a pointer (`*p`,
+  `p[i]`) found once, in the order the operands are written, but the input of an `inout` without `=>`, which is loaded just before the call; an output is stored
+  into its place after the call, in the order the operands are written, the place of a variable or of a path of fields found as it is stored, so
+  that no copy of a block a path goes through is held across another operand, and a variable a later
+  operand's call changed is written as the call left it. The
+  checker reads the template's operands and not its instructions, so an instruction the assembler refuses
+  is refused when clang builds the program. Clang 23 given IR names no line of the program for it, not
+  the `!srcloc` either, so where clang refuses inline assembly the build assembles the program's `asm`s
+  together without the rest of the program, beside a label for each symbol the program's IR defines,
+  `main` and the functions, globals and constants the compiler writes, and not a C function it declares
+  (R16), beside whose declaration clang takes a label of its name, each as
+  the emitter wrote it in IR of its own, an `asm` statement's a call with an effect whatever its options,
+  since LLVM drops a call of no effect whose value nothing uses at `-O0` too, in the copies' `main`, which
+  every program defines, in place of its label, so that the copies define no symbol the program does not,
+  and a `naked` function's its module-level assembly, in the order LLVM meets them, the order of the code
+  its code generator writes, in one file as across files: the `naked` functions' assembly first, in the order the compiler
+  writes the functions, the top-level code's first and every other at its first use, those the top-level code
+  reaches before those their own text reaches, then the calls of the `asm` statements, in a test build as the
+  compiler writes them, in the order of the functions that hold them, a guarded block's
+  before the function it stands in, and of the statements in each, in a release build a statement's copy
+  once for each call the code generator holds once it placed the blocks, in its text of machine IR
+  (`-S -mllvm -stop-after=block-placement` at the release build's options), found by its mark and in that
+  order (R11, the reading by the mark assumed there as the build's mechanism), so that a call the
+  optimiser dropped is named by none and every copy after the first of one the optimiser or the code
+  generator copied is assembled, and refused where its text defines again a symbol that a copy clang
+  took defines and that the assembler takes one definition of, a label or a symbol of `.equiv`, and not
+  where it defines it by `.set` or `=` or as a local label, which the assembler takes again, and the line
+  named is the one LLVM refuses (R11; the owner, 2026-11-13, pull request 532, comment 6860019854,
+  "Copies from optimised IR"); each beside those before it that clang
+  took, and each one whose addition clang refuses is the compile error `asm-refused` at the line of the
+  `asm`, under R11, or R12 for a `naked` function's, a line named once for each message clang refuses its
+  copies with, the first it gives for a copy without the place in the template it names (R11, assumed
+  there as Rust's), in that order: one clang refuses alone, a
+  `naked` function's whose label is a symbol the program defines among them, which LLVM refuses where it writes
+  that symbol's definition, with no line of the template, and of two `naked` functions that define one
+  label the one LLVM meets second, the earlier line's where the two are first used out of the order of their
+  lines (R11, R12). Where none is refused so, the failure stays clang's. The command writes each as
+  it writes a compile error. It grants a program no `raw` (R7), so no program it
+  builds holds an `asm`, and a template it hands to clang is one of the runtime or of the standard library,
+  whose refusal its failure `clang did not build the program` names as the compiler's defect;
+- a `naked` function (R12), lowered as rustc lowers `#[naked]`: its one `asm` is module-level assembly
+  under the function's symbol in `.text`, pushed and popped around it, typed a function on ELF and by its `.def` on COFF, aligned to
+  16 bytes, beside a declaration of the symbol in the C types of its signature; a function or state a
+  `sym` names there is kept by `llvm.compiler.used`.
 
 A test build, unoptimised, keeps every call a call, so that a recursion runs as deep as the program
 wrote it (record, section 2), which
@@ -1281,8 +2029,18 @@ the rest. The count
 is lowered where a holder ends: at the end of the block that declared a variable, and at a
 `return`, a `break` or a `continue` for the blocks it leaves; at an assignment over the value; at
 the end of its statement for a value that a call, a `with`, a `match` or an `else` made and that
-nothing keeps; and where a value that holds the list ends. At zero the lists the items hold are let
-go of in turn, and the block goes back to `Free`. A parameter borrows its argument and changes no
+nothing keeps; where a case an argument propagates, or another jump, leaves a construction or a call
+that is no message before its last argument, for each value a slot took from the arguments before
+it, a field of the construction or a parameter written `move`, each copy the call made before it, a
+call's one copy among the values its arguments made, and the callee or the receiver the call made
+before its arguments, the last made first, so that the callee or the receiver goes last, each copy
+after the end of its call's memo, which a jump between a call's first copy and its last ends first,
+as R1 states (assumed: a reading of the build) and as Rust drops
+the operands of an expression that one of its operands leaves (the Rust Reference, "Destructors", read on
+2026-11-18; issue 569), the callee and the receiver being operands of the call as Rust's function operand and
+receiver are (`expr.call.intro` and `expr.method.intro`, read on 2026-11-19); and where a value
+that holds the list ends. At zero the lists the items hold are let
+go of in turn, and the block goes back to `Free`. A parameter not written `move` borrows its argument and changes no
 count: nothing changes the value it borrows while the call runs, since the checker refuses a read of
 what a call takes as `mut` that the expression still holds when the call runs, or when an assignment
 or a `mut` method in an arm's statement inside the expression changes it (M7), and such a read of a
@@ -1291,8 +2049,19 @@ made (the owner, 2026-10-25, "Copied"), and no state
 outside a function holds a list or a string, which R13 refuses, so a callee reaches a list or a
 string its caller lent it through its parameters alone. The name an arm of a `match` binds holds a count of its value, as a
 variable does, so that the arm can change the subject's variable and the name keeps its value (M3).
+The case an arm of a postfix `else` takes, after a call or after a loop over a file's lines (O5, S16), holds the count the result
+gave it, which no place holds: the arm holds it as a variable of its block, a name bound or not, and the arm of `else` the whole
+value, and lets go of it at the block's end and at a `return`, a `break` or a `continue` that leaves the block, unless a `move`
+of the name emptied its place, as Rust drops the variables a `match` arm binds when the arm ends and none a move left
+uninitialized (the Rust Reference, "Destructors", `destructors.scope.bindings.match-arm` and `destructors.intro`, and "Match
+expressions", `expr.match.scrutinee-value`, read on 2026-11-19); a `return` of the name counts it once more for the caller.
+Pinned by `ListTests` under an allocator that counts the blocks and under the fenced one, the arm of a `match` the control, and
+by `FileTests` for the loop's arms.
 Counted are a list, a string, a function value, an instance of a class, a value of a block type, a plain
-`data` value that holds one of them in a field and a union with a case that holds one. A string made while the program runs holds a block
+`data` value that holds one of them in a field and a union with a case that holds one; a plain `data` value lets go of each such
+field where it ends, a union field by the case it holds (`ListTests`, under an allocator that counts the blocks and under the
+fenced one: a plain data case, an instance and a list in a union field, at a variable's end, at its reassignment, in a list's
+item and in the copy a call makes, the same field of a class the control). A string made while the program runs holds a block
 of `std/` in front of its bytes, laid out as the block of a list of bytes: the count of the values that
 hold it, 8 bytes, then the count of its bytes, which `string.FromRaw` writes, and the room
 `string.Allocate` gave, 4 bytes each, so that `s.Bytes` and a string of a list of bytes share the
@@ -1309,7 +2078,7 @@ interpolation of one hole of a string takes a count of the string, a new value a
 makes one (the owner, 2026-10-29, "New value, as format!"), an interpolation of more pieces, or of one integer, writes
 them into one block of their bytes together, as Rust's `format!` writes into one `String`, an
 integer's digits in place, counted first, with no text of their own, and pieces of no bytes
-together are the empty string with no block; the text of a `data` value, of a map's entry and of
+together are the empty string with no block; a hole with a format (X13) is the string the runtime's `FormatLong`, `FormatULong`, `FormatHex`, `FormatDouble`, `FormatFloat` or `FormatDecimal` makes from the value's exact digits, rounded at the cut as .NET rounds them, a temporary of its statement, after a test of null for a nullable number; the text of a `data` value, of a map's entry and of
 an `IoError`, an `EnvError` and a `HexError` is written into one block the same way, as Rust's
 `Debug` writes a value's parts into one `String`, and the helper that makes the text of a
 list or of a `data` value lets go of each text it joined after its block is written. The runtime
@@ -1336,7 +2105,23 @@ works the lists off before it returns, so that a chain of any length is freed wi
 the nesting of the types in it and nothing allocated (the owner, 2026-11-01, "Iterative, never
 crashes"); the lists and the flag of a release under way are the thread's own, since an instance is
 reached from its actor's thread alone (section 3). So the fields of one instance are let go of in their
-order, and an instance one of them held last is freed after it, not in the middle of it. No count of an
+order, and an instance one of them held last is freed after it, not in the middle of it. The fields
+that put a value on a work list are let go of after the others and in the reverse order, a plain data
+value's parts split the same way, and a list's items, a map's entries and a closure's captures that
+do are walked back to front, so that the lists, last in first out, end the values of one type in the
+fields' order, depth-first (section 3: the owner, 2026-11-05, issue 39, comment 6659239659); a release
+that may run outside one under way, of a list, a map, a closure or a plain value, holds the lists
+while it walks and works them off after, so that its items end in that order too, not each one at its
+last count. A list or a map whose items may hold both a handle and a value that a work list ends, and
+every closure, is split across the walks (section 3: the owner, 2026-11-05, pull request 332, comment
+6664352637): the first lowers its count and, at the last holder, closes its items' handles in order,
+leaving the count at 0; the second, back to front, puts what its items hold on the work lists where
+the count is 0 and lowers the count below 0 each time it meets the block; and a third walk, in the
+fields' order, raises it again and frees the block when it is back at 0, after that walk of the
+items where they hold such containers themselves. One value may hold one block in two fields, so a
+walk that freed the block the first time it met it would read it again; the count below 0 counts
+those meetings, and no memory is taken. A closure's environment takes the walk as an argument of the
+function that lets go of it, 0 for all three. No count of an
 instance is elided. Pinned by `ListTests`: the classes' program under the allocator that makes every
 freed block inaccessible, twenty rounds of instances through every way out of a block there and 3000
 within the sixteen pieces, the same instances all kept not, the same for instances of derived classes
@@ -1344,14 +2129,21 @@ held as their base, which the table of the instance's class lets go of, a chain 
 where a function that walks it by calling itself overflows the stack, and a program whose first
 released class holds a field of another class, built and run: the flag of a release under way is
 declared once, with the function that works the lists off, since the first class release builds
-the releases of its fields' classes before its class is among the released. A `throw`, which no `else` catches, since an `else` takes the cases a call returns (O5),
+the releases of its fields' classes before its class is among the released. Pinned by `FileTests`: the
+order, with a runtime that writes the descriptor of each file it closes, of an instance's fields, a
+block's, a list's items in a field and in an argument, a closure's captures in a block, a map's entries
+in an instance, in the order a `for` over the map gives, two plain values' handles before the instances
+they hold, fields `(a: A, h: File)`, whose `h` closes first, two lists, two maps and two closures in
+two fields whose items each hold a handle and an instance, the first one's handles, then the second's,
+then the first one's instances, then the second's, and one list in two fields, ended once, each also
+under the allocator that makes every freed block inaccessible. A `throw`, which no `else` catches, since an `else` takes the cases a call returns (O5),
 and a raise end the process with their error line, and no count is lowered there.
 A value of a block type is counted as an instance is, by the count in front of its type's number, as
 Rust's `Rc` holds its count in front of its value *(assumed, section 4: the counting of section 3 for
 immutable data, as the owner's answer of 2026-11-01, "Implements section 3", issue 180, comment
 6561898721, marks it)*. Its last count lets go of the counted values in its fields in their order, as
 Rust drops a value's fields (section 4: the owner, 2026-11-04, as an instance's), by the number of the type the block holds, so that a derived value lets go of its own
-fields too, after its base's (section 4: the owner, 2026-11-05, as a reading of D7), and gives the block back to `Free` with that type's size. A block whose last count another
+fields too, after its base's *(assumed, section 4: a reading of the owner's answer of 2026-11-05 from D7)*, and gives the block back to `Free` with that type's size. A block whose last count another
 release lets go of waits on the work list of its family, the type at the top of its relation of
 inheritance, as an instance waits on its class's, and the same release works it off, so that a chain
 of any length is freed with no stack deeper than the nesting of the types in it (a reading of the
@@ -1530,17 +2322,211 @@ XCR0 says the system saves, `xgetbv` run only under OSXSAVE, an alternative bit 
 row whose bits give LLVM's answer on that machine and not on another is held by its reading of LLVM
 alone.
 
+The atomic types of R19 (section 6), on every target: a view is the pointer `FromPtr` was given, and
+each member is one LLVM instruction on the word it points to, aligned to the word's size, as Rust's
+`core::sync::atomic` lowers them: `Load` a `load atomic`, `Store` a `store atomic`, `Swap` an
+`atomicrmw xchg`, `FetchAdd`, `FetchSub`, `FetchAnd`, `FetchOr` and `FetchXor` an `atomicrmw` of
+`add`, `sub`, `and`, `or` and `xor`, an `AtomicPtr<T>`'s `FetchAnd`, `FetchOr` and `FetchXor` on the address as an `i64`,
+`CompareExchange` and `CompareExchangeWeak` a `cmpxchg` and a `cmpxchg weak`, whose pair gives the
+union's case, and `Fence` a `fence`; a `bool`'s word is a byte that holds 0 or 1, as Rust's
+`AtomicBool` holds a `u8`. An order written at the call, or held by a copy of a function as its constant
+(T35), is the instruction's own, `Relaxed` LLVM's `monotonic`, and a copy's constant that Rust refuses
+raises `invalid-ordering-at-run-time` at the call's line with no `switch`; any other is read when the call runs, by a `switch` over the five values of `MemoryOrder`
+to the instruction for each, as Rust's `match` on the order chooses among its intrinsics, and a
+choice Rust refuses raises `invalid-ordering-at-run-time` at the call's line (`Emit/Emitter.Atomics.cs`;
+`EmitterTests` pins the instructions and the choice). A view crossing into an actor, or out of one as
+a waiting call's result, is the checker's `pointer-crosses`, as a pointer's crossing is (U12, R19).
+
+A `parallel` block (Z1) is emitted as one child for each statement, made as
+an `attempt`'s child is (`ParallelNew`, U46), in `Emit/Emitter.Parallel.cs`: each statement is a function
+of its own, `<function>.parallel.<line>.<n>(ptr %env, ptr %out)`, which gives the result of the function
+around the block where that is a union, so that a case the statement does not keep leaves through it,
+and else nothing, and which writes the values the statement declares into `%out`. Its message runs it
+on the child's stack in a heap of its own (`ParallelHeapNew`), into which what the statement takes is
+copied at its start as a lambda's environment crosses (`CopyEnvironmentInto`), but for a variable from before
+the block that the statement takes with `move` (Z5): the variable is emptied in the code around the block, and
+where that code is the top-level code (`ParallelInPlace`) the statement is handed the instance with no copy, a
+walk at its start (`AdoptInto`) leaving in place each block the instance holds alone and copying into the
+statement's heap a block other code holds too, while a free the statement makes of a block of another heap is
+put off (`HeapDefers`, `Deferred` in `std/`) to the block's end (`HeapDeferred`), before the code around the
+block takes over the statement's heap; in an actor's code, whose fall during the block's wait this build does
+not make wait for the statement, and in a statement's, which runs as an actor's child (a block nested in a
+statement and a function a statement calls among it), the instance is copied as `copy` copies it and the
+caller's is let go of; and an instance of a class with derived classes, a map, a `data` value held in a block
+and a `weak` reference that the moved instance reaches are copied whole, the copy of a `weak` reference
+pointing at the copy of its target, null where the moved instance does not hold its target. It ends the child's
+children before it sets the reply, as an `attempt`'s message does (`ChildrenEnded`). The code around the
+block queues every statement with one clock (`ParallelNow`, `ParallelQueued`) and waits on each in the
+order they are written (`ParallelWaited`), and then, where every statement ran to its end, takes over
+each statement's heap (`std.HeapTake`) and declares the values in the scope around the block, so that
+they live to the end of that scope with no copy (Z2); where the earliest case a statement does not keep
+leaves, the values of the other statements are let go of first (Z6); and where a statement crashed,
+ended or was dropped at its deadline, it takes over the heaps of those that ran, frees the others and
+raises, at that statement's line, the crash of the earliest such statement (`ParallelCrashed`),
+`actor-gone` or `call-timeout` (Z7). A fall of the code while it waits on a statement, a crash of a
+call of its chain, takes the replies of the statements after it off their messages
+(`ParallelUnhooked`), since their replies stand in the frame the fall gives back. The one statement
+of a block of one is emitted as a child too, so that an actor it spawns ends with it (Z1), and such a
+block splits no work: alone, it makes a program read no `KURZ_THREADS` (U35). What this build leaves: a statement's heap that the
+fall finds unstarted, or answered and not taken, is not freed; and the trace of a statement's crash
+names the code's frames at the statement's line, not the statement's own (issue 525, the owner,
+2026-11-29, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)").
+
+The deadline of a `within` block around a `parallel` block stops its statements (Z15; issue 39, the owner,
+2026-12-04, comment 7406997097, Q22a to Q22c). The code around the block reads that deadline once
+(`ParallelDeadline`): the top-level code's block, or the running message's with its chain's, or, in a
+statement, the statement's own, 0 for none; each statement's child holds it (`ParallelNew`), and a statement's
+message is dropped at its queueing or before its child takes it by that deadline alone (`DropDeadline`), not by
+the chain's deadline the message keeps for the calls its code makes, so that a caller's deadline drops no
+statement of a called actor's block, on one thread either (U38; the owner, 2026-12-11, issue 39, comment
+7618949822, "Fix: actor untouched (Recommended)"). The owner's
+answers of 2026-12-08 on what that costs (issue 39, comment 7519822150) are built so. Each statement is
+emitted twice ("Two copies, zero cost"): its function, whose loops test nothing, and the copy
+`<function>.parallel.<line>.<n>.bounded(ptr %env, ptr %out, ptr %stop)`; the function of the statement's
+message asks the runtime for the statement's flag (`StatementFlag`), null where no deadline bounds the
+statement, and calls the copy with the flag or the function without one. In the copy, each loop written in
+the statement, a `while`, a `loop`, a range, a list's, a map's and a file's lines, loads the flag at its
+turn, the block a `continue` reaches too, an atomic load, which stays at its turn where a plain one is moved
+out of a loop that writes no memory, and only where the flag is set calls `ParallelTurn`, which raises
+`call-timeout` ("Flag set by a timer"); no loop of another function tests anything ("As built"). The flag
+is the first word of a block of 64 bytes cut from pages that are never given back (`StopNew`), on a list under one lock, given
+back at the child's end (`StopLeft` in `EndActor`). The timer is one thread of the process beside the
+scheduler's (`StopTimer`), as Go's `sysmon` is a thread with no scheduler under it, since the thread that
+runs a statement's loop reaches no turn of the scheduler, on one thread too, where a timer wheel that a
+parking worker turns, as Tokio's, would never fire; the first flag starts it (`sys.ThreadNew`: `pthread_create`
+on Linux, `CreateThread` on Windows, with no system call by its number), so that a program with no such
+statement has no such thread. At each of its turns it reads the clock once, sets each flag whose deadline
+passed and sleeps to the first deadline left, at most 1 ms (`StopTick`), so that a flag made during its
+sleep is set at most that long after its deadline, beside what the system adds to a sleep; with no flag
+left it sleeps on its word (`sys.LockWait`) to the first new flag. Where the system refuses the thread, each
+flag is made set and `ParallelTurn` reads the clock at each turn. The child of a `fork` has none of its
+parent's threads, the timer's among them, so that the first flag of a process registers three functions for
+a `fork` (`sys.ForkWatch`: `pthread_atfork` on Linux, nothing on Windows, which has no `fork`): before the
+`fork` the thread that forks takes the lock of the flags (`StopForking`), so that no thread the child lacks
+holds it there, the parent lets it go (`StopForkLeft`), and the child lets it go too (`StopForked`). The
+child starts no thread: a kernel timer sets each of its flags, and the parent keeps its thread (the owner,
+2026-12-09, issue 749, comment 7545195842, "Mix: thread, kernel timer in a forked child"; issue 39, comment
+7543600193). `StopForked` sets the timer's word to 4, and from there each flag of that process arms a kernel
+timer for its deadline (`sys.StopArm` in `runtime/linux/linux.kz`): `timer_create` on the monotonic clock
+and `timer_settime`, each made by its number, which each architecture's file gives and the common runtime
+hands on (`TimerMakeCall`, `TimerSetCall`: 222 and 223 on x86-64, 107 and 110 on AArch64), the timer's
+signal sent to the process with the flag's block as its value. The handler (`OnStop`, installed by `sigaction` at the first such flag of the process, with
+`SA_SIGINFO`, `SA_ONSTACK` and `SA_RESTART`) sets the flag by one atomic store and calls nothing; a signal
+of that number which no timer sent sets nothing. A flag that stands unset at the `fork` gets its timer in
+`StopForked`, for what is left to its deadline. A block keeps its timer, its id and the process that made
+it in the block's fifth and sixth words: the flag's end disarms it (`StopLeft`, `sys.StopDisarm`) and the
+flag made of the block after that arms it again, so that a flag costs a system call at its start and one at
+its end, and the child of a child makes its timers again (`sys.StopChild`). A process that never is the
+child of a `fork` installs no handler and makes no kernel timer, and Windows, which has no `fork`, has
+neither. The signal is 40, a real-time signal, the block of 64 bytes is one layout of a flag in the parent
+and in the child, and the kernel timer runs by the system's clock, so that an `advance` of a test in such
+a child moves no timer that is armed (the owner, 2026-12-11, issue 749, comment 7615190813, "One 64-byte
+layout (Recommended)" and "Both as built (Recommended)"). Assumed in section 6, as the build reads the answer: the signal is taken
+at the child's first flag, so that a handler a program installs there for 40 through C replaces the
+runtime's and nothing sets that child's flags; the system bounds the timers of a process
+(`RLIMIT_SIGPENDING`), which are as many as the most flags that stood at one moment, and a timer it
+refuses makes the flag set from its start, each turn reading the clock; `epoll_wait` and `nanosleep`,
+which `SA_RESTART` does not start again, end with `EINTR`, which `PollWait` answers with no event and
+`Sleep` with a sleep of what is left; a signal the timer sent before its disarm is handled before the
+disarm returns in a process of one thread, as a child is at its start, and where the child started threads
+of its own, one handled on another thread can set the flag made of the block after it early, each turn of
+that flag's loop then reading the clock and stopping at the flag's own deadline. The case `parallel/deadline-fork.kz` holds a
+flag the child makes and a flag that stands at the `fork`, and `parallel/deadline-fork-no-thread.kz` reads
+in the parent and in the child whether the process has a second thread, a handler for the signal and a
+kernel timer, and holds a wait in the poller that the signal ends and the runtime makes again. Measured on Linux x86-64 in a release
+build, the least of 5 runs: outside any `within` block a sum over 1e9 turns in a statement takes 0 ms, folded
+away as in a build with no deadline (217 ms with a compare and a branch at each turn in one copy), and an
+xor over 1e9 turns 46 ms (116 ms in a build with no deadline, 186 ms with the compare); under `within 100s`,
+1e8 turns of either take 22 ms, about 0.2 ns a turn (1082 ms with a read of the clock at each turn, about
+11 ns a turn). A call's wait, a call queued past
+its deadline and a sleep (`Slept`, which a statement's deadline cuts short) raise through `TimedOut`, which
+marks the statement's child stopped where the deadline that passed is the statement's own; the crash of
+that child carries the mark into the reply beside the crash (`StopMarked`, in `Fell` and `FallAnswering`),
+and the code around the block, where the statement written first that did not end has the mark, or was
+dropped or met at its queueing with a deadline set, frees the crash and raises `call-timeout` at the
+block's line through `TimedOut` too, so that a block in a statement stops that statement. What this build
+leaves: a loop of a function a statement calls, of a lambda, of a guarded block or of an `attempt` in it,
+of `std/` and of the runtime tests no deadline, so that a statement stuck there stops at its first wait
+or at the turn of its own loop after it, if any; a socket's wait keeps its own bound (S9); and the deadline
+of a `within` block around an `attempt` or a call reaches the code inside it as its chain's deadline,
+which bounds its calls and waits and no turn of its loops.
+
+A parallel view (Z9) is emitted where it is read (Z10), as its members one after another on the caller's
+thread (`Emit/Emitter.ParallelView.cs`): `Where` makes the list of the items its test keeps and `OrderBy`
+a sorted copy, through the helpers of the list's own `Where` and `SortBy` (X8), and `Select` the list of
+its selector's results; `ToList` gives the last such list, or the view's list with a count of its own
+where no member made one, a `for` loop reads that list as a list's loop does, `ForEach`, `Sum`, `Any`
+and `All` call their body on each item in the input's order, `Any` and `All` ending at the first item
+that settles them, `Min` and `Max` give the least or the greatest value as a sort orders it, or `null` for
+no items (Z9, X8), and `Aggregate` folds the list through the list's own fold, in both its forms (X12). Each list a member made is released once the member after it has read it.
+Each member's body is made where it stands, in the order written, and the bodies run where the view is
+read, after the read's own arguments, so that the seed of `Aggregate` runs before them (D11, Z10).
+No thread, split or heap is made for the view (issue 525, comment 7250308116, Q15 (a), which the owner
+chose in comment 7253279135; the record's section 6, "Threads").
+
+### The tests and `check`
+
+`check condition` (Y6) is emitted in every build: its condition, and where it is one of the six
+comparisons whose sides show their values, each side once, compared as the comparison compares them; on
+the path of its failure the runtime's `CheckFailed` gets the condition's text, the values after it in
+parentheses, `names.Count == 2 (3 == 2)`, and the file and the line as constants, and crashes the actor
+that runs it, at the top level the end of the process with `error: check-failed at <file>:<n>:` and the
+text on the line after it. That path takes a count of each counted side before it makes the texts, since
+the `Text()` of one side may assign the place the other was read through, a `mut` parameter's, whose read
+takes no count, and lets go of them once the text is joined (`ListTests`, the line `check-operands-fenced`). A `test` block emits nothing in the build of
+`kurz build`, `kurz run` and `kurz exec` (Q5). In the build of `kurz test` the top-level code is the
+table of the tests, each test's function, its name as written and its line, and a call of the runtime's
+`RunTests`, which runs each test in an actor of its own, a child of the top-level code with the policy
+`stop`, by one message with no deadline (D6), and waits for it as the top-level code waits for a call
+(`RootWait`, the loop `Wait` runs). The test passes where the actor answered, and fails where it crashed,
+the words of its crash kept for the line under `FAILED` and no log line written for it (F1, F3), or where
+the wait found nothing left to run, `deadlock at <file>:<the test's line>` (F5), or the place of the
+call an actor's start keeps out where that call closes the loop, which `TestRan` looks for as `Wait`
+does (`Kept`, U22, U52) and `RunTests` names (Y5), and where more than one closes it, the lines of
+`KeptLines` as the top-level code's error writes them, each indented by four spaces. Then every actor the
+test made ends at once, parked ones too (F6): the records of the run queue, each activation's stack back
+in the pool with its open copy sessions ended, the stack a pending block keeps, every heap, the heaps of
+messages, the timers, the pauses and the deadline of the top-level code's `within`, so that no timer and
+no message heap names a heap freed; the numbers of actors go on counting (U2). A socket or a file a
+test's actors hold at that end stays open, as nothing of an actor's end closes one (F22). The test's own
+actor is named `test` (F2), a name no log line shows, since its crash writes none (F3). `ActorTests`
+holds the end of a test's actors and the bound of a test's message, `CommandTests` what the command
+writes, and the corpus's `tests/` cases what a case of `kurz test` shows (E3).
+
+### Contracts
+
+A function's `requires` (I1, I2) is emitted after its parameters take their slots and before its body,
+each clause in the order written, and its `ensures` at each return (`Emit/Emitter.Contracts.cs`): the
+value of a `return`, of a `=>` body and of a `return` inside a block the emitter makes a function of its
+own, which returns for the function around it, is stored in a slot that `result` names, and every
+`ensures` is checked there before the function lets go of its variables, at the end of a body that gives
+nothing too; of a function with outcomes, at a return whose case is the success alone, `result` holding
+the success's value (I4). A method checks the clauses it takes from the methods it implements or
+overrides beside its own, and a constructor its `requires` before what it runs and its `ensures` at its
+end (I4). Each clause is emitted as `check` is, with the runtime's `ContractFailed` on the path of its
+failure, its text the clause's kind and its function before its condition, `requires of First:
+xs.Count > 0 (0 > 0)`, at the clause's line, in every build, the release build among them (I2). A throw
+out of the function and a crash in it check no `ensures`. `ContractTests` holds the words, the order and
+the returns, and the corpus's `contracts/` cases what a program prints.
+
 ### What the emitter does not emit
 
 A program that uses one of these gets one `not supported` at the construct's line, in the
 checker's shape, and no executable: a generic `data` type with a base or a type
-derived from it (D6, T19) or that holds a value of its own type (D1, T19), `SizeOf<T>()` of a
-`data` type or a union (R14), a `mut` parameter given anything but a variable or a `mut` field named alone in its method, and a `mut` parameter of a lambda
-(M7), a `naked` function (R12), inline assembly (R11), `s.Chars` as a list (T15), a call on a file or a socket, a read of the
+derived from it (D6, T19) or that holds a value of its own type (D1, T19), an arm of an interface on
+a value of an interface, and the text of a thrown value of an interface, where a generic class
+implements the interface the value has, whose copies the emitter makes where it first needs them (C4,
+O7, T19), `SizeOf<T>()` of a
+`data` type or a union (R14), a `mut` parameter given anything but a variable, a path of `data` fields from one or a `mut` field named alone in its method, a `mut` parameter given a path of fields from a `mut` field named alone in its method, a `mut` parameter given a path of `data` fields that holds or ends at a `weak` field (the owner, 2026-11-25, issue 646, "Data fields only"), a `mut` parameter given a `weak` field named alone in its method, which the checker types as the strong `T?` its read gives (R3), so that a callee of `mut T?` would write a strong reference into the field's weak place *(assumed, M7)*, each of these with a text that names its form, an item of a list and an entry of a map sharing one text that names both *(assumed, M7)*, and a `mut` parameter of a lambda
+(M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a file or a socket, a read of the
 command line, the environment or the clock, and a log call, in a build for Windows (S11, P6), a vector held in a list, a
 map, a field or a union and a lambda that reads a variable of a vector's type, whose places are not
 aligned to it, and on a 64-bit Arm machine a test of a class under `Arm`, whose intrinsics are not
-built (R18), and a construct of the other chapters the checker does not read. The line
+built (R18), and an `asm`, whose operands the checker reads for x86-64 alone (R11), where a `naked` function, whose
+operands are `sym` and `const` alone, builds (R12), a `break` with a value out of a guarded block, whose
+function holds no slot of the `loop` its caller runs (C11), a `break` or a `continue` with a label out of a
+guarded block to a loop around the loop the block stands in, which its function does not hold (C12), and a construct of the other chapters the
+checker does not read. The line
 is the one where code first needs the construct or the type, in the words of the part the emitter
 does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a call on a socket or a file that a
 function of `std/` makes is refused at the line of the program's statement whose call reached that function, which the queue of
@@ -1557,13 +2543,327 @@ lists every case the checker reads in full and the emitter does not emit, 3 of t
 checker says `not supported` to are held by the checker's theory and not built. The handler of a
 stack overflow is built on Linux and not on Windows, where a stack overflow
 ends the program as the system ends it and not with its error line (section 6), so there
-`outcomes/stack-overflow.kz` is built and not run, the one case the runner lists so. On Windows the
+`outcomes/stack-overflow.kz` and `actors/crash-overflow-restarts.kz`, whose `system:` line names Linux,
+are built and not run (chapter 0). On Windows the
 runtime's `Start` sets the guarantee of the main thread's stack, the room the system keeps on it for
 the handling of its overflow, to 0x5000 bytes, 20 KiB of the 1 MiB the linker reserves for it, as
 Rust's standard library does at its start, and a program whose request the system refuses carries on
 with the system's own room, as Rust's released library does (section 2);
 `TraceTests.A_program_on_Windows_starts_with_the_guarantee_of_its_main_threads_stack_set_to_0x5000_bytes`
 reads the guarantee in force on Windows and on Linux compiles the program alone.
+
+The worker threads of section 6 (U35) run on Linux, as many as `KURZ_THREADS` sets or, where it is not set, as the cores the
+process may use (section 6, Q4 of comment 6946532526), where that count is more than 1. A program that ran every actor on
+the main thread sees three things change, and `KURZ_THREADS=1` runs it so again (the owner, 2026-11-27, issue 519,
+comment 7216530837): the actors that are ready no longer run first in, first out, a message still running on a worker thread
+when the top-level code ends is cut (U13), and memory grows by each worker's record, poller and `eventfd` and by the heap
+of its own of each message (`MessageHeapNew`). A worker maps the page its clock is read into at its start (`sys.StatusMapped`,
+in `WorkerMain`), and the system's refusal of it ends the start with `thread-refused` as a refused record does, while a page
+refused at the main thread's first read of the clock ends the process with `allocation-failed (4096 bytes)` (`PauseClock`; the
+owner, 2026-11-28, issue 673, comment 7236862307, Q2). The main thread runs
+the top-level code alone and sleeps in its poller while it waits (`RootSlept`). Each worker takes an actor from the queue of
+its thread that nobody steals, which holds the actors whose activation parked on it, then from its slot of the actor woken
+last, from its ring of 256 slots, as tokio's `queue::Local`, and from the shared queue, which it reads first at every 61st
+turn, and else steals half of another worker's ring, or its slot 3 µs after it saw an actor there, as Go's `runqgrab` waits
+before it takes the `runnext` of a running P (`WorkerTurn`, `NextActor`, `StealInto`, `Stolen`, `SlotWait`). On worker threads a wake of an actor
+that a thread holds or whose constructor runs marks it NOTIFIED and puts no entry in, as tokio's waker of a running task marks it
+notified (`Wake`, `LeftToHolder`). A worker with
+nothing to take spins for 20 µs before it parks, where fewer than half the workers look for work, marked as one that looks,
+so that an actor put where any worker can take it wakes no parked worker meanwhile, each turn of the spin a turn of the worker
+with the hint of a spin to the core, as Go's runtime keeps spinning threads and tokio a searching worker (the owner,
+2026-11-26, issue 519, comment 7204486070, Q2, and for the bound, the half and a spinner that counts as one with work,
+2026-11-27, comment 7215317481: `Spun`, `SpinBound`, `sys.SpinHint`). It then parks in a poller of its own,
+with timers of its own (T88), and another thread wakes it through its
+`eventfd`, as a restart's pause that ends first of all wakes one parked worker, whose park reads the time of the first
+pause again, since the decision of a block that the top-level code runs makes its pause on the main thread (`Pause`,
+`NotifyOne`, `WorkerPark`); the last worker to park with nothing pending, no activation asleep, no registration of its poller and no
+restart's pause, wakes the main thread, whose wait then raises `deadlock` (`WorkerPark`, `RootSlept`), a worker counting itself so
+only after its last look at its queues found nothing, so that the main thread counts no worker that goes on with an actor. A message's
+arguments are copied into the receiver's heap at its turn, and a result, the value of an `attempt`'s block among them (issue 684),
+into the waiter's heap as its wait returns (T17 1: `MessageQueued`, `Adopted`, `ResultHeap`, `ResultOwn`); an ended actor's first page is freed once every thread passed a turn since
+(T16 2), and a message's heap of its own when the message ends, its memory taken back the same way, once every thread
+passed a turn since (issue 519, comment 7192965131: `Deferred`, `Reclaimed`, `Reclaims`), a worker storing the epoch at its
+turn with a fence of sequential consistency after it (`WorkerTurn`), as the main thread's pin does; a worker that parks puts its
+list of the frees on the scheduler's with one compare-exchange, its epoch the largest count before it counts itself parked, and a
+thread that makes frees takes that list with one exchange, the main thread among them, its epoch stored anew as a send's pin stores it, where its wait finds
+nothing left to run, before it raises `deadlock`, as crossbeam-epoch pushes a thread's bag of garbage to its global queue (issue
+678, comment 7244105840: `Flushed`, `LeftFrees`, `FreeKept`, `RootReclaimed`; `ThreadsTests` holds the order of a call pushed
+after the end's drain, in which the free waited on a parked worker's list and the wait raised `deadlock`); the main thread reading the
+block of its call's message after the push only under the lock of the process, where its wait found nothing left to run (`Answer`),
+and holding its epoch around a `send` or a call of the top-level code (`Pinned`). A message on one thread pays, at each form on its path
+that only the worker threads go on in, the test of the worker threads, a load and a branch, and no call (the owner, 2026-11-26, issue 519, comment
+7204486070, Q1): the main thread takes an actor with `RunOne`, which
+holds none of them, and a worker with `RunTake`; the emitter marks the forms that only the worker threads reach, which the
+path of one thread calls after a test, `noinline` and `cold` (`Emitter.WorkerForms`), and the helpers of that path that the
+worker threads call too `alwaysinline` (`Emitter.InLine`), as LLVM put each into its callers while the build had no worker
+threads, which `ThreadsTests` reads in the IR of one thread that clang optimises with `-O2`, as a release build optimises it. `ThreadsTests` runs these on four worker threads: calls
+and sends that cross strings and lists between heaps, the order of one sender's messages, a sleep, a `deadlock` and a
+start whose `eventfd` the system refuses. A crash, its escalation and its restart, the end of an actor and of its children
+and the decision of a block of `on crash` hold only the actors they touch (section 6, comment 7194874125, 1): the thread
+that runs an actor's crash holds that actor, and the end of its children holds each child before it ends it, a child that
+runs waiting for its holder to let go of it (`HeldAlone`, `EndChildren`); a fall ends the children before it answers the calls
+its activations run `callee crashed`, so that a caller the answer wakes finds each child ended or ending (`Fall`, U13). A crash that passes up, an escalation or the
+`restart-limit` of a `max N in`, goes to the supervisor as a signal, a block in a heap of its own pushed on the
+supervisor's queue of blocks before the fall of the actor that sends it, moved to the front of its inbox before its blocks
+and taken before its messages, as a BEAM process handles its signals before its messages and Akka keeps its system
+messages ahead of the mailbox (`Forwarded`, `SignalPushed`, `Moved`, `Signaled`), and dropped with its log line in
+its sender's name where the supervisor waits for its restart or for a block's decision (`SignalLeft`). The walk of a
+`deadlock` runs with no lock and confirms a loop it found under the lock of the process (T72 2: `LoopHeld`) while the
+wait's own reply has no answer, since an answer its callee gave on another thread before the lock ends the loop, which the
+wait of the top-level code that finds nothing left to run takes too (`Kept`, `Stuck`), and nothing else takes
+(`WorldTaken`). The end of the process that the top-level code takes from a worker's crash is made by the main thread,
+whose stack holds the calls the trace names (`EndHanded`, `RootEnded`), at its turn in its wait, at its following read
+of a record or at its end. `RunTests` runs the cases of a crash, its log line, its escalation, its restart, the blocks of
+`on crash`, `attempt`, `per node` and the walk of a `deadlock` on four worker threads, held to their headers, and
+`ThreadsTests` the end of a crashed supervisor's children, a crash whose restart a long message of another worker does
+not hold back, an escalation and a `restart-limit` that reach the supervisor as signals, a loop that two actors close
+at once, which raises one `deadlock`, and a walk that meets an actor whose top activation ended after the line went on from
+it, which reads that activation once and tests it for null (`Along`). What is not built on worker threads, each a reading of the code that no run checks
+(inferred): a timeout of a call while its callee copies the result leaks that result's heap; the reference that a `per
+node` lookup of the top-level code gives is read after its pin (`PerFind`); the offset that a test's `advance` adds to the
+clock (`ahead`) is a plain word that `Advance` writes while another worker reads it with no order; the walk with no lock reads
+the two words of an activation's wait, the message of a call's wait at 432 and the block at 360, one after the other, so that
+an activation that moved meanwhile from a call's wait to a sleep or a wait in the poller is read as a call whose reply is that
+block (`Onward`); and a main thread whose code
+calls nothing of the runtime takes no end a worker handed it. The process ends with every actor's heap held, freeing none, and the end
+of the process gives the memory back (section 6, comment 7194874125, 2: `EndActors`). A build for
+Windows starts no worker thread: its `Cores` gives 1 and its runtime reads no `KURZ_THREADS`. The `compiler-arm` job runs the
+suites of the actors' stacks on AArch64, and none of its tests checks the orders of the atomic operations of the worker
+threads; no ThreadSanitizer job checks them, and no run under a CPU quota of a control group checks their count.
+
+Of section 6 the emitter builds, in a program on one thread, the actors of that thread, each message run to its end or to a wait that parks it (Q1 (a), the
+answers of 2026-11-14, issue 519, comment 6880404917), and no case shows
+where a program it builds differs from the section: in a program on one thread every actor runs on the one thread the
+runtime runs, each message on a stack of its own ("The runtime"), its state word, and the choice of the one owner of
+each reply of its calls by a swap, changed by atomic operations that hold on any number of threads ("What the
+emitter emits"), while the lifetimes of the message a crash's swap reads and of the record of the waiter's actor,
+which the owner of a reply reads after its store, hold where no worker thread runs, in a program on one thread with no line `threads`
+(U35): the start of a program built for Linux with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
+`KURZ_THREADS` and ends with `threads-variable`
+where U35 refuses its value, `0` among them, and otherwise keeps the count it gives, or the cores the process may use
+where it is not set, counted as Rust 1.90.0's `available_parallelism` counts them, its affinity and the CPU quota of its
+control group (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
+block where that count is more
+than 1 (`workersAsked`, `WorkersStart`; the paragraph of the worker threads), a program run with `KURZ_THREADS` set to 1 or in a
+process that may use one core, and every test of `kurz test`, running every actor on the main thread, as a case marked
+`// threads: 1` runs; `ActorTests`, whose programs hold the actors of that one thread, runs each with `KURZ_THREADS` set to 1,
+and so does the fenced program of `ListTests` whose expectation follows that thread's order; and a build for Windows reads
+no `KURZ_THREADS`, its runtime giving no variable of the environment (S14); the compiler reads no `project.kz`, so no line
+of one reaches it, and in a program on one thread the top-level code's wait runs the scheduler in place on the
+main thread's stack, as U35 has it for a count of 1, where U18 has the main thread sleep beside the worker threads, and messages run only while the top-level
+code waits for a call's result, one message of each actor in turn, so that a `send` made after the
+last call that waits does not run, and a message parked in a wait when the top-level code ends does
+not go on (U13); of section 6's deadlocks the build makes layer 1 (U17) and the `deadlock` of a wait
+of the top-level code that nothing can end (U18), and the checker layer 2, the compile error `call-loop`
+on every program that declares an actor (U56 to U58), with the warning `vouch-unneeded` (U59), which the
+walk of the throw sets (`ThrowSets.ActorsCode`) and `Semantics/CallLoops.cs` read, and the runtime layer 3 (U60 to
+U65): each wait of an actor follows the wait line from the callee its reply names (`Looped`) before it parks, the line
+ending at an actor whose top activation sleeps or waits in the poller, which names no message it waits on (`Onward`), and the
+waiter whose wait closes a loop raises `deadlock` at its call with the loop's waits below its error line (`LoopText`,
+`Deadlocked`); a crash whose block waits behind its supervisor, an edge that no park walks, follows the line from the
+supervisor's waiting call and marks that wait where the line leads back, and the wait walks the line again as it goes on and
+raises so, on one thread and on worker threads (`LoopClosed`, `Closed`; issue 673, comments 7236862307 and 7237520177); a loop that layer 3 does not see ends at U18 where the top-level code
+waits on it, a loop that a call an actor's start keeps out closes at the line of that call with no walk (`Kept`; U22, U64),
+and any other such loop, which no known case reaches, with its waits under the error line, which one walk from the top-level
+code's call finds (`Stuck`; U64), and else stays to the bound of a call in it (U36) or the end of the program; a crash in a message is the crash of its actor (U19): the runtime stores it in the
+activation's header and switches to the scheduler's stack, frees the actor's heap whole but for its
+first block, the record and the state, copies the messages of its inbox into a new heap, ends the
+open copy sessions of its activations, unhooks the reply each parked activation waits on by the swap
+of `ReplyTaken`, or, where the callee took it first, waits for its word, answers
+each waiting caller `callee-crashed` (U20), ends the actor's children after their current message
+(U13, U21), writes one log line (U24) and restarts the actor after a pause of 100 ms that doubles up
+to 30 s, run by the top-level code's wait, which sleeps while only a pause is left (U22, U23); the
+emitted `spawn` keeps a copy of the constructor's arguments in the spawner's heap and makes the
+function that constructs the state again from them, and each call site of a message gets a table
+of the function that runs it and the one that copies it into a new heap. Chapter 0's line
+`// threads: 1`, on a case whose output follows one thread's order, is read by `tools/lint_reference.py` and by the
+corpus runner's reading of a header (`CaseHeader`), each refusing another count, and the runner runs such a case
+with `KURZ_THREADS` set to 1, and builds one that runs its tests ordered (Y11), so that the build runs every actor
+on its one thread, the ready actors first in, first out, the top-level code's wait running them, which is U35's
+order for such a case, under the seed 0 that the runner gives every case of `kurz test`, and on Windows too, whose
+build reads no `KURZ_THREADS`. A message any of whose
+arguments can wait, one that runs a call anywhere in it, is built in a
+heap of its own (`MessageHeapNew`) and at its queueing copied by that copy into the heap its actor has
+then, its own heap freed, as Erlang builds a message in the sender's heap and copies it into the
+receiver's at its send: the wait lets the actor crash, which frees or empties the heap taken before it,
+that the arguments and the message would have gone into (U21), or end (U13), and where it ended the copy
+goes into its caller's heap and its queueing raises `actor-gone` (`ActorHeap`; U6, U20); the crash of the actor whose code builds it frees that heap
+with its own. Where no argument can wait, the message is built in its actor's heap. A `spawn` makes the new actor's heap just
+before its first argument that crosses into it, or after its last argument where none crosses, so that a raise before that
+point finds no heap (section 6, T87 3); the heap is listed so with the actor whose code spawns where that first crossing argument,
+or one after it, can raise or wait (`SpawnHeapNew`), so that the crash of that actor at such a raise frees it with the copies made
+into it, and it leaves that list once the last argument is evaluated, before `ActorNew` takes the actor's number and slot
+(section 6, T82 1). The words of a policy after
+`spawn` and after a type's name, the type's default, which a `spawn`'s own wins over (U25 to U27), are
+built: the emitted `spawn` gives the runtime its policy in the block of its restart, which a `stop`
+leaves out and whose function an `escalate` leaves null, and a block of the knobs in the supervisor's
+heap only where `after` or `max N in` is written, so that an actor that writes neither keeps one word
+for them; `stop` ends the actor after its log line as an end does, so that a call after the stop, and
+one queued in its inbox, raises `actor-gone`; `escalate` writes no line and crashes the supervisor with
+the crash whole, ending its other children, and at the root ends the process with the child's error
+line and the trace of the child's stack, a crash passed into an actor whose constructor runs at its
+`spawn` going on to its spawner; `after` sets the first pause; and `max N in` keeps the times of the
+crashes in the window in a ring in the supervisor's heap, which grows by doubling up to N, the crash
+that finds N there writing its line, ending the actor and crashing the supervisor with `restart-limit`
+at the line of the `spawn`, at the root the end of the process with the trace of the top-level code
+where it waits. The block `on crash (c) { ... }`, after `spawn` and after a type's name, is built
+(U28 to U34): the emitted `spawn` gives the runtime the block's function, made after the `spawn`'s
+arguments ran, as the checker reads the block after them, and the values it took in the block of its restart, and keeps the copy of the arguments a restart constructs from; at the
+crash of an actor whose supervisor's policy is a block, the runtime copies the crash's id and text
+and the thrown value into the supervisor's heap, the value by the crossing copy of its type (U12), a
+thrown `null` holding none, before the child's heap is freed, keeps the stack the child raised on but
+at a stack overflow, which the crash's activation marks, leaves the child in a state
+in which it takes no message, and puts the block's message at the front of the supervisor's inbox,
+after the block messages already there, or, at the top level, on a list that the top-level code's
+wait runs before it goes on; the block's function makes the `Crashed` value from the copies, a
+run-time error's `RuntimeError` by `RuntimeErrorOf` of `std/` from its id and its detail, and gives
+the runtime its decision, which it acts on as on the words of a policy, writing the log line at
+`restart` and at `stop` and, at an `escalate` to the top level, switching back to the kept stack for
+the child's error line and its trace; a supervisor's crash or end, and the end of the top-level
+code, drop its pending blocks and end their children. On Linux the `Crashed` value of a stack
+overflow holds an empty file and the line 0 in its `Place`, its place standing in its `Detail`, and
+an overflow escalated to the top level writes the trace of the top-level code where it waits, since
+the stack the child overflowed on, whose state the signal's stack held, is not kept. The block
+`attempt { ... }` is built (U46 to U50): the checker reads its block as a lambda of no parameter, the
+fields of the actor whose method runs it that the block names taken through variables of their own,
+and its `Reason` as a block's child's is read, again at each reading; the emitted code makes a child
+actor (the runtime's `AttemptNew`) with a heap of its own and a pooled stack, whose policy word names
+its own state, puts one message in its heap that holds a copy of the block's function value, made as a
+message's argument crosses (U12), queues it with the chain's deadline and no bound of its own, and
+waits for its reply as a call waits (`Attempted`), with no deadline of its own; the message ends the
+child's children before it sets the reply (`ChildrenEnded`, U13), so that the code the reply wakes finds
+an actor the block spawned ended on worker threads too; the reply holds the
+block's value, copied into the heap of the code that waits, on worker threads through a heap of its own
+that the code that waits copies it out of on its own thread, as a call's result (`ResultHeap`, `ResultOwn`;
+issue 684), and the child's crash, taken in `Fell` as a block's is, on worker threads written into the
+reply only where the child's fall took it by its swap (`FallAnswering`; issue 685), puts the copy of the crash in that heap, writes the log line, ends the child and wakes
+the waiter, whose code builds `Crashed` as a block's function does and frees the copy
+(`PendingLeft`); an arm of its `else` lets go of the case it takes. A pointer or a view of an atomic type
+that the block takes, or that its value reaches, is `pointer-crosses`, as at a message (U47, U12). A variable the
+block takes with `move` ends where the block starts, as at a statement of a `parallel` block (Z5): the checker reads the
+block with the variable's region as the block's own (`TakenAtBlock`) and puts the `move` on every path into the instance
+after the `attempt` (`EndTaken`), and the emitter copies the instance whole into the child's heap with the rest of the
+block's function value, then empties the caller's place and lets go of its instance (U47). An `attempt` or a statement of
+a `parallel` block inside the block, and the block of an `attempt` inside a statement, take the instance from the outer
+block at any depth, whose capture it is: the inner level neither empties that place nor lets go of it (`heldCaptures`),
+the outer block's environment does (U47, Z5). In the body of `retry` a `move` of a variable from outside it reads as
+`copy`, from the code around the `retry` or from a block that took the variable, the checker ends nothing (`AttemptRead`)
+and warns `move-copies` once, at the template's first `attempt`, and a block inside the body takes that run's copy, the
+variable of a loop among it (`RetryCopies`) (U47, J14). What stays
+`not supported` of section 6's supervision: a message to an actor in the body of `retry`, the keyword of `std/` (section 9, J14), sent there or by a function or a method of the file that the body calls; of `attempt { ... }`, a block that names `this`, a method or
+a property of the class whose method runs it, a `move` in the block of a field of the actor or the class
+whose code runs it, and of the variable of a `for` loop around it, but in the body of a `retry` and in a block inside it,
+a block whose value is a union, a nullable value among them, or a value the crossing copy does not
+bring back, a block that takes a value no word makes cross or that the crossing copy does not copy, a
+block that can throw a type the crossing copy does not copy, one in a file read without `std/` and one
+whose `Reason` still grows at the fifth reading; a block of `on crash` whose child can
+throw a type the crossing copy does not copy (U12), a block in a file read without `std/`, and a block
+whose child's `Reason` grows by what the blocks of the program read, read five times, the first and four more; `per` with other
+words than `node`, `per cluster` with a text of its own, since it needs the directory of section 7, and a policy after such a
+name with it (U1, U51); the block `on crash (c) { ... }` after the name of a `per` actor, `per node` among them (U27, U28); the crash paths of the ESP32
+models, AVR and WebAssembly, for which the build has no target; and, on Windows, an actor's stack
+overflow, which ends the process as the system ends it whatever the policy (U19); a crash at the root, the top-level code, still ends
+the process with its error line, its trace and the exit code 1. A call whose caller crashed runs to its end and its result goes nowhere, which on
+one thread no program reaches but through the crash path, a caller that waits crashing only through
+a call of its own chain; the swap by which a crash unhooks a reply reads the message its activation
+waits on, which the callee frees once it answered, so that on threads of their own that message has to
+stay while either can reach it, as tokio's `oneshot` keeps its state in an `Arc` (not checked at
+source), which is not built, where on the one thread the crash reads the reply's word first and no
+answer comes between; the owner of a reply reads the record of the waiter's actor after its release store, to wake
+that actor (`Replied`, `Signal`), so that on threads of their own that record has to stay by a count the owner
+takes before the store and drops after the wake, the record freed by its last holder, which is not built
+either, where on the one thread nothing runs between the store and the wake; and the copies a crashed message made of the
+arguments of a call it had not sent yet, in the callee's heap where no argument could wait, stay in their heaps until those are freed. A message has 2 MiB of
+stack where its clause sets no other size, where a message on Linux had the main thread's 8 MiB
+while messages ran on it, and a server whose actors hold many stacks at once, two mappings each, needs Linux's limit
+of mappings, `vm.max_map_count`, raised past its default of 65,530, as section 6 says; a recursion
+past a message's stack is its actor's crash on Linux, the log line naming `stack-overflow` at its
+line, but inside the allocator or the scheduler it ends the process with its error line and the exit
+code 1 (O11), as a check of the runtime's own code does in a test build, there or outside them, its
+site raising the count below before it raises (`RaiseOwn`; chapter 12), where a check of the standard
+library's code outside them is its actor's crash (section 6, assumed there): the
+allocator's entries that change a heap, the scheduler's that change its records, inboxes, run queue
+and replies, the list of the heaps of messages among them, and the copy of a crossing from `CopyUse` to `CopyLeft`, the emitted
+functions that fill its copies among it, raise the count per thread of section 6 and lower it at their
+exit, and the scheduler and a parked activation save it around each switch and put it back, the
+scheduler clearing it on its way to an actor; the error line names the allocator's own line where the
+fault is in it, and the scheduler's own line, in the runtime's common file, where it is in the scheduler;
+while on Windows it ends the process as an overflow of the main thread's stack does, with the
+system's `0xC00000FD` and no line of Kurz, the handler of section 2 for an actor's stack not being
+built there, and Windows gains a clock and a sleep for the pauses and the log line; on 64-bit Arm the
+switch, `naked` on Arm and the stacks build, and no run of this repository's gates runs them but the
+job `compiler-arm`, which is not required and runs on Linux, as `compiler-windows` runs on x86-64, so
+that the switch of Windows on Arm is assembled
+(`EmitterTests.The_switch_of_every_target_and_architecture_is_assembled_by_clang_for_its_machine`)
+and runs nowhere; a call waits 5 seconds, or the time its chain has left where that ends first, where no `within` block, clause
+on the call or clause on the method's declaration names another bound (U36 to U45), on the system's clock, with no virtual time
+of section 11, while a socket's wait keeps its own bound of section 12, which no `within` bounds;
+and an inbox grows with no bound, where section 13 spills it at 64 MB, until the allocator ends the
+process with `allocation-failed`. An actor's record and the place of its state live to the end of the
+process, the state built again at each restart (U22), which is
+section 6's end of an actor in a program the build takes: an actor ends with its supervisor, the
+actor that spawned it (the owner, 2026-10-30), at the root the top-level code, which ends with the
+process, and no actor stops but a child of a supervisor that crashed, one whose policy stops it at its
+crash and one whose crash passes its limit (U25, U26). Every actor's blocks come from
+its own heap (section 3, "The runtime"), and the end of the top-level code frees every actor's heap
+whole before the process exits, the table and the run queue walked (`EndActors`; U13, and the record's
+section 6, assumed: the end of the root actor read as the end of every actor it stops, whose heap section 3
+frees whole), as the end of an
+actor frees its heap whole at once, its first page and its slot with it, or, where it stands in the run
+queue, when the scheduler takes it off (`EndActor`, `RunOne`; U13; section 6, assumed there); the end
+ends the actor's children from the last slot of the table down, and a child that waits in its current
+message keeps no word of the supervisor whose end freed it, its crash after the wait taken by its own
+end (`EndChildren`; section 6, assumed there); a crossing
+copies every counted block it reaches, so that no actor holds a count of a block of another's heap, a
+reference to an actor naming its slot and its number (U12). Of
+the heaps two things are not built: the share of a big value by pointer outside every heap, which
+section 6 decides, every big value crossing as a copy, and the sweep of section 13, every block
+being freed at its last count (the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share
+big unbuilt", and Q7, "Rust: no sweep"). What lives as long as the process is made in the thread's
+own heap, outside every actor's (`AllocateOwn`): the buffers of `Print` and of the log, the list of
+chains that wait, the thread's side of the scheduler, and the memo, the work list and the room of the
+`weak` references of a copy; the filter of `KURZ_LOG` is read before the first statement, in that
+heap, the keys of the hash of a map are two words of the thread, and a `static` value of the build
+holds no block (R13). `ActorTests` pins the crash,
+the turns, the end and the inbox's growth, each heap giving back every block of its crossings, results
+and moves, 1,000,000 idle actors within 512 bytes each and within 5 ticks of 10 ms on the CPU over a second
+in which the top-level code sleeps, on Linux alone, which reads the resident memory and the time on the CPU,
+a buffer of the runtime made inside an actor outliving it, and a block of more than 262144 bytes of an
+actor joining the kept blocks at the end; the line `actor-heaps-fenced` of `ListTests` the heaps of
+actors freed whole and every result of their messages read after it, from the caller's heap; and `ActorTests` the deadlines, the bound of every target, the timers kept in the order of their
+deadlines, the inbox's drop of a message past its deadline, a `within` put back at every way out of it, and a wait that its
+deadline ends while a restart's pause runs.
+
+Of section 13 the build makes the actor declared `per node`, one in the process, addressed by its name (U51 to U55). The
+checker reads `Cache.M(...)` and `send Cache.M(...)` as a call through a reference (U4, U6), inside the actor as outside it
+(U55), and marks the call (`CallInfo.ByName`), so that the throws of the defaults of the actor's fields count among the call's
+(`ThrowSets`); `spawn` of it is `type-mismatch`, a parameter of its constructor and its name as a value `syntax`, a field
+named through its name `not-visible` (U8), and a method named through it with no call and its name called as a function,
+`Cache()`, `not supported`. The emitter gets the reference before the call's arguments from a function made once for each
+such type, `actor.per.<n>`, with three globals of its own: its cell, whose three words are a lock word, the slot and the number of its one actor;
+its block of a restart, with no argument kept, a null function for `escalate` and none for `stop`; and its knobs where
+`after` or `max N in` is written, their last word 1 to mark a `per node` type's. The runtime's `PerFind` reads the cell: where
+its number names an actor `Lookup` finds, it gives that actor with no lock taken; else it takes the cell's lock and reads
+again, and where no actor stands there either it gives null with the lock held, and the function makes the actor's heap and
+record as a `spawn` does, its supervisor the code that runs, and `PerStarted` sets the pause of the type's block and the
+count of its knobs' ring back to 0, stores the slot and the number in the cell, the number with release, and lets go of the
+lock. The lock is held around the read, the making of the heap and the record and that store alone,
+never around a constructor or a wait, which the one thread of the build never contends (U35): the making of the heap
+and the record under it is a reading of the build beyond the words of the default said back in comment 6983903100,
+"around the check and the publication alone". The defaults then run on the
+caller's stack in the actor's heap, the actor BUILDING, so that a message that reaches it meanwhile waits in its inbox, and
+named as the one built (`Building`), so that an actor they spawn is its child (U21), and
+at their end `PerBuilt` makes the root its supervisor and ends its building as `ActorBuilt` does (U53). A throw in the
+defaults is the caller's crash, whose log line names the line of the throw where T29's words name the call's
+(U52; assumed: T37 of issue 519, comment 6991862214, put to the owner), which ends its child, the actor half built, the
+calls queued in it raising `actor-gone`,
+and the message after it finds no actor in the cell and starts a fresh one (U52). The crash of a `per node` actor whose knobs
+carry the mark, past `max N in`, ends it with no `restart-limit` (`Fell`), and `on crash stop` ends it as at a `spawn`,
+the calls queued in it raising `actor-gone` and the message after it starting a fresh one (U54). It ends with the process,
+freed by the end's walk over the table as every actor is (U13). `ActorTests` pins the memory of each way a `per node` actor
+is freed, a restart in place, a stop, its limit and a start that throws, flat over 10,000 rounds, the first pause and the
+window of a fresh start, its defaults' heap after a wait, its heap freed at the end, and, under the fence with the heap word
+of a freed record written 16 before its free, that nothing reads an ended one.
 
 On Linux an exception that ends the process writes the trace of the calls below its error line
 (section 6), but `allocation-failed` and `random-failed`, which write no place and no trace (O11, M9): the runtime's `Trace` (`runtime/linux/linux.kz`) walks the stack it raised on with
@@ -1617,15 +2917,30 @@ every function for both targets.
 Each is a reading of this directory, not a decision. A test pins each one, and a design round can
 ask about it.
 
-- A `print` hands its line to one write call, called again for what a call did not take, through a
-  buffer per thread that holds the line until that call returns. Pinned by the corpus runner.
+- A `print` or an `eprint` hands its line to one write call, called again for what a call did not
+  take, through a
+  buffer per thread that holds the line until that call returns. Pinned in the lines it gives, their
+  text and their stream, and not in the count of write calls: for `print` by the corpus runner, and
+  for `eprint`, whose writes no case holds (A17), by
+  `EmitterTests.An_eprint_writes_its_line_to_standard_error_as_a_print_writes_to_standard_output`,
+  which holds its lines on standard error and none of them on standard output.
 - P9 with section 12: the runtime starts no thread, so a log line is written by the thread that logs,
   in one write call as a `print` is (above), and not by a writer on a pool of threads, which the
   record names; a slow standard error slows the program that logs. Pinned by `LogTests`, whose
   refused writes are counted in the next line.
-- P8: the compiler builds no actor, so every line is written outside an actor, and a line holds no
-  chain ID and none of the actor's parts, nothing standing in their place: P7's layout as it reads.
-  Pinned by `LogTests`, whose lines are held whole.
+- P8 with section 12: the build has no actor with a key or a name and no program that names nodes, so
+  the span of a line written while an actor's message runs is the actor's type and its chain alone,
+  `Cache{chain=4bf92f35a1b2c3d4e5f60718293a4b5c}: `, its 32 digits lowercase *(assumed in §12)*, read from the activation the thread runs, the
+  type's name from the actor's record and the chain from the activation's header; a line of the
+  top-level code, which runs no activation, and a line of a test's own actor *(assumed in §12)* hold none, and so does
+  the line of `Kurz.Log`. The line of a crash names the actor that crashed, with the chain of the
+  message that crashed as the block of `on crash` reads it in `Crashed.Chain` (U30), and a crash
+  that carries no chain, the `restart-limit` of a supervisor with no activation, writes the span as
+  the type's name alone, `Sup: `, as Rust's `tracing_subscriber::fmt` writes a span with no field
+  *(assumed in §12)*. Pinned by `LogTests`, whose lines are held whole, for a line of an actor's
+  method, of a function its message calls, of the top-level code, of a test's own actor and of a
+  crash, by `CheckerTests.A_log_call_inside_an_actor_is_checked_as_one_outside_it` for the call, and
+  by `ActorTests`, `RunTests` and `ThreadsTests` for the crash lines they read.
 - K2 with section 3: a read of a counted value from a field of an instance takes a count of its own,
   and the work lists of a release are linked through the strong count of the instances on them (above).
   Pinned by the classes' program of `ListTests`.
@@ -1670,6 +2985,153 @@ ask about it.
   programs of `ListTests` and by the cases `control/match-interface-arm.kz`,
   `control/match-base-class-arm.kz`, `control/match-interface-test.kz`, `control/match-data-base-arm.kz`
   and `outcomes/else-interface-arm.kz`.
+- U1 with K6: a value of an interface an actor names is the pair of a counted box, `{ strong, weak,
+  reference }`, which holds the actor's reference, and the actor's table for the interface, as Rust's
+  `Rc<dyn Trait>` pairs a counted block with a table of methods; each slot of that table loads the
+  reference from the box and sends the method's message as a call through the reference does, its
+  arguments written into the actor's heap and an argument of a parameter written `move` let go of once it crossed, and waits for the reply, and the call's file and line reach
+  the slot through a thread's own word that the call through the interface stores before it, so that a
+  crash, a deadline and the method's own bound stand at that call; `==` and the hash compare and hash
+  the two words of the reference, and an arm of the actor over such a value compares the table with the
+  actor's and loads the reference once that comparison held (the owner, 2026-11-27, #519, comment 7215317481,
+  to I1 to I4 of comment 7211586386) *(assumed: the mechanism, which no answer gave)*. The checker holds each method of such an interface to
+  what crosses with no word but the `move` of a parameter written `move` at the line that names it, each parameter and
+  each result that does not cross its own error there, and an arm of another interface the actor names, or of an interface
+  over a case of the actor's type, reads the actor as C4 reads a class (the owner, 2026-11-27, #39, comment 7220200988), and the walk of the throw sets gives a call
+  through the interface a site that waits on each actor that implements it, a loop's text naming the
+  interface's method beside the actor's (U56, T46 (a)), `vouch` before such a call takes those sites out (U58), and `send` before such a call is `syntax` (U6); the text of
+  `send-needs-word` there is the product pass's, comment 7211645920, item 5, which the owner kept (Q8). `print` of such a
+  value calls the interface's `Text()` through the table, a message as any call through it is (A10). Pinned by
+  `CheckerTests`, `CallLoopTests` and by the cases `actors/interface-call.kz`, `actors/interface-arm.kz`, `actors/interface-arm-face.kz`,
+  `actors/interface-key.kz`, `actors/interface-arm-other.kz`, `actors/interface-move.kz`, `actors/interface-arm-covered.kz`,
+  `actors/interface-pointer.kz`, `actors/interface-arguments.kz`, `actors/vouch-interface-this.kz`,
+  `actors/interface-text.kz`, `actors/interface-method-private.kz`,
+  `actors/interface-crash.kz`, `actors/interface-within.kz`, `actors/interface-crossing.kz`,
+  `actors/interface-mut-parameter.kz`, `actors/interface-missing-method.kz`, `actors/interface-send.kz` and
+  `actors/interface-call-loop.kz`.
+- G2 to G4: a `Regex` is the standard library's: the pattern parsed into a tree, the automaton's size counted from the tree
+  before anything is built (G2), then the automaton of Thompson's construction, which a Pike VM runs, as Rust's `PikeVM`, so
+  that a search takes time in proportion to the automaton's states times one more than the positions a thread carries
+  times the text's bytes (G2). Before the Pike VM a lazy DFA, as Rust's hybrid DFA, answers whether a match is left
+  (`RegexDfa`): its states are sets of the automaton's states with what the character before is to the assertions, made
+  on the first character of a class that needs them, over classes of code points where Rust's are of bytes, since the
+  automaton reads code points, the code points that every operation and assertion read alike being one class, which
+  `Regex.New` makes once (`RegexParser.Tests` and `RegexParser.Classes`), each set of ranges read once and the pieces a test
+  takes moved out of their class, as a partition is refined; `IsMatch` takes its answer, and the other searches run the Pike VM only where it finds a
+  match, from the last position before that match's end at which its state held no thread of an earlier start; its cache, made for each call and bounded at 2 MiB, is emptied when it fills, and after three emptyings that read
+  fewer than 10 bytes a state, or where it cannot hold two states, the search goes to the Pike VM (the owner, 2026-11-12, issue 176,
+  comment 6819137493, Q1, Q2 and Q4 of comment 6813110851) *(assumed, as the record and G2 keep them: the members a state
+  keeps, the cache the searches of one call share, its 2 MiB and the checks at an emptying and of the capacity)*; the DFA
+  runs first at every length of the text (the owner, 2026-11-20, issue 176, comment 7051500478, R1 of comment 7007321718,
+  which replaces Q3 of comment 6813110851 and its length). The parse is
+  Rust's `ParserI`, one pass with stacks of the open groups, sequences, alternations and brackets, so that a pattern gives
+  the error Rust's gives at the byte Rust's names, and the levels of Rust's `NestLimiter` are counted after it, a group, a
+  sequence of two items or more, an alternation, a repetition, a bracketed class, a bracket inside one, a class's union of two
+  items or more and its `&&`, `--` and `~~` each one level, 250 at most, and a pattern that nests deeper is `Syntax` at the
+  start of the first construct that passes it. It reads as Rust's: the flag `U`, which swaps greedy and lazy; the word
+  boundaries `\b{start}` and `\<`, `\b{end}` and `\>`, `\b{start-half}` and `\b{end-half}`; a count up to 4294967295,
+  white space inside its braces, and a repetition of what matches no character taken at most once, as Rust's
+  `Hir::repetition` takes it; a group's name, of `_` or an alphabetic character first, then also of `.`, `[`, `]` or a
+  character of the categories Nd, Nl and No, as Rust's `is_capture_char`; and a class with its `-`s first and its `]` first
+  as characters, each side of `&&`, `--` and `~~` folded under `(?i)` before the operation, a class of `[:name:]` folded
+  before it is negated, and under `(?x)` the white space around a range's `-` passed over, as Rust's translator reads them.
+  The flag `R`: under `(?m)` its `^` and `$` take `\r`, `\n` and `\r\n` as a line's end, never between `\r` and `\n`, and
+  its `.` takes neither, as Rust's `StartCRLF`, `EndCRLF` and `AnyCharExceptCRLF`. The flag `u`, in force from the start:
+  without it `\d`, `\w`, `\s`, the word boundaries and the folding of `(?i)` are ASCII's, a character above ASCII outside a
+  class is matched as its UTF-8, and a construct that would match a byte of no character, `.`, `\D`, `\W`, `\S`, `\xNN`
+  above 7F, a class that holds more than ASCII after its negation and a class's character above ASCII, is `Syntax` at its
+  start once the parse and the levels found no error, the first in the order Rust's translator visits them, a class's
+  items before the class. The classes of `\p` and `\P`, as Rust's `parse_unicode_class` reads a name and its
+  `ClassQuery` resolves it: the name, `name=value`, `name:value` or `name!=value`, compared as `symbolic_name_normalize`
+  gives it, looked up in a stream of keys and sets that `tools/unicode_tables.py` writes (`CaseTables.RegexProperties`),
+  folded under `(?i)` before it is negated, and a name the stream does not hold, or any `\p` under `(?-u)`, `Syntax` at its
+  `\` once the parse and the levels found no error.
+  A `Match` copies its `Value` out of the text when it is
+  made, so that a chain of `?.` reads it as a field (N5): a copy per match, read or not. The ranges of `\d`, `\w` and `\s`,
+  the folding of `(?i)` and the characters of a group's name are one global of a program that makes a `Regex`, written once
+  (`Emitter.Regex.cs`), which `Regex.New` reads; the stream of the classes of `\p` is in it where a pattern can need it, one
+  made when the program runs or a literal that holds `\p` or `\P`, about 79 KB, and a program whose patterns are all
+  literals without them carries a global whose count of it is 0. *(assumed)* Pinned by `RegexTests`, whose written patterns carry the reading
+  of Rust's `regex-syntax` 0.8 of each, and the cases of `corpus/regex/`.
+- G2's backtracking engine, `Regex.New(pattern, backtracking: true)`: the same parse, which under the flag takes the
+  backreferences `\1` and `\k<name>`, the four lookarounds and the atomic group, and the same automaton, counted and bounded
+  as the linear engine's, a backreference one state and a lookaround or an atomic group two beside its content; a
+  backreference's group is found once the whole pattern is read, so that `\2(a)(b)` parses, and one to no group the
+  parse read before it stopped at a construct it refuses is the error instead, at its `\`, so that `\9(` is `Syntax` at 0
+  and `(\9` at 1. A search tries the ways of the
+  automaton one after another from each start, in the order of the Pike VM's priorities, so that a pattern both engines take
+  gives the same match, and keeps its choices and the positions a way changed on a stack in memory, never on the process's
+  stack, as .NET's interpreter keeps its own. A loop that comes back to a split at the position it last came to it at fails
+  that way, as the Pike VM's thread that comes back to a state at the same position ends. A lookaround and an atomic group
+  run their content as a search of its own; a lookbehind reads its content from its position back, from right to left, as
+  .NET's `RegexOptions.RightToLeft` reads it: the parse builds that content with a sequence's items last first, states that
+  read a character, a class or a backreference's text backward and a group's end set at its left, and a lookahead inside it
+  forward again and an atomic group in the direction it stands in (`RegexParser.Emit`), so that `(?<=(a+))b` over `aaab` gives group 1 `aaa`,
+  and the match follows that reading too, `(?<=(?>a+)a)b` matching `aaab`; a positive lookaround keeps its groups and nothing backtracks into an atomic group. A group's positions are set when it
+  closes, so that a backreference inside its own group reads the group's last text, as .NET's does, and under `(?i)` a
+  backreference compares by the simple case folding, the flag in force at the backreference deciding. (the constructs, counted
+  and bounded as the linear engine's, a lookbehind of any length and the case folding of a backreference: the owner, 2026-11-12, issue 176,
+  comment 6819137493, Q1 to Q7 and Q10 of comment 6811727642, and the lookbehind matched from right to left as .NET's, Q15
+  of comment 6812042360) *(assumed:
+  the stack in memory, Q9 of comment 6811727642 at its default; the states each construct counts, the flag in force at
+  the backreference, the loop's end, the errors and the digits of a
+  backreference and when a group's positions are set, proposed with the record and not put to the owner)* Pinned by
+  `RegexTests`, which holds both engines to .NET's `Regex` over generated patterns, and the backtracking engine over
+  patterns of its own constructs, groups inside a lookbehind among them, and `corpus/regex/backtracking.kz`.
+- G5: `Replace` and `Split` walk the matches `Matches` walks, Rust's `find_iter` (one method, `Next`). `Replace` reads the
+  replacement once into its pieces, counts the result's length and writes it into one string, as Rust's `replace_all` writes
+  into one `String`; a text with no match is given back as it is. `Split` adds a match's groups in the order of their numbers,
+  as Python's `re.split` does (the walk and the order: the owner, 2026-11-12, issue 176, comment 6819137493, Q1 and Q2 of
+  comment 6810129884). Pinned
+  by `RegexTests` and `corpus/regex/replace.kz` and `split.kz`.
+- U1 and section 6's stacks: a thread's pool is a list of the stacks given back, the last one first,
+  in which a message takes the first of the size its actor asks for, and a size the pool does not
+  hold maps a new stack; the bounds of a stack's guard page and of its closed pages, which the handler
+  of a fault reads on Linux, are set in the thread's record before each switch to a stack and cleared
+  after the switch back, as section 2 stores the stack's limit. A stack mapped on a thread whose
+  handler of a fault the system refused is opened whole and never closed, since no handler would open
+  it. The trim on Linux is one mapping with no access and `MAP_FIXED` over the pages past the depth,
+  since, measured on Linux 6.8 on 2026-11-15, an `madvise` and an `mprotect` leave them an area of
+  their own beside the guard page's, a third mapping for each stack trimmed once, where the mapping
+  joins them to the guard page, and a stack is two mappings fresh, after the handler opened its pages
+  and after each trim (section 6, 2026-11-16). The chain
+  ID is drawn from a xoshiro256++ generator of the thread, the one `rand`'s `SmallRng` is on a 64-bit
+  machine, seeded with 32 bytes of `Random`, the system's randomness that a map's keys take (M9), at
+  the thread's first chain, so that a chain costs two steps of the generator and no call to the
+  system *(assumed in section 6)*. The floor of a stack's size is 64 KiB on every target and architecture *(assumed in
+  section 6)*, and a size past 2^62 bytes, which no system maps, is refused at once with
+  `allocation-failed`, as a stack the system refuses is. The mapping on Linux takes neither
+  `MAP_STACK` nor `MAP_NORESERVE`. The switch saves neither the control
+  and status register of SSE nor x87's control word nor Arm's floating-point control register, and
+  carries no unwind directives (section 2, both assumed there). Pinned by
+  `ActorTests.A_message_takes_a_stack_of_the_size_its_actor_asks_for_from_the_pool`,
+  `ActorTests.A_chain_of_calls_past_the_pool_takes_a_stack_for_each_and_the_pool_keeps_64_of_them`,
+  `ActorTests.A_stack_a_message_took_past_the_depth_is_trimmed_in_the_pool_and_grows_again`,
+  `ActorTests.A_message_runs_on_a_stack_of_2_mib_with_a_guard_page_and_the_top_level_code_on_the_threads_own`
+  and `corpus/actors/stack-floor.kz`.
+- U12 with section 6: a crossing copies by the type of the parameter the argument fills, the slot a
+  message holds, so that `null` given to a `Box?` of a class with a `mut` field needs `copy` as a
+  `Box` would; the copies one call makes share one memo and a result has one of its own, each
+  argument copied where it is evaluated, left to right, a block the memo holds living until the
+  call's last copy; a function value a crossing reaches is copied into the receiver's heap with its
+  captures, as every counted block a crossing reaches is (decided there, 2026-11-15, Q5), and one a
+  `copy` at a call that crosses nothing reaches is shared by its count, its captures with it, as the
+  deep copy stops at one *(all assumed in section 6, "How a value crosses and what `copy`
+  does")*; and an actor's reference as a key of a map hashes by the actor's number, which a crossing
+  keeps, as section 6 has it ("An actor's reference compares by the actor it names"). Pinned by
+  `ActorTests`, the cases `corpus/actors/copy-shared-graph.kz`, `corpus/actors/references-in-list.kz`,
+  `corpus/actors/references-map-key.kz` (the hash a crossing keeps), `corpus/actors/send-lambda.kz`
+  and the eight of the memo of a call, and the line `actor-crossing-fenced` of `ListTests`.
+- U12 with section 6: on one thread a `move` into a parameter copies nothing and, of a value whose
+  place it empties, changes no count,
+  the moved place's count becoming the parameter's, a `move` into a message or a `spawn` copying the
+  value into the receiver's heap and freeing the original, and a place a `move` names is let go of through a
+  test for null, as rustc keeps a drop flag *(assumed in section 6, "What a `move` ends, and where it
+  stands")*; a loop that takes its list empties the item's place in the list, one store per round, as
+  answer 1 of comment 6897778812 costs it. Pinned by `ActorTests`, the cases
+  `corpus/actors/move-mutable.kz`, `move-parameter.kz`, `move-in-loop-reassigned.kz`,
+  `move-on-one-branch.kz`, `move-loop-takes-list.kz` and `move-crossing-value.kz`, and the line
+  `actor-move-fenced` of `ListTests`.
 
 ## What the compiler says about a program
 
@@ -1677,29 +3139,37 @@ A diagnostic is one of three kinds. A compile error carries an id from the table
 `reference/12-errors.md`, or the one id a rule names and keeps out of the table, L1's
 `invalid-source` (the table lists the ids a case can expect, and no case can be a file that is not
 UTF-8), and the line the reference's E1 names; a corpus case pins both and never the message,
-which is free to improve. The front end raises six ids of the table, `syntax`, `semicolon`,
-`reserved-word`, `braces-required`, `unknown-escape` and `block-indentation`, and `invalid-source`.
+which is free to improve. The front end raises ten ids of the table, `syntax`, `semicolon`,
+`reserved-word`, `braces-required`, `unknown-escape`, `block-indentation`, and the keywords'
+`keyword-redefined`, `keyword-no-match`, `keyword-depth` and `keyword-jump`, and `invalid-source`.
 The checker raises the ids of the chapters it reads, listed in its section below, and `syntax` for
 the shapes E4 leaves to it; a corpus case that expects an id of a chapter it does not read is
 checked for parsing clean and for getting `not supported` from the checker, its expectation read
 against the rules as `reference/00-about.md` says. The second kind, `not supported`, names a
 construct the reference states and this directory does not read; it carries no id, so it can
-never pass for an error a case expects. The front end produces it nowhere: it reads every form of
-chapters 1 to 11, the raw forms of chapter 11 among them, where `Ptr<T>(x)` and `SizeOf<T>()` parse
+never pass for an error a case expects. The front end produces it only for the keywords' forms that
+the section "What the parser fills of a keyword" lists: it reads every form of chapters 1 to 11, the raw forms of chapter 11 among them, where `Ptr<T>(x)` and `SizeOf<T>()` parse
 as calls and `p[i]` as an index; they stand in the cases of R7 and R10 to R17, which the checker
 reads as the section below says. The checker produces it for the constructs its section lists, and
 says nothing else about a program that uses one. Both sides raise `syntax`, so a case that expects it
 is the front end's when the front end reports an error on it, and the checker's when the front end
 reads it clean. One such case, `data/flags-match.kz`, expects a `syntax` that depends on the type
-of the matched value (D13), which the front end cannot see and the checker does not read; the
-corpus theories check that it parses with no diagnostic and that the checker says `not supported`
-on its `flags` type, and no test holds its expected error.
+of the matched value (D13), which the front end cannot see; the corpus theories check that it parses
+with no diagnostic and that the checker reports that `syntax` at the line of the `match`.
 
 The third kind, a lint, is a warning with an id of its own, outside the table, and builds the program: the checker
 raises `md5-insecure` at every call of a function of `Md5` (H5), once for each call in the source, and the command
 writes it as it writes an error, with `warning:` before the id, `app.kz:3: warning: md5-insecure: <text>`, in every
 build. The record gives `project.kz` a line that silences the lint for its package and leaves the form of that line
-open (section 14); the compiler reads no `project.kz`, so nothing silences it. No corpus case can expect a lint, for the reason
+open (section 14); the compiler reads no `project.kz`. A mark at the site silences a lint (E5): the parser keeps each
+`allow` mark of the program's file with its ids and the lines from its word to the end of its statement or its block,
+and the checker drops a lint whose id a mark names on one of its lines, `md5-insecure` and `vouch-unneeded` (U59)
+alike, then gives the lint `allow-unneeded` (E6) at a mark for each id that silenced nothing, in a program with no error
+and no `not supported`. An id that names no lint is the parser's `unknown-lint` (E7). A mark on a line that holds code
+outside its statement or its block is `not supported`, so that the lines a mark covers are its statement's or its
+block's alone, and so are a mark before a declaration, one in a keyword's template or in `std/`, and one that names
+`allow-unneeded`. The check of a keyword's template at its declaration raises `md5-insecure` at the template's line,
+beside the lint of each use at the use's line, and no mark reaches it. `AllowTests` holds each. No corpus case can expect a lint, for the reason
 V12 gives of its warning:the corpus theory counts it beside the errors and `not supported`, and `HashTests` and `CommandTests` hold it.
 
 A declaration whose type is a user type is parsed speculatively, since its first token is a plain
@@ -1716,6 +3186,236 @@ over, arms or braces that open on the next line are `braces-required` all the sa
 error wherever a block that a statement form, a type body, `with` or a function takes opens on the
 next line, is missing or is replaced by a statement, and the rest of that line goes with the one
 error; a lambda's block after a `=>` that ends its line is the reading on F7 below.
+
+## What the parser fills of a keyword
+
+The parser reads a file's keywords (chapter 21) before its statements: a first pass finds every
+`keyword` that starts a line at the top level with a name or a core word after it on that line and reads its pattern,
+then reads each template as statements, once, as a use one level deep, so that a use can stand before its declaration and inside
+another keyword's template (J1, J8). A declaration stands in the tree's list of keywords
+(`ProgramSyntax.Keywords`) and in no list of statements: the checker reads that list for the grant
+`keywords` (J10) and for the names each template reads and does not declare (`KeywordDeclaration.Free`),
+of which one that is a variable of the file is `unknown-name` at the line of the template (J7), and the
+emitter meets no declaration. A string of a pattern is a quoted token (J2, `Quoted`): the parser lexes its
+text, reads a name or a core word as that fixed word (`KeywordWord`) and any other one token as a
+`KeywordToken`, which a use matches by its kind and text, so that a use that writes it in quotes leaves the
+pattern there, `keyword-no-match` (J3); a string that holds no token or more than one, a quoted token
+right after an expression slot that goes on from an expression, `"("`, `"."`, `"?."`, `"["`, `"?"` and
+each binary operator of the parser's levels (`Adjacent`, `GoesOn`, the owner, 2026-12-04, issue 713,
+comment 7406714338, Q49), and an optional part that starts with a quoted token (`PatternElements`, Q30
+of that comment) are `syntax` at the line of the pattern.
+
+A use where a statement stands is matched against its pattern and stands in the tree as a block, which
+the checker and the emitter read as code written by hand (J3, J4):
+
+- the template's tokens are parsed again at each use, every token on the use's line, so that an error
+  inside the expansion names the use's line, and a name the expansion took (J7) as the template wrote it
+  (`DiagnosticBag.Took`), `n` and not `n_1` (J4);
+- each expression slot is a variable of the slot's type, declared at the start of the block in the
+  pattern's order, so that it is evaluated once, and never `unused-variable`, whatever groups the use
+  leaves out (J5, `VariableDeclaration.Slot`); an expression slot of an optional part is such a variable
+  where the use writes the part, and where the use leaves the part out it is evaluated not at all and
+  bound to no variable, its name taking a fresh name that no code declares, the template reading it only
+  inside a group of its own part, which the check at the declaration holds (J2, J5);
+- each type slot, `<type K>`, which the use writes nowhere, takes a fresh name in the template's tokens
+  and in the types of the expression slots (`Block.TypeSlots`), which the checker binds at the use to the
+  type it infers from the expression slots whose types name it, read again as the arguments of a call
+  whose type parameters are the type slots, as T27 infers a call's (`BindTypeSlots`): two types for one
+  slot are `type-mismatch` and none, `[]` or `null` alone, `cannot-infer` at the use, and the read at the
+  declaration takes it as a type parameter with no limit (`TypeSlotParameters`, T19); a type slot that the
+  type of no expression slot names, or that the template names nowhere, is `syntax` at the slot (J2, J5,
+  J7; issue 713, Q9 (a); assumed: the product pass's defaults, comment 7397062869);
+- the statement that names a block slot is the use's block, and a second statement that names it gets
+  a copy; an optional part the use leaves out puts an empty block in the place of its block slot;
+- a group of the template, a `[` whose first word is the first fixed word of an optional part of the
+  pattern to the `]` that closes it, is that part's code: the template read at its declaration holds the
+  code of every group, a use the code of the groups whose parts it wrote, without their brackets, and
+  nothing of the others (`ReadGroups`, `Grouped`); a `[` whose first word is a core word that starts no
+  expression and starts no optional part, a word that two parts start with, and a group that no `]`
+  closes are `syntax` at the line of the `[` (J2); the checker checks the template at its declaration
+  with every set of the parts its groups name or that hold an expression slot or a name slot the template
+  reads, 2^n sets, the set with every group among them, binding no such slot of a part a set leaves out
+  (`KeywordDeclaration.Omissions`, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, and for the
+  read name slot 2026-12-04, comment 7406714338, Q50), and a template with no
+  such part, with its one set, a `loop` at its end, or a use of another keyword whose template ends in one,
+  read as a statement (`StandIn`; for the `loop`, the owner, 2026-12-03, issue 39, comment 7372015498, QB1, "As a
+  statement"; assumed for the use of another keyword: the build's reading, J2), and an error such a check finds is the declaration's, once, and no use
+  reports more (`CheckTemplates`, J2), while the parser says `not supported` at the keyword's word where
+  there are more than 8 such parts, at most 256 checks, a limit of this build (`Parser.OmittedPartsLimit`,
+  the owner, 2026-12-02, issue 39, comment 7348389166, "Build limit at 8"); a template of `std/` is checked so, once, in the check of `std/`, which
+  reads the `Crashed` that `std/` declares (`StdType`, U46), and in no file that reaches it (J14);
+- each name the template declares takes a fresh name, unique against every name of the file, but for
+  a member after `.` or `?.`, a parameter's name before `:` in a call and a field's name in the braces
+  of `with`; a name slot gives that variable the name the use writes, or a fresh one where the use
+  writes none (J7);
+- a name slot that the template reads and declares nowhere, a `c = ...` before every read of `c` being
+  its declaration, is read (`KeywordDeclaration.Reads`, filled by `Learn`): the use's name stands in its
+  place, the block of the use records which name stands for which slot (`Block.Reads`), the check at the
+  declaration declares the slot as a name of no type (`StandIn`), and where the use's name names nothing
+  the checker says so at the use, once, naming the slot, `unknown-name` (`NothingVisible`); a template
+  that assigns such a slot after a read of it is `syntax` at that line in the template, a call of a
+  method that changes the value it is called on through such a slot is `syntax` at its line in the
+  template where a use's expansion shows it, one report for a template (`ChangedThroughSlot`,
+  `OncePerTemplate`), and such a slot
+  of an optional part reads the use's name where the use writes the part, the check at the declaration
+  binding it in no set that leaves its part out (J7, J2);
+- a name slot the template declares records the use's name (`Block.Gives`), and where that name names a
+  variable visible at the use, a parameter among them, or a field the method reads by its name alone, the
+  template's declaration of it is `redeclared` at the use, once, naming the keyword and the slot
+  (`RedeclaredByUse`, the owner, 2026-12-04, issue 713, comment 7406714338, Q52; the field the build's
+  reading) (J7);
+- the block of a use carries its keyword's word (`Block.Expands`), and the checker reads a name the
+  template reads and does not declare, where a variable or a member around the use takes it, as
+  `unknown-name` at the line of the template, which the check at the declaration finds (`CheckTemplates`,
+  J2), and the block of a keyword whose template names a variable of the file with
+  what it reports dropped (J7);
+- a jump that would leave a detached block is `keyword-jump` at the jump, and a plain block slot that the
+  template puts inside a lambda, a function or an `attempt` is `keyword-jump` at the slot's line in the
+  pattern (J6);
+- each template is read at its declaration as the first level, each use inside an expansion is one more
+  level, and a use past 64 levels is `keyword-depth`; a keyword whose template reaches a use of itself is
+  `keyword-depth` at that use (J8, Q20 (a));
+- a use of a keyword whose pattern was not read is passed over to the end of its statement, or, where an
+  expression stands, to a `,` or a closing bracket of the expression around it, and stands as an empty
+  block (E1).
+
+A use where an expression stands (J11) is matched against its pattern to the pattern's end, with no end of
+its line after it, and stands in the tree as a `KeywordExpression`, which holds the block it fills, made
+as for a use where a statement stands. The block's last statement is the use's value where it is an expression, and the use is
+`keyword-place` at its line where that statement is anything else, a declaration, a loop or the block of
+a block slot (Q11 (a), Q16 (a)); a last statement that is a use of another keyword, whose own block ends
+in an expression, stands as that use as an expression (`EndingInValue`). A use starts where a `{`, or an expression on the word's line, follows
+the word, and at the word alone where the pattern is empty; elsewhere the word stands as the name, which
+is `reserved-word` (J9). The checker reads the block in a scope of its own, the statements before the
+last as statements and the last against what the place around the use expects, its type the use's and
+no constant, and the walk of `changed-while-held` counts the changes of every statement of the block, as
+of an arm of `else` (M7); it reads the file's keywords before any expression, so that a use in a default
+meets the default's own error. A use whose statements end, a `return` among them, ends the statement that
+holds it where that statement runs it on every path, as a block statement that ends does (F3): through
+operands, a call's arguments, a member's target and an index, and never through the right side of `&&`,
+`||` and `??`, a conditional's sides, what a chain of `?.` or `?[` skips or a lambda's body. The emitter runs the statements where the use is evaluated, after the
+operands on its left, holds the block's variables to its end and stores the value in a slot that the code
+after the block reads, as an arm's value of a `match` is.
+
+A keyword whose pattern ends in `into NAME` (J12) adds an entry to the list `NAME` at every use. The parser
+takes the two words off the pattern, and a template that ends in no expression is `keyword-place` at the
+keyword's declaration (Q38 (a)). A use of such a keyword stands only at the top level of a file, outside
+every function, block and expansion; anywhere else, and as an expression, it is `keyword-entry` at the use
+(Q35 (a), Q36 (a)). At the top level it is made into a block as any use is, and its block's last statement
+is the entry's value (`ParseEntry`, `EndingInValue`), while the use stands in the tree as an empty block.
+The list is declared at the top level with its type and no value, `List<Route> routes` (Q40); at the end of
+the file the parser gives that declaration a list literal of the entries, each a `KeywordExpression`, in
+the order of the uses (`FillLists`), and reports `keyword-entry` at the declaration for one with `mut` or
+of a type that is no `List` of one item type, and at the `into` for a list the file declares with a value
+or not at all. The checker reads each entry as a use where an expression stands, against the list's item
+type, and holds it to a value the build computes (`CheckEntries`, `BuildKnown`): a constant, a `data` value
+of such values, a lambda that captures nothing, and a name the block binds to such a value before its last
+statement; a call of a function, a lambda that captures a variable, an operator on a name, a string with a
+hole and a member read are `keyword-entry-value` at the use (Q34 (a), Q41). Before any entry, the checker
+reads the value of each template with `into` once, its expression slots variables of their types, and one
+that ends in a call with no value is `keyword-place` at the declaration, whether or not the file uses the
+keyword (`RefuseEntriesWithoutValue`). A change of the list is `mut-required`, as of any variable declared
+without `mut` (Q39 (a)). The emitter lays the list out as constant data (`EntryList`, the owner,
+2026-12-01, issue 39, comment 7326739204, "Build it as data now"), after it holds the item type and the
+type of each `data` value an entry makes to what it lays out (`RequireSupported`), so that a generic `data`
+type in a relation of inheritance is `not supported` at the use (D6, T19): one block of the module whose count
+is `long.MinValue`, the mark of D8's constant, its items each entry's value as a constant, a `data` block an
+entry holds a constant of its own with the same mark and a lambda's entry its code with no environment, so
+that nothing runs at the program's start. The standard library's `ListRetain`, `ListRelease`, `ListCopy`,
+`ListReserve` and `BytesReserve` change no marked count, `ListShared` reads a marked block as held by others,
+so that a write copies it first, `CopyList` gives it to an actor's heap as it is, the retain and release of a
+`data` family test the mark where a list keywords fill can hold one of its blocks (`HoldsConstants`), and a
+loop that takes such a list empties the places of a copy of it (`Unmarked`). A value of a case of a union
+that keeps its tag, `"a"` where a `string?` is required, is a structure of the union's size and alignment
+with the case's number as its tag and the value at the room's offset (`Layout.Fill`), and a list or a block
+that holds one is a structure of those types, of the same layout. A `data` value with fields in its body
+holds the constant each initializer folds to, which the checker reads again with the fields before it bound
+as constants (`Checker.FoldBody`); an initializer that folds to none makes the entry `keyword-entry-value`.
+An entry that converts into the item type, or a field's, other than as a constant converts, a union into
+another among them, is `not supported` at the entry.
+
+A keyword whose template declares a name slot at its own outermost level (`LearnDeclared`, `Keyword.Declares`)
+declares, at a use at the top level of a file, outside every function, block and expansion, the names that
+use gives those slots at the top level (J17): the parser marks the use's block with them (`Block.Declares`),
+and a use of it anywhere else is `keyword-place` at the use, in a template at the line the template writes
+it, and `not supported` at a template's own outermost level (`DeclaresElsewhere`), but for a template with a
+block slot, whose use elsewhere stays a block (`HasBlockSlot`). The parser says `syntax` at the declaration
+to such a template with no block slot that declares its slot with `mut`, in an optional part or in a group,
+keeps a template with a block slot that does so a block at every use, and says `not supported` at the
+declaration to a template with `into` that declares one. The checker registers the names once the
+functions, the types and the state outside a function are declared, a name taken already being `redeclared`
+at the use (`RegisterDeclaredNames`), and makes them in the order of the uses once the templates are
+checked, before any body and the top-level code, or at the first read in a parameter's default, a `static`
+field's value or state, which it reads before them (`MakeDeclaredNames`, `MakeDeclaredNamesFirst`). Code of
+the use that reads a variable of the top-level code, a name made after it or its own name before the statement
+that declares it is `unknown-name` at the use (`ReadBeforeMade`), a name its code declares inside a statement, a
+loop's or a lambda's among them, being its own; once every body is read, the checker follows the calls of each
+use's making code, through the functions they reach and not through a lambda's value or an interface's method,
+and a read there of a name made by code that is not made where the call runs is `unknown-name` at the use
+(`RefuseCallsThatReadUnmade`). A declaring template reads its type slots, as every template does (`BindTypeSlots`),
+and a list with `null` beside values gives a type slot its own type, the values' type made nullable. A block of declarations alone is read in a frame whose names are the constants bound
+before it, as `FoldBody` reads a body, and a name whose value folds holds that constant; any other block,
+one with another statement, a block slot's among them, or with a value that is no constant, is read as code
+of the top level (`MakeByCode`), which `SemanticModel.Makings` records. A value of a type that is or holds a
+class is `static-state`, one of a type this build does not hold `not supported`, and so is a `string` that
+no constant gives. A read of a name is a value of its type and no constant, which
+`SemanticModel.IsDeclaredName` records. The emitter gives a constant's at each read, as a `static` field's
+(K18); for each other name it declares a module global, emits the code of each recorded use at the start of
+`kz.main`, in the order of the uses, before the top-level code, stores the name into its global
+(`EmitMaking`) and loads it at each read; the use's block emits nothing at its line. An assignment of the
+name, a path from it or a `mut` argument of it, and a declaration of its name in the file, are refused at
+their lines, and `move` of it is `move-reachable` with a text that names the use and its line.
+
+The parser says `not supported` to a repeated part of a
+pattern, an optional part inside another, a group inside a group, a type slot inside an optional part
+and a limit on a type slot (J2), and to a
+`break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). The
+command has no `expand` (J13), `std/` declares no keyword with `into` and the build reads no package (J14), so the
+entries of a list are the uses of the one file the build reads (J12, Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to
+an error is not written: an error inside an expansion names the use's line alone. `KeywordTests` holds
+each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
+the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
+keywords of `std/`, `retry` and `every`, and the word of a keyword the file declares, are
+`reserved-word` where a name is declared, before `=` and where an expression stands (J9, Q30 (a)), but
+for `retry`, `every` and a file's keyword where a use of it starts there, before a `{` or an expression on the
+word's line, `while retry {` and `every(3)` among them, a use that lacks its parts being `keyword-no-match` (J3, J11,
+J14, J15). The parser reads the keywords
+`retry` and `every` from `std/std.kz` once, with the grant `keywords` that `std/` has, and every other file's
+table holds them beside the file's own keywords, so that a use expands where a use of a file's keyword
+does, its template read in the text of `std/`; a name its template reads and does not declare, the
+hidden function `RetryCount`, stands at the use as `std/RetryCount`, a name no file's token holds,
+which the checker finds among the functions of `std/` with or without `pub` and the emitter lowers to
+the count check, `retry-count` at the use's line (J14), as `std/EveryInterval` is lowered to the interval check of `every`,
+`every-interval` at the use's line, and `std/EveryJob`, the actor of `std/` that the template of `every` spawns with a lambda of
+the use's body, is constructed as an actor of the file is, `not supported` outside the top-level code, in a function, a method,
+a lambda or a block the build runs as a function of its own, the body of another `every` or of `retry` and the block of an
+`attempt` that stands in one of them among them, and built in a block of the top-level code, an `if`'s or a loop's (F1), in a
+statement of a `parallel` block there (assumed: the build's reading, which the question of F1 did not name), in `retry`'s
+fallback, an arm of the `else` of the template's `attempt`, in the block of an `attempt` that stands
+where a use builds, and in a keyword's template, read where it is declared, whose each use is read where it stands (B1; assumed:
+the build's readings of the fallback, of an `attempt` in such an `attempt`'s block and of a `parallel` block's job). The emitter
+makes its job the root's wherever the code that spawns it runs (`SemanticModel.IsRootJob`): the block of its restart in the heap
+the runtime's `JobSideHeap` gives, a heap of its own where the child of an `attempt` or of a statement of a `parallel` block
+spawns it, and the root its supervisor once its constructor ran (`PerBuilt`), so that the end of that child ends no job (J15;
+the owner, issue 39, comment 7372074277, B1, "Root's job"). The parser says `not supported`
+to `after done`, `overlap queue`, `catchup` and `on split run` on the line of the interval of `every` or of its `per node`, where
+its pattern's block stands (J15). The template of `retry` puts the body in two `attempt`s,
+which the checker finds by their place in the template's `loop`, and it drops from what the second
+reports what the first reported, so that a diagnostic of the body stands as often as the body has it,
+and what the template reports of itself, at the use's line, once.
+After every body is checked it walks the first `attempt` of each use whose check it kept, a use read only
+where its reader dropped what the read reported, before the read or after it, being none (E1), through the
+functions and methods of the file the body calls, for a message to an actor and a call of a lambda
+value, each `not supported` at the body's call, a use nested in the body or in the copy read once, a use in a
+keyword's template where the template is declared, a message of the template's own code there once and at no use,
+one that a block a use writes sends at that use (`Block.Written`; the owner, issue 39, comment 7372015498, QB2) (J14;
+a call of a lambda value in a function the body calls: assumed, the build's reading, parked for the
+owner in issue 39, comment 7364469763); a lambda literal the body defines and does not call is not
+read, one passed to a call of `std/` or of the build is read as the body is, and a lambda value passed
+to such a call is refused as a call of it is (assumed: the build's readings). In a file checked without
+`std/`, a use of `retry` or of `every` is `not supported` at the use (J14, J15; assumed: Q7 of the
+product pass, issue 39, comment 7355629429). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+`else` after one, with a `void` success, is emitted as that statement before the jump (C11).
 
 ## Readings the reference leaves open to the front end
 
@@ -1827,15 +3527,71 @@ that sit under a rule by its id. Every one is pinned by a test.
   one. A modifier other than `mut` before a variable's name (`pub x = 1`) is `syntax` the same
   way: V2 and V4 give a variable `mut` and nothing else, so the word begins no declaration and the
   statement ends at it; which id it takes is a question for the same design round.
+- U1, U2, U6, U14: the words of actors. `actor` begins a declaration before a name, `spawn` an
+  expression before a name and `send` a statement before what can begin an expression, and each is
+  read as a name elsewhere, as L12's reading reads a core word, but `send` where an expression stands
+  before what can begin one, which is `syntax` there, as a statement form's word is. After an
+  actor's name and its primary constructor the parser keeps each clause's first word, `per`, `yield`,
+  `inbox`, `stack` or `on crash`, with its line, passes over the words that follow it up to the body,
+  but for `stack`'s literal, the words of a policy and the words after `per`, which it keeps (U51), and
+  reads any other word there as `syntax`.
+  The words of a policy after `on crash`, there and after the arguments of a `spawn`, which they end,
+  are `restart`, `stop` or `escalate`, and after `restart` the knobs `after <duration>` and
+  `max N in <duration>`, each once, in either order, each value a number literal with its sign where it
+  has one; another word there, a knob after `stop` or `escalate` or written twice, `max N` without its
+  `in`, a value that is no number literal, anything but the end of the expression after a policy at
+  `spawn` and a second `on crash` after an actor's name are `syntax` (U25, U26, U27). An `on crash`
+  block, `on crash (c) { ... }`, there and after the arguments of a `spawn`, is held as a lambda of its
+  one parameter, a name with no type, its block opened on that line, in which `restart`, `stop` and
+  `escalate` before anything but `=` are statements, and `return` is `syntax`, the words names in a
+  lambda inside it; no name, a second one or a type in the parentheses, a block on a line of its own,
+  a knob after `restart` and a word after a decision are `syntax` (U28, U29). `attempt` before a block
+  is an expression of that block, which the checker reads, with a postfix `else` after it as after a
+  call (U46), and a block of it that holds one block alone is read as that block (J14), while `retry` is
+  a use of `std/`'s keyword (section 9, J14),
+  but in the condition, the collection or the subject before the block of an `if`, a `while`, a `for`
+  or a `match` `attempt` is a name, as a struct literal is no condition in Rust, while `retry` there
+  starts a use too, `while retry {` a use that lacks its parts, `keyword-no-match` (J3, J14), and stays
+  `reserved-word` where a name is declared (J9, Q25 (a)), and inside that header's parentheses,
+  brackets, arms and blocks the expression again, as Rust reads a struct literal there (U28; assumed: section 6, comment
+  6847932993, Q10). The checker says
+  `not supported` to the clauses but `stack` and a policy, and reads a policy's
+  duration and count (U26, `type-mismatch`). `spawn` binds as C#'s `new`, so that `spawn Counter().Get()` calls `Get` on the new
+  reference, a name after `spawn` without its `(` is `syntax`, and `send` before what the parser
+  reads as no call is `syntax` (U14), and before a call of anything but an actor's method the
+  checker's `syntax`. A `spawn` as a statement on its own is a value on its own, F5's `syntax`.
+- U12 with L12: `copy` and `move` before an argument are its word where what follows can begin an
+  expression, as `mut` is there, `copy(x)` among them, and the name where `[`, `-`, `*`, `&` or
+  `with` follows, which go on from a name, or nothing that begins an expression does; the word is
+  the argument's, beside `mut`, and the copy of a body that reads its type (T33) keeps it. Pinned by
+  `ParserTests.Copy_and_move_before_an_argument_are_its_words_and_names_elsewhere` and
+  `SemanticModelTests.The_copy_of_a_body_that_reads_its_type_keeps_the_word_before_an_argument`.
 - Recovery (no rule id): after an error the parser skips the rest of the statement, which is the
   rest of its line once every parenthesis, bracket and brace the statement opened is closed again,
-  and a block the statement opened, with an `else` clause after it, so that the next statement
+  those counted including one whose `)` or `]` the parser expected and did not find, where that closer
+  stands after the error before the end of the block around the statement (issue 702), and a block the statement opened, with an `else` clause after it, so that the next statement
   parses on its own; a statement in place of a block (C1) is read as the block's one statement
   after the error; a line the lexer already flagged gets no second `syntax` from the parser,
   inside an interpolation too. After a stray `"""` in a block, or text beside an opening `"""`
   that no `"""` on the same line closes, the lexer passes over the rest of the block, up to the
   closing `"""`, so that the block's text is not read as code, and reads what follows the
   closing quotes on their line as code.
+
+- Y1, Y6, Y9, Y10: where `test`, `check`, `mock` and `advance` are words, inside D2's letter (issue 586,
+  comment 6992687784). `test cluster` is the cluster test only where a token that can start an expression
+  and is no `[` follows `cluster`, so that `test cluster = 1` declares a variable `cluster` of a type named
+  `test`; `mock` is the statement only where a type, `with` and a type follow it, so that `mock x = 1`
+  declares a variable `x` of a type named `mock`; `check` and `advance` are the statements before a token
+  that can start an expression and is no `[`, with no look at what the name is, and fall back to no
+  declaration, so that a call of a variable so named at the start of a statement is the statement, a
+  function value named `check` is not called there, and `check x = 1`, a declaration of a variable of a type
+  named `check`, is a `check` of `x` with `= 1` after it, `syntax` at its line; a `test` block in a class's
+  body is the member parser's `syntax` at its line; a test's name is a string literal of one line with at
+  least one character, so that the empty name, `""` or `r""`, and a `"""` block, raw or not, are `syntax`
+  at the line of its `test` (Q12 (a) of comment 6998786049, the owner's answer of 2026-11-20, comment
+  7051499099); and the text of a `check` is its tokens as the source writes them, a `>` of a `>>` that
+  type arguments took apart among them, each run of spaces, line breaks and comments between two tokens
+  one space. Pinned by `ParserTests`.
 
 Six shapes still get two errors, or an uneven one, from the front end, each low: `if x print(1)
 else print(2)` is `braces-required` twice on one line, because the postfix `else` binds to the call
@@ -1854,25 +3610,52 @@ brace. Each is pinned as it is, so that a fix shows.
 ## What the checker reads
 
 The checker (`Semantics/`) takes a tree the parser read without an error and checks it against
-chapters 1 (source), 2 (variables), 3 (types and operators; of T19 the type parameters and the
-type arguments a use names or leaves to be inferred, without the limit of a type parameter and a
-generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
+chapters 1 (source), 2 (variables), 3 (types and operators; of T19 the type parameters, their
+limits on a function, a `data` type, a class and an actor, `Crosses` among them, and the type
+arguments a use names or leaves to be inferred, without a generic data type as a base), 4 (null: N1 to N8, N10 and N11, and N9 for a path through a `mut` field of a
 class instance or through a `weak` reference, with the two more ends of such a path and, for a path through
-a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D12, D14, D15, D18 and D20), 6 (values: M1 to M5, M7,
+a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D20, of D16 the methods of a body, each with a body as a method of a class has one, `syntax` without (K7, F2), its `Text()` and its fields, with their initializers, under inheritance too, `virtual` and `override` among its methods, and D22 to D24, a named union, its cases, its errors and the methods of its body), 6 (values: M1 to M7,
 M9 for lists and maps, and M11), 7 (classes: K1 to K20, for a class with its primary constructor or none and the constructors of its body,
 its base class in both forms, its interfaces, its fields, of the primary constructor and of its body with their defaults, its methods, its `static` fields and methods, `virtual`, `override` and `prot` among them, `this`, `==` and `equal by`,
 and an interface with the signatures of its methods, a value of one and a call through it), 8 (functions, without F9 and F10 across the files of a program: it reads one file, but for the runtime's `use sys`, whose `pub` functions it checks), 9 (outcomes), 10 (control
-flow), 11's raw forms (R7, R10 to R17), `weak` (R3, R5), its cycle rule judged by the types of the fields (R2, R4, R8) and, for a field whose type can hold a function value, by the lambdas of the program (R9), a class of `std/` the prelude names (W1) being a step of a ring of the file only through such a field, since its other fields name no class of the file and `std/`'s checker judges its own, and intrinsics (R18: `Vector128<T>` and `Vector256<T>` with
+flow), 11's raw forms (R7, R10 to R17, R19), `weak` (R3, R5), its cycle rule judged by the types of the fields (R2, R4, R8) and, for a field whose type can hold a function value, by the lambdas of the program (R9), a class of `std/` the prelude names (W1) being a step of a ring of the file only through such a field, since its other fields name no class of the file and `std/`'s checker judges its own, and intrinsics (R18: `Vector128<T>` and `Vector256<T>` with
 the lane operations the emitter emits, `IsSupported` of every class of C#'s under `X86` and `Arm`, the
 functions of the classes the emitter emits, `X86.Sha`'s named as the owner chose (2026-11-01, #39),
-and the tests that guard an intrinsic, as N3 reads a test that narrows) and 13 (files, sockets and the process: S1 to S11 and S13 to S16; S12's grants, `env`'s
-among them, are a package's, and the checker reads a program), 14 (hashes: H1 to H6, the lint of H5 among them), 15 (strings and lists: X1 to X11), 16 (HTTP: W1 for the
+and the tests that guard an intrinsic, as N3 reads a test that narrows) and 13 (files, sockets and the process: S1 to S11, S13 to S22 and S25; S12's grants, `env`'s
+among them, are a package's, and the checker reads a program), 14 (hashes: H1 to H7, the lint of H5 among them), 15 (strings and lists: X1 to X12 and X13), 16 (HTTP: W1 for the
 types of `std/` that the list `Checker.Prelude` names, `HttpKind`, `HttpError`, `HttpHeaders`, `HttpRate`, `HttpLimits`, `HttpRequest`,
-`HttpBody`, `HttpResponse`, `HttpWriter`, `HttpServer`, `Uri`, `UriError`, `UriKind`, `Url`, `HttpDate`, `HttpQuery`, `HttpClientOptions`, `HttpResponseMessage` and `HttpClient`, which a program checked with `std/`'s checker, as every build checks it, sees as `std/` declares them, W2 but for the text of an
-`HttpError`, W4, W5 to W7, the reader of a request and its body in `std/`, W8, the writer of a response in `std/`, W9, the server's loop in `std/`, W10, its bounds of time, W12, a `Uri`'s parse, W13 to W16, the client, its pool, its reader of a response, its redirects and the call's time, W17, the escapes `Url` reads and writes, W18, the dates `HttpDate` writes and reads, and W19, the parameters of a query `HttpQuery` holds; the other names of W1 are no types of `std/`, and a
-file's own declaration of one is the file's own, where W1 makes it `redeclared`), 17 (logging: P1 and P2, a call site's record
-of P3 and its category of P6), and the rules of `print` and of a value's text that
-these chapters reach: A1 to A9, A10 for a type parameter and an interface, A11, A12, A14 and A15, of a class's `Text()` the
+`HttpBody`, `HttpResponse`, `HttpWriter`, `HttpServer`, `Uri`, `UriError`, `UriKind`, `Url`, `HttpDate`, `HttpQuery`, `HttpClientOptions`, `HttpResponseMessage` and `HttpClient`, which a program checked with `std/`'s checker, as every build checks it, sees as `std/` declares them, W2, the text of an
+`HttpError` by the body `std/` declares, its `Text()` `virtual`, and a `data` type of the file derived from it, as from a `data` type of the file (D6, D16), whose text is the nearest `override` of `Text()` along the type and its chain of bases, its own among them, else `HttpError`'s, its `Detail`, W4, W5 to W7, the reader of a request and its body in `std/`, W8, the writer of a response in `std/`, W9, the server's loop in `std/`, W10, its bounds of time, W12, a `Uri`'s parse, W13 to W16, the client, its pool, its reader of a response, its redirects and the call's time, W17, the escapes `Url` reads and writes, W18, the dates `HttpDate` writes and reads, and W19, the parameters of a query `HttpQuery` holds; the other names of W1 are no types of `std/`, and a
+file's own declaration of one is the file's own, where W1 makes it `redeclared`), 16 (regular expressions: G1, the names `Regex`, `Match`,
+`RegexError` and `RegexKind` among those `Checker.Prelude` names, G2's linear engine, G3, whose check of a literal pattern is
+`RegexPattern`, a copy of the standard library's parse and count that `RegexTests` holds to it, and a `data` type of the file derived from `RegexError`, as from a `data` type of the file (D6, D16), which prints `RegexError`'s text, G4 and G5), 17 (logging: P1 and P2, a call site's record
+of P3 and its category of P6), 19 (actors of one machine: U1, U2, U4, U6 to U12, U14 and U16, the
+others the run's, an actor's body read as a class's, its reference a type of its own, the calls
+through it recorded as messages that wait or not, `CallKind.ActorCall` and `CallKind.ActorSend`, and
+a `send` of its own method inside it recorded as `CallKind.ActorSend`, and of U12 what crosses, by
+the type of the parameter, with `send-needs-word` at an argument and at a waiting call's result, and
+`pointer-crosses` there where a value reaches a pointer or a view of an atomic type, with any word, a
+function value by the lambda its function shows, and `copy` at any call recorded for the emitter,
+`SemanticModel.IsCopied`, and `move` before an argument, before a parameter's type and in a function
+type, a lambda's parameter whose type is not written taking it from the type the lambda is given for:
+`Checker.Moves.cs` keeps the regions of each function beside what `Frame.Known` keeps, as Swift's
+SE-0414 does, a tag for each place that makes a value, the tag 0 for the region outside the function,
+a parameter not written `move`, `this` with its fields, a captured variable and a static, and the
+links a call, an assignment to a field or an item, a `with`, a lambda's captures and a binding of
+`match` or `else` make between them, joined where `Known` is joined, after an `if`, a `match`, an
+`else`, `&&` and `||`, whose join keeps the moves of the right side, and a loop's rounds until both
+stand still; a value that crosses with no word joins none. A
+`move` ends the variable it names and every variable its region reaches, on the paths that reach a
+later read, which is `used-after-move` at the read, naming each `move`'s line, a bare `throw` reading the name
+of its arm of `else` (O7); a loop whose body
+moves either of its variables takes its list, whatever its item, and one the build cannot take, over
+a range, a map or a list of a type parameter's items, is `not supported`; a `move` of what the region outside reaches is `move-reachable`,
+and a word that does not fit a plain call's parameter `move-at-call`, in U16's order; a block that
+ends an arm of `match` or `else` gives the arm's value the region of its last expression, its own
+variables' regions read as they stood at the block's end, as rustc reads a block's tail. The model
+records each `move` argument, each variable a `move` names and each loop that takes its list for the
+emitter, `SemanticModel.IsMove`, `IsMoved` and `TakesItsList`), and the rules of `print` and of a value's text that
+these chapters reach: A1 to A9, A10 for a type parameter and an interface, A11 to A15, of a class's `Text()` the
 one it declares itself. A program's
 grants, `raw`, `native` or both (R7, R16), are given to it: the corpus theory gives a case those
 of its `// allow:` line, and a program given none has none, as one without a project file; a
@@ -1884,7 +3667,8 @@ R16), resolves the fields and bases of the data types and then judges the pointe
 name, then the C declarations and the signatures, checks the state's initial values and the
 defaults, then every function body, then the top level. Every expression gets a type, and an
 expression made of literals and constants gets its value too, so that `byte c = 200 + 100` is
-`constant-overflow` where T6 and L17 put it and `10 / 0` is `constant-divide-by-zero`. A call is
+`constant-overflow` where T6 and L17 put it and `10 / 0` is `constant-divide-by-zero`; a number
+type's `MaxValue` and `MinValue` are such constants, `int.MaxValue + 1` that error (T2). A call is
 resolved as F12 to F14 and D11 say: named arguments are bound to parameters, type arguments are
 inferred from the arguments (T27: no widening between them, and a literal takes what the other
 arguments fix; that a data type and one derived from it meet at the base, in whatever order the
@@ -1906,26 +3690,118 @@ It raises these ids of the table: `type-mismatch`, `narrowing-conversion`, `sign
 `unused-variable`, `assign-immutable`, `capture-assign`, `mut-required`, `mut-at-call`, `changed-while-held`,
 `argument-mismatch`, `ambiguous-call`, `cannot-infer`, `duplicate-function`, `not-visible`, `reference-cycle`,
 `default-not-constant`, `base-cycle`, `enum-number`, `missing-return`, `throw-needs-value`, `unlisted-case`,
-`match-not-exhaustive`, `unreachable-arm`, `reversed-range`, `break-outside-loop`, `nullable-unchecked`,
-`string-index`, `no-text`, `raw-not-allowed`, `raw-required`, `counted-pointee`, `asm-operand`,
+`match-not-exhaustive`, `unreachable-arm`, `reversed-range`, `break-outside-loop`, `break-value`, `nullable-unchecked`,
+`string-index`, `no-text`, `raw-not-allowed`, `raw-required`, `counted-pointee`, `asm-operand`, `named-asm-label`, `binary-asm-label`,
 `naked-not-allowed`, `naked-body`, `static-state`, `static-mismatch`, `static-cycle`, `field-unassigned`, `native-not-allowed`, `native-type`, `intrinsic-unguarded`, `lane-out-of-range`,
-`equal-by-unknown`, `equals-method`, `mutable-key`, and
+`equal-by-unknown`, `equals-method`, `mutable-key`, `spawn-required`, `send-result`, `actor-field-public`,
+`mut-in-message`, `send-needs-word`, `used-after-move`, `move-reachable`, `move-at-call`, `pointer-crosses`, and
 `syntax` for the shapes E4 leaves to it (the readings below).
+
+Over a program the checker read without a diagnostic and the model of `std/`, `Semantics/ThrowSets.cs` computes what code can
+throw (section 5 of the record): for each actor its `Reason`, every type its construction, its constructors and its methods can
+throw, and for each `pub` function what a call of it can raise, each set ending with the runtime's error type, `RuntimeError` of
+`std/`. A unit of code is a function, a constructor, a lambda or what a construction runs, and a fixed point over the units joins
+what each throws itself with the sets of the units it runs, through the type arguments of each call. A unit runs what its calls
+pick, every override of a method and, through an interface, every implementer's; the constructors, the defaults and the base a
+construction runs; the fields of a `data` body that a construction or a `with` computes; the method a property's read calls; every
+lambda whose type fits a call of a function value, and every function of the C calling convention that a name gives as a value of
+the C function type a call names (R17); a function value a built-in call takes, which it calls, as `Where` calls its test and
+`SortBy` its key (M9, X8), but for `Add` and `Insert`, which keep it (M9, X11) and bring what the lambda builds and nothing it
+throws, so that a kind of built-in call no arm of the walk names counts as calling it; the `Text()` that `print`, `eprint`, an interpolation's hole and `string.Join` call, through the fields, items and cases of
+the type, each instantiation of one generic type among them, and of a generic `data` type derived from it through each
+instantiation of it that the program builds (the owner, 2026-11-16); the construction of an actor it spawns; and
+the code of an actor it spawns under `escalate` or a block, with the block's body, which runs as a message of the
+actor whose code spawns (U32), a type's block among it. The instantiations are found as Rust's monomorphization finds its instances: the
+fixed point joins the generic `data` types each unit constructs with those of the units it runs, through the same type arguments, and
+with those of the lambdas it makes, as Rust collects a closure's instance in the instance of the function that makes it, and the
+program builds those that the sets of its roots, the top-level code and the `pub` functions, a generic one and each actor's `pub`
+methods among them, which alone take messages (U9), hold with every type argument named, the text of each instantiation found read
+and the roots solved again until they grow no more. A set holds every type a run can throw, but for two lists of `pub`
+functions, which can miss what a call raises (section 5): that of one that reads its type and that no call copies, which names
+nothing its text throws (Q2), and a package's, which names nothing a caller's instantiation throws ("Keep the program view").
+A set can hold more: every override of
+the method a call names and every implementer through an interface, every lambda and every function of the C calling convention
+whose type fits a call of a value, the text of every derived type without type parameters, built or not, and, in the list of a
+`pub` function, what the children it spawns under `escalate` or a block can pass up (section 5, the owner, 2026-11-17, #560, comment 6945856976, Q1); an instantiation the
+program does not build adds nothing. A call through an actor's reference reaches nothing of the callee's
+code, the text of a thrown value adds nothing, a function that reads its type and that no call copies adds nothing (section 5,
+the owner, 2026-11-17, #560, comment 6945856976, Q2), and a function of a folder of the runtime throws nothing. A bare `throw` throws the case its arm of `else` took,
+and one in a lambda is the checker's `throw-needs-value`, in a lambda inside such an arm too (O7; section 5, assumed there), and
+so is one in an arm that takes a `void` case, the arm of that case or an arm `else` that takes it, which no arm before it handled
+(O7; section 5, issues 641 and 650, assumed there). The
+checker reads the sets for the block of `on crash` alone (U30): it reads a program with a block again with the `Reason` of each block's child that the reading before found, the first reading with the runtime's type alone
+and the sets without the blocks' bodies, the blocks' own diagnostics left out of it, until the `Reason`s found are the ones
+read, a reading whose errors stand in blocks alone read so too, its sets those of a reading that drops what the blocks report,
+without the bodies of the blocks that reported errors, so that an error a `Reason` that had not settled gave stands only where the
+`Reason`s settle, and says `not supported` to a block whose child's `Reason` still grows at the fifth reading, the first and four
+more, so that a block's own errors show once the rest of the program reads clean. `ThrowSetTests` holds one thrown type for each of these forms over a fenced
+program, over programs of their own the text of each instantiation a program builds, one built only in the text of another or in
+an actor's `pub` method among them, two instantiations of one type in one text, a call of a C function value, built-in calls that
+keep a lambda and the corpus case of a throw in the text of an instantiation, every kind of node of the tree to the table
+`ThrowSets.Kinds`, the walk of every corpus case and of `std/`, a runtime that
+throws nothing, and a kind of `RuntimeKind` for each run-time row of the error table and one for `invalid-argument`
+after them.
+
+The checker reads chapter 22's `parallel` block (`Semantics/Checker.Parallel.cs`): its statements in
+the scope around it (Z2), a name a statement written after another declares standing, while that other
+is read, for a variable of the error type that counts as a sibling's; `sibling-read` at a read of a
+sibling's variable (Z3); `capture-assign` at a change of a variable from before the block or of a
+sibling, in the places that give it for a lambda (Z4, F11); and what a statement takes from before the
+block by U12's crossing, `capture-needs-word` at a mutable instance read with neither `copy` nor `move`, and
+`used-after-move` at a read of a variable a statement took with `move`, after the block or in another of its
+statements (Z5). It says
+`not supported` to a `return`, `break` or `continue` that would leave a statement, to `move` of the
+variable of a loop, to a statement that names `this` or a member of the type around it, and
+to a value that reaches a pointer or a view, that no word makes cross or that the build does not copy.
+
+It reads the parallel view `xs.Parallel()` of a list (`Semantics/Checker.ParallelView.cs`): its members,
+`Select`, `Where`, `OrderBy`, `ToList`, `ForEach`, `Sum`, `Min`, `Max`, `Any`, `All` and `Aggregate`,
+each typed as its body and its slots give, `Min` and `Max` as a `T?` that is `null` for no items, with
+`unknown-name` at another member, and `type-mismatch` at `Min`, `Max` and `Aggregate(func)` of a
+nullable item type, as a list's are (Z9, X12); and what each body takes, its item and what it captures,
+by the block's crossing rule, `capture-needs-word` at a mutable instance read without `copy` (Z12, U12). It
+says `not supported` to a view that stands anywhere but before a member and as the collection of a `for`
+loop (Z10), to `Sum` of a narrow integer or a `decimal` (Z9),
+to a body that is no lambda written at the call (Z12), and to a body of `Select`, `OrderBy`, `Sum`,
+`Min` or `Max` whose result is a union (Z13).
+
+The checker reads chapter 23's contracts on a function of the file, on a method of a class, of an actor and
+of a `data` type, on a constructor and on a method of an interface (`Semantics/Checker.Contracts.cs`, I4):
+each condition as a `check`'s (I1, Y6), `type-mismatch` at one that is no `bool` and
+`nullable-unchecked` at a nullable one; `result` in an `ensures` of a function that gives a value, in a
+scope of its own, the success value of a function with outcomes (I4), and `result` a name as any other in a
+`requires` or in an `ensures` of a function whose result or success is `void` or of a constructor,
+`unknown-name` where nothing takes it (V10); and `redeclared` at an `ensures` that names `result` where it
+is the result and a parameter, a declaration of the file or, in a method, a member of its type or of a
+base, a private one among them, or a `static` field of its own type has that name, the clause reading the
+result all the same (I1). A condition may call anything (I3). A method
+that implements a method of an interface or overrides one of a base and writes a `requires` is
+`added-requires`, and one that stands for more than one method with a `requires`, or for one with a
+`requires` and one with none, is `several-requires` at the method where they meet; the emitter checks the clauses it takes from those methods, at any depth, in it,
+through its own parameters and its instance as the base's (I4). A field read in a constructor's `requires`,
+which is checked before the constructor runs anything, the defaults of its class's fields among them, is
+`field-unassigned`, and `this`, a method of the instance or a lambda that reads a field there
+`not supported` (I4, K14). It says `not supported` to a contract on a `naked`
+function, to an `ensures` that reads a parameter written `move`, to a contract on a method of an interface
+that a class implements by a method it inherits that takes no clause of that interface's method (I4), and to
+a `move` argument in a condition (I3).
 
 ### What the checker does not read
 
 A program that uses one of these gets `not supported` at the construct's line and no error that
 comes from the construct (E1), but where the construct holds an error of its own, a grant's or
-`raw-required` (the reading on R7, R12 and R16 below), which is then its one diagnostic. What stands inside the construct is still read, with its diagnostics
+`raw-required` (the reading on R7, R12 and R16 below), or the language's error of an actor's declaration, a type after its name that is no interface (U1), `equal by` or a constructor in its body (U2), a `pub` field's or property's `actor-field-public` (U8) or a `static` field's `static-state` (U1), the first in the order of its words (U16), or a message's `mut-in-message` (U9, U11) beside a parameter that crosses no actor in this build and reaches no mutable class instance, no function value and no interface's type, through a class's fields and a weak reference's target among them, an immutable class instance among them, which the language lets cross with no word (U12, U16), that error is then its one diagnostic. Beside a `mut` parameter, a parameter that reaches a mutable class instance, a function value or an interface's type keeps the build's `not supported`, since the language's one diagnostic there, the argument written with no word, is `send-needs-word`, which U16 reads before `mut-in-message`, for a mutable class instance and for an interface's type, read by its written type (U12; the owner, 2026-11-15, issue 519, comment 6891937666), and for a function value whose captures, which the build does not read, do not cross. What stands inside the construct is still read, with its diagnostics
 dropped, so that the variables it uses count as used, but for the operand of `*` and `&` and the
 body of a lambda where a type stands that the checker does not read: these are checked, and an
 error of their own, a name no declaration has among them, is reported beside the line. The list,
-which is the complete one: a `flags` type and a value of one (D13, D17, D19, and the A-rules of
-their text); of an interface, type parameters (T19, K6), and of a method of one a modifier, type
+which is the complete one: of an interface, type parameters (T19, K6), and of a method of one a modifier, type
 parameters of its own or a default of a parameter, and a member that is no method (K7, T19, F12), each
 of which leaves the interface and every value of it unread; `weak` before an interface (R3), and the
 name of an interface where a value, a member or a call stands (K6); of a class,
-type parameters (T19), a type declared in its body (K7), a constructor there with a modifier other than `pub` or a
+a type parameter that holds a constant or has a default (T35, T19), of a generic class a constructor
+in its body (K14, T19), a `static` method (K7, T19), a base and its use as a base or a limit (K6,
+T19), and members that name it with ever larger type arguments (T34, T19), a type declared in its
+body (K7), a constructor there with a modifier other than `pub` or a
 `mut` parameter (K14, F9, M7), a field there without a written type
 or with a modifier other than `pub`, `internal` and `mut` (K7, F9), a `static` field with a modifier
 other than `pub`, `internal` and `mut` (K18, R13), a method or a property that is `extern`, a method that has type
@@ -1933,8 +3809,8 @@ parameters of its own (K7, section 4) and a property that is `static`, `virtual`
 leaves open (K7), each of which leaves the class, every class derived from it and every value of them unread, and of a
 class it reads, a field in its body or a `static` member where the class has a base or classes derived from it
 (K6, K7, K18), a type after `:` that is neither a class nor an interface, or a class of `std/` the prelude brings (W1), a
-second base class, a base class after an interface, an interface named twice or with arguments, and a base that closes a cycle of
-bases (K6, K7, K10), arguments after the name of the base of a class without a primary constructor, whose constructors pass
+second base class, a base class after an interface, an interface named twice, and a base that closes a cycle of
+bases (K6, K7, K10; arguments after an interface are the checker's `syntax`, K10), arguments after the name of the base of a class without a primary constructor, whose constructors pass
 them with `: base(...)` (K10, K14), in a constructor of the body a use of the instance,
 `this`, a method of it or a lambda that reaches it, before every field is assigned, as Swift refuses it, `this` and a method of the
 instance in a constructor of a class with derived classes, where an override could read a field of the derived class while the
@@ -1954,7 +3830,8 @@ that section 12 decides and section 4
 reads as an index loop (C6), a `static` field
 with an initial value that is no constant, which section 4 computes at the field's first read and whose open
 items section 14 holds, or of a type other than a number, a `bool`, a `char`, a `string`, a time or an enum,
-but for one that is or holds a class, which is `static-state` (K18), a method as a value, a property of `void` or
+but for one that is or holds a class, an interface's type, a function type or a type parameter, which is
+`static-state` by its written type (K18), a method as a value, a property of `void` or
 of a type that lists cases beside its success, which section 14 leaves open (K7, O2, O10), a
 property read after `?.` (K7, N5) or after `&`, where the checker reads a field alone (K7, R10), an assignment into a
 `data` value a field of an instance holds, `p.Pos.X = 1`, and a `mut`
@@ -1964,15 +3841,15 @@ method, `Pos.Items.Add(1)`, among them (K2, M4, M5), an `equal by` that names a 
 `equal by` names a `mut` field, a class derived from the key's class or implementing the key's interface among them, where whether
 `mutable-key` reaches it is open (K12, K13, section 14); of chapter 4, a nullable `void` and a
 nullable case of a written union, which N1 does not name (N1, D9), `?.` or `?[` to a member or an
-item of a pointer, a C function type or `void`, which section 4 does not say (N5),
-a call and an index after `?.` or `?[`, which C# reads inside the chain and section 4 does not say,
+item of a pointer, a C function type or `void`, and to a call's result of a pointer or a C function type, which
+section 4 does not say (N5), an index after `?.` or `?[`, which C# reads inside the chain and section 4 does not say,
 a part after `?[` on a nullable list and an assignment through `?[`, which section 4 does not name
 (N5), `?[` on a nullable map, whose entry the
 emitter does not read through a chain (N5, M9), and an assignment of a field, an item or an entry
 through a nullable variable or field known not null, `o.I.X = 1` and `o.I.Items[0] = 1`, which the
 emitter does not write through, where an index written on a narrowed map or list, `o.Items[0] = 1`
 with a nullable field `Items`, is read (N3, M4), a `mut`
-method on such a path and such a path passed as `mut` (N3, M5, M7); a `weak` reference as a type
+method on a path through a nullable item, entry or call's result, `groups[key]?.Items.Add(1)` (N5, M5), and a path through a nullable variable or field passed as `mut`, `Bump(mut o.I.X)` (N3, M7); a `weak` reference as a type
 argument of a `data` type, as a key or a value of a map and as a parameter or the result of a
 function type, which the emitter does not lay out, `weak` before a type parameter or a union of
 classes, and a `weak T?` as a case of a union, a nullable case of one (R3, R5, T19, D9); a pointer to a type that holds a type parameter, which R10 judges by the type (T19), and the
@@ -1996,18 +3873,14 @@ unread (R12, R16; K7, M6), the value of a C function that takes `...`, which the
 function does not write, the type of a C function with a type that cannot cross to C, and a data
 type in C's layout (R16, R17); the text of a raw pointer, of a C function value and of a value
 that holds one, which no rule gives, where A4 gives every other value a text derived from its
-type (A4, R10, R17); the text of an `HttpError` of `std/` and of a value that holds one, by `print`, a hole of a string and
-`string.Join`, and a call of an `HttpError`'s `Text()`, which W2 gives as its detail alone through a `Text()` in the body of the type, a body of a `data` type the checker does
-not read (D16, A5, W2); of R18, a class of C#'s whose intrinsics the compiler does not build, `X86.Avx2`
+type (A4, R10, R17); of R18, a class of C#'s whose intrinsics the compiler does not build, `X86.Avx2`
 among them, while `Arm.AdvSimd`'s `Add`, which the checker's table holds, is read on every target and
 compiled on none (its test is `false` on x86-64, and on a 64-bit Arm machine a test of it is
 `not supported`, as an intrinsic of a class under `X86` is there), a function of a built class and a lane operation it does not build, an immediate that is
 no constant, which C# compiles with a slower path, an operator on a vector, which C# has, the text of a
 vector and of a value that holds one, which C# writes as its lanes and no rule gives (A4), and a vector
-whose lanes are a type parameter (T19); the names `Command`, `ChildProcess`, `ProcessOutput`,
-`ExitStatus`, `Stdio`, `ExitError`, `Stdin` and `eprint`, under which processes, standard input and standard
-error stand, and which every file sees, so that a file's own declaration of one is `redeclared` (S17 to S22, A17);
-`Environment.Exit`, after which no path goes on (S23); a `return` with a value among the top-level statements (F17); a member of a type parameter that reads its type beyond `Kind`,
+whose lanes are a type parameter (T19);
+a member of a type parameter that reads its type beyond `Kind`,
 `Fields` and `Make`, the parts beyond the fields, `T.Fields` anywhere but after `in` in a `for` loop and `T.Make` anywhere but
 in its call, in the copy that a call makes, a block as the body of the lambda `T.Make` takes, which no rule makes an argument, a `break` and a `continue` of a loop over `T.Fields`, which is unrolled, a dotted name as a type but `f.Type` of
 such a loop and an `enum`'s value, which is `type-mismatch` there (T35), which a folder's or a package's name before a type's would be (F10), and a chain of more than 64 copies of
@@ -2017,14 +3890,16 @@ larger type each time makes without end, by a call T34's walk does not read: out
 bound, its outer call makes no further copy, and the copies made before it stay and report their errors, while a copy of
 the same outer call that a chain asks for after the bound is not made, and its errors show only in a build where the chain is
 ended; another outer call still makes its copies, and each one whose chain reaches the bound reports its own `not supported`
-(T33, assumed); the names `Regex`, `Match`, `RegexError` and `RegexKind`,
-under which regular expressions stand, and which every file sees, so that a file's own declaration of one is
-`redeclared` (G1 to G5); a type parameter that holds a constant, of a `data` type, which leaves the type unread and a use of it
-with no error of its own, and overloads that hold a type and a constant, or constants of two
+(T33, assumed); a type parameter that holds a constant, of a `data` type, which leaves the type unread and a use of it
+with no error of its own, `closed` on a `data` type with type parameters, from which no type derives (T19), which leaves the
+type unread in the same way (K21), a type of another package that derives from a `closed` type, which no build meets while
+`std/` declares no `closed` type (K21; `CheckerTests.No_type_of_std_is_closed` fails once one does), an `impl` block
+and an interface that extends a `closed` one beyond the narrowest form K21 states, and an arm of an interface over a case
+whose class implements it by an `impl` block, which section 14 leaves open (K21, C4), and overloads that hold a type and a constant, or constants of two
 types, at the place of a type argument a call writes,
 which is read before the overload is picked (T35, F12); a call in a `const assert`, which the build does not evaluate while the
 program compiles, and in its condition or a hole any other value that the checker does not fold, a `float`'s and a `decimal`'s
-text among them (T37); and `use` (F10) of any folder but the runtime's `sys`;
+text among them, and a format in a hole of its text, which the build writes when the program runs (T37, X13); and `use` (F10) of any folder but the runtime's `sys`;
 a second file of a program and what F9 makes visible across files, since the checker reads one
 file; a map's key of a `decimal` or a pointer, which `==` takes and the compiler does not hash, and of
 a type parameter, and a key that holds one of them as the value of its nullable type, as a list's item
@@ -2033,17 +3908,58 @@ value of a type parameter or a pointer, at any depth (D3, M9), and `==` on a bas
 generic, whose fields of a type parameter it does not read, and such a base as a key, where a generic
 `data` type in a relation of inheritance is itself not read (D3, M9, D6, T19); a map whose values are pointers or of `void`, which have no nullable type the checker reads (N1, R10); an assignment into a map or a list
 reached through an item or a call, or into a path that goes on after the key or the item (M9, M4), a `mut` method
-on an element of a list and an element of a list passed as `mut` (M7, M9); the body of a `data`
-type and its members, after a value of the type or of one derived from it and after the type's
-name (D16), and `equal by` (K8); among the bases of a `data` type a class, an interface or a
-flags type (chapter 7, K10, D13), the explicit form of inheritance (K17) and a
+on an element of a list and an item of a list or an entry of a map, or a path through one, passed as `mut` (M7, M9), a path through a class instance or through a `weak` reference passed as `mut` (M7, R3: the owner, 2026-11-25, issue 646, "Data fields only"); of the body of a `data`
+type (D16), a property, which section 14 leaves open, a field of a type without a primary constructor, a `static` field, a field without
+a written type and one with a modifier but `pub` and `mut`, a constructor, a `static` method, and, as in a class (K7),
+a method marked both `virtual` and `override`, or `virtual` without `pub`, a method marked `prot`, `internal` or another modifier of a method but `pub` and `mut`, a method with
+type parameters of its own, one named `Equals` or `GetHashCode`, which section 14 leaves open, a `mut` one named `Text`, the body of a generic `data` type, a member the body declares after the type's name, where a name it does
+not declare is `unknown-name` as after a type without a body (V10), and a method named without a
+call, and `equal by` (K8); of a named union (D22, D24), type parameters, whose reading follows T17's, a case that
+is `void`, a nullable type, a `weak` type or a union written with `|`, which D22 makes no case, and of its body a
+constructor, a property, a method marked `mut`, `static` or another modifier but `pub`, a method with type parameters of
+its own and one named `Text`, `Equals` or `GetHashCode`, which D24 makes no member, and a method named without a call,
+as of a `data` body, and
+of `attempt { ... }` a block whose value is a named union, as one whose value is a union; among the bases of a `data` type a class or an interface
+(chapter 7, K10), the explicit form of inheritance (K17) and a
 generic data type (T19), each of which leaves the data type, and every data type derived from it,
-unread; the limit of a type parameter and a member of a type parameter with one (T19); a function
+unread; a generic interface as a limit, which Q15 of issue 605 lets stand (T19); a property and a
+field of a class limit read through a value of a type parameter, and a `static` member of a class
+limit reached through the type parameter, where Q2 of issue 605 lets a body reach a property and a
+`static` member (T19); a second class among the limits of a type parameter, and a class after an
+interface there (T19); with a limit that a type meets by its text alone, a value of the type
+parameter where it is required (T19, A10; Q21 of issue 605); in a copy that binds an interface type to a type parameter, `T.Kind`,
+a loop over `T.Fields` and `T.Make`, since T33 names no kind of an interface type (T33, T19); a function
 or a type declared inside a block (F1, F6, below); `-` on a `uint` or a `ulong` value, which no
 rule gives a meaning (below); a conversion to `string`, `bool` or `char`, none of which is a number
 type or a time type (T10, T29);
 a modifier of a method on a top-level function, which leaves the function and every call of its
-name unread (K7, M6); and a field or a constructor among statements, which the parser reads in a
+name unread (K7, M6); of an actor, a clause after its name but `stack` and the words of a policy (U1, U27), the block of `on crash` after a `per` actor's name among them, a modifier but `pub`, the type parameters
+of a `per node` actor (U51, T19), a generic interface after its name (U1, T19), a `static` method and an immutable `static` field of a type that holds no class,
+or of a type not written (U1), and a modifier of a method but `pub`, which a method
+may take as a class's does (U1, U9), each of which leaves the
+actor and every use of its name unread, besides what a class's body does not read, as the checker's `syntax` for a base after
+an actor's name, arguments after an interface there (U1, K10), `equal by` and a constructor in its body (U1, U2), and its `static-state` for a `static mut` field and one
+whose type is or holds a class (U1), leave it too, while an actor after a class's `:` is `syntax` and the class is read without
+that base (U1); a message to an actor in the body of `retry`, `std/`'s keyword (section 9, J14), and of `attempt { ... }` what the build does not bring into its child or
+out of it, one in a file read without `std/` and one whose `Reason` still grows at the fifth reading (U46, U47); a block of `on crash` whose child can throw a type the
+crossing copy does not copy, one in a file read without `std/` and one whose child's `Reason` still grows at the fifth reading
+(U30); `move` before a field of a primary
+constructor, a parameter of a constructor of K14, of a C function's declaration or of a `naked`
+function, a `move` of the variable of a loop over anything but a list, and a `move` of a value whose
+region the checker does not keep (U12); an argument
+or a result of a message or of an actor's constructor, and a value after `copy` at any call, that
+reaches a value of a type parameter, an instance of a class of `std/`, `HttpRequest` and
+`HttpHeaders` among them, or a handle of section 12, a value after `copy` at a call that is no message
+that reaches a pointer or a view of an atomic type, which crosses into no actor (`pointer-crosses`,
+U12), an argument written `move` only where it
+reaches a handle, a hasher, a command or a child process, whose copy would share the sender's block by its count, by any
+path the copy follows, a lambda's capture and a field of any class among them, or a value of a type parameter, since the
+copy of its function for a type argument that is one of them would share that block (U12); `copy` at a call that is no message before a value that
+reaches a function value or an interface's value, which no word makes cross (U12); the cluster test of section 13, `test cluster N seed S { ... }`, whose words and
+block the parser passes over (Y8); and `mock X with Y`, whose answers of 2026-11-20 it
+does not build (Y9). The refusal of
+the clauses and `on crash` is Q1 of issue 519 (comment 6866132292, answered
+on 2026-11-14, comment 6880404917); and a field or a constructor among statements, which the parser reads in a
 type body only (K7, K14), so that only a tree built another way holds one. The corpus theory
 lists the rule ids whose cases the checker may say `not supported` to, and the cases by name that
 cite only rules it reads and still use such a construct, each with the construct; a case the
@@ -2118,13 +4034,16 @@ round can ask about it by the rule's id.
   D12), where C9 has a literal; an enum's name where a value stands (`print(Plan)`), a call of it
   (`Plan(2)`, the C# form section 4 rejects for `Plan.From(2)`), `Plan.From` without its call, and
   `extern "C"` before an `enum`, which no rule gives a layout of C; a `match` used as a value whose every arm throws, or whose arm is a statement or a
-  block, where C9 has an arm with a value; an arm of a postfix `else` whose last statement neither
+  block, where C9 has an arm with a value, a `match` that opens such an arm being no statement but a `match` used as a value, its
+  arms values in turn, and so in an arm of a postfix `else` (issue 709, comment 7354292191), but where that arm's success is `void` or
+  no arm of the `match` is an expression, each arm a statement, a block or a `match` that has none in turn, where it is a `match` used as a statement, of
+  which no value is asked; an arm of a postfix `else` whose last statement neither
   recovers, returns nor throws, the three things O5 lets it do, or that names a literal where O5
   has a case type; an `else` that follows no call, which the parser reports, since it reads the
   postfix `else` after a call only (O5); `data E()`, a declaration with an empty field list, which
   neither D1 nor D8 writes, D8 writing a type without fields as the bare name `data E`; `mut` on a
   field (D4); a function of the file without a body (F2, F3); `void` as the type of a variable, a
-  parameter or a field (F4); a modifier on a variable (V2, V4); the left side of an assignment that
+  parameter, a field or a name an arm binds (F4); a modifier on a variable (V2, V4); the left side of an assignment that
   is neither a name nor a path (V8, M4). An id of the type checker could be meant for any of them;
   a design round can ask by the rule.
 - T9 with T23 and T28: `-` on a `uint` or a `ulong` value is `not supported`: T9 and T23 judge two
@@ -2147,8 +4066,9 @@ round can ask about it by the rule's id.
   `unknown-name` at the dot: V10 gives that id to a name that is not visible at the place it
   stands, and a member no rule gives the type is such a name; so is a member after the name of a
   type or a function (`int.Parse(s)`, `print.Count`), which stands before a dot, where the parser
-  reads a member access, and not where a value stands, and a member of a type parameter without a
-  limit, since only a limit gives a type parameter members (T19); a member of a union is
+  reads a member access, and not where a value stands, and a member of a type parameter that none of
+  its limits declares, since only a limit gives a type parameter members, and a name through a type
+  parameter itself, `T.Create()`, that no limit declares as a `static` member (T19); a member of a union is
   `type-mismatch`, since a union is one of its cases only after a `match` (D9).
 - V7 with C8 and M9: an assignment to a loop variable is `assign-immutable`, since C8 names it a
   variable and V7 makes a second assignment to a variable without `mut` that error; so is an
@@ -2200,6 +4120,10 @@ round can ask about it by the rule's id.
   type (assumed, #156, comment 6659124253).
 - C9 with O8: the arms `true` and `false` together cover a `bool`, bare or as a case of a union,
   so a `match` with both is exhaustive and an `else` after them is `unreachable-arm` (C4).
+- C9 with O5 and O10: the name of `else v` has the cases that no arm before it covers whole, a case of which an arm of a class takes
+  some instances staying, in a `match` and in a postfix `else`, and is declared as an error, with no second diagnostic, where those
+  cases hold `void`, its `syntax` at the arm, where none is left, beside the arm's `unreachable-arm`, and where the call did not type
+  (issue 706).
 - E1 with D20: an enum whose declaration was reported, a name written twice or a
   number that breaks D20, gives `.Number`, `From` and an order of its values without a second
   error, and keeps every value but the one the defect named.
@@ -2236,6 +4160,29 @@ round can ask about it by the rule's id.
   without its type arguments (`Pair p`): T19 lets a use name them or leave them to be inferred, and
   a written type has nothing to infer them from. A count that is neither none nor the type's is
   E4's `syntax` (above).
+- T19 with T33: a copy of a function that reads its type reaches the limits' members alone through
+  a value whose type the function's text writes as a type parameter with limits. Q8 of issue 605
+  holds in its copies too (Q22, comment 7051071380): where a call in a copy passes a value whose type
+  the function's text writes with a type parameter, or writes the type parameter as a type argument,
+  the call meets its limits by the type the function's text writes, so `int M<T>(T item)` that reads
+  `T.Kind` and calls `AreaOf(item)` or `AreaOf(Id(item))` is `type-mismatch` at that call in every
+  copy, with the text of a type parameter of the caller. The checker reads that type for a parameter;
+  a local, written or taking such a value; a parameter of a lambda, written or given by the call it
+  is passed to; the names of a loop over a list or a map; an item of a list or a map; a field of a
+  `data` value, also after `?.` or `?[`; the result of a call of a function or of a value of a
+  function type; a `with`; the value after `??`; a conditional whose sides give one type; a list literal; a `match` and an `else` whose arms
+  and success give one type; and a type argument written in the call. A value of `T?` that a check
+  narrowed (N2) is read as `T`, and a value whose type in the copy is not the one its type in the text
+  becomes there is read on the type the copy binds.
+- T19 with K6, K7 and A10: a class as a limit (Q5 of issue 605, comment 7051071380) gives a value of
+  the type parameter the class's visible methods, before the methods of its interfaces among the
+  limits, and the class's text; the value converts to the class, to a base of it and to an interface
+  the class implements, as C# converts a value of a type parameter to its class constraint; and a
+  method that the class and an interface among the limits declare with the same parameters is
+  `ambiguous-call`, as for two interfaces, where C# takes the class's member. These are the build's
+  readings, which the record marks. A class of `std/` that the prelude brings, `HttpHeaders` (W1),
+  stands as a limit as any class does, though one after `:` is `not supported` (K6, above): the
+  record's reading of Q5 (b) under W1.
 - F12: of two functions that do not differ in their parameters the second is `duplicate-function`,
   and it is left out of overload resolution, so a call of the name gets no second error (E1).
 - O5: an arm of a postfix `else` that names a type the call cannot return beside its success, and
@@ -2277,18 +4224,28 @@ round can ask about it by the rule's id.
   there too, where it is `mut`: one without `mut` is `mut-required`, the same field twice is
   `mut-at-call`, and one inside a lambda is passed as well, through the reference to the instance the
   lambda holds (F11 with K2: the owner, 2026-11-02, #110, comment 6579495475); the emitter gives the call the
-  field's own place, so the callee's write is the field's.
+  field's own place, so the callee's write is the field's. A path of data fields is given the place at its end:
+  a block on the path with one count, which the variable holds alone, is written where it stands, and one
+  another value holds is copied into the place that held it first, the place letting go of it (M4), so that
+  `Two(mut p.A, mut p.B)` copies a shared block of `p` once and the place of `p.A` stays where `p.B`'s is taken
+  (the owner, 2026-11-25, issue 646, comment 7167181142, "Copy if shared"). The place is taken after the
+  other arguments ran, as a variable's is *(assumed, M7)*.
+  The callee holds a pointer into the variable's block while it runs; nothing it reaches frees that block, since
+  a call reaches a variable of its caller only through `mut`, and the variable or a path beside a path into it is
+  `mut-at-call` (`Overlaps` in the checker; the line `mut-path-fenced` of `ListTests` holds it).
 - M7's reads, a reading of this directory of the rule the owner chose on 2026-10-24 and 2026-10-25:
   the checker reads each expression of a statement whole, in the order it runs: a call's receiver or
   the value it calls, then its arguments as written (D11), an operator's left operand, an index's
   target and a `with`'s target before what follows them, and an interpolation's holes as written, a
   hole of a `string` holding what it read until the interpolation is made and a hole of another type
   made text where it stands (the owner, 2026-10-29, "Refuse, as Rust"); a hole closes on its line, so
-  what changes a place inside one is a `mut` argument. Either side of `??` is its value (N4). A statement inside an arm is read on its own, while
+  what changes a place inside one is a `mut` argument. Either side of `??` or of `c ? a : b` is its value (N4, T40). A statement inside an arm is read on its own, while
   what it changes, a `mut` argument, an assignment or a `mut` method, changes it within the
   expression around the arm; and one `changed-while-held` is reported for each change, at its line,
-  however many reads it meets and statements it stands in (E1). `Add`, the one `mut` method the
-  checker reads (a method of a data type is not, D16), changes its receiver after its argument ran,
+  however many reads it meets and statements it stands in (E1). A `mut` method of a `data` type
+  (D16) changes its receiver while the call holds its arguments, as an argument after `mut` does, since M7
+  takes the receiver of every `mut` method as what its call takes as `mut`. `Add`
+  changes its receiver after its argument ran,
   so a read of the receiver in its argument meets no change (the owner, 2026-10-25, "Allow, as Rust's
   clone"), while a call in its argument that changes the receiver is the error; the emitter's `Add`
   counts its item before the list grows. Having a `void` success (O10), it stands only as a
@@ -2393,7 +4350,13 @@ round can ask about it by the rule's id.
   narrows it: after `if u?.Email != null`, `u?.Email.Bytes` and `u.Email.Bytes` both read `Email`
   as a `string`, and after `if xs?[0] != null` `xs` is known not null, as C# reads `?[]`, while
   `Find(1)?.Email.Bytes`, whose path is no variable's, stays
-  `nullable-unchecked`; a parenthesis ends the chain. After `?[` holds what held before its index, since the
+  `nullable-unchecked`; a parenthesis ends the chain. A call in the chain, `a?.M(x)`, is read as the same call on the
+  value's case, whose result the chain makes nullable, a `T?` as it is and a union with `null` among its cases, and a
+  `void` one as it is, a statement, O10's `syntax` as a value; a `mut` one reads the place the chain names as M5 reads
+  the receiver of the same call without `?.`, an item of a list and an entry of a map that place holds among it, and
+  is `nullable-unchecked` on a path a call can change (N9) whose arguments run a call, the error it gets with that
+  call on the line before it; after a member or an item of the chain, a `mut` call is what the same call in a test's
+  branch is (the owner, 2026-11-24, #624). After `?[` holds what held before its index, since the
   index runs only where the list is not null, and an index that changes the list is
   `changed-while-held` (M7), since the list is read before it.
 - N10 with N3: a nullable side of `==`, on either side, beside a value whose type is not nullable, read as the checker
@@ -2562,6 +4525,13 @@ round can ask about it by the rule's id.
   an instance holds, `h.Xs[0] = 2`, ends it (the owner, 2026-11-02, #156, comment 6573114335). A read
   or a write of a map's entry whose key type compares by an `equal by` clause, `m[k]` and `m[k] = 2`,
   ends it as a call, since it runs that `==` and the key's hash (the owner, 2026-11-02, #110, comment 6586836827).
+  A `mut` method on such a path, and an item or an entry written into it, read where the path was narrowed and after a
+  call in the arguments or the value ended that, is `nullable-unchecked`, the error it gets with that call on the line
+  before it (the owner, 2026-11-24, #628, comment 7131654741), where the build wrote into the `null` the call left. Its
+  help line, and that of the same call after `?.`, says that the call can set the path to `null` and to run it into a
+  variable first, ``help: `Drop(c)` can set `c.Items` to `null`: run it into a variable before this line``, the call
+  as its source writes it, or "a call in this line" where the call is no call of a function or a method (the owner,
+  2026-11-24, #624, comment 7135538740).
 - R2 with R4: a ring of classes is reported once, at the line of its class declared first, with the
   path of fields that closes it; a field holds a class through a list, a map's key or value, a union's
   case and a `data` value's fields, at any depth, and a field of a class some class derives from holds
@@ -2598,5 +4568,12 @@ round can ask about it by the rule's id.
   by the function fields' programs of `ListTests`.
 - R10 and R13 with K2: an instance is a counted reference, so a pointer to a class, or to a value that
   holds one, is `counted-pointee` and state outside a function of such a type `static-state`.
-- A9 with A7 and A15: a `Text()` without `pub` makes `not-visible` every `print` and interpolation of
-  the instance, and of a list or a `data` value that holds one, inside the class and outside it.
+- A9 with A7 and A15: a `Text()` without `pub` makes `not-visible` every `print`, interpolation and
+  `string.Join` (X6) of the instance, and of a list or a `data` value that holds one, inside the class and
+  outside it.
+- Y6: a `check` tells the checker nothing after it, so that after `check x != null` the variable `x`
+  is still nullable (N2), as Rust's `assert!` narrows no type, where C#'s `Debug.Assert` tells its
+  flow analysis the condition held. A comparison shows its sides' values where it stands alone or in
+  parentheses and each side shows its value as a hole of an interpolation does; a test's name is its
+  own by its value (Y1), so that `"A"` and `"\u0041"` are one name. Pinned by
+  `CheckerTests`.

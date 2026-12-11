@@ -487,6 +487,22 @@ List<long> big = [2147483647 + 1]
 print(big)
 ```
 
+Case: [types/conditional-literal-reach.kz](../corpus/types/conditional-literal-reach.kz)
+```kurz
+// an integer literal beside a `uint` side takes `uint`, as a literal operand does, so the conditional is a `uint`
+uint u = 7
+x = u > 1 ? 1 : u
+uint y = x
+print(y)
+```
+
+Case: [types/conditional-byte-reach.kz](../corpus/types/conditional-byte-reach.kz)
+```kurz
+// an integer literal beside a `byte` side takes the `byte`'s type, as a literal operand does, and 300 does not fit it
+byte b = 2
+print(b > 1 ? 300 : b)
+```
+
 ### L11 (decided, §4) Number literals
 
 Number literals take every form C# gives them: decimal digits; hexadecimal digits after `0x` or `0X` and
@@ -601,7 +617,23 @@ use as syntax, and `extern`, which the boundary with C uses (§2, §13, R16, R17
 (R11), are words inside an `asm` alone (§3, the owner, 2026-10-21), as are `inlateout`, `const`,
 `sym`, `label` and `options` *(assumed: as §3 marks them)*; `in` is a core word already. `thread` is
 a word only before `static` in R13's declaration and a name everywhere else (§3, the owner,
-2026-10-21). `const` is a word only before the type of a type parameter that holds a constant (T35) and before
+2026-10-21). `closed` is a word only right before `class`, `data` or `interface` (K21) and a name
+everywhere else (§4, the owner, 2026-12-03, issue 720, comment 7374070073, Q5, "Words only in their
+forms"). `union` is a word only at the start of a declaration of a named union, before its name
+(D22), and a name everywhere else, as `thread` is before `static` (§4, the owner, 2026-12-03, issue
+720, comment 7374070073, Q5, "Words only in their forms", against a core word). The word `union`
+stands at the start of its line or after a `pub` there (§4, the owner, 2026-12-04, issue 39, comment
+7406616704, Q4 of the product pass of comment 7394845821, "Build's reading stated, one id", against
+each under Open), and the parentheses after the name list types alone, a case being a type and a
+parameter a type and a name, so that a line whose parentheses hold a parameter or nothing,
+`union Make(int v) => union(v)` or `union Pet() => union(2)`, declares a function whose type is named
+`union` (§4, the owner, 2026-12-04, issue 39, comment 7406616704, Q25 of comment 7396994317,
+"Functions returning a type named `union`, as built", against a refusal before `(`, at the cost of a
+rule, an id and a program that names a type `union` broken; the cost is a reader who may take such a
+line for a union of no cases). Parentheses that hold a type alone first and a parameter after it make
+the line a named union, and ones that hold a parameter first make it a function, the later item being
+text no rule gives a meaning there, `syntax` (E4) *(assumed, §4: the build's reading, which Q25 did not
+name)*. `const` is a word only before the type of a type parameter that holds a constant (T35) and before
 `assert(` at the start of a statement, where `assert` is a word too (T37), but not where the `)` that
 closes that `(` is followed by `=>` or `{`, the shape of a function's body, so that
 `const assert(int x) => const(x)` declares a function named `assert` whose type is named `const`
@@ -612,6 +644,16 @@ before `static`)*. `Ptr` and `SizeOf`, which R14 uses as syntax, are core words 
 everywhere else *(assumed, §13)*. `internal`, which F9 uses as syntax for a member visible to its
 folder (§8, the owner, 2026-11-03), is a core word too *(assumed, §8: as C# reserves it)*. `base` is a
 word right after a constructor's `:` (K14) and a name everywhere else (§4, the owner, 2026-11-03).
+`actor`, `spawn` and `send`, which chapter 19 uses as syntax, are core words too (U1). `impl`, the word
+of an `impl` block (K21), is a core word too *(assumed, §4: as `equal` and `by` became with their
+clause)*. `test`, `check`,
+`mock` and `advance`, which chapter 20 uses as syntax, are words only where its forms stand, `check(x)`
+among them, and names everywhere else, a variable named so among them, but for a call of a variable named
+`check` or `advance` at the start of a statement, which is the statement, as every other `const assert(`
+there is, so that a function value so named is not called there and `check x = 1` is a `check` with `= 1`
+after it, `syntax` (Y1; §11, assumed there: D2 of issue 586, comment 6992687784, and F9 of comment
+6993110710, a reading of the build said back there, for `advance(d)` and the declaration; for `check(x)` §11,
+the owner, 2026-11-20, comment 7051499099: F9 as comment 6994632453 said it back stands).
 
 Case: [source/core-word-as-name.kz](../corpus/source/core-word-as-name.kz)
 ```kurz
@@ -629,6 +671,30 @@ Case: [source/thread-as-name.kz](../corpus/source/thread-as-name.kz)
 ```kurz
 thread = 1
 print(thread)
+```
+
+Case: [source/closed-as-name.kz](../corpus/source/closed-as-name.kz)
+```kurz
+closed = true
+print(closed)
+```
+
+Case: [source/union-as-name.kz](../corpus/source/union-as-name.kz)
+```kurz
+union = 1
+print(union)
+```
+
+Case: [source/union-as-type-name.kz](../corpus/source/union-as-type-name.kz)
+```kurz
+data union(int V)
+
+union Make(int v) => union(v)
+
+union Pet() => union(2)
+
+print(Make(1))
+print(Pet())
 ```
 
 Case: [source/core-word-sizeof.kz](../corpus/source/core-word-sizeof.kz)
@@ -661,6 +727,56 @@ base = Dog(4) // a name here: `base` is a word right after a constructor's `:` a
 print(base.Name)
 print(Dog("rex").Name)
 print(Cat().Name)
+```
+
+Case: [source/test-words-as-names.kz](../corpus/source/test-words-as-names.kz)
+```kurz
+test = 1
+check = 2
+mock = 3
+advance = 4
+print(test + check + mock + advance)
+```
+
+Case: [source/check-call-is-the-statement.kz](../corpus/source/check-call-is-the-statement.kz)
+```kurz
+// `check(x)` at the start of a statement is the statement, a `check` of `(x)`, so that the function value the variable
+// `check` holds is not called there, and is called by another name
+check = (bool b) => print("called {b}")
+check(true)
+f = check
+f(false)
+```
+
+Case: [source/check-before-bracket-and-dot.kz](../corpus/source/check-before-bracket-and-dot.kz)
+```kurz
+// before `[` and `.` at the start of a statement the word `check` is a name, so that a variable named so keeps its meaning there
+mut check = [1, 2, 3]
+check[0] = 7
+check.Add(4)
+print(check[0])
+print(check.Count)
+```
+
+Case: [source/test-and-mock-as-type-names.kz](../corpus/source/test-and-mock-as-type-names.kz)
+```kurz
+// `test` before `cluster` and `=`, and `mock` before a name and `=`, start declarations of variables whose types are named so
+data test(int N)
+data mock(int N)
+
+test cluster = test(1)
+mock x = mock(2)
+print(cluster.N + x.N)
+```
+
+Case: [source/check-declaration-is-a-check.kz](../corpus/source/check-declaration-is-a-check.kz)
+```kurz
+// `check` before a name at the start of a statement is the statement, so that a declaration of a variable whose type is
+// named `check` is a `check` of `x` with `= check(1)` after it
+data check(int N)
+
+check x = check(1)
+print(x.N)
 ```
 
 ### L19 (decided, §8) The names of the built-in types are core words

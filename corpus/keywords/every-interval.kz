@@ -1,0 +1,13 @@
+// expect: throws every-interval at 9
+// | start
+// rules: J15
+
+// an interval of zero or less is `every-interval` at the use, before the job starts: the body never runs, and the top-level code
+// ends there
+print("start")
+d = 0ms
+every d {
+    print("never")
+}
+
+print("not reached")

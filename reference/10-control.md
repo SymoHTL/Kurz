@@ -17,11 +17,25 @@ the owner confirmed, the construct's first line and the line where its header en
 replaced by a statement, at the line where the block should have opened: the last line of the header
 of a `while` or a `for`, the line of the `match` or of the call an `else` follows, the line of the
 word `else` or `raw`, the line of the name or the word for the body of a `class`, `data`, `interface`,
-`enum` or `flags` or the braces of `with`, and the first line of the signature for the body of a
-function outside a type body or of a constructor. The list names the constructs this reference has
+`enum` or `flags` or the braces of `with`, the first line of the signature for the body of a
+function outside a type body or of a constructor, and the line of its name for the block of a test
+*(assumed in §11: a reading of the build)*. The list names the constructs this reference has
 cases or rules for; the rule holds for every other block of the record, an `attempt` or `retry` block,
 an actor body and the block of `every ... run` among them, at the line where the words before the
-block end. A method signature inside a type body that ends its
+block end. It is raised too wherever other text stands where a block's `{` opens, at the line where
+the block should have opened, in the place of `syntax` *(proposed: a reading of the build)*, and a test's
+parameters in parentheses after its name among it, at the line of its name, as for its block *(assumed in §11: a reading
+of the build)*. The clauses `requires` and `ensures` of a function, a method or a constructor are its
+contracts (I1, I4): they stand on the line where its parameters end, a constructor's after its `: this(...)`
+or `: base(...)`, a condition running on past a line that ends in an operator (L4), and the body opens on
+the line where the last condition ends. A clause on a line of its own, a constructor's clause before its
+`:`, and a `{` on the line after the clauses are `braces-required` at the first line of the signature
+for a function outside a type body and at the constructor's first line for a constructor, the lines this
+rule's list gives their bodies, where the clauses end the signature on a later line too, and such a clause on a line of its own gets a
+second error, since no clause stands there for the reader of that line: it is read on its own, `syntax`
+at its line *(assumed in §13: a reading of the build)*. A method's signature that
+ends its line is the bodiless form of an interface member (K7), so that a clause on the next line and a
+`{` on the line after its clauses are `syntax` at their lines *(assumed in §13: a reading of the build)*. A method signature inside a type body that ends its
 line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)
 (the owner, 2026-10-10).
 
@@ -77,6 +91,15 @@ if x > 5
 }
 ```
 
+Case: [source/proof-test-parameters.kz](../corpus/source/proof-test-parameters.kz)
+```kurz
+// no rule of the reference reads the parameters of a test, so the parenthesis after its name stands where its block's brace stands,
+// which C1 makes `braces-required` where other text stands in the place of a block's `{`
+test "halves" (int n) {
+    check n / 2 <= n
+}
+```
+
 ### C2 (assumed, §8) `else`
 
 `else` and `else if` follow the closing brace on the same line, with the meaning they have in C#.
@@ -114,7 +137,7 @@ if x {
 ### C4 (decided, §5) `match`
 
 `match value { Case name => ... }` runs the arm whose case the value is. An arm names a case type,
-optionally followed by a name for the value as that type. O8 says which arms have to be there, and
+optionally followed by a name for the value as that type; an arm of a `void` case names none (F4). O8 says which arms have to be there, and
 C9 what else an arm can test. When a value fits several arms, the first arm in source order whose
 type the value is runs, as C#'s `switch` does; an arm may name a class or a `data` type derived from
 a case (D6, K6), `Admin` where the case is `User`; and an arm that can never run, because an earlier
@@ -126,7 +149,8 @@ covers no case (O8), and the `match` has `else` or the case's own arm after it (
 comment 6573113786, against a compile error). It covers no case where the arms take every class of
 the program that implements the interface or derives from the class, too, as arms of those classes never
 complete a C# `switch` over the interface or the class (§5, the owner, 2026-11-10, #430, comment
-6762143993). An arm may also name an interface that cases of the union implement, or a class that
+6762143993), but where the class or the interface is `closed`, whose direct descendants the arms cover it with (K21; §4, the
+owner, 2026-12-03, issue 720, Q2). An arm may also name an interface that cases of the union implement, or a class that
 cases derive from, directly or through a class between: it covers exactly those cases, which each case's class decides while the
 program compiles, takes them by the case the value holds, with no test of the instance's class at run time, and counts for O8 (§5, the owner, 2026-11-09, #408, comments 6737367326 and 6737634153, against the
 refusal as built). What such an arm does over a case whose type an `impl` block declares to implement the interface stands
@@ -195,6 +219,23 @@ void Show(Yes | No v) {
         Yes y => print(y.Count)
         No n => print(n.Why)
         else => print("other")
+    }
+}
+
+Show(Yes(1))
+```
+
+Case: [control/match-else-binds-none.kz](../corpus/control/match-else-binds-none.kz)
+```kurz
+// arms that take every case leave none for `else v`, as they leave none for a bare `else`
+data Yes(int Count)
+data No(string Why)
+
+void Show(Yes | No r) {
+    match r {
+        Yes y => print(y.Count)
+        No n => print(n.Why)
+        else v => print("other")
     }
 }
 
@@ -271,6 +312,19 @@ void Show(User u) {
 Show(Root("Ann", 3, true))
 Show(Admin("Bea", 2))
 Show(User("Cy"))
+```
+
+Case: [data/body-inherit-http-error-with.kz](../corpus/data/body-inherit-http-error-with.kz)
+```kurz
+data Coded(int Code) : HttpError
+
+HttpError e = Coded(HttpKind.Status, "teapot", 418)
+c = e with { Detail = "gone" }
+print(c.Detail)
+match c {
+    Coded k => print(k.Code)
+    HttpError => print("no code")
+}
 ```
 
 Case: [control/match-implementing-arm.kz](../corpus/control/match-implementing-arm.kz)
@@ -656,7 +710,7 @@ Inside a loop, `break` leaves the loop and `continue` goes on with the next roun
 `match` arm (C4) they still mean the loop around the `match`, unlike C#, where `break` leaves a
 `switch`: an arm ends where its statement ends and needs no `break`. Inside a lambda (F7) there is
 no loop around them: `break` or `continue` there, or outside every loop, is the compile error
-`break-outside-loop`. *(proposed)*
+`break-outside-loop`. *(proposed)* A `break` with a value is C11's, and a `break` or a `continue` with a label C12's.
 
 Case: [control/break-in-match.kz](../corpus/control/break-in-match.kz)
 ```kurz
@@ -817,6 +871,177 @@ Case: [control/match-unreachable-literal.kz](../corpus/control/match-unreachable
 
 Case: [control/match-unreachable-else.kz](../corpus/control/match-unreachable-else.kz)
 
+The last arm can also bind what no arm before it matched, `else v`, written as Rust's `v =>` is, whose
+name has the subject's whole type: `v` here has the cases no arm before it took, one case being that
+case, as an arm's `int i` has its case (§5, the owner, 2026-12-02, issue 706, comment 7353285204, Q1),
+and in a postfix `else` the cases no arm before it handled (O5; Q2 of that comment). A case stays among
+the cases left unless the arms before `else v` cover it whole, read together as C4 reads the arms of a
+`match` that covers every case, so that `true =>` beside `false =>` leaves no `bool` to `v`, and arms of
+every value of an `enum` leave none of it *(assumed, §5: the build's reading of Q1 of that comment with
+C4)*. An arm of a class derived from a case (`Admin a` over a case `User`), an arm of a class over a case
+that is an interface and a literal arm (`0 =>` over `int`) take a case in part and leave it to `v`
+*(assumed, §5: the build's reading, since a case the arms take in part still has values the name
+holds)*. Where the cases it takes hold `void` (O10), which no name holds,
+the arm is `syntax`, and a bare `else` takes them (§5, Q7 of that comment). An `else v` where no case
+is left is `unreachable-arm` (C4), after the arm of `null` the name is known not null (N3), and the
+name is read as an arm's name `int i` is, by every rule of a name *(assumed, §5: the product pass's
+defaults Q5, Q8 and Q6, comment 7353272790)*.
+
+Case: [control/match-else-binds.kz](../corpus/control/match-else-binds.kz)
+```kurz
+// `else v` binds what no arm before it matched, the case left, an `int`, which `v + 1` reads
+int | string Pick(int n) {
+    if n > 0 {
+        return n
+    }
+
+    return "none"
+}
+
+int Plus(int n) => match Pick(n) {
+    string => 0
+    else v => v + 1
+}
+
+print(Plus(1))
+print(Plus(0))
+```
+
+Case: [control/match-else-binds-cases.kz](../corpus/control/match-else-binds-cases.kz)
+```kurz
+// the cases no arm before `else v` took are a union of their own, which a `match` lists case by case without `else`
+int | string | bool Pick(int n) {
+    if n > 0 {
+        return n
+    }
+
+    if n < 0 {
+        return true
+    }
+
+    return "none"
+}
+
+void Show(int n) {
+    match Pick(n) {
+        bool => print("flag")
+        else v => {
+            match v {
+                int i => print(i)
+                string s => print(s)
+            }
+        }
+    }
+}
+
+Show(3)
+Show(0)
+Show(-1)
+```
+
+Case: [control/match-else-binds-null.kz](../corpus/control/match-else-binds-null.kz)
+```kurz
+// after the arm of `null`, the name of `else v` is not null, as every arm after it knows
+void Say(string t) {
+    print(t)
+}
+
+void Show(string? s) {
+    match s {
+        null => print("none")
+        else v => Say(v)
+    }
+}
+
+Show(null)
+Show("hello")
+```
+
+Case: [control/match-else-binds-void.kz](../corpus/control/match-else-binds-void.kz)
+```kurz
+// the case `else v` takes is `void`, which holds no value for a name: a bare `else` takes it
+data NotFound
+
+void | NotFound Remove(int id) {
+    if id == 1 {
+        return
+    }
+
+    return NotFound
+}
+
+match Remove(1) {
+    NotFound => print("not found")
+    else v => print("removed")
+}
+```
+
+Case: [control/match-else-binds-derived.kz](../corpus/control/match-else-binds-derived.kz)
+```kurz
+// an arm of a class derived from a case takes the case in part, so `else v` still holds the case whole
+class User(string Name)
+
+class Admin(int Level) : User
+
+int | User Pick(int n) {
+    if n == 1 {
+        return 1
+    }
+
+    if n == 2 {
+        return User("Cy")
+    }
+
+    return Admin("Al", 4)
+}
+
+void Show(int n) {
+    match Pick(n) {
+        Admin a => print("admin {a.Level}")
+        else v => {
+            match v {
+                int i => print(i)
+                User u => print("user {u.Name}")
+            }
+        }
+    }
+}
+
+Show(1)
+Show(2)
+Show(3)
+```
+
+Case: [control/match-else-binds-literal.kz](../corpus/control/match-else-binds-literal.kz)
+```kurz
+// a literal arm takes one value of its case, so `else v` still holds the case whole
+int | string Pick(int n) {
+    if n == 9 {
+        return "five"
+    }
+
+    return n
+}
+
+void Show(int n) {
+    match Pick(n) {
+        0 => print("zero")
+        else v => {
+            match v {
+                int i => print(i)
+                string s => print(s)
+            }
+        }
+    }
+}
+
+Show(0)
+Show(5)
+Show(9)
+```
+
+Case: [control/match-else-binds-none.kz](../corpus/control/match-else-binds-none.kz)
+
 Case: [control/match-literal.kz](../corpus/control/match-literal.kz)
 ```kurz
 string Name(int n) => match n {
@@ -828,6 +1053,113 @@ string Name(int n) => match n {
 print(Name(0))
 print(Name(1))
 print(Name(7))
+```
+
+An arm of a `match` used as a value, or of a postfix `else` (O5), that opens with `match` has that
+`match` as its value, a `match` used as a value whose arms are values in turn (§5, the owner,
+2026-12-02, issue 709, comment 7354292191, Q2). Where the call's success of a postfix `else` is `void`
+(O10), or where no arm of that `match` is an expression, each arm a statement, a block or such a
+`match` in turn, the `match` is a `match` used as a statement, and O5 says what each of its arms
+gives where the success is `void` and where it is another type *(assumed, §5: the build's reading of
+comment 7354292191, issue 709)*. An arm counts as an expression by its syntax, whatever its type, a
+call with a `void` success among them, so that where the success of the call the postfix `else` reads
+is another type, such a `match` whose arms are all such calls is a `match` used as a value, each of its
+arms `syntax` at its line (O10), and one beside an arm that gives a value is `syntax` at its line too;
+a `match` that opens no arm of a `match` used as a value or of a postfix `else`, one written as a
+statement of its own among them, is no such `match` and is read as C9 says *(assumed, §5: the build's
+reading of comment 7354292191, issue 709)*.
+
+Case: [control/match-arm-match.kz](../corpus/control/match-arm-match.kz)
+```kurz
+int | string Pick(int n) {
+    if n == 2 {
+        return "two"
+    }
+
+    return n
+}
+
+int Size(int | string p) => match p {
+    int i => match i {
+        1 => 1
+        else => 0
+    }
+    string => 2
+}
+
+print(Size(Pick(1)))
+print(Size(Pick(0)))
+print(Size(Pick(2)))
+```
+
+Case: [control/match-arm-match-nested.kz](../corpus/control/match-arm-match-nested.kz)
+```kurz
+// a `match` that opens an arm of a `match` that opens an arm is a `match` used as a value in turn
+int | string Pick(int n) {
+    if n == 2 {
+        return "two"
+    }
+
+    return n
+}
+
+int Size(int | string p, int k) => match p {
+    int i => match i {
+        1 => match k {
+            1 => 1
+            else => 3
+        }
+        else => 0
+    }
+    string => 2
+}
+
+print(Size(Pick(1), 1))
+print(Size(Pick(1), 2))
+print(Size(Pick(0), 1))
+print(Size(Pick(2), 1))
+```
+
+Case: [control/match-arm-match-mismatch.kz](../corpus/control/match-arm-match-mismatch.kz)
+```kurz
+// the arms of a `match` that opens an arm share one type, as the arms of every `match` used as a value do
+int | string Pick(int n) {
+    if n == 2 {
+        return "two"
+    }
+
+    return n
+}
+
+x = match Pick(1) {
+    int i => match i {
+        1 => 1
+        else => "zero"
+    }
+    string => 2
+}
+print(x)
+```
+
+Case: [control/match-arm-match-no-value.kz](../corpus/control/match-arm-match-no-value.kz)
+```kurz
+// an arm of a `match` that opens an arm of a `match` used as a value is a value, which a call with a `void` success is not
+int | string Pick(int n) {
+    if n == 2 {
+        return "two"
+    }
+
+    return n
+}
+
+x = match Pick(1) {
+    int i => match i {
+        1 => print(1)
+        else => 0
+    }
+    string => 2
+}
+print(x)
 ```
 
 Case: [control/match-literal-no-else.kz](../corpus/control/match-literal-no-else.kz)
@@ -854,3 +1186,469 @@ section 14).
 
 No case: the compiler reports such an arm as `type-mismatch` under C4, and a case of the corpus
 holds the compiler to its header.
+
+### C11 (decided, §8) `loop` and `break` with a value
+
+`loop { }` runs its block again from its end and from a `continue`, and it ends through a `break`, a
+`return`, a `throw` or an error case that a call in it passes on (O2), as Rust's `loop` ends through
+`break`, `return` and `?`. It is the one loop whose `break` takes a value: `break v` leaves it with `v`,
+which is the loop's value, so that a `loop` stands where a value does. Its type is the one type of
+its breaks' values, as the arms of a `match` used as a value have one (C9): where a type is written
+or expected, each value has to fit it (T1), and where none is, the values have one type, or the
+`loop` is the compile error `type-mismatch`. A `break v` in a `while` or a `for` (C5, C6) is the
+compile error `break-value`, as Rust's E0571 is (§8, the owner, 2026-11-29, through the session's
+question form at about 15:30Z, recorded in issue 667, comment 7258771307, Q1 of comment 7258061080).
+The breaks' types join as the arms of a `match` do (C9): where no type is written or expected, no
+widening and no `null` joins them, so that `break 1` beside `break 2.5` is `type-mismatch`, while
+`double x = loop { ... }` takes both and `string? s = loop { ... }` takes `break null` beside
+`break "one"`. *(assumed, §8: the build's lines: a `break null` where no type is written or expected
+is N6's `type-mismatch` at that `break`, one error for each such `break`, and the loop then reports no
+join of its breaks' types, so that `break 1`, `break 2.5` and `break null` give one error, N6's at the
+`break null`, whichever `break` comes first; with no such `break`, `type-mismatch` stands at the first
+`break` whose type is not the type of the first `break`, and at no `break` after it)* *(assumed, §8: that `loop` is a word
+only where a `{` follows it and a statement or an expression stands, a `{` on the line after it following it
+only inside brackets, where the line break ends no statement (§8), and a name elsewhere and in the
+condition, the collection or the subject before the block of an `if`, a `while`, a `for` or a
+`match`, as `attempt` is (U28); that a `break v` without a label (C12) leaves the innermost loop and is
+`break-outside-loop` in a lambda (C7); that a `break` with no value in a `loop` whose other breaks
+give values is `break-value` too; that a `loop` used as a statement drops its value; and that a
+`loop` with no `break`, `return` or `throw` and no error case that a call in it passes on ends only
+where the code that runs it ends, through a crash in its block or from outside it, as when its process
+is stopped)* A `loop` none of whose breaks gives a value, where a value
+stands, is text no rule gives a meaning, `syntax` (E4), as a call with a `void` success is there
+*(proposed)*, and so is one at the end of a keyword's template where a use's value is used, at the line
+where the use starts (J11, J12) (§9, the owner, 2026-12-04, issue 39, comment 7406616704, Q11,
+"`syntax` at each use whose value is used", against `keyword-place` at the declaration). A `break` of a `loop` used as a statement whose value is a call, an `attempt` or an
+`else` after one, with a `void` success, runs it as a statement and gives the loop no value, as an arm
+of `else` with a `void` success is a statement (O10), so that `retry`'s template takes a body with no
+value (J14), and such a `break` stands beside breaks that give values, while a `break` with no value
+beside them stays `break-value`; a `Crashed` that such a `break` of an `attempt` leaves, with no `else`
+that takes it, stays a case no arm lists, `unlisted-case` at the `break`, wherever the code around the
+`loop` does not pass it on: at the top level (O9) and in a `void` function (O3, O1) (§9, the owner,
+2026-12-02, issue 39, comment 7358749269, Q3, "State the build's (Recommended)"), and in a function of
+any other success type whose return type does not list it (O3, O1) *(assumed, §9: the build's reading
+beyond the top level and the `void` function that question named)*. The `void` function of that answer,
+which named the `void` function with no case, is read as one whose return type lists no case or other
+cases and not that `Crashed` among them: a function whose return type lists that `Crashed` passes it on
+(O2), a `void | Crashed<...>` one among them (§9, the owner, 2026-12-04, issue 39, comment 7406616704,
+Q24 of comment 7396567255, "Passes the `Crashed` on", against `unlisted-case` there), and a `Crashed`
+listed with other type arguments, narrower
+or wider, is no case that is its type, widens into it or derives from it (O3), so that a
+`void | Crashed<Bad>` function around an `attempt` that leaves `Crashed<Bad | RuntimeError>` is
+`unlisted-case` at the `break` *(assumed, §9: the build's reading of that question's "`void` function";
+for the type arguments, Q13 of the product pass, issue 39, comment 7394845821)*.
+
+Case: [control/loop-value.kz](../corpus/control/loop-value.kz)
+```kurz
+mut n = 1
+square = loop {
+    if n * n > 20 {
+        break n * n
+    }
+    n = n + 1
+}
+print(square)
+
+mut i = 0
+third = loop {
+    i = i + 1
+    if i < 3 {
+        continue
+    }
+    match i {
+        3 => break "third"
+        else => print(i)
+    }
+}
+print(third)
+
+print(loop {
+    break 4
+})
+
+mut k = 0
+loop {
+    k = k + 1
+    while true {
+        break
+    }
+    if k == 7 {
+        break
+    }
+}
+print(k)
+
+loop = 2
+print(loop)
+```
+
+Case: [control/break-value-in-while.kz](../corpus/control/break-value-in-while.kz)
+```kurz
+mut i = 0
+while i < 3 {
+    i = i + 1
+    break i
+}
+```
+
+Case: [control/loop-break-types.kz](../corpus/control/loop-break-types.kz)
+```kurz
+mut n = 0
+x = loop {
+    n = n + 1
+    if n == 2 {
+        break "two"
+    }
+    break n
+}
+print(x)
+```
+
+Case: [control/loop-break-widening.kz](../corpus/control/loop-break-widening.kz)
+```kurz
+mut n = 0
+x = loop {
+    n = n + 1
+    if n == 2 {
+        break 2.5
+    }
+    break 1
+}
+print(x)
+```
+
+Case: [control/loop-break-null.kz](../corpus/control/loop-break-null.kz)
+```kurz
+mut n = 0
+x = loop {
+    n = n + 1
+    if n == 2 {
+        break null
+    }
+    break n
+}
+print(x)
+```
+
+Case: [control/loop-break-written.kz](../corpus/control/loop-break-written.kz)
+```kurz
+mut n = 0
+double x = loop {
+    n = n + 1
+    if n == 2 {
+        break 2.5
+    }
+    if n == 5 {
+        break 1
+    }
+}
+print(x)
+
+string? s = loop {
+    if n > 1 {
+        break null
+    }
+    break "one"
+}
+print(s ?? "none")
+```
+
+Case: [control/loop-break-attempt.kz](../corpus/control/loop-break-attempt.kz)
+```kurz
+// a `loop` used as a statement drops its value, so that a `break` of an `attempt` with a `void` success, and of the `else` after it,
+// runs them as a statement
+void Boom() {
+    throw "boom"
+}
+
+mut i = 0
+loop {
+    i = i + 1
+    if i == 2 {
+        break attempt { Boom() } else {
+            Crashed => print("crashed")
+        }
+    }
+}
+print("after {i}")
+```
+
+Case: [control/loop-break-attempt-crash.kz](../corpus/control/loop-break-attempt-crash.kz)
+```kurz
+// the `Crashed` of an `attempt` that a `break` of a `loop` used as a statement runs, with no `else` to take it, is a case that the
+// top-level code does not list
+void Boom() {
+    throw "boom"
+}
+
+mut i = 0
+loop {
+    i = i + 1
+    if i == 2 {
+        break attempt { Boom() }
+    }
+}
+print("after {i}")
+```
+
+Case: [keywords/expression-loop-no-value.kz](../corpus/keywords/expression-loop-no-value.kz)
+```kurz
+// a use as an expression whose template ends in a `loop` none of whose breaks gives a value is a `loop` with no value used as a
+// value, `syntax` at the line where the use starts, and the template's declaration reports nothing (J11, C11)
+keyword spin <block body> {
+    loop {
+        body
+        break
+    }
+}
+
+x = spin {
+    print(2)
+}
+print(x)
+```
+
+Case: [control/label-bare-break.kz](../corpus/control/label-bare-break.kz)
+```kurz
+mut n = 0
+total = outer: loop {
+    for i in 1..5 {
+        n = n + i
+        if n > 5 {
+            break outer n
+        }
+        if n == 3 {
+            break outer
+        }
+    }
+}
+print(total)
+```
+
+### C12 (decided, §8) Labels on loops
+
+A `for`, a `while` or a `loop` (C5, C6, C11) may carry a label, a name and a `:` before it on its
+line, `outer: for row in rows { ... }`, and a `break` or a `continue` that names it leaves that loop
+or goes on with it, `break outer`, `continue outer`, through the loops inside it, the label spelled as
+in C# 15, while a jump without a label takes the innermost loop (C7). A `loop` that carries a label takes the value of
+`break outer v` as of `break v` (C11), and `break outer v` to a `while` or a `for` is `break-value`
+(§8, the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"). The jump lets go of what the loops it
+leaves hold, as a `return` lets go of what it leaves, and is one branch, as a jump without a label
+is. *(assumed, §8: that a label on anything but a `for`, a `while` or a `loop` is the compile error
+`label-not-loop`, and a `break` or a `continue` whose label no loop around it carries is
+`unknown-label`; that a label a loop around it carries already, in the function or the lambda it
+stands in, is `duplicate-label`, as C#'s CS0158 refuses a label that shadows one (Q9 of the product
+pass of issue 39, comment 7394845821, taken at its default); that a label stands on the line of its
+loop; that a jump with a label crosses nothing a jump without one cannot, so that no loop around a
+lambda is one a jump in the lambda names, and a jump with a label that leaves a statement of a
+`parallel` block is `not supported` (Z1); that a label reaches no further than the function, the
+method, the constructor, the property, the lambda or the `on crash` block its loop stands in, so that
+in such code written inside the loop its name is no label, starts the value after `break` and may be
+the name of a variable or a parameter of that code; and that after `break` a name that a loop around
+it carries is the label and any other name starts the value, while after `continue` a name is a
+label)* A jump with no loop around it in its function or its lambda is `break-outside-loop`, with a
+label or without, and `unknown-label` is a jump inside such a loop whose label none of them carries
+(§8, the owner, 2026-12-04, issue 39, comment 7406616704, Q10, "The build's order, stated").
+
+A label stands before a `loop` used as a value only as the whole value after `name =`. Elsewhere a
+value stands, `return outer: loop { ... }` and `x = 1 + outer: loop { ... }`, the `:` is `syntax`, as
+it is after `name =` before what is no `loop` and its `{` on the label's line, `n = outer: if ...`;
+inside a call's parentheses `outer:` names an argument (F12); and a label before a `loop` that starts
+a longer expression, at the start of a statement or as the value after `name =`,
+`outer: loop { ... } + 1`, is `label-not-loop` (§8, the owner, 2026-12-04, issue 39, comment
+7406616704, Q7a, "Limit in C12, as built"; it turned down a label read wherever a `loop` can start a
+value). A label that shares its name with a variable or a parameter in scope or a function of the file is
+`label-shares-name` at the label, so that `break n - 1` reads one way (§8, the owner, 2026-12-04, issue
+39, comment 7406616704, Q7b, "Refused, an id of its own"; it turned down the label winning, as the
+build read it before, where `break n - 1` gave -1, and the variable winning). *(assumed, §8: the
+build's reading of Q7b, that a variable declared inside a loop whose label has its name is
+`label-shares-name` at the declaration, and that a field of the instance (K7) and a method of the
+class are no such name, the label then read first after `break`)* A `break outer` with no value counts
+among the breaks of the loop it names, once, `break-value` where the others give values (C11); a label
+alone on its line is `label-not-loop`; after the label of a `break` the rest of the statement is its
+value, read as an expression, `break outer(3)` giving 3 and `break outer -1` giving -1, while what follows
+the label and starts no value, `break outer + 1` and `break outer.x`, is `syntax`, as is
+anything after the label of a `continue`, `continue outer 5`; and the labels of a keyword's template
+are its loops' as written, so that a loop of the use's block that carries one, and the template's loop
+at a use inside a loop that carries its label, are `duplicate-label` (§8, the owner, 2026-12-04, issue
+39, comment 7406616704, Q8, "One id each, with a case"; it turned down leaving them open). The build says `not supported` to a
+jump with a label out of a guarded block (R18) to a loop around the loop the block stands in, and, as
+to a jump without one, to a jump in the block of a
+keyword's use that leaves it from inside a loop of its template (J6).
+
+Case: [control/label-continue.kz](../corpus/control/label-continue.kz)
+```kurz
+rows = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+outer: for row in rows {
+    for x in row {
+        if x > row[0] {
+            continue outer
+        }
+        print(x)
+    }
+    print(0)
+}
+```
+
+Case: [control/label-break.kz](../corpus/control/label-break.kz)
+```kurz
+mut found = 0
+outer: for i in 1..4 {
+    mut j = 1
+    while j <= 4 {
+        if i * j == 6 {
+            found = i * 10 + j
+            break outer
+        }
+        j = j + 1
+    }
+}
+print(found)
+```
+
+Case: [control/label-break-value.kz](../corpus/control/label-break-value.kz)
+```kurz
+mut n = 0
+total = outer: loop {
+    for i in 1..5 {
+        n = n + i
+        if n > 5 {
+            break outer n * 10
+        }
+    }
+}
+print(total)
+```
+
+Case: [control/label-break-value-in-for.kz](../corpus/control/label-break-value-in-for.kz)
+```kurz
+outer: for i in 1..3 {
+    loop {
+        break outer i
+    }
+}
+```
+
+Case: [control/label-unknown.kz](../corpus/control/label-unknown.kz)
+```kurz
+rows: for i in 1..3 {
+    if i == 2 {
+        continue cols
+    }
+    print(i)
+}
+```
+
+Case: [control/label-not-loop.kz](../corpus/control/label-not-loop.kz)
+```kurz
+outer: if true {
+    print(1)
+}
+```
+
+Case: [control/label-duplicate.kz](../corpus/control/label-duplicate.kz)
+```kurz
+outer: for i in 1..2 {
+    outer: for j in 1..2 {
+        print(i + j)
+    }
+}
+```
+
+Case: [control/label-lambda.kz](../corpus/control/label-lambda.kz)
+```kurz
+outer: for i in 1..3 {
+    f = () => { continue outer }
+    f()
+}
+```
+
+Case: [control/label-named-argument.kz](../corpus/control/label-named-argument.kz)
+```kurz
+// `outer:` in a call's parentheses names an argument, not a label (C12), and `Twice` has no parameter `outer` (F12)
+int Twice(int n) => n * 2
+
+print(Twice(outer: loop {
+    break 3
+}))
+```
+
+Case: [control/label-shared-name.kz](../corpus/control/label-shared-name.kz)
+```kurz
+// a label that shares its name with a variable in scope is refused at the label (C12, the owner's Q7b): were it allowed,
+// `break n - 1` could give the loop `n` the value -1 or give it the variable's value less one
+n = 4
+x = n: loop {
+    break n - 1
+}
+print(x)
+print(n)
+```
+
+Case: [control/label-bare-break.kz](../corpus/control/label-bare-break.kz)
+
+Case: [control/label-own-line.kz](../corpus/control/label-own-line.kz)
+```kurz
+outer:
+for i in 1..3 {
+    print(i)
+}
+```
+
+Case: [control/label-template.kz](../corpus/control/label-template.kz)
+```kurz
+keyword twice <block body> {
+    outer: for i in [1, 2] {
+        body
+    }
+}
+
+twice {
+    outer: for j in [1] {
+        print(j)
+    }
+}
+```
+
+Case: [control/label-break-call.kz](../corpus/control/label-break-call.kz)
+```kurz
+// after the label of a `break` the rest of the statement is its value, so that `break outer(3)` gives the loop `outer` 3 (C12)
+x = outer: loop {
+    loop {
+        break outer(3)
+    }
+}
+print(x)
+```
+
+Case: [control/label-break-operator.kz](../corpus/control/label-break-operator.kz)
+```kurz
+// after the label of a `break` the rest of the statement is its value, and `+ 1` starts none (C12)
+x = outer: loop {
+    loop {
+        break outer + 1
+    }
+}
+print(x)
+```
+
+Case: [control/label-break-member.kz](../corpus/control/label-break-member.kz)
+```kurz
+// after the label of a `break` the rest of the statement is its value, and `.x` starts none (C12)
+x = outer: loop {
+    loop {
+        break outer.x
+    }
+}
+print(x)
+```
+
+Case: [control/label-continue-value.kz](../corpus/control/label-continue-value.kz)
+```kurz
+// a `continue` gives no value, so anything after its label is `syntax` (C12)
+outer: for i in 1..3 {
+    for j in 1..3 {
+        continue outer 5
+    }
+}
+```

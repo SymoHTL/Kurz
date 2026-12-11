@@ -1,0 +1,12 @@
+// expect: error syntax at 7
+// allow: keywords
+// rules: J7
+
+// the template reads `c` and does not declare it, so `c` stands for the use's name, and an assignment to an item through it would change the use's list
+keyword first <name c> {
+    c[0] = 1
+}
+
+mut xs = [7]
+first xs
+print(xs)

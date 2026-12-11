@@ -1,0 +1,18 @@
+// expect: output
+// | 3
+// | 1
+// rules: Z12
+
+class Cart(mut int Items)
+
+// a parameter not marked `mut` keeps the `mut` fields of the class instance it holds assignable, as through every reference (section 4)
+int Grow(Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+carts = [Cart(0), Cart(1)]
+
+// a body takes its item, a mutable instance, after `copy`, and the change it makes to its copy reaches no item of the list
+print(carts.Parallel().Sum(c => Grow(copy c)))
+print(carts[1].Items)

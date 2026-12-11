@@ -1,0 +1,33 @@
+// expect: output
+// | made 5
+// | in 1
+// | first
+// | 5 1
+// allow: keywords
+// rules: J17
+
+int Compute() => 5
+
+keyword table <name n> from <int start> {
+    int n = start
+    print("made {n}")
+}
+
+// a template with a block slot declares its name slot too, and the use's block runs where the name is made
+keyword k <name c> <block body> {
+    c = 1
+    body
+}
+
+// the code of each declaring use runs once, in the order of the lines, before the first line of the top-level code
+print("first")
+table users from Compute()
+k y {
+    print("in {y}")
+}
+
+void Show() {
+    print("{users} {y}")
+}
+
+Show()

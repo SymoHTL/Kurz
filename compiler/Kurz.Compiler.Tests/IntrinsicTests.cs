@@ -16,7 +16,8 @@ namespace Kurz.Compiler.Tests;
 /// compiled again for its sets, and every function that copy calls, the runtime's among them, while a function value is not; a run
 /// guarded by a class under <c>Arm</c> never reached on x86-64, and on an Arm machine a test of one <c>not supported</c>; an
 /// intrinsic in <c>raw</c> without a test, a call of a function compiled for its set; the ways out of a guarded block, under the
-/// allocator that makes every freed block inaccessible; every intrinsic giving what .NET's gives; and an element outside the lanes.
+/// allocator that makes every freed block inaccessible; every intrinsic giving what .NET's gives; an element outside the lanes; and
+/// a call of copies in a guarded block begun in an argument of another, each reading its own copies.
 /// </summary>
 public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -25,7 +26,7 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
 
     private string Ir(string text, Cpu? cpu = null, params string[] grants)
     {
-        var compilation = Compile(text, toolchain.Runtime, cpu, grants);
+        var compilation = Compile(text, cpu is null ? toolchain.Runtime : toolchain.For(cpu), cpu, grants);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         return compilation.Program.Ir;
     }
@@ -99,6 +100,17 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
         // a program whose tests the baseline answers reads no word: SSE2 is in every x86-64 CPU
         Assert.DoesNotContain("@kz.cpu", Ir("print(1)\n"), StringComparison.Ordinal);
         Assert.DoesNotContain("@kz.cpu", Ir("print(X86.Sse2.IsSupported)\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_guarded_side_of_a_conditional_is_named_at_the_line_of_the_statement_that_holds_it()
+    {
+        // T40, R18: a side the condition guards is a guarded block's function, which carries the line of the statement that queued it,
+        // line 2 here, and not line 3, where the side stands after the `?` (L4)
+        var functions = Functions(Ir("v = Vector128.Create(1, 2, 3, 4)\nx = X86.Sse41.IsSupported ?\n    X86.Sse41.Extract(v, 2) :\n    0\nprint(x)\n"));
+        var side = Assert.Single(functions, f => f.Key.StartsWith("f.main.guarded.", StringComparison.Ordinal));
+        Assert.StartsWith("f.main.guarded.2.", side.Key, StringComparison.Ordinal);
+        Assert.Contains("extractelement <4 x i32>", side.Value.Body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -422,7 +434,7 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
         Assert.DoesNotContain("@kz.cpu", ir, StringComparison.Ordinal);
         Assert.DoesNotContain("guarded", ir, StringComparison.Ordinal);
         Assert.Contains("plain", ir, StringComparison.Ordinal);
-        var compilation = Compile("v = Vector128.Create(1, 2, 3, 4)\nprint(1)\nif Arm.AdvSimd.IsSupported {\n    print(Arm.AdvSimd.Add(v, v).GetElement(0))\n}\n", toolchain.Runtime, Cpu.ArmBaseline);
+        var compilation = Compile("v = Vector128.Create(1, 2, 3, 4)\nprint(1)\nif Arm.AdvSimd.IsSupported {\n    print(Arm.AdvSimd.Add(v, v).GetElement(0))\n}\n", toolchain.For(Cpu.ArmBaseline), Cpu.ArmBaseline);
         Assert.Null(compilation.Program);
         var d = Assert.Single(compilation.Diagnostics.Items);
         Assert.Equal((DiagnosticKind.NotSupported, 3, "a test of `Arm.AdvSimd`, a class whose intrinsics the compiler builds for x86-64 alone (R18)"), (d.Kind, d.Line, d.Message));
@@ -442,10 +454,40 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
         Ran(BuildAndRun(text, toolchain.Runtime, "intrinsic-raw", "raw"), 0, ["3", "8"], "");
 
         // on an Arm machine no function of the set can be compiled: the intrinsic is refused, as one of a class under `Arm` is on x86-64
-        var arm = Compile(text, toolchain.Runtime, Cpu.ArmBaseline, "raw");
+        var arm = Compile(text, toolchain.For(Cpu.ArmBaseline), Cpu.ArmBaseline, "raw");
         Assert.Null(arm.Program);
         var d = Assert.Single(arm.Diagnostics.Items);
         Assert.Equal((DiagnosticKind.NotSupported, 3, "`X86.Sse41.Extract` outside a test of `X86.Sse41.IsSupported`, which the target does not have (R18)"), (d.Kind, d.Line, d.Message));
+    }
+
+    [Fact]
+    public void A_break_with_a_value_out_of_a_guarded_block_is_not_supported_at_the_break()
+    {
+        // C11: the value of `break v` goes into a slot of the function the `loop` stands in, which the function of a guarded block does
+        // not hold, so the build says `not supported` at the `break`, a form it does not lower (compiler/README.md); the same `loop` whose
+        // `break v` stands outside the guarded block builds
+        const string text = "x = loop {\n    if X86.Sse41.IsSupported {\n        break 1\n    }\n    break 2\n}\nprint(x)\n";
+        var refused = Compile(text, toolchain.For(Cpu.Baseline), Cpu.Baseline);
+        Assert.Null(refused.Program);
+        var d = Assert.Single(refused.Diagnostics.Items);
+        Assert.Equal((DiagnosticKind.NotSupported, 3, "a `break` with a value out of a guarded block (C11)"), (d.Kind, d.Line, d.Message));
+        Assert.NotNull(Compile(text.Replace("break 1", "print(1)", StringComparison.Ordinal), toolchain.For(Cpu.Baseline), Cpu.Baseline).Program); // the positive control
+    }
+
+    [Fact]
+    public void A_jump_with_a_label_out_of_a_guarded_block_reaches_the_loop_around_it_and_no_loop_further_out()
+    {
+        // C12: a guarded block's function holds the loop around its call as one entry, so that `continue inner` and `break inner` to that
+        // loop build and run under the fenced allocator, and a jump to a loop further out is `not supported` at the jump, a form the build
+        // does not lower (compiler/README.md)
+        const string text = "outer: for i in 1..2 {\n    inner: for j in 1..4 {\n        if X86.Sse41.IsSupported {\n            if j == 2 {\n                continue inner\n            }\n\n            if j == 4 {\n                break inner\n            }\n        }\n\n        print(i * 10 + j)\n    }\n}\n";
+        HasTheSets();
+        Ran(BuildAndRun(text, ListTests.Fenced, "label-guarded"), 0, ["11", "13", "21", "23"], "");
+        var refused = Compile(text.Replace("break inner", "break outer", StringComparison.Ordinal), toolchain.For(Cpu.Baseline), Cpu.Baseline);
+        Assert.Null(refused.Program);
+        var d = Assert.Single(refused.Diagnostics.Items);
+        Assert.Equal((DiagnosticKind.NotSupported, 9), (d.Kind, d.Line));
+        Assert.Contains("(C12)", d.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -803,6 +845,25 @@ public sealed partial class IntrinsicTests(Toolchain toolchain) : IClassFixture<
         Assert.Contains("call i32 @\"f.Acc.Lane.12.for.X86.Sse41\"", block.Body, StringComparison.Ordinal);
         Assert.Contains("\"target-features\"=\"+sse,+sse2,+sse3,+sse4.1,+ssse3\"", functions["f.Acc.Lane.12.for.X86.Sse41"].Header, StringComparison.Ordinal);
         Ran(BuildAndRun(text, ListTests.Fenced, "intrinsic-method"), 0, ["14", "14"], "");
+    }
+
+    [Fact]
+    public void A_call_of_copies_in_a_guarded_block_begun_in_an_argument_of_another_reads_its_own_copies_and_that_call_its_own()
+    {
+        // U12 with R18: the right side of `&&` after a test is a function of its own, begun in the middle of `Keep`'s arguments, whose names
+        // are counted apart from the function around it, so that the session of `Both`'s copies in it can bear the name of `Keep`'s open
+        // session; the calls of `Id` before it move its number, and one of the nine functions names the two alike (the check of the IR
+        // below); each call reads the copies its own session made
+        var runs = string.Concat(Enumerable.Range(0, 9).Select(k =>
+            $"void Run{k}(Box a, Box b, Box c, Box d) {{\n    Keep(copy a, copy b, X86.Sse41.IsSupported && Two({string.Concat(Enumerable.Repeat("Id(", k))}true{new string(')', k)}, Both(copy c, copy d)))\n}}\n\n"));
+        var text = "class Box(mut int N)\n\nbool Id(bool b) => b\n\nbool Two(bool x, bool y) => x && y\n\nvoid Keep(Box a, Box b, bool t) {\n    print(\"{a.N} {b.N} {t}\")\n}\n\nbool Both(Box c, Box d) => c.N + d.N > 0\n\n"
+            + runs + string.Concat(Enumerable.Range(0, 9).Select(k => $"Run{k}(Box(1), Box(2), Box(3), Box(4))\n"));
+        var functions = Functions(Ir(text));
+        static IEnumerable<string> Sessions(string body) => Regex.Matches(body, @"%v\.session\.\d+(?= = alloca \[)").Select(m => m.Value);
+        Assert.Contains(Enumerable.Range(0, 9), k => functions.Where(f => f.Key.StartsWith($"f.Run{k}.guarded.", StringComparison.Ordinal))
+            .Any(g => Sessions(g.Value.Body).Intersect(Sessions(Assert.Single(functions, f => f.Key.StartsWith($"f.Run{k}.", StringComparison.Ordinal) && !f.Key.Contains(".guarded.", StringComparison.Ordinal)).Value.Body)).Any()));
+        HasTheSets();
+        Ran(BuildAndRun(text, toolchain.Runtime, "intrinsic-copies"), 0, [.. Enumerable.Repeat("1 2 true", 9)], "");
     }
 
     private static void Ran((int Code, IReadOnlyList<string> Output, string Error) run, int code, string[] lines, string error)

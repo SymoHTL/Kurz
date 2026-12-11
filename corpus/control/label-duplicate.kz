@@ -1,0 +1,8 @@
+// expect: error duplicate-label at 5
+// rules: C12
+
+outer: for i in 1..2 {
+    outer: for j in 1..2 {
+        print(i + j)
+    }
+}

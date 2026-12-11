@@ -1,0 +1,13 @@
+// expect: error syntax at 10
+// rules: E4
+
+// no rule of the reference reads a contract, so `invariant` in a class's body reads as the type of a field `N`, and `>=` stands where
+// the field's `=` stands, the `syntax` of this case at that line (E4). That error is the parser's, which ends the build before any
+// name is read, so that `invariant` raises no `unknown-name` and the second `N` no error, where the `syntax` of a body of `law` in
+// an interface is the checker's (K7), which reads the word as a type as well; the field keeps the name `N`, the one the contract reads
+class Counter {
+    mut int N = 0
+    invariant N >= 0
+}
+
+print(Counter().N)

@@ -13,7 +13,27 @@ namespace Kurz.Compiler.Emit;
 /// build, which the backend optimises, whether it carries line tables, as a test build and a release build with <c>--lines</c> do, and
 /// clang's option for the CPU the build names, null for the target's baseline (section 2).
 /// </summary>
-public sealed record EmittedProgram(string Ir, IReadOnlyList<string> Libraries, bool Release, bool Lines, string? CpuFlag = null);
+public sealed record EmittedProgram(string Ir, IReadOnlyList<string> Libraries, bool Release, bool Lines, string? CpuFlag = null)
+{
+    /// <summary>
+    /// R11, R12: each <c>asm</c> of the program's file the module holds, as IR without the rest of the program, which a build assembles
+    /// where clang refuses inline assembly, in the order LLVM meets them in a test build: the <c>naked</c> functions' module-level assembly,
+    /// which LLVM writes before every function, in the order the compiler writes the functions, the top-level code's function first, then
+    /// every other in the order its first use is reached, those the top-level code reaches before those their own text reaches, then the
+    /// <c>asm</c> statements, in the order of the functions that hold them in the module and of the statements in each (the owner,
+    /// 2026-11-13, pull request 530, comment 6855725580, "LLVM's order everywhere"). A release build assembles a statement's copy once for
+    /// each call its code generator holds once it placed the blocks, in that order, the order LLVM meets them there
+    /// (<see cref="Builder.Build"/>).
+    /// </summary>
+    public IReadOnlyList<AsmAlone> Asms { get; init; } = [];
+}
+
+/// <summary>
+/// R11, R12: an <c>asm</c> of the program, at its line, with the rule that states it, R11 for an <c>asm</c> statement and R12 for a
+/// <c>naked</c> function's, as IR without the rest of the program: the declarations of the symbols its <c>sym</c>s name, and its call,
+/// which a build writes in the function <c>main</c> of the copies (<see cref="Builder.Build"/>), or the function's module-level assembly.
+/// </summary>
+public sealed record AsmAlone(int Line, string Rule, IReadOnlyList<string> Declarations, string Ir);
 
 /// <summary>
 /// The code generator: LLVM IR, as text, for a program the checker read without an error and without <c>not supported</c>, from
@@ -35,11 +55,19 @@ public sealed partial class Emitter
     private static readonly IReadOnlyDictionary<TypeParameterSymbol, KurzType> NoMap = new Dictionary<TypeParameterSymbol, KurzType>();
 
     private readonly bool test;
+    private readonly bool runsTests;
+
+    /// <summary>The seed of the build of <c>kurz test</c>, which its runner starts its generators with (Y11).</summary>
+    private readonly ulong seed;
+
+    /// <summary>Whether the ready actors of the build of <c>kurz test</c> run first in, first out under its seed, as the corpus runner builds a case marked <c>// threads: 1</c> (Y11, chapter 0).</summary>
+    private readonly bool ordered;
     private readonly bool lines;
     private readonly IrModule module;
     private readonly Unit program;
     private readonly Unit common;
     private readonly Unit sys;
+    private readonly Unit arch;
     private readonly Unit std;
     private readonly Target target;
     private readonly IReadOnlyList<Unit> units;
@@ -62,6 +90,9 @@ public sealed partial class Emitter
     // the standard library that reaches a call on a file or a socket is `not supported` in a build for Windows at the program's call
     private int origin;
     private IrFunction fn = null!;
+
+    // F17: the function of the top-level statements, in which a `return` with a value ends the program with it as its exit code
+    private IrFunction? topLevel;
     private string display = "main"; // the function being emitted as a trace names it, which names a lambda in it
     private string? guardedDisplay; // the guarded block being emitted as a trace names it, which names a guarded block in it
     private Dictionary<VariableSymbol, string> slots = new(ReferenceEqualityComparer.Instance);
@@ -69,21 +100,28 @@ public sealed partial class Emitter
     private KurzType returnType = Types.Void;
     private readonly Stack<(string Break, string Continue, int Regions, int Scopes)> loops = new();
 
+    // C11: the slot and the type of the value of each `loop` being emitted whose breaks give one, by its function and the label its breaks jump to
+    private readonly Dictionary<(IrFunction Fn, string Break), (string Slot, KurzType Type)> loopValues = [];
+
     /// <summary>
     /// A file the module holds code of: the program, a folder of the runtime or the standard library, with the prefix of its functions' IR
     /// names; <c>Runtime</c> marks the compiler's own code, the runtime's and the standard library's.
     /// </summary>
     private sealed record Unit(string Prefix, string File, ProgramSyntax Tree, SemanticModel Model, bool Runtime);
 
-    private Emitter(Unit program, Unit common, Unit sys, Unit std, bool test, bool lines, Target target, Cpu cpu)
+    private Emitter(Unit program, Unit common, Unit sys, Unit arch, Unit std, bool test, bool lines, Target target, Cpu cpu, bool runsTests, ulong seed, bool ordered)
     {
+        this.runsTests = runsTests;
+        this.seed = seed;
+        this.ordered = ordered;
         this.cpu = cpu;
         this.program = program;
         this.common = common;
         this.sys = sys;
+        this.arch = arch;
         this.std = std;
         this.target = target;
-        units = [program, common, sys, std];
+        units = [program, common, sys, arch, std];
         unit = program;
         this.test = test;
         this.lines = test || lines;
@@ -103,10 +141,13 @@ public sealed partial class Emitter
     /// with no error and no <c>not supported</c> among its diagnostics; <paramref name="file"/> is the name of the program's
     /// file as a compile error names it (design record, section 2), which the error line of an exception names (section 6);
     /// <paramref name="lines"/> keeps the line tables in a release build (<c>--lines</c>), which a test build carries in any case;
-    /// <paramref name="cpu"/> is the CPU the build names (section 2), the target's baseline where it names none.
+    /// <paramref name="cpu"/> is the CPU the build names (section 2), the target's baseline where it names none; <paramref name="tests"/>
+    /// builds the program's tests in place of its top-level code, the build of <c>kurz test</c> (Y2), under the seed <paramref name="seed"/>,
+    /// its ready actors first in, first out where <paramref name="ordered"/> holds (Y11).
     /// </summary>
-    public static EmittedProgram? Emit(ProgramSyntax tree, Checker checker, CheckedRuntime runtime, string file, bool testBuild, DiagnosticBag diagnostics, bool lines = false, Cpu? cpu = null)
+    public static EmittedProgram? Emit(ProgramSyntax tree, Checker checker, CheckedRuntime runtime, string file, bool testBuild, DiagnosticBag diagnostics, bool lines = false, Cpu? cpu = null, bool tests = false, ulong seed = 0, bool ordered = false)
     {
+        using var timed = Timings.In(Phase.Emit); // `kurz build --timings` (section 2)
         ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(checker);
         ArgumentNullException.ThrowIfNull(runtime);
@@ -116,15 +157,24 @@ public sealed partial class Emitter
             throw new InvalidOperationException("the emitter takes a program the checker read without an error and without `not supported`");
         }
 
+        if ((cpu ?? Cpu.Baseline).X86 != (runtime.Arch == Arch.X64))
+        {
+            throw new InvalidOperationException($"the runtime checked for {Runtime.ArchDirectory(runtime.Arch)} with a CPU of the other architecture: the build reads the directory of its own (section 2, round 20)");
+        }
+
         var emitter = new Emitter(
             new Unit("f", file, tree, checker.Model, false),
             new Unit("rt.common", runtime.CommonPath, runtime.Common, runtime.CommonChecker.Model, true),
             new Unit("rt.sys", runtime.SysPath, runtime.Sys, runtime.SysChecker.Model, true),
+            new Unit("rt.sys", runtime.ArchPath, runtime.ArchTree, runtime.ArchChecker.Model, true), // the architecture's file, read into `sys` beside the target's (section 2, round 20)
             new Unit("std", runtime.StdPath, runtime.Std, runtime.StdChecker.Model, true),
             testBuild,
             lines,
             runtime.Target,
-            cpu ?? Cpu.Baseline);
+            cpu ?? Cpu.Baseline,
+            tests,
+            seed,
+            ordered);
         try
         {
             return emitter.Run();
@@ -161,11 +211,34 @@ public sealed partial class Emitter
             DefineStatic(v); // after the layout knows which data types are blocks
         }
 
+        DeclareStdin(); // S22: the handle of standard input, of a program that reads it, before any code that reads it
         unit = program;
+        foreach (var (symbol, _) in Model.Makings.SelectMany(m => m.Names).Where(n => n.Name.Value is null))
+        {
+            // J17, Q60: a name the code of its use makes, a global that code writes once before the top-level code and every reader reads
+            var global = $"@\"d.{unit.Prefix}.{symbol.Name}\"";
+            module.Global($"{global} = internal global {Ir(symbol.Type)} {Zero(symbol.Type)}");
+            declaredGlobals[symbol] = global;
+        }
+
+        DeclareCaches(); // J16: the global of each cache's number, before any code that reads it
         Begin(new IrFunction("internal void @kz.main()"), NoMap, Types.Void);
+        topLevel = fn;
         Trace("main", "kz.main", 1);
         InScope(() =>
         {
+            if (runsTests)
+            {
+                EmitLogStart();
+                EmitThreadsStart();
+                // J17: the names a use makes by code, before the caches' openings, whose values may read them, and the first test (assumed:
+                // Q-b of the reading of pull request 758's round, taken at its lean by the instruction of issue 39, comment 7543506745)
+                EmitMakings();
+                EmitCacheOpenings(); // J16: before the first test (assumed: F3 (a) of issue 713, comment 7544154434)
+                EmitTestRun();
+                return;
+            }
+
             if (Model.Arguments is { Read: true } arguments)
             {
                 // S13: `args`, made before the first statement, its refusal with no place (the owner, 2026-10-30, "Refused, as Rust")
@@ -176,6 +249,9 @@ public sealed partial class Emitter
             }
 
             EmitLogStart(); // P4: `KURZ_LOG`, read before the first statement of a program that logs
+            EmitThreadsStart(); // U35: `KURZ_THREADS`, read before the first statement of a program that spawns
+            EmitMakings();
+            EmitCacheOpenings(); // J16: after the names of J17, which its values may read, and before the first statement (K1)
             EmitStatements(program.Tree.Statements);
         });
 
@@ -201,17 +277,29 @@ public sealed partial class Emitter
             }
             else if (defaultsPending.Count > 0)
             {
-                var (symbol, name) = defaultsPending.Dequeue();
+                // S11, W1: each queued function is emitted with the program's statement that first needed it, which a refusal for
+                // Windows of what it reaches in the standard library names, never with the statement of the function emitted before it
+                var (symbol, name, from) = defaultsPending.Dequeue();
+                origin = from;
                 EmitClassDefaults(symbol, name);
             }
             else if (constructorsPending.Count > 0)
             {
-                var (made, name) = constructorsPending.Dequeue();
+                var (made, name, from) = constructorsPending.Dequeue();
+                origin = from;
                 EmitConstructor(made, name);
             }
             else if (lambdas.Count > 0)
             {
-                EmitLambdaFunction(lambdas.Dequeue());
+                var lambda = lambdas.Dequeue();
+                origin = lambda.Origin;
+                EmitLambdaFunction(lambda);
+            }
+            else if (parallelStatements.Count > 0)
+            {
+                var statement = parallelStatements.Dequeue();
+                origin = statement.Origin;
+                EmitParallelStatement(statement); // Z1: a statement of a `parallel` block, after the function it stands in
             }
             else if (prepared < tabled.Count)
             {
@@ -228,7 +316,7 @@ public sealed partial class Emitter
             }
         }
 
-        if (released.Count > 0)
+        if (released.Count > 0 || holds)
         {
             EmitDrain(); // K2 with section 3: the work lists of the instances and the blocks released
         }
@@ -251,7 +339,9 @@ public sealed partial class Emitter
             module.Add(f);
         }
 
-        return new EmittedProgram(module.Render(), libraries.ToList(), !test, lines, cpu.Name is null ? null : Clang.CpuFlag(cpu.Name, cpu.X86));
+        EmitRegexTable(); // G4: the one global of the tables, once every pattern is emitted
+        EmitAsmUsed(); // R12: once every `naked` body is emitted
+        return new EmittedProgram(module.Render(), libraries.ToList(), !test, lines, cpu.Name is null ? null : Clang.CpuFlag(cpu.Name, cpu.X86)) { Asms = AsmsInLlvmOrder() };
     }
 
     /// <summary>The functions, the C declarations, the data types and the state outside a function of a file (R13, R16), each by its symbol.</summary>
@@ -278,11 +368,24 @@ public sealed partial class Emitter
                     state.Add((u, v));
                     break;
                 case TypeDeclaration { Kind: TypeDeclarationKind.Data } t:
-                    dataOwners[u.Model.DataTypeOf(t)] = u; // the checker reads a data type and an enum, whose values are constants, and says `not supported` to the others
-                    break;
-                case TypeDeclaration { Kind: TypeDeclarationKind.Class } t:
                     {
-                        var symbol = u.Model.ClassOf(t);
+                        var symbol = u.Model.DataTypeOf(t);
+                        dataOwners[symbol] = u; // the checker reads a data type and an enum, whose values are constants, and says `not supported` to the others
+                        foreach (var method in symbol.Methods.Values.SelectMany(m => m))
+                        {
+                            owners[method.Real!] = u; // D16: emitted when called, as a function is
+                        }
+
+                        foreach (var initializer in symbol.Initializers.Values)
+                        {
+                            owners[initializer] = u; // D16: a field of the body, computed by a construction and a `with`
+                        }
+
+                        break;
+                    }
+                case TypeDeclaration { Kind: TypeDeclarationKind.Class or TypeDeclarationKind.Actor } t:
+                    {
+                        var symbol = u.Model.ClassOf(t); // U1: an actor's state is an instance of its body, read as a class's
                         classOwners[symbol] = u;
                         foreach (var method in symbol.Methods.Values.SelectMany(m => m))
                         {
@@ -291,6 +394,14 @@ public sealed partial class Emitter
 
                         break;
                     }
+
+                case TypeDeclaration { Kind: TypeDeclarationKind.Union } t:
+                    foreach (var method in u.Model.UnionOf(t).Methods.Values.SelectMany(m => m))
+                    {
+                        owners[method.Real!] = u; // D24: emitted when called, as a data type's method is
+                    }
+
+                    break;
             }
         }
 
@@ -298,7 +409,40 @@ public sealed partial class Emitter
         {
             owners[copy] = u; // T33: a copy of a generic function that reads its type belongs to the function's file
         }
+
+        foreach (var t in u.Model.Tests)
+        {
+            owners[u.Model.TestOf(t)] = u; // Y5: a test is a function of its file, which the build of `kurz test` emits
+        }
     }
+
+    /// <summary>J17, Q60: the global of each name a use's code makes, which that code writes once before the top-level code.</summary>
+    private readonly Dictionary<DeclaredNameSymbol, string> declaredGlobals = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>J17: the code of each use that makes its names, in the order of the uses (<see cref="EmitMaking"/>).</summary>
+    private void EmitMakings()
+    {
+        foreach (var (use, names) in Model.Makings)
+        {
+            EmitMaking(use, names);
+        }
+    }
+
+    /// <summary>
+    /// J17: the code of a use at the top level that makes its names, run once before the top-level code, in the order of the uses, a block
+    /// slot's statements and the statements beside the declaration among it (the owner, 2026-12-04, issue 713, comment 7406714338, Q41,
+    /// Q54, Q55 and Q60), each name with no constant written to its global at the end of that code; a failure there stops the program as a
+    /// failure of the top-level code does, at the use's line, which every token of the expansion takes (Q63).
+    /// </summary>
+    private void EmitMaking(Block use, IReadOnlyList<(DeclaredNameSymbol Name, VariableSymbol Variable)> names) => InScope(() =>
+    {
+        EmitStatements(use.Statements);
+        foreach (var (symbol, variable) in names.Where(n => n.Name.Value is null && !fn.Terminated))
+        {
+            var ir = Ir(symbol.Type);
+            fn.Emit($"store {ir} {fn.Value($"load {ir}, ptr {Place(variable, use.Line)}")}, ptr {declaredGlobals[symbol]}");
+        }
+    });
 
     /// <summary>R13: state outside a function is a global of the module, its constant initial value its initializer; <c>thread static</c> is the target's thread-local storage.</summary>
     private void DefineStatic(VariableDeclaration v)
@@ -332,6 +476,7 @@ public sealed partial class Emitter
     {
         fn = function;
         slots = new Dictionary<VariableSymbol, string>(ReferenceEqualityComparer.Instance);
+        heldCaptures = new HashSet<VariableSymbol>(ReferenceEqualityComparer.Instance);
         map = instanceMap;
         returnType = result;
         loops.Clear();
@@ -376,7 +521,17 @@ public sealed partial class Emitter
     // ---- types -----------------------------------------------------------------------------------
 
     /// <summary>The type with the type arguments of the function being emitted put in.</summary>
-    private KurzType Sub(KurzType type) => map.Count == 0 ? type : Types.Substitute(type, map);
+    private KurzType Sub(KurzType type)
+    {
+        var made = map.Count == 0 ? type : Types.Substitute(type, map);
+        if (ClassSymbol.RunawayIn(made) is { } runaway)
+        {
+            // T19, T34: a body whose copy for one instance asks for a larger one without end, which the checker reads once, on its text
+            throw new NotSupportedException($"the generic class `{runaway.Name}`, whose members name it with ever larger type arguments (T19, T34)");
+        }
+
+        return made;
+    }
 
     private KurzType TypeOf(Expression e) => Sub(Model.TypeOf(e).Type);
 
@@ -398,7 +553,7 @@ public sealed partial class Emitter
     /// </summary>
     private string Instance(FunctionSymbol f, IReadOnlyDictionary<TypeParameterSymbol, KurzType> instanceMap, System.Collections.Immutable.ImmutableSortedSet<string>? compiled = null)
     {
-        var owner = owners.TryGetValue(f, out var u) ? u : throw new InvalidOperationException($"`{f.Name}` belongs to no file of the module");
+        var owner = owners.TryGetValue(f.Declared, out var u) ? u : throw new InvalidOperationException($"`{f.Name}` belongs to no file of the module"); // T19: a method of an instance, its class's file
         var arguments = f.TypeParameters.Count == 0 ? string.Empty : "<" + string.Join(", ", f.TypeParameters.Select(p => Lower.Mangle(instanceMap[p]))) + ">";
         var sets = compiled ?? features;
         var key = $"{owner.Prefix}.{(f.Owner is { } c ? c.Name + "." : string.Empty)}{f.Name}{arguments}.{f.Line.ToString(CultureInfo.InvariantCulture)}{FeatureSuffix(sets)}";
@@ -424,7 +579,7 @@ public sealed partial class Emitter
     private void EmitFunction(FunctionSymbol f, IReadOnlyDictionary<TypeParameterSymbol, KurzType> instanceMap, string name)
     {
         var caller = unit;
-        unit = owners[f];
+        unit = owners[f.Declared];
         var d = f.Declaration!;
         try
         {
@@ -453,16 +608,53 @@ public sealed partial class Emitter
     /// one caller is <c>Same</c>: LLVM inlines a function into its one caller, and <c>Same</c> with it grew too big to be inlined, a
     /// call at every <c>==</c> of strings. Rust's <c>==</c> of <c>str</c> has the shape this keeps, the test in every caller and a
     /// call for the bytes, because that call is <c>bcmp</c>, in the C library, which LLVM cannot inline; the runtime of Kurz is
-    /// written in Kurz (design record, section 2), so the emitter keeps the call. No program sees the mark: it names no function of a
+    /// written in Kurz (design record, section 2), so the emitter keeps the call. <c>std.Allocate</c>, the allocation entry, stays a
+    /// call at every caller, as Rust's <c>__rust_alloc</c> is a call into the global allocator: once its fast path read the heap that
+    /// serves by one load, it was small enough that LLVM put it into callers that ask for a constant size, the loops of issue 157's
+    /// programs among them, which moved rows that allocate nothing in their loop. No program sees the mark: it names no function of
+    /// a program.
+    /// </summary>
+    private static readonly HashSet<string> OutOfLine = new(StringComparer.Ordinal) { "rt.common.SameBytes", "std.Allocate" };
+
+    /// <summary>
+    /// The functions of the runtime that only the worker threads reach (U35) and that a function on the path of a message on one
+    /// thread calls after a test of the worker threads, which the emitter marks <c>noinline</c> and <c>cold</c>: LLVM then keeps
+    /// each a call, lays the call out past the path of one thread and lets that path fall through the test, as C's
+    /// <c>__builtin_expect</c> and Rust's <c>#[cold]</c> mark a path that is not taken, so that a build of one thread pays, at each
+    /// such call on its path, the test of the worker threads, a load and a branch, and no call (the owner, 2026-11-26, #519, comment
+    /// 7204486070, Q1); without the mark each message on one thread was 1 to 2 ns
+    /// dearer. No program sees the mark: it names no function of a program.
+    /// </summary>
+    private static readonly HashSet<string> WorkerForms = new(StringComparer.Ordinal)
+    {
+        "rt.common.RootSlept", "rt.common.QueueLocal", "rt.common.QueueHeld", "rt.common.Answered", "rt.common.Deferred", "rt.common.PinnedHeld",
+        "rt.common.LeftToHolder",
+    };
+
+    /// <summary>
+    /// The functions of the runtime on the path of a message on one thread that the emitter marks <c>alwaysinline</c>, which LLVM
+    /// put into their callers on that path while the build had no worker threads (U35): <c>rt.common.Fire</c> and
+    /// <c>rt.common.RootTaken</c>, called at every turn of the top-level code's wait, whose one caller that wait was, LLVM inlining a
+    /// function into its one caller, and which the worker threads call too (<c>WorkerTurn</c>, <c>RootSlept</c>); <c>rt.common.Give</c>
+    /// at the end of each activation and <c>rt.common.Replied</c> at each answer, which the forms of the worker threads in them, and
+    /// a call more of <c>Give</c> (<c>Signaled</c>), made too big to be inlined. Kept calls, they made each message on one thread
+    /// 2 to 3 ns dearer (the owner, 2026-11-26, #519, comment 7204486070, Q1). No program sees the mark: it names no function of a
     /// program.
     /// </summary>
-    private static readonly HashSet<string> OutOfLine = new(StringComparer.Ordinal) { "rt.common.SameBytes" };
+    private static readonly HashSet<string> InLine = new(StringComparer.Ordinal) { "rt.common.Fire", "rt.common.RootTaken", "rt.common.Give", "rt.common.Replied" };
 
     private void EmitFunctionCore(FunctionSymbol f, FunctionDeclaration d, IReadOnlyDictionary<TypeParameterSymbol, KurzType> instanceMap, string name)
     {
         if ((d.Modifiers & Modifiers.Naked) != 0)
         {
-            throw Unsupported(d.Line, "a `naked` function (R12)");
+            EmitNaked(f, d, name);
+            return;
+        }
+
+        if (f.Owner is { Generic: not null } instance)
+        {
+            // T19: a method of an instance of a generic class, its body read with the instance's type arguments (GA6)
+            instanceMap = instance.Map.Concat(instanceMap).ToDictionary(p => p.Key, p => p.Value);
         }
 
         var result = Types.Substitute(f.ReturnType, instanceMap);
@@ -481,7 +673,12 @@ public sealed partial class Emitter
             parameters.Add(p.Mut ? $"ptr %p{i}" : $"{ParameterType(f, type)} %p{i}");
         }
 
-        string[] attributes = unit.Runtime && OutOfLine.Contains($"{unit.Prefix}.{f.Name}") ? [.. FeatureAttributes(features), "noinline"] : FeatureAttributes(features);
+        var qualified = $"{unit.Prefix}.{f.Name}";
+        string[] attributes = !unit.Runtime ? FeatureAttributes(features)
+            : WorkerForms.Contains(qualified) ? [.. FeatureAttributes(features), "noinline", "cold"]
+            : OutOfLine.Contains(qualified) ? [.. FeatureAttributes(features), "noinline"]
+            : InLine.Contains(qualified) ? [.. FeatureAttributes(features), "alwaysinline"]
+            : FeatureAttributes(features);
         Begin(new IrFunction($"internal {ParameterType(f, result)} {name}({string.Join(", ", parameters)})", attributes), instanceMap, result);
         Trace(unit.Prefix.StartsWith("rt.", StringComparison.Ordinal) ? Symbol(name) : TraceName(f, instanceMap), Symbol(name), d.Line);
         if (f.Owner is { } of && !f.IsStatic)
@@ -509,25 +706,27 @@ public sealed partial class Emitter
             }
         }
 
-        EmitBody(d.ExpressionBody, d.BlockBody, d.Line);
+        EmitContracts(f, d); // I2, I4: every `requires` on entry, the `ensures` at each return
+
+        // U12: a parameter written `move` is the function's, which lets go of it where it leaves (section 6)
+        OwningMoved(f.Parameters.Select((p, i) => (p, i)).Where(x => x.p.Move).Select(x => (Model.DeclarationOf(d.Parameters[x.i]), Sub(x.p.Type))), () => EmitBody(d.ExpressionBody, d.BlockBody, d.Line));
+        ensuring.Remove(fn);
         End();
     }
 
     /// <summary>The body of a function or a lambda, which returns from the function being emitted.</summary>
     private void EmitBody(Expression? expressionBody, Block? blockBody, int line)
     {
-        if (expressionBody is not null && Types.IsVoid(TypeOf(expressionBody)))
+        if (expressionBody is not null)
         {
-            InRegion(() => EmitEffect(expressionBody, expressionBody.Line)); // a call with a `void` success, as a `void` lambda's body is (F11)
-            if (!fn.Terminated)
+            try
             {
-                EmitReturn(null, Types.Void, line);
+                EmitExpressionBody(expressionBody, line);
             }
-        }
-        else if (expressionBody is not null)
-        {
-            // the value of a `void` function's body is no result: it stays a temporary, which the return lets go of (F4)
-            InRegion(() => EmitReturn(Types.IsVoid(returnType) ? EmitExpression(expressionBody) : Owned(expressionBody), TypeOf(expressionBody), expressionBody.Line));
+            catch (NotSupportedException e)
+            {
+                throw Unsupported(expressionBody.Line, e.Message); // at the body's line, as a statement's (EmitStatement): T19's copy of a larger instance among them
+            }
         }
         else
         {
@@ -546,6 +745,23 @@ public sealed partial class Emitter
         }
     }
 
+    private void EmitExpressionBody(Expression expressionBody, int line)
+    {
+        if (Types.IsVoid(TypeOf(expressionBody)))
+        {
+            InRegion(() => EmitEffect(expressionBody, expressionBody.Line)); // a call with a `void` success, as a `void` lambda's body is (F11)
+            if (!fn.Terminated)
+            {
+                EmitReturn(null, Types.Void, line);
+            }
+        }
+        else
+        {
+            // the value of a `void` function's body is no result: it stays a temporary, which the return lets go of (F4)
+            InRegion(() => EmitReturn(Types.IsVoid(returnType) ? EmitExpression(expressionBody) : Owned(expressionBody), TypeOf(expressionBody), expressionBody.Line));
+        }
+    }
+
     /// <summary>A parameter's or a result's type in a function's signature: of the C calling convention for a function written <c>extern "C"</c> (R16).</summary>
     private string ParameterType(FunctionSymbol f, KurzType type) => f.TakesC ? Lower.CType(type) : Ir(type);
 
@@ -558,19 +774,24 @@ public sealed partial class Emitter
     {
         if (Types.IsVoid(returnType))
         {
+            Ensure(null); // I2
             Leaving(0, 0);
             ReturnRaw(null);
             return;
         }
 
-        if (value is null && returnType is UnionType { Cases: [VoidType, ..] } union)
+        if (value is null && returnType is UnionType union && union.Cases.Any(c => c is VoidType))
         {
+            // F3: a bare `return` gives the result's `void` case, the success or another (issue 641)
+            var made = MakeUnion(union, Types.Void, null);
+            Ensure(made); // I4: where `void` is the success
             Leaving(0, 0);
-            ReturnRaw(MakeUnion(union, Types.Void, null));
+            ReturnRaw(made);
             return;
         }
 
         var converted = Convert(value ?? throw new InvalidOperationException($"a return without a value at line {line}"), type, returnType, line);
+        Ensure(converted); // I2: before the function lets go of what the clauses read
         Leaving(0, 0);
         ReturnRaw(converted);
     }
@@ -620,6 +841,11 @@ public sealed partial class Emitter
     {
         switch (statement)
         {
+            case Block { Parallel: true } p:
+                EmitParallel(p); // Z1, Z2: each statement on the scheduler's threads, its values in the scope around the block
+                break;
+            case Block { Declares: not null }:
+                break; // J17: a use that declares names at the top level, whose constants each read gives
             case Block b:
                 EmitBlock(b);
                 break;
@@ -632,7 +858,9 @@ public sealed partial class Emitter
                 {
                     var variable = Model.DeclarationOf(v);
                     var type = Sub(variable.Type);
-                    var value = Owned(v.Value ?? throw new InvalidOperationException($"a variable without a value at line {v.Line}"));
+                    var value = v is { Filled: true, Value: ListLiteral entries }
+                        ? EntryList(entries, (ListType)type) // J12: constant data, which no count changes
+                        : Owned(v.Value ?? throw new InvalidOperationException($"a variable without a value at line {v.Line}"));
                     var slot = fn.Alloca(Ir(type), v.Name);
                     fn.Emit($"store {Ir(type)} {Convert(value, TypeOf(v.Value), type, v.Value.Line)}, ptr {slot}");
                     slots[variable] = slot;
@@ -641,7 +869,7 @@ public sealed partial class Emitter
                 }
 
             case AssignOrDeclare a when Model.IsImplicitField(a, out _, out var field):
-                EmitFieldAssignment(a.Value, field!.Type, () => (This(a, a.Line), ClassOfThis(a, a.Line).Symbol), field.Name, Model.IsFieldInitialization(a)); // K7, K14
+                EmitFieldAssignment(a.Value, Sub(field!.Type), () => (This(a, a.Line), ClassOfThis(a, a.Line).Symbol), field.Name, Model.IsFieldInitialization(a)); // K7, K14
                 break;
             case AssignOrDeclare a when Model.Declares(a):
                 {
@@ -659,6 +887,11 @@ public sealed partial class Emitter
                 {
                     var variable = Model.AssignedVariableOf(a);
                     var type = Sub(variable.Type);
+                    if (type is CommandType && EmitCommandInPlace(a.Value, variable, Place(variable, a.Line)))
+                    {
+                        break; // S17: `cmd = cmd.Arg(x)` appends to the variable itself
+                    }
+
                     var value = Owned(a.Value);
                     Store(Convert(value, TypeOf(a.Value), type, a.Value.Line), type, Place(variable, a.Line));
                     break;
@@ -669,6 +902,12 @@ public sealed partial class Emitter
                 break;
             case ExpressionStatement e:
                 EmitEffect(e.Expression, e.Line);
+                break;
+            case SendStatement s:
+                EmitCall(s.Call); // U6: a message nobody waits for, which gives nothing
+                break;
+            case WithinStatement w:
+                EmitWithin(w);
                 break;
             case IfStatement i:
                 EmitIf(i);
@@ -683,9 +922,11 @@ public sealed partial class Emitter
                     InRegion(() => condition = EmitExpression(w.Condition)); // each round lets go of what its test made
                     fn.CondBranch(condition, body, exit);
                     fn.Block(body);
-                    loops.Push((exit, check, regions.Count, scopes.Count));
+                    var turn = TurnLabel(check); // Z15
+                    loops.Push((exit, turn, regions.Count, scopes.Count));
                     EmitBlock(w.Body);
                     loops.Pop();
+                    Turned(turn, check, w.Line);
                     if (!fn.Terminated)
                     {
                         fn.Branch(check);
@@ -698,18 +939,45 @@ public sealed partial class Emitter
             case ForInStatement f:
                 EmitForIn(f);
                 break;
-            case BreakStatement:
-                Leaving(loops.Peek().Regions, loops.Peek().Scopes);
-                fn.Branch(loops.Peek().Break);
+            case BreakStatement b:
+            {
+                var left = Jumped(b);
+                if (b.Value is { } dropped && Types.IsVoid(TypeOf(dropped)))
+                {
+                    EmitEffect(dropped, b.Line); // C11: a call with a `void` success in a `loop` used as a statement, which gives it no value (J14)
+                }
+                else if (b.Value is { } given)
+                {
+                    // C11: the value goes into the slot of the `loop` before the jump lets go of the temporaries and the variables of its
+                    // body, which the value may have been read from; a guarded block's function holds no slot of its caller's
+                    if (!loopValues.TryGetValue((fn, left.Break), out var target))
+                    {
+                        throw Unsupported(b.Line, "a `break` with a value out of a guarded block (C11)");
+                    }
+
+                    InRegion(() => fn.Emit($"store {Ir(target.Type)} {Convert(Owned(given), TypeOf(given), target.Type, b.Line)}, ptr {target.Slot}"));
+                }
+
+                Leaving(left.Regions, left.Scopes);
+                fn.Branch(left.Break);
                 break;
-            case ContinueStatement:
-                Leaving(loops.Peek().Regions, loops.Peek().Scopes);
-                fn.Branch(loops.Peek().Continue);
+            }
+
+            case ContinueStatement c:
+            {
+                var next = Jumped(c);
+                Leaving(next.Regions, next.Scopes);
+                fn.Branch(next.Continue);
                 break;
+            }
             case ReturnStatement r:
                 if (r.Value is null)
                 {
                     EmitReturn(null, Types.Void, r.Line);
+                }
+                else if (fn == topLevel)
+                {
+                    EmitExitCode(r.Value);
                 }
                 else
                 {
@@ -721,6 +989,11 @@ public sealed partial class Emitter
             case ThrowStatement t:
                 EmitThrow(t);
                 break;
+            case DecisionStatement d:
+                // U29: the decision of the block of `on crash`, which the runtime acts on once the block's function returns
+                fn.Emit($"call void {RuntimeFunction("Decide")}(i64 {(d.Word switch { "restart" => 1, "stop" => 2, _ => 3 })})");
+                EmitReturn(null, Types.Void, d.Line);
+                break;
             case MatchStatement m:
                 EmitMatch(m.Subject, m.Arms, null);
                 break;
@@ -728,16 +1001,25 @@ public sealed partial class Emitter
                 break; // declared at the top level and emitted when called, a data type laid out where a value of it is made; a `use` brings in a folder for the checker alone
             case ConstAssertStatement:
                 break; // T37: checked while the program compiles, and nothing of it runs
+            case TestDeclaration:
+                break; // Y2, Y7: a test is no code of the top-level code, and only the build of `kurz test` emits it (`EmitTestRun`)
+            case CacheDeclaration:
+                break; // J16: opened at the program's start (`EmitCacheOpenings`)
+            case AssertionStatement a:
+                EmitAssertion(a);
+                break;
+            case AdvanceStatement a:
+                EmitAdvance(a);
+                break;
+            case AsmStatement asm:
+                EmitAsm(asm);
+                break;
             default:
                 throw Unsupported(statement.Line, StatementName(statement));
         }
     }
 
-    private static string StatementName(Statement statement) => statement switch
-    {
-        AsmStatement => "inline assembly (R11)",
-        _ => $"the statement `{statement.GetType().Name}`",
-    };
+    private static string StatementName(Statement statement) => $"the statement `{statement.GetType().Name}`";
 
     /// <summary>An expression that stands as a statement: a call, an <c>else</c> or a <c>match</c>, run for what it does.</summary>
     private void EmitEffect(Expression expression, int line)
@@ -754,8 +1036,28 @@ public sealed partial class Emitter
             case ElseExpression el:
                 EmitElse(el, asValue: false);
                 break;
+            case AttemptExpression a:
+                if (EmitAttempt(a) is { } held)
+                {
+                    Temp(held, TypeOf(a)); // U46: a value nothing holds, as a call's
+                }
+
+                break;
             case MatchExpression m:
                 EmitMatch(m.Subject, m.Arms, null);
+                break;
+            case LoopExpression l:
+                if (EmitLoop(l) is { } given)
+                {
+                    Temp(given, TypeOf(l)); // C11: the value of its breaks, which nothing holds
+                }
+
+                break;
+            case KeywordExpression k:
+                EmitStatement(k.Expansion); // J11: the block the use fills, its last statement a call run for what it does
+                break;
+            case CachedExpression cached:
+                Temp(EmitCached(cached), TypeOf(cached)); // J16: a use run for its fill, whose value nothing holds
                 break;
             default:
                 throw Unsupported(line, ExpressionName(expression));
@@ -763,6 +1065,38 @@ public sealed partial class Emitter
     }
 
     private static Expression Unwrap(Expression e) => e is ParenthesizedExpression p ? Unwrap(p.Inner) : e;
+
+    /// <summary>
+    /// C11: <c>loop { ... }</c>, which runs its body again from its end and from a <c>continue</c> and leaves only through a <c>break</c>,
+    /// as Rust's <c>loop</c> does; the value of a <c>break v</c> goes into a slot of the loop's type, whose value the loop gives where it
+    /// leaves, owned, as an arm of a <c>match</c> gives its (C9). Null for a <c>loop</c> whose breaks give no value.
+    /// </summary>
+    private string? EmitLoop(LoopExpression l)
+    {
+        var type = TypeOf(l);
+        var start = fn.Label("loop");
+        var exit = fn.Label("loop.done");
+        var slot = Types.IsVoid(type) ? null : fn.Alloca(Ir(type), "loop");
+        if (slot is not null)
+        {
+            loopValues[(fn, exit)] = (slot, type);
+        }
+
+        fn.Block(start);
+        var turn = TurnLabel(start); // Z15
+        loops.Push((exit, turn, regions.Count, scopes.Count));
+        EmitBlock(l.Body);
+        loops.Pop();
+        loopValues.Remove((fn, exit));
+        Turned(turn, start, l.Line);
+        if (!fn.Terminated)
+        {
+            fn.Branch(start);
+        }
+
+        fn.Block(exit);
+        return slot is null ? null : fn.Value($"load {Ir(type)}, ptr {slot}");
+    }
 
     private void EmitIf(IfStatement i)
     {
@@ -807,25 +1141,109 @@ public sealed partial class Emitter
         fn.Block(exit);
     }
 
-    /// <summary>A <c>throw</c> (O6): the text of the value and the place of the throw to the runtime's <c>Throw</c>, which ends the process; a bare <c>throw</c> in an arm of <c>else</c> throws the case value that reached the arm (O7).</summary>
+    /// <summary>
+    /// A <c>throw</c> (O6): the text of the value, in which an instance held as a class with no <c>Text()</c> has the text of its own class,
+    /// or its class's name where that class has none (O7), and the
+    /// place of the throw to the runtime's <c>Throw</c>, which ends the process; a bare
+    /// <c>throw</c> in an arm of <c>else</c> throws the case value that reached the arm (O7). Where a block of <c>on crash</c> of the program
+    /// reads a <c>Reason</c> with the value's type, or with the type of its case, the value, its type's number and its copy go to the
+    /// runtime first (the runtime's <c>Thrown</c>; U30).
+    /// </summary>
     private void EmitThrow(ThrowStatement t)
     {
         var (value, type) = t.Value is null
             ? elseCase ?? throw new InvalidOperationException($"a bare `throw` outside an arm of `else` at line {t.Line}: the checker reports it")
             : (EmitExpression(t.Value), TypeOf(t.Value));
-        var text = TextOf(value, type, t.Line);
+        namesClasses = true; // O7: an instance held as a class with no `Text()` has its own class's text, or its class's name, here
+        string text;
+        try
+        {
+            text = TextOf(value, type, t.Line);
+        }
+        finally
+        {
+            namesClasses = false;
+        }
+
+        if (program.Model.CrashReasons.Count > 0)
+        {
+            EmitThrown(value, type);
+        }
+
         fn.Emit($"call void {RuntimeFunction("Throw")}(%kz.str {text}, %kz.str {StringValue(unit.File)}, i32 {Number(t.Line)})");
         fn.Unreachable();
     }
 
-    /// <summary>An exception of the run-time table (chapter 12) at its line of the file being emitted: the runtime's <c>Raise</c>, which ends the process.</summary>
+    /// <summary>
+    /// U30: the thrown value <paramref name="value"/> named to the runtime, where a block's <c>Reason</c> has its type: its type's number,
+    /// a slot that holds it and the function that copies it (<see cref="ThrownCopy"/>); a union's value by the case its tag names.
+    /// </summary>
+    private void EmitThrown(string value, KurzType type)
+    {
+        var read = program.Model.CrashReasons.SelectMany(r => r is UnionType u ? u.Cases : new[] { r }).Select(layout.Number).ToHashSet();
+        void Name(string? one, KurzType c)
+        {
+            if (!read.Contains(layout.Number(c)))
+            {
+                return;
+            }
+
+            var slot = "null";
+            var copy = "null";
+            if (one is not null)
+            {
+                slot = fn.Alloca(Ir(c), "thrown");
+                fn.Emit($"store {Ir(c)} {one}, ptr {slot}");
+                copy = ThrownCopy(c);
+            }
+
+            fn.Emit($"call void {RuntimeFunction("Thrown")}(i64 {Number(layout.Number(c))}, ptr {slot}, ptr {copy})");
+        }
+
+        if (type is not UnionType union)
+        {
+            Name(value, type);
+            return;
+        }
+
+        var done = fn.Label("thrown");
+        ByCase(Tag(value, union), union, union.Cases, c =>
+        {
+            Name(c is VoidType or NullType ? null : Payload(value, union, c), c);
+            fn.Branch(done);
+        });
+        fn.Block(done);
+    }
+
+    /// <summary>
+    /// An exception of the run-time table (chapter 12) at its line of the file being emitted: the runtime's <c>Raise</c>, which ends the
+    /// process; a check of the runtime's own code, its files and not the standard library's Kurz code above them (O11), which a test
+    /// build keeps, the runtime's <c>RaiseOwn</c>, which ends the process wherever it fires (chapter 12, U19).
+    /// </summary>
     private void Raise(string id, int line)
     {
-        fn.Emit($"call void {RuntimeFunction("Raise")}(%kz.str {StringValue(id)}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        var own = unit.Runtime && unit.Prefix.StartsWith("rt.", StringComparison.Ordinal);
+        fn.Emit($"call void {RuntimeFunction(own ? "RaiseOwn" : "Raise")}(%kz.str {StringValue(id)}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
         fn.Unreachable();
     }
 
     private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// C7, C12: the loop a <c>break</c> or a <c>continue</c> leaves or goes on with, the one its label names among the loops around it, which
+    /// the checker counted. A guarded block's function holds the loop around its call as one entry and none further out, so a jump to a loop
+    /// further out is <c>not supported</c>.
+    /// </summary>
+    private (string Break, string Continue, int Regions, int Scopes) Jumped(Statement jump)
+    {
+        var depth = Model.JumpDepth(jump);
+        if (depth >= loops.Count)
+        {
+            throw Unsupported(jump.Line, "a `break` or a `continue` with a label out of a guarded block to a loop around the loop the block stands in (C12)");
+        }
+
+        return loops.ElementAt(depth);
+    }
 
     /// <summary>C8, C6: a range runs its numbers in order, both ends read once, an end below the start the exception before the first round; a list its items (<see cref="EmitForInList"/>); S16: a file its lines (<see cref="EmitForInLines"/>); a loop over `T.Fields` its passes (T33); a `for` over anything else is not emitted.</summary>
     private void EmitForIn(ForInStatement f)
@@ -846,6 +1264,12 @@ public sealed partial class Emitter
             return;
         }
 
+        if (Unwrap(f.Collection) is CallExpression stdin && Model.CallOf(stdin).Kind == CallKind.StdinLines)
+        {
+            EmitForInStdinLines(f, stdin);
+            return;
+        }
+
         if (f.Arms is not null)
         {
             throw new InvalidOperationException($"an `else` after a loop over {Types.A(TypeOf(f.Collection))} at line {f.Line}: the checker reports it (S16)");
@@ -854,6 +1278,12 @@ public sealed partial class Emitter
         if (TypeOf(f.Collection) is ListType list)
         {
             EmitForInList(f, list);
+            return;
+        }
+
+        if (TypeOf(f.Collection) is ParallelViewType view)
+        {
+            EmitForInList(f, new ListType(view.Element), ViewList(f.Collection)); // Z9: the loop reads the view
             return;
         }
 
@@ -902,6 +1332,7 @@ public sealed partial class Emitter
             var step = fn.Label("step");
             fn.CondBranch(done, exit, step);
             fn.Block(step);
+            Turn(f.Line); // Z15
             var plus = fn.Value($"add {ir} {last}, 1");
             fn.Emit($"store {ir} {plus}, ptr {counter}");
             fn.Branch(body);
@@ -919,6 +1350,7 @@ public sealed partial class Emitter
             EmitBlock(f.Body);
             loops.Pop();
             fn.Block(next);
+            Turn(f.Line); // Z15
             var again = fn.Value($"load {ir}, ptr {counter}");
             var plus = fn.Value($"add {ir} {again}, 1");
             fn.Emit($"store {ir} {plus}, ptr {counter}");
@@ -969,7 +1401,11 @@ public sealed partial class Emitter
     {
         var old = Counted(type) ? fn.Value($"load {Ir(type)}, ptr {place}") : null;
         fn.Emit($"store {Ir(type)} {value}, ptr {place}");
-        if (old is not null)
+        if (old is not null && MovedSlot(place))
+        {
+            ReleaseHeld(old, type); // U12: a `move` may have emptied the place, and the assignment makes the variable live again
+        }
+        else if (old is not null)
         {
             Release(old, type);
         }

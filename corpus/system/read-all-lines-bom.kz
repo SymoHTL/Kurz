@@ -1,0 +1,56 @@
+// expect: output
+// | 2
+// | 1
+// | 1
+// | 0
+// | 2
+// | 1
+// | 4
+// | InvalidUtf8 { At = 2 }
+// | InvalidUtf8 { At = 3 }
+// | InvalidUtf8 { At = 0 }
+// | not found: read-all-lines-missing.txt
+// rules: S29
+
+// the count of the lines, then the bytes of each
+List<string> | IoError | InvalidUtf8 Read(List<byte> bytes) {
+    File.WriteAll("read-all-lines-bom.txt", bytes)
+    return File.ReadAllLines("read-all-lines-bom.txt")
+}
+
+void Show(List<byte> bytes) {
+    match Read(bytes) {
+        List<string> lines => {
+            print(lines.Count)
+            for line in lines {
+                print(line.Bytes.Count)
+            }
+        }
+        IoError e => print(e)
+        InvalidUtf8 u => print(u)
+    }
+
+    File.Delete("read-all-lines-bom.txt") else {
+        IoError e => print(e)
+    }
+}
+
+// a byte order mark of UTF-8 at the start is dropped, a file of the mark alone has no line, and one after the start stays
+Show([239, 187, 191, 97, 10, 98])
+Show([239, 187, 191])
+Show([97, 10, 239, 187, 191, 98])
+// bytes that are not UTF-8: the count of the bytes in front of the first such sequence (T15)
+Show([97, 10, 255, 10])
+// the whole file is checked before its mark is dropped, so that the count holds the mark's 3 bytes
+Show([239, 187, 191, 255])
+// UTF-8 alone is read: a file that starts with the mark of UTF-16, which .NET reads in that encoding, is not UTF-8 at its first byte
+Show([255, 254, 97, 0])
+
+void | IoError | InvalidUtf8 Missing() {
+    print(File.ReadAllLines("read-all-lines-missing.txt"))
+}
+
+Missing() else {
+    IoError e => print(e)
+    InvalidUtf8 u => print(u)
+}

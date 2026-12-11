@@ -1,0 +1,9 @@
+// expect: error type-mismatch at 8
+// rules: Z11
+
+// a view's `OrderBy` orders its keys by `<`, which does not order a class
+class Box(int V)
+
+xs = [1, 2]
+ys = xs.Parallel().OrderBy(x => Box(x)).ToList()
+print(ys.Count)

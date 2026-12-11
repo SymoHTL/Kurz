@@ -1,6 +1,6 @@
 ---
 name: pull-request-target-is-blocked-by-default
-description: Since GitHub's workflow execution protections (generally available 2026-09-17) a public repository without an Actions event policy gets a default rule that blocks pull_request_target; since 2026-10-03 the owner's policy allows pull_request_target and workflow_dispatch for the review workflow (a restrict_action_events rule, both events, since the list is closed; a policy with no rules has no visible effect); a Ready pull request with no review run is still checked for this first, and the review is dispatched on the default branch when the event did not fire
+description: Since GitHub's workflow execution protections (generally available 2026-09-17) a public repository without an Actions event policy gets a default rule that blocks pull_request_target; since 2026-10-03 the owner's policy allows pull_request_target and workflow_dispatch for the review workflow (a restrict_action_events rule, both events, since the list is closed; a policy with no rules has no visible effect); a Ready pull request with no review run is still checked for this first, ten minutes after the Ready, a margin over the lags seen on 2026-12-04 (about five, six and six and a half minutes; nothing measures the forge's lag), with the Actions list read for a review run of the head again right before a dispatch, and the review is dispatched on the default branch when the event did not fire
 metadata:
   type: reference
 ---
@@ -39,6 +39,31 @@ attempted by that day, because the default branch has no review workflow before 
   verified: neither page says it, and none was seen here by 2026-10-02. The working assumption
   is that no run appears at all, while a job skipped by its `if:` (a Draft, a pull request from
   outside) still shows a run ([[a-skipped-job-reports-success]]).
+- A Ready's run can appear minutes after the Ready. On 2026-12-04 pull request 728 was marked
+  Ready at 00:45:50 UTC (the `ready_for_review` event of its timeline), and the forge created the
+  `review` run of that event, 47239136025, at 00:51:55, with `gates`, `compiler-windows` and
+  `compiler-arm` on the same head at 00:51:54, six minutes after it. The run is the Ready's:
+  `review.yml` lists `types: [opened, synchronize, reopened, ready_for_review]` for
+  `pull_request_target`, every run of that half hour stands on the head `628ba84f`, whose commit
+  of 00:40:01 is the last the timeline holds, and the run of `review` before it, 47238387353 at
+  00:45:00, ended with its job skipped: the pull request, opened on 2026-12-03, had no Ready before
+  00:45:50 and no move back to Draft. A run's record names `pull_request_target` and not the event's
+  type, and of the types `review.yml` lists the push of 00:40:01, `synchronize`, is the one the
+  timeline leaves for that run, by elimination, so it came about five minutes after the push, on a
+  Draft, whose job the workflow's `if:` skips. A set of `gates`, `compiler-windows` and `compiler-arm` with
+  no `review` came at 00:51:37. The description's edits list one at 00:45:09, and of the types
+  `gates.yml` lists, `[opened, synchronize, reopened, ready_for_review, edited]`, `edited` is the
+  one left for that set, by elimination, so the edit's set came six and a half minutes after the
+  edit ([[an-edit-runs-the-checks-again]]). The same day pull request 730's Ready at 02:54:45 had
+  its `review` run, 47255208106, at 02:54:48 (all read 2026-12-04 with `gh api` on the timeline,
+  on `actions/runs`, on the runs' jobs, and with GraphQL on the description's
+  `userContentEdits`). The lags seen that day are about five minutes (the push's `review` run), six
+  (the Ready's) and six and a half (the edit's set), and none on 730's Ready; nothing measures the
+  forge's lag beyond them. So a Ready with no `review` run is read as no run only ten minutes after
+  the Ready, a margin over the largest lag seen and no bound the forge states, and the Actions list is
+  read for a `review` run of the head again right before a dispatch: a dispatch before the late run
+  appears starts a second review, and a run that started is a bill
+  ([[a-cancel-does-not-beat-the-runner]]).
 - The default rule names `pull_request_target` only. By that wording a `workflow_dispatch` run
   is not blocked: `gh workflow run review.yml -f pr=N` reviews one head on demand. Not tried
   here by 2026-10-02.

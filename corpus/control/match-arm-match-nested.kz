@@ -1,0 +1,31 @@
+// expect: output
+// | 1
+// | 3
+// | 0
+// | 2
+// rules: C9
+
+// a `match` that opens an arm of a `match` that opens an arm is a `match` used as a value in turn
+int | string Pick(int n) {
+    if n == 2 {
+        return "two"
+    }
+
+    return n
+}
+
+int Size(int | string p, int k) => match p {
+    int i => match i {
+        1 => match k {
+            1 => 1
+            else => 3
+        }
+        else => 0
+    }
+    string => 2
+}
+
+print(Size(Pick(1), 1))
+print(Size(Pick(1), 2))
+print(Size(Pick(0), 1))
+print(Size(Pick(2), 1))

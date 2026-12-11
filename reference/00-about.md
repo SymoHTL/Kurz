@@ -5,9 +5,24 @@ same thing rule by rule, precisely enough to write a compiler and its tests agai
 nothing to the design: where the record is silent, a rule here is marked `proposed` or `open`,
 and it stays that way until the owner has answered.
 
-It covers the sequential core: what a program without actors needs. Actors, distribution,
-keywords, jobs, tests, packages and clients (sections 6, 7 and 9 to 13 of the record) are
-outside it.
+It covers the sequential core, what a program without actors needs, the actors of one machine
+(chapter 19), a program's tests (chapter 20), the keywords a file declares, used where a statement
+stands, and the caches, `cache` and `cached`, two forms of the language that are no keywords (chapter 21, J16), the `parallel` block and the parallel view (chapter 22), and a function's contracts,
+`requires` and `ensures`: chapter 23 holds their forms, where they stand, the compile errors they raise and their check
+when the program runs, and not their proof. The rest of actors, distribution, keywords, jobs,
+`mock`, the test's clock and the cluster test, of which chapter 20 holds only the rules that read
+their forms, answer `not supported` and state what the record decides of them (Y8 to Y10), packages, clients
+and what the build proves, the proof of `requires` and `ensures` and the build report among it, but for the report's lines of the caches (J16), the mark
+`proved`, invariants, laws and tests with parameters (sections 6, 7 and 9 to 13 of the record) are outside it. No rule of this reference reads a form of
+what the build proves beyond `requires` and `ensures`: the build reads `invariant`, `law` and the parameters of a test as text no rule gives
+a meaning. It refuses `invariant` and the parameters of a test at the first token it cannot read there: the
+parameters of a test stand where the block's `{` stands and are `braces-required` at the line of the test
+(C1); `invariant` in a class's body reads as the
+type of a field and is `syntax` at its line, where the field's `=` stands (E4), the parser's error, which
+ends the build before any name is read, so that the word raises no `unknown-name`. `law` stands apart: in an
+interface it reads as a method with a body, whose `syntax` at its line is the checker's (K7), which reads
+the word as a type too, with `unknown-name` (V10) at the same line, two errors that no case holds, since a
+case expects one (E1).
 
 ## The status of a rule
 
@@ -48,21 +63,54 @@ carries the `Case:` line alone.
 // rules: T5
 
 // expect: output
+// | test "adds" ... ok
+// | 1 test: 1 passed, 0 failed
+// command: test                      optional: the case runs its program's tests, as `kurz test` does (Y2)
+// rules: Y2
+
+// expect: output
 // | 1
 // allow: raw                         optional: the grants of a `project.kz` the file takes: raw, native or raw native
 // rules: R7
+
+// expect: throws stack-overflow at 6
+// system: linux                      optional: the one system the case runs on, linux or windows
+// rules: O11
+
+// expect: output
+// | 1
+// threads: 1                         optional: the output follows one thread's order (U35)
+// rules: U34, U35
 ```
 
 A case is a single file with no `project.kz`, run with no argument and with nothing on its standard
 input; its `// allow:` line gives it the grants a
 `project.kz` would give its package (R7; §3, the owner, 2026-10-21). The line takes `raw`, `native` or
 `raw native`, in that order, and each compiler's runner of the corpus reads it; a program outside the
-corpus takes no grant from it *(assumed: as §3 marks it)*.
+corpus takes no grant from it *(assumed: as §3 marks it)*. Its `// system:` line, after its `// allow:`
+line where it has one and before its `// rules:` line, names the one system it runs on, `linux` or
+`windows`: on every system but the one it names, the runner builds it and does not run it *(assumed, §3:
+the fix of T10 of the reading of issue 39, comment 6926929175)*.
+A case that runs its program's tests under `kurz test` in place of the program carries the line `// command: test`, after
+its `// build:` line where it has one and before its `// allow:` line, and takes no other command (Y2; §2, assumed there: the
+corpus line of issue 586, comment 6993110710); the runner runs it with the seed 0, so that its lines are the same on every run,
+and builds it, where it is marked `// threads: 1`, with its ready actors first in, first out under that seed, which a build for
+Windows, reading no `KURZ_THREADS`, gets from the build alone (Y11; §2, assumed there).
+A case whose output follows one thread's order of its ready actors, first in, first out, carries the line `// threads: 1`, with which the runner
+runs it on one thread, while a case of `kurz test` without the line shows the order its seed 0 draws (Y11) (U35; §6, the owner, 2026-11-17, #519, comment 6946657505, Q5, "// threads: 1
+header (Recommended)"), and `compiler/README.md` says whether a runner reads it. The line stands after its `// system:`
+line where it has one and before its `// rules:` line, and takes no other count *(assumed: the line as that answer
+gives it, in the place of the other optional lines, which the answer did not name)*. A header out of the shape this
+chapter gives, a `// threads:` line of another count among it, is refused by the gate `reference`.
+A case that expects `deadlock` and whose `// rules:` line names U63 or U64 writes each chain's ID as `<chain>`, after
+` in chain `, since a thread draws the IDs at random (U17), and the runner reads every ID it prints there as that word: a
+case under `kurz test` in its output lines, and a `throws deadlock` case outside it in the text of its loop that the corpus
+runner holds beside the case, since the loop's lines stand under the error line, which no line of a header holds *(assumed: the form the runner gives the IDs of the loop below such a case's error line)*.
 
 The ids of both kinds are listed in chapter 12. The compiler's test suite parses each file and checks the errors of its
 front end, `syntax`, `semicolon`, `reserved-word`, `braces-required`, `unknown-escape` and `block-indentation`, or the absence of any diagnostic, against the header,
-except for `data/flags-match.kz`, whose `syntax` depends on the type of the matched value (D13), whose front end the suite checks for no diagnostic, and which the checker, reading no `flags` type, holds to `not supported` and no error;
-it runs every case its front end reads clean through the checker, which must report exactly the errors the header expects, or, for a case whose construct it does not read, `not supported` and no error, as `compiler/README.md` says; and it builds every case that expects a run and that the compiler emits, runs it, and compares what it prints, its exit code and its error line with the header; a case that expects output must end with 0 and write nothing to standard error. What the other cases print, and an error that a part the checker does not read raises, are checked only by reading and by the review. `tools/lint_reference.py` keeps the
+except for `data/flags-match.kz`, whose `syntax` depends on the type of the matched value (D13), whose front end the suite checks for no diagnostic, and which the checker holds to that `syntax` at the line of the `match`;
+it runs every case its front end reads clean through the checker, which must report exactly the errors the header expects, except that it reports no error for a case that expects `asm-refused`, which the build raises, or, for a case whose construct it does not read, `not supported` and no error, as `compiler/README.md` says; and it builds every case that expects a run and that the compiler emits, runs it, and compares what it prints, its exit code and its error line with the header; a case that expects output must end with 0, and a case that expects output or an exception writes nothing on standard error but the error line and the trace an exception case expects and, in a case whose `rules:` line names a rule of a crash, one of U19 to U34, the log line of an actor's crash (E3) *(assumed: as E3 marks it)*. A case that expects an error the build raises once clang refuses the program, `asm-refused` (R11, R12), must get no error from the checker, and the suite builds it and holds the build to that error alone, at the header's line. What the other cases print, and any other error that a part the checker does not read raises, are checked only by reading and by the review. `tools/lint_reference.py` keeps the
 reference and the corpus consistent with each other; whether an expectation is right is decided
 by reading it against the rules, and by the review.
 
@@ -77,7 +125,12 @@ Windows that expects the two-byte line break in a program's output reads bare li
 one way to show a result, and the record's samples use this word. The naming of the standard
 library is open (record, section 14), so the word can change. A `print` whose write fails raises the
 run-time error `print-failed` (§6, the owner, 2026-10-21), at the file and the line of the `print`, which
-the `print` passes, in every build (§6, the owner, 2026-10-23).
+the `print` passes, in every build (§6, the owner, 2026-10-23). On Linux a descriptor 1 that the program's
+caller closed is `/dev/null` from the start, into which a `print` writes and succeeds, and a write the
+system fails with error 9, a descriptor 1 open for reading alone, counts as written whole, as Rust's
+`Stdout` reads it, and where `/dev/null` can be neither opened nor taken again by `dup` the process ends by
+`abort`, with no report, as Rust's *(decided, §12: the owner, 2026-11-11, "0, 1, 2 as Rust" and "Success,
+as Rust"; assumed there: Linux alone, and the end by `abort`)*.
 
 No case: every case that expects output shows it, and no case can make a write of standard output
 fail, which `print-failed` needs.
@@ -90,10 +143,14 @@ where its write fails (§12, the owner, 2026-11-01, "eprint(x)"). A file's own d
 function, a variable or a parameter at any level, is `redeclared` (V9), as of `Environment` (S14).
 Where a failed `eprint` raises `print-failed`, the report of that error, whose write fails too, is dropped,
 and the program ends with the code of an error that ends it.
-*(assumed, §12: the file's own `eprint`, and the report dropped)*
+*(assumed, §12: the file's own `eprint`, and the report dropped)* On Linux a closed descriptor 2 is
+`/dev/null` from the start, and a write the system fails with error 9 counts as written, as for `print`
+(A1) *(decided, §12: the owner, 2026-11-11, "0, 1, 2 as Rust" and "Success, as Rust"; assumed there:
+Linux alone, and a closed descriptor 2 losing the runtime's own report, as Rust loses its panic message)*.
 
 No case for what it writes: the lines of a case's header are what the program writes to standard
-output, and a case that expects output writes nothing to standard error.
+output, and a case that expects output writes nothing to standard error but, in a case whose `rules:`
+line names a rule of a crash, one of U19 to U34, the log line of an actor's crash (E3) *(assumed: as E3 marks it)*.
 
 Case: [values/eprint-redeclared.kz](../corpus/values/eprint-redeclared.kz)
 ```kurz
@@ -150,6 +207,31 @@ print(Box(5))
 print(Box("five"))
 ```
 
+The case below prints a value whose field holds an instance whose `Text()` throws (A5, D6, O7).
+
+Case: [outcomes/throw-in-text-of-instantiation.kz](../corpus/outcomes/throw-in-text-of-instantiation.kz)
+```kurz
+data Plain(int N)
+
+data Sub<U>(U X) : Plain
+
+data TextFailed
+
+class Loud(int N) {
+    pub string Text() {
+        throw TextFailed
+    }
+}
+
+void Show(Plain p) {
+    print(p)
+}
+
+print("before")
+Show(Sub<Loud>(1, Loud(2)))
+print("after")
+```
+
 ### A4 (decided, §8) The text of the other values
 
 The other values have a text that is derived from their type, as a `data` value has (A3). A list
@@ -161,7 +243,9 @@ shortest digits that read back as the same number: `0.5`, and `0.300000000000000
 
 A class instance is the exception. It has a text only when its class declares one (A5). Printing
 an instance of a class that declares none, or putting one into an interpolated string (L6), is
-the compile error `no-text`. An instance can reach itself through a `weak` reference, so a
+the compile error `no-text`. A throw is the one place where such an instance has a text, its
+class's name on the error line of `thrown` (O7; §5, the owner, 2026-11-20, issue 598, comment
+7051500939). An instance can reach itself through a `weak` reference, so a
 derived text would need a rule for where to stop. The case shows one line for each sentence of
 the first paragraph: a list, an `enum` value, a `data` value without fields, null and two
 `double`s; the texts of A3 and of the class cases have cases of their own.
@@ -215,6 +299,41 @@ c = Counter(0)
 print(c)
 ```
 
+Case: [outcomes/throw-instance-without-text.kz](../corpus/outcomes/throw-instance-without-text.kz)
+```kurz
+data Missing
+
+class Note(string Body, List<int> Marks)
+
+int | Note | Missing Find(int id) {
+    if id == 1 {
+        return Note("note {id}", [id, id])
+    }
+
+    if id == 2 {
+        return Missing
+    }
+
+    return id
+}
+
+int Rethrown(int id) {
+    v = Find(id) else {
+        Note n => {
+            print("seen {n.Body}")
+            throw n
+        }
+        Missing => 0
+    }
+
+    return v
+}
+
+print(Rethrown(3))
+print(Rethrown(2))
+print(Rethrown(1))
+```
+
 A value of a union (D9) shows the text of the value of its case: an `int | string` that holds 5
 shows `5`, and a `data` value with a field of that union `Box { V = 5 }`, as a C# record shows a
 field of type `object` (§8, the owner, 2026-10-23). A union with a case that has no text has none
@@ -262,6 +381,10 @@ print(u)
 print("got {u}")
 ```
 
+The case below prints a value that holds an instance of a class whose declared `Text()` throws (A3, D6, O7).
+
+Case: [outcomes/throw-in-text-of-instantiation.kz](../corpus/outcomes/throw-in-text-of-instantiation.kz)
+
 ### A9 (decided, §8) An inherited or a private `Text()`
 
 `Text()` is inherited, and the class of the instance picks it when the program runs, as
@@ -270,7 +393,8 @@ a `User` variable that holds an `Admin` shows the text of `Admin` where `Admin` 
 A `Text()` without `pub` is the compile error `not-visible` wherever its text is used through
 `print` or an interpolation from outside the class; inside the class `Text()` itself can be
 called, as any private member can, and whether a `print` or an interpolation there is such a use is A15, with a
-status of its own. The owner chose the inheritance on 2026-10-03, against counting only a
+status of its own. `string.Join` over items whose text is such a `Text()`, of a class or a `data` type, is
+the same error at its call, inside the type too (X6) (§12, the owner, 2026-11-11, "(a) Join refuses it"). The owner chose the inheritance on 2026-10-03, against counting only a
 `pub Text()` the class itself declares, which would have made every class of a hierarchy repeat
 the method; the cost is that whether a class has a text depends on its base, and that a
 base-typed value may print more than its static type says.
@@ -308,7 +432,10 @@ print(Counter(1))
 `print(x)` with a value whose static type is an interface (K6) compiles when the interface declares
 `string Text()`, and is `no-text` otherwise; with a type parameter (T19) it compiles when the
 parameter is limited to an interface that declares it, and is `no-text` otherwise, whatever the call
-passes. A type meets such a limit when it has a text: every value with a derived text (A3, A4, A8,
+passes. A throw is the one place where a value of an interface that declares no `Text()` has a text,
+that of a thrown class instance: what the `Text()` of the instance's own class gives, found when the
+program runs, else that class's name (O7; §5, the owner, 2026-11-21, issue 621, comment 7067091007).
+A type meets such a limit when it has a text: every value with a derived text (A3, A4, A8,
 A11 to A14), a class that declares or inherits a `pub Text()` (A5, A9), and a value whose interface
 or type parameter has a text by the sentence before, without naming the interface (the owner,
 2026-10-04, against an interface a class has to name). The match holds only for an interface whose
@@ -318,6 +445,10 @@ the reference's reading, accepted by its id on 2026-10-09 without its text shown
 generic function, which would have reported an error at a call site for a line inside another
 function; the cost is that a generic function that prints its argument needs the limit, and that the
 standard library would declare one interface for it.
+Through such a limit a call of its method, `item.Text()`, gives in each copy the text of the type
+the copy binds, and a value of the type parameter where the interface is required is `not
+supported`, since a type without the interface meets it (T19, §4: the owner, 2026-11-20, issue 605,
+comment 7051071380, Q21).
 
 Case: [classes/text-through-interface.kz](../corpus/classes/text-through-interface.kz)
 ```kurz
@@ -343,6 +474,60 @@ void Show<T>(T item) {
 }
 
 Show(1)
+```
+
+Case: [classes/text-through-limit.kz](../corpus/classes/text-through-limit.kz)
+```kurz
+interface Texty {
+    string Text()
+}
+
+void Show<T: Texty>(T item) {
+    print(item)
+}
+
+Show(1)
+```
+
+Case: [classes/text-through-limit-union.kz](../corpus/classes/text-through-limit-union.kz)
+```kurz
+interface Texty {
+    string Text()
+}
+
+void Show<T: Texty>(T item) {
+    print(item)
+}
+
+void Use(int | string u) {
+    Show(u)
+}
+
+Use("hi")
+```
+
+Case: [classes/text-call-through-limit.kz](../corpus/classes/text-call-through-limit.kz)
+```kurz
+interface Texty {
+    string Text()
+}
+
+class Tag {
+    pub string Text() => "tag"
+}
+
+data Point(int X, int Y)
+
+string Show<T: Texty>(T item) => item.Text()
+
+print(Show(1))
+print(Show("ok"))
+print(Show(Point(1, 2)))
+print(Show(Tag()))
+n = 4
+s = "n={n}"
+print(Show(s))
+print(s)
 ```
 
 ### A6 (decided, §8) The text of a map
@@ -376,7 +561,12 @@ A3 and A4 make the text of a `data` value and of a list out of the texts of what
 an instance of a class a text only when its class declares one (A5). A list whose items are
 instances of a class that declares none has no text either, and neither has a `data` value with
 such a field: printing one, or putting it into an interpolated string (L6), is the compile error
-`no-text`, as for the instance itself. The type of what is held is known where it is printed.
+`no-text`, as for the instance itself. The type of what is held is known where it is printed. A throw
+is the one place where such a value has a text: a thrown `data` value or list that holds such an
+instance has the text A3 and A4 derive from what it holds, the instance's part of it being its
+class's name (O7; §5, the owner, 2026-11-21, issue 598, comment 7060156252, Q8 of comment
+7055578588), or what the `Text()` of the instance's own class gives where that class's chain declares
+one, as for a thrown instance (O7; §5, the owner, 2026-11-21, issue 598, comment 7063693020, F1).
 
 Case: [classes/print-list-without-text.kz](../corpus/classes/print-list-without-text.kz)
 ```kurz

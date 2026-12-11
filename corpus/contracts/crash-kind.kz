@@ -1,0 +1,28 @@
+// expect: output
+// | 2
+// | ContractFailed
+// | done
+// rules: I2, U30
+
+// the failed `requires` crashes the actor that runs the message (I2), and its supervisor's block reads `ContractFailed` (U30),
+// the crash rule that leaves the crash's log line out of what the case writes (E3); the restart, which keeps the inbox, and the
+// call of `Done` only wait for that crash
+actor Halver {
+    pub void Half(int n) requires n % 2 == 0 {
+        print(n / 2)
+    }
+
+    pub string Done() => "done"
+}
+
+h = spawn Halver() on crash (c) {
+    match c.Reason {
+        RuntimeError e => print(e.Kind)
+    }
+
+    restart
+}
+
+send h.Half(4)
+send h.Half(3)
+print(h.Done())

@@ -1,0 +1,10 @@
+// expect: output
+// | 0
+// | 4
+// rules: T40, N3
+
+// each side is read with what the condition shows on its branch: `name` is not null after the `?`
+mut string? name = null
+print(name != null ? name.Bytes.Count : 0)
+name = "kurz"
+print(name != null ? name.Bytes.Count : 0)

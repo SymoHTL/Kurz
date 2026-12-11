@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Numerics;
+using Kurz.Compiler.Build;
 using Kurz.Compiler.Syntax;
 using Kurz.Compiler.Text;
 
@@ -24,8 +25,9 @@ public sealed partial class Checker
     private readonly DiagnosticBag diagnostics;
     private readonly Stack<List<Diagnostic>> sinks = new();
 
-    // H5: the lint of each call, by its node, added once after the whole file was read, since a call can be read more than once (F13, M11)
-    private readonly Dictionary<CallExpression, Diagnostic> lints = new(ReferenceEqualityComparer.Instance);
+    // H5: the lint of each call, by its node, added once after the whole file was read, since a call can be read more than once (F13, M11);
+    // U47, J14: so too the lint of a `move` in the body of a `retry`, by its argument
+    private readonly Dictionary<object, Diagnostic> lints = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, List<FunctionSymbol>> functions = new(StringComparer.Ordinal);
     private readonly List<FunctionSymbol> duplicates = [];
     private readonly List<FunctionSymbol> refused = [];
@@ -33,6 +35,7 @@ public sealed partial class Checker
     private readonly List<DataSymbol> dataDeclared = [];
     private readonly List<DataSymbol> refusedTypes = [];
     private readonly Dictionary<string, EnumSymbol> enums = new(StringComparer.Ordinal); // D12: the enums of the file, by name
+    private readonly Dictionary<string, FlagsSymbol> flagsTypes = new(StringComparer.Ordinal); // D13: the flags types of the file, by name
     private readonly HashSet<string> unsupportedTypes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> unsupportedBases = new(StringComparer.Ordinal);
     private readonly HashSet<string> unreadData = new(StringComparer.Ordinal);
@@ -46,12 +49,36 @@ public sealed partial class Checker
     private readonly HashSet<string> stateNames = new(StringComparer.Ordinal); // R13: the names of the state outside a function, declared with the functions and types
     private readonly List<(VariableDeclaration Declaration, bool Named)> stateDeclarations = [];
     private readonly Dictionary<string, VariableSymbol> statics = new(StringComparer.Ordinal); // R13: that state, which every function reaches, at the error type while its declaration is not checked
+    private readonly Dictionary<string, KeywordDeclaration> keywordsByWord = new(StringComparer.Ordinal); // J7: each keyword the file declares, by its word
+    private readonly HashSet<string> keywordsRefused = new(StringComparer.Ordinal); // J7: the keywords whose template names a variable of the file (Q26 (a)); J2: or whose check at the declaration found an error (Q-G3 (a), comment 7352165437)
+    private readonly HashSet<KeywordDeclaration> stdKeywords = new(ReferenceEqualityComparer.Instance); // J14: the keywords `std/` declares, which every file reaches
+    private bool readsStd; // J14: the check of `std/` itself, the one file that declares a keyword of the words of `std/`'s keywords, whose `attempt`s read the `Crashed` it declares (StdType)
+    private readonly Dictionary<Block, (AttemptExpression First, AttemptExpression Second)> retryUses = new(ReferenceEqualityComparer.Instance); // J14: each use of `retry`, by the block it fills, with the two `attempt`s of its template's `loop`, which RefuseRetryMessages reads where a read of the use is kept (retryReads)
+    private readonly Dictionary<Block, List<List<Diagnostic>[]>> retryReads = new(ReferenceEqualityComparer.Instance); // E1, J14: for each use of `retry`, the lists of diagnostics open around each read of it; a read is dropped where one of its lists is (droppedLists)
+    private readonly HashSet<List<Diagnostic>> droppedLists = new(ReferenceEqualityComparer.Instance); // E1: each list of diagnostics its caller dropped whole (Pop, Dropped)
+    private readonly Dictionary<Block, KeywordDeclaration> retryDeclared = new(ReferenceEqualityComparer.Instance); // J14, QB2: each use of `retry` in a template of the file read at its declaration (StandIn), by the block it fills, with that keyword
+    private KeywordDeclaration? standingIn; // J2, QB2: the keyword whose template StandIn reads, null elsewhere
+    private Dictionary<string, string>? leftOutSlots; // J2, J5, Q12: in StandIn's check of a set of parts left out, each expression slot of a part the set leaves out, to the first word of its part; null elsewhere
+    private readonly List<Dictionary<string, string>?> slotsAroundUses = []; // J7, Q29: for each use being read, innermost last, the leftOutSlots around it, which the values and the blocks it gives read (AroundUse)
+    private readonly Dictionary<string, KurzType> typeSlots = new(StringComparer.Ordinal); // J5: the type each type slot of a use took, by the fresh name it takes in the block the use fills (Block.TypeSlots)
+    private readonly Dictionary<AttemptExpression, AttemptExpression> retryFirsts = new(ReferenceEqualityComparer.Instance); // J4, J14: each `attempt` of the `loop` of a use of `retry`, to the first of the two, whose block the second copies
+    private readonly Dictionary<AttemptExpression, List<Diagnostic>> retryFound = new(ReferenceEqualityComparer.Instance); // J4, J14: what the first `attempt` of a use of `retry` reported, which the second reports again
+    private readonly HashSet<Diagnostic> retryBody = new(ReferenceEqualityComparer.Instance); // J4, J14: what the body of a use of `retry` reported, which Once keeps as it stands
+    private readonly HashSet<NameExpression> retryMoves = new(ReferenceEqualityComparer.Instance); // U47, J14: each name after `move` in the body of a use of `retry` that the body takes, a copy for each run, in both `attempt`s of the template
+    private readonly Stack<bool> dropped = new(); // E1: for each list of diagnostics Push opened, whether its caller drops the list whole
+    private HashSet<string>? readByUse; // J2: the name slots of the template a stand-in check reads, whose variables V5 leaves to the block of a use (Q-G3 (a), "Every combination"; assumed: the build's reading)
+    private readonly HashSet<KeywordExpression> usesThatEnd = new(ReferenceEqualityComparer.Instance); // J11, F3: the uses as an expression whose statements end before the value
+    private readonly HashSet<KeywordExpression> entries = new(ReferenceEqualityComparer.Instance); // J12: the uses' values that fill a list a keyword names
+    private readonly HashSet<string> entriesWithoutValue = new(StringComparer.Ordinal); // J12: the keywords whose `keyword-place` for a value-less entry was reported (Q38 (a))
     private readonly Dictionary<DataSymbol, List<DataSymbol>> baseCycles = [];
     private readonly Dictionary<string, KurzType> topLevel = new(StringComparer.Ordinal);
     private readonly List<VariableSymbol> declared = [];
     private Frame frame = null!;
     private List<TypeParameterSymbol>? typeContext;
     private bool inElseArm;
+    private VariableSymbol? elseArmName; // O7, U12: the name the arm of `else` being checked binds, which its bare `throw` reads
+    private bool elseArmVoid; // O7: the arm of `else` being checked takes a `void` case, which its bare `throw` cannot throw (issue 641)
+    private bool elseArmTakesVoid; // O7: the arm being checked is `else`, and it takes a `void` case no arm before it handled (issue 650)
     private CallExpression? loopSource; // S16: the collection of the `for` loop being checked, the one place `f.Lines()` stands
     private bool realKeepsOwnType;
     private int blockDepth;
@@ -63,30 +90,48 @@ public sealed partial class Checker
     private List<(PointerType Pointer, int Line, string What)>? pendingPointees; // R10: the pointers the fields of data types name, judged after every field is resolved
     private readonly bool allowRaw;
     private readonly bool allowNative;
+    private readonly bool allowKeywords; // J10
     private readonly SemanticModel model = new();
     private readonly IReadOnlyDictionary<string, Checker> folders; // F10: the folders a `use` of their name can bring in, the runtime's `sys` alone
     private readonly Dictionary<string, Checker> used = new(StringComparer.Ordinal); // F10: the folders the file's `use` lines brought in
     private readonly HashSet<UseStatement> uses = new(ReferenceEqualityComparer.Instance); // F10: those `use` lines
     private readonly List<FunctionSymbol> folderCalls = []; // design record, section 2: the functions of another folder the file's qualified calls picked
     private readonly Checker? std; // W1: the standard library's checker, whose types of the prelude every file sees
+    private readonly IReadOnlyDictionary<object, IReadOnlyList<KurzType>>? reasons; // U30, U46: the `Reason` of each block's child, by its declaration, and of each `attempt`'s `Crashed`, by its node, the reading before found, null at the first reading
+    private readonly bool quietBlocks; // U30: a reading that drops what the blocks of `on crash` report, read for the sets of one whose errors stand in blocks alone
     private readonly HashSet<string> preludeSeen = new(StringComparer.Ordinal); // W1: the names of those types this file sees
 
-    private Checker(DiagnosticBag diagnostics, IReadOnlyCollection<string> grants, IReadOnlyDictionary<string, Checker> folders, Checker? std)
+    /// <summary>
+    /// The checker of a second file of the folder this checker's file stands in, whose functions a call qualified by the folder's name
+    /// picks among beside this one's: the file of the build's architecture, which the folder <c>sys</c> reads beside the target's own
+    /// (design record, section 2, round 20, "Dir per arch"); null for every other folder.
+    /// </summary>
+    internal Checker? Beside { get; set; }
+
+    private Checker(DiagnosticBag diagnostics, IReadOnlyCollection<string> grants, IReadOnlyDictionary<string, Checker> folders, Checker? std, IReadOnlyDictionary<object, IReadOnlyList<KurzType>>? reasons = null, bool quietBlocks = false)
     {
         this.diagnostics = diagnostics;
         allowRaw = grants.Contains("raw");
         allowNative = grants.Contains("native");
+        allowKeywords = grants.Contains("keywords");
         this.folders = folders;
         this.std = std;
+        this.reasons = reasons;
+        this.quietBlocks = quietBlocks;
     }
 
     /// <summary>
     /// W1: the names of the types of <c>std/</c> every file sees, each a <c>pub</c> type there, a list held in the compiler where Rust
     /// writes its list in <c>std</c>, as the module <c>std::prelude::rust_2021</c> (design record, section 12: the owner, 2026-11-02, Q8 (a),
     /// the list held in the compiler, and 2026-11-01, Q7 (b), that every file sees them; the names on the list are assumed there, but
-    /// <c>Url</c>, <c>HttpDate</c> and <c>HttpQuery</c>, which the owner's answer of 2026-11-06, G1 (a) to G3 (a), added).
+    /// <c>Url</c>, <c>HttpDate</c> and <c>HttpQuery</c>, which the owner's answer of 2026-11-06, G1 (a) to G3 (a), added), and the names
+    /// of regular expressions, <c>Regex</c>, <c>Match</c>, <c>RegexError</c> and <c>RegexKind</c> (G1; section 12, the owner, 2026-11-01, "In std"),
+    /// and the runtime's error type and its kinds, <c>RuntimeError</c> and <c>RuntimeKind</c>, which the block of <c>on crash</c> names in an
+    /// arm over the child's <c>Reason</c> (U30; assumed, as the record makes the type a member of every <c>Reason</c> and names no place for it),
+    /// and <c>Crashed</c>, the case of an <c>attempt</c>, which a signature names where the case propagates (U46; assumed, a reading of the
+    /// build, as the record names no place for it).
     /// </summary>
-    public static IReadOnlyList<string> Prelude { get; } = ["HttpKind", "HttpError", "HttpHeaders", "HttpRate", "HttpLimits", "HttpRequest", "HttpBody", "HttpResponse", "HttpWriter", "HttpServer", "Uri", "UriError", "UriKind", "Url", "HttpDate", "HttpQuery", "HttpClientOptions", "HttpResponseMessage", "HttpClient"];
+    public static IReadOnlyList<string> Prelude { get; } = ["HttpKind", "HttpError", "HttpHeaders", "HttpRate", "HttpLimits", "HttpRequest", "HttpBody", "HttpResponse", "HttpWriter", "HttpServer", "Uri", "UriError", "UriKind", "Url", "HttpDate", "HttpQuery", "HttpClientOptions", "HttpResponseMessage", "HttpClient", "Regex", "Match", "RegexError", "RegexKind", "RuntimeError", "RuntimeKind", "Crashed"];
 
     /// <summary>The types of the variables the top level declares, by name, for a test to read.</summary>
     public IReadOnlyDictionary<string, KurzType> TopLevelVariables => topLevel;
@@ -129,24 +174,105 @@ public sealed partial class Checker
 
     private static Checker Check(ProgramSyntax program, DiagnosticBag diagnostics, IReadOnlyCollection<string> grants, IReadOnlyDictionary<string, Checker> folders, Checker? std)
     {
+        using var timed = Timings.In(Phase.Check); // `kurz build --timings` (section 2)
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentNullException.ThrowIfNull(grants);
         ArgumentNullException.ThrowIfNull(folders);
-        if (grants.FirstOrDefault(g => g is not ("raw" or "native")) is { } unknown)
+        if (grants.FirstOrDefault(g => g is not ("raw" or "native" or "keywords")) is { } unknown)
         {
-            throw new ArgumentException($"`{unknown}` is no grant: R7 and R16 name `raw` and `native`", nameof(grants));
+            throw new ArgumentException($"`{unknown}` is no grant: R7 and R16 name `raw` and `native`, and J10 `keywords`", nameof(grants));
         }
 
-        var checker = new Checker(diagnostics, grants, folders, std);
-        checker.Run(program);
-        foreach (var lint in checker.lints.Values)
+        // U30: a program with a block of `on crash` is read again with the `Reason` of each block's child that the reading before found,
+        // until the `Reason`s found are the ones the reading read (CheckCrashBlock); a reading whose errors stand in blocks alone is read so
+        // too, since a block's error can come from a `Reason` that has not settled: its sets are those of a reading that drops what the
+        // blocks report, without the bodies of the blocks that reported errors, and what is reported is the reading's where they settle.
+        // U46: so is a program with an `attempt`, for the `Reason` of its `Crashed`, the arms of its `else` read as a block's body is
+        IReadOnlyDictionary<object, IReadOnlyList<KurzType>>? reasons = null;
+        for (var reading = 0; ; reading++)
         {
-            diagnostics.Add(lint);
-        }
+            var bag = new DiagnosticBag();
+            var checker = new Checker(bag, grants, folders, std, reasons);
+            checker.Run(program);
+            if (checker.crashBlocks.Count + checker.attemptReads.Count > 0 && std is not null && !bag.HasNotSupported && bag.Items.All(d => !d.IsError || checker.blockErrors.Contains(d)))
+            {
+                var read = checker; // the reading whose symbols the sets and the Reasons it read are of
+                if (bag.HasErrors)
+                {
+                    read = new Checker(new DiagnosticBag(), grants, folders, std, reasons, quietBlocks: true);
+                    read.Run(program);
+                }
 
-        return checker;
+                var sets = new ThrowSets(read, std, blocks: reading > 0, skipped: checker.erringBlocks, skippedArms: checker.erringAttempts);
+                var found = new Dictionary<object, IReadOnlyList<KurzType>>(ReferenceEqualityComparer.Instance);
+                foreach (var (_, child, _) in read.crashBlocks)
+                {
+                    found[child.Declaration] = sets.ReasonOf(child);
+                }
+
+                foreach (var (attempt, _) in read.attemptReads)
+                {
+                    found[attempt] = sets.ReasonOf(attempt);
+                }
+
+                var changed = read.crashBlocks.FirstOrDefault(b => !SameTypes(b.Read, found[b.Child.Declaration]));
+                var grown = read.attemptReads.FirstOrDefault(b => !SameTypes(b.Read, found[b.Attempt]));
+                if (reading == 0 || changed.Policy is not null || grown.Attempt is not null)
+                {
+                    if (reading < CrashReadings)
+                    {
+                        reasons = found;
+                        continue;
+                    }
+
+                    if (changed.Policy is not null)
+                    {
+                        bag.NotSupported(changed.Policy.Line, $"a block of `on crash` whose child's `Reason` grows by what the blocks of the program read, read {CrashReadings + 1} times (U30)");
+                    }
+                    else
+                    {
+                        bag.NotSupported(grown.Attempt!.Line, $"an `attempt` whose `Reason` grows by what the blocks and the `attempt`s of the program read, read {CrashReadings + 1} times (U46)");
+                    }
+                }
+            }
+
+            checker.KeepOneUseAfterMove();
+
+            // U56 to U59: the loops of calls that wait, read on the reading that is reported, after every body and beside its errors, on every
+            // program with an actor (the owner, 2026-11-20, #519, comment 7051071630, T54 (a) and T59 (a))
+            var loops = checker.model.Classes.Any(c => c.IsActor) ? new CallLoops(checker, std) : null;
+            foreach (var error in loops?.Errors() ?? [])
+            {
+                bag.Add(error);
+            }
+
+            foreach (var d in bag.Items)
+            {
+                diagnostics.Add(d);
+            }
+
+            // E5, E6: the lints of the program, H5's and U59's, less those a mark at their site silences, then the marks that silenced nothing
+            var lints = checker.lints.Values.Concat(bag.HasNotSupported ? [] : loops?.Warnings() ?? []);
+            foreach (var lint in Silenced(program.Allows, lints, judged: !bag.HasErrors && !bag.HasNotSupported))
+            {
+                diagnostics.Add(lint);
+            }
+
+            return checker;
+        }
     }
+
+    /// <summary>
+    /// U30: the readings after the first of a program with a block of <c>on crash</c>, after which a <c>Reason</c> that still grows counts as
+    /// not found: the program is read at most this count and one more times, the first among them, besides a reading made only for its
+    /// sets at each such reading whose errors stand in blocks alone (<see cref="Check(ProgramSyntax, DiagnosticBag)"/>).
+    /// </summary>
+    private const int CrashReadings = 4;
+
+    /// <summary>Whether the two lists hold the same types, in any order.</summary>
+    private static bool SameTypes(IReadOnlyList<KurzType> a, IReadOnlyList<KurzType> b) =>
+        a.Count == b.Count && a.All(t => b.Any(u => Types.Same(t, u)));
 
     /// <summary>The functions of other folders that the file's qualified calls picked (design record, section 2), each once.</summary>
     public IReadOnlyList<FunctionSymbol> FolderCalls => folderCalls.Distinct().ToList();
@@ -173,6 +299,9 @@ public sealed partial class Checker
 
         /// <summary>K7: the class whose method this frame checks, with its instance as <c>this</c>; a lambda inside the method finds it through <see cref="Outer"/>.</summary>
         public ClassSymbol? Class { get; init; }
+
+        /// <summary>Section 4 with K21: the class and the interface of the <c>impl</c> block whose method this frame checks, which reads no instance in the build; a lambda inside the method finds it through <see cref="Outer"/>.</summary>
+        public (ClassSymbol Class, InterfaceSymbol Face)? Impl { get; init; }
 
         /// <summary>K7: the field of <see cref="Class"/>'s body whose default this frame checks, which reads the fields above it alone.</summary>
         public FieldSymbol? Initializing { get; init; }
@@ -201,6 +330,9 @@ public sealed partial class Checker
         /// <summary>T33: the copy whose body this is, which binds the names of its function's type parameters to its type arguments.</summary>
         public Copy? Copy { get; init; }
 
+        /// <summary>J12, D16: the constants of the fields a body field's initializer reads by name, where the checker folds it for an entry (<see cref="FoldBody"/>).</summary>
+        public IReadOnlyDictionary<string, ConstantArgument>? Folding { get; init; }
+
         /// <summary>F16: the names of the top-level variables, which a top-level function neither reads nor declares.</summary>
         public HashSet<string>? Reserved { get; init; }
 
@@ -212,11 +344,26 @@ public sealed partial class Checker
         /// <summary>N3, N7: the variables and paths of fields that the flow of the code shows are not null where the checker reads; a lambda starts with what held where it was made (F15).</summary>
         public ImmutableHashSet<NullPath> Known { get; set; } = [];
 
+        /// <summary>U12, section 6: the regions of the variables and the moves that may have ended them, joined where <see cref="Known"/> is; a lambda starts with what its code saw moved (F15).</summary>
+        public MoveState Moves { get; set; } = MoveState.Empty;
+
         /// <summary>N3: the loops around the code being read, innermost last, with what held at each <c>break</c> and <c>continue</c> of theirs that can be reached.</summary>
         public List<LoopExits> Loops { get; } = [];
 
+        /// <summary>U29: set for the body of the block of <c>on crash</c>, whose decisions end its paths; a lambda inside it decides nothing.</summary>
+        public bool Deciding { get; init; }
+
         /// <summary>F3, N3: set while the statement being read follows, in a block around it, a statement whose end cannot be reached, or stands in a branch that a constant condition never takes, so that a <c>break</c> or a <c>continue</c> there is never reached and counts for no loop, as C# reads reachability.</summary>
         public bool Unreached { get; set; }
+
+        /// <summary>U46, J15: the <c>attempt</c> whose block this lambda is, which a use of <c>every</c> in it reads (<see cref="StartsJobs"/>).</summary>
+        public AttemptExpression? Attempt { get; init; }
+
+        /// <summary>U47 with Z5: the variables from around the block of <see cref="Attempt"/> that the block takes with <c>move</c>, each a region of the block's own (<see cref="TakenAtBlock"/>).</summary>
+        public HashSet<VariableSymbol>? Takes { get; init; }
+
+        /// <summary>J2, J15: set for the template of a keyword read where it is declared (<see cref="StandIn"/>), whose use of <c>every</c> each use of the keyword decides (<see cref="StartsJobs"/>).</summary>
+        public bool Template { get; init; }
     }
 
     private sealed class Scope
@@ -247,18 +394,47 @@ public sealed partial class Checker
     /// <paramref name="text"/> with the rules it cites, <paramref name="rule"/> where the place has one, then the rule of that id
     /// (<see cref="Types.MismatchRule"/>).
     /// </summary>
-    private void ReportMismatch(KurzType from, KurzType to, int line, string text, string? rule = null) =>
+    private void ReportMismatch(KurzType from, KurzType to, int line, string text, string? rule = null)
+    {
+        if (from is TypeParameterType limited && to is InterfaceType face && limited.Symbol.Limits.Contains(face.Symbol))
+        {
+            // T19 with A10: a limit that a type meets by its text alone holds values of types without the interface (Types.Assignable)
+            NotSupported(line, $"a value of `{limited.Symbol.Name}` where its limit `{face.Symbol.Name}` is required, which a type meets by its text alone (A10, T19)");
+            return;
+        }
+
+        if (from is InterfaceType extending && to is InterfaceType extended && ReferenceEquals(extending.Symbol.Base, extended.Symbol))
+        {
+            // K21: the build reads no value of an interface as the `closed` interface it extends (the owner's answer of issue 39, comment 7406616704, Q5, names none)
+            NotSupported(line, $"a value of `{extending.Symbol.Name}` where `{extended.Symbol.Name}`, the `closed` interface it extends, is required (K21)");
+            return;
+        }
+
         Report(Types.MismatchId(from, to), line, $"{text} ({(rule is null ? "" : rule + ", ")}{Types.MismatchRule(from, to)})");
+    }
 
     private void NotSupported(int line, string construct) => Add(Diagnostic.NotSupported(line, construct));
 
-    /// <summary>Diagnostics of what follows go into a list of their own until <see cref="Pop"/>.</summary>
-    private void Push() => sinks.Push([]);
+    /// <summary>
+    /// Diagnostics of what follows go into a list of their own, which <see cref="Pop"/> closes; <paramref name="drops"/> where the caller drops the
+    /// list whole (E1), or reads it as the check of a template at its declaration, a copy no program runs (<see cref="StandIn"/>, J2), so that a
+    /// use of <c>retry</c> read there is no use whose block the walk for messages reads (J14).
+    /// </summary>
+    private void Push(bool drops = false)
+    {
+        sinks.Push([]);
+        dropped.Push(drops);
+    }
 
     /// <summary>Ends the capture; the diagnostics are kept when <paramref name="commit"/>, dropped otherwise.</summary>
     private List<Diagnostic> Pop(bool commit)
     {
         var list = sinks.Pop();
+        if (dropped.Pop())
+        {
+            droppedLists.Add(list);
+        }
+
         if (commit)
         {
             foreach (var d in list)
@@ -270,10 +446,28 @@ public sealed partial class Checker
         return list;
     }
 
+    /// <summary>
+    /// E1: <paramref name="list"/>, which <see cref="Pop"/> gave back, dropped whole by a caller that decides it after the read, as the
+    /// <c>drops</c> of <see cref="Push"/> marks a list its caller drops whatever the read finds, so that a use of <c>retry</c> read into it
+    /// is no use whose block the walk for messages reads (J14).
+    /// </summary>
+    private void Dropped(List<Diagnostic> list) => droppedLists.Add(list);
+
     // ---- the passes ------------------------------------------------------------------------------
 
     private void Run(ProgramSyntax program)
     {
+        foreach (var keyword in program.Keywords.Where(_ => !allowKeywords))
+        {
+            // J10: a package that defines keywords needs `allow keywords` (record section 9, the owner, 2026-10-30, "Definer, `allow keywords`");
+            // while the build reads no project file, the grant is a corpus case's header line alone, as `raw`'s is (record section 9, Q15 (a), the owner, 2026-11-28, #667, comment 7236862510)
+            Report(ErrorIds.KeywordGrant, keyword.Line, $"a `keyword` needs the grant `keywords`, which a case's header line `// allow: keywords` gives while the build reads no `project.kz` (J10)");
+        }
+
+        stdKeywords.UnionWith(program.StdKeywords);
+        readsStd = program.Std;
+        DeclareKeywords(program.StdKeywords.Concat(program.Keywords)); // J11: before every expression, a use as an expression among them; J14: `std/`'s first
+
         // T15, D18, S1, C6, X7, H7: the data types of the case `string.FromUtf8` returns besides its string, of the case an enum's `From`
         // returns besides its value, of the case a call on a file returns where it failed, of the entry of a loop over a map and of the cases
         // a number type's `Parse` and `Hex.Decode` return where they read nothing, declared before the file's own types, so that a
@@ -288,6 +482,9 @@ public sealed partial class Checker
         // W1: the types of `std/` the prelude names, as `std/` declares them, so that a value of one is of the same type in the file and in
         // `std/`, declared before the file's own types, so that a declaration of their names is `redeclared` (V9)
         DeclarePrelude();
+
+        // U1: an actor reads an interface after its name that the file declares after it (`NamesReadInterface`)
+        fileInterfaces.UnionWith(program.Statements.OfType<TypeDeclaration>().Where(t => t.Kind == TypeDeclarationKind.Interface).Select(t => t.Name));
 
         // F6: the functions and data types of the file are visible in the whole file, so their names are declared before
         // anything is checked, in source order, so that a name declared twice is `redeclared` at the later declaration (V9)
@@ -311,6 +508,9 @@ public sealed partial class Checker
                     used[u.Target] = folder; // F10: before the bodies are checked, which call the folder's functions
                     uses.Add(u);
                     break;
+                case TestDeclaration t:
+                    DeclareTest(t); // Y1: a second test of one name is the second one's error
+                    break;
                 default:
                     break;
             }
@@ -321,13 +521,49 @@ public sealed partial class Checker
         pendingPointees = [];
         foreach (var symbol in dataDeclared.Concat(refusedTypes))
         {
+            // T19: every data type's limits before any type is resolved, since a use of a generic data type checks its arguments
+            typeContext = symbol.TypeParameters;
+            foreach (var (p, parameter) in symbol.Declaration.TypeParameters.Zip(symbol.TypeParameters))
+            {
+                ResolveLimits(p, parameter);
+            }
+
+            typeContext = null;
+        }
+
+        foreach (var symbol in classDeclared.Where(c => c.IsGeneric))
+        {
+            // T19: a generic class's limits with a data type's, since a use of it checks its arguments (the owner, 2026-12-04, issue 519,
+            // comment 7406725057, GA2)
+            typeContext = symbol.TypeParameters;
+            foreach (var (p, parameter) in symbol.Declaration.TypeParameters.Zip(symbol.TypeParameters))
+            {
+                ResolveLimits(p, parameter);
+            }
+
+            typeContext = null;
+        }
+
+        ResolveUnions(); // D22: once every type is declared and before any type a union stands in is resolved
+
+        foreach (var symbol in dataDeclared.Concat(refusedTypes))
+        {
             ResolveData(symbol);
         }
+
+        DeclareDataBodies(); // D16: before the signatures, which its methods' functions join
+        DeclareUnionBodies(); // D24: as a data type's
+
+        ResolveInterfaceBases(); // K21: before the classes, which name the interfaces
 
         foreach (var symbol in classDeclared)
         {
             ResolveClass(symbol); // K1
         }
+
+        DeclareImpls(); // section 4 with K21: once every class has its base, its fields and the interfaces it names
+        RefuseUnnamedBases(); // K21: once every class has the interfaces of its `impl` blocks
+        RefuseUnreadActors(); // U1: once every type is resolved
 
         RefuseChainMembers(); // K6, K7, K18: once every base is known
 
@@ -341,14 +577,24 @@ public sealed partial class Checker
         ResolveMethods(); // K7
         RefuseModifiedFunctions();
         CheckDuplicateFunctions();
+        MakeDataMethodViews(); // D16: of the methods no duplicate took out (F12)
+        MakeUnionMethodViews(); // D24: as a data type's
+        RegisterDeclaredNames(program.Statements); // J17: before any value is read, which may name one
+        RegisterCaches(program.Statements); // J16: after the names of J17, which a cache's name may meet (C10)
         CheckStates();
         CheckEnumNumbers();
+        CheckFlagsNumbers();
         CheckDefaults();
         CheckClassDefaults();
         CheckMethodDefaults(); // F12, K7
+        CheckDeclarationClauses(program.Statements); // U39
         CheckStaticFields(); // K18: before every body, which reads their types
         CollectReserved(program.Statements);
         RefuseReservedTypeParameters(); // F16
+        CheckTemplatesOnce(); // J7, J2, Q-G3 (a): here, or before a declared name a default reads is made (Q59)
+        MakeDeclaredNames(); // J17: before every body and the top-level code, which read the names (Q41 (b))
+        CheckCaches(); // J16: after the names of J17, which its values may read, and before every body, which reads the caches
+        RefuseEntriesWithoutValue(); // J12
         CheckFieldDefaults(); // K7
 
         FindReaders();
@@ -367,8 +613,11 @@ public sealed partial class Checker
             }
         }
 
+        CheckTestBodies(); // Y5, Y7
         CheckMethodBodies(); // K7
+        CheckInterfaceContracts(); // I4
         CheckConstructorBodies(); // K14
+        CheckTypeBlocks(); // U27, U28: the block of a policy after an actor's name
         JoinPassingReaders();
         FindGrowingCycles(); // T34: after the readers are known, of which it reads the calls in a loop over `T.Fields` alone
 
@@ -378,6 +627,7 @@ public sealed partial class Checker
         var arguments = new VariableSymbol("args", new ListType(Types.String), false, VariableKind.Parameter, 0);
         frame.Scope.Variables[arguments.Name] = arguments;
         model.RecordArguments(arguments);
+        model.RecordTopLevel(program.Statements);
         foreach (var s in program.Statements)
         {
             CheckStatement(s);
@@ -390,7 +640,11 @@ public sealed partial class Checker
 
         ReportUnused(frame.Scope);
         MakeCopies();
+        RefuseRunawayClasses(); // T19: after every body, which can name an instance
         CheckReferenceCycles(); // R2, R4, R9: after every body, the copies' among them, when the lambdas of the file are known
+        RefuseRetryMessages(); // J14: after every body, whose calls it reads
+        RefuseCallsThatReadUnmade(); // J17: after every body, whose calls and reads it follows
+        OncePerTemplate(); // J7: after every use, whose reports it reads
     }
 
     /// <summary>
@@ -440,42 +694,26 @@ public sealed partial class Checker
         return true;
     }
 
-    /// <summary>S17 to S22, A17: the names of processes, of standard input and of standard error, which every file sees (section 12, the
-    /// owner, 2026-11-01), so that a file's own declaration of one is <c>redeclared</c> (V9).</summary>
-    private static bool IsProcessName(string name) =>
-        name is "Command" or "ChildProcess" or "ProcessOutput" or "ExitStatus" or "Stdio" or "ExitError" or "Stdin" or "eprint";
+    /// <summary>S17 to S21: the names of processes, which every file sees (section 12, the owner, 2026-11-01), so that a file's own
+    /// declaration of one is <c>redeclared</c> (V9); <c>ProcessOutput</c>, <c>ExitStatus</c>, <c>ExitError</c> and <c>Stdio</c> are
+    /// types of <see cref="BuiltInTypes"/>.</summary>
+    private static bool IsProcessName(string name) => name is "Command" or "ChildProcess";
 
-    /// <summary>S17 to S22, A17: a name of <see cref="IsProcessName"/>, which the checker does not read: a use of one is <c>not supported</c>.</summary>
-    private bool UnreadProcessName(string name, int line)
+    /// <summary>S19: <c>ChildProcess</c> where a value stands, a type with no functions and no value, whose child a command's <c>Spawn()</c> starts.</summary>
+    private bool ProcessNameAsValue(string name, int line)
     {
-        if (!IsProcessName(name))
+        if (name != "ChildProcess")
         {
             return false;
         }
 
-        NotSupported(line, $"processes, standard input and standard error, `{name}` (S17 to S22, A17)");
+        Report(ErrorIds.UnknownName, line, "`ChildProcess` is a type with no functions: a command's `Spawn()` starts a child (S19, V10)");
         return true;
     }
 
     /// <summary>S23: a call of <c>Environment.Exit</c>, after which no path goes on (section 12).</summary>
     private bool IsExit(Expression e) =>
         e is CallExpression { Callee: MemberAccess { Target: NameExpression { Name: "Environment" }, Member: "Exit" } } && Lookup("Environment").Variable is null;
-
-    /// <summary>G1: the names of regular expressions, which every file sees (section 12, the owner, 2026-11-01), so that a file's own
-    /// declaration of one is <c>redeclared</c> (V9).</summary>
-    private static bool IsRegexName(string name) => name is "Regex" or "Match" or "RegexError" or "RegexKind";
-
-    /// <summary>G1 to G5: a name of <see cref="IsRegexName"/>, which the checker does not read: a use of one is <c>not supported</c>.</summary>
-    private bool UnreadRegexName(string name, int line)
-    {
-        if (!IsRegexName(name))
-        {
-            return false;
-        }
-
-        NotSupported(line, $"regular expressions, `{name}` (G1 to G5)");
-        return true;
-    }
 
     /// <summary>A name the checker does not read where a value or a call stands: an unread type's, a function's with a modifier of a method, or one declared inside a block around the place.</summary>
     private bool IsUnreadName(string name) => IsUnreadType(name) || unreadFunctions.Contains(name) || nestedNames.Any(n => n.Functions.Contains(name));
@@ -486,7 +724,7 @@ public sealed partial class Checker
         var unread = modifiedFunctions.Contains(f);
         if (unread)
         {
-            Push();
+            Push(drops: true);
         }
 
         check();
@@ -494,6 +732,1225 @@ public sealed partial class Checker
         {
             Pop(commit: false);
         }
+    }
+
+    /// <summary>
+    /// J7: a template reads the functions and the types of the file, and a variable of the file that it names, one at the outermost level
+    /// of the top-level code or state outside a function (R13), is an error at its declaration, at the line where the template writes it,
+    /// as a top-level function reads no top-level variable (F16; record section 9, the owner, 2026-11-28, issue 667, comment 7240123573,
+    /// Q26 (a); assumed: the id `unknown-name`, as F16's, and the line of the name in the template). Each use of such a keyword reports
+    /// nothing more (E1, <see cref="CheckExpansion"/>).
+    /// </summary>
+    private void RefuseTemplatesThatNameVariables()
+    {
+        foreach (var keyword in keywordsByWord.Values)
+        {
+            foreach (var (name, line) in keyword.Free.Where(f => reservedTopLevel.Contains(f.Key) || statics.ContainsKey(f.Key)))
+            {
+                Report(ErrorIds.UnknownName, line, $"`{name}` is a variable of the file, which the template of `{keyword.Word}` does not read: a template reads the functions and the types of the file, and takes a value as a slot (J7)");
+                keywordsRefused.Add(keyword.Word);
+            }
+        }
+    }
+
+    /// <summary>
+    /// J12: a template with <c>into</c> that ends in a call with no value is <c>keyword-place</c> at the keyword's declaration, with J11's
+    /// text (record section 9, Q38 (a) of comment 7249420175, which names the call with no value), once for each keyword, whether or not
+    /// the file uses the keyword, as J8 reads a template where it is declared (Q20 (a) of comment 7240123573, "At declaration, as now": a
+    /// template "is read once where it is declared"), and a use of it as an expression reports its own
+    /// <c>keyword-entry</c> beside it (the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line"). The template's
+    /// value is read there once, on a copy of the template, its expression slots
+    /// variables of their types, as a function's parameters are, in a capture of its own whose diagnostics are dropped, since the check
+    /// at the declaration reports them (<see cref="StandIn"/>, J2); a keyword whose template names a variable of the file reports nothing more (J7).
+    /// </summary>
+    private void RefuseEntriesWithoutValue()
+    {
+        foreach (var keyword in keywordsByWord.Values.Where(k => k.Fills && !keywordsRefused.Contains(k.Word)))
+        {
+            if (TemplateValue(keyword) is { IsError: false } value && Types.IsVoid(value.Type) && entriesWithoutValue.Add(keyword.Word))
+            {
+                Report(ErrorIds.KeywordPlace, keyword.Line, $"`{keyword.Word}` cannot stand as an expression: its template ends in no expression (Q11)");
+            }
+        }
+    }
+
+    /// <summary>
+    /// J12: the type of a template's value, its last expression, read on a copy of the template, as <see cref="StandIn"/> reads one, with
+    /// its expression slots as variables of their types; null where it ends in none.
+    /// </summary>
+    private Typed? TemplateValue(KeywordDeclaration keyword)
+    {
+        var template = SyntaxCopy.Copy(Parser.EndingInValue(keyword.Template), (_, _) => null, (_, _) => null);
+        if (template.Statements is not [.., ExpressionStatement last])
+        {
+            return null; // the parser reported it (J12, Q38 (a))
+        }
+
+        IEnumerable<KeywordSlot> Slots(IEnumerable<KeywordElement> pattern) => pattern.SelectMany(e => e switch
+        {
+            KeywordSlot { Kind: KeywordSlotKind.Expression } slot => [slot],
+            KeywordOptional optional => Slots(optional.Elements),
+            _ => Enumerable.Empty<KeywordSlot>(),
+        });
+
+        var around = frame;
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Reserved = reservedTopLevel, TypeParameters = TypeSlotParameters(keyword) };
+        Push(drops: true);
+        try
+        {
+            PushScope();
+            foreach (var slot in Slots(keyword.Pattern))
+            {
+                Declare(slot.Name, Resolve(slot.Type!), false, VariableKind.Parameter, slot.Line, slot);
+            }
+
+            foreach (var s in template.Statements.SkipLast(1))
+            {
+                CheckStatement(s);
+            }
+
+            var value = CheckExpression(last.Expression, null);
+            PopScope();
+            return value;
+        }
+        finally
+        {
+            Pop(commit: false);
+            frame = around;
+        }
+    }
+
+    /// <summary>
+    /// J2: a template checked where the keyword is declared with every set of its groups, 2^n sets for n parts that groups name, the set
+    /// with every group among them and a template with no group its one set: an error such a check finds is the declaration's, at its line
+    /// in the template, once, and each use of the keyword reports nothing more (E1), whether a file uses it or not (record section 9, the
+    /// owner, 2026-12-02, issue 39, comment 7338240726, Q-G3 (a), "Every combination", and comment 7352165437, "The declaration's, once";
+    /// assumed: a template with no group, the build's reading of 2^n with n = 0). An error of a set with groups left out that the set with
+    /// every group does not have names the parts of the first set that found it. A declaration whose error the parser reported is read no
+    /// further (E1).
+    /// </summary>
+    private void CheckTemplates()
+    {
+        // J14: a template of `std/` is checked once, at its declaration in the check of `std/`, which reads the `Crashed` that `std/`
+        // declares (StdType), and not again in each file that reaches it (the owner, 2026-12-02, issue 39, comment 7359178582, "At declaration")
+        foreach (var keyword in keywordsByWord.Values.Where(k => !k.Broken && !stdKeywords.Contains(k) && !keywordsRefused.Contains(k.Word)))
+        {
+            var reported = new HashSet<Diagnostic>();
+            foreach (var d in StandIn(keyword, keyword.Template).Where(reported.Add))
+            {
+                Add(d);
+                keywordsRefused.Add(keyword.Word);
+            }
+
+            foreach (var (leftOut, unbound, template) in keyword.Omissions)
+            {
+                foreach (var d in StandIn(keyword, template, unbound).Where(reported.Add))
+                {
+                    Add(d with { Message = $"{d.Message}, where a use leaves out {leftOut} (J2)" });
+                    keywordsRefused.Add(keyword.Word);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// J2: the errors and the forms not supported of a template read where its keyword is declared, in a capture of its own: its expression
+    /// slots variables of their types, as a function's parameters are (<see cref="TemplateValue"/>), its type slots type parameters with no
+    /// limit (<see cref="TypeSlotParameters"/>), each block slot an empty block, the
+    /// block of a use that writes nothing, and a name slot's variable never <c>unused-variable</c>, since the block of a use may read it
+    /// (Q-G3 (a), "Every combination"; assumed: the build's readings of each slot). A template that ends in an expression ends in its value
+    /// (J11), read as <see cref="TemplateValue"/> reads it, and a statement that is a call, an <c>else</c>, an <c>attempt</c>, a
+    /// <c>match</c> or a <c>loop</c> as a statement, a <c>loop</c> since its breaks' values can be the values of the blocks a use writes,
+    /// as <c>retry</c>'s are, and a use of another keyword whose template ends in one of them as that use as a statement (assumed: the
+    /// build's readings of the template's end, J2 and record section 9, beside C11's <c>loop</c> used as a statement). The
+    /// names the template declares are its own, fresh at each use (J7), so that no name of the top-level
+    /// code is reserved in it (F16): a variable of the file that it names was refused before this check (Q26 (a)). An expression slot of a
+    /// part the set leaves out, <paramref name="unbound"/>, is no variable, as a use that leaves the part out binds none, so that the
+    /// template's read of it outside a group of its part is <c>unknown-name</c> here (<see cref="LeftOutSlot"/>; the owner, 2026-12-03, issue
+    /// 713, comment 7385487426, Q12, "At the declaration"), whatever the file declares of its name (the owner, 2026-12-04, issue 713,
+    /// comment 7406714338, Q29, "The slot's name always"), and so is a name slot of such a part that the template reads (the owner,
+    /// 2026-12-04, issue 713, comment 7406714338, Q50).
+    /// </summary>
+    private List<Diagnostic> StandIn(KeywordDeclaration keyword, Block template, IReadOnlySet<string>? unbound = null)
+    {
+        var slots = Parser.Slots(keyword.Pattern).ToList();
+        var blocks = slots.Where(s => s.Kind is KeywordSlotKind.Block or KeywordSlotKind.DetachedBlock).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        static bool AsStatement(Block b) => b.Statements is [.., ExpressionStatement { Expression: var last }] && Unwrap(last) switch
+        {
+            CallExpression or ElseExpression or AttemptExpression or MatchExpression or LoopExpression => true,
+            KeywordExpression k => AsStatement(k.Expansion), // a use of another keyword that ends in one, read as its use as a statement is
+            _ => false,
+        };
+
+        var ending = Parser.EndingInValue(template);
+        var read = SyntaxCopy.Copy(AsStatement(ending) ? template : ending, (_, _) => null, (s, _) => s is ExpressionStatement { Expression: NameExpression n } && blocks.Contains(n.Name) ? new Block(s.Line, [], s.Line) : null);
+        var value = read.Statements is [.., ExpressionStatement { Expression: var last }] && !AsStatement(read) ? last : null;
+        SyntaxCopy.Walk(
+            read,
+            e =>
+            {
+                if (e is CallExpression call)
+                {
+                    model.RecordStandIn(call); // the copy no program runs: its calls set no flag of what the program reads at its start
+                }
+            },
+            s =>
+            {
+                if (s is Block { Parallel: true } block)
+                {
+                    model.RecordStandIn(block); // nor do its `parallel` blocks
+                }
+            });
+        var around = (frame, readByUse, standingIn, leftOutSlots);
+        frame = new Frame { ReturnType = Types.Void, Line = keyword.Line, Template = true, TypeParameters = TypeSlotParameters(keyword) };
+        readByUse = slots.Where(s => s.Kind == KeywordSlotKind.Name).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        standingIn = keyword;
+        leftOutSlots = unbound is null ? null : keyword.Pattern.OfType<KeywordOptional>()
+            .SelectMany(p => Parser.Slots(p.Elements).Where(s => unbound.Contains(s.Name)).Select(s => (s.Name, Part: ((KeywordWord)p.Elements[0]).Word)))
+            .ToDictionary(e => e.Name, e => e.Part, StringComparer.Ordinal);
+        Push(drops: true);
+        try
+        {
+            PushScope();
+            foreach (var slot in slots.Where(s => s.Kind == KeywordSlotKind.Expression && !(unbound?.Contains(s.Name) ?? false)))
+            {
+                Declare(slot.Name, Resolve(slot.Type!), false, VariableKind.Parameter, slot.Line, slot);
+            }
+
+            foreach (var slot in slots.Where(s => keyword.Reads.Contains(s.Name) && !(unbound?.Contains(s.Name) ?? false)))
+            {
+                // J7: a name slot the template reads names what the use's name names, which no declaration knows, so that what the template
+                // does with it is checked at each use (J4; record section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q11, and
+                // 2026-12-04, comment 7406714338, Q53, "Kept"); one of a part the set leaves out names nothing, as an expression slot's
+                // does (Q50 of that comment, "Read where the use gives the part")
+                DeclareUnreadable(slot.Name, VariableKind.Parameter, slot.Line, slot);
+            }
+
+            foreach (var s in value is null ? read.Statements : read.Statements.SkipLast(1))
+            {
+                CheckStatement(s);
+            }
+
+            if (value is not null)
+            {
+                CheckExpression(value, null);
+            }
+
+            PopScope();
+        }
+        finally
+        {
+            (frame, readByUse, standingIn, leftOutSlots) = around;
+        }
+
+        return [.. Pop(commit: false).Where(d => d.IsError || d.IsNotSupported)];
+    }
+
+    /// <summary>
+    /// J2, J5: in the check of a set of parts left out (<see cref="StandIn"/>), a name that is an expression slot of a part the set leaves
+    /// out and that no variable of the template's own takes, so that its read, as a value, before a member, before a call of a member or
+    /// called itself, is <c>unknown-name</c> at its line in the template, as a use that leaves the part out binds no variable for it (record
+    /// section 9, the owner, 2026-12-03, issue 713, comment 7385487426, Q12, "At the declaration"), whatever the file declares of that name,
+    /// a function, a variable of the top-level code or state, a type or nothing (the owner, 2026-12-04, issue 713, comment 7406714338, Q29,
+    /// "The slot's name always"); <paramref name="part"/> is the first word of its part. False elsewhere.
+    /// </summary>
+    private bool LeftOutSlot(string name, out string part)
+    {
+        part = leftOutSlots is not null && leftOutSlots.TryGetValue(name, out var word) && Lookup(name, capture: false).Variable is null or { Kind: VariableKind.Static } ? word : string.Empty;
+        return part.Length > 0;
+    }
+
+    /// <summary>
+    /// J2, J8: the type slots of a keyword, <c>&lt;type K&gt;</c>, read where the template is read at its declaration as type parameters with
+    /// no limit, as T19 reads a generic function's body once on its text, so that the template reaches no member of <c>K</c> (record section 9,
+    /// issue 713, Q9 (a); assumed: Q16 of the product pass, comment 7397062869).
+    /// </summary>
+    private static List<TypeParameterSymbol> TypeSlotParameters(KeywordDeclaration keyword) =>
+        [.. Parser.Slots(keyword.Pattern).Where(s => s.Kind == KeywordSlotKind.Type).Select(s => new TypeParameterSymbol(s.Name, s.Line))];
+
+    /// <summary>
+    /// J5: the types the type slots of a use take in the block it fills (<see cref="Block.TypeSlots"/>), inferred from the expression slots
+    /// whose types name them as T27 infers a call's type arguments from its arguments: the values are read again, on copies whose
+    /// diagnostics are dropped, as the arguments of a call whose type parameters are the type slots and whose parameters are those
+    /// expression slots, so that a literal takes the type the other values fix, and each value is then read once more by its slot's variable,
+    /// whose type is the one inferred (record section 9, issue 713, comment 7383735208, Q9 (a), with the default of comment 7383088207 that
+    /// a use writes no type). Two types for one type slot are <c>type-mismatch</c> at the use, and a type slot no value gives a type,
+    /// <c>[]</c> and <c>null</c> among them, <c>cannot-infer</c> there; the type slot then takes the error type, as one whose value has an
+    /// error of its own does, so that the use reports nothing more (E1) (the owner, 2026-12-04, issue 713, comment 7406714338, Q14, Q15 and
+    /// Q27). A type slot that the type which came out holds no type for, from values that give none, a <c>[]</c> or a <c>null</c> inside a
+    /// list among them (<see cref="GivesNoType"/>), gets the refusal of a bare <c>[]</c> or <c>null</c> (issue 39, comment 7406616704, Q2 of
+    /// comment 7404855596, "The bare refusal's id").
+    /// </summary>
+    private void BindTypeSlots(Block b)
+    {
+        if (b.TypeSlots.Count == 0)
+        {
+            return;
+        }
+
+        var parameters = b.TypeSlots.Select(name => new TypeParameterSymbol(name, b.Line)).ToList();
+        foreach (var p in parameters)
+        {
+            typeSlots[p.Name] = new TypeParameterType(p);
+        }
+
+        var given = b.Statements.TakeWhile(s => s is VariableDeclaration { Slot: true }).Cast<VariableDeclaration>().ToList();
+        Push(drops: true);
+        var slots = given.Select(v => new Slot(v.Name, Resolve(v.Type!), false, false, true)).ToList();
+        var positions = Enumerable.Range(0, given.Count).Where(i => parameters.Any(p => Types.Mentions(slots[i].Type, p))).ToList();
+        var candidate = new Candidate { Slots = [.. positions.Select(i => slots[i])], TypeParameters = parameters, Result = Types.Void };
+        var call = new CallExpression(b.Line, new NameExpression(b.Line, b.Expands!), [], [.. positions.Select(i => new Argument(b.Line, null, ArgumentWord.None, SyntaxCopy.Copy(given[i].Value!, (_, _) => null)))]);
+        Call([candidate], call, null, out var picked);
+        (string Id, string Text)? error = null;
+        if (picked is null && candidate.CannotInfer && candidate.Uninferred is { } open)
+        {
+            // the types the values give the type slot each on its own: two of them are two types for one slot (Q15), and so is one value
+            // that gives it two in its own slot's type, `Two<int, string>` in `Two<K, K>`, which the text names whole
+            var own = new List<KurzType>();
+            (string Name, KurzType Written, KurzType Value)? clash = null;
+            var giving = positions.Where(i => Types.Mentions(slots[i].Type, open)).ToList();
+            foreach (var i in giving)
+            {
+                var map = new Dictionary<TypeParameterSymbol, KurzType>();
+                var value = CheckExpression(SyntaxCopy.Copy(given[i].Value!, (_, _) => null), null).Type;
+                if (!Unify(slots[i].Type, value, map))
+                {
+                    clash ??= (given[i].Name, slots[i].Type, value);
+                }
+
+                if (map.TryGetValue(open, out var type) && !Types.IsError(type) && !own.Any(t => Types.Same(t, type)))
+                {
+                    own.Add(type);
+                }
+            }
+
+            // each text says what the use can do: a use writes no type, so its values are what give the type slot one
+            error = own.Count > 1
+                ? (ErrorIds.TypeMismatch, $"the expression slots of this use of `{b.Expands}` give its type slot `{open.Name}` two types, `{own[0].Text}` and `{own[1].Text}`, where it takes one: give them values of one type (J5)")
+                : clash is { } c
+                ? (ErrorIds.TypeMismatch, $"the value of the expression slot `{c.Name}` of this use of `{b.Expands}` is {Types.A(c.Value)}, which gives its type slot `{open.Name}` two types in `{c.Written.Text}`, where it takes one: give the slot a value whose parts that `{open.Name}` types are of one type (J5)")
+                : giving.Count > 0
+                ? (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: give a slot whose type names `{open.Name}` a value whose type fits that slot's, not `[]` or `null` (J5, T27)")
+                : (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{open.Name}` a type, and a use writes none: write the optional part whose expression slot names `{open.Name}` in its type, with a value of a type, not `[]` or `null` (J5, T27)");
+        }
+        else if (picked is not null && parameters.FirstOrDefault(p => HoldsError(picked.Map.GetValueOrDefault(p) ?? Types.Error)
+            && positions.Where(i => Types.Mentions(slots[i].Type, p)).All(i => GivesNoType(given[i].Value!))) is { } untyped)
+        {
+            // the type that came out holds no type for the slot, from `null`, `[]`, `[null]` or `[[]]`, and not from a value whose error is
+            // its own (E1)
+            error = (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{untyped.Name}` a type, since `[]` and `null` give none, alone or in a list, and a use writes none: give a slot whose type names `{untyped.Name}` a value of a type, a list with an item of a type or a value that is not `null` (J5, T27, M11)");
+        }
+
+        // a list with `null` beside a value, `[null, 1]`, where the type that came out holds no type for the slot: the list's item type is
+        // read first, the type of the items that are no `null` made nullable, `List<int?>`, so that `K` is `int?` for `List<K>` and `int`
+        // for `List<K?>` (the owner's instruction, issue 39, comment 7543506745, for Q-A3 (a) of comment 7533471023, as C# infers `int?`
+        // for `new[] { null, (int?)1 }`)
+        var ownTypes = new Dictionary<TypeParameterSymbol, KurzType>();
+        if (picked is not null && error is null)
+        {
+            foreach (var p in parameters.Where(p => HoldsError(picked.Map.GetValueOrDefault(p) ?? Types.Error)))
+            {
+                foreach (var i in positions.Where(i => Types.Mentions(slots[i].Type, p)))
+                {
+                    if (Unwrap(given[i].Value!) is not ListLiteral { Items: var items } list || !items.Any(e => Unwrap(e) is NullLiteral) || items.All(e => Unwrap(e) is NullLiteral))
+                    {
+                        continue;
+                    }
+
+                    var values = new ListLiteral(list.Line, [.. items.Where(e => Unwrap(e) is not NullLiteral).Select(e => SyntaxCopy.Copy(e, (_, _) => null))]);
+                    var map = new Dictionary<TypeParameterSymbol, KurzType>();
+                    if (CheckExpression(values, null).Type is ListType { Element: var element } && !HoldsError(element)
+                        && Unify(slots[i].Type, new ListType(element is UnionType u && u.Cases.Any(c => c is NullType) ? element : Types.Nullable(element)), map)
+                        && map.TryGetValue(p, out var type) && !HoldsError(type))
+                    {
+                        ownTypes[p] = type;
+                        break;
+                    }
+                }
+            }
+        }
+
+        Pop(commit: false);
+        if (error is { } e)
+        {
+            Report(e.Id, b.Line, e.Text);
+        }
+
+        foreach (var p in parameters)
+        {
+            typeSlots[p.Name] = error is null ? ownTypes.GetValueOrDefault(p) ?? (picked ?? candidate).Map.GetValueOrDefault(p) ?? Types.Error : Types.Error;
+        }
+    }
+
+    /// <summary>
+    /// J5: whether a value gives a type slot no type of its own: <c>null</c>, <c>[]</c>, and a list whose items all give none,
+    /// <c>[null]</c> and <c>[[]]</c> among them (issue 39, comment 7406616704, Q2 of comment 7404855596).
+    /// </summary>
+    private static bool GivesNoType(Expression value) => Unwrap(value) switch
+    {
+        NullLiteral => true,
+        ListLiteral l => l.Items.All(GivesNoType),
+        _ => false,
+    };
+
+    /// <summary>J5: whether <paramref name="type"/> is the error type or holds it, as a type slot that <c>[[]]</c> gives <c>List&lt;K&gt;</c> may.</summary>
+    private static bool HoldsError(KurzType type) => type switch
+    {
+        ErrorType => true,
+        ListType l => HoldsError(l.Element),
+        MapType m => HoldsError(m.Key) || HoldsError(m.Value),
+        DataType d => d.TypeArguments.Any(HoldsError),
+        UnionType u => u.Cases.Any(HoldsError),
+        _ => false,
+    };
+
+    /// <summary>
+    /// J5, J7: the type slots of a use leave <see cref="typeSlots"/> when the check of the block it fills ends, so that their fresh names
+    /// name no type outside that block, the template's own names hiding nothing (record section 9, the owner, 2026-12-04, issue 713,
+    /// comment 7406714338, Q18, "The template's own, hiding nothing").
+    /// </summary>
+    private void UnbindTypeSlots(Block b)
+    {
+        foreach (var name in b.TypeSlots)
+        {
+            typeSlots.Remove(name);
+        }
+    }
+
+    /// <summary>
+    /// J7, J11: each keyword the file declares, by its word, the first where a word is declared again (<c>keyword-redefined</c>), whose
+    /// declaration the uses fill; read before every expression, a default's among them, where a use as an expression can stand, and so
+    /// before the refusal of a template that names a variable of the file (<see cref="RefuseTemplatesThatNameVariables"/>), which waits for
+    /// the variables of the top-level code.
+    /// </summary>
+    private void DeclareKeywords(IEnumerable<KeywordDeclaration> keywords)
+    {
+        foreach (var keyword in keywords)
+        {
+            keywordsByWord.TryAdd(keyword.Word, keyword);
+        }
+    }
+
+    /// <summary>
+    /// J7: the block a use of a keyword fills, whose template's free names resolve among the functions and the types of the file alone,
+    /// so that a variable or a member around the use that one of them names is no capture but <c>unknown-name</c> at the use (rule 6;
+    /// record section 9, Q26 (a)): a function's or a type's name is never a variable's (V9), so only a variable or a member can take one.
+    /// The block of a keyword refused at its declaration, and of a keyword of <c>std/</c> in a file read without <c>std/</c>, is read with
+    /// what it reports dropped (E1).
+    /// </summary>
+    private Flow CheckExpansion(Block b, KeywordDeclaration keyword)
+    {
+        var around = leftOutSlots;
+        leftOutSlots = SlotsAround(keyword);
+        slotsAroundUses.Add(around);
+        try
+        {
+            return CheckExpansionOf(b, keyword);
+        }
+        finally
+        {
+            leftOutSlots = around;
+            slotsAroundUses.RemoveAt(slotsAroundUses.Count - 1);
+        }
+    }
+
+    /// <summary>
+    /// J7, Q29: <paramref name="check"/> read as the code around the use being read, a value the use gives an expression slot or a block it
+    /// gives a block slot (<see cref="Block.Given"/>), with the slots of parts left out that the template around the use leaves out, which
+    /// <see cref="SlotsAround"/> narrows for the template's own code alone, so that the read of such a slot there is <c>unknown-name</c>
+    /// whatever the used template's free names are (record section 9, the owner, 2026-12-04, issue 713, comment 7406714338, Q29, "The
+    /// slot's name always").
+    /// </summary>
+    private T AroundUse<T>(Func<T> check)
+    {
+        if (slotsAroundUses.Count == 0)
+        {
+            return check();
+        }
+
+        var level = slotsAroundUses[^1];
+        slotsAroundUses.RemoveAt(slotsAroundUses.Count - 1);
+        var inner = leftOutSlots;
+        leftOutSlots = level;
+        try
+        {
+            return check();
+        }
+        finally
+        {
+            leftOutSlots = inner;
+            slotsAroundUses.Add(level);
+        }
+    }
+
+    /// <summary>
+    /// J7: the expression slots of parts left out (<see cref="leftOutSlots"/>) that the own code of the template of a use of
+    /// <paramref name="keyword"/> in a template read at its declaration sees: those that no free name of its own template takes. That
+    /// template reads no variable around its use, and its free names read the functions and the types of the file, so that a function of
+    /// the file it calls, named like a slot of a part the set leaves out, stays that function in this set as in every other; in the set that
+    /// writes the part, the slot is a variable around the use, the use's <c>unknown-name</c> (<see cref="ReadsNoVariable"/>) (J7, rule 6;
+    /// record section 9, Q26 (a)). The values and the blocks the use gives are the code of the template around the use, which reads the
+    /// slots of that template's parts left out as it does anywhere (<see cref="AroundUse"/>).
+    /// </summary>
+    private Dictionary<string, string>? SlotsAround(KeywordDeclaration keyword) =>
+        leftOutSlots is null || !keyword.Free.Keys.Any(leftOutSlots.ContainsKey) ? leftOutSlots
+            : leftOutSlots.Where(e => !keyword.Free.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
+
+    private Flow CheckExpansionOf(Block b, KeywordDeclaration keyword)
+    {
+        if (keywordsRefused.Contains(keyword.Word) || WithoutStd(b.Line, keyword))
+        {
+            Push(drops: true);
+            var refused = CheckBlock(b);
+            Pop(commit: false);
+            return refused;
+        }
+
+        ReadsNoVariable(b, keyword);
+        BindTypeSlots(b);
+        var restore = ReadSlots(b, keyword, slotsAroundUses.Count);
+        try
+        {
+            if (!RetryUse(b, keyword))
+            {
+                return CheckBlock(b);
+            }
+
+            var flow = CheckBlock(b);
+            Once();
+            return flow;
+        }
+        finally
+        {
+            restore();
+            UnbindTypeSlots(b);
+        }
+    }
+
+    /// <summary>
+    /// J7: a name a use gives a name slot that its template reads, while the use's block is read, with the slot, the keyword's word and the use's line (Q11),
+    /// and how many uses are open around the template's own code of that block (<see cref="slotsAroundUses"/>), which the code around the use, a value
+    /// or a block the use gives, is not read at (<see cref="AroundUse"/>).
+    /// </summary>
+    private sealed record SlotRead(string Slot, string Word, int Line, int Depth)
+    {
+        public bool Reported { get; set; }
+    }
+
+    /// <summary>J7: each report of <see cref="ChangedThroughSlot"/> with its keyword's word, of which <see cref="OncePerTemplate"/> keeps one for a template.</summary>
+    private readonly List<(string Word, Diagnostic Report)> slotChanges = [];
+
+    /// <summary>
+    /// J7: whether <paramref name="root"/>, the name the path to the receiver of <paramref name="call"/> starts at, a call of a method that changes
+    /// the value it is called on (M5), is the name a use gives a name slot that its template reads, written by the template's own code: the use's
+    /// expansion shows that the template changes the use's variable through the slot, `syntax` at the line where the template writes the call, the
+    /// first call of that method through the slot that a walk of the template finds, and at the line of the declaration where it finds none (record
+    /// section 9, the owner, 2026-12-09, issue 39, comment 7543506745, Q-A2, "Checker, at first use (Recommended)"; assumed: the line). The code
+    /// around the use, a value or a block the use gives, is the use's own and changes its variable as any code does.
+    /// </summary>
+    private bool ChangedThroughSlot(NameExpression root, CallExpression call, string what)
+    {
+        if (!slotReads.TryGetValue(root.Name, out var read) || read.Line != root.Line || read.Depth != slotsAroundUses.Count)
+        {
+            return false;
+        }
+
+        static string? Root(Expression path) => path switch
+        {
+            NameExpression n => n.Name,
+            MemberAccess m => Root(m.Target),
+            _ => null,
+        };
+
+        var keyword = keywordsByWord[read.Word];
+        var member = (call.Callee as MemberAccess)?.Member;
+        int? written = null;
+        new KeywordWalk((_, _, _) => { }, e =>
+        {
+            if (written is null && e is CallExpression { Callee: MemberAccess m } c && m.Member == member && Root(m.Target) == read.Slot)
+            {
+                written = c.Line;
+            }
+        }).Statements(keyword.Template.Statements);
+
+        var report = Diagnostic.Error(ErrorIds.Syntax, written ?? keyword.Line, $"the template of `{read.Word}` changes `{read.Slot}`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: {what}, as the use of `{read.Word}` at line {read.Line} shows (J7, M5)");
+        slotChanges.Add((read.Word, report));
+        Add(report);
+        if (Lookup(root.Name, capture: false).Variable is { } variable)
+        {
+            variable.Changed = true; // E1: no warning of a `mut` that nothing changes follows the refusal
+        }
+
+        return true;
+    }
+
+    /// <summary>J7: of the reports of <see cref="ChangedThroughSlot"/> that the reading kept, the first of each template stays and the others go: one report for a template, not one for each use (E1).</summary>
+    private void OncePerTemplate()
+    {
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (word, report) in slotChanges)
+        {
+            if (diagnostics.Holds(report) && !reported.Add(word))
+            {
+                diagnostics.Remove(report);
+            }
+        }
+    }
+
+    /// <summary>J7: the names the uses whose blocks are being read give the name slots their templates read, by the use's name (Q11).</summary>
+    private readonly Dictionary<string, SlotRead> slotReads = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// J7: takes the names that the use <paramref name="b"/> gives the name slots its template reads into <see cref="slotReads"/>, so that
+    /// a name of them that names nothing where the use stands is named with its slot (<see cref="NothingVisible"/>), and the names it gives
+    /// the name slots its template declares into <see cref="slotGives"/>, with what each names where the use stands (<see cref="RedeclaredByUse"/>);
+    /// the action puts back what stood there before (record section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q11, and
+    /// 2026-12-04, comment 7406714338, Q52).
+    /// </summary>
+    private Action ReadSlots(Block b, KeywordDeclaration keyword, int depth)
+    {
+        var before = new List<(string Name, SlotRead? Read)>();
+        foreach (var (name, slot) in b.Reads ?? new Dictionary<string, string>())
+        {
+            before.Add((name, slotReads.GetValueOrDefault(name)));
+            slotReads[name] = new SlotRead(slot, keyword.Word, b.Line, depth);
+        }
+
+        var given = new List<(string Name, SlotGiven? Given)>();
+        foreach (var (name, slot) in b.Gives ?? new Dictionary<string, string>())
+        {
+            // J7: what the use's name names where the use stands, before the template declares it (Q52)
+            var met = Lookup(name, capture: false).Variable;
+            var names = met is not null || ImplicitField(name) is not null || ImplicitPropertyOf(name) is { Owner: not null } || ImplicitStaticField(name) is not null;
+            given.Add((name, slotGives.GetValueOrDefault(name)));
+            slotGives[name] = new SlotGiven(slot, keyword.Word, b.Depth, names ? met : null) { Names = names };
+        }
+
+        return () =>
+        {
+            foreach (var (name, read) in before)
+            {
+                if (read is null)
+                {
+                    slotReads.Remove(name);
+                }
+                else
+                {
+                    slotReads[name] = read;
+                }
+            }
+
+            foreach (var (name, was) in given)
+            {
+                if (was is null)
+                {
+                    slotGives.Remove(name);
+                }
+                else
+                {
+                    slotGives[name] = was;
+                }
+            }
+        };
+    }
+
+    /// <summary>
+    /// J7: a name a use gives a name slot that its template declares, while the use's block is read: the slot, the keyword's word, how many
+    /// templates deep the template's statements stand, by which its declaration is told from an assignment in a block the use gives, whether the name names something where the use stands and the variable it names there, and whether the template's
+    /// declaration of it was met (record section 9, the owner, 2026-12-04, issue 713, comment 7406714338, Q52).
+    /// </summary>
+    private sealed record SlotGiven(string Slot, string Word, int Depth, VariableSymbol? Before)
+    {
+        public bool Names { get; init; }
+
+        public bool Met { get; set; }
+    }
+
+    /// <summary>J7: the names the uses whose blocks are being read give the name slots their templates declare, by the use's name (Q52).</summary>
+    private readonly Dictionary<string, SlotGiven> slotGives = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// J7, V9: a template's <c>c = ...</c> that declares its name slot <c>c</c>, where the name the use gives it names something where the
+    /// use stands: <c>redeclared</c> at the use, as C#'s <c>out var x</c> is CS0128 where <c>x</c> is declared, and the name is declared
+    /// for the rest of the use with no value to read, so that nothing more is reported (E1); false for any other assignment (record section
+    /// 9, the owner, 2026-12-04, issue 713, comment 7406714338, Q52, "`redeclared` at the use").
+    /// </summary>
+    private bool RedeclaredByUse(AssignOrDeclare a, VariableSymbol? variable)
+    {
+        if (!slotGives.TryGetValue(a.Name, out var given) || given.Met || !given.Names || given.Depth != a.Depth || !ReferenceEquals(variable, given.Before))
+        {
+            return false;
+        }
+
+        given.Met = true;
+        Report(ErrorIds.Redeclared, a.Line, $"`{a.Name}` is visible already where this use of `{given.Word}` stands, and its template declares the slot `{given.Slot}`, which takes that name: give a name that is not visible there (J7, V9)");
+        DeclareUnreadable(a.Name, VariableKind.Local, a.Line, a);
+        CheckExpression(a.Value, null);
+        return true;
+    }
+
+    /// <summary>
+    /// J14, J15: a use of a keyword of <c>std/</c> in a file read without <c>std/</c>, which declares the function its template calls and
+    /// <c>Crashed</c>, is <c>not supported</c> at the use, as <c>attempt { ... }</c> is there (U46; assumed: Q7 of the product pass, issue 39,
+    /// comment 7355629429), its text naming the rule of its keyword. False for a file read with <c>std/</c> and for a keyword of the file.
+    /// </summary>
+    private bool WithoutStd(int line, KeywordDeclaration keyword)
+    {
+        if (std is not null || !stdKeywords.Contains(keyword))
+        {
+            return false;
+        }
+
+        NotSupported(line, $"`{keyword.Word}`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls ({(keyword.Word == "every" ? "J15" : "J14")})");
+        return true;
+    }
+
+    /// <summary>
+    /// J4, J14: a use of <c>retry</c>, whose template's <c>loop</c>, the last statement of the block the use fills, holds two <c>attempt</c>s:
+    /// the first runs the body and the second a copy of it (J4), so that what the second reports again of the body is dropped
+    /// (<see cref="AttemptResult"/>), and the first is the one <see cref="RefuseRetryMessages"/> reads, where the use's check is kept. The two
+    /// are found by their place in the <c>loop</c>, the value of the <c>break</c> that the <c>if</c> of the last run holds and of the
+    /// <c>break</c> after it, each an <c>else</c> after an <c>attempt</c>, so that an <c>attempt</c> of the count, bound before the template's
+    /// code (J5), of the body or of the fallback, a use of <c>retry</c> there among them, is neither. A use of a keyword of the file, or of
+    /// another keyword of <c>std/</c>, is no such use: false. True for a use of <c>retry</c>, whose diagnostics go into a list of their own,
+    /// which <see cref="Once"/> closes.
+    /// </summary>
+    private bool RetryUse(Block b, KeywordDeclaration keyword)
+    {
+        if (!stdKeywords.Contains(keyword) || keyword.Word != "retry" || b.Statements is not [.., ExpressionStatement { Expression: LoopExpression loop }])
+        {
+            return false; // a use whose error the parser reported fills no `loop` (E1)
+        }
+
+        static AttemptExpression? Broken(Statement s) => s is BreakStatement { Value: ElseExpression { Call: AttemptExpression a } } ? a : null;
+        if (loop.Body.Statements is not [IfStatement { Then.Statements: [var last] }, var other] || Broken(last) is not { } first || Broken(other) is not { } second)
+        {
+            throw new InvalidOperationException($"the `loop` of the template of `retry` at line {b.Line} is no `if` whose `break` holds an `attempt` and a `break` of an `attempt` after it, where the checker reads two");
+        }
+
+        retryFirsts[first] = first;
+        retryFirsts[second] = first;
+        retryUses[b] = (first, second);
+        if (standingIn is { } template)
+        {
+            retryDeclared[b] = template; // QB2: the template's own code, whose messages are the declaration's
+        }
+
+        if (!retryReads.TryGetValue(b, out var reads))
+        {
+            retryReads[b] = reads = [];
+        }
+
+        reads.Add([.. sinks]);
+        Push();
+        return true;
+    }
+
+    /// <summary>
+    /// J4, J14: the diagnostics of a use of <c>retry</c>: what its template reports of itself, at the use's line (E1), each once, since the
+    /// two <c>break</c>s of its <c>loop</c> report alike; what the body reports stands as <see cref="AttemptResult"/> left it, two errors of
+    /// the body that are alike among them.
+    /// </summary>
+    private void Once()
+    {
+        var seen = new HashSet<Diagnostic>();
+        foreach (var d in Pop(commit: false))
+        {
+            if (retryBody.Contains(d) || seen.Add(d))
+            {
+                Add(d);
+            }
+        }
+    }
+
+    /// <summary>
+    /// J14: a message to an actor that the body of a use of <c>retry</c> sends, a call that waits or a <c>send</c>, of its own or of a
+    /// function or a method of the file that it calls, at any depth, is <c>not supported</c> at the line of the body's call, since how the
+    /// calls of its attempts are told apart is open (record section 9, the owner, issue 667, comment 7247937713, "No actor messages in
+    /// body"; section 14); so is a call of a lambda value in the body, whose body the walk does not read (the owner, 2026-12-02, issue 39,
+    /// comment 7355261565, "Refuse the call"), and in a function or a method of the file that the body calls, at any depth (assumed: the
+    /// build's reading, parked for the owner in issue 39, comment 7364469763). The walk reads the first <c>attempt</c> of the use's <c>loop</c> (<see cref="RetryUse"/>), which runs
+    /// the body; the second runs a copy of it, and a use inside that copy is the copy of a use inside the body, each of whose calls the walk
+    /// of that use reads once. A lambda literal that is only defined is not read: a call of its value runs it, and the walk refuses that
+    /// call; a literal passed to a call that no function of the file answers, a call of <c>std/</c> or of the build, which runs it there, is
+    /// read, and a lambda value that is no literal, passed to such a call, is refused as a call of it; and a function of <c>std/</c> is not
+    /// read (assumed: the build's readings). A use of <c>retry</c> in a template of the file is read where the template is declared (J2): a
+    /// message the template's own code sends is <c>not supported</c> there, at its line in the template, once, whether or not a use stands,
+    /// and at no use, while one that a block a use writes sends (<see cref="Block.Written"/>) is the use's, at its line, and one that the
+    /// template of another keyword of the file sends, where this template uses that keyword, is that keyword's declaration's alone (record
+    /// section 9, the owner, 2026-12-03, issue 39, comment 7372015498, QB2, "Declaration, once", as "The declaration's, once" of comment
+    /// 7352165437).
+    /// </summary>
+    private void RefuseRetryMessages()
+    {
+        var copies = new HashSet<Block>(ReferenceEqualityComparer.Instance);
+        foreach (var (_, second) in retryUses.Values)
+        {
+            SyntaxCopy.Copy(
+                second.Body,
+                (e, _) =>
+                {
+                    if (e is KeywordExpression k && retryUses.ContainsKey(k.Expansion))
+                    {
+                        copies.Add(k.Expansion);
+                    }
+
+                    return null;
+                },
+                (s, _) =>
+                {
+                    if (s is Block b && retryUses.ContainsKey(b))
+                    {
+                        copies.Add(b);
+                    }
+
+                    return null;
+                });
+        }
+
+        var declared = new HashSet<(int Line, string Text)>();
+        foreach (var (use, (first, _)) in retryUses)
+        {
+            var template = retryDeclared.GetValueOrDefault(use);
+            if (copies.Contains(use) || (template is null && retryReads[use].All(lists => lists.Any(droppedLists.Contains))))
+            {
+                continue; // E1: a use whose every read was dropped reports nothing, but for the one a template's declaration reads (QB2)
+            }
+
+            var written = Written(first.Body);
+            foreach (var call in Runs(first.Body))
+            {
+                if (!written.Contains(call))
+                {
+                    continue; // QB2: the code of a template of the file that wrote this use, whose message that template's declaration reports
+                }
+
+                if (Refused(call, new HashSet<FunctionSymbol>(ReferenceEqualityComparer.Instance)) is not { } found)
+                {
+                    continue;
+                }
+
+                var through = found.Through.Length == 0 ? string.Empty : $" through `{found.Through}`,";
+                var text = $"{found.What} in the block of `retry`{(template is null ? string.Empty : $" in the template of `{template.Word}`")},{through} {found.Why}";
+                if (template is null || declared.Add((call.Line, text)))
+                {
+                    NotSupported(call.Line, text); // QB2: a template's, once, whatever sets of its groups its declaration reads (J2)
+                }
+            }
+        }
+
+        // QB2: the calls inside the blocks that code read from its own text writes, the file's or a template's where it is declared, at any
+        // depth: the use's own, of a use of `retry` there or of a keyword of the file whose template holds one, and those of the expansions
+        // inside them, whose templates hold no use around them; the code outside them is a template's that wrote the use of `retry`, which
+        // that template's declaration reads once, a template of `std/` holding no use of `retry`
+        static HashSet<CallExpression> Written(Block body)
+        {
+            var calls = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
+            SyntaxCopy.Walk(body, _ => { }, s =>
+            {
+                if (s is Block { Written: true } block)
+                {
+                    SyntaxCopy.Walk(block, e =>
+                    {
+                        if (e is CallExpression call)
+                        {
+                            calls.Add(call);
+                        }
+                    }, _ => { });
+                }
+            });
+            return calls;
+        }
+
+        // the function of the file a call runs, whose calls the walk reads; null for a call of `std/` or of the build, and for no function
+        FunctionSymbol? Answered(CallExpression call) =>
+            model.HasCall(call) && model.CallOf(call) is { Kind: CallKind.Function or CallKind.Method or CallKind.DataMethod, Function: { Declaration: { } d } f } && model.HasFunction(d)
+                ? f : null;
+
+        // the calls a block runs where it stands: of a lambda literal, only one passed to a call that no function of the file answers, which
+        // runs it there; of a use of `retry` inside it, none, since the walk of that use reads them
+        List<CallExpression> Runs(Block block)
+        {
+            var calls = new List<CallExpression>();
+            Read(block);
+            return calls;
+
+            void Read(Block b) => SyntaxCopy.Copy(b, Visit, (s, _) => s is Block use && retryUses.ContainsKey(use) ? s : null);
+
+            Expression? Visit(Expression e, Func<Expression, Expression> inner)
+            {
+                if (e is LambdaExpression || (e is KeywordExpression k && retryUses.ContainsKey(k.Expansion)))
+                {
+                    return e;
+                }
+
+                if (e is not CallExpression call)
+                {
+                    return null;
+                }
+
+                calls.Add(call);
+                if (Answered(call) is not null)
+                {
+                    return null; // its lambda literals are only defined: the function's own calls of them are calls of lambda values
+                }
+
+                inner(call.Callee);
+                foreach (var argument in call.Arguments)
+                {
+                    if (Unwrap(argument.Value) is not LambdaExpression l)
+                    {
+                        inner(argument.Value);
+                    }
+                    else if (l.ExpressionBody is { } value)
+                    {
+                        inner(value);
+                    }
+                    else if (l.BlockBody is { } body)
+                    {
+                        Read(body);
+                    }
+                }
+
+                if (call.Within is { } within)
+                {
+                    inner(within);
+                }
+
+                return call;
+            }
+        }
+
+        // what the call runs that the walk refuses, and the function of the file it calls that runs it, empty for the call itself; null for none
+        (string What, string Why, string Through)? Refused(CallExpression call, HashSet<FunctionSymbol> seen)
+        {
+            const string apart = "whose attempts' calls no rule tells apart (J14, section 14)";
+            const string unread = "whose body the walk for messages to actors does not read (J14)";
+            if (!model.HasCall(call))
+            {
+                return null;
+            }
+
+            var info = model.CallOf(call);
+            if (info.Kind is CallKind.ActorCall or CallKind.ActorSend)
+            {
+                return ("a message to an actor", apart, string.Empty);
+            }
+
+            if (info.Kind == CallKind.Value)
+            {
+                return ("a call of a lambda value", unread, string.Empty);
+            }
+
+            if (Answered(call) is { Declaration: { } d } f)
+            {
+                if (!seen.Add(f))
+                {
+                    return null; // a call of itself, at any depth, is walked once
+                }
+
+                var body = d.BlockBody ?? new Block(d.Line, d.ExpressionBody is { } e ? [new ExpressionStatement(d.Line, e)] : [], d.Line);
+                return Runs(body).Select(c => Refused(c, seen)).FirstOrDefault(r => r is not null) is { } found ? (found.What, found.Why, f.Name) : null;
+            }
+
+            return call.Arguments.Any(a => Unwrap(a.Value) is not LambdaExpression && model.HasType(a.Value) && model.TypeOf(a.Value).Type is FunctionType)
+                ? ("a lambda value passed to a call of `std/` or of the build, which calls it", unread, string.Empty) : null;
+        }
+    }
+
+    /// <summary>J7: a free name of the template that a variable or a member around the use takes is <c>unknown-name</c> at the use (rule 6, Q26 (a)).</summary>
+    private void ReadsNoVariable(Block b, KeywordDeclaration keyword)
+    {
+        foreach (var name in keyword.Free.Keys.Where(name => Lookup(name, capture: false).Variable is not null || IsMemberName(name)))
+        {
+            Report(ErrorIds.UnknownName, b.Line, $"the template of `{keyword.Word}` reads `{name}`, which is no function or type of the file: a template reads no variable or member around its use (J7)");
+        }
+    }
+
+    /// <summary>
+    /// J11: a use of a keyword as an expression, its block read as <see cref="CheckExpansion"/> reads a use's, in a scope of its own: the
+    /// statements before the last as statements, and the last, the expression, against what the place around the use expects, its type
+    /// the use's (record section 9, Q4, Q11 (a)) and no constant, since the statements before it run where the use is evaluated (record
+    /// section 9, the owner, 2026-11-29, issue 667, comment 7253278614, Q1). A use whose statements end, a <c>return</c> among them, ends
+    /// the statement that holds it where that statement runs it on every path, in the forms <see cref="Runs"/> and <see cref="EndsAlways"/>
+    /// read (<see cref="CheckStatement"/>), as a block statement that
+    /// ends does (F3). An empty block, a use whose error the parser reported, is the error and reports nothing more (E1). A use of a
+    /// keyword with <c>into</c>, whose template ends in an expression, is <c>keyword-entry</c> at the use, as it adds to a list and has no
+    /// value (record section 9, Q35 (a), Q36 (a)), beside the declaration's <c>keyword-place</c> where that expression is a call with no
+    /// value (<see cref="RefuseEntriesWithoutValue"/>; the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line").
+    /// </summary>
+    private Typed CheckKeywordExpression(KeywordExpression k, KurzType? expected, bool keepCases, IReadOnlyList<KurzType>? given)
+    {
+        if (k.Entry is { } entry)
+        {
+            Report(ErrorIds.KeywordEntry, k.Line, Parser.EntryAsExpression(entry));
+            return Typed.Error;
+        }
+
+        var b = k.Expansion;
+        if (b.Statements is not [.., ExpressionStatement last])
+        {
+            return Typed.Error; // the parser reported the use's error (E1)
+        }
+
+        var keyword = b.Expands is { } word && keywordsByWord.TryGetValue(word, out var declared) ? declared
+            : throw new InvalidOperationException($"the use as an expression at line {k.Line} fills no keyword the checker read");
+
+        var refused = keywordsRefused.Contains(keyword.Word) || WithoutStd(k.Line, keyword);
+        var retry = false;
+        Action? restore = null;
+        if (refused)
+        {
+            Push(drops: true);
+        }
+        else
+        {
+            ReadsNoVariable(b, keyword);
+            BindTypeSlots(b);
+            restore = ReadSlots(b, keyword, slotsAroundUses.Count + 1); // the use is opened after this read (slotsAroundUses.Add)
+            retry = RetryUse(b, keyword);
+        }
+
+        var aroundSlots = leftOutSlots;
+        leftOutSlots = SlotsAround(keyword); // J7: as a use as a statement reads them (CheckExpansion)
+        slotsAroundUses.Add(aroundSlots);
+        PushScope();
+        PushNested(b.Statements);
+        blockDepth++;
+        var unreached = frame.Unreached;
+        var ends = false;
+        foreach (var s in b.Statements.SkipLast(1))
+        {
+            if ((s is VariableDeclaration { Slot: true } ? AroundUse(() => CheckStatement(s)) : CheckStatement(s)) == Flow.Ends)
+            {
+                ends = true;
+                frame.Unreached = true; // F3, N3: what follows it is never reached
+            }
+        }
+
+        var typed = CheckExpression(last.Expression, expected, keepCases, given);
+        leftOutSlots = aroundSlots;
+        slotsAroundUses.RemoveAt(slotsAroundUses.Count - 1);
+        UnbindTypeSlots(b);
+        frame.Unreached = unreached;
+        if (ends || EndsAlways(last.Expression))
+        {
+            usesThatEnd.Add(k);
+        }
+
+        blockDepth--;
+        PopNested();
+        PopScope();
+        restore?.Invoke();
+        if (retry)
+        {
+            Once();
+        }
+
+        if (refused)
+        {
+            Pop(commit: false);
+            return Typed.Error;
+        }
+
+        if (!typed.IsError && Types.IsVoid(typed.Type) && entries.Contains(k))
+        {
+            // J12: an entry is the template's value, so a template that ends in a call with no value is `keyword-place` at the declaration,
+            // once, with J11's text, as one that ends in a declaration or a loop is (record section 9, Q38 (a)), which the read of the
+            // template at its declaration reported where it read the call's type (RefuseEntriesWithoutValue); the entry reports nothing more (E1)
+            if (entriesWithoutValue.Add(keyword.Word))
+            {
+                Report(ErrorIds.KeywordPlace, keyword.Line, $"`{keyword.Word}` cannot stand as an expression: its template ends in no expression (Q11)");
+            }
+
+            return Typed.Error;
+        }
+
+        return typed.IsError ? Typed.Error : new Typed(typed.Type);
+    }
+
+    /// <summary>
+    /// J11, F3: the expressions a statement runs on every path, before what it does itself, of the statements this reads alone: an
+    /// expression statement's expression, a declaration's value, an assignment's target and value, and the condition of an <c>if</c> and of
+    /// a <c>while</c>. A <c>match</c>'s subject and a <c>for</c> loop's collection are not read (assumed: the build's reading, J11), so a use that ends
+    /// there leaves its statement completing.
+    /// </summary>
+    private static IEnumerable<Expression> Runs(Statement statement) => statement switch
+    {
+        ExpressionStatement e => [e.Expression],
+        VariableDeclaration { Value: { } value } => [value],
+        AssignOrDeclare a => [a.Value],
+        Assignment a => [a.Target, a.Value],
+        IfStatement i => [i.Condition],
+        WhileStatement w => [w.Condition],
+        _ => [],
+    };
+
+    /// <summary>
+    /// J11, F3: whether the expression runs, on every path through it, a use as an expression whose statements end, through these forms
+    /// alone: a parenthesis, the operand of a unary operator, both operands of a binary one, a conditional's condition, a call's callee
+    /// and arguments, a member's target and an index; never through what runs on some paths alone, the right side of <c>&amp;&amp;</c>,
+    /// <c>||</c> and <c>??</c>, the sides of a conditional, what a chain of <c>?.</c> or <c>?[</c> skips and a lambda's body. Any other form,
+    /// a list's items and a string's holes among them, is not read (assumed: the build's reading, J11), so a use that ends there leaves
+    /// it completing.
+    /// </summary>
+    private bool EndsAlways(Expression e) => e switch
+    {
+        KeywordExpression k => usesThatEnd.Contains(k),
+        ParenthesizedExpression p => EndsAlways(p.Inner),
+        UnaryExpression u => EndsAlways(u.Operand),
+        BinaryExpression { Operator: TokenKind.AmpersandAmpersand or TokenKind.BarBar or TokenKind.QuestionQuestion } b => EndsAlways(b.Left),
+        BinaryExpression b => EndsAlways(b.Left) || EndsAlways(b.Right),
+        ConditionalExpression c => EndsAlways(c.Condition),
+        CallExpression c => EndsAlways(c.Callee) || (!InChain(c) && c.Arguments.Any(a => EndsAlways(a.Value))),
+        MemberAccess m => EndsAlways(m.Target),
+        IndexExpression i => EndsAlways(i.Target) || (!i.Conditional && !InChain(i.Target) && EndsAlways(i.Index)),
+        _ => false,
+    };
+
+    /// <summary>
+    /// J12: each entry of a list keywords fill is a value the build computes (record section 9, Q34 (a)): what a parameter's default holds,
+    /// a literal, literals that T6 folds and a <c>data</c> value of such values (F12), and a lambda that captures nothing (the owner,
+    /// 2026-11-29, issue 667, Q41 asked again, "Capture-free lambda (Recommended)"); a use's expansion may name such a value first, as a
+    /// slot's binding does (J5; assumed: the build's reading). A <c>data</c> value whose type has fields of its body (D16) is such a value
+    /// where each initializer folds to a constant (<see cref="FoldBody"/>). Any other entry is <c>keyword-entry-value</c> at its use.
+    /// </summary>
+    private void CheckEntries(ListLiteral list)
+    {
+        foreach (var entry in list.Items.OfType<KeywordExpression>())
+        {
+            if (model.TryTypeOf(entry) is not { IsError: false } || BuildKnown(entry, new Dictionary<string, Constant?>(StringComparer.Ordinal)))
+            {
+                continue;
+            }
+
+            Report(ErrorIds.KeywordEntryValue, entry.Line, $"the entry this use of `{entry.Expansion.Expands}` adds needs code at run time: an entry is a value the build computes, a literal, a `data` value of such values or a lambda that captures nothing (J12, Q34)");
+        }
+    }
+
+    /// <summary>
+    /// J12: whether the build computes the value, with <paramref name="known"/> the names an expansion bound to such values before it, each
+    /// with its constant, or null for a value that is no constant of T6, a <c>data</c> value or a lambda.
+    /// </summary>
+    private bool BuildKnown(Expression value, Dictionary<string, Constant?> known)
+    {
+        if (model.TryTypeOf(value) is { Constant: not null })
+        {
+            return true;
+        }
+
+        switch (value)
+        {
+            case KeywordExpression { Expansion.Statements: [.., ExpressionStatement last] } k:
+                foreach (var s in k.Expansion.Statements.SkipLast(1))
+                {
+                    var (name, bound) = s switch
+                    {
+                        VariableDeclaration { Value: { } v } d => (d.Name, v),
+                        AssignOrDeclare a => (a.Name, a.Value),
+                        _ => (null, null),
+                    };
+                    if (name is null || !BuildKnown(bound!, known))
+                    {
+                        return false;
+                    }
+
+                    known[name] = ConstantOf(bound!, known);
+                }
+
+                return BuildKnown(last.Expression, known);
+            case NameExpression n:
+                return known.ContainsKey(n.Name);
+            case LambdaExpression l:
+                return model.LambdaOf(l).Captures.Count == 0;
+            case CallExpression c:
+                return model.TryCallOf(c) is { Kind: CallKind.DataNew } info && c.Arguments.All(a => BuildKnown(a.Value, known)) && FoldBody(c, info, known);
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>J12: the constant of T6 a value the build computes holds, through a name an expansion bound to one, or null.</summary>
+    private Constant? ConstantOf(Expression value, IReadOnlyDictionary<string, Constant?> known) =>
+        model.TryTypeOf(value)?.Constant ?? (value is NameExpression n ? known.GetValueOrDefault(n.Name) : null);
+
+    /// <summary>
+    /// J12, D16: whether the build computes the fields of the body of the <c>data</c> value <paramref name="c"/> makes, each initializer read
+    /// again with the constant of each field before it bound to the field's name, as a copy binds a constant parameter's name (T35), so that
+    /// T6 folds it as it folds literals, in the order the value computes them (§4, H4), and the constants recorded for the emitter (the
+    /// owner, 2026-12-02, issue 39, comment 7338240726, on comment 7328350851, "Lay out both as data"); a default its arguments leave to a slot is read as an
+    /// argument is (D11). An initializer that reads a field which holds no such constant, or that folds to none, needs code at run time
+    /// *(assumed: the build's readings, as Q34 (a) reads a call's value)*. The body of a generic <c>data</c> type is <c>not supported</c>
+    /// at its first member (D16, T19, a limit of this build, <see cref="DeclareDataBodies"/>), before an entry reaches this fold, and its test of
+    /// <c>IsGeneric</c> is a guard alone.
+    /// </summary>
+    private bool FoldBody(CallExpression c, CallInfo info, IReadOnlyDictionary<string, Constant?> known)
+    {
+        if (model.HasFoldedBody(c) || info.Result is not DataType type)
+        {
+            return true;
+        }
+
+        var symbol = type.Symbol;
+        var given = symbol.ConstructorFields;
+        var bound = new Dictionary<string, ConstantArgument>(StringComparer.Ordinal);
+        for (var slot = 0; slot < given.Count; slot++)
+        {
+            var argument = info.Binding.Select((s, i) => (s, i)).Where(p => p.s == slot).Select(p => c.Arguments[p.i].Value).FirstOrDefault();
+            var value = argument ?? symbol.DefaultOf(slot).Value;
+            if (argument is null && value is CallExpression made && model.TryCallOf(made) is not null && !BuildKnown(made, new Dictionary<string, Constant?>(StringComparer.Ordinal)))
+            {
+                return false; // D11: a default of the file that makes a `data` value whose body the build does not compute
+            }
+
+            if (value is not null && (argument is null ? model.TryTypeOf(value)?.Constant : ConstantOf(value, known)) is { } constant)
+            {
+                bound[given[slot].Name] = new ConstantArgument(given[slot].Type, AsField(constant, given[slot].Type));
+            }
+        }
+
+        var folded = new Dictionary<string, (Constant Value, KurzType Type)>(StringComparer.Ordinal);
+        foreach (var field in symbol.Chain.SelectMany(owner => symbol.Fields.Where(f => f.Body is not null && ReferenceEquals(symbol.Declaring(f), owner))))
+        {
+            if (symbol.IsGeneric || field.Body!.Value is not { } initializer || Folded(initializer, field.Type, bound, c.Line) is not { } constant)
+            {
+                return false;
+            }
+
+            folded[field.Name] = (constant.Value, constant.Of);
+            bound[field.Name] = new ConstantArgument(field.Type, AsField(constant.Value, field.Type));
+        }
+
+        model.RecordFoldedBody(c, folded);
+        return true;
+    }
+
+    /// <summary>J12: a constant given to a field, written again as a floating-point number where the field holds one, as an integer constant converts (T6).</summary>
+    private static Constant AsField(Constant constant, KurzType field) => constant is IntegerConstant i && Types.IsFloating(field) ? new RealConstant((double)i.Value) : constant;
+
+    /// <summary>
+    /// J12, D16: the constant of T6 a copy of the initializer folds to, read in a frame of its own whose names are the constants of
+    /// <paramref name="bound"/> alone, with what that reading reports dropped; null where it reports an error or folds to no constant.
+    /// </summary>
+    private ConstantArgument? Folded(Expression initializer, KurzType type, IReadOnlyDictionary<string, ConstantArgument> bound, int line)
+    {
+        var around = frame;
+        frame = new Frame { ReturnType = Types.Void, Line = line, Reserved = reservedTopLevel, Folding = bound };
+        Push(drops: true);
+        Typed typed;
+        try
+        {
+            PushScope();
+            typed = CheckExpression(SyntaxCopy.Copy(initializer, (_, _) => null), type);
+            PopScope();
+        }
+        finally
+        {
+            frame = around;
+        }
+
+        var clean = !Pop(commit: false).Any(d => d.IsError || d.IsNotSupported);
+        return clean && typed.Constant is { } constant ? new ConstantArgument(typed.IsError ? type : typed.Type, constant) : null;
     }
 
     /// <summary>
@@ -516,6 +1973,9 @@ public sealed partial class Checker
                     break;
                 case AssignOrDeclare a:
                     reservedTopLevel.Add(a.Name);
+                    break;
+                case Block { Parallel: true } p:
+                    CollectReserved(p.Statements); // Z2: the names its statements declare stand at the outermost level
                     break;
                 default:
                     break;
@@ -559,6 +2019,12 @@ public sealed partial class Checker
 
     private void DeclareType(TypeDeclaration d)
     {
+        if (d.Kind == TypeDeclarationKind.ImplBlock)
+        {
+            impls.Add(d); // section 4: an `impl` block declares no name, and is read once every class is resolved (DeclareImpls)
+            return;
+        }
+
         var clash = IsDeclaredName(d.Name);
         if (clash)
         {
@@ -580,9 +2046,30 @@ public sealed partial class Checker
             return;
         }
 
+        if (d.Kind == TypeDeclarationKind.Flags)
+        {
+            if ((d.Modifiers & Modifiers.Extern) != 0)
+            {
+                Report(ErrorIds.Syntax, d.Line, "`extern \"C\"` before a `flags` type is text no rule gives a meaning (D13, E4)");
+            }
+
+            if (!clash)
+            {
+                DeclareFlags(d);
+            }
+
+            return;
+        }
+
         if (d.Kind == TypeDeclarationKind.Class && !clash)
         {
             DeclareClass(d); // K1: chapter 7
+            return;
+        }
+
+        if (d.Kind == TypeDeclarationKind.Actor && !clash)
+        {
+            DeclareActor(d); // U1: chapter 19
             return;
         }
 
@@ -592,28 +2079,15 @@ public sealed partial class Checker
             return;
         }
 
+        if (d.Kind == TypeDeclarationKind.Union)
+        {
+            DeclareUnion(d, clash); // D22
+            return;
+        }
+
         if (d.Kind != TypeDeclarationKind.Data)
         {
-            if (clash)
-            {
-                return;
-            }
-
-            var what = d.Kind switch
-            {
-                TypeDeclarationKind.Class => "a class (chapter 7)",
-                TypeDeclarationKind.Interface => "an interface (K6, K10)",
-                _ => "a flags type (D13)",
-            };
-            NotSupported(d.Line, what);
-            unsupportedTypes.Add(d.Name);
-            unsupportedBases[d.Name] = d.Kind switch
-            {
-                TypeDeclarationKind.Class => "a class a data type names (chapter 7)",
-                TypeDeclarationKind.Interface => "an interface a data type names (K10)",
-                _ => "a flags type a data type names (D13)",
-            };
-            return;
+            return; // a class, an actor or an interface whose name was reported as `redeclared` above
         }
 
         if ((d.Modifiers & Modifiers.Extern) != 0)
@@ -644,12 +2118,25 @@ public sealed partial class Checker
             return;
         }
 
+        if ((d.Modifiers & Modifiers.Closed) != 0 && d.TypeParameters.Count > 0)
+        {
+            if (!clash)
+            {
+                // K21: no type derives from a generic `data` type (T19), so a `closed` one would have no value; the type is not read (E1)
+                NotSupported(d.Line, "`closed` on a `data` type with type parameters, from which no type derives (K21, T19)");
+                unsupportedTypes.Add(d.Name);
+                unsupportedBases[d.Name] = "a `closed` data type with type parameters, which a data type names (K21, T19)";
+            }
+
+            return;
+        }
+
         var symbol = new DataSymbol(d.Name, d);
         model.RecordDataType(d, symbol);
         foreach (var p in d.TypeParameters)
         {
             RefusePreludeTypeParameter(p);
-            symbol.TypeParameters.Add(new TypeParameterSymbol(p.Name, p.Line) { HasLimit = p.Limit is not null });
+            symbol.TypeParameters.Add(new TypeParameterSymbol(p.Name, p.Line));
         }
 
         if (clash)
@@ -755,6 +2242,139 @@ public sealed partial class Checker
     }
 
     /// <summary>
+    /// D13, D19: a <c>flags</c> type and its names in the order written; a name written twice is <c>redeclared</c>, as an enum's value is
+    /// (D20, V9), and one named <c>None</c>, which D17 gives every flags type, is <c>flags-number</c>. Their bits are read once every
+    /// function is declared (<see cref="CheckFlagsNumbers"/>).
+    /// </summary>
+    private void DeclareFlags(TypeDeclaration d)
+    {
+        var symbol = new FlagsSymbol(d.Name, d);
+        foreach (var flag in d.Values)
+        {
+            if (symbol.Names.Contains(flag.Name))
+            {
+                Report(ErrorIds.Redeclared, flag.Line, $"`{d.Name}` has a name `{flag.Name}` already (D13, V9)");
+                symbol.Refused = true;
+            }
+            else if (flag.Name == "None")
+            {
+                Report(ErrorIds.FlagsNumber, flag.Line, $"`None` is the set that holds nothing, which every flags type has, so no name of `{d.Name}` is `None` (D17, D19)");
+                symbol.Refused = true;
+            }
+            else
+            {
+                symbol.Names.Add(flag.Name);
+            }
+        }
+
+        flagsTypes[d.Name] = symbol;
+    }
+
+    /// <summary>
+    /// D19: the bit of each name of a flags type, 1, 2, 4 and so on in their order, or the number its declaration writes, a constant
+    /// expression of type <c>int</c> read as an enum's is (D18), written for every name or for none, as D20 says of an enum. A number that
+    /// is not one bit (0, 3, a negative one), a bit that two names write, a name without a number beside one with a number, a number that
+    /// is no constant, and more names than the 31 bits of an <c>int</c> below its sign, are <c>flags-number</c>; one past the range of an
+    /// <c>int</c> is <c>constant-overflow</c>, which its folding reports (T6, L10). The names are counted before their numbers are read,
+    /// so that a declaration of 32 names that numbers them all is <c>flags-number</c> at its 32nd name, as one that numbers none is, and
+    /// not <c>constant-overflow</c> at the number of that name (D19, the owner, 2026-11-11, "All as built"). A number that is no constant
+    /// is <c>flags-number</c> before its type is read, and a constant's type and range are read before its bit (D19, the owner,
+    /// 2026-11-11, "Constant first").
+    /// </summary>
+    private void CheckFlagsNumbers()
+    {
+        foreach (var symbol in flagsTypes.Values)
+        {
+            var flags = symbol.Declaration.Values.Where(v => symbol.Names.Contains(v.Name)).DistinctBy(v => v.Name).ToList();
+            if (flags.Count > 31)
+            {
+                Report(ErrorIds.FlagsNumber, flags[31].Line, $"`{symbol.Name}` has more than 31 names, and an `int` has 31 bits below its sign, one for each name (D19)");
+                symbol.Refused = true;
+                continue;
+            }
+
+            var numbered = flags.Where(v => v.Number is not null).ToList();
+            if (numbered.Count == 0)
+            {
+                if (!symbol.Refused)
+                {
+                    symbol.Bits.AddRange(flags.Select((_, i) => 1 << i));
+                }
+
+                continue;
+            }
+
+            frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = symbol.Line };
+            var bits = new List<(string Name, int Bit)>();
+            foreach (var flag in flags)
+            {
+                if (flag.Number is null)
+                {
+                    Report(ErrorIds.FlagsNumber, flag.Line, $"`{flag.Name}` has no number, and `{numbered[0].Name}` has one: number every name or none (D19, as D20 says of an enum)");
+                    symbol.Refused = true;
+                    continue;
+                }
+
+                var reading = readingConstant;
+                readingConstant = true;
+                var typed = CheckExpression(flag.Number, Types.Int);
+                readingConstant = reading;
+                if (typed.IsError)
+                {
+                    symbol.Refused = true;
+                    continue;
+                }
+
+                if (typed.Constant is null)
+                {
+                    // the constant before the type, as D20 reads an enum's (D19, the owner, 2026-11-11, "Constant first"); the text says
+                    // what is wrong, then the rule (the owner, 2026-11-11, issue 452, "'is no constant', both")
+                    Report(ErrorIds.FlagsNumber, flag.Number.Line, $"the number of `{flag.Name}` is no constant: a name's number is a constant expression of type `int`, a literal or literals that T6 folds (D19)");
+                    symbol.Refused = true;
+                    continue;
+                }
+
+                if (!Types.Assignable(typed.Type, Types.Int))
+                {
+                    ReportMismatch(typed.Type, Types.Int, flag.Number.Line, $"the number of `{flag.Name}` is {Types.A(typed.Type)} where an `int` is required", "D19");
+                    symbol.Refused = true;
+                    continue;
+                }
+
+                if (typed.Constant is not IntegerConstant number)
+                {
+                    // a constant of a type an `int` holds is an integer wherever T6 folds it: no program reaches this
+                    Report(ErrorIds.FlagsNumber, flag.Number.Line, $"the number of `{flag.Name}` is a constant expression of type `int`: a literal, or literals that T6 folds (D19)");
+                    symbol.Refused = true;
+                    continue;
+                }
+
+                if (number.Value <= 0 || !number.Value.IsPowerOfTwo)
+                {
+                    Report(ErrorIds.FlagsNumber, flag.Number.Line, $"the number of `{flag.Name}` is {number.Value}, which is not one bit: a name's number is 1, 2, 4 and so on (D19)");
+                    symbol.Refused = true;
+                    continue;
+                }
+
+                var first = bits.FindIndex(b => b.Bit == (int)number.Value);
+                if (first >= 0)
+                {
+                    Report(ErrorIds.FlagsNumber, flag.Number.Line, $"`{flag.Name}` has the bit {number.Value} that `{bits[first].Name}` has: each name has a bit of its own (D19)");
+                    symbol.Refused = true;
+                    continue;
+                }
+
+                bits.Add((flag.Name, (int)number.Value));
+            }
+
+            if (!symbol.Refused)
+            {
+                symbol.Bits.AddRange(bits.Select(b => b.Bit));
+            }
+        }
+    }
+
+    /// <summary>
     /// D18, D20: the numbers of the enums, each a constant expression of type <c>int</c>, written for every value or for none, no two
     /// alike, as Rust refuses a number given twice (E0081); a number that is not a constant is <c>enum-number</c> (section 4, an
     /// assumption there), and one past the range of an <c>int</c> <c>constant-overflow</c>, which its folding reports (T6, L10).
@@ -794,7 +2414,9 @@ public sealed partial class Checker
 
                 if (typed.Constant is null)
                 {
-                    Report(ErrorIds.EnumNumber, value.Number.Line, $"the number of `{value.Name}` is a constant expression of type `int`: a literal, or literals that T6 folds (D20)");
+                    // the text says what is wrong, then the rule, as a flags name's does (the owner, 2026-11-11, issue 452, "'is no
+                    // constant', both")
+                    Report(ErrorIds.EnumNumber, value.Number.Line, $"the number of `{value.Name}` is no constant: a name's number is a constant expression of type `int`, a literal or literals that T6 folds (D20)");
                     symbol.Refused = true;
                     continue;
                 }
@@ -929,14 +2551,6 @@ public sealed partial class Checker
         symbol.Resolved = true;
         var d = symbol.Declaration;
         typeContext = symbol.TypeParameters;
-        foreach (var p in d.TypeParameters)
-        {
-            if (p.Limit is not null)
-            {
-                NotSupported(p.Line, "the limit of a type parameter (T19)"); // not resolved: the one diagnostic of the construct (E1)
-            }
-        }
-
         // D6 gives a data type one base, the data type among the bases wherever it stands; a second one is text no rule gives a
         // meaning (E4); what the checker does not read among them left the type unread before (RefuseUnreadBases), unless the
         // type is a redeclared one, whose bases report it here
@@ -1001,6 +2615,11 @@ public sealed partial class Checker
 
         foreach (var p in d.PrimaryConstructor ?? [])
         {
+            if (p.Move)
+            {
+                NotSupported(p.Line, "`move` before a field of a primary constructor, which section 6 writes before a parameter (U12)");
+            }
+
             if (p.Mut)
             {
                 Report(ErrorIds.Syntax, p.Line, $"`mut` on the field `{p.Name}` of a data type has no meaning: the variable that holds the value decides (D4)");
@@ -1025,11 +2644,9 @@ public sealed partial class Checker
             symbol.Fields.Add(new FieldSymbol(p.Name, type, p.Default is not null, p.Mut, p.Line)); // kept, so that the constructor's arity stays what is written
         }
 
-        if (d.Members is { Count: > 0 } members)
+        if (d.Members is { Count: > 0 } && !refusedTypes.Contains(symbol))
         {
-            // its members are not declared: a member that is no field, of a value of the type or of one derived from it, or after the
-            // type's name, is `not supported` where it is used (MemberOf, CheckMember), so nothing more is reported (E1)
-            NotSupported(members[0].Line, "the body of a data type (D16)");
+            dataBodies.Add(symbol); // D16: declared once every base is known (DeclareDataBodies)
         }
 
         typeContext = null;
@@ -1066,7 +2683,7 @@ public sealed partial class Checker
                         return Types.Error;
                     }
 
-                    return parameters.Any(Types.IsError) || Types.IsError(result) ? Types.Error : new FunctionType(parameters, result);
+                    return parameters.Any(Types.IsError) || Types.IsError(result) ? Types.Error : new FunctionType(parameters, result, f.Moves);
                 }
 
             case WeakType w:
@@ -1089,6 +2706,11 @@ public sealed partial class Checker
         if (n.Name.Contains('.'))
         {
             return ResolveDotted(n); // T33: `f.Type`
+        }
+
+        if (n.TypeArguments.Count == 0 && typeSlots.TryGetValue(n.Name, out var slotType))
+        {
+            return slotType; // J5: in the block a use fills, the type its type slot took (BindTypeSlots)
         }
 
         if (Types.ByName.TryGetValue(n.Name, out var primitive))
@@ -1141,6 +2763,28 @@ public sealed partial class Checker
             }
 
             return Types.IsError(key) || Types.IsError(value) ? Types.Error : MapOf(key, value, n.Line);
+        }
+
+        if (n.Name == "Command")
+        {
+            if (n.TypeArguments.Count > 0)
+            {
+                Report(ErrorIds.Syntax, n.Line, "`Command` takes no type arguments (S17, T17)");
+                return Types.Error;
+            }
+
+            return Types.Command;
+        }
+
+        if (n.Name == "ChildProcess")
+        {
+            if (n.TypeArguments.Count > 0)
+            {
+                Report(ErrorIds.Syntax, n.Line, "`ChildProcess` takes no type arguments (S19, T17)");
+                return Types.Error;
+            }
+
+            return Types.ChildProcess;
         }
 
         if (n.Name is "File" or "TcpListener" or "TcpStream")
@@ -1213,18 +2857,36 @@ public sealed partial class Checker
                 return Types.Error;
             }
 
-            return arguments.Any(Types.IsError) ? Types.Error : new DataType(data, arguments);
+            if (arguments.Any(Types.IsError))
+            {
+                return Types.Error;
+            }
+
+            // T19: the limits at every use that names the type with its arguments, never implied by a signature (Q7 and Q16 of issue
+            // 605, comment 7051071380)
+            if (Unmet(data.TypeParameters.Zip(arguments)) is { } unmet)
+            {
+                ReportUnmet(unmet, n.Line, data.Name);
+                return Types.Error;
+            }
+
+            return new DataType(data, arguments);
         }
 
         if (classes.TryGetValue(n.Name, out var classSymbol))
         {
+            if (classSymbol.IsGeneric)
+            {
+                return ResolveGenericClass(n, classSymbol);
+            }
+
             if (n.TypeArguments.Count > 0)
             {
                 Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (K1, T19)");
                 return Types.Error;
             }
 
-            return new ClassType(classSymbol); // K1
+            return classSymbol.IsActor ? new ActorType(classSymbol) : new ClassType(classSymbol); // U1, K1
         }
 
         if (interfaces.TryGetValue(n.Name, out var face))
@@ -1249,6 +2911,33 @@ public sealed partial class Checker
             return new EnumType(enumSymbol);
         }
 
+        if (flagsTypes.TryGetValue(n.Name, out var flagsSymbol))
+        {
+            if (n.TypeArguments.Count > 0)
+            {
+                Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (D13, T19)");
+                return Types.Error;
+            }
+
+            return new FlagsType(flagsSymbol);
+        }
+
+        if (unions.TryGetValue(n.Name, out var union))
+        {
+            if (union.Refused)
+            {
+                return Types.Error; // D22: a union whose declaration was refused carries no error of its own, its type arguments none (E1)
+            }
+
+            if (n.TypeArguments.Count > 0)
+            {
+                Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes no type arguments (D22, T19)");
+                return Types.Error;
+            }
+
+            return union.Type; // D22
+        }
+
         if (IsUnreadType(n.Name))
         {
             return Types.Error;
@@ -1259,13 +2948,48 @@ public sealed partial class Checker
             return vector; // R18, where no declaration gives the name
         }
 
-        if (UnreadProcessName(n.Name, n.Line) || UnreadRegexName(n.Name, n.Line))
+        if (ResolveAtomic(n) is { } atomic)
         {
-            return Types.Error;
+            return atomic; // R19, where no declaration gives the name
         }
 
         Report(ErrorIds.UnknownName, n.Line, $"no type named `{n.Name}` is visible here (V10)");
         return Types.Error;
+    }
+
+    /// <summary>
+    /// T19, K1, U1: a generic class or actor named as a type, read as a generic data type is (the owner, 2026-12-04, issue 519, comment
+    /// 7406725057, GA2): with as many type arguments as it has type parameters, each meeting its limits at the use, else the error a data
+    /// type's name gives; its type is that of its instance for those arguments (<see cref="ClassSymbol.Instance"/>).
+    /// </summary>
+    private KurzType ResolveGenericClass(NamedType n, ClassSymbol symbol)
+    {
+        if (n.TypeArguments.Count == 0)
+        {
+            Report(ErrorIds.CannotInfer, n.Line, $"`{n.Name}` takes {symbol.TypeParameters.Count} type arguments, and a type names them (T19, T27)");
+            return Types.Error;
+        }
+
+        if (n.TypeArguments.Count != symbol.TypeParameters.Count)
+        {
+            Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` takes {symbol.TypeParameters.Count} type arguments (T19)");
+            return Types.Error;
+        }
+
+        var arguments = n.TypeArguments.Select(t => ResolveTypeArgument(t, $"`{n.Name}`")).ToList();
+        if (WeakUnread(n.Line, $"a type argument of {(symbol.IsActor ? "an actor" : "a class")}", [.. arguments]) || arguments.Any(Types.IsError))
+        {
+            return Types.Error;
+        }
+
+        if (Unmet(symbol.TypeParameters.Zip(arguments)) is { } unmet)
+        {
+            ReportUnmet(unmet, n.Line, symbol.Name);
+            return Types.Error;
+        }
+
+        var instance = symbol.Instance(arguments);
+        return symbol.IsActor ? new ActorType(instance) : new ClassType(instance);
     }
 
     /// <summary>
@@ -1322,10 +3046,10 @@ public sealed partial class Checker
         foreach (var p in d.TypeParameters)
         {
             RefusePreludeTypeParameter(p);
-            symbol.TypeParameters.Add(new TypeParameterSymbol(p.Name, p.Line) { HasLimit = p.Limit is not null, HasDefault = p.Default is not null });
+            symbol.TypeParameters.Add(new TypeParameterSymbol(p.Name, p.Line) { HasDefault = p.Default is not null });
         }
 
-        if (dataTypes.ContainsKey(d.Name) || classes.ContainsKey(d.Name) || interfaces.ContainsKey(d.Name) || enums.ContainsKey(d.Name) || unsupportedTypes.Contains(d.Name) || IsBuiltInName(d.Name) || IsProcessName(d.Name) || IsRegexName(d.Name) || cFunctions.ContainsKey(d.Name) || stateNames.Contains(d.Name))
+        if (dataTypes.ContainsKey(d.Name) || classes.ContainsKey(d.Name) || interfaces.ContainsKey(d.Name) || enums.ContainsKey(d.Name) || flagsTypes.ContainsKey(d.Name) || unsupportedTypes.Contains(d.Name) || IsBuiltInName(d.Name) || IsProcessName(d.Name) || cFunctions.ContainsKey(d.Name) || stateNames.Contains(d.Name))
         {
             Report(ErrorIds.Redeclared, d.Line, Redeclared(d.Name)); // a C declaration's among them, which has one name (R16)
             refused.Add(symbol); // its signature, defaults and body are checked all the same
@@ -1348,11 +3072,7 @@ public sealed partial class Checker
         typeContext = symbol.TypeParameters;
         foreach (var (p, parameter) in d.TypeParameters.Zip(symbol.TypeParameters))
         {
-            if (p.Limit is not null)
-            {
-                NotSupported(p.Line, "the limit of a type parameter (T19)"); // not resolved: the one diagnostic of the construct (E1)
-            }
-
+            ResolveLimits(p, parameter);
             if (p.Constant is not null)
             {
                 parameter.Constant = ResolveConstantParameter(symbol, p);
@@ -1378,6 +3098,117 @@ public sealed partial class Checker
         if (symbol.TakesC && !modifiedFunctions.Contains(symbol))
         {
             CheckCSignature(symbol, d); // R12, R16
+        }
+    }
+
+    /// <summary>
+    /// T19: the interfaces and the class the limits of a type parameter name, read with the type parameters of its declaration in scope
+    /// (the owner's answers of 2026-11-20 on issue 605, comment 7051071380). A limit names an interface or a class that can have derived
+    /// classes, which every class but an actor can (K6, U1; Q5); any other type, a data type, an enum, a number type, a type parameter,
+    /// a union and a function type among them, is <c>limit-not-interface</c> (Q6), the union and the function type that the parser reads
+    /// there as a reading of Q6; a limit named twice in one list is <c>syntax</c> (Q19). A second class, and a class after an interface,
+    /// are <c>not supported</c>, as a reading of the build, as a class's second base and its base after an interface are (K6, K7). A
+    /// generic interface as a limit, which Q15 lets stand, is <c>not supported</c>. Each limit that is not read leaves the parameter with
+    /// a limit unread, whose members and arguments report nothing more (E1).
+    /// </summary>
+    private void ResolveLimits(TypeParameter p, TypeParameterSymbol parameter)
+    {
+        foreach (var limit in p.Limits)
+        {
+            if (limit is NamedType { } n && genericInterfaces.Contains(n.Name))
+            {
+                NotSupported(limit.Line, "a generic interface as a limit (Q15 of issue 605, T19)");
+                parameter.LimitUnread = true;
+                continue;
+            }
+
+            if (limit is NamedType { Name: CrossesLimit, TypeArguments.Count: 0 })
+            {
+                CrossesAmongLimits(limit, p, parameter);
+                continue;
+            }
+
+            if (limit is NamedType { TypeArguments.Count: 0 } bare && classes.TryGetValue(bare.Name, out var unwritten) && unwritten.IsGeneric)
+            {
+                // T19: the generic class by its name alone, as with its type arguments written (assumed: the build's reading)
+                NotSupported(limit.Line, $"the generic class `{unwritten.Name}` as a limit (T19)");
+                parameter.LimitUnread = true;
+                continue;
+            }
+
+            var type = Resolve(limit);
+            if (Types.IsError(type))
+            {
+                parameter.LimitUnread = true; // its diagnostic is reported (E1)
+            }
+            else if (type is InterfaceType face)
+            {
+                if (parameter.Limits.Contains(face.Symbol))
+                {
+                    Report(ErrorIds.Syntax, limit.Line, $"`{face.Symbol.Name}` is named twice among the limits of `{p.Name}` (T19)");
+                }
+                else
+                {
+                    parameter.Limits.Add(face.Symbol);
+                }
+            }
+            else if (type is ClassType { Symbol: var generic } && (generic.IsGeneric || generic.Generic is not null))
+            {
+                // T19: a generic class, of which no class derives (K6), as a limit, which no answer reaches (the owner, 2026-12-04, issue
+                // 519, comment 7406725057) (assumed: the build's reading)
+                NotSupported(limit.Line, $"the generic class `{generic.Declared.Name}` as a limit (T19)");
+                parameter.LimitUnread = true;
+            }
+            else if (type is ClassType { Symbol: var named })
+            {
+                if (ReferenceEquals(parameter.ClassLimit, named))
+                {
+                    Report(ErrorIds.Syntax, limit.Line, $"`{named.Name}` is named twice among the limits of `{p.Name}` (T19)");
+                }
+                else if (parameter.ClassLimit is not null || parameter.Limits.Count > 0)
+                {
+                    NotSupported(limit.Line, parameter.ClassLimit is not null
+                        ? $"a second class, `{named.Name}`, among the limits of `{p.Name}` (T19)"
+                        : $"the class `{named.Name}` after an interface among the limits of `{p.Name}` (T19)");
+                    parameter.LimitUnread = true;
+                }
+                else
+                {
+                    parameter.ClassLimit = named;
+                }
+            }
+            else
+            {
+                Report(ErrorIds.LimitNotInterface, limit.Line, $"`{type.Text}` is neither an interface nor a class that can have derived classes, which a limit names (T19)");
+                parameter.LimitUnread = true;
+            }
+        }
+    }
+
+    /// <summary>The name of the limit of the prelude that a type meets by crossing into an actor with no word (U1, T19).</summary>
+    private const string CrossesLimit = "Crosses";
+
+    /// <summary>
+    /// U1, T19 (the owner, 2026-12-04, issue 519, comment 7406725057, GA3): <c>Crosses</c> among the limits of a type parameter, a limit of
+    /// the prelude that is no interface, met by a type's structure (<see cref="MeetsCrosses"/>), which <c>limit-not-interface</c> lets pass
+    /// and <c>+</c> joins to the others; named twice in one list it is <c>syntax</c>, as an interface is (Q19). Where the program declares a
+    /// type of that name, or a type parameter in scope has it, the limit is <c>not supported</c> <i>(assumed: the build's reading)</i>.
+    /// </summary>
+    private void CrossesAmongLimits(TypeSyntax limit, TypeParameter p, TypeParameterSymbol parameter)
+    {
+        if (dataTypes.ContainsKey(CrossesLimit) || classes.ContainsKey(CrossesLimit) || interfaces.ContainsKey(CrossesLimit) || enums.ContainsKey(CrossesLimit)
+            || flagsTypes.ContainsKey(CrossesLimit) || unions.ContainsKey(CrossesLimit) || unsupportedTypes.Contains(CrossesLimit) || TypeParameter(CrossesLimit) is not null)
+        {
+            NotSupported(limit.Line, $"the limit `{CrossesLimit}` of `{p.Name}` beside a type of the program of that name (U1, T19)");
+            parameter.LimitUnread = true;
+        }
+        else if (parameter.Crosses)
+        {
+            Report(ErrorIds.Syntax, limit.Line, $"`{CrossesLimit}` is named twice among the limits of `{p.Name}` (T19)");
+        }
+        else
+        {
+            parameter.Crosses = true;
         }
     }
 
@@ -1424,7 +3255,12 @@ public sealed partial class Checker
                 Report(ErrorIds.Redeclared, p.Line, $"the parameter `{p.Name}` is declared already (V9)");
             }
 
-            symbol.Parameters.Add(new ParameterSymbol(p.Name, type, p.Mut, p.Default is not null, p.Line));
+            if (p.Move && (d.Modifiers & Modifiers.Naked) != 0)
+            {
+                NotSupported(p.Line, "`move` before a parameter of a `naked` function (U12, R12)");
+            }
+
+            symbol.Parameters.Add(new ParameterSymbol(p.Name, type, p.Mut, p.Default is not null, p.Line, p.Move));
         }
     }
 
@@ -1475,6 +3311,9 @@ public sealed partial class Checker
     /// <summary>O10: a function whose success case is <c>void</c> needs no <c>return</c> with a value.</summary>
     private static bool SuccessIsVoid(KurzType type) => type is VoidType || type is UnionType { Cases: [VoidType, ..] };
 
+    /// <summary>F3: a result a bare <c>return</c> gives, <c>void</c> or a union with a <c>void</c> case, the success or another (issue 641).</summary>
+    private static bool HoldsVoid(KurzType type) => type is VoidType || (type is UnionType u && u.Cases.Any(c => c is VoidType));
+
     /// <summary>F12 names the parameters only: the type parameters are matched by their position, and their count makes no difference.</summary>
     private static bool SameParameters(FunctionSymbol a, FunctionSymbol b)
     {
@@ -1519,7 +3358,8 @@ public sealed partial class Checker
         {
             frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = d.Line, TypeParameters = d.TypeParameters };
             var written = d.Declaration.PrimaryConstructor ?? [];
-            var own = d.Fields.Skip(d.Fields.Count - written.Count); // the type's own fields follow the base's, one per written parameter (D7)
+            var given = d.ConstructorFields;
+            var own = given.Skip(given.Count - written.Count); // the type's own fields follow the base's, one per written parameter (D7), and those of its body follow them (D16)
             foreach (var (p, field) in written.Zip(own))
             {
                 if (p.Default is not null)
@@ -1586,6 +3426,11 @@ public sealed partial class Checker
         var d = f.Declaration!;
         if ((d.Modifiers & Modifiers.Naked) != 0)
         {
+            if (d.Contracts is [var first, ..])
+            {
+                NotSupported(first.Line, "a contract on a `naked` function, whose body is the function's every instruction (I4, R12)");
+            }
+
             CheckNakedBody(f); // R12
             return;
         }
@@ -1593,9 +3438,11 @@ public sealed partial class Checker
         frame = new Frame { ReturnType = f.ReturnType, Line = d.Line, TypeParameters = f.TypeParameters, Reserved = reservedTopLevel, Copy = copies.GetValueOrDefault(f) };
         foreach (var (p, node) in f.Parameters.Zip(d.Parameters))
         {
-            DeclareParameter(p.Name, p.Type, p.Mut, p.Line, node);
+            DeclareParameter(p.Name, p.Type, p.Mut, p.Line, node, p.Move);
         }
 
+        ViewParameters(f);
+        CheckContracts(f, d); // I1 to I3
         var returnType = f.ReturnType;
         if (d.ExpressionBody is not null)
         {
@@ -1671,25 +3518,38 @@ public sealed partial class Checker
         return e;
     }
 
-    private VariableSymbol DeclareParameter(string name, KurzType type, bool mut, int line, Parameter node)
+    private VariableSymbol DeclareParameter(string name, KurzType type, bool mut, int line, Parameter node, bool move = false)
     {
         if (frame.Reserved is not null && frame.Reserved.Contains(name))
         {
             Report(ErrorIds.Redeclared, line, $"`{name}` is a top-level variable, whose name a top-level function cannot declare (F16)");
+        }
+        else if (declaredNames.TryGetValue(name, out var declaredName) && !IsMemberName(name) && !Making(name))
+        {
+            Report(ErrorIds.Redeclared, line, DeclaredNameTaken(declaredName)); // J17, F16
+        }
+        else if (caches.TryGetValue(name, out var cache) && !IsMemberName(name))
+        {
+            Report(ErrorIds.Redeclared, line, CacheTaken(cache)); // J16, F16
         }
         else if (IsTypeParameterName(name))
         {
             Report(ErrorIds.Redeclared, line, TypeParameterClash(name));
             type = Types.Error; // T33, E1: the refused parameter stands with no type, and its name reads it in a copy, so that `T.Make`, `T.Fields` and `T.Kind` report nothing more
         }
-        else if (Lookup(name).Variable is not null || IsDeclaredName(name))
+        else if (MetByDeclaration(name) is not null || IsDeclaredName(name))
         {
             Report(ErrorIds.Redeclared, line, $"`{name}` is visible already (V9)"); // a function's, a type's or `print`'s name, as for a local
         }
 
-        var symbol = new VariableSymbol(name, type, mut, VariableKind.Parameter, line);
+        var symbol = new VariableSymbol(name, type, mut, VariableKind.Parameter, line) { Move = move };
         frame.Scope.Variables[name] = symbol;
         model.RecordDeclaration(node, symbol);
+        if (move)
+        {
+            BindRegion(symbol, null, node); // section 6: a parameter written `move` starts a region of its own, the function's to send
+        }
+
         return symbol;
     }
 
@@ -1741,18 +3601,19 @@ public sealed partial class Checker
 
     /// <summary>V9's reading: a function's and a type's name is visible in the whole file (F6), and so are the built-in names.</summary>
     private bool IsDeclaredName(string name) =>
-        functions.ContainsKey(name) || dataTypes.ContainsKey(name) || classes.ContainsKey(name) || interfaces.ContainsKey(name) || enums.ContainsKey(name) || cFunctions.ContainsKey(name) || stateNames.Contains(name) || IsUnreadName(name) || IsBuiltInName(name) || IsProcessName(name) || IsRegexName(name)
+        functions.ContainsKey(name) || dataTypes.ContainsKey(name) || classes.ContainsKey(name) || interfaces.ContainsKey(name) || enums.ContainsKey(name) || flagsTypes.ContainsKey(name) || unions.ContainsKey(name) || cFunctions.ContainsKey(name) || stateNames.Contains(name) || IsUnreadName(name) || IsBuiltInName(name) || IsProcessName(name)
+        || (declaredNames.ContainsKey(name) && !Making(name)) // J17: a name a use at the top level declares, which every function reads, but in the code that makes it
         || IsMemberName(name); // K7: inside a method, its class's fields and methods are visible, and no declaration hides them (V9)
 
     /// <summary>
-    /// The names the reference gives: <c>print</c> (A1), the built-in types (T2, L19), <c>List</c>, <c>Map</c> and <c>Bytes</c>
-    /// (M9), the types of files and sockets and their functions (S2, S8, S9), <c>Environment</c> (S13, S14), the hashes' (H1 to H4),
+    /// The names the reference gives: <c>print</c> (A1) and <c>eprint</c> (A17), the built-in types (T2, L19), <c>List</c>, <c>Map</c> and <c>Bytes</c>
+    /// (M9), the types of files and sockets and their functions (S2, S8, S9), <c>Environment</c> (S13, S14), <c>Stdin</c> (S22), the hashes' (H1 to H4),
     /// <c>X86</c>, <c>Arm</c>, <c>Vector128</c> and <c>Vector256</c>, which a file's own declaration cannot take, as it cannot take
-    /// <c>Environment</c> (R18, the owner, 2026-11-01), <c>Hint</c> (F18), and <c>Log</c> (P1).
+    /// <c>Environment</c> (R18, the owner, 2026-11-01), <c>Hint</c> (F18), <c>Log</c> (P1), and the atomic types and <c>Fence</c> (R19).
     /// </summary>
     private static bool IsBuiltInName(string name) =>
-        name == "print" || Types.ByName.ContainsKey(name) || name is "List" or "Map" or "Bytes" or "File" or "Directory" or "TcpListener" or "TcpStream" or "Environment" or "Log" || IsHashName(name)
-        || name is "X86" or "Arm" or "Vector128" or "Vector256" or "Hint";
+        name is "print" or "eprint" || Types.ByName.ContainsKey(name) || name is "List" or "Map" or "Bytes" or "File" or "Directory" or "TcpListener" or "TcpStream" or "Environment" or "Stdin" or "Log" || IsHashName(name)
+        || name is "X86" or "Arm" or "Vector128" or "Vector256" or "Hint" || IsAtomicBuiltIn(name);
 
     /// <summary>
     /// V9: the text of a type's or a function's declaration whose name is declared already; where a type every file sees has the name,
@@ -1765,7 +3626,7 @@ public sealed partial class Checker
         : $"the name `{name}` is declared already (V9)";
 
     /// <summary>The rule that declares each type of <see cref="BuiltInTypes"/>, which a file's own declaration of its name cites.</summary>
-    private static readonly Dictionary<string, string> BuiltInTypeRules = new() { ["InvalidUtf8"] = "T15", ["Invalid"] = "D18", ["IoKind"] = "S1", ["IoError"] = "S1", ["EnvKind"] = "S14", ["EnvError"] = "S14", ["Entry"] = "C6", ["ParseKind"] = "X7", ["ParseError"] = "X7", ["HexKind"] = "H7", ["HexError"] = "H7", ["TypeKind"] = "T33" };
+    private static readonly Dictionary<string, string> BuiltInTypeRules = new() { ["InvalidUtf8"] = "T15", ["Invalid"] = "D18", ["IoKind"] = "S1", ["IoError"] = "S1", ["EnvKind"] = "S14", ["EnvError"] = "S14", ["Entry"] = "C6", ["ParseKind"] = "X7", ["ParseError"] = "X7", ["HexKind"] = "H7", ["HexError"] = "H7", ["TypeKind"] = "T33", ["Stdio"] = "S17", ["ExitStatus"] = "S18", ["ProcessOutput"] = "S18", ["ExitError"] = "S18", ["MemoryOrder"] = "R19", ["NotExchanged"] = "R19" };
 
     /// <summary>
     /// The types every file sees without declaring them: <c>InvalidUtf8</c>, the case of <c>string.FromUtf8</c> that is not a string
@@ -1781,7 +3642,9 @@ public sealed partial class Checker
     /// type's <c>Parse</c> that is no number (X7), and <c>HexError</c> with its <c>HexKind</c>, the case of <c>Hex.Decode</c> that gives no
     /// bytes (H7; section 12, the owner, 2026-10-31, "Without input"), and <c>TypeKind</c>, the kind of a type that generic code reads
     /// (T33; section 4, assumed with the owner's answer "Kinds + parts" of 2026-11-01), a value for each built-in type named as the
-    /// type and one for each other kind.
+    /// type and one for each other kind, and <c>MemoryOrder</c>, Rust's five orders of an atomic operation, named as C++'s <c>std::memory_order</c>, with <c>NotExchanged</c>, the
+    /// case of a compare-exchange that stored nothing, which carries the value the word held (R19; section 6, the owner, 2026-11-17,
+    /// #519, comment 6946657505, answer 1, "Rust's set", the case and its name assumed there; the order's name, comment 6948910734, Q7).
     /// </summary>
     private static readonly ProgramSyntax BuiltInTypes = BuiltIn(
         SourceText.FromString(
@@ -1804,10 +3667,16 @@ public sealed partial class Checker
             data ParseError(ParseKind Kind)
             enum HexKind { OddLength, InvalidDigit }
             data HexError(HexKind Kind, int At)
+            enum Stdio { Inherit, Piped, Null }
+            data ExitStatus(int Code, int? Signal, bool Success)
+            data ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)
+            data ExitError(string Program, ProcessOutput Output)
             enum TypeKind {
                 SByte, Byte, Short, UShort, Int, UInt, Long, ULong, Float, Double, Decimal, Bool, String, Char, Duration, Timestamp,
                 LongDuration, LongTimestamp, Instant, List, Map, Nullable, Data, Enum, Union, Class, Interface, Function, Pointer
             }
+            enum MemoryOrder { Relaxed, Release, Acquire, AcqRel, SeqCst }
+            data NotExchanged<T>(T Value)
             """));
 
     /// <summary>The tree of the built-in types, which reads clean and holds type declarations alone, or the compiler's defect.</summary>
@@ -1828,15 +3697,20 @@ public sealed partial class Checker
         if (frame.Scope.Variables.Count > 0)
         {
             frame.Known = Unweak(frame.Known); // N9: the end of a block that declares a variable lets go of counts, which can free a `weak` target
+            EndRegions(frame.Scope);
         }
 
         frame.Scope = frame.Scope.Parent!;
     }
 
-    /// <summary>V5: a variable never read, at its declaration; a parameter, a loop variable and a binding are exempt (V13).</summary>
+    /// <summary>
+    /// V5: a variable never read, at its declaration; a parameter, a loop variable and a binding are exempt (V13), and so is the variable an
+    /// expression slot of a keyword's use is bound to (J5), whatever groups the use leaves out (record section 9, the owner, 2026-12-02,
+    /// issue 39, comment 7352165437, "No error at the use").
+    /// </summary>
     private void ReportUnused(Scope scope)
     {
-        foreach (var v in scope.Variables.Values.Where(v => v.Kind == VariableKind.Local && !v.Read && !Types.IsError(v.Type)).OrderBy(v => v.Line))
+        foreach (var v in scope.Variables.Values.Where(v => v.Kind == VariableKind.Local && !v.Read && !v.Slot && !Types.IsError(v.Type) && !(readByUse?.Contains(v.Name) ?? false) && !Making(v.Name)).OrderBy(v => v.Line))
         {
             Report(ErrorIds.UnusedVariable, v.Line, $"`{v.Name}` is never read (V5)");
         }
@@ -1844,7 +3718,7 @@ public sealed partial class Checker
 
     private void Declare(string name, KurzType type, bool mut, VariableKind kind, int line, object node)
     {
-        var symbol = new VariableSymbol(name, type, mut, kind, line);
+        var symbol = new VariableSymbol(name, type, mut, kind, line) { Slot = node is VariableDeclaration { Slot: true } };
         frame.Scope.Variables[name] = symbol;
         declared.Add(symbol);
         model.RecordDeclaration(node, symbol);
@@ -1878,24 +3752,49 @@ public sealed partial class Checker
             return true;
         }
 
+        if (declaredNames.TryGetValue(name, out var declaredName) && !IsMemberName(name) && !Making(name))
+        {
+            Report(ErrorIds.Redeclared, line, DeclaredNameTaken(declaredName)); // J17, F16
+            return true;
+        }
+
+        if (caches.TryGetValue(name, out var cache) && !IsMemberName(name))
+        {
+            Report(ErrorIds.Redeclared, line, CacheTaken(cache)); // J16, F16
+            return true;
+        }
+
         if (IsTypeParameterName(name))
         {
             Report(ErrorIds.Redeclared, line, TypeParameterClash(name));
             return true;
         }
 
-        if (Lookup(name).Variable is not null || IsDeclaredName(name))
+        if (MetByDeclaration(name) is not null || IsDeclaredName(name))
         {
             Report(ErrorIds.Redeclared, line, $"`{name}` is visible already (V9)");
+            return true;
+        }
+
+        if (frame.Loops.Any(l => l.Label == name))
+        {
+            // C12, Q7b: a variable declared in a loop whose label has its name shares that name too (assumed: the build's reading of
+            // Q7b of issue 39, comment 7406616704, for a variable declared after the label)
+            Report(ErrorIds.LabelSharesName, line, LabelOfLoopAround(name));
             return true;
         }
 
         return false;
     }
 
+    private static string LabelOfLoopAround(string name) =>
+        $"`{name}` is the label of a loop around this declaration, so that `break {name} - 1` would read two ways: give the variable a name of its own (C12)";
+
     // ---- statements ------------------------------------------------------------------------------
 
-    private Flow CheckBlock(Block block)
+    private Flow CheckBlock(Block block) => block.Given ? AroundUse(() => CheckStatements(block)) : CheckStatements(block); // J7, Q29
+
+    private Flow CheckStatements(Block block)
     {
         PushScope();
         PushNested(block.Statements);
@@ -1904,7 +3803,7 @@ public sealed partial class Checker
         var unreached = frame.Unreached;
         foreach (var s in block.Statements)
         {
-            if (CheckStatement(s) == Flow.Ends)
+            if ((s is VariableDeclaration { Slot: true } ? AroundUse(() => CheckStatement(s)) : CheckStatement(s)) == Flow.Ends)
             {
                 flow = Flow.Ends;
                 frame.Unreached = true; // F3, N3: the statements after it are never reached
@@ -1925,13 +3824,22 @@ public sealed partial class Checker
         expressionDepth = 0; // a statement in a lambda's block or in an arm has expressions of its own (M7)
         var flow = CheckStatementCore(statement);
         expressionDepth = depth;
-        return flow;
+
+        // J11, F3: a statement that runs a use as an expression whose statements end, on every path through it, ends there too, as a
+        // block statement that ends does, so that what follows it is never reached
+        return flow == Flow.Completes && usesThatEnd.Count > 0 && Runs(statement).Any(EndsAlways) ? Flow.Ends : flow;
     }
 
     private Flow CheckStatementCore(Statement statement)
     {
         switch (statement)
         {
+            case Block { Declares: not null }:
+                return Flow.Completes; // J17: read before every body (DeclareNames), and no code of the top level
+            case Block { Expands: { } word } b when keywordsByWord.TryGetValue(word, out var keyword):
+                return CheckExpansion(b, keyword);
+            case Block { Parallel: true } p:
+                return CheckParallel(p); // Z1
             case Block b:
                 return CheckBlock(b);
             case VariableDeclaration v:
@@ -1943,9 +3851,37 @@ public sealed partial class Checker
             case Assignment a:
                 CheckAssignment(a);
                 return Flow.Completes;
+            case ExpressionStatement { Expression: LoopExpression l } e:
+                {
+                    // C11: a `loop` as a statement drops its value, as a `match` as a statement drops its arms'; it ends only through a
+                    // `break` of its own that can be reached, as a `while true` does
+                    var (typed, ends) = CheckLoopExpression(l, null, statement: true);
+                    RecordThrough(e.Expression, typed);
+                    return ends ? Flow.Completes : Flow.Ends;
+                }
+
+            case ExpressionStatement { Expression: MatchExpression m } e:
+                {
+                    // issue 709: a `match` that opens an arm of a postfix `else` and gives the arm no value, its success `void` or no arm of it
+                    // giving one (MatchExpression.GivesValue), is a `match` used as a statement, as a build of `main` read it (the parser,
+                    // ParseValuedArmBody), and ends where a `match` statement does
+                    var result = CheckMatch(m.Subject, m.Arms, isExpression: false, expected: null, m.Line);
+                    RecordThrough(e.Expression, new Typed(result.Type));
+                    return result.Exhaustive && result.AllArmsEnd ? Flow.Ends : Flow.Completes;
+                }
+
             case ExpressionStatement e:
                 CheckExpressionStatement(e);
                 return IsExit(e.Expression) ? Flow.Ends : Flow.Completes; // S23: no path goes on after `Environment.Exit`, as after a `throw`
+            case SendStatement s:
+                CheckSend(s); // U6
+                return Flow.Completes;
+            case WithinStatement w:
+                CheckWithin(w); // U38, U40
+                return CheckBlock(w.Body);
+            case DecisionStatement d:
+                // U29: a decision of the block ends its path, as `return` ends a function's; the parser makes one in the block alone
+                return frame.Deciding ? Flow.Ends : throw new InvalidOperationException($"the decision `{d.Word}` at line {d.Line} outside the block of `on crash`: the parser reads it there alone");
             case IfStatement i:
                 {
                     // N3: each branch with what the condition shows there; after the `if`, what every branch that completes keeps
@@ -1954,28 +3890,35 @@ public sealed partial class Checker
                     CheckCondition(i.Condition);
                     var constant = ConstantCondition(i.Condition);
                     var start = frame.Known;
+                    var startMoves = frame.Moves; // U12: each branch with what was moved before it; after the `if`, what any branch that completes moved
                     var unreached = frame.Unreached;
                     var (whenTrue, whenFalse) = ConditionTests(i.Condition, calls);
                     frame.Known = start.Union(whenTrue);
                     frame.Unreached = unreached || constant == false;
                     var then = CheckBlock(i.Then);
                     var afterThen = frame.Known;
+                    var movesThen = frame.Moves;
                     frame.Known = start.Union(whenFalse);
+                    frame.Moves = startMoves;
                     frame.Unreached = unreached || constant == true;
                     var other = i.Else is null ? Flow.Completes : CheckStatement(i.Else);
                     frame.Unreached = unreached;
                     var reaching = new List<ImmutableHashSet<NullPath>>();
+                    var movesReaching = new List<MoveState>();
                     if (then == Flow.Completes && constant != false)
                     {
                         reaching.Add(afterThen);
+                        movesReaching.Add(movesThen);
                     }
 
                     if (other == Flow.Completes && constant != true)
                     {
                         reaching.Add(frame.Known);
+                        movesReaching.Add(frame.Moves);
                     }
 
                     frame.Known = Join(reaching, start);
+                    frame.Moves = MoveState.Join(movesReaching, startMoves);
                     return constant switch
                     {
                         true => then,
@@ -1985,7 +3928,8 @@ public sealed partial class Checker
                 }
 
             case WhileStatement w:
-                return CheckLoop(w.Condition, w.Body) ? Flow.Completes : Flow.Ends;
+                CheckLabel(w.Label, w.Line); // C12
+                return CheckLoop(w.Condition, w.Body, label: w.Label) ? Flow.Completes : Flow.Ends;
             case ForInStatement f:
                 CheckForIn(f);
                 return Flow.Completes;
@@ -2000,13 +3944,14 @@ public sealed partial class Checker
                 {
                     Report(ErrorIds.BreakOutsideLoop, b.Line, "`break` with no loop around it (C7)");
                 }
-                else if (frame.Loops[^1].Unrolled)
+                else if (Jumped(b, b.Label, "break") is { } left)
                 {
-                    NotSupported(b.Line, "`break` in a loop over `T.Fields`, which is unrolled (T33)");
-                }
-                else if (!frame.Unreached)
-                {
-                    frame.Loops[^1].Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
+                    CheckBreakValue(b, left); // C11
+                    if (!frame.Unreached)
+                    {
+                        left.Breaks.Add(frame.Known); // N3: what holds after the loop; F3: a `break` that is reached lets the loop end
+                        left.BreakMoves.Add(frame.Moves);
+                    }
                 }
 
                 return Flow.Ends;
@@ -2015,13 +3960,10 @@ public sealed partial class Checker
                 {
                     Report(ErrorIds.BreakOutsideLoop, c.Line, "`continue` with no loop around it (C7)");
                 }
-                else if (frame.Loops[^1].Unrolled)
+                else if (Jumped(c, c.Label, "continue") is { } next && !frame.Unreached)
                 {
-                    NotSupported(c.Line, "`continue` in a loop over `T.Fields`, which is unrolled (T33)");
-                }
-                else if (!frame.Unreached)
-                {
-                    frame.Loops[^1].Continues.Add(frame.Known); // N3: what holds at the loop's head, from a `continue` that is reached
+                    next.Continues.Add(frame.Known); // N3: what holds at the loop's head, from a `continue` that is reached
+                    next.ContinueMoves.Add(frame.Moves);
                 }
 
                 return Flow.Ends;
@@ -2042,6 +3984,25 @@ public sealed partial class Checker
                 else if (!inElseArm)
                 {
                     Report(ErrorIds.ThrowNeedsValue, t.Line, "a bare `throw` stands only in an arm of `else` (O7)");
+                }
+                else if (elseArmVoid)
+                {
+                    // O7: a bare `throw` throws the case its arm took, and a `void` case holds no value (issue 641, the product pass's Q2
+                    // (a), comment 7165561768, assumed)
+                    Report(ErrorIds.ThrowNeedsValue, t.Line, "a bare `throw` throws the case its arm took, and a `void` case holds none (O7)");
+                }
+                else if (elseArmTakesVoid)
+                {
+                    // O7: the arm `else` takes the `void` case no arm before it handled, as the arm of a `void` case does, and a bare `throw`
+                    // there has no value either (issue 650, the product pass's Q1 (a) and Q3 (b), comment 7176868566, assumed)
+                    Report(ErrorIds.ThrowNeedsValue, t.Line, "a bare `throw` throws the case its arm took, and `else` here takes the `void` case, which holds none (O7)");
+                }
+                else if (elseArmName is { } name)
+                {
+                    // O7, U12: a bare `throw` throws the case its arm took, which is a use of the arm's name, so that one a `move` may have
+                    // ended is `used-after-move` at the `throw`, as rustc refuses a use after a move (E0382) (the owner, 2026-11-20, issue
+                    // 596, comment 7051500690); it reads no expression, so that no `move` is its own
+                    UseOfMoved(null, name, t.Line);
                 }
 
                 return Flow.Ends;
@@ -2069,11 +4030,25 @@ public sealed partial class Checker
             case ConstAssertStatement c:
                 CheckConstAssert(c); // T37: checked while the program compiles
                 return Flow.Completes;
+            case TestDeclaration t:
+                CheckTestDeclaration(t); // Y1: declared in the first passes and its body checked with the functions'; the parser holds it to the top level
+                return Flow.Completes;
+            case CacheDeclaration:
+                return Flow.Completes; // J16: read in the first passes (CheckCaches); the parser holds it to the top level
+            case AssertionStatement a:
+                CheckAssertion(a); // Y6
+                return Flow.Completes;
+            case MockStatement m:
+                CheckMock(m); // Y9
+                return Flow.Completes;
+            case AdvanceStatement a:
+                CheckAdvance(a); // Y10
+                return Flow.Completes;
             case FunctionDeclaration f:
                 if (blockDepth > 0)
                 {
                     NotSupported(f.Line, "a function declared inside a block (F1, F6)"); // the top level's are declared in the first passes
-                    Push();
+                    Push(drops: true);
                     ReadNestedFunction(f); // what stands inside is read with its diagnostics dropped, so that the variables it reads count as used (E1)
                     Pop(commit: false);
                 }
@@ -2082,8 +4057,8 @@ public sealed partial class Checker
             case TypeDeclaration t:
                 if (blockDepth > 0)
                 {
-                    NotSupported(t.Line, "a type declared inside a block (D1, F6)");
-                    Push();
+                    NotSupported(t.Line, t.Kind == TypeDeclarationKind.ImplBlock ? "an `impl` block declared inside a block (F6)" : "a type declared inside a block (D1, F6)");
+                    Push(drops: true);
                     ReadNestedType(t);
                     Pop(commit: false);
                 }
@@ -2104,7 +4079,7 @@ public sealed partial class Checker
     /// <summary>R11: the values, places and blocks of an <c>asm</c>'s operands, read with their diagnostics dropped, so that the variables they use count as used (E1).</summary>
     private void ReadAsmLoosely(AsmStatement a)
     {
-        Push();
+        Push(drops: true);
         foreach (var operand in a.Operands)
         {
             foreach (var e in new[] { operand.Value, operand.Output })
@@ -2182,6 +4157,77 @@ public sealed partial class Checker
         }
     }
 
+    private void CheckWithin(WithinStatement w)
+    {
+        CheckBound(w.Bound);
+        Positive(w.Bound, "the bound of `within`", "U40");
+    }
+
+    /// <summary>
+    /// U40: the bound of <c>within</c>, a block's or a clause's (U39), is a <c>duration</c>, read as a condition is (C3): a value of another
+    /// type there is <c>type-mismatch</c> at its line, a <c>longduration</c> among them, a <c>duration?</c> is <c>nullable-unchecked</c>, and
+    /// a call with a <c>void</c> success is <c>syntax</c> (O10) (section 6, assumed: the forms of that section write a duration and name no
+    /// other type). Y10: the duration of <c>advance</c> is read so too, <paramref name="of"/> and <paramref name="rule"/> naming it.
+    /// </summary>
+    private void CheckBound(Expression bound, string of = "the bound of `within`", string rule = "U40")
+    {
+        var t = CheckExpression(bound, Types.Duration);
+        if (Types.IsVoid(t.Type))
+        {
+            Report(ErrorIds.Syntax, bound.Line, "a call with a `void` success used as a value (O10)");
+        }
+        else if (!t.IsError && t.Type is not PrimitiveType { Kind: Primitive.Duration } && !Unchecked(t, bound.Line, $"as {of}"))
+        {
+            Report(ErrorIds.TypeMismatch, bound.Line, $"{of} is a `duration`, not {Types.A(t.Type)} ({rule})");
+        }
+    }
+
+    /// <summary>
+    /// U40, U41: a constant bound of <c>within</c> (<see cref="ConstantBound"/>) of 0 ns or less, a block's, a call's clause's or a
+    /// declaration's, is <c>bound-not-positive</c> at the line where it starts (<see cref="BoundLine"/>), its text naming the form, <paramref name="of"/>, and the bound as written
+    /// (section 6, the owner, 2026-11-20, #519, comment 7051492844, "T4 (2)"; assumed: T77 and T80 of comment 7055305138, and T79 of it as
+    /// corrected on 2026-11-21); a bound that is no <c>duration</c>, or a constant with an error of its own, <c>constant-overflow</c> among
+    /// them, has that one error (E1; assumed: a reading of the build). Every other bound is read at run time, and the emitter refuses one
+    /// of zero or less there (<c>Emitter.Positive</c>).
+    /// </summary>
+    private void Positive(Expression bound, string of, string rules)
+    {
+        if (ConstantBound(model, bound) && ((IntegerConstant)model.TypeOf(bound).Constant!).Value <= 0)
+        {
+            Report(ErrorIds.BoundNotPositive, BoundLine(bound), $"{of} is {DefaultText(bound)}; a bound is positive ({rules})");
+        }
+    }
+
+    /// <summary>
+    /// U40, U41: the line a bound of <c>within</c> of zero or less reports, <c>bound-not-positive</c> here and <c>invalid-input</c> at
+    /// run time (<c>Emitter.Positive</c>), for every form of the bound: the line where the bound starts, the line of its first token,
+    /// as an error of the whole is read (E1), and not the line of its node, which for a sum continued after an operator at a line's
+    /// end (L4) is its last operator's (section 6, the owner, 2026-11-24, issue 39, comment 7144769568, "Start line"). The first token
+    /// of a binary operator, a conditional, a range, a member, an index, a call, an <c>else</c> and a <c>with</c> is that of the part on
+    /// its left; every other node starts on its own line.
+    /// </summary>
+    internal static int BoundLine(Expression bound) => bound switch
+    {
+        BinaryExpression b => BoundLine(b.Left),
+        ConditionalExpression c => BoundLine(c.Condition), // T40
+        RangeExpression r => BoundLine(r.Start),
+        MemberAccess m => BoundLine(m.Target),
+        IndexExpression i => BoundLine(i.Target),
+        CallExpression c => BoundLine(c.Callee),
+        ElseExpression e => BoundLine(e.Call),
+        WithExpression w => BoundLine(w.Target),
+        _ => bound.Line,
+    };
+
+    /// <summary>
+    /// U40, U41: whether a bound of <c>within</c> is a constant as T25 reads one, a <c>duration</c> the checker knows while it compiles, a
+    /// literal or one folded from literals (T6), <c>0s</c>, <c>-1s</c>, <c>(0s)</c> and <c>1s - 1s</c> among them, and no
+    /// variable's name, whatever it was given; the checker refuses one of 0 ns or less (<see cref="Positive"/>) and the emitter reads one
+    /// with no check (assumed: T79 of comment 7055305138, as corrected on 2026-11-21).
+    /// </summary>
+    internal static bool ConstantBound(SemanticModel model, Expression bound) =>
+        model.HasType(bound) && model.TypeOf(bound) is { Type: PrimitiveType { Kind: Primitive.Duration }, Constant: IntegerConstant };
+
     /// <summary>C3: a condition is a <c>bool</c>.</summary>
     private void CheckCondition(Expression condition)
     {
@@ -2241,7 +4287,17 @@ public sealed partial class Checker
             return;
         }
 
+        if (v is { Filled: true, Value: ListLiteral filled })
+        {
+            entries.UnionWith(filled.Items.OfType<KeywordExpression>()); // J12: the uses' values, read as the list's items
+        }
+
         var t = CheckExpression(v.Value, declared, keepCases: Types.KeepsCases(declared));
+        if (v is { Filled: true, Value: ListLiteral list })
+        {
+            CheckEntries(list); // an entry whose own reading has its error reports nothing more (E1)
+        }
+
         var type = declared ?? t.Type;
         if (Types.IsVoid(t.Type))
         {
@@ -2254,13 +4310,22 @@ public sealed partial class Checker
         }
 
         Declare(v.Name, type, v.Mut, VariableKind.Local, v.Line, v);
+        ViewLocal(v.Name, v.Type, v.Value);
         Assigned(new NullPath(model.DeclarationOf(v), string.Empty), type, t); // N7: a value that is not null, as C# reads a declaration
+        BindRegion(model.DeclarationOf(v), v.Value, v); // U12
     }
 
     /// <summary>V8: an assignment where the name is visible, a declaration where it is not; F16 inside a top-level function.</summary>
     private void CheckAssignOrDeclare(AssignOrDeclare a)
     {
-        var (variable, captured) = Lookup(a.Name);
+        // Z2: a stand-in of a `parallel` block, of a name a statement written after this one declares, gives way, and the name declares a
+        // variable of this scope, the statement's own (assumed, section 6: the build's reading, which Z2 states)
+        var (variable, captured) = Lookup(a.Name, capture: false).Variable is { } met && StandsIn(met) ? ((VariableSymbol?)null, false) : Lookup(a.Name);
+        if (RedeclaredByUse(a, variable))
+        {
+            return; // J7, V9: a template's declaration of a name slot whose name names something where the use stands (Q52)
+        }
+
         if (variable is not null && ReferenceEquals(variable, model.Arguments))
         {
             // S13: the top-level code's own `args`; the reads after it read the program's arguments (E1). `redeclared` is one reading of
@@ -2299,9 +4364,9 @@ public sealed partial class Checker
         if (variable is not null)
         {
             RequireRawForState(variable, a.Line);
-            if (captured)
+            if (Taken(variable, captured, a.Name, "assign @") is { } taken)
             {
-                Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{a.Name}` and cannot assign it (F11)");
+                Report(ErrorIds.CaptureAssign, a.Line, taken);
             }
             else if (!variable.Mut)
             {
@@ -2326,6 +4391,19 @@ public sealed partial class Checker
             variable.Changed = true;
             model.RecordAssignment(a, variable);
             Assigned(new NullPath(variable, string.Empty), variable.Type, value); // N7
+            BindRegion(variable, a.Value, a); // U12: the variable holds a value of its own again, which no move ended
+            return;
+        }
+
+        if (declaredNames.TryGetValue(a.Name, out var declaredName) && !IsMemberName(a.Name) && !Making(a.Name))
+        {
+            // J17, V8: the name is visible, so this is an assignment, and nothing assigns it (Q40 (c))
+            if (!declaredName.Refused)
+            {
+                Report(ErrorIds.AssignImmutable, a.Line, DeclaredNameAssigned(declaredName));
+            }
+
+            CheckExpression(a.Value, null);
             return;
         }
 
@@ -2333,6 +4411,15 @@ public sealed partial class Checker
         {
             // F16: the declaration on the left is the one error; the read on the right reports nothing more
             Report(ErrorIds.Redeclared, a.Line, $"`{a.Name}` is a top-level variable, whose name a top-level function cannot declare (F16)");
+            DeclareUnreadable(a.Name, VariableKind.Local, a.Line, a);
+            CheckExpression(a.Value, null);
+            return;
+        }
+
+        if (caches.TryGetValue(a.Name, out var cache) && !IsMemberName(a.Name))
+        {
+            // J16, F16: a variable named as a cache, as a declaration with its type is (Redeclares)
+            Report(ErrorIds.Redeclared, a.Line, CacheTaken(cache));
             DeclareUnreadable(a.Name, VariableKind.Local, a.Line, a);
             CheckExpression(a.Value, null);
             return;
@@ -2347,6 +4434,14 @@ public sealed partial class Checker
             return;
         }
 
+        if (frame.Loops.Any(l => l.Label == a.Name))
+        {
+            Report(ErrorIds.LabelSharesName, a.Line, LabelOfLoopAround(a.Name)); // C12, Q7b: as a declaration with its type (Redeclares)
+            DeclareUnreadable(a.Name, VariableKind.Local, a.Line, a);
+            CheckExpression(a.Value, null);
+            return;
+        }
+
         var t = CheckExpression(a.Value, null);
         var type = t.Type;
         if (Types.IsVoid(type))
@@ -2356,6 +4451,8 @@ public sealed partial class Checker
         }
 
         Declare(a.Name, type, false, VariableKind.Local, a.Line, a);
+        ViewLocal(a.Name, null, a.Value);
+        BindRegion(model.DeclarationOf(a), a.Value, a); // U12
     }
 
     /// <summary>M4, D4: an assignment into a path of fields from a variable; a path through an index is not read (M9's map is not read).</summary>
@@ -2396,6 +4493,11 @@ public sealed partial class Checker
             return;
         }
 
+        if (AssignsThroughActor(a, members))
+        {
+            return; // U8
+        }
+
         if (RunsThroughInstance(members) || root is ThisExpression || (root is NameExpression implicitRoot && Lookup(implicitRoot.Name).Variable is null && ImplicitField(implicitRoot.Name) is not null))
         {
             AssignThroughInstance(a, members); // K1, K2: a field of an instance
@@ -2417,6 +4519,13 @@ public sealed partial class Checker
                         AssignStaticField(staticField, a.Line); // K18
                     }
                 }
+                else if (declaredNames.TryGetValue(name.Name, out var declaredName) && !IsMemberName(name.Name))
+                {
+                    if (!declaredName.Refused)
+                    {
+                        Report(ErrorIds.AssignImmutable, a.Line, DeclaredNameAssigned(declaredName)); // J17: a path from it is no place either (Q40 (c))
+                    }
+                }
                 else if (!CheckName(name).IsError && ImplicitStaticField(name.Name) is { } implicitStatic) // CheckName reports what the name is
                 {
                     AssignStaticField(implicitStatic, a.Line); // K18: a path that starts at a `static` field
@@ -2429,18 +4538,21 @@ public sealed partial class Checker
             variable.Read = true; // V6: an assignment into a path reads the variable
             model.RecordName(name, variable);
             model.RecordType(name, new Typed(variable.Type));
+            UseOfMoved(name, variable, a.Line); // U12: an assignment into a path is a use of the variable
             RequireRawForState(variable, a.Line);
             if (Types.IsError(variable.Type))
             {
                 // a value the checker does not read, a class instance among them: whether the path changes is its chapter's question (K1, K2)
             }
-            else if (captured)
+            else if (Taken(variable, captured, name.Name, "change @") is { } taken)
             {
-                Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{name.Name}` and cannot change it (F11)");
+                Report(ErrorIds.CaptureAssign, a.Line, taken);
             }
             else if (!variable.Mut)
             {
-                Report(ErrorIds.AssignImmutable, a.Line, $"`{name.Name}` was declared without `mut`: nothing reachable through it changes (D4, M4)");
+                Report(ErrorIds.AssignImmutable, a.Line, IsDataThis(variable)
+                    ? "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)"
+                    : $"`{name.Name}` was declared without `mut`: nothing reachable through it changes (D4, M4)");
             }
             else
             {
@@ -2490,6 +4602,23 @@ public sealed partial class Checker
             through = through is { } p ? p with { Fields = p.Fields.Length == 0 ? m.Member : p.Fields + "." + m.Member } : null;
             if (current is DataType d && d.Symbol.Field(m.Member) is { } field)
             {
+                if (!DataFieldVisible(field, d.Symbol, m.Line))
+                {
+                    current = Types.Error;
+                    last = null;
+                    break;
+                }
+
+                if (field is { Body: not null, Mut: false } && changed is not null)
+                {
+                    // D16: a field of the body without `mut` is given by its initializer alone (§4, the owner, 2026-11-12), so neither it nor
+                    // a field of the value it holds is assigned; a path from a variable without `mut` is refused at its root alone
+                    Report(ErrorIds.AssignImmutable, m.Line, $"`{m.Member}` is a field of the body without `mut`, which its initializer alone gives (D16)");
+                    current = Types.Error;
+                    last = null;
+                    break;
+                }
+
                 last = field;
                 current = SubstituteData(d, field.Type);
                 model.RecordType(m, new Typed(current));
@@ -2531,12 +4660,16 @@ public sealed partial class Checker
         }
 
         Assigned(through, current, value); // N7, N9: a path of `data` fields is narrowed by its assignment as a variable is
+        if (changed is not null)
+        {
+            Merge([TagsOf(changed), RegionOf(a.Value)]); // U12 (assumed): the value joins the region of the variable it is stored in
+        }
     }
 
     /// <summary>Reads the parts of a statement the checker does not read, with their diagnostics dropped, so that the variables they use count as used (E1).</summary>
     private void CheckLoosely(params Expression[] expressions)
     {
-        Push();
+        Push(drops: true);
         foreach (var e in expressions)
         {
             CheckExpression(e, null);
@@ -2554,6 +4687,12 @@ public sealed partial class Checker
                 break;
             case ElseExpression el:
                 RecordThrough(e.Expression, CheckWhole(e.Expression, () => CheckElse(el, isStatement: true, expected: null)));
+                break;
+            case AttemptExpression a:
+                RecordThrough(e.Expression, CheckWhole(e.Expression, () => CheckAttempt(a, null, keepCases: false))); // U46, as a call
+                break;
+            case CachedExpression cached:
+                RecordThrough(e.Expression, CheckWhole(e.Expression, () => CheckCached(cached, null))); // J16: a use run for its fill, as a call
                 break;
             case MatchExpression m:
                 RecordThrough(e.Expression, new Typed(CheckMatch(m.Subject, m.Arms, isExpression: false, expected: null, m.Line).Type));
@@ -2580,6 +4719,7 @@ public sealed partial class Checker
     /// </summary>
     private void CheckForIn(ForInStatement f)
     {
+        CheckLabel(f.Label, f.Line); // C12
         if (CheckFieldsLoop(f))
         {
             return; // T33: a loop over `T.Fields` in a copy, unrolled
@@ -2598,12 +4738,14 @@ public sealed partial class Checker
         {
             var outer = loopSource;
             loopSource = Unwrap(f.Collection) as CallExpression;
+            ViewPlace(f.Collection, may: true); // Z10: a parallel view stands as a loop's collection
             var t = CheckExpression(f.Collection, null);
+            ViewPlace(f.Collection, may: false);
             loopSource = outer;
-            if (Unwrap(f.Collection) is CallExpression lines && model.HasCall(lines) && model.CallOf(lines).Kind == CallKind.FileLines && t.Type is UnionType pulls)
+            if (Unwrap(f.Collection) is CallExpression lines && model.HasCall(lines) && model.CallOf(lines).Kind is CallKind.FileLines or CallKind.StdinLines && t.Type is UnionType pulls)
             {
-                failures = pulls; // S16: a line is a `string`, and a pull's cases go to the loop's `else`, or leave the function through it
-                failing = "a file's lines";
+                failures = pulls; // S16, S22: a line is a `string`, and a pull's cases go to the loop's `else`, or leave the function through it
+                failing = model.CallOf(lines).Kind == CallKind.StdinLines ? "the lines of standard input" : "a file's lines";
                 element = Types.String;
             }
             else
@@ -2616,6 +4758,7 @@ public sealed partial class Checker
                 element = t.Type switch
                 {
                     ListType l => Types.Read(l.Element), // R3
+                    ParallelViewType v => Types.Read(v.Element), // Z9, R3: a loop reads the view as a list's loop reads its list
                     ErrorType or VoidType => Types.Error,
                     MapType m when f.Second is null => new DataType(dataTypes["Entry"], [m.Key, m.Value]), // C6: a value of `Entry<K, V>`
                     MapType m => m.Key,
@@ -2639,7 +4782,10 @@ public sealed partial class Checker
         if (f.Second is not null)
         {
             DeclareChecked(f.Second.Name, value ?? Types.Error, false, VariableKind.Loop, f.Second.Line, f.Second);
+            model.RecordSecondName(f); // U12: a `move` of either name reads the loop (SemanticModel.LoopOf)
         }
+
+        ViewLoop(f); // T19, T33
 
         var fields = WalksFieldsOfTypeParameter(f); // T34: a loop over `T.Fields` read on a function's text, outside a copy
         if (fields)
@@ -2648,7 +4794,14 @@ public sealed partial class Checker
         }
 
         fieldsLoopDepth += fields ? 1 : 0;
-        CheckLoop(null, f.Body);
+        CheckLoop(null, f.Body, () =>
+        {
+            BindRegion(model.DeclarationOf(f), f.Collection, f); // U12: each round's item, which joins the region of its collection (section 6: a list reaches each value it holds)
+            if (f.Second is not null)
+            {
+                BindRegion(model.DeclarationOf(f.Second), f.Collection, f.Second);
+            }
+        }, f.Label);
         fieldsLoopDepth -= fields ? 1 : 0;
         PopScope();
         if (untyped && f.Arms is not null)
@@ -2660,7 +4813,7 @@ public sealed partial class Checker
             // S16: the cases a pull fails with are handled by the arms of the `else` after the block, as a call's (O5), and every other
             // one leaves the function at the loop's line (O2, O3, O9); a collection that fails with none gives its arms no case
             var over = Unwrap(f.Collection) is RangeExpression ? "a range" : failing ?? Types.A(model.TypeOf(f.Collection).Type);
-            CheckElseArms(f.Arms ?? [], Types.Void, failures?.Cases.Skip(1).ToList() ?? [], f.Line, f.ElseLine, $"a loop over {over}, whose collection fails with no case (S16, C4)", $"a loop over {over} fails with (S16, T1)");
+            CheckElseArms(f.Arms ?? [], Types.Void, failures?.Cases.Skip(1).ToList() ?? [], f.Line, f.ElseLine, $"a loop over {over}, whose collection fails with no case (S16, C4)", $"a loop over {over} fails with (S16, T1)", f.Collection);
         }
 
         KurzType Report(int line, KurzType type)
@@ -2703,8 +4856,7 @@ public sealed partial class Checker
         frame.Building?.Returns.Add(frame.Known); // K14: a path that leaves a constructor here assigns its fields first
         if (frame.IsTopLevel && r.Value is not null)
         {
-            NotSupported(r.Line, "a `return` with a value among the top-level statements, the program's exit code (F17)");
-            CheckExpression(r.Value, null);
+            CheckExitCode(r);
             return;
         }
 
@@ -2744,9 +4896,11 @@ public sealed partial class Checker
 
         if (r.Value is null)
         {
-            if (!Types.IsError(expected) && !SuccessIsVoid(expected))
+            // F3: a bare `return` gives the result's `void` case, the success or another, as Rust's `return;` gives `()`; a result with
+            // none is `missing-return` (issue 641, the product pass's Q1 (a) and Q1c (b), comment 7165561768, assumed)
+            if (!Types.IsError(expected) && !HoldsVoid(expected))
             {
-                Report(ErrorIds.MissingReturn, r.Line, "a bare `return` in a function with a result (F3)");
+                Report(ErrorIds.MissingReturn, r.Line, "a bare `return` in a function whose result holds no `void` case (F3)");
             }
 
             return;
@@ -2765,6 +4919,31 @@ public sealed partial class Checker
         else if (!Types.Assignable(value.Type, expected))
         {
             ReportMismatch(value.Type, expected, r.Value.Line, $"{Types.A(value.Type)} is returned where the result is {Types.A(expected)}", "F3"); // E1: at the value's line, as for every value that does not fit
+        }
+    }
+
+    /// <summary>
+    /// F17: a <c>return</c> with a value among the top-level statements ends the program with that value as its exit code, an <c>int</c>
+    /// (section 12, the owner, 2026-11-01, "Top-level return n + Exit"), held to it as anywhere an <c>int</c> is required: a narrower integer
+    /// widens (T23), a wider one is <c>narrowing-conversion</c> (T7), a <c>uint</c> <c>sign-mix</c> (T23) and any other type
+    /// <c>type-mismatch</c> (T1) (section 12, the owner, 2026-11-11, "narrowing-conversion", pull request 449, comment 6781469089). Both
+    /// refusals stand at the value's line, the smallest part that is wrong (E1).
+    /// </summary>
+    private void CheckExitCode(ReturnStatement r)
+    {
+        var value = CheckExpression(r.Value!, Types.Int);
+        if (value.IsError)
+        {
+            return;
+        }
+
+        if (Types.IsVoid(value.Type))
+        {
+            Report(ErrorIds.Syntax, r.Value!.Line, "a call with a `void` success used as a value (O10)");
+        }
+        else if (!Types.Assignable(value.Type, Types.Int))
+        {
+            ReportMismatch(value.Type, Types.Int, r.Value!.Line, $"{Types.A(value.Type)} is returned among the top-level statements, where the exit code is an `int`", "F17");
         }
     }
 
@@ -2791,11 +4970,18 @@ public sealed partial class Checker
         }
 
         var returnType = frame.ReturnType;
-        var listed = returnType is UnionType u ? u.Cases.Skip(1).ToList() : [];
+        var listed = returnType is UnionType { Named: null } u ? u.Cases.Skip(1).ToList() : []; // D23: a named union is one value and lists no case
         var unlisted = list.Select(c => (Case: c, Goes: Types.CasesFor(c, listed))).Where(c => c.Goes.Count != 1).ToList();
         if (unlisted.Count > 0 && !(returnType is not null && Types.IsError(returnType)))
         {
             var (first, goes) = unlisted[0];
+            if (frame.Template && standingIn is { } keyword)
+            {
+                // J2: a template read at its declaration, the code that makes a declared name among them (J17), which no function holds
+                Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave the code of the template of `{keyword.Word}`, which J2 reads at its declaration as code that passes no case on: handle every case at the call (O3, J2)");
+                return;
+            }
+
             if (goes.Count > 1)
             {
                 Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave this function and would go to {goes.Count} cases of its return type after the success, {string.Join(" and ", goes.Select(g => $"`{g}`"))}: a `match` on the call picks one (O3, T8, D6)");
@@ -2808,8 +4994,10 @@ public sealed partial class Checker
                 return;
             }
 
-            var where = returnType is UnionType ? "does not list it after its first case, the success" : "is no union and lists no case beside its success";
-            Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave this function, whose return type {where} (O3, O1)");
+            var where = returnType is UnionType { Named: { } named }
+                ? $"is the named union `{named.Name}`, one value that lists no case beside it (O3, O1, D23)"
+                : returnType is UnionType ? "does not list it after its first case, the success (O3, O1)" : "is no union and lists no case beside its success (O3, O1)";
+            Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave this function, whose return type {where}");
         }
     }
 }
