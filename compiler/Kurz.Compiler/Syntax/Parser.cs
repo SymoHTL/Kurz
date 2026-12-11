@@ -2421,6 +2421,13 @@ public sealed partial class Parser
             throw new ParseError(word.Line, "`allow` and its lints' ids stand before a statement or a block on their line (E5)");
         }
 
+        if (At(TokenKind.Assign))
+        {
+            // E5: a declaration with a type named `allow` reads as the mark, the cost of the contextual word (Q-b of comment 7521616278),
+            // `syntax` alone, its text naming the mark (the owner's instruction, issue 39, comment 7543506745, for Q-c of comment 7537849984)
+            throw new ParseError(word.Line, $"`allow {ids[0]}` is the mark that silences a lint before a statement (E5), and `=` starts no statement: a variable of a type named `allow` cannot be declared");
+        }
+
         var statement = block ? ParseBlock() : ParseOneStatement();
         var unknown = ids.Where(i => !LintIds.All.Contains(i)).ToList();
         foreach (var id in unknown)

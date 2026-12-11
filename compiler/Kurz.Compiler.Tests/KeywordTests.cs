@@ -259,8 +259,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         "write `<type K>` with no limit, or an expression slot of the limit's type, whose members the template reaches")]
     [InlineData("keyword show <int n> [as <type K>] <K x> {\n    List<K> xs = [x]\n    print(n + xs.Count)\n}\n", "not supported", 1,
         "a type slot in an optional part of a keyword's pattern: write `<type K>` among the slots outside the part")]
-    // J2: a use writes nothing for a type slot, so the expression slots on its two sides follow each other (assumed: the build's error,
-    // Q3 of the product pass of issue 39, comment 7404855596, "The build's error, stated", comment 7406616704)
+    // J2: a use writes nothing for a type slot, so the expression slots on its two sides follow each other (the build's error, Q3 of the
+    // product pass of issue 39, comment 7404855596, "The build's error, stated", comment 7406616704, and the owner, 2026-12-09, issue 39,
+    // comment 7543506745, which takes Q-B2 (a) of comment 7535242988)
     [InlineData("keyword show <K a> <type K> <K b> {\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\n", "syntax", 1,
         "the expression slots `a` and `b` of `show` follow each other, with no fixed word to end the first")]
     // assumed: T19's reading of a type parameter with no limit, where the answer on Q16 gives a type slot T19's limits and this slot writes none
@@ -299,9 +300,6 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         "since `[]` and `null` give none, alone or in a list, and a use writes none")]
     [InlineData("keyword count <type K> <List<K> keys> {\n    List<K> more = keys\n    print(more.Count)\n}\n\ncount [[]]\n", "cannot-infer", 6,
         "since `[]` and `null` give none, alone or in a list, and a use writes none")]
-    // a list of `null` beside a value, `[null, 1]`, is read by the type that came out too, which this build does not lay out: `not
-    // supported` at the use (assumed: a limit of this build)
-    [InlineData("keyword count <type K> <List<K> keys> {\n    List<K> more = keys\n    print(more.Count)\n}\n\ncount [null, 1]\n", "not supported", 6, "a value of type `?`")]
     [InlineData("keyword count <type K> <List<K> keys> {\n    List<K> more = keys\n    print(more.Count)\n}\n\ncount 5\n", "cannot-infer", 6,
         "and a use writes none: give a slot whose type names `K` a value whose type fits that slot's, not `[]` or `null`")]
     // a type slot that only the expression slot of an optional part gives has no type at a use that leaves the part out, at the use (Q26 of
@@ -312,12 +310,23 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J2, J5, J8: a type slot, `<type K>`, which a use's expression slots give (record section 9, the owner, 2026-12-03, issue 713,
         // comment 7383735208, Q9 (a), with the defaults of comment 7383088207), each reading of the product pass's defaults marked. E2
-        // holds a corpus case to an error's id and line alone and asks nothing of a test of the checker, which holds a text where it
-        // chooses to, as `CheckerTests` do: here a piece of each text, the types it names, or what the author or the user can do, which
-        // every refusal of the type slot's own says, the name `K` as the template wrote it at a use too (J7)
+        // holds a corpus case to an error's id and line alone; a test of the checker holds a piece of a text, as `CheckerTests` do (the
+        // owner, 2026-12-09, issue 39, comment 7543506745, which takes Q-B1 (a) of comment 7535242988): here the piece that names the
+        // types, or what the author or the user can do, which every refusal of the type slot's own says, the name `K` as the template
+        // wrote it at a use too (J7)
         var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal((id, line), (error.IsNotSupported ? "not supported" : error.Id, error.Line));
         Assert.Contains(text, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_list_with_null_beside_a_value_gives_a_type_slot_the_list_s_own_type()
+    {
+        // J5: `[null, 1]` given to a type slot is a `List<int?>`, so that `K` is `int?` in `List<K>` and `int` in `List<K?>` (the owner's
+        // instruction, issue 39, comment 7543506745, for Q-A3 (a) of comment 7533471023, as C# infers `int?` for `new[] { null, (int?)1 }`)
+        var program = "keyword count <type K> <List<K> keys> {\n    List<K> more = keys\n    print(more.Count)\n}\n\n"
+            + "keyword hold <type K> <List<K?> xs> {\n    List<K?> more = xs\n    print(more.Count + 1)\n}\n\ncount [null, 1]\nhold [null, 1, 2]\n";
+        Assert.Equal(["2", "4"], Printed(program, "keyword-type-slot-null-beside"));
     }
 
     [Fact]
@@ -2032,31 +2041,74 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword label <name n> <string text> {\n    n = text\n}\n\nlabel greeting \"hi\"\n\nvoid Take(move string s) {\n    print(s)\n}\n\nTake(move greeting)\n", "move-reachable", 11, "`move greeting` cannot end what it sends: `greeting` is declared by the use of `label` at line 5 of this file, an immutable value of the top level (J17); `copy` in place of `move` gives the parameter a copy (U12)")]
     [InlineData(Cache + "keyword show {\n    print(users)\n}\n\ncache users from 4\n\nvoid F() {\n    show\n}\n\nF()\n", "unknown-name", 6, "no `users` is visible here (V10)")]
     [InlineData("keyword pair <name a> {\n    base = 10\n    a = base + 1\n}\n\npair x\n\nvoid F() {\n    print(base)\n}\n\nF()\n", "unknown-name", 9, "no `base` is visible here (V10)")]
-    [InlineData("interface Shape {\n    int Area()\n}\n\nclass Sq : Shape {\n    pub int Area() => 4\n}\n\nkeyword shaped <name n> {\n    Shape n = Sq()\n}\n\nshaped users\nprint(users.Area())\n", "static-state", 13, "`users`, which the use of `shaped` declares, would hold an instance of `Sq`, which lives in one actor's heap: a name a use declares at the top level holds an immutable value no actor owns (J17, K18)")]
-    [InlineData("keyword hold <name n> <type K> <K x> {\n    K n = x\n}\n\nhold users 1\nprint(users)\n", "unknown-name", 1, "no type named `K` is visible here (V10)")]
+    [InlineData("interface Shape {\n    int Area()\n}\n\nclass Sq : Shape {\n    pub int Area() => 4\n}\n\nkeyword shaped <name n> {\n    Shape n = Sq()\n}\n\nshaped users\nprint(users.Area())\n", "static-state", 13, "`users`, which the use of `shaped` declares, is of type `Shape`, which may hold a class instance whatever the program puts there: a name a use declares is read by its type (J17, K18)")]
+    [InlineData("interface Shape {\n    int Area()\n}\n\nkeyword none <name n> {\n    Shape? n = null\n}\n\nnone users\nprint(users == null)\n", "static-state", 9, "`users`, which the use of `none` declares, is of type `Shape?`, which may hold a class instance whatever the program puts there: a name a use declares is read by its type (J17, K18)")]
+    [InlineData("class Box {\n    pub int V = 1\n}\n\nkeyword hold <name n> <type K> <K x> {\n    K n = x\n}\n\nhold users Box()\nprint(users.V)\n", "static-state", 9, "`users`, which the use of `hold` declares, would hold an instance of `Box`, which lives in one actor's heap: a name a use declares at the top level holds an immutable value no actor owns (J17, K18)")]
     [InlineData(Cache + "cache users from users + 1\nprint(users)\n", "unknown-name", 5, "a use of `cache` whose code reads `users`, which the use of `cache` at line 5 declares, before the build makes it (J17, Q41)")]
     [InlineData("int Compute() => 5\n\n" + Cache + "cache four from Compute()\n\nint F(int v = four) => v\n\nprint(F())\n", "default-not-constant", 9, "a default value is a constant expression: a literal, a data value without fields or of constant arguments, or literals that T6 folds (F12)")]
     [InlineData("int Compute() => 5\n\n" + Cache + "cache four from Compute()\n\nclass Club {\n    pub static int Size = four\n}\n\nprint(Club.Size)\n", "not supported", 10, "the initial value of the `static` field `Size`, which is no constant: section 4 computes it at the field's first read, and section 14 holds that read's open items (K18)")]
-    [InlineData("data NotFound\n\ndata Gone\n\nint | NotFound | Gone Find(int id) {\n    if id == 1 {\n        return 10\n    }\n    return NotFound\n}\n\nkeyword k <name c> <int id> {\n    c = Find(id) else {\n        NotFound => throw\n    }\n}\n\nk y 2\nprint(y)\n", "unlisted-case", 13, "the case `Gone` can leave this function, whose return type is no union and lists no case beside its success (O3, O1)")]
+    [InlineData("data NotFound\n\ndata Gone\n\nint | NotFound | Gone Find(int id) {\n    if id == 1 {\n        return 10\n    }\n    return NotFound\n}\n\nkeyword k <name c> <int id> {\n    c = Find(id) else {\n        NotFound => throw\n    }\n}\n\nk y 2\nprint(y)\n", "unlisted-case", 13, "the case `Gone` can leave the code of the template of `k`, which J2 reads at its declaration as code that passes no case on: handle every case at the call (O3, J2)")]
+    [InlineData("int Peek() => b\n\n" + Cache + "cache a from Peek()\ncache b from Two()\n\nint Two() => 2\n\nprint(a + b)\n", "unknown-name", 7, "a use of `cache` whose code calls `Peek`, which reads `b` at line 1, a name the use of `cache` at line 8 makes by code, after this use's code runs: the build follows the calls of the code that makes a use's names and refuses a read of a name not made where the call runs (J17)")]
+    [InlineData("int Deep() => b\n\nint Peek() => Deep()\n\n" + Cache + "cache a from Peek()\ncache b from Two()\n\nint Two() => 2\n\nprint(a + b)\n", "unknown-name", 9, "a use of `cache` whose code calls `Peek`, which reads `b` at line 1, a name the use of `cache` at line 10 makes by code, after this use's code runs: the build follows the calls of the code that makes a use's names and refuses a read of a name not made where the call runs (J17)")]
+    [InlineData("int Show() => y\n\nint Two() => 2\n\nkeyword k <name c> <block body> {\n    c = Two()\n    body\n}\n\nk y {\n    print(Show())\n}\nprint(y)\n", "unknown-name", 10, "a use of `k` whose code calls `Show`, which reads `y` at line 1, a name this use makes by code, stored once its code ends: the build follows the calls of the code that makes a use's names and refuses a read of a name not made where the call runs (J17)")]
+    [InlineData("keyword cache <name n> from <int start> {\n    int n = start + x\n}\n\nx = 3\ncache users from 1\n\nint F(int v = users) => v\n\nprint(F())\nprint(x)\n", "unknown-name", 2, "`x` is a variable of the file, which the template of `cache` does not read: a template reads the functions and the types of the file, and takes a value as a slot (J7)")]
     public void A_use_that_declares_a_name_is_refused_where_a_rule_or_this_build_says_so_once(string program, string id, int line, string text)
     {
         // J17: each refusal of a use that declares a name at the top level, its one diagnostic with its id, its line and its text (E1), by
         // the owner's answers of 2026-12-04 (issue 713, comment 7406714338): the place (Q44), a clash (Q42; assumed: Q45 of comment
         // 7399823155), an assignment, a declaration and a `mut` argument of the name (Q40, Q42), a call of its value (F11), a type a declared
         // name does not hold (Q40), code of the use that reads a variable of the top-level code, in a slot's value or in its block, or a name
-        // made after it, `unknown-name` (Q58), a template that declares its slot with `mut`, in an optional part or in a group, `syntax`
-        // (Q56, Q57; assumed: the ids), and `move` of the name, a text of its own (Q62); and what this build says `not supported` to: a
-        // `string` that needs code at run time and a type it does not hold, limits of this build, and a template with `into` that declares
-        // a name slot, a case the answers leave open; a name a template uses and does not declare reads a function or a type alone (J7,
+        // made after it, `unknown-name` (Q58; assumed: the ids of Q56 to Q58), a template that declares its slot with `mut`, in an optional
+        // part or in a group, `syntax` (Q56, Q57), and `move` of the name, a text of its own (Q62); and what this build says `not supported`
+        // to: a `string` that needs code at run time and a type it does not hold, limits of this build, and a template with `into` that
+        // declares a name slot, a limit of this build; a name a template uses and does not declare reads a function or a type alone (J7,
         // Q26 (a), and Q61). The last rows: a name of the template that no name slot gives, which a function does not read (Q39); a name of
-        // an interface's type (Q40); a type slot's name in the code of a declaring template, which this build does not read (assumed: the
-        // build's reading), so that no use declares a name of a type parameter's type; a use whose code reads the name it declares (Q58); a
-        // parameter's default and a `static` field's value that read a name made by code, each with the id a value that is no constant has
-        // there (assumed: the build's reading of Q59); and a case no arm lists in the making code, at the template's line (assumed: the
-        // build's reading of Q63). The controls are A_use_at_the_top_level_whose_template_declares_a_name_declares_it_for_every_function_and_actor
-        // and A_use_s_code_that_makes_its_names_runs_once_before_the_top_level_code
+        // an interface's type, refused by its type whichever class the value is, and one no class stands behind (Q40); a type slot given a
+        // class, which a declaring template reads as every template reads its type slots (the owner's instruction, issue 39, comment
+        // 7543506745, for Q1 (a) of comment 7531555680); a use whose code reads the name it declares before the statement that declares it
+        // (Q58); a parameter's default and a `static` field's value that read a name made by code, each with the id a value that is no
+        // constant has there (assumed: the build's reading of Q59); a case no arm lists in the making code, at its line in the template
+        // (assumed: the build's reading of Q63); a call of the making code that reads a name not made where it runs, through a second
+        // function and from a block slot too (the owner, 2026-12-09, comment 7543424866 of pull request 747, Q-b, "Build-time refusal";
+        // assumed: the id and the line); and a template refused at its declaration whose name a default reads, which a making before the
+        // templates' turn reports no more of (E1). The controls are
+        // A_use_at_the_top_level_whose_template_declares_a_name_declares_it_for_every_function_and_actor,
+        // A_use_s_code_that_makes_its_names_runs_once_before_the_top_level_code and A_call_of_the_making_code_reads_a_name_made_before_it
         var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal((id, line, text), (error.IsNotSupported ? "not supported" : error.Id, error.Line, error.Message));
+    }
+
+    [Fact]
+    public void A_call_of_the_making_code_reads_a_name_made_before_it()
+    {
+        // J17, Q-b of pull request 747 ("Build-time refusal", comment 7543424866): the build follows the calls of the making code, and a
+        // function it reaches reads a name made by code before the use and a name a constant gives, which a use after it declares; a call
+        // of an interface's method is not followed, and the method it reaches reads the zero of a name not made so far, the cost the answer
+        // names
+        var program = "int Compute() => 5\n\nint Early() => first\n\nint Fixed() => four\n\ninterface Shape {\n    int Area()\n}\n\n"
+            + "class Sq : Shape {\n    pub int Area() => last\n}\n\nint Measure(Shape s) => s.Area()\n\n" + Cache
+            + "cache first from Compute()\ncache second from Early() + Fixed()\ncache four from 4\ncache through from Measure(Sq())\ncache last from Compute()\n\n"
+            + "print(\"{first} {second} {four} {through} {last}\")\n";
+        Assert.Equal(["5 9 4 0 5"], Printed(program, "keyword-declares-calls"));
+    }
+
+    [Fact]
+    public void A_declaring_use_reads_its_type_slots_the_constants_of_the_names_before_it_and_its_inner_names_as_its_own()
+    {
+        // J17: a declaring template reads its type slots, as every template does (J5; the owner's instruction, issue 39, comment
+        // 7543506745, for Q1 (a) of comment 7531555680), from constants and by code; a use made by code reads the constant of a name a use
+        // before it made from one, a `string` among them, at the names' turn as before it, where a default reads a declared name; and a
+        // loop's variable and a lambda's parameter of the use's own code, named like a variable of the top-level code, are that code's own
+        var types = "keyword hold <name n> <type K> <K x> {\n    K n = x\n}\n\nkeyword keep <name n> <type K> <K x> {\n    K n = x\n    print(\"kept\")\n}\n\n"
+            + "hold users 1\nkeep rate 2.5\nprint(users)\nprint(rate)\n";
+        Assert.Equal(["kept", "1", "2.5"], Printed(types, "keyword-declares-type-slot"));
+        const string labels = "keyword label <name n> <string text> {\n    n = text\n}\n\nkeyword echo <name n> of <name src> {\n    n = src\n    print(\"echo\")\n}\n\n"
+            + "label first \"a\"\necho second of first\nprint(second)\n";
+        Assert.Equal(["echo", "a"], Printed(labels, "keyword-declares-string-at-turn"));
+        Assert.Equal(["echo", "a", "a"], Printed(labels + "\nstring G(string s = first) => s\n\nprint(G())\n", "keyword-declares-string-early"));
+        var inner = "keyword cache <name n> <block body> {\n    n = 1\n    body\n}\n\nx = 3\ncache users {\n    for x in [1, 2] {\n        print(x)\n    }\n"
+            + "    f = (int x) => x + 1\n    print(f(1))\n}\nprint(users)\nprint(x)\n";
+        Assert.Equal(["1", "2", "2", "1", "3"], Printed(inner, "keyword-declares-inner-names"));
     }
 
     [Fact]

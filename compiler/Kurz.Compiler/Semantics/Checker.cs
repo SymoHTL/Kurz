@@ -588,8 +588,7 @@ public sealed partial class Checker
         CheckStaticFields(); // K18: before every body, which reads their types
         CollectReserved(program.Statements);
         RefuseReservedTypeParameters(); // F16
-        RefuseTemplatesThatNameVariables(); // J7
-        CheckTemplates(); // J2, Q-G3 (a)
+        CheckTemplatesOnce(); // J7, J2, Q-G3 (a): here, or before a declared name a default reads is made (Q59)
         MakeDeclaredNames(); // J17: before every body and the top-level code, which read the names (Q41 (b))
         RefuseEntriesWithoutValue(); // J12
         CheckFieldDefaults(); // K7
@@ -640,6 +639,7 @@ public sealed partial class Checker
         RefuseRunawayClasses(); // T19: after every body, which can name an instance
         CheckReferenceCycles(); // R2, R4, R9: after every body, the copies' among them, when the lambdas of the file are known
         RefuseRetryMessages(); // J14: after every body, whose calls it reads
+        RefuseCallsThatReadUnmade(); // J17: after every body, whose calls and reads it follows
         OncePerTemplate(); // J7: after every use, whose reports it reads
     }
 
@@ -1037,6 +1037,35 @@ public sealed partial class Checker
             error = (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{untyped.Name}` a type, since `[]` and `null` give none, alone or in a list, and a use writes none: give a slot whose type names `{untyped.Name}` a value of a type, a list with an item of a type or a value that is not `null` (J5, T27, M11)");
         }
 
+        // a list with `null` beside a value, `[null, 1]`, where the type that came out holds no type for the slot: the list's item type is
+        // read first, the type of the items that are no `null` made nullable, `List<int?>`, so that `K` is `int?` for `List<K>` and `int`
+        // for `List<K?>` (the owner's instruction, issue 39, comment 7543506745, for Q-A3 (a) of comment 7533471023, as C# infers `int?`
+        // for `new[] { null, (int?)1 }`)
+        var ownTypes = new Dictionary<TypeParameterSymbol, KurzType>();
+        if (picked is not null && error is null)
+        {
+            foreach (var p in parameters.Where(p => HoldsError(picked.Map.GetValueOrDefault(p) ?? Types.Error)))
+            {
+                foreach (var i in positions.Where(i => Types.Mentions(slots[i].Type, p)))
+                {
+                    if (Unwrap(given[i].Value!) is not ListLiteral { Items: var items } list || !items.Any(e => Unwrap(e) is NullLiteral) || items.All(e => Unwrap(e) is NullLiteral))
+                    {
+                        continue;
+                    }
+
+                    var values = new ListLiteral(list.Line, [.. items.Where(e => Unwrap(e) is not NullLiteral).Select(e => SyntaxCopy.Copy(e, (_, _) => null))]);
+                    var map = new Dictionary<TypeParameterSymbol, KurzType>();
+                    if (CheckExpression(values, null).Type is ListType { Element: var element } && !HoldsError(element)
+                        && Unify(slots[i].Type, new ListType(element is UnionType u && u.Cases.Any(c => c is NullType) ? element : Types.Nullable(element)), map)
+                        && map.TryGetValue(p, out var type) && !HoldsError(type))
+                    {
+                        ownTypes[p] = type;
+                        break;
+                    }
+                }
+            }
+        }
+
         Pop(commit: false);
         if (error is { } e)
         {
@@ -1045,7 +1074,7 @@ public sealed partial class Checker
 
         foreach (var p in parameters)
         {
-            typeSlots[p.Name] = error is null ? (picked ?? candidate).Map.GetValueOrDefault(p) ?? Types.Error : Types.Error;
+            typeSlots[p.Name] = error is null ? ownTypes.GetValueOrDefault(p) ?? (picked ?? candidate).Map.GetValueOrDefault(p) ?? Types.Error : Types.Error;
         }
     }
 
@@ -4918,6 +4947,13 @@ public sealed partial class Checker
         if (unlisted.Count > 0 && !(returnType is not null && Types.IsError(returnType)))
         {
             var (first, goes) = unlisted[0];
+            if (frame.Template && standingIn is { } keyword)
+            {
+                // J2: a template read at its declaration, the code that makes a declared name among them (J17), which no function holds
+                Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave the code of the template of `{keyword.Word}`, which J2 reads at its declaration as code that passes no case on: handle every case at the call (O3, J2)");
+                return;
+            }
+
             if (goes.Count > 1)
             {
                 Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave this function and would go to {goes.Count} cases of its return type after the success, {string.Join(" and ", goes.Select(g => $"`{g}`"))}: a `match` on the call picks one (O3, T8, D6)");

@@ -570,7 +570,8 @@ public sealed class StaticFieldSymbol(FieldDeclaration declaration, ClassSymbol 
 
 /// <summary>
 /// J17: a name that a use at the top level of a file declares there, which every function and actor of the file reads, an immutable value
-/// made once that each read gives, as a <c>static</c> field's constant (K18): this build makes it from constants alone.
+/// made once that each read gives, as a <c>static</c> field's constant (K18): a constant where its value folds, and else the value its
+/// use's code makes at the start of the program, before the top-level code (Q60).
 /// </summary>
 public sealed class DeclaredNameSymbol(string name, string word, int line)
 {

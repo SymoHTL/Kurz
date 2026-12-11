@@ -177,11 +177,14 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_declaration_with_a_type_named_allow_is_syntax_where_the_same_declaration_with_another_type_name_is_none()
     {
         // E5: a statement that starts with a name `allow` followed by a word reads as the mark, the cost of the contextual word (record
-        // section 6, the owner, 2026-12-08, issue 39, comment 7521616278, Q-b), so `allow x = 1` is `syntax` at its line; the control
-        // writes another name in the place of `allow`, which the parser reads as a declaration with a type
+        // section 6, the owner, 2026-12-08, issue 39, comment 7521616278, Q-b), so `allow x = 1` is `syntax` at its line, alone, its text
+        // naming the mark, and no `unknown-lint` for `x` (the owner's instruction, issue 39, comment 7543506745, for Q-c of comment
+        // 7537849984); the control writes another name in the place of `allow`, which the parser reads as a declaration with a type
         var diagnostics = new DiagnosticBag();
         Parser.Parse(SourceText.FromString("test.kz", "allow x = 1\n"), diagnostics);
-        Assert.Contains(diagnostics.Items, d => d.IsError && d.Id == "syntax" && d.Line == 1);
+        var error = Assert.Single(diagnostics.Items);
+        Assert.Equal(("syntax", 1), (error.Id, error.Line));
+        Assert.Contains("is the mark that silences a lint before a statement (E5)", error.Message, StringComparison.Ordinal);
         var control = new DiagnosticBag();
         Parser.Parse(SourceText.FromString("test.kz", "permit x = 1\n"), control);
         Assert.Empty(control.Items);
