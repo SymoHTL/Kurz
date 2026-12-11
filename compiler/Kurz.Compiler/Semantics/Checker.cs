@@ -1677,13 +1677,23 @@ public sealed partial class Checker
     /// ends does (F3). An empty block, a use whose error the parser reported, is the error and reports nothing more (E1). A use of a
     /// keyword with <c>into</c>, whose template ends in an expression, is <c>keyword-entry</c> at the use, as it adds to a list and has no
     /// value (record section 9, Q35 (a), Q36 (a)), beside the declaration's <c>keyword-place</c> where that expression is a call with no
-    /// value (<see cref="RefuseEntriesWithoutValue"/>; the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line").
+    /// value (<see cref="RefuseEntriesWithoutValue"/>; the owner, 2026-12-02, issue 39, comment 7348389166, "Both, each at its line"), and
+    /// beside <c>keyword-entry-value</c> where that expression is a <c>loop</c> whose breaks give values, an entry that needs code at run
+    /// time at each use (the owner, 2026-12-03, issue 39, comment 7372015498, B2, "Entry-value at use"), the use's two mistakes, each at its
+    /// line, as comment 7348389166 reports both (the owner's instruction, issue 39, comment 7543506745, for Q11 of the product pass of
+    /// comment 7631800525).
     /// </summary>
     private Typed CheckKeywordExpression(KeywordExpression k, KurzType? expected, bool keepCases, IReadOnlyList<KurzType>? given)
     {
         if (k.Entry is { } entry)
         {
             Report(ErrorIds.KeywordEntry, k.Line, Parser.EntryAsExpression(entry));
+            if (keywordsByWord.TryGetValue(entry, out var fills) && !keywordsRefused.Contains(entry)
+                && fills.Template.Statements is [.., ExpressionStatement { Expression: LoopExpression loop }] && BreaksGiveValues(loop))
+            {
+                Report(ErrorIds.KeywordEntryValue, k.Line, EntryNeedsCode(entry));
+            }
+
             return Typed.Error;
         }
 
@@ -1824,8 +1834,59 @@ public sealed partial class Checker
                 continue;
             }
 
-            Report(ErrorIds.KeywordEntryValue, entry.Line, $"the entry this use of `{entry.Expansion.Expands}` adds needs code at run time: an entry is a value the build computes, a literal, a `data` value of such values or a lambda that captures nothing (J12, Q34)");
+            Report(ErrorIds.KeywordEntryValue, entry.Line, EntryNeedsCode(entry.Expansion.Expands!));
         }
+    }
+
+    /// <summary>J12: the text of <c>keyword-entry-value</c> for a use of the keyword <paramref name="word"/> (Q34).</summary>
+    private static string EntryNeedsCode(string word) =>
+        $"the entry this use of `{word}` adds needs code at run time: an entry is a value the build computes, a literal, a `data` value of such values or a lambda that captures nothing (J12, Q34)";
+
+    /// <summary>
+    /// C11, C12: whether a <c>break</c> that leaves <paramref name="loop"/> gives a value, read from its text: one in its body outside every
+    /// loop and lambda inside it, or one that names its label.
+    /// </summary>
+    private static bool BreaksGiveValues(LoopExpression loop)
+    {
+        var inner = new HashSet<BreakStatement>(ReferenceEqualityComparer.Instance); // the breaks of a loop or a lambda inside it
+        var given = new List<BreakStatement>();
+        void Inside(Statement body) => SyntaxCopy.Walk(body, _ => { }, t =>
+        {
+            if (t is BreakStatement b)
+            {
+                inner.Add(b);
+            }
+        });
+        SyntaxCopy.Walk(
+            loop.Body,
+            e =>
+            {
+                switch (e)
+                {
+                    case LoopExpression l:
+                        Inside(l.Body);
+                        break;
+                    case LambdaExpression { BlockBody: { } body }:
+                        Inside(body);
+                        break;
+                }
+            },
+            t =>
+            {
+                switch (t)
+                {
+                    case WhileStatement w:
+                        Inside(w.Body);
+                        break;
+                    case ForInStatement f:
+                        Inside(f.Body);
+                        break;
+                    case BreakStatement { Value: not null } b:
+                        given.Add(b);
+                        break;
+                }
+            });
+        return given.Any(b => b.Label is null ? !inner.Contains(b) : b.Label == loop.Label);
     }
 
     /// <summary>

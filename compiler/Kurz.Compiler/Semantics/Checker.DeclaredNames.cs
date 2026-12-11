@@ -66,7 +66,8 @@ public sealed partial class Checker
     /// the variables of the top-level code are collected (F16) and the templates checked at their declarations (J2), or earlier, at the
     /// first read of a declared name in a parameter's default, a <c>static</c> field's value or state, which the build reads before them
     /// (Q59 of that comment, "Declared names made first"); a name such a use declares is no top-level variable, so a <c>name = value</c>
-    /// of the top-level code is read as an assignment of it, which is <c>assign-immutable</c> (V8), and reserves no name.
+    /// of the top-level code is read as an assignment of it, which is <c>assign-immutable</c> (V8), and adds no top-level variable; F16
+    /// reserves the name through the table of declared names.
     /// </summary>
     private void MakeDeclaredNames(bool atTurn = true)
     {
@@ -289,7 +290,8 @@ public sealed partial class Checker
     /// or a name a use declares that the build makes after this use's code or with it, the text of its <c>unknown-name</c> (the owner,
     /// 2026-12-04, issue 713, comment 7406714338, Q58, "Refused for good"; assumed: the id), or null; every statement of the code is read,
     /// since each runs where the names are made (Q55), and a name a statement declares inside it, a loop's variable, a lambda's parameter
-    /// or a variable of an inner block, is the statement's own there and no read of a variable of the top-level code.
+    /// or a variable of an inner block, is the statement's own in the scope that declares it, the loop's body, the lambda's body or the
+    /// statements after the variable's in its block, and no read of a variable of the top-level code there.
     /// </summary>
     private string? ReadBeforeMade(Block use)
     {
@@ -298,31 +300,100 @@ public sealed partial class Checker
         foreach (var s in use.Statements)
         {
             var name = s switch { VariableDeclaration v => v.Name, AssignOrDeclare a => a.Name, _ => null };
-            var inner = new HashSet<string>(StringComparer.Ordinal); // the names the statement declares inside it, in a scope of its own
+            var inner = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance); // the reads in the scope of a name declared inside the statement
+            void Shade(Statement region, IReadOnlyCollection<string> names) => SyntaxCopy.Walk(region, e =>
+            {
+                if (e is NameExpression n && names.Contains(n.Name))
+                {
+                    inner.Add(n);
+                }
+            });
+            void Scope(Block b)
+            {
+                for (var i = 0; i < b.Statements.Count; i++)
+                {
+                    if (b.Statements[i] switch { VariableDeclaration v => v.Name, AssignOrDeclare a => a.Name, _ => null } is { } declared)
+                    {
+                        foreach (var after in b.Statements.Skip(i + 1))
+                        {
+                            Shade(after, [declared]);
+                        }
+                    }
+                }
+            }
+
             SyntaxCopy.Walk(
                 s,
                 e =>
                 {
-                    if (e is LambdaExpression l)
+                    switch (e)
                     {
-                        inner.UnionWith(l.Parameters.Select(p => p.Name));
+                        case LambdaExpression l:
+                            var parameters = l.Parameters.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+                            SyntaxCopy.Copy(l, (x, _) =>
+                            {
+                                if (x is NameExpression n && parameters.Contains(n.Name))
+                                {
+                                    inner.Add(n);
+                                }
+
+                                return null;
+                            });
+                            if (l.BlockBody is { } body)
+                            {
+                                Scope(body);
+                            }
+
+                            break;
+                        case AttemptExpression a:
+                            Scope(a.Body);
+                            break;
+                        case LoopExpression l:
+                            Scope(l.Body);
+                            break;
+                        case KeywordExpression k:
+                            Scope(k.Expansion);
+                            break;
+                        case CachedExpression c:
+                            Scope(c.Body);
+                            break;
                     }
                 },
                 t =>
                 {
-                    if (t is ForInStatement f)
+                    switch (t)
                     {
-                        inner.Add(f.Variable);
-                        inner.UnionWith(f.Second is { } second ? [second.Name] : []);
-                    }
-                    else if (!ReferenceEquals(t, s) && t is VariableDeclaration or AssignOrDeclare)
-                    {
-                        inner.Add(t is VariableDeclaration v ? v.Name : ((AssignOrDeclare)t).Name);
+                        case Block b:
+                            Scope(b);
+                            break;
+                        case IfStatement i:
+                            Scope(i.Then);
+                            break;
+                        case WhileStatement w:
+                            Scope(w.Body);
+                            break;
+                        case ForInStatement f:
+                            Shade(f.Body, f.Second is { } second ? [f.Variable, second.Name] : [f.Variable]);
+                            Scope(f.Body);
+                            break;
+                        case WithinStatement w:
+                            Scope(w.Body);
+                            break;
+                        case RawBlock r:
+                            Scope(r.Body);
+                            break;
+                        case AsmStatement a:
+                            foreach (var body in a.Operands.Select(o => o.Body).OfType<Block>())
+                            {
+                                Scope(body);
+                            }
+
+                            break;
                     }
                 });
             SyntaxCopy.Walk(s, e =>
             {
-                if (found is not null || e is not NameExpression n || own.Contains(n.Name) || inner.Contains(n.Name))
+                if (found is not null || e is not NameExpression n || own.Contains(n.Name) || inner.Contains(n))
                 {
                     return;
                 }
