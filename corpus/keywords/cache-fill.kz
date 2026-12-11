@@ -1,0 +1,32 @@
+// expect: output
+// | fill 7
+// | 70
+// | 70
+// | fill 8
+// | 80
+// | true
+// | false
+// | fill 7
+// | 71
+// | 3 4
+// rules: J16
+
+// a miss runs the body and a hit gives the stored value; `Remove` says whether it dropped a value, and `Clear` drops every entry;
+// `cache` and `cached` are forms only where the declaration and the use stand, and name variables everywhere else
+cache squares<int, int> for 60s max 10
+
+int Fill(int k, int v) {
+    print("fill {k}")
+    return v
+}
+
+print(cached squares[7] { Fill(7, 70) })
+print(cached squares[7] { Fill(7, 71) })
+print(cached squares[8] { Fill(8, 80) })
+print(squares.Remove(8))
+print(squares.Remove(8))
+squares.Clear()
+print(cached squares[7] { Fill(7, 71) })
+cache = 3
+cached = cache + 1
+print("{cache} {cached}")
