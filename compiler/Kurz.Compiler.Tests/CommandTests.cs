@@ -410,7 +410,9 @@ public sealed class CommandTests : IDisposable
         var runtime = Builder.CheckRuntime(Builder.HostTarget ?? throw new InvalidOperationException("the runtime has no directory for this system"));
         var refused = Builder.Compile(SourceText.FromString("names", probe), [], runtime, testBuild: true).Diagnostics.Sorted.Select(d => (d.Id, d.Line));
         Assert.Equal(functions.Select((_, i) => ("redeclared", i + 1)), refused);
-        Assert.Contains("define i32 @main(i32 %argc, ptr %argv) uwtable \"probe-stack\"=\"inline-asm\" {", lines);
+        // the probe of the stack inline on every system but Windows (IrModule.InlineProbe)
+        Assert.Contains(OperatingSystem.IsWindows() ? "define i32 @main(i32 %argc, ptr %argv) uwtable {"
+            : "define i32 @main(i32 %argc, ptr %argv) uwtable \"probe-stack\"=\"inline-asm\" {", lines);
         Assert.Contains("  call void @kz.main()", lines);
         Assert.DoesNotContain(lines, l => l.StartsWith("define internal void @kz.main(", StringComparison.Ordinal));
         foreach (var name in new[] { "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same." })

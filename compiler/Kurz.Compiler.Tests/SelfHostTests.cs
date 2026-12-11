@@ -22,8 +22,13 @@ public sealed class Stage1 : IDisposable
     {
         Toolchain = new Toolchain();
         var compilation = Builder.Compile(Source(), [], Toolchain.Runtime, testBuild: true);
-        var program = compilation.Program
-            ?? throw new InvalidOperationException($"the compiler refuses stage 1: {string.Join("; ", compilation.Diagnostics.Sorted)}");
+        if (compilation.Program is not { } program)
+        {
+            var refusal = string.Join("; ", compilation.Diagnostics.Sorted);
+            Refusal = OperatingSystem.IsWindows() ? refusal : throw new InvalidOperationException($"the compiler refuses stage 1: {refusal}");
+            return;
+        }
+
         Executable = Toolchain.Build(program, "stage1");
         TestIr = RuntimeIr(release: false);
         ReleaseIr = RuntimeIr(release: true);
@@ -38,14 +43,20 @@ public sealed class Stage1 : IDisposable
 
     public Toolchain Toolchain { get; }
 
+    /// <summary>
+    /// On Windows, this compiler's refusal of stage 1, whose command reads the command line, which the runtime of Windows does not give (S11),
+    /// so that no stage 1 is built there (<see cref="SelfHostTests.RefusedOnWindows"/>); null where stage 1 was built.
+    /// </summary>
+    public string? Refusal { get; }
+
     /// <summary>The executable of stage 1.</summary>
-    public string Executable { get; }
+    public string Executable { get; } = "";
 
     /// <summary>The file <c>kurz runtime-ir</c> wrote for a test build.</summary>
-    public string TestIr { get; }
+    public string TestIr { get; } = "";
 
     /// <summary>The file <c>kurz runtime-ir --release</c> wrote.</summary>
-    public string ReleaseIr { get; }
+    public string ReleaseIr { get; } = "";
 
     private string RuntimeIr(bool release)
     {
@@ -72,9 +83,34 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 {
     /// <summary>
     /// Q1: the floor of the cases stage 1 reads, per system, as <c>RunFloor</c> is <see cref="RunTests"/>'. Linux's is the count measured in
-    /// the image the <c>gates</c> job runs in; Windows and 64-bit Arm take the same form at 0, since nothing here measured a count there.
+    /// the image the <c>gates</c> job runs in, and 64-bit Arm's is that count too, which the job <c>compiler-arm</c> holds, since stage 1's check
+    /// of a case reads no machine (assumed); Windows's is 0, where this compiler refuses stage 1 (<see cref="RefusedOnWindows"/>).
     /// </summary>
-    private static readonly int Floor = OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture == Architecture.Arm64 ? 0 : 55;
+    private static readonly int Floor = OperatingSystem.IsWindows() ? 0 : 55;
+
+    /// <summary>
+    /// The line of this compiler's refusal of stage 1 on Windows: the read of the command line, which the runtime of Windows does not give (S11).
+    /// </summary>
+    internal const string WindowsRefusal =
+        "^[1-9][0-9]*: not supported: a read of the command line, the environment or the clock, which the runtime of Windows does not give \\(S11\\)$";
+
+    /// <summary>
+    /// Windows: this compiler refuses stage 1, whose command reads the command line, which the runtime of Windows does not give (S11), so that
+    /// the gate holds that refusal there, its one line, and no case (assumed: the gate on Windows, where the owner's Q1, "Floor per system",
+    /// meets a runtime with no command line); a stage 1 that builds on Windows fails each test that needs it, so that Windows's floor is
+    /// measured then. False on every other system.
+    /// </summary>
+    internal bool RefusedOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        Assert.True(stage1.Refusal is not null, "stage 1 builds on Windows: measure Windows's floor and hold its cases there as on Linux");
+        Assert.Matches(WindowsRefusal, stage1.Refusal);
+        return true;
+    }
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -105,6 +141,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void Every_case_stage_1_reads_gets_the_verdict_of_this_compiler_and_of_its_header()
     {
+        if (RefusedOnWindows())
+        {
+            return;
+        }
+
         var cases = CorpusTests.CaseFiles();
         var headers = cases.ToDictionary(c => c, c => CorpusTests.ReadCase(c).Header, StringComparer.Ordinal);
         var asTests = cases.Where(c => headers[c].Tests).ToList(); // Y2: run as tests, which stage 1 does not build
@@ -157,6 +198,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void Stage_1_and_this_compiler_write_a_construct_they_do_not_read_in_one_form()
     {
+        if (RefusedOnWindows())
+        {
+            return;
+        }
+
         // Q2 (a): a case this compiler's checker says not supported to (CorpusTests.UnsupportedByConstruct), which stage 1 does not read either
         const string relativePath = "classes/static-reads-first-read.kz";
         var (header, tree, frontEnd) = CorpusTests.ReadCase(relativePath);
@@ -178,12 +224,28 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void Stage_1_s_own_tests_pass_under_kurz_test()
     {
+        if (RefusedOnWindows())
+        {
+            return;
+        }
+
         var (code, written, error) = CommandTests.Kurz("test", Path.Combine(CorpusTests.Root, Stage1.SourcePath));
         var lines = Toolchain.Lines(written);
         Assert.Equal("", error);
         Assert.NotEmpty(lines);
         Assert.Matches("^([1-9][0-9]*) tests: \\1 passed, 0 failed$", lines[^1]);
         Assert.Equal(0, code);
+    }
+
+    [Fact]
+    public void This_compiler_refuses_stage_1_for_windows_with_the_one_line_the_gate_holds_there()
+    {
+        // the refusal RefusedOnWindows holds on Windows, read on every system from the runtime of Windows (S11); the control: stage 1 was
+        // built here, on every system but Windows
+        var refused = Builder.Compile(Stage1.Source(), [], Builder.CheckRuntime(Target.Windows), testBuild: true);
+        Assert.Null(refused.Program);
+        Assert.Matches(WindowsRefusal, string.Join("; ", refused.Diagnostics.Sorted));
+        Assert.Equal(OperatingSystem.IsWindows(), stage1.Refusal is not null);
     }
 
     [Fact]
