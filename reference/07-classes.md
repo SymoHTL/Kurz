@@ -484,9 +484,10 @@ narrowest form of both and says `not supported` to the rest *(assumed, §4: the 
 block in another file than its interface and a block for a class with a base or a derived class, for an actor or for a type
 that is no class are covered by the reading of §4's clause on `impl` blocks and `not supported` in this build, a block of an
 interface that is not `closed` and an interface that extends one that is not `closed` are `not supported` by the build's
-reading, as this rule says of them, and the other forms are open, §14, which holds their options: a method of a block that
+reading, as this rule says of them, and the other forms are open, §14, which lists them: a method of a block that
 reads its instance or is called on its class; an interface that extends two `closed` ones, and a `closed` interface that
-extends another; a class that names an extending interface and implements the `closed` one through it alone; a value of an
+extends another; a class that names an extending interface and implements the `closed` one through it alone, which this
+build refuses with `not supported` at the class, K21, its block's methods too; a value of an
 extending interface where the `closed` one is required, and a method of the `closed` one read through it; and an arm of the
 interface over a case whose class implements it by a block; this split is the
 default of the product pass of issue 39, comment 7529862319, which no answer names)*: a block with no modifier, of a `closed` interface, for a class of the program that has no base, that no class derives from, and that does not implement the

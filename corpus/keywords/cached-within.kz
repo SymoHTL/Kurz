@@ -1,8 +1,9 @@
-// expect: throws call-timeout at 28
+// expect: throws call-timeout at 29
 // threads: 1
 // rules: J16
 
-// a read that waits under `within` for another reader's fill ends at the deadline, and the fill runs on
+// a read that waits under `within` for another reader's fill ends at the deadline, and the fill runs on; on one thread the top-level
+// code's wait runs the ready actors first in, first out (U35), so that `Load` starts its fill before `Ping` answers
 cache users<int, string> for 5min
 
 string Slow(int id) {

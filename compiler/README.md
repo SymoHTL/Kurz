@@ -307,10 +307,11 @@ or the text, a lint no mark silences fails the build as an error does: its line 
 `hello.kz:3: md5-insecure: <text>`, no program is built, and the command exits with 1 (E8; design record, section
 12, the owner, 2026-12-04, issue 736, comment 7407329705). `CommandTests` holds it on each command.
 
-With `--timings`, which `build` alone takes, once, where it takes `--release`, a build that succeeded writes on standard
-output, after the lines of `--report`, the wall time of each of its seven phases, a line each, then their total, in
-milliseconds with one decimal, the runtime and the standard library in the rows of the program (design record, section 2,
-the owner, 2026-12-03 and 2026-12-11, issue 760, comment 7624032298):
+With `--timings`, a build that succeeded writes on standard output, after the lines of `--report`, the wall time of each
+of its seven phases, a line each, then their total (design record, section 2: the owner, 2026-12-03, the flag and its
+seven phases, and 2026-12-11, issue 760, comment 7624032298, Q1 to Q3); `build` alone takes the flag, once, where it takes
+`--release`, and a line is a phase's word, its time in milliseconds with one decimal and `ms`, the runtime and the standard
+library counting in the rows of the program *(assumed: the defaults of that issue's product pass, which section 2 marks so)*:
 
     read 0.4 ms
     lex 3.1 ms
@@ -322,8 +323,10 @@ the owner, 2026-12-03 and 2026-12-11, issue 760, comment 7624032298):
     total 289.6 ms
 
 The total is the sum of the rows as written. Under the flag clang is called twice, the IR to an object in the build's own
-place, which goes with it, then the link; without it the build makes its one call. A build that fails writes its error and
-no time, and a write of the times that fails is ignored. `CommandTests` holds each of these.
+place, which goes with it, then the link; without it the build makes its one call (Q2, "Split only under --timings"). So a
+timed build is slower than one without the flag, and the sum of its `compile` and `link` rows is not the time of that one
+call. A build that fails writes its error and no time (Q3), and a write of the times that fails is ignored *(assumed:
+section 2)*. `CommandTests` holds each of these.
 
 Any other command line gets the usage on standard error and the exit code 1:
 
@@ -371,7 +374,7 @@ ask about it.
   `flock`, called directly: .NET's own open of a file takes a `flock` of its own that does not
   wait, under which the maker the record lets wait would fail
   ([a .NET open takes a lock that does not wait](../knowledge/a-dotnet-open-takes-a-lock-that-does-not-wait.md)).
-  A removal on Linux walks the place by descriptors, `openat` with `O_NOFOLLOW`, `fdopendir` and
+  A removal on Linux, on x86-64 and 64-bit Arm, the Linux hosts the compiler builds for, walks the place by descriptors, `openat` with `O_NOFOLLOW`, `fdopendir` and
   `unlinkat`, so that a directory a program swaps for a link while the removal runs is not followed,
   and leaves a path of 4096 bytes or more, as a call on a whole path does.
   Pinned by `PlaceTests`.
@@ -2618,7 +2621,9 @@ of a record or at its end. `RunTests` runs the cases of a crash, its log line, i
 `ThreadsTests` the end of a crashed supervisor's children, a crash whose restart a long message of another worker does
 not hold back, an escalation and a `restart-limit` that reach the supervisor as signals, a loop that two actors close
 at once, which raises one `deadlock`, and a walk that meets an actor whose top activation ended after the line went on from
-it, which reads that activation once and tests it for null (`Along`). What is not built on worker threads, each a reading of the code that no run checks
+it, which reads that activation once and tests it for null (`Along`), the header it names staying mapped under the walking
+thread's epoch (`WorkerTurn`), a stack the pool takes back keeping its header mapped (`Give`) and one past the pool freed
+once every thread passed a turn (`Deferred`). What is not built on worker threads, each a reading of the code that no run checks
 (inferred): a timeout of a call while its callee copies the result leaks that result's heap; the reference that a `per
 node` lookup of the top-level code gives is read after its pin (`PerFind`); the offset that a test's `advance` adds to the
 clock (`ahead`) is a plain word that `Advance` writes while another worker reads it with no order; the walk with no lock reads

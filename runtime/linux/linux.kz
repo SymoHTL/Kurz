@@ -3482,8 +3482,8 @@ static mut bool stopHandled = false
 // the child's.
 static mut long stopEpoch = 1
 
-// The signal of the kernel timers of the child of a `fork`, 40 *(assumed: the owner's answer names "one signal number" and no number)*:
-// a real-time signal, six past the first the C library leaves a program on Linux (`SIGRTMIN`, 34 with glibc, not checked at
+// The signal of the kernel timers of the child of a `fork`, 40 (the owner, 2026-12-11, issue 749, comment 7615190813, "Both as built
+// (Recommended)"): a real-time signal, six past the first the C library leaves a program on Linux (`SIGRTMIN`, 34 with glibc, not checked at
 // source), so that none of the signals with a meaning of their own is taken. It is taken in the child of a `fork` alone, at its
 // first flag: a handler the program installed there for 40 through C is replaced, and one it installs after that replaces this
 // one, so that the flags of that child are set by nothing and its statements stop at no turn of a loop.
@@ -3509,7 +3509,10 @@ extern "C" void OnStop(int number, void* details, void* context) {
 // installs the handler (`OnStop`, `sigaction`), with `SA_SIGINFO` (4), `SA_ONSTACK` (0x08000000), so that it runs on the stack of
 // the fault handler where the thread has one and not on an actor's, and `SA_RESTART` (0x10000000); a call that waits and is not
 // started again by it, `epoll_wait` and `nanosleep`, ends with `EINTR`, which `PollWait` answers with no event and `Sleep` with a
-// sleep of what is left. A block keeps its timer: made at the block's first use in this process (`timer_create`, by its number
+// sleep of what is left. A program's own wait through C (R16) that the kernel does not start again, `poll`, `select`,
+// `clock_nanosleep`, `epoll_pwait` or a call on a socket with a timeout among them, can end with `EINTR` in such a child too, as
+// under any handler of a signal in C, which this runtime leaves as it is (the owner, 2026-12-11, issue 39, comment 7631804714, Q12,
+// "State the cost (Recommended)"). A block keeps its timer: made at the block's first use in this process (`timer_create`, by its number
 // `make`, on the monotonic clock, 1, its signal sent to the process, `SIGEV_SIGNAL`, with the block as its value), its id, an `int`
 // the kernel writes, at 32 of the block and at 40 the count of `stopEpoch` it was made under, and armed again at each flag made of
 // the block (`timer_settime`, by its number `set`, with no flag and no place for the time it held), so that

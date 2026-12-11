@@ -7246,7 +7246,7 @@ its first wait or turn of a loop written in the statement after the deadline, a 
 2026-12-08, comment 7519822150, "As built", for the loops). Where one thread runs the caller and the called actor, a method that
 holds the thread past the deadline and then waits, on a `parallel` block of its own among its waits, gives the caller
 `call-timeout` at its wait, since the caller reads its deadline at the turn that wait lets run and a result set after that
-reading is not the call's (U36) *(assumed: the build's reading of how the caller meets its deadline on one thread)*, and the actor's own statements run as they do on worker threads: no statement of a `parallel` block in that method is dropped by the caller's deadline (Z15; §6, the owner,
+reading is not the call's (U36) *(assumed, §6: the build's reading of how the caller meets its deadline on one thread)*, and the actor's own statements run as they do on worker threads: no statement of a `parallel` block in that method is dropped by the caller's deadline (Z15; §6, the owner,
 2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)", against "Keep as built", which dropped such a
 statement and crashed the actor).
 
@@ -7980,11 +7980,11 @@ build's report of copies *(assumed: the reading of the owner's answer on copies 
 7406725057, AM5, the warning standing for issue 736)*. Apart from the rule stand the limits of this build: it copies
 such an instance with no warning. As for a statement of a `parallel` block, it says `not supported` to `move` of the
 variable of a `for` loop around the block. In the body of a `retry`, and in a block inside such a body, it takes a copy
-of such a loop's variable for each run. A `move` of a variable declared before a loop whose body holds the block, with
+of such a loop's variable for each run *(assumed, §6: the build's reading of the owner's answer of 2026-12-04, issue 519,
+comment 7408462055, Q3, "Copy per run, chain inward")*. A `move` of a variable declared before a loop whose body holds the block, with
 no `retry` around the `move`, is `used-after-move` at the `move` in a round after the first (U12). And
 it deep-copies what `move` takes into the child's heap and lets go of the caller's instance, the variable ended as the
-rule says, as Z5's build does outside the top-level code *(assumed, §6: limits of this build; the copy of a `for` loop's variable for each
-run is the build's reading of the owner's answer of 2026-12-04, issue 519, comment 7408462055, Q3, "Copy per run, chain inward")*.
+rule says, as Z5's build does outside the top-level code *(assumed, §6: limits of this build)*.
 
 Case: [actors/attempt-capture-needs-word.kz](../corpus/actors/attempt-capture-needs-word.kz)
 ```kurz

@@ -1370,9 +1370,9 @@ print(Rest(10, 0))
 A string is UTF-8 and immutable. It is indexed through `.Bytes` or `.Chars`; indexing the string
 itself is the compile error `string-index`. No flag changes the encoding: text is converted at
 the edges. A string holds at most as many bytes as the largest `int`, so that `s.Bytes.Count` is an
-`int` that holds every count; an operation that would make a longer string, a `+`, an
-interpolation or `string.FromRaw(p, n)` (R15), raises `allocation-failed` with the count it asked
-for, as C#'s `new string('a', int.MaxValue)` throws `OutOfMemoryException` (§4, the owner,
+`int` that holds every count; an operation that would make a longer string, an interpolation or
+`string.FromRaw(p, n)` (R15), a string having no `+` (T18), raises `allocation-failed` with the
+count it asked for, as C#'s `new string('a', int.MaxValue)` throws `OutOfMemoryException` (§4, the owner,
 2026-10-23 and 2026-10-24). No case shows that sentence: a case would build a string of 2 GiB, and the error line
 of `allocation-failed` names no line a header could expect.
 
@@ -1613,9 +1613,10 @@ instruction of 2026-12-09, issue 39, comment 7543506745, which takes question 1 
 limit, "the limit `Crosses` of `T` beside a type of the program of that name (U1, T19)" *(assumed,
 §6: the build's reading)*. The types that meet `Crosses` are the types that cross with no word (§6, the
 owner, 2026-11-27, I5), and a type parameter meets it only where its own limits name it *(assumed, §6: the
-build's reading, for a type parameter)*. A type that crosses only past a limit of the build, a handle of §12 among them, is
-`not supported` where it is given to a parameter whose limit is `Crosses`, "a `File`, given to `T` of `Send`, whose limit
-`Crosses` the build does not meet with it (U12, T19)" *(assumed, §6: the build's reading)*. An interface or a class named twice in one list is
+build's reading, for a type parameter)*. A type that crosses only past a limit of the build, a handle of §12 or a class of
+`std/`, `HttpRequest` among them, or a type that reaches one, is `not supported` where it is given to a parameter whose limit is
+`Crosses`, a generic function's or a generic class's, "a `File`, given to `T` of `Send`, whose limit `Crosses` the build does
+not meet with it (U12, T19)" *(assumed, §6: the build's reading)*. An interface or a class named twice in one list is
 `syntax` (Q19), and a name no declaration gives is `unknown-name` (V10, a default of issue 605). The
 build says `not supported` to a second class in one list, "a second class, `Plant`, among the limits
 of `T` (T19)", and to a class after an interface, "the class `Animal` after an interface among the
@@ -1705,7 +1706,8 @@ function's is (Q1), and the limit of its parameter is checked at every use that 
 its arguments, written or inferred, as a generic `data` type's is (Q16), `type-mismatch` with the text
 "`int` does not implement `Shape`, the limit of `T` of `Holder` (T19)", and for the limit `Crosses` `type-mismatch` too, with
 a text that starts "does not meet `Crosses`, the limit of `T` of `Cell`: it reaches" and names what the
-type reaches *(assumed, §4: the build's reading)*. The build says
+type reaches, but for a type that crosses only past a limit of the build, `Cell<File>`, which is `not supported`, as for a
+generic function's parameter *(assumed, §4: the build's reading)*. The build says
 `not supported` to a type parameter of a class that holds a constant, "a type parameter that holds a
 constant, of a class (T35, T19)", and to its default, "a default of a type parameter of a class (T35,
 T19)", to a constructor in the body of a generic class, "a constructor in the body of a generic class
@@ -4201,7 +4203,10 @@ Buffer<0>()
 ### T18 (assumed, §4) Operators
 
 `+ - * / %` on numbers, `== != < <= > >=` for comparison, on two strings as T32 says, and `&& || !` on `bool`, with the
-meaning and the precedence they have in C#. Integer division drops the fraction, toward zero. An
+meaning and the precedence they have in C#. Integer division drops the fraction, toward zero. A
+string has no `+`, where C# joins two strings with it: strings join by interpolation or
+`string.Join`, and `"a" + "b"` is `type-mismatch` (§4, the owner, 2026-12-11, issue 763, comment
+7630313591, "Interpolation only", against `+` as in C#). An
 operand narrower than `int` is promoted to `int` first, as C# does (T28). An operator on two values
 it does not take, `<` on two `bool`s among them, as C#'s `<` takes none (CS0019), is `type-mismatch`
 *(assumed, §4: the meaning the operators have in C#)*.
@@ -4220,6 +4225,12 @@ Case: [types/compare-bools.kz](../corpus/types/compare-bools.kz)
 ```kurz
 // `<` orders no `bool`, as in C#
 print(true < false)
+```
+
+Case: [types/string-plus.kz](../corpus/types/string-plus.kz)
+```kurz
+// a string has no `+`: strings join by interpolation or `string.Join`
+print("a" + "b")
 ```
 
 ### T28 (decided, §4) Arithmetic and shifts on types narrower than `int`
