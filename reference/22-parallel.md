@@ -1474,10 +1474,11 @@ Case: [parallel/deadline-fork-no-thread.kz](../corpus/parallel/deadline-fork-no-
 // timer, after its block and at its end; the child has no thread, the handler and the timer, and its loop stopped at a turn, where
 // a loop whose flag nothing set would end by the clock after 3 seconds, a bound of this case and not of the language, and its line
 // would read `ran on`. The child's last block holds a statement that waits on a read of a socket no byte comes on, whose own bound is
-// 300 ms (S9), under a deadline of 100 ms: the signal of the statement's timer comes while the thread waits in the poller, and the
-// wait goes on to the read's bound, so that the read ends with `TimedOut` no earlier than that bound; a wait that the signal ended
-// would give the line another kind or `false`. The lines of the processes do not mix, since the parent waits for the child's end
-// before its last line. Z15 alone is the subject; R16, S9 and U35 it passes through
+// 300 ms (S9), under a deadline of 100 ms: the signal of the statement's timer comes while the thread waits in the poller, the
+// runtime takes the interrupted wait as no event, and the wait ends at the deadline, which is the smaller of the two (U35), so that
+// the block raises `call-timeout` no earlier than the deadline; a wait that the signal ended as a failure of the read would give the
+// line another kind, and one that ran on to the read's bound would read `TimedOut`. The lines of the processes do not mix, since the
+// parent waits for the child's end before its last line. Z15 alone is the subject; R16, S9 and U35 it passes through
 extern "C" {
     int fork()
     int waitpid(int pid, int* status, int options)
@@ -1593,6 +1594,17 @@ string Read() {
     }
 }
 
+string Cut() {
+    start = instant.Now
+    v = attempt {
+        return Read()
+    } else {
+        Crashed c => "{c.Reason.Kind}, past the deadline {start.Elapsed >= 100ms}"
+    }
+
+    return v
+}
+
 print("parent {Bounded()}, thread {Threaded()}, {Held()}")
 mut int child = 0
 raw {
@@ -1601,7 +1613,7 @@ raw {
 
 if child == 0 {
     print("child {Bounded()}, thread {Threaded()}, {Held()}")
-    print("child read {Read()}")
+    print("child read {Cut()}")
     raw {
         _exit(0)
     }
