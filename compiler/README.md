@@ -23,7 +23,8 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
 - `Kurz/`: the command `kurz`, one line over `Build/Command.cs`.
 - `Kurz.Compiler.Tests/`: xunit tests. Every program the lexer, parser and checker tests read
   stands inline in the test, and the corpus suite reads the cases where they lie, under `corpus/`:
-  the tree gate admits no `.kz` file under `compiler/`. That suite runs every corpus case through
+  the tree gate admits no `.kz` file under `compiler/` but the files of the compiler written in
+  Kurz, in `compiler/kz/` alone. That suite runs every corpus case through
   the front end, and every case the front end reads clean through the checker, and checks that
   the errors each reports are exactly the ones the case's header expects of it, the checker taking
   the grants of the case's `// allow:` line as a project file would give them (R7); a case that

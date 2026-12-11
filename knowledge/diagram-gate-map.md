@@ -17,7 +17,8 @@ flowchart TD
         W1["write-time hook, tree_gate.py --hook:
         denies a Write or Edit to a path the allowlist does not hold (under compiler/, since pull request 29 retired the
         design-phase rule: .cs, .csproj, .sln, .props, .targets, .json, .md and .editorconfig files outside bin/, obj/
-        and dot-directories; under runtime/, .kz files in its directories; under std/, .kz files at any depth), and every call
+        and dot-directories, and .kz files in compiler/kz/; under runtime/, .kz files in its directories; under std/, .kz
+        files at any depth), and every call
         the gate could not judge; inside or outside the repository is decided by the file system's
         identity of directories, so a path spelled in another case is inside where case is ignored.
         It denies by exit 2 and prints no JSON. The command falls back to python3 without the py launcher.

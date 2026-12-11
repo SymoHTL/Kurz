@@ -308,7 +308,8 @@ the reviewer and the merge tool; `.review/` holds what the reviewer enforces;
 defines, which the `gates` job runs in. `compiler/` is the compiler's
 directory, the one directory the tree gate's allowlist was widened by for it: there it admits
 `.cs`, `.csproj`, `.sln`, `.props`, `.targets`, `.json`, `.md` and `.editorconfig` files outside
-`bin/`, `obj/` and dot-directories, plus `compiler/NuGet.config` by name, and C# sources and
+`bin/`, `obj/` and dot-directories, plus `compiler/NuGet.config` by name and the `.kz` files of the
+compiler written in Kurz in `compiler/kz/` (the owner, 2026-12-03, issue 763), and C# sources and
 project files nowhere else (since pull
 request 29 retired the design-phase rule, after the owner said build on 2026-10-09). It holds the
 library `Kurz.Compiler` (`Text/` reads a source file, `Syntax/` lexes and parses it, `Semantics/`
