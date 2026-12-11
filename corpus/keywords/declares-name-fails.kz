@@ -17,7 +17,7 @@ keyword k <name c> <int id> {
     }
 }
 
-// the making of `y` fails before the first line of the top-level code runs, at the line of the use
+// the making of `y` fails before the first line of the top-level code runs, at the line of the use, so nothing is printed
 print("first")
 k y 2
 print(y)

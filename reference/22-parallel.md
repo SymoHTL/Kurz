@@ -1221,14 +1221,17 @@ A `within` block reaches a `parallel` block through an `attempt` and not through
 an `attempt` inside the `within` block takes on the deadline as one in a called function does, and the `parallel` blocks of a
 called actor stay outside it, the `within` block bounding that call and its wait (U38) and none of the turns of those blocks'
 loops (§6, the owner, 2026-12-08, issue 39, comment 7524666027, Q-b, "Through attempt, not actors").
+In the child of a `fork` the signal of the kernel's timer is 40, a real-time signal, a flag's block of 64
+bytes is one layout in the parent and in the child, which keeps the child's timer with the flag, and the
+timer runs by the system's clock, which `advance` does not move (§6, the owner, 2026-12-11, issue 749,
+comment 7615190813, "One 64-byte layout (Recommended)" and "Both as built (Recommended)").
 *(assumed in §6: the deadline is the
 block's, the smaller of it and the time the running message's chain has left, read once where the
 `parallel` block starts, and a `parallel` block in a statement takes on its statement's; the timer is a
 thread of its own beside the threads that run actors, on one thread too, at most 1 ms late beside what
 the system adds to a sleep, where the system refuses that thread each turn reads the clock; in the child
-of a `fork` the signal of the kernel's timer is 40, taken at the child's first flag, a timer is kept with the
-memory of a flag, a timer the system refuses makes each turn read the clock, a wait of the runtime that
-the signal ends is made again, and the timer runs by the system's clock, which `advance` does not move; the block
+of a `fork` the signal of the kernel's timer is taken at the child's first flag, a timer the system
+refuses makes each turn read the clock, and a wait of the runtime that the signal ends is made again; the block
 of an `attempt` and a guarded block in a statement are not the statement itself, and their loops test no
 flag; its waits are
 its calls, its sleeps (S28) and the queueing of a call or of a `parallel` block's statements, a socket's
@@ -1238,7 +1241,11 @@ around it; a `parallel` block in a
 called function takes on the deadline as
 one written in the `within` block itself does, the wait of an `attempt` inside the `within` block keeping no deadline of its own (U49); a statement whose message the
 deadline dropped, or met at its queueing, raises at the block's line too; and where two statements did
-not end, the one written first is raised (Z7), whether the deadline stopped it or it crashed.)* In the top-level code the block's `call-timeout` ends the process,
+not end, the one written first is raised (Z7), whether the deadline stopped it or it crashed.)* A statement
+that ends on the `call-timeout` of a `parallel` block inside it counts as stopped, and the block around it
+raises `call-timeout` at its own line, not at the inner block's (§6, the owner, 2026-12-09, issue 39,
+comment 7543506745, "lets do the recommended for all questions", which takes question 25 (a) of comment
+7529862319, as built). In the top-level code the block's `call-timeout` ends the process,
 an instance a statement took with `move` with it; in the code of an actor, where this build copies such
 an instance into the statement's heap, the copy goes with that heap *(assumed in §6)*.
 
@@ -1679,7 +1686,7 @@ Case: [parallel/deadline-called-actor.kz](../corpus/parallel/deadline-called-act
 ```kurz
 // a `within` block around a call on an actor bounds the call and no `parallel` block in the actor's method: the statement's loop,
 // which ends by the clock after 800 ms, runs to its end in the actor, and the lines are the method's. What the caller gets is not
-// this case's: `call-timeout` at the call where another thread runs the actor, and the method's value where one thread runs both
+// this case's: `call-timeout` at the call, where another thread runs the actor and where one thread runs both (U38)
 actor Worker {
     pub int Run() {
         start = instant.Now

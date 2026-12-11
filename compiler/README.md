@@ -354,7 +354,8 @@ ask about it.
   ([a .NET open takes a lock that does not wait](../knowledge/a-dotnet-open-takes-a-lock-that-does-not-wait.md)).
   A removal on Linux walks the place by descriptors, `openat` with `O_NOFOLLOW`, `fdopendir` and
   `unlinkat`, so that a directory a program swaps for a link while the removal runs is not followed,
-  and leaves a path of 4096 bytes or more, as a call on a whole path does.Pinned by `PlaceTests`.
+  and leaves a path of 4096 bytes or more, as a call on a whole path does.
+  Pinned by `PlaceTests`.
 - The classes of a CPU are those whose macro clang defines for it, and the classes under `Arm` are
   none, since the compiler builds the intrinsics of x86-64 alone (R18). Its sets beyond the baseline
   are the macros of a set clang defines for it and not for `x86-64`, and on a 64-bit Arm machine the
@@ -2392,7 +2393,10 @@ it in the block's fifth and sixth words: the flag's end disarms it (`StopLeft`, 
 flag made of the block after that arms it again, so that a flag costs a system call at its start and one at
 its end, and the child of a child makes its timers again (`sys.StopChild`). A process that never is the
 child of a `fork` installs no handler and makes no kernel timer, and Windows, which has no `fork`, has
-neither. Assumed in section 6, as the build reads the answer: the signal is 40, a real-time signal, taken
+neither. The signal is 40, a real-time signal, the block of 64 bytes is one layout of a flag in the parent
+and in the child, and the kernel timer runs by the system's clock, so that an `advance` of a test in such
+a child moves no timer that is armed (the owner, 2026-12-11, issue 749, comment 7615190813, "One 64-byte
+layout (Recommended)" and "Both as built (Recommended)"). Assumed in section 6, as the build reads the answer: the signal is taken
 at the child's first flag, so that a handler a program installs there for 40 through C replaces the
 runtime's and nothing sets that child's flags; the system bounds the timers of a process
 (`RLIMIT_SIGPENDING`), which are as many as the most flags that stood at one moment, and a timer it
@@ -2401,8 +2405,7 @@ which `SA_RESTART` does not start again, end with `EINTR`, which `PollWait` answ
 `Sleep` with a sleep of what is left; a signal the timer sent before its disarm is handled before the
 disarm returns in a process of one thread, as a child is at its start, and where the child started threads
 of its own, one handled on another thread can set the flag made of the block after it early, each turn of
-that flag's loop then reading the clock and stopping at the flag's own deadline; and the kernel timer runs
-by the system's clock, so that an `advance` of a test in such a child moves no timer that is armed. The case `parallel/deadline-fork.kz` holds a
+that flag's loop then reading the clock and stopping at the flag's own deadline. The case `parallel/deadline-fork.kz` holds a
 flag the child makes and a flag that stands at the `fork`, and `parallel/deadline-fork-no-thread.kz` reads
 in the parent and in the child whether the process has a second thread, a handler for the signal and a
 kernel timer, and holds a wait in the poller that the signal ends and the runtime makes again. Measured on Linux x86-64 in a release
@@ -3318,8 +3321,13 @@ functions, the types and the state outside a function are declared, a name taken
 at the use (`RegisterDeclaredNames`), and makes them in the order of the uses once the templates are
 checked, before any body and the top-level code, or at the first read in a parameter's default, a `static`
 field's value or state, which it reads before them (`MakeDeclaredNames`, `MakeDeclaredNamesFirst`). Code of
-the use that reads a variable of the top-level code or a name made after it is `unknown-name` at the use
-(`ReadBeforeMade`). A block of declarations alone is read in a frame whose names are the constants bound
+the use that reads a variable of the top-level code, a name made after it or its own name before the statement
+that declares it is `unknown-name` at the use (`ReadBeforeMade`), a name its code declares inside a statement, a
+loop's or a lambda's among them, being its own; once every body is read, the checker follows the calls of each
+use's making code, through the functions they reach and not through a lambda's value or an interface's method,
+and a read there of a name made by code that is not made where the call runs is `unknown-name` at the use
+(`RefuseCallsThatReadUnmade`). A declaring template reads its type slots, as every template does (`BindTypeSlots`),
+and a list with `null` beside values gives a type slot its own type, the values' type made nullable. A block of declarations alone is read in a frame whose names are the constants bound
 before it, as `FoldBody` reads a body, and a name whose value folds holds that constant; any other block,
 one with another statement, a block slot's among them, or with a value that is no constant, is read as code
 of the top level (`MakeByCode`), which `SemanticModel.Makings` records. A value of a type that is or holds a

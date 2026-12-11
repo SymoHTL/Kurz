@@ -1,0 +1,24 @@
+// expect: error unlisted-case at 18
+// allow: keywords
+// rules: J17
+
+data NotFound
+
+data Gone
+
+int | NotFound | Gone Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+// the making code of a declaring use passes no case on: a case no arm lists is refused at its line in the template
+keyword k <name c> <int id> {
+    c = Find(id) else {
+        NotFound => throw
+    }
+}
+
+k y 2
+print(y)

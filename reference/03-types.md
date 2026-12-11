@@ -1607,7 +1607,9 @@ that names any other type, a `data` type, an
 reading of Q6 (c) of comment 7051071380)*. `Crosses`, a limit of the prelude that is no interface
 and that a type meets by its structure (U1), passes there, and `+` joins it with other limits (§4,
 §6, the owner, 2026-12-04, issue 519, comment 7406725057, GA3, "A limit of the prelude that is no
-interface"); where the program declares a type of that name, the build says `not supported` to the
+interface") *(assumed, §6: that a type meets it by its structure, a reading of GA3, by the owner's
+instruction of 2026-12-09, issue 39, comment 7543506745, which takes question 1 (b) of comment
+7529862319)*; where the program declares a type of that name, the build says `not supported` to the
 limit, "the limit `Crosses` of `T` beside a type of the program of that name (U1, T19)" *(assumed,
 §6: the build's reading)*. The types that meet `Crosses` are the types that cross with no word (§6, the
 owner, 2026-11-27, I5), and a type parameter meets it only where its own limits name it *(assumed, §6: the
