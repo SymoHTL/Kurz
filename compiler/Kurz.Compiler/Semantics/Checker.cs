@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Numerics;
+using Kurz.Compiler.Build;
 using Kurz.Compiler.Syntax;
 using Kurz.Compiler.Text;
 
@@ -173,6 +174,7 @@ public sealed partial class Checker
 
     private static Checker Check(ProgramSyntax program, DiagnosticBag diagnostics, IReadOnlyCollection<string> grants, IReadOnlyDictionary<string, Checker> folders, Checker? std)
     {
+        using var timed = Timings.In(Phase.Check); // `kurz build --timings` (section 2)
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentNullException.ThrowIfNull(grants);

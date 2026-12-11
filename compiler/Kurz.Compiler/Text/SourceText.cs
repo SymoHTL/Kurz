@@ -1,4 +1,5 @@
 using System.Text;
+using Kurz.Compiler.Build;
 
 namespace Kurz.Compiler.Text;
 
@@ -48,6 +49,7 @@ public sealed class SourceText
     /// </summary>
     public static SourceText? FromBytes(string name, ReadOnlySpan<byte> bytes, out Diagnostic? invalidSource)
     {
+        using var timed = Timings.In(Phase.Read); // `kurz build --timings` (section 2): the runtime's files and `std/` in the rows of the program
         if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
         {
             bytes = bytes[3..];

@@ -1,3 +1,4 @@
+using Kurz.Compiler.Build;
 using Kurz.Compiler.Text;
 
 namespace Kurz.Compiler.Syntax;
@@ -51,6 +52,7 @@ public sealed partial class Parser
     /// </summary>
     internal static ProgramSyntax Parse(SourceText source, DiagnosticBag diagnostics, bool std)
     {
+        using var timed = Timings.In(Phase.Parse); // `kurz build --timings` (section 2): the lexing inside counts in its own row
         var tokens = new Lexer(source, diagnostics).Lex();
         var parser = new Parser(source, tokens, diagnostics) { stdFile = std };
         var keywords = parser.ReadKeywords(); // J1: before the statements, so that a use may stand before its declaration and in a template
