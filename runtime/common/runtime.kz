@@ -9153,10 +9153,15 @@ byte* Along(byte* callee) {
             return null
         }
 
+        // the top activation read once and tested for null: on worker threads another thread can end the activation that `Onward`
+        // read, the actor idle and the word null; the header it names stays mapped under this thread's epoch, stored for its turn
+        // (`WorkerTurn`), a stack the pool takes back keeping its header mapped (`Give`) and one past the pool freed once every
+        // thread passed a turn (`Deferred`)
         mut byte* waiter = null
-        if *Ptr<int>(callee - 88) != 5 && *Ptr<byte*>(*Ptr<byte*>(callee - 8) + 432) != null {
+        byte* top = *Ptr<byte*>(callee - 8)
+        if *Ptr<int>(callee - 88) != 5 && top != null && *Ptr<byte*>(top + 432) != null {
             // a wait on a cache's entry reads no chain: its activation runs no call to the actor that runs the fill (`Onward`)
-            waiter = *Ptr<byte*>(callee - 8)
+            waiter = top
         }
 
         if !Reached(next, waiter) {

@@ -172,6 +172,85 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
     }
 
+    /// <summary>
+    /// U35, U60, J16: on worker threads the walk of the wait line that a call makes at its park, with no lock (the runtime's
+    /// <c>Looped</c>), reads the top activation of each actor it goes on from once, and tests it for null (<c>Along</c>): <c>Front</c>
+    /// calls <c>Middle</c>, whose message waits on the fill of a key of <c>numbers</c> that <c>Back</c> runs, so that the walk from
+    /// <c>Front</c>'s call goes on from <c>Middle</c> to <c>Back</c> (<c>Onward</c>), and the fill lands, <c>Middle</c>'s message and
+    /// <c>Front</c>'s call end and <c>Middle</c> is idle, its top activation null, before <c>Along</c> reads that activation. The runtime
+    /// is edited so that the walk waits 600 ms after <c>Onward</c> (<see cref="AlongWaits"/>), in which that end comes in every run where
+    /// <c>Back</c>'s fill runs and <c>Middle</c> waits on it when <c>Front</c> calls; an <c>Along</c> that read the word a second time and
+    /// read its word at 432 with no test for null (finding 35 of the round of pull request 758) ended the program in a read through a null
+    /// pointer.
+    /// </summary>
+    [Fact]
+    public void The_walk_of_a_wait_line_on_worker_threads_meets_an_actor_whose_top_activation_ends_after_the_line_went_on_from_it()
+    {
+        const string program = """
+            cache numbers<int, int> for 60days
+
+            int Slow(instant start) {
+                while start.Elapsed < 400ms {
+                }
+
+                return 7
+            }
+
+            actor Back {
+                mut int got = 0
+
+                pub void Load(instant start) {
+                    got = cached numbers[1] { Slow(start) }
+                }
+
+                pub int Got() => got
+            }
+
+            actor Middle {
+                mut int got = 0
+
+                pub void Read() {
+                    got = cached numbers[1] { 7 }
+                }
+
+                pub int Got() => got
+            }
+
+            actor Front {
+                pub int Ask(Middle m) => m.Got()
+            }
+
+            back = spawn Back()
+            middle = spawn Middle()
+            front = spawn Front()
+            begun = instant.Now
+            send back.Load(begun)
+            while begun.Elapsed < 50ms {
+            }
+
+            send middle.Read()
+            while begun.Elapsed < 150ms {
+            }
+
+            print(front.Ask(middle))
+            print(back.Got())
+            """;
+        if (Ran(program, "threads-walk-ended", "export KURZ_THREADS=4; ", AlongWaits()) is { } run)
+        {
+            Assert.Equal((0, ""), (run.Code, run.Error));
+            Assert.Equal(["7", "7"], run.Output);
+        }
+    }
+
+    /// <summary>
+    /// The runtime edited so that, on worker threads, the walk of a wait line waits 600 ms in <c>Along</c> after <c>Onward</c> found the
+    /// actor the line goes on to, in which the actor it goes on from can end its top activation on another thread.
+    /// </summary>
+    private static CheckedRuntime AlongWaits() => ListTests.Edited(("runtime/common/runtime.kz",
+        "        byte* next = Onward(callee)\n        if next == null {\n            return null\n        }\n",
+        "        byte* next = Onward(callee)\n        if next == null {\n            return null\n        }\n\n        if Threaded() {\n"
+        + "            long due = PauseClock() + 600000000\n            while PauseClock() < due {\n            }\n        }\n"));
+
     [Theory]
     [InlineData("abc")]
     [InlineData("")] // empty, as tokio refuses an empty `TOKIO_WORKER_THREADS`

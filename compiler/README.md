@@ -2598,8 +2598,9 @@ whose stack holds the calls the trace names (`EndHanded`, `RootEnded`), at its t
 of a record or at its end. `RunTests` runs the cases of a crash, its log line, its escalation, its restart, the blocks of
 `on crash`, `attempt`, `per node` and the walk of a `deadlock` on four worker threads, held to their headers, and
 `ThreadsTests` the end of a crashed supervisor's children, a crash whose restart a long message of another worker does
-not hold back, an escalation and a `restart-limit` that reach the supervisor as signals, and a loop that two actors close
-at once, which raises one `deadlock`. What is not built on worker threads, each a reading of the code that no run checks
+not hold back, an escalation and a `restart-limit` that reach the supervisor as signals, a loop that two actors close
+at once, which raises one `deadlock`, and a walk that meets an actor whose top activation ended after the line went on from
+it, which reads that activation once and tests it for null (`Along`). What is not built on worker threads, each a reading of the code that no run checks
 (inferred): a timeout of a call while its callee copies the result leaks that result's heap; the reference that a `per
 node` lookup of the top-level code gives is read after its pin (`PerFind`); the offset that a test's `advance` adds to the
 clock (`ahead`) is a plain word that `Advance` writes while another worker reads it with no order; the walk with no lock reads
