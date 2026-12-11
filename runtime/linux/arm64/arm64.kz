@@ -2,7 +2,8 @@
 // into the folder `sys` beside `runtime/linux/linux.kz`: the switch of a thread to an actor's stack and
 // back under the AArch64 procedure call standard, and the first frame of an actor's stack (the owner,
 // 2026-11-15, #519, comment 6892812780, Q2, "Rust: AArch64 switch now"), the lock word's wait and wake by
-// the number of `futex` on this architecture, and the byte of `st_mode` in the `struct stat` that `stat` fills.
+// the number of `futex` on this architecture, the byte of `st_mode` in the `struct stat` that `stat` fills, and
+// the kernel timers by the numbers of `timer_create` and `timer_settime`.
 
 // The switch from the side whose save area is `from` to the side whose save area is `to` (design record,
 // section 2; section 3, `naked`, R12), as Rust's stackful coroutines switch on AArch64 (corosensei's
@@ -112,3 +113,10 @@ pub long StatModeAt() => 16
 // the events, since the kernel packs the struct on x86-64 alone (`EPOLL_PACKED` in its `uapi/linux/eventpoll.h`, not checked at
 // source), where it is 4; the poller of `runtime/common/` passes it to `PollAdd` and `PollWait` in `runtime/linux/linux.kz`.
 pub long EpollDataAt() => 8
+
+// The numbers of the system calls of a kernel timer on AArch64, `timer_create` and `timer_settime`, 107 and 110
+// (the kernel's generic table, `include/uapi/asm-generic/unistd.h`, which Arm Linux takes; 222 and 223 there are `mmap` and `fadvise64`), which the common runtime hands to `StopArm` and `StopDisarm` in
+// `runtime/linux/linux.kz`, for the flag of a statement a deadline bounds in the child of a `fork`.
+pub long TimerMakeCall() => 107
+
+pub long TimerSetCall() => 110

@@ -3392,8 +3392,9 @@ pub void EventDrain(long fd) {
 // block at 200, 8 bytes (`Waiter`); the wait of a call handed to the pool of threads for blocking calls at 208 and
 // whether a call is handed at 216, 8 bytes each (`BlockingWaiter`); the wait of `Drive` in the poller at 224, 8 bytes
 // (`ManyWaiter`); the 8 bytes that wake a thread of the scheduler at 232 and those read off its `eventfd` at 240 (`EventSignal`,
-// `EventDrain`); the events `epoll_wait` gives at 256, at most 64 of 16 bytes; and the attributes of the start of a worker thread at
-// 1280 and its identity at 1408 (`ThreadNew`).
+// `EventDrain`); the events `epoll_wait` gives at 256, at most 64 of 16 bytes; the attributes of the start of a worker thread at
+// 1280 and its identity at 1408 (`ThreadNew`); and the `struct sigevent` of a kernel timer at 2048, 64 bytes, its `struct itimerspec`
+// at 2112, 32 bytes, and the `struct sigaction` of its signal at 2176, 152 bytes (`StopArm`, `StopDisarm`).
 thread static mut byte* endpoints = null
 
 // The page above, mapped where this thread has none yet: its address, or null where the system refuses it.
@@ -3479,6 +3480,140 @@ extern "C" void Forked() {
 pub long ForkWatch(extern "C" () => void before, extern "C" () => void parent, extern "C" () => void child) {
     raw {
         return -long(pthread_atfork(before, parent, child))
+    }
+}
+
+// Whether the handler of the signal of the kernel timers is installed in this process (`StopArm`), which the child of a child has
+// from its parent as it has this word.
+static mut bool stopHandled = false
+
+// A count that goes up in each child of a `fork` whose parent held a flag before it (`StopChild`), 1 in the first process: a flag's
+// block names at 40 the count its timer was made under, so that a timer of a parent, which a child has none of, is not taken for
+// the child's.
+static mut long stopEpoch = 1
+
+// The signal of the kernel timers of the child of a `fork`, 40 *(assumed: the owner's answer names "one signal number" and no number)*:
+// a real-time signal, six past the first the C library leaves a program on Linux (`SIGRTMIN`, 34 with glibc, not checked at
+// source), so that none of the signals with a meaning of their own is taken. It is taken in the child of a `fork` alone, at its
+// first flag: a handler the program installed there for 40 through C is replaced, and one it installs after that replaces this
+// one, so that the flags of that child are set by nothing and its statements stop at no turn of a loop.
+long StopSignal() => 40
+
+// The handler of the signal of a kernel timer (`StopArm`): the flag whose block the timer's value names (`si_value`, at 24 of the
+// `siginfo_t`) is set, by one atomic store of a word, which the code the signal stopped reads by one atomic load at a turn of a loop
+// and writes only while the block's timer is disarmed (`StopNew` in `runtime/common/`), so that the store meets no write half
+// done. It calls nothing, of the system or of the runtime. A signal of that number that no timer sent (`si_code`, at 8, is not
+// `SI_TIMER`, -2), which carries no block, sets nothing.
+extern "C" void OnStop(int number, void* details, void* context) {
+    raw {
+        byte* told = Ptr<byte>(details)
+        if *Ptr<int>(told + 8) == -2 {
+            AtomicLong.FromPtr(Ptr<long>(*Ptr<byte*>(told + 24))).Store(1, MemoryOrder.Release)
+        }
+    }
+}
+
+// The kernel timer of the flag at `node` armed `left` nanoseconds from now, in the child of a `fork`, which starts no thread for its
+// deadlines (`StopNew` and `StopForked` in `runtime/common/`; the owner, 2026-12-09, issue 749, comment 7545195842, "Mix: thread,
+// kernel timer in a forked child"): 0, or the failure negated, which the caller answers with a set flag. The first call in a process
+// installs the handler (`OnStop`, `sigaction`), with `SA_SIGINFO` (4), `SA_ONSTACK` (0x08000000), so that it runs on the stack of
+// the fault handler where the thread has one and not on an actor's, and `SA_RESTART` (0x10000000); a call that waits and is not
+// started again by it, `epoll_wait` and `nanosleep`, ends with `EINTR`, which `PollWait` answers with no event and `Sleep` with a
+// sleep of what is left. A block keeps its timer: made at the block's first use in this process (`timer_create`, by its number
+// `make`, on the monotonic clock, 1, its signal sent to the process, `SIGEV_SIGNAL`, with the block as its value), its id, an `int`
+// the kernel writes, at 32 of the block and at 40 the count of `stopEpoch` it was made under, and armed again at each flag made of
+// the block (`timer_settime`, by its number `set`, with no flag and no place for the time it held), so that
+// a flag costs one system call at its start and one at its end (`StopDisarm`) *(assumed: a timer kept with its block, against one
+// made and deleted for each flag, which costs a third call)*. The timers of a process are as many as the most flags that stood at
+// one moment; the system bounds them with the signals a user may have pending (`RLIMIT_SIGPENDING`), and a timer past that bound
+// is a refusal here. A time that passed arms the timer for 1 ns, since 0 would disarm it. The two system calls are made by their
+// numbers, which each architecture's file gives (`TimerMakeCall`, `TimerSetCall`), and not through the C library's `timer_create`,
+// whose timer is another value and which a C library before glibc 2.34 keeps in a library of its own (not checked at source).
+pub long StopArm(byte* node, long left, long make, long set) {
+    raw {
+        byte* held = Endpoints()
+        if held == null {
+            return -12
+        }
+
+        if !stopHandled {
+            mut long i = 0
+            while i < 152 {
+                held[2176 + i] = 0
+                i = i + 1
+            }
+
+            *Ptr<extern "C" (int, void*, void*) => void>(held + 2176) = OnStop
+            *Ptr<int>(held + 2312) = 402653188
+            if sigaction(int(StopSignal()), Ptr<void>(held + 2176), null) != 0 {
+                return -long(*__errno_location())
+            }
+
+            stopHandled = true
+        }
+
+        if *Ptr<long>(node + 40) != stopEpoch {
+            mut long j = 0
+            while j < 64 {
+                held[2048 + j] = 0
+                j = j + 1
+            }
+
+            *Ptr<byte*>(held + 2048) = node
+            *Ptr<int>(held + 2056) = int(StopSignal())
+            if syscall(make, long(1), held + 2048, node + 32) != 0 {
+                return -long(*__errno_location())
+            }
+
+            *Ptr<long>(node + 40) = stopEpoch
+        }
+
+        mut long wait = left
+        if wait <= 0 {
+            wait = 1
+        }
+
+        *Ptr<long>(held + 2112) = 0
+        *Ptr<long>(held + 2120) = 0
+        *Ptr<long>(held + 2128) = wait / 1000000000
+        *Ptr<long>(held + 2136) = wait % 1000000000
+        if syscall(set, long(*Ptr<int>(node + 32)), long(0), held + 2112, long(0)) != 0 {
+            return -long(*__errno_location())
+        }
+
+        return 0
+    }
+}
+
+// The kernel timer of the flag at `node` disarmed at the flag's end (`StopLeft` in `runtime/common/`), a time of 0 by `timer_settime`, its number `set`, and kept with
+// the block; nothing for a block with no timer of this process. A signal the timer sent before this call is handled before the
+// call returns in a process of one thread, as the child of a `fork` is at its start, so that it sets no flag made of the block
+// after it; where the child started threads of its own, a signal handled on another of them after this call can set such a flag
+// early, and each turn of that flag's loop then reads the clock and stops at the flag's own deadline (`ParallelTurn`) *(assumed)*.
+pub void StopDisarm(byte* node, long set) {
+    raw {
+        if *Ptr<long>(node + 40) != stopEpoch {
+            return
+        }
+
+        byte* held = Endpoints()
+        if held == null {
+            return
+        }
+
+        *Ptr<long>(held + 2112) = 0
+        *Ptr<long>(held + 2120) = 0
+        *Ptr<long>(held + 2128) = 0
+        *Ptr<long>(held + 2136) = 0
+        syscall(set, long(*Ptr<int>(node + 32)), long(0), held + 2112, long(0))
+    }
+}
+
+// In the child of a `fork`, which has none of its parent's kernel timers (`StopForked` in `runtime/common/`): the count of
+// `stopEpoch` goes up, so that each block's timer is made again at the block's first use in this process (`StopArm`).
+pub void StopChild() {
+    raw {
+        stopEpoch = stopEpoch + 1
     }
 }
 

@@ -2,7 +2,7 @@
 // | 6
 // | x
 // allow: keywords
-// rules: J2
+// rules: J2, J3
 
 // `"["` and `"]"` are quoted tokens, which a use writes bare
 keyword at "[" <int i> "]" <block body> {

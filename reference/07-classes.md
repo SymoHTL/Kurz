@@ -482,10 +482,15 @@ by one do not cover it, and an arm of an implementer after its arm is `unreachab
 Q2 for a direct descendant that is not `closed`, and C9's and C4's reading of arms that cover every case)*. The build reads the
 narrowest form of both and says `not supported` to the rest *(assumed, §4: the narrowest form of the answer; of the rest, a
 block in another file than its interface and a block for a class with a base or a derived class, for an actor or for a type
-that is no class are decided by §4's clause on `impl` blocks and `not supported` in this build, and the other forms are open,
-§14, among them an interface that extends two `closed` ones and a `closed` interface that extends another; this split is the
+that is no class are covered by the reading of §4's clause on `impl` blocks and `not supported` in this build, a block of an
+interface that is not `closed` and an interface that extends one that is not `closed` are `not supported` by the build's
+reading, as this rule says of them, and the other forms are open, §14, which holds their options: a method of a block that
+reads its instance or is called on its class; an interface that extends two `closed` ones, and a `closed` interface that
+extends another; a class that names an extending interface and implements the `closed` one through it alone; a value of an
+extending interface where the `closed` one is required, and a method of the `closed` one read through it; and an arm of the
+interface over a case whose class implements it by a block; this split is the
 default of the product pass of issue 39, comment 7529862319, which no answer names)*: a block with no modifier, of a `closed` interface, for a class of the program that has no base, that no class derives from, and that does not implement the
-interface already, by naming it, through an interface that extends it or by another block, holding a method for each method of
+interface already, by naming it or by another block, holding a method for each method of
 the interface and nothing else, each written `pub`, a method without it being `interface-method-private` and no form of the
 rest, whose
 methods read no instance and are called through the interface alone; and one `closed` interface after the `:` of an interface

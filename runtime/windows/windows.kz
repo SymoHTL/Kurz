@@ -334,6 +334,20 @@ pub void ThreadStart() {
 // The functions for a `fork` of `runtime/common/` on Windows (`StopNew`), which has no `fork`, so that none is kept and none runs: 0.
 pub long ForkWatch(extern "C" () => void before, extern "C" () => void parent, extern "C" () => void child) => 0
 
+// The kernel timers of the child of a `fork` of `runtime/common/` on Windows (`StopNew`, `StopForked`, `StopLeft`), which has no
+// `fork` and so no such child, so that nothing arms one: a refusal, nothing, and no number of a system call.
+pub long StopArm(byte* node, long left, long make, long set) => -1
+
+pub void StopDisarm(byte* node, long set) {
+}
+
+pub long TimerMakeCall() => 0
+
+pub long TimerSetCall() => 0
+
+pub void StopChild() {
+}
+
 pub long EventNew() => -38
 
 pub void EventSignal(long fd) {

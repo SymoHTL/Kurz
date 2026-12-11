@@ -371,6 +371,9 @@ ask about it.
   `flock`, called directly: .NET's own open of a file takes a `flock` of its own that does not
   wait, under which the maker the record lets wait would fail
   ([a .NET open takes a lock that does not wait](../knowledge/a-dotnet-open-takes-a-lock-that-does-not-wait.md)).
+  A removal on Linux walks the place by descriptors, `openat` with `O_NOFOLLOW`, `fdopendir` and
+  `unlinkat`, so that a directory a program swaps for a link while the removal runs is not followed,
+  and leaves a path of 4096 bytes or more, as a call on a whole path does.
   Pinned by `PlaceTests`.
 - The classes of a CPU are those whose macro clang defines for it, and the classes under `Arm` are
   none, since the compiler builds the intrinsics of x86-64 alone (R18). Its sets beyond the baseline
@@ -1274,7 +1277,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   count of its calls where more than one, at most 10 such lines and then `... and K more` (`KeptLines`,
   `DeadlockKept`), and with `call-timeout` there once its deadline passes (U36); inside a
   message it parks the activation, switching to the thread's side until the word is set or a timer of the
-  thread, the timers kept in the order of their deadlines, wakes it at its deadline (U37, U38), and the scheduler drops
+  thread, the timers kept in the order of their deadlines, wakes it at its deadline (U37, U38), on one thread the timer
+  storing the clock of its turn in a call's reply with no answer, so that a result set after that turn is `call-timeout`
+  at the wait (`Fire`; U36, U38; the owner, 2026-12-11, issue 39, comment 7618949822), and the scheduler drops
   a message whose deadline passed before it starts it, its reply's word set to 4 (`ActorTests`).
   `ModelTests` explores every interleaving of two and three threads over a transcription of the state
   word's protocol and the reply's into C#, as loom explores a Rust test's (not checked at source), each
@@ -2379,7 +2384,11 @@ names the code's frames at the statement's line, not the statement's own (issue 
 The deadline of a `within` block around a `parallel` block stops its statements (Z15; issue 39, the owner,
 2026-12-04, comment 7406997097, Q22a to Q22c). The code around the block reads that deadline once
 (`ParallelDeadline`): the top-level code's block, or the running message's with its chain's, or, in a
-statement, the statement's own, 0 for none; each statement's child holds it (`ParallelNew`). The owner's
+statement, the statement's own, 0 for none; each statement's child holds it (`ParallelNew`), and a statement's
+message is dropped at its queueing or before its child takes it by that deadline alone (`DropDeadline`), not by
+the chain's deadline the message keeps for the calls its code makes, so that a caller's deadline drops no
+statement of a called actor's block, on one thread either (U38; the owner, 2026-12-11, issue 39, comment
+7618949822, "Fix: actor untouched (Recommended)"). The owner's
 answers of 2026-12-08 on what that costs (issue 39, comment 7519822150) are built so. Each statement is
 emitted twice ("Two copies, zero cost"): its function, whose loops test nothing, and the copy
 `<function>.parallel.<line>.<n>.bounded(ptr %env, ptr %out, ptr %stop)`; the function of the statement's
@@ -2389,7 +2398,7 @@ the statement, a `while`, a `loop`, a range, a list's, a map's and a file's line
 turn, the block a `continue` reaches too, an atomic load, which stays at its turn where a plain one is moved
 out of a loop that writes no memory, and only where the flag is set calls `ParallelTurn`, which raises
 `call-timeout` ("Flag set by a timer"); no loop of another function tests anything ("As built"). The flag
-is the first word of a block of 32 bytes cut from pages that are never given back (`StopNew`), on a list under one lock, given
+is the first word of a block of 64 bytes cut from pages that are never given back (`StopNew`), on a list under one lock, given
 back at the child's end (`StopLeft` in `EndActor`). The timer is one thread of the process beside the
 scheduler's (`StopTimer`), as Go's `sysmon` is a thread with no scheduler under it, since the thread that
 runs a statement's loop reaches no turn of the scheduler, on one thread too, where a timer wheel that a
@@ -2403,10 +2412,37 @@ flag is made set and `ParallelTurn` reads the clock at each turn. The child of a
 parent's threads, the timer's among them, so that the first flag of a process registers three functions for
 a `fork` (`sys.ForkWatch`: `pthread_atfork` on Linux, nothing on Windows, which has no `fork`): before the
 `fork` the thread that forks takes the lock of the flags (`StopForking`), so that no thread the child lacks
-holds it there, the parent lets it go (`StopForkLeft`), and the child puts the timer's word back to 0, so
-that its first flag starts a timer of its own, starts the timer's thread at once where a flag stands at the
-`fork`, and lets the lock go (`StopForked`; assumed in section 6). The case `parallel/deadline-fork.kz`
-holds a flag the child makes and a flag that stands at the `fork`. Measured on Linux x86-64 in a release
+holds it there, the parent lets it go (`StopForkLeft`), and the child lets it go too (`StopForked`). The
+child starts no thread: a kernel timer sets each of its flags, and the parent keeps its thread (the owner,
+2026-12-09, issue 749, comment 7545195842, "Mix: thread, kernel timer in a forked child"; issue 39, comment
+7543600193). `StopForked` sets the timer's word to 4, and from there each flag of that process arms a kernel
+timer for its deadline (`sys.StopArm` in `runtime/linux/linux.kz`): `timer_create` on the monotonic clock
+and `timer_settime`, each made by its number, which each architecture's file gives and the common runtime
+hands on (`TimerMakeCall`, `TimerSetCall`: 222 and 223 on x86-64, 107 and 110 on AArch64), the timer's
+signal sent to the process with the flag's block as its value. The handler (`OnStop`, installed by `sigaction` at the first such flag of the process, with
+`SA_SIGINFO`, `SA_ONSTACK` and `SA_RESTART`) sets the flag by one atomic store and calls nothing; a signal
+of that number which no timer sent sets nothing. A flag that stands unset at the `fork` gets its timer in
+`StopForked`, for what is left to its deadline. A block keeps its timer, its id and the process that made
+it in the block's fifth and sixth words: the flag's end disarms it (`StopLeft`, `sys.StopDisarm`) and the
+flag made of the block after that arms it again, so that a flag costs a system call at its start and one at
+its end, and the child of a child makes its timers again (`sys.StopChild`). A process that never is the
+child of a `fork` installs no handler and makes no kernel timer, and Windows, which has no `fork`, has
+neither. The signal is 40, a real-time signal, the block of 64 bytes is one layout of a flag in the parent
+and in the child, and the kernel timer runs by the system's clock, so that an `advance` of a test in such
+a child moves no timer that is armed (the owner, 2026-12-11, issue 749, comment 7615190813, "One 64-byte
+layout (Recommended)" and "Both as built (Recommended)"). Assumed in section 6, as the build reads the answer: the signal is taken
+at the child's first flag, so that a handler a program installs there for 40 through C replaces the
+runtime's and nothing sets that child's flags; the system bounds the timers of a process
+(`RLIMIT_SIGPENDING`), which are as many as the most flags that stood at one moment, and a timer it
+refuses makes the flag set from its start, each turn reading the clock; `epoll_wait` and `nanosleep`,
+which `SA_RESTART` does not start again, end with `EINTR`, which `PollWait` answers with no event and
+`Sleep` with a sleep of what is left; a signal the timer sent before its disarm is handled before the
+disarm returns in a process of one thread, as a child is at its start, and where the child started threads
+of its own, one handled on another thread can set the flag made of the block after it early, each turn of
+that flag's loop then reading the clock and stopping at the flag's own deadline. The case `parallel/deadline-fork.kz` holds a
+flag the child makes and a flag that stands at the `fork`, and `parallel/deadline-fork-no-thread.kz` reads
+in the parent and in the child whether the process has a second thread, a handler for the signal and a
+kernel timer, and holds a wait in the poller that the signal ends and the runtime makes again. Measured on Linux x86-64 in a release
 build, the least of 5 runs: outside any `within` block a sum over 1e9 turns in a statement takes 0 ms, folded
 away as in a build with no deadline (217 ms with a compare and a branch at each turn in one copy), and an
 xor over 1e9 turns 46 ms (116 ms in a build with no deadline, 186 ms with the compare); under `within 100s`,
@@ -2590,8 +2626,9 @@ whose stack holds the calls the trace names (`EndHanded`, `RootEnded`), at its t
 of a record or at its end. `RunTests` runs the cases of a crash, its log line, its escalation, its restart, the blocks of
 `on crash`, `attempt`, `per node` and the walk of a `deadlock` on four worker threads, held to their headers, and
 `ThreadsTests` the end of a crashed supervisor's children, a crash whose restart a long message of another worker does
-not hold back, an escalation and a `restart-limit` that reach the supervisor as signals, and a loop that two actors close
-at once, which raises one `deadlock`. What is not built on worker threads, each a reading of the code that no run checks
+not hold back, an escalation and a `restart-limit` that reach the supervisor as signals, a loop that two actors close
+at once, which raises one `deadlock`, and a walk that meets an actor whose top activation ended after the line went on from
+it, which reads that activation once and tests it for null (`Along`). What is not built on worker threads, each a reading of the code that no run checks
 (inferred): a timeout of a call while its callee copies the result leaks that result's heap; the reference that a `per
 node` lookup of the top-level code gives is read after its pin (`PerFind`); the offset that a test's `advance` adds to the
 clock (`ahead`) is a plain word that `Advance` writes while another worker reads it with no order; the walk with no lock reads
@@ -3226,7 +3263,10 @@ the checker and the emitter read as code written by hand (J3, J4):
   place, the block of the use records which name stands for which slot (`Block.Reads`), the check at the
   declaration declares the slot as a name of no type (`StandIn`), and where the use's name names nothing
   the checker says so at the use, once, naming the slot, `unknown-name` (`NothingVisible`); a template
-  that assigns such a slot after a read of it is `syntax` at that line in the template, and such a slot
+  that assigns such a slot after a read of it is `syntax` at that line in the template, a call of a
+  method that changes the value it is called on through such a slot is `syntax` at its line in the
+  template where a use's expansion shows it, one report for a template (`ChangedThroughSlot`,
+  `OncePerTemplate`), and such a slot
   of an optional part reads the use's name where the use writes the part, the check at the declaration
   binding it in no set that leaves its part out (J7, J2);
 - a name slot the template declares records the use's name (`Block.Gives`), and where that name names a
@@ -3317,8 +3357,13 @@ functions, the types and the state outside a function are declared, a name taken
 at the use (`RegisterDeclaredNames`), and makes them in the order of the uses once the templates are
 checked, before any body and the top-level code, or at the first read in a parameter's default, a `static`
 field's value or state, which it reads before them (`MakeDeclaredNames`, `MakeDeclaredNamesFirst`). Code of
-the use that reads a variable of the top-level code or a name made after it is `unknown-name` at the use
-(`ReadBeforeMade`). A block of declarations alone is read in a frame whose names are the constants bound
+the use that reads a variable of the top-level code, a name made after it or its own name before the statement
+that declares it is `unknown-name` at the use (`ReadBeforeMade`), a name its code declares inside a statement, a
+loop's or a lambda's among them, being its own; once every body is read, the checker follows the calls of each
+use's making code, through the functions they reach and not through a lambda's value or an interface's method,
+and a read there of a name made by code that is not made where the call runs is `unknown-name` at the use
+(`RefuseCallsThatReadUnmade`). A declaring template reads its type slots, as every template does (`BindTypeSlots`),
+and a list with `null` beside values gives a type slot its own type, the values' type made nullable. A block of declarations alone is read in a frame whose names are the constants bound
 before it, as `FoldBody` reads a body, and a name whose value folds holds that constant; any other block,
 one with another statement, a block slot's among them, or with a value that is no constant, is read as code
 of the top level (`MakeByCode`), which `SemanticModel.Makings` records. A value of a type that is or holds a

@@ -231,6 +231,9 @@ public sealed partial class Emitter
             {
                 EmitLogStart();
                 EmitThreadsStart();
+                // J17: the names a use makes by code, before the caches' openings, whose values may read them, and the first test (assumed:
+                // Q-b of the reading of pull request 758's round, taken at its lean by the instruction of issue 39, comment 7543506745)
+                EmitMakings();
                 EmitCacheOpenings(); // J16: before the first test (assumed: F3 (a) of issue 713, comment 7544154434)
                 EmitTestRun();
                 return;
@@ -247,11 +250,7 @@ public sealed partial class Emitter
 
             EmitLogStart(); // P4: `KURZ_LOG`, read before the first statement of a program that logs
             EmitThreadsStart(); // U35: `KURZ_THREADS`, read before the first statement of a program that spawns
-            foreach (var (use, names) in Model.Makings)
-            {
-                EmitMaking(use, names);
-            }
-
+            EmitMakings();
             EmitCacheOpenings(); // J16: after the names of J17, which its values may read, and before the first statement (K1)
             EmitStatements(program.Tree.Statements);
         });
@@ -419,6 +418,15 @@ public sealed partial class Emitter
 
     /// <summary>J17, Q60: the global of each name a use's code makes, which that code writes once before the top-level code.</summary>
     private readonly Dictionary<DeclaredNameSymbol, string> declaredGlobals = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>J17: the code of each use that makes its names, in the order of the uses (<see cref="EmitMaking"/>).</summary>
+    private void EmitMakings()
+    {
+        foreach (var (use, names) in Model.Makings)
+        {
+            EmitMaking(use, names);
+        }
+    }
 
     /// <summary>
     /// J17: the code of a use at the top level that makes its names, run once before the top-level code, in the order of the uses, a block

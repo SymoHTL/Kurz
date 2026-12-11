@@ -724,6 +724,68 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void The_kernel_timer_of_a_forked_child_is_made_and_armed_by_the_numbers_of_its_architecture()
+    {
+        // Z15, section 2, round 20, "Dir per arch"; the owner, 2026-12-09, issue 749, comment 7545195842: the child of a `fork` arms a
+        // kernel timer for a flag by `timer_create` and `timer_settime`, 222 and 223 on x86-64 and 107 and 110 on AArch64, where 222 is
+        // `mmap` and 107 on x86-64 `geteuid`; each Linux architecture's file gives the two numbers (`TimerMakeCall`, `TimerSetCall`),
+        // the common runtime hands them to `StopArm` and `StopDisarm` in each function that calls those, and the two make their
+        // system calls by the numbers they were given, with no number of their own
+        const string text = "within 1s {\n    parallel {\n        a = 1\n    }\n\n    print(a)\n}\n";
+        foreach (var (arch, make, set) in new[] { (Arch.X64, 222, 223), (Arch.Arm64, 107, 110) })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Linux, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
+            string Body(string function)
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            }
+
+            foreach (var (function, number) in new[] { ("TimerMakeCall", make), ("TimerSetCall", set) })
+            {
+                var given = Body($@"rt\.sys\.{function}");
+                Assert.True(Regex.IsMatch(given, $@"\bret i64 {number}\b"), $"{arch}: `{function}` gives no {number}:\n{given}");
+            }
+
+            // the numbers reach the system calls as the third and the fourth parameter of `StopArm` and the second of `StopDisarm`:
+            // `timer_create` on `CLOCK_MONOTONIC` (1), and `timer_settime` with no flag and no place for the time the timer held
+            const string settime = @"@syscall\(i64 {0}, i64 %[\w.]+, i64 0, ptr %[\w.]+, i64 0\)";
+            foreach (var (function, parameter, call) in new[]
+            {
+                (@"rt\.sys\.StopArm", "%p2", @"@syscall\(i64 {0}, i64 1, ptr %[\w.]+, ptr %[\w.]+\)"),
+                (@"rt\.sys\.StopArm", "%p3", settime),
+                (@"rt\.sys\.StopDisarm", "%p1", settime),
+            })
+            {
+                var body = Body(function);
+                var slot = Regex.Match(body, $@"store i64 {parameter}, ptr (%[\w.]+)\b");
+                Assert.True(slot.Success, $"{arch}: `{function}` stores no `{parameter}`:\n{body}");
+                var loaded = Regex.Matches(body, $@"(%[\w.]+) = load i64, ptr {Regex.Escape(slot.Groups[1].Value)}\b").Select(m => m.Groups[1].Value).ToList();
+                Assert.True(loaded.Any(l => Regex.IsMatch(body, string.Format(call, Regex.Escape(l)))), $"{arch}: `{function}` makes no `{string.Format(call, parameter)}` by a load of its `{parameter}`:\n{body}");
+            }
+
+            // each call of the two is given what a call of the architecture's function gave in the function that makes it: `StopNew`
+            // and `StopForked` arm, `StopLeft` disarms
+            const string one = @"[^\n]*?(%[\w.]+) = call i64 @""?rt\.sys\.{0}\b[^\n(]*\(\)[^\n]*\n(?:[^\n]*\n)*?";
+            var arm = string.Format(one, "TimerMakeCall") + string.Format(one, "TimerSetCall").Replace(@"(%[\w.]+)", @"(?<set>%[\w.]+)") + @"[^\n]*call i64 @""?rt\.sys\.StopArm\b[^\n(]*\(ptr %[\w.]+, i64 %[\w.]+, i64 \1, i64 \k<set>\)";
+            var disarm = string.Format(one, "TimerSetCall") + @"[^\n]*call void @""?rt\.sys\.StopDisarm\b[^\n(]*\(ptr %[\w.]+, i64 \1\)";
+            foreach (var (function, call) in new[] { (@"rt\.common\.StopNew\.[0-9]+", arm), (@"rt\.common\.StopForked", arm), (@"rt\.common\.StopLeft\.[0-9]+", disarm) })
+            {
+                var body = Body(function);
+                Assert.True(Regex.IsMatch(body, call), $"{arch}: `{function}` hands on no number its architecture's function gave:\n{body}");
+            }
+
+            Assert.Equal(2, Regex.Count(ir, @"call i64 @""?rt\.sys\.StopArm\b")); // those of `StopNew` and `StopForked`, no other
+            Assert.Equal(1, Regex.Count(ir, @"call void @""?rt\.sys\.StopDisarm\b"));
+            Assert.Equal(0, Regex.Count(ir, @"@syscall\(i64 (222|223|107|110), ")); // no number of the four written at a call
+        }
+    }
+
+    [Fact]
     public void The_poller_reads_the_data_of_an_event_at_the_byte_of_its_architecture_s_struct_epoll_event()
     {
         // S10, issue 658: the data of an `epoll_event` stands at byte 4 of x86-64's struct, which the kernel packs, and at byte 8 of
