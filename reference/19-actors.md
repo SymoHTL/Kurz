@@ -7246,7 +7246,7 @@ its first wait or turn of a loop written in the statement after the deadline, a 
 2026-12-08, comment 7519822150, "As built", for the loops). Where one thread runs the caller and the called actor, a method that
 holds the thread past the deadline and then waits, on a `parallel` block of its own among its waits, gives the caller
 `call-timeout` at its wait, since the caller reads its deadline at the turn that wait lets run and a result set after that
-reading is not the call's (U36), and the actor's own statements run as they do on worker threads: no statement of a `parallel` block in that method is dropped by the caller's deadline (Z15; §6, the owner,
+reading is not the call's (U36) *(assumed: the build's reading of how the caller meets its deadline on one thread)*, and the actor's own statements run as they do on worker threads: no statement of a `parallel` block in that method is dropped by the caller's deadline (Z15; §6, the owner,
 2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)", against "Keep as built", which dropped such a
 statement and crashed the actor).
 
