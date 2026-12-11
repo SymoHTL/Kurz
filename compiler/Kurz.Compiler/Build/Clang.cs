@@ -249,6 +249,13 @@ public sealed partial class Clang
         return [.. Optimisation(release), irPath, "-o", outputPath, .. Code(lines, cpuFlag), .. Linked(libraries)];
     }
 
+    /// <summary>
+    /// The options <see cref="Build"/> gives this clang beside its input and its output, for the baseline CPU: the optimiser's, the line
+    /// tables' and the link's, which <c>kurz runtime-ir</c> writes for a compiler that hands clang IR of its own.
+    /// </summary>
+    internal List<string> Options(IReadOnlyList<string> libraries, bool release, bool lines) =>
+        [.. Optimisation(release), .. Code(lines, null), .. Linked(libraries)];
+
     /// <summary>The options of the optimiser and the code generator of <see cref="Arguments"/>: <see cref="Release"/>'s, or <c>-O0</c>.</summary>
     private static string[] Optimisation(bool release) => release ? Release : ["-O0"];
 

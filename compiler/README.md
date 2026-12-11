@@ -326,6 +326,20 @@ The total is the sum of the rows as written. Under the flag clang is called twic
 place, which goes with it, then the link; without it the build makes its one call. A build that fails writes its error and
 no time, and a write of the times that fails is ignored. `CommandTests` holds each of these.
 
+`kurz runtime-ir [--release] -o <file.ll>` writes to the file the IR of the runtime of the machine's target and of `std/` that a
+test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
+Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
+"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of four lines,
+which reaches the print of a number and of a text, the raise of an exception and the comparison of two strings, without the
+definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first three lines name the build,
+`; build: test` or `; build: release`, the path of the clang of the pinned major the command found, `; clang: <path>`, and the
+options the command's own build gives that clang beside its input and its output, `; options: -O0 -g -lgcc_s -lm` for a test
+build on Linux, so that stage 1 builds with that clang and those options. The runtime's functions keep their names, which carry
+the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
+where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
+a directory` where the output is a directory, and with `error: the IR cannot be written` where the file cannot be written; each
+failure exits with 1. `CommandTests` holds each of these.
+
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
@@ -333,6 +347,7 @@ Any other command line gets the usage on standard error and the exit code 1:
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
            kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
+           kurz runtime-ir [--release] -o <file.ll>
            run and exec pass the words after -- to the program
 
 ### Readings the record leaves open to the command

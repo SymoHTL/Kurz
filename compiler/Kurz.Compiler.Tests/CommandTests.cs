@@ -385,6 +385,56 @@ public sealed class CommandTests : IDisposable
             Kurz("build", source, "-o", Path.Combine(missing, "out")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Runtime_ir_writes_the_module_of_the_runtime_without_kz_main_after_the_lines_of_its_build_its_clang_and_its_options(bool release)
+    {
+        // section 2 (issue 763): the module a build emits, without the function the compiler written in Kurz writes, which `main` calls
+        var path = Path.Combine(root, "rt.ll");
+        Assert.Equal((0, "", ""), release ? Kurz("runtime-ir", "--release", "-o", path) : Kurz("runtime-ir", "-o", path));
+        var lines = File.ReadAllLines(path);
+        Assert.Equal(release ? "; build: release" : "; build: test", lines[0]);
+        Assert.StartsWith("; clang: ", lines[1], StringComparison.Ordinal);
+        Assert.Equal(Clang.Find().Found?.Path, lines[1]["; clang: ".Length..]);
+        Assert.StartsWith(release ? "; options: -O2 -mllvm -align-all-functions=6 -falign-loops=64" : "; options: -O0 -g", lines[2], StringComparison.Ordinal);
+        Assert.Equal(OperatingSystem.IsLinux(), lines[2].EndsWith(" -lm", StringComparison.Ordinal));
+        Assert.Contains("define i32 @main(i32 %argc, ptr %argv) uwtable \"probe-stack\"=\"inline-asm\" {", lines);
+        Assert.Contains("  call void @kz.main()", lines);
+        Assert.DoesNotContain(lines, l => l.StartsWith("define internal void @kz.main(", StringComparison.Ordinal));
+        foreach (var name in new[] { "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same." })
+        {
+            Assert.Single(lines, l => l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal));
+        }
+
+        Assert.Equal(!release, lines.Any(l => l.Contains("!dbg", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Runtime_ir_fails_as_build_does_where_it_finds_no_clang_no_runtime_or_no_place_for_its_file()
+    {
+        var path = Path.Combine(root, "rt.ll");
+        var empty = Path.Combine(root, "empty");
+        Directory.CreateDirectory(empty);
+        var note = OperatingSystem.IsWindows()
+            ? $"looked for clang-23.exe and clang.exe on the path and in the LLVM installer directory, {Path.Combine(empty, "LLVM", "bin")}"
+            : "looked for clang-23 and clang on the path";
+        Assert.Equal(
+            (1, "", $"error: no clang found\n  note: {note}\n  help: install LLVM 23\n"),
+            Run(() => Clang.Find(empty, empty, OperatingSystem.IsWindows(), file => throw new InvalidOperationException($"asked {file}")), "runtime-ir", "-o", path));
+        Assert.Equal(
+            (1, "", "error: no runtime for this system\n  note: the runtime has a directory for 64-bit Linux and one for 64-bit Windows\n  help: build on 64-bit Linux or Windows\n"),
+            RunFor(null, () => throw new InvalidOperationException("the search ran"), "runtime-ir", "-o", path));
+        Assert.Equal(
+            (1, "", $"error: the output is a directory\n  note: {empty} is a directory\n  help: name a file with -o\n"),
+            Kurz("runtime-ir", "-o", empty));
+        Assert.False(File.Exists(path), "a refused command wrote its file");
+        var (code, output, error) = Kurz("runtime-ir", "-o", Path.Combine(root, "missing", "rt.ll"));
+        Assert.Equal((1, ""), (code, output));
+        Assert.StartsWith("error: the IR cannot be written\n  note: ", error, StringComparison.Ordinal);
+        Assert.EndsWith("\n  help: name a file that can be written with -o\n", error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Build_on_a_machine_the_runtime_has_no_directory_for_is_the_commands_own_failure()
     {
@@ -657,12 +707,20 @@ public sealed class CommandTests : IDisposable
     [InlineData("exec", "--timings", "print(1)")]
     [InlineData("exec", "print(1)", "--timings")]
     [InlineData("test", "--timings", "a.kz")]
+    [InlineData("runtime-ir")] // the output by -o alone, once, and no file to read
+    [InlineData("runtime-ir", "-o")]
+    [InlineData("runtime-ir", "--release")]
+    [InlineData("runtime-ir", "--release", "--release", "-o", "rt.ll")]
+    [InlineData("runtime-ir", "-o", "a.ll", "-o", "b.ll")]
+    [InlineData("runtime-ir", "a.kz", "-o", "rt.ll")]
+    [InlineData("runtime-ir", "--lines", "-o", "rt.ll")]
     public void A_command_line_the_command_cannot_read_gets_the_usage_and_exit_1(params string[] arguments) =>
         Assert.Equal(
             (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]\n"
                 + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
                 + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
                 + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
+                + "       kurz runtime-ir [--release] -o <file.ll>\n"
                 + "       run and exec pass the words after -- to the program\n"),
             Kurz(arguments));
 
