@@ -577,6 +577,7 @@ public sealed partial class Checker
         CheckDuplicateFunctions();
         MakeDataMethodViews(); // D16: of the methods no duplicate took out (F12)
         MakeUnionMethodViews(); // D24: as a data type's
+        RegisterDeclaredNames(program.Statements); // J17: before any value is read, which may name one
         CheckStates();
         CheckEnumNumbers();
         CheckFlagsNumbers();
@@ -589,6 +590,7 @@ public sealed partial class Checker
         RefuseReservedTypeParameters(); // F16
         RefuseTemplatesThatNameVariables(); // J7
         CheckTemplates(); // J2, Q-G3 (a)
+        MakeDeclaredNames(); // J17: before every body and the top-level code, which read the names (Q41 (b))
         RefuseEntriesWithoutValue(); // J12
         CheckFieldDefaults(); // K7
 
@@ -3489,6 +3491,10 @@ public sealed partial class Checker
         {
             Report(ErrorIds.Redeclared, line, $"`{name}` is a top-level variable, whose name a top-level function cannot declare (F16)");
         }
+        else if (declaredNames.TryGetValue(name, out var declaredName) && !IsMemberName(name) && !Making(name))
+        {
+            Report(ErrorIds.Redeclared, line, DeclaredNameTaken(declaredName)); // J17, F16
+        }
         else if (IsTypeParameterName(name))
         {
             Report(ErrorIds.Redeclared, line, TypeParameterClash(name));
@@ -3559,6 +3565,7 @@ public sealed partial class Checker
     /// <summary>V9's reading: a function's and a type's name is visible in the whole file (F6), and so are the built-in names.</summary>
     private bool IsDeclaredName(string name) =>
         functions.ContainsKey(name) || dataTypes.ContainsKey(name) || classes.ContainsKey(name) || interfaces.ContainsKey(name) || enums.ContainsKey(name) || flagsTypes.ContainsKey(name) || unions.ContainsKey(name) || cFunctions.ContainsKey(name) || stateNames.Contains(name) || IsUnreadName(name) || IsBuiltInName(name) || IsProcessName(name)
+        || (declaredNames.ContainsKey(name) && !Making(name)) // J17: a name a use at the top level declares, which every function reads, but in the code that makes it
         || IsMemberName(name); // K7: inside a method, its class's fields and methods are visible, and no declaration hides them (V9)
 
     /// <summary>
@@ -3666,7 +3673,7 @@ public sealed partial class Checker
     /// </summary>
     private void ReportUnused(Scope scope)
     {
-        foreach (var v in scope.Variables.Values.Where(v => v.Kind == VariableKind.Local && !v.Read && !v.Slot && !Types.IsError(v.Type) && !(readByUse?.Contains(v.Name) ?? false)).OrderBy(v => v.Line))
+        foreach (var v in scope.Variables.Values.Where(v => v.Kind == VariableKind.Local && !v.Read && !v.Slot && !Types.IsError(v.Type) && !(readByUse?.Contains(v.Name) ?? false) && !Making(v.Name)).OrderBy(v => v.Line))
         {
             Report(ErrorIds.UnusedVariable, v.Line, $"`{v.Name}` is never read (V5)");
         }
@@ -3705,6 +3712,12 @@ public sealed partial class Checker
         if (frame.Reserved is not null && frame.Reserved.Contains(name))
         {
             Report(ErrorIds.Redeclared, line, $"`{name}` is a top-level variable, whose name a top-level function cannot declare (F16)");
+            return true;
+        }
+
+        if (declaredNames.TryGetValue(name, out var declaredName) && !IsMemberName(name) && !Making(name))
+        {
+            Report(ErrorIds.Redeclared, line, DeclaredNameTaken(declaredName)); // J17, F16
             return true;
         }
 
@@ -3778,6 +3791,8 @@ public sealed partial class Checker
     {
         switch (statement)
         {
+            case Block { Declares: not null }:
+                return Flow.Completes; // J17: read before every body (DeclareNames), and no code of the top level
             case Block { Expands: { } word } b when keywordsByWord.TryGetValue(word, out var keyword):
                 return CheckExpansion(b, keyword);
             case Block { Parallel: true } p:
@@ -4335,6 +4350,18 @@ public sealed partial class Checker
             return;
         }
 
+        if (declaredNames.TryGetValue(a.Name, out var declaredName) && !IsMemberName(a.Name) && !Making(a.Name))
+        {
+            // J17, V8: the name is visible, so this is an assignment, and nothing assigns it (Q40 (c))
+            if (!declaredName.Refused)
+            {
+                Report(ErrorIds.AssignImmutable, a.Line, DeclaredNameAssigned(declaredName));
+            }
+
+            CheckExpression(a.Value, null);
+            return;
+        }
+
         if (frame.Reserved is not null && frame.Reserved.Contains(a.Name))
         {
             // F16: the declaration on the left is the one error; the read on the right reports nothing more
@@ -4436,6 +4463,13 @@ public sealed partial class Checker
                     if (!member.IsError && owner.StaticField(members[0].Member) is { } staticField)
                     {
                         AssignStaticField(staticField, a.Line); // K18
+                    }
+                }
+                else if (declaredNames.TryGetValue(name.Name, out var declaredName) && !IsMemberName(name.Name))
+                {
+                    if (!declaredName.Refused)
+                    {
+                        Report(ErrorIds.AssignImmutable, a.Line, DeclaredNameAssigned(declaredName)); // J17: a path from it is no place either (Q40 (c))
                     }
                 }
                 else if (!CheckName(name).IsError && ImplicitStaticField(name.Name) is { } implicitStatic) // CheckName reports what the name is

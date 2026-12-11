@@ -55,6 +55,13 @@ public sealed partial class Emitter
             return Constant(staticField.Value!, type, e.Line); // K18: a `static` field holds a constant, which each read gives
         }
 
+        if (Model.IsDeclaredName(e, out var declaredName))
+        {
+            // J17: a name a use at the top level declares holds a constant, which each read gives, or the value the code that made it put
+            // in its global before the top-level code (Q60)
+            return declaredName.Value is { } held ? Constant(held, type, e.Line) : fn.Value($"load {Ir(type)}, ptr {declaredGlobals[declaredName]}");
+        }
+
         switch (e)
         {
             case StringLiteral s:

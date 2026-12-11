@@ -1,0 +1,23 @@
+// expect: throws thrown at 22
+// allow: keywords
+// rules: J17
+
+data NotFound
+
+int | NotFound Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+keyword k <name c> <int id> {
+    c = Find(id) else {
+        NotFound => throw
+    }
+}
+
+// the making of `y` fails before the first line of the top-level code runs, at the line of the use
+print("first")
+k y 2
+print(y)
