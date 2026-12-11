@@ -2767,7 +2767,11 @@ folded from them of zero or less is refused by the build, `cache-duration` for a
 the build's reading of K1)*,
 and a computed value of zero or less at the program's start, before any top-level code and before the first test of a test
 build, by the run-time error `invalid-input` at the line of the declaration *(assumed, §9: the id a computed bound of
-`within` takes, U40, U41)*. A computed value reads what a function's body reads, so that a top-level variable is
+`within` takes, U40, U41)*. The start computes and checks the values after the names of J17 are made, the declarations in
+the order of the file and each declaration's `for`, `idle` and `max` in that order, each checked as it is computed, so that
+the first of zero or less ends the program before any value after it is computed *(assumed, §9: Q-a of the reading of pull
+request 758's round, taken at its lean by the instruction of issue 39, comment 7543506745)*. A computed value reads what a
+function's body reads, so that a top-level variable is
 `unknown-name` there *(assumed, §9)*. A duration written as a bare number is `type-mismatch` *(assumed, §9: C15)*; a
 declaration with no `for` is `syntax`, its text naming the time to live *(assumed, §9: C4)*; a declaration that is no
 statement of a file's top level is `syntax` *(assumed, §9)*; and a declaration whose name a cache, a function, a type, state

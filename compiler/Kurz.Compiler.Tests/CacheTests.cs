@@ -581,7 +581,9 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // K1: a value the program computes is read at its start, after the names of J17 and before the first statement, and of zero or
         // less is `invalid-input` at the declaration's line (assumed: the id a computed bound of `within` takes, U40, U41); a positive
-        // one, the control, opens the cache and the statements run
+        // one, the control, opens the cache and the statements run; each declaration's `for`, `idle` and `max` are read in that order,
+        // each checked as it is read, so that a refused `idle` ends the program before `max` is read (J16; assumed: Q-a of the reading
+        // of pull request 758's round, taken at its lean by the instruction of issue 39, comment 7543506745)
         const string program = """
             int Bound(int n) {
                 print("bound read")
