@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Emit;
+using Kurz.Compiler.Text;
 using Xunit;
 
 namespace Kurz.Compiler.Tests;
@@ -388,7 +389,7 @@ public sealed class CommandTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Runtime_ir_writes_the_module_of_the_runtime_without_kz_main_after_the_lines_of_its_build_its_clang_and_its_options(bool release)
+    public void Runtime_ir_writes_the_module_of_the_runtime_without_kz_main_after_the_lines_of_its_build_its_clang_its_options_and_the_names_every_file_sees(bool release)
     {
         // section 2 (issue 763): the module a build emits, without the function the compiler written in Kurz writes, which `main` calls
         var path = Path.Combine(root, "rt.ll");
@@ -399,6 +400,16 @@ public sealed class CommandTests : IDisposable
         Assert.Equal(Clang.Find().Found?.Path, lines[1]["; clang: ".Length..]);
         Assert.StartsWith(release ? "; options: -O2 -mllvm -align-all-functions=6 -falign-loops=64" : "; options: -O0 -g", lines[2], StringComparison.Ordinal);
         Assert.Equal(OperatingSystem.IsLinux(), lines[2].EndsWith(" -lm", StringComparison.Ordinal));
+        // V9, W1: the names every file sees, a type of the prelude, a built-in name and a built-in type among them, each of which the
+        // checker refuses as the name of a file's own function, which the compiler written in Kurz reads from this line
+        Assert.StartsWith("; names: ", lines[3], StringComparison.Ordinal);
+        var names = lines[3]["; names: ".Length..].Split(' ');
+        Assert.Subset(names.ToHashSet(), new HashSet<string> { "HttpError", "List", "Command", "Sha256", "Fence", "InvalidUtf8" });
+        var functions = names.Where(n => char.IsUpper(n[0])).ToList();
+        var probe = string.Concat(functions.Select(n => $"int {n}() => 1\n")) + "print(1)\n";
+        var runtime = Builder.CheckRuntime(Builder.HostTarget ?? throw new InvalidOperationException("the runtime has no directory for this system"));
+        var refused = Builder.Compile(SourceText.FromString("names", probe), [], runtime, testBuild: true).Diagnostics.Sorted.Select(d => (d.Id, d.Line));
+        Assert.Equal(functions.Select((_, i) => ("redeclared", i + 1)), refused);
         Assert.Contains("define i32 @main(i32 %argc, ptr %argv) uwtable \"probe-stack\"=\"inline-asm\" {", lines);
         Assert.Contains("  call void @kz.main()", lines);
         Assert.DoesNotContain(lines, l => l.StartsWith("define internal void @kz.main(", StringComparison.Ordinal));

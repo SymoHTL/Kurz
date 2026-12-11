@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using Kurz.Compiler.Emit;
+using Kurz.Compiler.Semantics;
 using Kurz.Compiler.Text;
 
 namespace Kurz.Compiler.Build;
@@ -624,10 +625,11 @@ public static class Command
     /// a test build, or a release build where <c>--release</c> says so, emits them, for a compiler that joins its own IR to them and hands
     /// the whole to clang, the compiler written in Kurz (<c>compiler/kz/</c>; design record, section 2, the owner, 2026-12-11, issue 763,
     /// "New kurz flag"; assumed there: the command's spelling). The text is the module the emitter writes for <see cref="RuntimeHarness"/>,
-    /// with the definition of <c>kz.main</c> taken out, which that compiler writes, and three lines before it: <c>; build: test</c> or
+    /// with the definition of <c>kz.main</c> taken out, which that compiler writes, and four lines before it: <c>; build: test</c> or
     /// <c>; build: release</c>; <c>; clang:</c> and the path of the clang of the pinned major this command finds; and <c>; options:</c> with
     /// the options this command's build gives that clang beside the input and the output (<see cref="Clang.Options"/>), so that the joined
-    /// IR is built by the clang and with the options a build of this command takes. The names of the runtime's
+    /// IR is built by the clang and with the options a build of this command takes; and <c>; names:</c> with the names every file sees,
+    /// which a file's own function cannot take (<see cref="Checker.NamesEveryFileSees"/>). The names of the runtime's
     /// functions carry the line of their declaration, and the other compiler reads them from the text. Exit code 0; 1 with the failure
     /// written where no clang of the pinned major is found, where the output is a directory or cannot be written, or where the runtime has
     /// no directory for the machine.
@@ -687,7 +689,8 @@ public static class Command
             throw new InvalidOperationException("the module of runtime-ir holds no definition of kz.main");
         }
 
-        var head = $"; build: {(release ? "release" : "test")}{newline}; clang: {clang.Path}{newline}; options: {string.Join(' ', clang.Options(program.Libraries, release, program.Lines))}{newline}";
+        var head = $"; build: {(release ? "release" : "test")}{newline}; clang: {clang.Path}{newline}; options: {string.Join(' ', clang.Options(program.Libraries, release, program.Lines))}{newline}"
+            + $"; names: {string.Join(' ', Checker.NamesEveryFileSees.Distinct().Order(StringComparer.Ordinal))}{newline}";
         try
         {
             File.WriteAllText(outputPath, head + ir[..start] + ir[(end + close.Length)..]);
