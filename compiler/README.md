@@ -464,8 +464,13 @@ with this compiler's front end and checker. Where stage 1 reads a case, its verd
 builds, equals the C# compiler's and the header's: every case that expects an error so, and then, in the order of their paths,
 as many cases of a run as `SelfHostTests.Budget`, 60 seconds *(assumed: the value)*, lets stage 1 build and run (Q3), each in the
 build its header names, held to its header's output, exit code and error line with the trace of the calls off, to which
-`RunTests` holds the C# compiler's program in the same run *(assumed: the reading of Q8, the two builds held through the cases
-whose headers name each)*. A difference is red with the case, both verdicts, the first line that differs and how many lines
+`RunTests` holds the C# compiler's program in the same run, and in the other build, held to the C# compiler's program of that
+build, built from the same file, their output, exit code and error line equal (Q8, both builds compared). The budget goes to the
+build each header names, for every case, and then to the other build, the first case of each built whatever the clock says, so
+that where it runs short a case keeps the build its header names alone, the test build where its header names none *(assumed: the
+order, and so the reading of "the test build alone where Q3 needs it")*. A case that expects a `stack-overflow` keeps the build its
+header names alone, since a release build need not keep its recursion as calls (`stack-overflow` in `reference/12-errors.md`) and
+both compilers' programs of it can run to the limit of a run *(assumed)*. A difference is red with the case, both verdicts, the first line that differs and how many lines
 each has (Q5). The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the
 `gates` job runs in and Windows's and 64-bit Arm's at 0, where no run here measured a count (Q1). The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the

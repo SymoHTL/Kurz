@@ -62,9 +62,11 @@ public sealed class Stage1 : IDisposable
 /// The gate of stage 1 (the owner, 2026-12-11, issue 763, Q1 to Q10): every corpus case goes through stage 1's <c>check</c> and through
 /// this compiler's front end and checker. Where stage 1 reads a case, its verdict, an error's id and line or a program that builds, equals
 /// this compiler's and the header's; every case of an error is held so, and then, in the order of their paths, as many cases of a run as
-/// <see cref="Budget"/> lets stage 1 build and run, each held to its header's output, exit code and error line, which <see cref="RunTests"/>
-/// holds this compiler's program to in the same suite. The count of the cases stage 1 reads has a floor per system, which only rises; the
-/// constructs it does not read go to the test's log by name, with their counts.
+/// <see cref="Budget"/> lets stage 1 build and run, each in the build its header names held to its header's output, exit code and error
+/// line, which <see cref="RunTests"/> holds this compiler's program to in the same suite, and in the other build held to this compiler's
+/// program of that build, built from the same file, their output, exit code and error line equal (Q8, <see cref="BothBuilds"/>). The count
+/// of the cases stage 1 reads has a floor per system, which only rises; the constructs it does not read go to the test's log by name, with
+/// their counts.
 /// </summary>
 public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : IClassFixture<Stage1>
 {
@@ -75,9 +77,10 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     private static readonly int Floor = OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture == Architecture.Arm64 ? 0 : 55;
 
     /// <summary>
-    /// Q3: the time the cases of a run get, in seconds, measured from the first one's build (assumed: its value). Every case of an error
-    /// is held whatever the time; the first case of a run is built and run whatever the clock says, so that the branch of the run is
-    /// never left untried, and each further one starts only while the time is not spent.
+    /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
+    /// case of an error is held whatever the time; the first case of a run is built and run whatever the clock says, in the build its
+    /// header names and in the other build, so that no branch of the run is ever left untried, and each further one starts only while
+    /// the time is not spent (<see cref="BothBuilds"/>).
     /// </summary>
     internal static readonly TimeSpan Budget = TimeSpan.FromSeconds(60);
 
@@ -116,15 +119,24 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         var runs = handled.Where(c => verdicts[c].Id is null && headers[c].Expectation != Expectation.Error && !RunTests.NotRun(headers[c])).ToList();
+        // Q8: a case that expects a stack-overflow keeps the build its header names alone, since a release build need not keep its recursion
+        // as calls (reference/12-errors.md, the row of `stack-overflow`), and both compilers' programs of it can run to the limit of a run (assumed)
+        var others = runs.Where(c => headers[c].ErrorId != "stack-overflow").ToList();
+        bool Release(string c) => headers[c].Build == BuildKind.Release;
         var clock = Stopwatch.StartNew();
-        var ran = WithinBudget(runs, Budget, () => clock.Elapsed, c => failures.Add(Mismatch(c, "the header", Run(c, headers[c]), RunVerdict(c, headers[c]))));
+        var (ran, other) = BothBuilds(runs, others, Budget, () => clock.Elapsed,
+            c => failures.Add(Mismatch(c, "the header", Run(c, Release(c)), RunVerdict(c, headers[c]))),
+            c => failures.Add(Mismatch($"{c}, a {(Release(c) ? "test" : "release")} build", "this compiler", Run(c, !Release(c)),
+                ThisCompilersRun(c, headers[c], !Release(c)))));
         clock.Stop();
 
         var unread = verdicts.Values.Where(v => v.Construct is not null).GroupBy(v => v.Construct!, StringComparer.Ordinal)
             .Select(g => (Construct: g.Key, Count: g.Count())).OrderByDescending(g => g.Count).ThenBy(g => g.Construct, StringComparer.Ordinal).ToList();
         output.WriteLine($"{cases.Count} corpus cases, {asTests.Count} of them run as tests, which stage 1 does not read; stage 1 reads {handled.Count}, "
             + $"{handled.Count - runs.Count} of them held by their check alone, and says not supported to {verdicts.Count - handled.Count}; "
-            + $"{ran} of the {runs.Count} cases of a run it reads built and run in {clock.Elapsed.TotalSeconds:F1} s of a budget of {Budget.TotalSeconds:F0} s");
+            + $"{ran} of the {runs.Count} cases of a run it reads built and run in the build their header names, and {other} of the {others.Count} of them "
+            + $"that expect no stack-overflow in the other build too, held to this compiler's program of that build, in {clock.Elapsed.TotalSeconds:F1} s "
+            + $"of a budget of {Budget.TotalSeconds:F0} s");
         output.WriteLine("the constructs stage 1 does not read, by the count of the cases that stop at them:");
         foreach (var (construct, count) in unread)
         {
@@ -138,7 +150,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Assert.Fail(low);
         }
 
-        Assert.True(ran >= 1, $"no case of a run that stage 1 reads was built and run, of {runs.Count}");
+        Assert.True(ran >= 1 && other >= 1, $"of the {runs.Count} cases of a run that stage 1 reads, {ran} were built and run in the build their "
+            + $"header names and {other} in the other build: a build no case ran in is untried");
     }
 
     [Fact]
@@ -210,6 +223,23 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         Assert.Equal(["a"], first);
     }
 
+    [Fact]
+    public void The_build_each_header_names_goes_first_for_every_case_and_the_other_build_after_them_while_the_budget_lasts()
+    {
+        var now = TimeSpan.Zero;
+        var ran = new List<string>();
+        Action<string> Step(string build) => c =>
+        {
+            ran.Add($"{build} {c}");
+            now += TimeSpan.FromSeconds(10);
+        };
+        Assert.Equal((3, 2), BothBuilds(["a", "b", "c"], ["a", "c"], TimeSpan.FromSeconds(45), () => now, Step("header"), Step("other")));
+        Assert.Equal(["header a", "header b", "header c", "other a", "other c"], ran);
+        ran.Clear();
+        Assert.Equal((1, 1), BothBuilds(["a", "b"], ["a", "b"], TimeSpan.Zero, () => TimeSpan.FromSeconds(5), c => ran.Add("header " + c), c => ran.Add("other " + c)));
+        Assert.Equal(["header a", "other a"], ran);
+    }
+
     /// <summary>
     /// Q5: null where the two verdicts are one; else the case, both verdicts, the first line in which they differ and how many lines each
     /// has.
@@ -263,6 +293,18 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         return ran;
+    }
+
+    /// <summary>
+    /// Q3, Q8: the cases in the build each one's header names, in their order, and then <paramref name="others"/>, those of them the other
+    /// build holds, in the other build, in the same order, each pass through <see cref="WithinBudget"/> on the one clock, so that where the
+    /// budget runs short a case keeps the build its header names alone, the test build where its header names none (assumed: the order, and
+    /// so the reading of "the test build alone where Q3 needs it"); how many cases each build ran.
+    /// </summary>
+    internal static (int Header, int Other) BothBuilds(IReadOnlyList<string> cases, IReadOnlyList<string> others, TimeSpan budget, Func<TimeSpan> elapsed, Action<string> headerBuild, Action<string> otherBuild)
+    {
+        var first = WithinBudget(cases, budget, elapsed, headerBuild);
+        return (first, WithinBudget(others, budget, elapsed, otherBuild));
     }
 
     /// <summary>
@@ -340,13 +382,12 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     ];
 
     /// <summary>
-    /// Stage 1's build of a case, a release where its header says so, and the run of the program with the trace of the calls off
-    /// (<see cref="Toolchain.Run(string)"/>): its exit code and the lines of both its streams, or stage 1's failure to build it.
+    /// Stage 1's build of a case, a release where <paramref name="release"/> says so, and the run of the program with the trace of the calls
+    /// off (<see cref="Toolchain.Run(string)"/>): its exit code and the lines of both its streams, or stage 1's failure to build it.
     /// </summary>
-    private List<string> Run(string relativePath, CaseHeader header)
+    private List<string> Run(string relativePath, bool release)
     {
-        var release = header.Build == BuildKind.Release;
-        var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-" + relativePath.Replace('/', '_').Replace(".kz", "", StringComparison.Ordinal));
+        var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-" + Name(relativePath));
         Directory.CreateDirectory(directory);
         try
         {
@@ -358,12 +399,44 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 return [$"stage 1 did not build it: exit {built}", .. Toolchain.Lines(refused)];
             }
 
-            var (code, lines, error) = Toolchain.Run(executable);
-            return [$"exit {code}", .. lines.Select(l => "out: " + l), .. Toolchain.Lines(error).Select(l => "err: " + l)];
+            return Ran(Toolchain.Run(executable));
         }
         finally
         {
             Toolchain.Remove([directory]);
         }
     }
+
+    /// <summary>
+    /// Q8: this compiler's program of a case in a test build, or a release where <paramref name="release"/> says so, built from the file
+    /// stage 1 builds, and its run as <see cref="Run"/> runs stage 1's: its exit code and the lines of both its streams, or the lines of a
+    /// build this compiler refuses.
+    /// </summary>
+    private List<string> ThisCompilersRun(string relativePath, CaseHeader header, bool release)
+    {
+        var source = SourceText.FromBytes(relativePath, File.ReadAllBytes(Path.Combine(CorpusDirectory, relativePath)), out var invalid)
+            ?? throw new InvalidOperationException($"{relativePath}: {invalid}");
+        var compilation = Builder.Compile(source, header.Grants, stage1.Toolchain.Runtime, testBuild: !release);
+        if (compilation.Program is not { } program)
+        {
+            return ["this compiler did not build it", .. compilation.Diagnostics.Sorted.Select(d => d.ToString())];
+        }
+
+        var executable = stage1.Toolchain.Build(program, "kurz-" + Name(relativePath));
+        try
+        {
+            return Ran(Toolchain.Run(executable));
+        }
+        finally
+        {
+            Toolchain.Remove([Path.GetDirectoryName(executable)!]);
+        }
+    }
+
+    /// <summary>The name of a case's directory among the builds: its path, with no separator and no extension.</summary>
+    private static string Name(string relativePath) => relativePath.Replace('/', '_').Replace(".kz", "", StringComparison.Ordinal);
+
+    /// <summary>A program's run as the gate compares it: its exit code and the lines of its output and of its error stream.</summary>
+    private static List<string> Ran((int Code, IReadOnlyList<string> Output, string Error) run) =>
+        [$"exit {run.Code}", .. run.Output.Select(l => "out: " + l), .. Toolchain.Lines(run.Error).Select(l => "err: " + l)];
 }
