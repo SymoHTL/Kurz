@@ -1,0 +1,24 @@
+// expect: throws call-timeout at 15
+// | waiting
+// rules: S9, U38
+
+// a read of a socket with no bound of its own, in sequential code under a `within` block, ends at the block's deadline with
+// `call-timeout` at its line, which ends the process, where it would wait without end, since no byte comes
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(null)
+    print("waiting")
+    within 20ms {
+        mut buffer = Bytes()
+        n = server.Read(mut buffer, 1)
+        print(n)
+    }
+
+    client.Close()
+}
+
+Main() else {
+    IoError e => print(e)
+}

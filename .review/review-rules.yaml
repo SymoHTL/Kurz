@@ -236,3 +236,16 @@ sections:
       - A retry of anything but an infrastructure failure.
       - A review rule that describes a preference, or one the reviewer cannot judge from what the header of this file says it is given.
       - A section whose file patterns no longer cover what its rules talk about.
+
+  - name: license
+    files: ["LICENSE"]
+    rules:
+      - >-
+        A change to the license's text anywhere but in its first lines, which name the repository: the
+        text is LLVM's LICENSE.TXT from the Apache License to the end of the LLVM exceptions, the
+        license the owner chose on 2026-11-10 (Apache-2.0 WITH LLVM-exception).
+      - >-
+        After the LLVM exceptions, the section "Software from third parties included in Kurz" (the
+        owner, 2026-11-11, pull request 447, comment 6790379240, "LICENSE section"): a part listed
+        there without its file, the project it follows or that project's license and notice, or a
+        notice that is not the text the project publishes.

@@ -1760,8 +1760,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   that is never set, among the thread's timers, which its header names with no message, so that a fall takes it off the
   timers and waits for no answer, and the calls of its chain run above it; the top-level code runs the loop of its wait
   on a call to the deadline (`RootLoop`), which, with nothing left to run, sleeps to the first timer or the deadline, and
-  so does that wait where an actor sleeps among the timers (`Sleeping`), where it raised `deadlock` before; a build for
-  Windows says `not supported`, as for `instant.Now`;
+  so does that wait where an actor sleeps among the timers (`Sleeping`), where it raised `deadlock` before; under a `within`
+  block or the deadline of a message's chain that comes first (`WaitDeadline`; U37, U38) the sleep parks to that deadline and
+  raises `call-timeout` at its line (`TimedOut`); a build for Windows says `not supported`, as for `instant.Now`;
 - `advance d` in a test (Y10), in a build for Linux: the emitted code reads the duration, raises `advance-negative` at the
   statement for one of less than zero, and calls the runtime's `Advance`, which adds it to the clock's offset `ahead`,
   refuses a sum that would move the wall clock or the monotonic clock past the range of a `long`, which the emitted code
@@ -1794,7 +1795,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   passed first, where `poll` with no wait finds the descriptor not ready either (`ReadyNow`), as Tokio's `timeout` polls its
   future before its timer, gives -11, `TimedOut` with the number 11, the wait taken out of its list; and a connect in progress,
   whose bound is `ConnectWithin`'s deadline, turns it into -4100, `TimedOut` with the number 0
-  (`Connected`). A failure of `epoll_wait` but `EINTR`, which is made again, ends every wait in the poller with it, as the
+  (`Connected`). The deadline of a `within` block or of the message's chain, where it comes before the bound or where there is
+  none (`WaitDeadline`; U37, U38), takes the bound's place, and a wait it ends with the descriptor not ready gives -4103
+  (`DeadlineCut`), which ends the call with nothing read or written and which the emitted code raises as `call-timeout` at the
+  call's line once the call let go of its handles and its locks (`WaitCut`). A failure of `epoll_wait` but `EINTR`, which is made again, ends every wait in the poller with it, as the
   call's `IoError` of the system's kind and number (`Fail`, S1). While a registration waits (`polled`), the scheduler that has
   nothing to run waits in `epoll_wait` to the first timer, in whole milliseconds rounded up (`IdleWait`, `Polled`), a scheduler
   that never runs out of work reads the poller with no wait at every 61st turn, as Tokio's `event_interval` (`RunTurn`), and
@@ -1807,15 +1811,17 @@ library a block of C functions names (R16), the Linux runtime's own block among 
 - the pool of threads for blocking calls (S10; issue 661), in a build for Linux: an opening, a read and a write of a file or a
   pipe, a read of standard input among them, is handed to the pool as a job where the thread's page holds the waiter `Start`
   puts in at 208 (`BlockingWaiter`), the descriptor is no socket the runtime made (`Mark`, `Socketed`), and `BlockingOffloads`
-  says so: always inside a message, and for the top-level code only where something else is left to run (a queued actor, a
+  says so: always inside a message, and for the top-level code where something else is left to run (a queued actor, a
   timer, a wait in the poller or on the pool, a restart's pause or a child's block), since otherwise nothing could run while it
-  waits. The job (`Handing`) is mapped with the call's bytes or its path at 64, the bytes copied in before a write and out after
+  waits, or where a `within` block stands, so that its deadline can end the wait. The job (`Handing`) is mapped with the call's bytes or its path at 64, the bytes copied in before a write and out after
   a read, so that a crash of the actor frees nothing a thread of the pool writes. The scheduler's side (`BlockingWaited`) arms
   the pool's `eventfd` in the poller, queues the job (`Submit`) and parks as a socket's wait does, its block holding -1 at 40 and
   the job at 48, counted in `polled`; a thread of the pool (`PoolThread`) makes the call with the code a thread with no waiter
   runs (`JobRun`), puts the job among the jobs done and adds 1 to the `eventfd`, whose event the scheduler takes (`Polled`,
   `PoolDrain`): each job's wait ends with 1, or the job is given back where its actor fell (`Fall`, `JobDropped`, which closes
-  the descriptor an opening gave). The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
+  the descriptor an opening gave). The wait parks to the deadline of a `within` block or of the message's chain
+  (`WaitDeadline`), and a wait that deadline ends unhooks the job from its block, so that the pool's call runs on and its end
+  is dropped as a fall's is, and gives -4103 (`DeadlineCut`), which the emitted code raises as `call-timeout` (`WaitCut`). The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
   stack, and ends one that waited 10 seconds idle, Tokio's defaults, under a mutex and a condition of the C library; where the
   system refuses a thread and no thread of the pool runs, the process ends with `error: thread-refused (1)`. A child of a `fork`
   drops the pool (`Forked`), and the scheduler takes the event of the pool's `eventfd` only while that descriptor is the pool's
@@ -1825,7 +1831,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   reads a child's pipes through its netpoller: each of the child's pipes and its descriptor (`pidfd_open`) registered with a
   block of its own, which `Ended` marks in the block that holds them (`ManyWaited`, -2 at 40, each wait -3), the actor parked
   until the first event or the bound, and the waits whose event did not come taken out again (`ManyUnwait`), at a fall too;
-  the output is read on the actor's thread into its heap, and the last look of a bound is a `poll` of 0 milliseconds. A build
+  the output is read on the actor's thread into its heap, and the last look of a bound is a `poll` of 0 milliseconds. The
+  deadline of a `within` block or of the message's chain that comes first (`WaitDeadline`) ends the wait with -4103
+  (`DeadlineCut`): the child is killed and waited for, as at its bound, and the emitted code raises `call-timeout` at the
+  call's line (`WaitCut`), the result of the run given to it through the call's last argument. A build
   for Windows hands nothing (S11), and its runtime's functions of the pool are stubs;
 - logging (P1 to P7 and P9), in a build for Linux: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
@@ -2442,7 +2451,8 @@ away as in a build with no deadline (217 ms with a compare and a branch at each 
 xor over 1e9 turns 46 ms (116 ms in a build with no deadline, 186 ms with the compare); under `within 100s`,
 1e8 turns of either take 22 ms, about 0.2 ns a turn (1082 ms with a read of the clock at each turn, about
 11 ns a turn). A call's wait, a call queued past
-its deadline and a sleep (`Slept`, which a statement's deadline cuts short) raise through `TimedOut`, which
+its deadline, a sleep (`Slept`, which a statement's deadline cuts short) and every other wait the deadline cuts (`WaitCut`:
+a socket's, one on the pool, one for a child) raise through `TimedOut`, which
 marks the statement's child stopped where the deadline that passed is the statement's own; the crash of
 that child carries the mark into the reply beside the crash (`StopMarked`, in `Fell` and `FallAnswering`),
 and the code around the block, where the statement written first that did not end has the mark, or was
@@ -2450,7 +2460,7 @@ dropped or met at its queueing with a deadline set, frees the crash and raises `
 block's line through `TimedOut` too, so that a block in a statement stops that statement. What this build
 leaves: a loop of a function a statement calls, of a lambda, of a guarded block or of an `attempt` in it,
 of `std/` and of the runtime tests no deadline, so that a statement stuck there stops at its first wait
-or at the turn of its own loop after it, if any; a socket's wait keeps its own bound (S9); and the deadline
+or at the turn of its own loop after it, if any; and the deadline
 of a `within` block around an `attempt` or a call reaches the code inside it as its chain's deadline,
 which bounds its calls and waits and no turn of its loops.
 
@@ -2802,7 +2812,7 @@ that the switch of Windows on Arm is assembled
 (`EmitterTests.The_switch_of_every_target_and_architecture_is_assembled_by_clang_for_its_machine`)
 and runs nowhere; a call waits 5 seconds, or the time its chain has left where that ends first, where no `within` block, clause
 on the call or clause on the method's declaration names another bound (U36 to U45), on the system's clock, with no virtual time
-of section 11, while a socket's wait keeps its own bound of section 12, which no `within` bounds;
+of section 11;
 and an inbox grows with no bound, where section 13 spills it at 64 MB, until the allocator ends the
 process with `allocation-failed`. An actor's record and the place of its state live to the end of the
 process, the state built again at each restart (U22), which is

@@ -376,6 +376,8 @@ pub long PoolHeld() => -1
 
 pub long JobUnmade() => -4102
 
+pub long DeadlineCut() => -4103
+
 pub void JobDropped(byte* job) {
 }
 

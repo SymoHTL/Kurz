@@ -277,6 +277,63 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_read_in_a_message_whose_chain_s_deadline_passes_while_it_waits_for_another_reader_s_fill_ends_there_and_the_fill_stores_its_value()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // a build for Windows says `not supported` to `Environment.Sleep`, which reads the clock (S11)
+        }
+
+        // F5, Q-c (issue 39, comment 7623210738, taken at its lean by the instruction of comment 7543506745): `Asker` calls `Reader` under
+        // `within BOUND`, and `Reader`'s read, with no `within` of its own, waits for `Loader`'s fill under the deadline of its chain (U37);
+        // under 50 ms the deadline ends the wait with `call-timeout` at the read, the crash of the reader, and the call raises it in
+        // `Asker`, while the fill runs on and stores its value, which the top-level code's read after it hits (Q5 of comment 7624109333).
+        // Under 5 s, the positive control, the reader waits for the value
+        const string program = """
+            cache users<int, string> for 5min
+
+            string Slow(int id) {
+                Environment.Sleep(300ms)
+                return "user {id}"
+            }
+
+            actor Loader {
+                pub void Load(int id) {
+                    print(cached users[id] { Slow(id) })
+                }
+            }
+
+            actor Reader {
+                pub void Read(int id) {
+                    print(cached users[id] { "never" })
+                }
+            }
+
+            actor Asker {
+                pub void Ask() {
+                    reader = spawn Reader()
+                    within BOUND {
+                        reader.Read(1)
+                    }
+                }
+            }
+
+            loader = spawn Loader()
+            asker = spawn Asker()
+            send loader.Load(1)
+            send asker.Ask()
+            Environment.Sleep(600ms)
+            print(cached users[1] { "refilled" })
+            """;
+        Ran(Run(program.Replace("BOUND", "5s", StringComparison.Ordinal), "cache-chain-deadline-waits"), 0, ["user 1", "user 1", "user 1"], "");
+        var run = Run(program.Replace("BOUND", "50ms", StringComparison.Ordinal), "cache-chain-deadline");
+        Assert.Equal(0, run.Code);
+        Assert.Equal(["user 1", "user 1"], run.Output);
+        Assert.Contains("Reader#3 crashed: call-timeout at program.kz:16", run.Error, StringComparison.Ordinal);
+        Assert.Contains("Asker#2 crashed: call-timeout at program.kz:24", run.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_remove_while_a_fill_runs_drops_that_fill_and_a_read_after_it_fills_on_its_own()
     {
         if (OperatingSystem.IsWindows())
