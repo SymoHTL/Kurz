@@ -239,9 +239,10 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
 {
     /// <summary>
     /// E3, U24: the log line of an actor's crash on standard error, a line in P7's layout at <c>Error</c> with the span of P8, the actor's
-    /// type and, where the crash carries one, its chain, before the category <c>Kurz.Actor</c>.
+    /// type and, where the crash carries one, its chain, before the category <c>Kurz.Actor</c>; found wherever it starts, since the runtime
+    /// writes an error line and a frame of its trace in pieces, so that another thread's crash line can land inside one (issue 765).
     /// </summary>
-    [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z Error [^{:\s]+(?:\{chain=[0-9a-f]{32}\})?: Kurz\.Actor: [^\n]*\n", RegexOptions.Multiline)]
+    [GeneratedRegex(@"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z Error [^{:\s]+(?:\{chain=[0-9a-f]{32}\})?: Kurz\.Actor: [^\n]*\n")]
     private static partial Regex CrashLine();
 
     /// <summary>
@@ -755,6 +756,10 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         Assert.Equal(string.Empty, LeftOut(crash, ["U46"]));
         Assert.Equal(string.Empty, LeftOut(crash, ["U50"]));
         Assert.Equal(string.Empty, LeftOut(crash, ["U37"]));
+        // the runtime writes an error line in pieces, so that another thread's crash line can land inside it (issue 765): the line is
+        // left out there too, and the error line it split stands whole again
+        Assert.Equal("error: call-timeout at shop.kz:15\n  at main in shop.kz:15\n",
+            LeftOut("error: call-timeout at shop.kz:" + crash + "15\n  at main in shop.kz:15\n", ["U37"]));
         Assert.Equal(crash, LeftOut(crash, ["U36"]));
         Assert.Equal(crash, LeftOut(crash, ["U45"]));
         Assert.Equal(crash, LeftOut(crash, ["U51"]));
