@@ -52,6 +52,7 @@ public sealed partial class Parser
 
     private static IReadOnlyList<Keyword> ReadStdKeywords()
     {
+        using var timed = Timings.In(Phase.Parse); // `kurz build --timings` (section 2): `std/` in the rows of the program
         var file = Runtime.Files.Single(f => f.Path == "std/std.kz");
         var bag = new DiagnosticBag();
         var source = SourceText.FromBytes(file.Path, file.Bytes, out var invalid) ?? throw new InvalidOperationException($"std/std.kz: {invalid}");

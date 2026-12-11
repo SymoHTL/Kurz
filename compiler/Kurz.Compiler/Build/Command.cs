@@ -15,7 +15,7 @@ namespace Kurz.Compiler.Build;
 /// search refused the clang it found, or found none, they write what they know before the clang, the
 /// failure on standard error in the form of the record's failures of the command (<c>error:</c>, then
 /// indented <c>note:</c> and <c>help:</c> lines), and exit with 1.
-/// <c>kurz build [--release] [--lines] [--cpu name] [--report] file.kz [-o output]</c> builds the program for the machine that builds, the test build unless
+/// <c>kurz build [--release] [--lines] [--cpu name] [--report] [--timings] file.kz [-o output]</c> builds the program for the machine that builds, the test build unless
 /// <c>--release</c> says otherwise, a release build with the line tables a test build has where <c>--lines</c> says so (the owner,
 /// 2026-10-29, "build, run and exec"), for the baseline of the machine's architecture, or for the CPU <c>--cpu</c> names as clang knows
 /// it, <c>native</c> the machine's own, which clang gets as rustc passes <c>-C target-cpu</c> and whose sets make their tests constants
@@ -26,7 +26,11 @@ namespace Kurz.Compiler.Build;
 /// <c>hello.kz:3: not supported: &lt;text&gt;</c>, and no executable; that, and every failure of the command's own, exits with 1. With
 /// <c>--report</c>, a build that succeeded writes the build report on standard output, a line for each <c>cache</c> declaration and
 /// nothing more, the report's other contents being unbuilt (J16; record section 9, the owner, 2026-12-09, issue 713, comment 7544168498,
-/// K3; assumed: the flag of <c>build</c> alone, standard output and the line's form). The
+/// K3; assumed: the flag of <c>build</c> alone, standard output and the line's form). With <c>--timings</c>, a build that succeeded writes
+/// on standard output, after the lines of <c>--report</c>, the wall time of each of its seven phases and their total (<see cref="Timings"/>),
+/// for which clang is called twice, and a build that failed writes its error and no time (section 2, the owner, 2026-12-03, the flag and its
+/// phases, and 2026-12-11, issue 760, comment 7624032298, Q1 to Q3; assumed there: the flag of <c>build</c> alone, once, where
+/// <c>--release</c> stands, and a write of the times that fails ignored). The
 /// command grants a program neither <c>raw</c> nor <c>native</c> (R7, R16). With <c>--warnings-as-errors</c>, on <c>build</c>, <c>run</c>,
 /// <c>exec</c> and <c>test</c>, a lint no mark silences (E5) fails the build as an error does: its line is written as an error's,
 /// <c>hello.kz:3: md5-insecure: &lt;text&gt;</c>, no program is built and the command exits with 1 (E8; section 12, the owner, 2026-12-04,
@@ -42,7 +46,7 @@ namespace Kurz.Compiler.Build;
 public static class Command
 {
     /// <summary>What the command prints for a command line it cannot read.</summary>
-    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] <file.kz> [-o <output>]\n"
+    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]\n"
         + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
         + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
         + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
@@ -125,6 +129,7 @@ public static class Command
         var lines = false;
         var fatal = false;
         var report = false;
+        var timed = false;
         string? cpu = null;
         string? sourcePath = null;
         string? outputPath = null;
@@ -143,6 +148,9 @@ public static class Command
                     break;
                 case "--report" when !report:
                     report = true; // J16, K3
+                    break;
+                case "--timings" when !timed:
+                    timed = true; // section 2, the owner, 2026-12-03
                     break;
                 case "--cpu" when cpu is null && i + 1 < arguments.Count:
                     cpu = arguments[++i];
@@ -192,6 +200,8 @@ public static class Command
         }
 
         var reported = new List<string>();
+        var timings = timed ? new Timings() : null;
+        using var timing = Timings.On(timings);
         if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error, report: reported) is not { } program)
         {
             return 1;
@@ -207,7 +217,7 @@ public static class Command
         var work = Directory.CreateTempSubdirectory("kurz-build-");
         try
         {
-            if (!Built(program, clang, work.FullName, outputPath, source.Name, error))
+            if (!Built(program, clang, work.FullName, outputPath, source.Name, error, split: timed))
             {
                 return 1;
             }
@@ -215,6 +225,11 @@ public static class Command
             if (report)
             {
                 output.Write(string.Concat(reported.Select(l => l + "\n"))); // J16, K3: after a build that succeeded
+            }
+
+            if (timings is not null)
+            {
+                WriteTimes(timings, output); // section 2: after a build that succeeded, after the lines of --report
             }
 
             return 0;
@@ -443,13 +458,14 @@ public static class Command
     /// <summary>
     /// Has clang build the program (<see cref="Builder.Build"/>); false with the failure written where it does not: each <c>asm</c> the
     /// assembler refuses as the command writes a compile error, <c>asm-refused</c> at its line of the source named
-    /// <paramref name="sourceName"/> (R11, R12), and any other failure as clang's.
+    /// <paramref name="sourceName"/> (R11, R12), and any other failure as clang's. Where <paramref name="split"/> holds, clang is called
+    /// twice, as <c>--timings</c> times the calls.
     /// </summary>
-    internal static bool Built(EmittedProgram program, Clang clang, string workingDirectory, string outputPath, string sourceName, TextWriter error)
+    internal static bool Built(EmittedProgram program, Clang clang, string workingDirectory, string outputPath, string sourceName, TextWriter error, bool split = false)
     {
         try
         {
-            Builder.Build(program, clang, workingDirectory, outputPath);
+            Builder.Build(program, clang, workingDirectory, outputPath, split);
             return true;
         }
         catch (AsmRefusedException e)
@@ -485,6 +501,7 @@ public static class Command
     /// <summary>The source at the path, or null where it cannot be read or is no text, with the failure written.</summary>
     private static SourceText? Read(string sourcePath, TextWriter error)
     {
+        using var timed = Timings.In(Phase.Read);
         byte[] bytes;
         try
         {
@@ -594,6 +611,19 @@ public static class Command
     {
         error.Write(Usage);
         return 1;
+    }
+
+    /// <summary>Writes the lines of <c>--timings</c>; a write that fails is ignored, and the build keeps its exit code (section 2, assumed there).</summary>
+    private static void WriteTimes(Timings timings, TextWriter output)
+    {
+        try
+        {
+            output.Write(string.Concat(timings.Lines().Select(l => l + "\n")));
+        }
+        catch (IOException)
+        {
+            // ignored: the program is built, and the times are no part of it
+        }
     }
 
     private const string NoRuntime = "error: no runtime for this system\n  note: the runtime has a directory for 64-bit Linux and one for 64-bit Windows\n  help: build on 64-bit Linux or Windows\n";

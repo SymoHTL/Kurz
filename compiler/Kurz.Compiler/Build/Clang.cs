@@ -139,6 +139,41 @@ public sealed partial class Clang
     {
         var arguments = Arguments(StandardInput, outputPath, libraries, release, lines, cpuFlag);
         arguments.InsertRange(arguments.IndexOf(StandardInput), FromInput);
+        Run(arguments, ir);
+    }
+
+    /// <summary>
+    /// The first of the two calls of a build that <c>kurz build --timings</c> times apart (design record, section 2, the owner, 2026-12-11,
+    /// issue 760, comment 7624032298, Q2, "Split only under --timings"): compiles the IR <paramref name="ir"/>, read from clang's standard
+    /// input, with the options <see cref="Build"/> compiles it with, into the object at <paramref name="objectPath"/>, and links nothing.
+    /// </summary>
+    internal void Compile(string ir, string objectPath, bool release, bool lines, string? cpuFlag) =>
+        Run([.. Optimisation(release), "-c", .. FromInput, StandardInput, "-o", objectPath, .. Code(lines, cpuFlag)], ir);
+
+    /// <summary>
+    /// The second (<see cref="Compile"/>): links the object at <paramref name="objectPath"/> into the executable at
+    /// <paramref name="outputPath"/> as <see cref="Build"/> links, with <c>-g</c> where the IR has line tables, which on Windows has the
+    /// linker write the PDB.
+    /// </summary>
+    internal void Link(string objectPath, string outputPath, IReadOnlyList<string> libraries, bool lines) =>
+        Run([objectPath, "-o", outputPath, .. lines ? ["-g"] : Array.Empty<string>(), .. Linked(libraries)], null);
+
+    /// <summary>
+    /// The suite's watch on the calls of a build (<see cref="Watched"/>), which <see cref="Run"/> gives the arguments of each call before
+    /// it runs it; null in every build of the command.
+    /// </summary>
+    private Action<IReadOnlyList<string>>? Watch { get; init; }
+
+    /// <summary>This clang, whose builds give <paramref name="watch"/> the arguments of each call of clang before it runs: the suite counts a build's calls so.</summary>
+    internal Clang Watched(Action<IReadOnlyList<string>> watch) => new(Path, Version) { Watch = watch };
+
+    /// <summary>
+    /// Runs this clang for a build with <paramref name="arguments"/>, the IR <paramref name="ir"/> on its standard input where it is
+    /// given; the failure, with what clang wrote, where it does not exit with 0.
+    /// </summary>
+    private void Run(List<string> arguments, string? ir)
+    {
+        Watch?.Invoke(arguments);
         var (code, _, error) = Processes.Capture(Path, arguments, null, TimeSpan.FromMinutes(2), input: ir);
         if (code != 0)
         {
@@ -211,8 +246,16 @@ public sealed partial class Clang
     internal List<string> Arguments(string irPath, string outputPath, IReadOnlyList<string> libraries, bool release, bool lines, string? cpuFlag = null)
     {
         ArgumentNullException.ThrowIfNull(libraries);
-        var arguments = release ? new List<string>(Release) : new List<string> { "-O0" };
-        arguments.AddRange([irPath, "-o", outputPath]);
+        return [.. Optimisation(release), irPath, "-o", outputPath, .. Code(lines, cpuFlag), .. Linked(libraries)];
+    }
+
+    /// <summary>The options of the optimiser and the code generator of <see cref="Arguments"/>: <see cref="Release"/>'s, or <c>-O0</c>.</summary>
+    private static string[] Optimisation(bool release) => release ? Release : ["-O0"];
+
+    /// <summary>The options of <see cref="Arguments"/> after the output that compile the IR: the CPU and the line tables.</summary>
+    private static List<string> Code(bool lines, string? cpuFlag)
+    {
+        var arguments = new List<string>();
         if (cpuFlag is not null)
         {
             arguments.Add(cpuFlag); // section 2: the CPU the build names, as rustc passes `-C target-cpu`
@@ -223,6 +266,13 @@ public sealed partial class Clang
             arguments.Add("-g");
         }
 
+        return arguments;
+    }
+
+    /// <summary>The options of <see cref="Arguments"/> that link: the linker of this clang's release on Windows, and the libraries.</summary>
+    private List<string> Linked(IReadOnlyList<string> libraries)
+    {
+        var arguments = new List<string>();
         if (OperatingSystem.IsWindows() && File.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path) ?? string.Empty, "lld-link.exe")))
         {
             arguments.Add("-fuse-ld=lld");
