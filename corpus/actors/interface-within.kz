@@ -1,7 +1,7 @@
 // expect: throws call-timeout at 16
-// rules: U1, U36
+// rules: U1, U36, U37
 
-// the bound a method declares holds a call through the interface too
+// the bound a method declares holds a call through the interface too, and ends the callee's sleep, the deadline of its chain
 interface Napping {
     int Nap(duration d)
 }

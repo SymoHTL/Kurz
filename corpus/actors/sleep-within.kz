@@ -1,8 +1,8 @@
 // expect: throws call-timeout at 15
 // | 1
-// rules: S28
+// rules: S28, U37
 
-// a call's bound counts the time its callee sleeps
+// a call's bound counts the time its callee sleeps, and ends that sleep, the deadline of its chain, the crash of the callee
 actor Napper {
     pub int Nap(duration d) {
         Environment.Sleep(d)

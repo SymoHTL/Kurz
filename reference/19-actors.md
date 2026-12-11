@@ -532,7 +532,7 @@ print(Use(c, 0))
 
 Case: [actors/interface-within.kz](../corpus/actors/interface-within.kz)
 ```kurz
-// the bound a method declares holds a call through the interface too
+// the bound a method declares holds a call through the interface too, and ends the callee's sleep, the deadline of its chain
 interface Napping {
     int Nap(duration d)
 }
@@ -7223,6 +7223,23 @@ Case: [actors/timeout-capped.kz](../corpus/actors/timeout-capped.kz)
 Case: [actors/timeout-send.kz](../corpus/actors/timeout-send.kz)
 
 Case: [actors/timeout-chain-left.kz](../corpus/actors/timeout-chain-left.kz)
+
+Case: [actors/sleep-within.kz](../corpus/actors/sleep-within.kz)
+```kurz
+// a call's bound counts the time its callee sleeps, and ends that sleep, the deadline of its chain, the crash of the callee
+actor Napper {
+    pub int Nap(duration d) {
+        Environment.Sleep(d)
+        return 1
+    }
+}
+
+a = spawn Napper()
+print(a.Nap(5ms) within 1s)
+print(a.Nap(200ms) within 20ms)
+```
+
+Case: [actors/interface-within.kz](../corpus/actors/interface-within.kz)
 
 ### U38 (decided, §6) The block `within`
 

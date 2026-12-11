@@ -5060,7 +5060,7 @@ print("after")
 
 Case: [actors/sleep-within.kz](../corpus/actors/sleep-within.kz)
 ```kurz
-// a call's bound counts the time its callee sleeps
+// a call's bound counts the time its callee sleeps, and ends that sleep, the deadline of its chain, the crash of the callee
 actor Napper {
     pub int Nap(duration d) {
         Environment.Sleep(d)
