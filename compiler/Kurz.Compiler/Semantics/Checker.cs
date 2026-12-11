@@ -591,8 +591,7 @@ public sealed partial class Checker
         CheckStaticFields(); // K18: before every body, which reads their types
         CollectReserved(program.Statements);
         RefuseReservedTypeParameters(); // F16
-        RefuseTemplatesThatNameVariables(); // J7
-        CheckTemplates(); // J2, Q-G3 (a)
+        CheckTemplatesOnce(); // J7, J2, Q-G3 (a): here, or before a declared name a default reads is made (Q59)
         MakeDeclaredNames(); // J17: before every body and the top-level code, which read the names (Q41 (b))
         CheckCaches(); // J16: after the names of J17, which its values may read, and before every body, which reads the caches
         RefuseEntriesWithoutValue(); // J12
@@ -644,6 +643,8 @@ public sealed partial class Checker
         RefuseRunawayClasses(); // T19: after every body, which can name an instance
         CheckReferenceCycles(); // R2, R4, R9: after every body, the copies' among them, when the lambdas of the file are known
         RefuseRetryMessages(); // J14: after every body, whose calls it reads
+        RefuseCallsThatReadUnmade(); // J17: after every body, whose calls and reads it follows
+        OncePerTemplate(); // J7: after every use, whose reports it reads
     }
 
     /// <summary>
@@ -1042,6 +1043,35 @@ public sealed partial class Checker
             error = (ErrorIds.CannotInfer, $"no expression slot of this use of `{b.Expands}` gives its type slot `{untyped.Name}` a type, since `[]` and `null` give none, alone or in a list, and a use writes none: give a slot whose type names `{untyped.Name}` a value of a type, a list with an item of a type or a value that is not `null` (J5, T27, M11)");
         }
 
+        // a list with `null` beside a value, `[null, 1]`, where the type that came out holds no type for the slot: the list's item type is
+        // read first, the type of the items that are no `null` made nullable, `List<int?>`, so that `K` is `int?` for `List<K>` and `int`
+        // for `List<K?>` (the owner's instruction, issue 39, comment 7543506745, for Q-A3 (a) of comment 7533471023, as C# infers `int?`
+        // for `new[] { null, (int?)1 }`)
+        var ownTypes = new Dictionary<TypeParameterSymbol, KurzType>();
+        if (picked is not null && error is null)
+        {
+            foreach (var p in parameters.Where(p => HoldsError(picked.Map.GetValueOrDefault(p) ?? Types.Error)))
+            {
+                foreach (var i in positions.Where(i => Types.Mentions(slots[i].Type, p)))
+                {
+                    if (Unwrap(given[i].Value!) is not ListLiteral { Items: var items } list || !items.Any(e => Unwrap(e) is NullLiteral) || items.All(e => Unwrap(e) is NullLiteral))
+                    {
+                        continue;
+                    }
+
+                    var values = new ListLiteral(list.Line, [.. items.Where(e => Unwrap(e) is not NullLiteral).Select(e => SyntaxCopy.Copy(e, (_, _) => null))]);
+                    var map = new Dictionary<TypeParameterSymbol, KurzType>();
+                    if (CheckExpression(values, null).Type is ListType { Element: var element } && !HoldsError(element)
+                        && Unify(slots[i].Type, new ListType(element is UnionType u && u.Cases.Any(c => c is NullType) ? element : Types.Nullable(element)), map)
+                        && map.TryGetValue(p, out var type) && !HoldsError(type))
+                    {
+                        ownTypes[p] = type;
+                        break;
+                    }
+                }
+            }
+        }
+
         Pop(commit: false);
         if (error is { } e)
         {
@@ -1050,7 +1080,7 @@ public sealed partial class Checker
 
         foreach (var p in parameters)
         {
-            typeSlots[p.Name] = error is null ? (picked ?? candidate).Map.GetValueOrDefault(p) ?? Types.Error : Types.Error;
+            typeSlots[p.Name] = error is null ? ownTypes.GetValueOrDefault(p) ?? (picked ?? candidate).Map.GetValueOrDefault(p) ?? Types.Error : Types.Error;
         }
     }
 
@@ -1180,7 +1210,7 @@ public sealed partial class Checker
 
         ReadsNoVariable(b, keyword);
         BindTypeSlots(b);
-        var restore = ReadSlots(b, keyword);
+        var restore = ReadSlots(b, keyword, slotsAroundUses.Count);
         try
         {
             if (!RetryUse(b, keyword))
@@ -1199,10 +1229,74 @@ public sealed partial class Checker
         }
     }
 
-    /// <summary>J7: a name a use gives a name slot that its template reads, while the use's block is read, with the slot, the keyword's word and the use's line (Q11).</summary>
-    private sealed record SlotRead(string Slot, string Word, int Line)
+    /// <summary>
+    /// J7: a name a use gives a name slot that its template reads, while the use's block is read, with the slot, the keyword's word and the use's line (Q11),
+    /// and how many uses are open around the template's own code of that block (<see cref="slotsAroundUses"/>), which the code around the use, a value
+    /// or a block the use gives, is not read at (<see cref="AroundUse"/>).
+    /// </summary>
+    private sealed record SlotRead(string Slot, string Word, int Line, int Depth)
     {
         public bool Reported { get; set; }
+    }
+
+    /// <summary>J7: each report of <see cref="ChangedThroughSlot"/> with its keyword's word, of which <see cref="OncePerTemplate"/> keeps one for a template.</summary>
+    private readonly List<(string Word, Diagnostic Report)> slotChanges = [];
+
+    /// <summary>
+    /// J7: whether <paramref name="root"/>, the name the path to the receiver of <paramref name="call"/> starts at, a call of a method that changes
+    /// the value it is called on (M5), is the name a use gives a name slot that its template reads, written by the template's own code: the use's
+    /// expansion shows that the template changes the use's variable through the slot, `syntax` at the line where the template writes the call, the
+    /// first call of that method through the slot that a walk of the template finds, and at the line of the declaration where it finds none (record
+    /// section 9, the owner, 2026-12-09, issue 39, comment 7543506745, Q-A2, "Checker, at first use (Recommended)"; assumed: the line). The code
+    /// around the use, a value or a block the use gives, is the use's own and changes its variable as any code does.
+    /// </summary>
+    private bool ChangedThroughSlot(NameExpression root, CallExpression call, string what)
+    {
+        if (!slotReads.TryGetValue(root.Name, out var read) || read.Line != root.Line || read.Depth != slotsAroundUses.Count)
+        {
+            return false;
+        }
+
+        static string? Root(Expression path) => path switch
+        {
+            NameExpression n => n.Name,
+            MemberAccess m => Root(m.Target),
+            _ => null,
+        };
+
+        var keyword = keywordsByWord[read.Word];
+        var member = (call.Callee as MemberAccess)?.Member;
+        int? written = null;
+        new KeywordWalk((_, _, _) => { }, e =>
+        {
+            if (written is null && e is CallExpression { Callee: MemberAccess m } c && m.Member == member && Root(m.Target) == read.Slot)
+            {
+                written = c.Line;
+            }
+        }).Statements(keyword.Template.Statements);
+
+        var report = Diagnostic.Error(ErrorIds.Syntax, written ?? keyword.Line, $"the template of `{read.Word}` changes `{read.Slot}`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: {what}, as the use of `{read.Word}` at line {read.Line} shows (J7, M5)");
+        slotChanges.Add((read.Word, report));
+        Add(report);
+        if (Lookup(root.Name, capture: false).Variable is { } variable)
+        {
+            variable.Changed = true; // E1: no warning of a `mut` that nothing changes follows the refusal
+        }
+
+        return true;
+    }
+
+    /// <summary>J7: of the reports of <see cref="ChangedThroughSlot"/> that the reading kept, the first of each template stays and the others go: one report for a template, not one for each use (E1).</summary>
+    private void OncePerTemplate()
+    {
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (word, report) in slotChanges)
+        {
+            if (diagnostics.Holds(report) && !reported.Add(word))
+            {
+                diagnostics.Remove(report);
+            }
+        }
     }
 
     /// <summary>J7: the names the uses whose blocks are being read give the name slots their templates read, by the use's name (Q11).</summary>
@@ -1215,13 +1309,13 @@ public sealed partial class Checker
     /// the action puts back what stood there before (record section 9, the owner, 2026-12-03, issue 713, comment 7384769342, Q11, and
     /// 2026-12-04, comment 7406714338, Q52).
     /// </summary>
-    private Action ReadSlots(Block b, KeywordDeclaration keyword)
+    private Action ReadSlots(Block b, KeywordDeclaration keyword, int depth)
     {
         var before = new List<(string Name, SlotRead? Read)>();
         foreach (var (name, slot) in b.Reads ?? new Dictionary<string, string>())
         {
             before.Add((name, slotReads.GetValueOrDefault(name)));
-            slotReads[name] = new SlotRead(slot, keyword.Word, b.Line);
+            slotReads[name] = new SlotRead(slot, keyword.Word, b.Line, depth);
         }
 
         var given = new List<(string Name, SlotGiven? Given)>();
@@ -1615,7 +1709,7 @@ public sealed partial class Checker
         {
             ReadsNoVariable(b, keyword);
             BindTypeSlots(b);
-            restore = ReadSlots(b, keyword);
+            restore = ReadSlots(b, keyword, slotsAroundUses.Count + 1); // the use is opened after this read (slotsAroundUses.Add)
             retry = RetryUse(b, keyword);
         }
 
@@ -4892,6 +4986,13 @@ public sealed partial class Checker
         if (unlisted.Count > 0 && !(returnType is not null && Types.IsError(returnType)))
         {
             var (first, goes) = unlisted[0];
+            if (frame.Template && standingIn is { } keyword)
+            {
+                // J2: a template read at its declaration, the code that makes a declared name among them (J17), which no function holds
+                Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave the code of the template of `{keyword.Word}`, which J2 reads at its declaration as code that passes no case on: handle every case at the call (O3, J2)");
+                return;
+            }
+
             if (goes.Count > 1)
             {
                 Report(ErrorIds.UnlistedCase, line, $"the case `{first}` can leave this function and would go to {goes.Count} cases of its return type after the success, {string.Join(" and ", goes.Select(g => $"`{g}`"))}: a `match` on the call picks one (O3, T8, D6)");

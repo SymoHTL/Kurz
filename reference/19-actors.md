@@ -44,8 +44,10 @@ where the parameter's limits name `Crosses`, a limit of the prelude, checked onc
 definition, as Rust's `T: Send` (§6, the owner, 2026-11-27, #519, comment 7215317481, I5).
 `Crosses` is no interface: a type meets it by its structure, as Rust's auto trait `Send`, and
 `limit-not-interface` lets it pass and `+` joins it with other limits (T19; §6, the owner,
-2026-12-04, issue 519, comment 7406725057, GA3). The types that meet it are the types that cross with
-no word (U12; §6, the owner, 2026-11-27, I5). A value of a type parameter without it in a message
+2026-12-04, issue 519, comment 7406725057, GA3) *(assumed, §6: that a type meets it by its structure,
+with no declaration, a reading of GA3, by the owner's instruction of 2026-12-09, issue 39, comment
+7543506745, which takes question 1 (b) of comment 7529862319)*. The types that meet it are the types that
+cross with no word (U12; §6, the owner, 2026-11-27, I5). A value of a type parameter without it in a message
 is the compile error `param-not-crossing` at the definition, at the line of the method's parameter or
 result whose type is or holds that parameter, `Box<T>`, `List<T>` and `T?` each holding `T`, once for each
 such parameter and each such result *(assumed, §6: the build's reading of what holds it, and its
@@ -7239,9 +7241,14 @@ block bounds a socket's wait stands open in §14, T5 of comment 6967147952)*. Th
 is set at the block's entry and put back at every way out of the block *(assumed in §6, 2026-11-13)*. A block inside another takes
 the smaller of its own deadline and the enclosing block's, as Tokio's outer `timeout` still ends a future that holds an inner one
 (not checked at source) *(assumed in §6)*. The block bounds the statements of a `parallel` block inside it too, each stopping at
-its first wait or turn of a loop written in the statement after the deadline, a sleep among its waits, and the code that runs that block raises
-`call-timeout` at the block's line (Z15; §6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22a to Q22c, and
-2026-12-08, comment 7519822150, "As built", for the loops).
+its first wait or turn of a loop written in the statement after the deadline, a sleep among its waits, and where one was stopped the code that runs that block raises
+`call-timeout` at the block's line, Z15 saying where else it is raised and where it is not (Z15; §6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22a to Q22c, and
+2026-12-08, comment 7519822150, "As built", for the loops). Where one thread runs the caller and the called actor, a method that
+holds the thread past the deadline and then waits, on a `parallel` block of its own among its waits, gives the caller
+`call-timeout` at its wait, since the caller reads its deadline at the turn that wait lets run and a result set after that
+reading is not the call's (U36) *(assumed: the build's reading of how the caller meets its deadline on one thread)*, and the actor's own statements run as they do on worker threads: no statement of a `parallel` block in that method is dropped by the caller's deadline (Z15; §6, the owner,
+2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)", against "Keep as built", which dropped such a
+statement and crashed the actor).
 
 Case: [actors/timeout-block.kz](../corpus/actors/timeout-block.kz)
 ```kurz
@@ -7963,7 +7970,7 @@ from the block", against the refusal the build gave); at that site the warning's
 from the one the block around the `retry` took, and says to take the value the body needs out of the variable before the block, with no advice to write `copy`,
 and a read of the variable in the block after such a `retry` is `used-after-move` at the read, whose text names the
 `retry` and the block (§6, the owner, 2026-12-08, issue 39, comment 7523432942, Q-c, "Own text for the retry site",
-against one text everywhere, and Q-b, "used-after-move at both", against `capture-needs-word` at that read) *(assumed, §6: the build reports the read with no word, and a `copy` or a `move` of the variable in that block after such a `retry` is not refused, which the answer does not name)*; and the block of an `attempt` or a
+against one text everywhere, and Q-b, "used-after-move at both", against `capture-needs-word` at that read) the read so refused being a read with no word, and a `copy` or a `move` of the variable in that block after such a `retry`, or a second such `retry`, building (§6, the owner, 2026-12-09, issue 39, comment 7543506745, "lets do the recommended for all questions", which takes Q-A1 (a) of comment 7532479003); and the block of an `attempt` or a
 statement of a `parallel` block inside the body of a `retry`, moving a variable from outside the `retry`, takes that run's copy with `move`, each run
 copying the variable with the warning `move-copies` at that `move` (§6, the owner, 2026-12-04, issue 519, comment
 7408462055, Q3, "Copy per run, chain inward", against the refusal the build gave). A `move` in the body of a `retry` is
@@ -7976,7 +7983,8 @@ variable of a `for` loop around the block. In the body of a `retry`, and in a bl
 of such a loop's variable for each run. A `move` of a variable declared before a loop whose body holds the block, with
 no `retry` around the `move`, is `used-after-move` at the `move` in a round after the first (U12). And
 it deep-copies what `move` takes into the child's heap and lets go of the caller's instance, the variable ended as the
-rule says, as Z5's build does outside the top-level code *(assumed: limits of this build)*.
+rule says, as Z5's build does outside the top-level code *(assumed, §6: limits of this build; the copy of a `for` loop's variable for each
+run is the build's reading of the owner's answer of 2026-12-04, issue 519, comment 7408462055, Q3, "Copy per run, chain inward")*.
 
 Case: [actors/attempt-capture-needs-word.kz](../corpus/actors/attempt-capture-needs-word.kz)
 ```kurz

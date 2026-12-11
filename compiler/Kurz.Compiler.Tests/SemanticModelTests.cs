@@ -758,8 +758,11 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
         {
             switch (s)
             {
+                case Block { Declares: not null } made when model.Makings.Any(m => ReferenceEquals(m.Use, made)):
+                    Block(made); // J17: a use whose names are made by code, whose statements a code generator emits as the making code
+                    break;
                 case Block { Declares: not null }:
-                    break; // J17: a use that declares names at the top level, which a code generator reads as the constants of the names
+                    break; // J17: a use whose names constants give, which a code generator reads as the constants of the names
                 case Block b:
                     Block(b);
                     break;

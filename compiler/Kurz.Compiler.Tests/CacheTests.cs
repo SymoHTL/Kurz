@@ -581,7 +581,9 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // K1: a value the program computes is read at its start, after the names of J17 and before the first statement, and of zero or
         // less is `invalid-input` at the declaration's line (assumed: the id a computed bound of `within` takes, U40, U41); a positive
-        // one, the control, opens the cache and the statements run
+        // one, the control, opens the cache and the statements run; each declaration's `for`, `idle` and `max` are read in that order,
+        // each checked as it is read, so that a refused `idle` ends the program before `max` is read (J16; assumed: Q-a of the reading
+        // of pull request 758's round, taken at its lean by the instruction of issue 39, comment 7543506745)
         const string program = """
             int Bound(int n) {
                 print("bound read")
@@ -598,6 +600,24 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(Run(Of("1s", "3"), "cache-computed"), 0, ["bound read", "first statement", "2"], "");
         Ran(Run(Of("1s", "0"), "cache-computed-bound"), 1, ["bound read"], "error: invalid-input at program.kz:9:\nthe bound of the cache `users` is 0; a bound is positive");
         Ran(Run(Of("0s - 1s", "3"), "cache-computed-idle"), 1, [], "error: invalid-input at program.kz:9:\nthe idle time of the cache `users` is -1s; a duration of a cache is positive");
+    }
+
+    [Fact]
+    public void A_bound_that_reads_a_name_a_use_makes_by_code_opens_the_cache_in_a_run_and_in_a_test_build()
+    {
+        // J16, J17: the run makes the names a use makes by code before the caches' openings (K1), and so does a test build, before the
+        // openings and the first test (assumed: Q-b of the reading of pull request 758's round, taken at its lean by the instruction of
+        // issue 39, comment 7543506745), so that a `max` that reads such a name opens the cache in both; the control, a literal `max`,
+        // first, opens it in both with no name read
+        string[] grants = ["keywords"];
+        const string program = "int Twice(int k) => k * 2\n\nkeyword table <name n> from <int start> {\n    int n = Twice(start)\n}\n\n"
+            + "table bound from 2\ncache users<int, int> for 60s max BOUND\nprint(cached users[1] { bound })\n\ntest \"reads\" {\n    print(cached users[1] { 3 })\n}\n";
+        foreach (var (bound, name) in new[] { ("4", "cache-literal-bound"), ("bound", "cache-made-bound") })
+        {
+            var text = program.Replace("BOUND", bound, StringComparison.Ordinal);
+            Ran(Run(text, name, grants: grants), 0, ["4"], "");
+            Ran(Run(text, $"{name}-tests", tests: true, grants: grants), 0, ["3", "test \"reads\" ... ok", "1 test: 1 passed, 0 failed"], "");
+        }
     }
 
     [Fact]
