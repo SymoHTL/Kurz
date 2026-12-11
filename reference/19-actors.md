@@ -7244,10 +7244,11 @@ the smaller of its own deadline and the enclosing block's, as Tokio's outer `tim
 its first wait or turn of a loop written in the statement after the deadline, a sleep among its waits, and where one was stopped the code that runs that block raises
 `call-timeout` at the block's line, Z15 saying where else it is raised and where it is not (Z15; §6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22a to Q22c, and
 2026-12-08, comment 7519822150, "As built", for the loops). Where one thread runs the caller and the called actor, a method that
-holds the thread past the deadline gives the caller `call-timeout` at the call too, and a statement of a `parallel` block in that
-method whose message the deadline met at its queueing is dropped, which crashes the actor with `call-timeout` at that statement's
-line (Z15) *(assumed in §6: the build's reading for a run on one thread, taken by the owner's instruction of 2026-12-09, issue 39,
-comment 7543506745, for Q-d of comment 7537849984)*.
+holds the thread past the deadline and then waits, on a `parallel` block of its own among its waits, gives the caller
+`call-timeout` at its wait, since the caller reads its deadline at the turn that wait lets run and a result set after that
+reading is not the call's (U36), and the actor's own statements run as they do on worker threads: no statement of a `parallel` block in that method is dropped by the caller's deadline (Z15; §6, the owner,
+2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)", against "Keep as built", which dropped such a
+statement and crashed the actor).
 
 Case: [actors/timeout-block.kz](../corpus/actors/timeout-block.kz)
 ```kurz

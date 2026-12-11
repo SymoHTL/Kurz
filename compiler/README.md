@@ -1258,7 +1258,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   count of its calls where more than one, at most 10 such lines and then `... and K more` (`KeptLines`,
   `DeadlockKept`), and with `call-timeout` there once its deadline passes (U36); inside a
   message it parks the activation, switching to the thread's side until the word is set or a timer of the
-  thread, the timers kept in the order of their deadlines, wakes it at its deadline (U37, U38), and the scheduler drops
+  thread, the timers kept in the order of their deadlines, wakes it at its deadline (U37, U38), on one thread the timer
+  storing the clock of its turn in a call's reply with no answer, so that a result set after that turn is `call-timeout`
+  at the wait (`Fire`; U36, U38; the owner, 2026-12-11, issue 39, comment 7618949822), and the scheduler drops
   a message whose deadline passed before it starts it, its reply's word set to 4 (`ActorTests`).
   `ModelTests` explores every interleaving of two and three threads over a transcription of the state
   word's protocol and the reply's into C#, as loom explores a Rust test's (not checked at source), each
@@ -2354,7 +2356,11 @@ names the code's frames at the statement's line, not the statement's own (issue 
 The deadline of a `within` block around a `parallel` block stops its statements (Z15; issue 39, the owner,
 2026-12-04, comment 7406997097, Q22a to Q22c). The code around the block reads that deadline once
 (`ParallelDeadline`): the top-level code's block, or the running message's with its chain's, or, in a
-statement, the statement's own, 0 for none; each statement's child holds it (`ParallelNew`). The owner's
+statement, the statement's own, 0 for none; each statement's child holds it (`ParallelNew`), and a statement's
+message is dropped at its queueing or before its child takes it by that deadline alone (`DropDeadline`), not by
+the chain's deadline the message keeps for the calls its code makes, so that a caller's deadline drops no
+statement of a called actor's block, on one thread either (U38; the owner, 2026-12-11, issue 39, comment
+7618949822, "Fix: actor untouched (Recommended)"). The owner's
 answers of 2026-12-08 on what that costs (issue 39, comment 7519822150) are built so. Each statement is
 emitted twice ("Two copies, zero cost"): its function, whose loops test nothing, and the copy
 `<function>.parallel.<line>.<n>.bounded(ptr %env, ptr %out, ptr %stop)`; the function of the statement's

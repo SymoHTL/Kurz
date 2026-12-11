@@ -5436,6 +5436,7 @@ void Queued(long index, long number, byte* message, bool bounded, long bound, st
             *Ptr<int>(reply + 4) = 0
             *Ptr<byte*>(reply + 24) = null
             *Ptr<byte*>(reply + 32) = null
+            *Ptr<long>(reply + 40) = 0
             *Ptr<byte*>(reply + 48) = file.Pointer
             *Ptr<long>(reply + 56) = fileCount
             *Ptr<long>(reply + 64) = long(line)
@@ -5449,13 +5450,14 @@ void Queued(long index, long number, byte* message, bool bounded, long bound, st
         }
 
         *Ptr<long>(message + 48) = 0
-        if deadline <= now {
+        long dropAt = DropDeadline(state, message)
+        if dropAt <= now {
             Discard(message)
             MessageHeapFree(built)
             Unpinned()
             sys.Left()
             if reply != null {
-                TimedOut(deadline, file, line)
+                TimedOut(dropAt, file, line)
             }
 
             return
@@ -7697,12 +7699,22 @@ long Next() {
 
 // The timers whose deadline passed at `now` fired, the earliest first: each reply taken off them, and the
 // actor of the activation that waits on it woken, which goes on where that activation is its top (`Waited`);
-// the timer owns no reply and sets no word, so that the activation's own fall unhooks its reply (`Fall`).
+// the timer owns no reply and sets no word, so that the activation's own fall unhooks its reply (`Fall`). On one thread the
+// reply of a call, whose waiter's header names its message (`Answer`), where a sleep's or a descriptor's block names none and
+// keeps its own word at 40, holds `now` at 40 where no answer stands so far, the turn that read its deadline, so that a result
+// its callee sets after that turn, while other messages ran before the waiter's, is no call's result (`Wait`; U36): a callee
+// that waits after the deadline lets the caller read it there, and its result comes too late, the caller getting
+// `call-timeout` at its wait as on worker threads (U38; design record, section 6: the owner, 2026-12-11, issue 39, comment
+// 7618949822, "Fix: actor untouched (Recommended)").
 void Fire(long now) {
     raw {
         while timers != null && *Ptr<long>(timers + 16) <= now {
             byte* reply = timers
             TimerRemove(reply)
+            if !Threaded() && *Ptr<byte*>(*Ptr<byte*>(reply + 8) + 432) != null && ReplyState(reply) == 0 {
+                *Ptr<long>(reply + 40) = now
+            }
+
             WakeHere(*Ptr<byte*>(*Ptr<byte*>(reply + 8) + 320))
         }
     }
@@ -7712,6 +7724,29 @@ void Fire(long now) {
 bool Waited(byte* reply) {
     raw {
         return *Ptr<long>(reply + 16) <= tick
+    }
+}
+
+// The deadline past which the actor `state` drops its message `message` unrun, at its queueing (`Queued`) or before it takes it
+// (`Dropped`): the message's own, which its chain gave it (U37), but for the message of a statement of a `parallel` block, which its
+// child holds alone (`ParallelNew`), the deadline of the `within` block that bounds the block, at the child's fourth word, none for 0
+// (`ParallelDeadline`), so that the deadline of a caller, which the message of a call on an actor carries into the code of the
+// method (U44), drops no statement of a block in that code, on one thread as on worker threads, where the caller's `within` block
+// bounds the call and its wait and none of the actor's statements (Z15, U38; design record, section 6: the owner, 2026-12-11, issue 39,
+// comment 7618949822, "Fix: actor untouched (Recommended)"). The statement's message keeps its chain's deadline, which the calls its
+// code makes carry (U44).
+long DropDeadline(byte* state, byte* message) {
+    raw {
+        if *Ptr<byte*>(state - 80) == state && *Ptr<long>(state + 8) != 0 {
+            long stop = *Ptr<long>(state + 24)
+            if stop == 0 {
+                return Never()
+            }
+
+            return stop
+        }
+
+        return *Ptr<long>(message + 40)
     }
 }
 
@@ -7784,7 +7819,8 @@ void Discard(byte* message) {
 // fall unhooks the reply, which the header still names (`Fall`; U20); so does a reply set `dropped` (`Dropped`),
 // and a reply set `callee crashed` or `gone` at a time, which `Signal` stored in it, at or past the call's own
 // deadline, whenever the waiter reads it (U43; assumed: T7 of comment 6967625156), as tonic reports a call's own
-// deadline (not checked at source).
+// deadline (not checked at source), and on one thread a reply whose result was set after the turn that fired its timer, the
+// time `Fire` stored in it (U36, U38; the owner, 2026-12-11, issue 39, comment 7618949822).
 //
 // Before the activation of a message parks, its wait follows the wait line from its call (`Looped`; U60, U61), its bound
 // aside, and where the line leads back to the waiting actor, the wait closes a loop: the waiter raises `deadlock` at its
@@ -7800,7 +7836,7 @@ void Discard(byte* message) {
 pub void Wait(byte* reply, byte* message, string file, int line) {
     int kind = Answer(reply, message, file, line)
     raw {
-        if kind == 0 || kind == 4 || (kind != 1 && *Ptr<long>(reply + 16) <= *Ptr<long>(reply + 40)) {
+        if kind == 0 || kind == 4 || ((kind != 1 || !Threaded()) && *Ptr<long>(reply + 16) <= *Ptr<long>(reply + 40)) {
             TimedOut(*Ptr<long>(reply + 16), file, line)
         }
 
@@ -9536,7 +9572,7 @@ void RunOne() {
         if top == null {
             while *Ptr<byte*>(state - 32) != null {
                 byte* message = Taken(state - 32)
-                if *Ptr<long>(message + 40) > tick {
+                if DropDeadline(state, message) > tick {
                     Start(state, message, null, null)
                     return
                 }
@@ -9547,7 +9583,7 @@ void RunOne() {
             byte* reply = *Ptr<byte*>(top + 360)
             while *Ptr<byte*>(top + 376) != null {
                 byte* message = Taken(top + 376)
-                if *Ptr<long>(message + 40) > tick {
+                if DropDeadline(state, message) > tick {
                     Start(state, message, top, null)
                     return
                 }
@@ -9659,7 +9695,7 @@ void RunTake(byte* state) {
         if top == null {
             while *Ptr<byte*>(state - 32) != null {
                 byte* message = Taken(state - 32)
-                if *Ptr<long>(message + 40) > tick {
+                if DropDeadline(state, message) > tick {
                     Start(state, message, null, Adopted(state, message))
                     return
                 }
@@ -9670,7 +9706,7 @@ void RunTake(byte* state) {
             byte* reply = *Ptr<byte*>(top + 360)
             while *Ptr<byte*>(top + 376) != null {
                 byte* message = Taken(top + 376)
-                if *Ptr<long>(message + 40) > tick {
+                if DropDeadline(state, message) > tick {
                     Start(state, message, top, Adopted(state, message))
                     return
                 }

@@ -111,9 +111,11 @@ an optional part inside another, a type slot inside an optional part and a limit
 `<type K: Shape>`, as T19 writes one on a type parameter, are `not supported`, the last two at the line of the
 pattern where the slot stands (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q17,
 "`not supported`", for a type slot inside an optional part). A type slot takes T19's limits and a default type (§9, the
-owner, 2026-12-04, issue 713, comment 7406714338, Q16, "Limits and defaults"), and this build reads
-neither on a type slot: the limit is the `not supported` of this paragraph, and a default, `<type K = int>`,
-is the parser's `syntax` *(assumed: limits of this build)*.
+owner, 2026-12-04, issue 713, comment 7406714338, Q16, "Limits and defaults"), and a default, `<type K = int>`, gives `K` the
+type `int` where no expression slot names it (§9, the owner, 2026-12-11, issue 39, comment 7618949822, "Defaults decided, build
+limit (Recommended)", which takes Q20 (a) of comment 7529862319). This build reads neither on a type slot, a limit of this
+build: the limit is the `not supported` of this paragraph, and a default is the parser's `syntax` (§9, Q25 of comment
+7398321535, "As built", and comment 7618949822).
 
 A template writes the code of an optional part between `[` and `]`, a group, which a use that wrote that
 part fills and a use that left it out does not, as Rust's `$( ... )?` in a macro's transcriber (§9, the

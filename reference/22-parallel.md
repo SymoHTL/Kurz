@@ -1220,7 +1220,9 @@ second copy of every function a statement reaches and against a test in every lo
 A `within` block reaches a `parallel` block through an `attempt` and not through an actor: a `parallel` block in the block of
 an `attempt` inside the `within` block takes on the deadline as one in a called function does, and the `parallel` blocks of a
 called actor stay outside it, the `within` block bounding that call and its wait (U38) and none of the turns of those blocks'
-loops (§6, the owner, 2026-12-08, issue 39, comment 7524666027, Q-b, "Through attempt, not actors").
+loops (§6, the owner, 2026-12-08, issue 39, comment 7524666027, Q-b, "Through attempt, not actors"). On one
+thread too no statement of such a block is dropped by the caller's deadline, and the caller gets `call-timeout` at its wait (U38;
+§6, the owner, 2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)").
 In the child of a `fork` the signal of the kernel's timer is 40, a real-time signal, a flag's block of 64
 bytes is one layout in the parent and in the child, which keeps the child's timer with the flag, and the
 timer runs by the system's clock, which `advance` does not move (§6, the owner, 2026-12-11, issue 749,
@@ -1680,6 +1682,38 @@ v = attempt {
 }
 print(v)
 print(since.Elapsed < 2s)
+```
+
+Case: [parallel/deadline-called-actor-one-thread.kz](../corpus/parallel/deadline-called-actor-one-thread.kz)
+```kurz
+// on one thread a `within` block around a call on an actor bounds the call and no statement of the actor's `parallel` block: the
+// loop holds the one thread past the deadline, the second statement runs after it as on worker threads, and the caller gets
+// `call-timeout` at its wait, which the `attempt` takes
+actor Worker {
+    pub int Run() {
+        start = instant.Now
+        parallel {
+            while start.Elapsed < 800ms {
+            }
+
+            b = 2
+        }
+
+        print("ran on")
+        print(b)
+        return b
+    }
+}
+
+w = spawn Worker()
+v = attempt {
+    within 100ms {
+        return w.Run()
+    }
+} else {
+    Crashed c => -1
+}
+print(v)
 ```
 
 Case: [parallel/deadline-called-actor.kz](../corpus/parallel/deadline-called-actor.kz)

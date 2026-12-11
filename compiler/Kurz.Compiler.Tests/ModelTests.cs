@@ -754,7 +754,7 @@ public sealed class ModelTests
         var signal = drop + takes;
         return new("callee", at,
         [
-            new("RunTake", "byte* message = Taken(state - 32) if *Ptr<long>(message + 40) > tick", s => s[Published] != 0, s => { s[at] = s[Due] != 0 ? drop : 1; }, ["Dropped(message) } } else {"]),
+            new("RunTake", "byte* message = Taken(state - 32) if DropDeadline(state, message) > tick", s => s[Published] != 0, s => { s[at] = s[Due] != 0 ? drop : 1; }, ["Dropped(message) } } else {"]),
             .. Took(at, 1, answer, -1, _ => true, broken),
             new("Replied", "byte* waiter = *Ptr<byte*>(reply + 8)", _ => true, s => { s[Touched] |= s[Gone]; s[at + 1] = s[Waiter]; s[at] = answer + 1; }),
             new("Replied", ".Store(1, MemoryOrder.Release)", _ => true, s => { s[Touched] |= s[Gone]; s[Answer] = 1; s[at] = answer + 2; }),
