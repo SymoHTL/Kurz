@@ -15,7 +15,7 @@ namespace Kurz.Compiler.Build;
 /// search refused the clang it found, or found none, they write what they know before the clang, the
 /// failure on standard error in the form of the record's failures of the command (<c>error:</c>, then
 /// indented <c>note:</c> and <c>help:</c> lines), and exit with 1.
-/// <c>kurz build [--release] [--lines] [--cpu name] file.kz [-o output]</c> builds the program for the machine that builds, the test build unless
+/// <c>kurz build [--release] [--lines] [--cpu name] [--report] file.kz [-o output]</c> builds the program for the machine that builds, the test build unless
 /// <c>--release</c> says otherwise, a release build with the line tables a test build has where <c>--lines</c> says so (the owner,
 /// 2026-10-29, "build, run and exec"), for the baseline of the machine's architecture, or for the CPU <c>--cpu</c> names as clang knows
 /// it, <c>native</c> the machine's own, which clang gets as rustc passes <c>-C target-cpu</c> and whose sets make their tests constants
@@ -23,7 +23,10 @@ namespace Kurz.Compiler.Build;
 /// into the executable beside the source, named after it, <c>hello.exe</c> on Windows, or where
 /// <c>-o</c> says, written over an executable that is there; it refuses to write over the source or a directory. A program the
 /// compiler refuses gets its lines on standard error, <c>hello.kz:3: &lt;id&gt;: &lt;text&gt;</c> or
-/// <c>hello.kz:3: not supported: &lt;text&gt;</c>, and no executable; that, and every failure of the command's own, exits with 1. The
+/// <c>hello.kz:3: not supported: &lt;text&gt;</c>, and no executable; that, and every failure of the command's own, exits with 1. With
+/// <c>--report</c>, a build that succeeded writes the build report on standard output, a line for each <c>cache</c> declaration and
+/// nothing more, the report's other contents being unbuilt (J16; record section 9, the owner, 2026-12-09, issue 713, comment 7544168498,
+/// K3; assumed: the flag of <c>build</c> alone, standard output and the line's form). The
 /// command grants a program neither <c>raw</c> nor <c>native</c> (R7, R16). With <c>--warnings-as-errors</c>, on <c>build</c>, <c>run</c>,
 /// <c>exec</c> and <c>test</c>, a lint no mark silences (E5) fails the build as an error does: its line is written as an error's,
 /// <c>hello.kz:3: md5-insecure: &lt;text&gt;</c>, no program is built and the command exits with 1 (E8; section 12, the owner, 2026-12-04,
@@ -39,7 +42,7 @@ namespace Kurz.Compiler.Build;
 public static class Command
 {
     /// <summary>What the command prints for a command line it cannot read.</summary>
-    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-o <output>]\n"
+    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] <file.kz> [-o <output>]\n"
         + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
         + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
         + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
@@ -79,7 +82,7 @@ public static class Command
         switch (arguments)
         {
             case ["build", ..]:
-                return Build(arguments.Skip(1).ToList(), error, find, host);
+                return Build(arguments.Skip(1).ToList(), output, error, find, host);
             case ["run", ..]:
                 return RunFile(arguments.Skip(1).ToList(), error, find, host, places);
             case ["exec", ..]:
@@ -116,11 +119,12 @@ public static class Command
         return 1;
     }
 
-    private static int Build(List<string> arguments, TextWriter error, Func<ClangSearch> find, Target? host)
+    private static int Build(List<string> arguments, TextWriter output, TextWriter error, Func<ClangSearch> find, Target? host)
     {
         var release = false;
         var lines = false;
         var fatal = false;
+        var report = false;
         string? cpu = null;
         string? sourcePath = null;
         string? outputPath = null;
@@ -136,6 +140,9 @@ public static class Command
                     break;
                 case "--warnings-as-errors" when !fatal:
                     fatal = true;
+                    break;
+                case "--report" when !report:
+                    report = true; // J16, K3
                     break;
                 case "--cpu" when cpu is null && i + 1 < arguments.Count:
                     cpu = arguments[++i];
@@ -184,7 +191,8 @@ public static class Command
             return 1;
         }
 
-        if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error) is not { } program)
+        var reported = new List<string>();
+        if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error, report: reported) is not { } program)
         {
             return 1;
         }
@@ -199,7 +207,17 @@ public static class Command
         var work = Directory.CreateTempSubdirectory("kurz-build-");
         try
         {
-            return Built(program, clang, work.FullName, outputPath, source.Name, error) ? 0 : 1;
+            if (!Built(program, clang, work.FullName, outputPath, source.Name, error))
+            {
+                return 1;
+            }
+
+            if (report)
+            {
+                output.Write(string.Concat(reported.Select(l => l + "\n"))); // J16, K3: after a build that succeeded
+            }
+
+            return 0;
         }
         finally
         {
@@ -494,9 +512,10 @@ public static class Command
     /// Where <paramref name="fatal"/> holds (<c>--warnings-as-errors</c>), each lint is written as an error with its id and its text, and a
     /// program with a lint is null as a program with an error is (E8).
     /// </summary>
-    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, Func<Cpu?> cpu, bool fatal, TextWriter error, bool tests = false, ulong seed = 0)
+    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, Func<Cpu?> cpu, bool fatal, TextWriter error, bool tests = false, ulong seed = 0, List<string>? report = null)
     {
         var compilation = Builder.Compile(source, [], Builder.CheckRuntime(target), testBuild: !release, lines, cpu, tests, seed);
+        report?.AddRange(compilation.Report);
         var linted = false;
         foreach (var d in compilation.Diagnostics.Sorted)
         {

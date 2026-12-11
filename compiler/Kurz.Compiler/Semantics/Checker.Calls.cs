@@ -413,6 +413,8 @@ public sealed partial class Checker
 
             case TypeMemberAccess t:
                 return CheckTypeMemberCall(t, c); // R15
+            case MemberAccess { Target: NameExpression cacheName, Conditional: false } m when caches.TryGetValue(cacheName.Name, out var cache) && Lookup(cacheName.Name).Variable is null && !IsMemberName(cacheName.Name):
+                return CheckCacheCall(c, m, cache); // J16: a cache's `Remove(key)` and `Clear()`
             case MemberAccess { Target: NameExpression folderName } m when used.TryGetValue(folderName.Name, out var folder) && Lookup(folderName.Name).Variable is null:
                 return CheckFolderCall(folder, folderName.Name, m, c, expected);
             case MemberAccess m:

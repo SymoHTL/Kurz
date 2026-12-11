@@ -597,6 +597,26 @@ public sealed class DeclaredNameSymbol(string name, string word, int line)
 }
 
 /// <summary>
+/// J16: a cache that a <c>cache</c> declaration at the top level of a file declares, a name every function and actor of the machine
+/// reaches through <c>cached</c>, <c>Remove</c> and <c>Clear</c>: the types of its keys and its values, and its declaration, whose time
+/// to live, idle time and bound the program's start reads.
+/// </summary>
+public sealed class CacheSymbol(CacheDeclaration declaration)
+{
+    public CacheDeclaration Declaration { get; } = declaration;
+
+    public string Name => Declaration.Name;
+
+    public int Line => Declaration.Line;
+
+    /// <summary>The type of the keys, an error type where the declaration refused it.</summary>
+    public KurzType Key { get; set; } = Types.Error;
+
+    /// <summary>The type of the values, an error type where the declaration refused it.</summary>
+    public KurzType Value { get; set; } = Types.Error;
+}
+
+/// <summary>
 /// K6, K7: an <c>interface</c>, the signatures of its methods in the order written, which a class that names it implements with
 /// <c>pub</c> methods of the same names, parameter types and return types.
 /// </summary>

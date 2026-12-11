@@ -766,6 +766,16 @@ public sealed partial class Parser
 
         if (token.Kind == TokenKind.Name)
         {
+            if (token.Text == "cache" && Peek().Kind == TokenKind.Name && Peek(2).Kind == TokenKind.Less)
+            {
+                return ParseCache(); // J16: `cache users<...` declares a cache; the word is a name everywhere else (K2)
+            }
+
+            if (token.Text == "cached" && Peek().Kind == TokenKind.Name && Peek(2).Kind == TokenKind.LeftBracket)
+            {
+                return new ExpressionStatement(token.Line, ParseExpression()); // J16: a `cached` use that stands as a statement, for its fill
+            }
+
             if (TryKeyword(out var keyword))
             {
                 return keyword!; // J1, J3: a keyword's declaration, or a use of a keyword the file declares
@@ -2703,6 +2713,71 @@ public sealed partial class Parser
 
     // ---- types ---------------------------------------------------------------------------------
 
+    /// <summary>
+    /// J16: <c>cache users&lt;int, User&gt; for 5min idle 1min max 5000</c>, the words <c>idle</c> and <c>max</c> each in an optional part,
+    /// in that order, as <c>per node</c> is in <c>every</c>'s pattern (record section 9, Q7), each value any expression (K1). A
+    /// declaration that writes no <c>for</c> is <c>syntax</c>, its text naming the time to live, and one that is no statement of a
+    /// file's top level is <c>syntax</c> and read all the same, so that the rest of the file is read (record section 9, assumed: C4 of
+    /// issue 713, comment 7544154434, and a reading of Q1).
+    /// </summary>
+    private CacheDeclaration ParseCache()
+    {
+        var word = Advance();
+        var name = Advance();
+        Advance(); // `<`
+        suppressNewlines++;
+        var key = ParseType();
+        Expect(TokenKind.Comma, "`,` and the type of the cache's values");
+        var value = ParseType();
+        suppressNewlines--;
+        ExpectGreater();
+        if (!AtKeyword("for"))
+        {
+            throw new ParseError(ErrorLine(), $"the cache `{name.Text}` writes its time to live after `for`, `cache {name.Text}<...> for 5min`, and found {Current} (J16)");
+        }
+
+        Advance();
+        var life = ParseExpression();
+        Expression? idle = null;
+        Expression? max = null;
+        if (Current is { Kind: TokenKind.Name, Text: "idle" })
+        {
+            Advance();
+            idle = ParseExpression();
+        }
+
+        if (Current is { Kind: TokenKind.Name, Text: "max" })
+        {
+            Advance();
+            max = ParseExpression();
+        }
+
+        if (statementDepth > 1)
+        {
+            ReportSyntax(word.Line, $"a `cache` declaration stands at the top level of a file alone, and `{name.Text}` stands inside a block (J16)");
+        }
+
+        return new CacheDeclaration(word.Line, name.Text, key, value, life, idle, max);
+    }
+
+    /// <summary>J16: <c>cached users[id] { ... }</c>, the key between the brackets and the body, a block, after them.</summary>
+    private CachedExpression ParseCached()
+    {
+        var word = Advance();
+        var name = Advance();
+        Advance(); // `[`
+        suppressNewlines++;
+        var key = ParseExpression();
+        suppressNewlines--;
+        Expect(TokenKind.RightBracket, "`]` after the key of `cached`");
+        if (!At(TokenKind.LeftBrace))
+        {
+            throw Fail($"the body of `cached {name.Text}[...]`, a block whose last statement gives the value");
+        }
+
+        return new CachedExpression(word.Line, name.Text, key, ParseBlock());
+    }
+
     private TypeSyntax ParseType()
     {
         var first = ParseNonUnionType();
@@ -3246,6 +3321,11 @@ public sealed partial class Parser
                 Advance();
                 return ParseStringLiteral(token);
             case TokenKind.Name:
+                if (token.Text == "cached" && Peek().Kind == TokenKind.Name && Peek(2).Kind == TokenKind.LeftBracket && headers == 0)
+                {
+                    return ParseCached(); // J16: `cached users[id] { ... }`; the word is a name everywhere else (K2)
+                }
+
                 if (KeywordInExpression() is { } used)
                 {
                     return used; // J11: a use of a keyword the file declares, as an expression

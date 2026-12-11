@@ -201,6 +201,7 @@ public sealed partial class Checker
             LoopExpression l => loopExits.TryGetValue(l, out var exits) ? exits.Regions : Unkept, // C11: a `loop` joins its breaks' values' regions, as a `match` its arms'
             KeywordExpression k => ArmRegion(k.Expansion), // J11: its value's, as a block's tail is read
             SpawnExpression or NullLiteral => [], // U12 (assumed): a `spawn` gives a region of its own
+            CachedExpression => [], // J16: a copy of the entry's value in the reader's heap, a region of its own, as an actor's call gives
             UnaryExpression u => RegionOf(u.Operand),
             TypeMemberAccess => Outside, // K18: a static
             _ => Unkept,

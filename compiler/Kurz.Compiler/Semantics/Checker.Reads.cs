@@ -143,6 +143,7 @@ public sealed partial class Checker
         || model.PropertyCallOf(e) is not null
         || (e is MatchExpression m && m.Arms.Any(a => a.Body is Block))
         || e is KeywordExpression { Expansion.Statements.Count: > 1 }
+        || e is CachedExpression // J16: its fill runs its body, and its read can wait for another's fill
         || Parts(e).Any(Calls);
 
     private void Conflict(IReadOnlyList<Held> held, object node, Change change)
@@ -191,6 +192,7 @@ public sealed partial class Checker
         ElseExpression x => [x.Call, .. ArmValues(x.Arms)],
         SpawnExpression s => [s.Call],
         KeywordExpression k => ValueOf(k.Expansion), // J11: its value, the last statement of the block it fills
+        CachedExpression c => [c.Key], // J16: its key; its body's statements are read on their own, and its value is a copy of the entry's
         _ => [],
     };
 
@@ -219,6 +221,7 @@ public sealed partial class Checker
             ElseExpression x => Muts(x.Call).Concat(x.Arms.SelectMany(a => Muts(a.Body))),
             LoopExpression l => Muts(l.Body), // C11: the statements of its body
             KeywordExpression k => Muts(k.Expansion),
+            CachedExpression cached => Muts(cached.Key).Concat(Muts(cached.Body)), // J16
             _ => own.Concat(Parts(e).SelectMany(Muts)),
         };
     }

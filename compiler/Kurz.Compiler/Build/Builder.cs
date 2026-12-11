@@ -16,6 +16,9 @@ public sealed record Compilation(DiagnosticBag Diagnostics, EmittedProgram? Prog
 
     /// <summary>Y4: the build of <c>kurz test</c> of a program the checker accepted with no test, which gets no IR and no diagnostic.</summary>
     public bool NoTest { get; init; }
+
+    /// <summary>J16, K3: the lines of <c>kurz build --report</c> of a program the compiler accepted, one for each cache it declares (<see cref="Builder.CacheReport"/>).</summary>
+    public IReadOnlyList<string> Report { get; init; } = [];
 }
 
 /// <summary>
@@ -96,9 +99,20 @@ public static partial class Builder
         }
 
         return (cpu ?? (() => HostCpu))() is { } named
-            ? new Compilation(diagnostics, Emitter.Emit(tree, checker, runtime, source.Name, testBuild, diagnostics, lines, named, tests, seed, ordered))
+            ? new Compilation(diagnostics, Emitter.Emit(tree, checker, runtime, source.Name, testBuild, diagnostics, lines, named, tests, seed, ordered)) { Report = CacheReport(checker.Model) }
             : new Compilation(diagnostics, null);
     }
+
+    /// <summary>
+    /// J16: a line for each cache the program declares, in the order of the file, with the types of its keys and its values, its bound and
+    /// that a hit copies the value, <c>cache users (line 3): key int, value User, bound 5000 entries; a hit copies the value</c>, and
+    /// <c>bound computed at start</c> for a bound the program's start computes (record section 9, the owner, 2026-12-09, issue 713, comment
+    /// 7544168498, K3, "Report line + warning"; assumed: the line's form).
+    /// </summary>
+    internal static IReadOnlyList<string> CacheReport(SemanticModel model) => model.Caches.Select(c => string.Create(CultureInfo.InvariantCulture,
+        $"cache {c.Name} (line {c.Line}): key {c.Key}, value {c.Value}, {(c.Declaration.Max is not { } max ? $"bound {Checker.DefaultCacheBound} entries"
+            : Checker.ConstantCacheBound(model, max) ? $"bound {((IntegerConstant)model.TypeOf(max).Constant!).Value} entries"
+            : "bound computed at start")}; a hit copies the value")).ToList();
 
     /// <summary>
     /// Hands the IR to clang on its standard input, so that it reaches no file: a run of the compiler's tests builds over a thousand

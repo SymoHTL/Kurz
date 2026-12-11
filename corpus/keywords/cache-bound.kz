@@ -1,0 +1,6 @@
+// expect: error cache-bound at 5
+// rules: J16
+
+// a bound the build knows, of zero or less, is refused by the build
+cache users<int, string> for 5min max 0
+print(1)

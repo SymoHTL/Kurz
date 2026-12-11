@@ -6,7 +6,8 @@ stands as the code its template fills (§9; issue 667, the owner's answers of 20
 7236862510, "Keep all ten leans (Recommended)", and the answers Q20 to Q28 of the owner, 2026-11-28, comment
 7240123573, each rule marked as it stands). This chapter holds the
 declaration of a file, its pattern, a use where a statement stands, a use as an expression and what each
-fills, and the list that uses add to. `kurz expand`, a package's keywords and those of `std/` are rules
+fills, and the list that uses add to. J16 holds two forms of the language, `cache` and `cached`, which the compiler reads and
+which are no keywords (§9, the owner, 2026-12-09, issue 713, comment 7543506436, "Both core"). `kurz expand`, a package's keywords and those of `std/` are rules
 the build answers `not supported` or holds no case of (J13, J14).
 
 ### J1 (assumed, §9) `keyword word <pattern> { template }`, at the top level
@@ -2737,34 +2738,314 @@ print("ticked")
 
 ### J16 (decided, §9) `cache` and `cached`
 
-`std/` declares two keywords (J14; §9, the owner, 2026-12-03, issue 713, comment 7383735208, Q9, "Grow
-mechanism"): `cache`, written at a file's top level, `cache users<int, User> for 5min idle 1min max 5000`,
-which declares the cache `users`, a name every function and actor of the machine reaches, and `cached`,
-`cached users[id] { LoadUser(id) }`, an expression whose value is the entry of the key `id`, the body run to
-fill it where the cache holds none; `users.Remove(id)` drops the entry of a key and `users.Clear()` every
-entry (§9, issue 713, Q1). The entries live in one table for each machine, outside every actor's heap: a fill copies
-the value in, and a hit copies it into the reader's heap (§9, issue 713, Q2). An entry ends at its time to live from its fill, which
-the declaration writes after `for` and must write; at its idle time, the time since its last hit, written
-after `idle`, none where the declaration writes no `idle`; and when the count of entries passes the bound
-written after `max`, 10000 where it writes none, the entry used least recently first (§9, issue 713, Q3, Q7). Two
-misses of one key at once run the body once, the others waiting for its value, but for a call made after a `Remove` of
-the key while its fill runs, which runs a fill of its own beside the dropped one (Q23, below), and a body that reads its
-own key is `deadlock` at the use (§9, issue 713, Q4). A `Remove` of a key whose fill runs drops that fill when it
-lands: its waiters, which joined it before the `Remove`, get its value, and nothing is stored (§9, issue 713, Q8); a call
-made after the `Remove` does not join the dropped fill but starts one of its own, by a generation number of the entry,
-so that for a moment two fills of the key run, and the new one's value alone is stored (§9, the owner, 2026-12-04, issue
-713, comment 7406714338, Q23 of comment 7397531478, "A fill of its own", as moka's invalidation does, against joining
-the running fill, at the cost the question named, the generation number compared at the join as well as at the store). A body that crashes or throws stores nothing: the crash or
-the throw reaches the use, and one of the waiters runs the body in turn (§9, issue 713, Q5). A `return`, `break` or
-`continue` that leaves the body is `keyword-jump` (J6; §9, issue 713, Q6). The key is a type a `Map` takes as a key,
-the value a type a call's result may be, the clock the runtime's, so that `advance` in a test (Y10) ends
-an entry with no wait, and a cache of the cluster `not supported` *(assumed, §9: the defaults of issue
-713)*. What `max 0`, a duration of zero or less after `for` or `idle` and an `idle` longer than the time to live do,
-when an eviction runs once the count of entries passes the bound, what `Remove` and `Clear` return and do for a key
-with no entry, and the error of a declaration with no `for` stand open, each with its forks in §14. The build reads
-neither keyword.
+`cache` and `cached` are two forms of the language, which the compiler reads, and no keywords of `std/` (§9, the owner,
+2026-12-09, issue 713, comment 7543506436, "Both core"): `cache`, written at a file's top level, `cache users<int, User> for
+5min idle 1min max 5000`, declares the cache `users`, a name every function and actor of the machine reaches, and `cached`,
+`cached users[id] { LoadUser(id) }`, is an expression whose value is the entry of the key `id`, the body run to fill it where
+the cache holds none; `users.Remove(id)` drops the entry of a key and `users.Clear()` every entry (§9, issue 713, Q1). A user
+of either needs no grant *(assumed, §9: comment 7544154434)*. The emitter lowers both to calls of the runtime's table of the caches,
+and `std/` gains no function for them *(assumed, §9: the build's reading, against comment 7544154434's "the table's functions in
+`std/`")*. Neither word is reserved: `cache` is the form only where a
+statement at a file's top level starts with `cache`, a name and `<`, and `cached` only before a name and `[`, so that a
+variable, a field or a function named `cache` or `cached` builds (§9, the owner, 2026-12-09, issue 713, comment 7544168498,
+K2, "Contextual"). A keyword declared with the name `cache` or `cached` is `keyword-redefined` at its word, as one declared as
+the word of another form is (J9), so that a file's keyword and the forms never meet (§9, the owner, 2026-12-11, issue 713,
+comment 7618904107, "Refuse such a keyword"). In the condition, the collection or the subject before the block of an `if`, a `while`, a `for`
+or a `match` `cached` is a name, as `attempt` is there (U28), and inside that header's parentheses, brackets, arms and blocks
+it is the form again *(assumed, §9: a reading of U28)*.
 
-No case: the build reads neither keyword.
+The entries live in one table for each machine, outside every actor's heap: a fill copies the value in, and a hit copies it
+into the reader's heap (§9, issue 713, Q2). An entry ends at its time to live from its fill, which the declaration writes after
+`for` and must write; at its idle time, the time since its last hit, written after `idle`, none where the declaration writes
+no `idle`; and when the count of entries passes the bound written after `max`, 10000 where it writes none, the entry used
+least recently first (§9, issue 713, Q3, Q7), the eviction running at the fill that passes the bound, so that the count never
+stays past it (§9, the owner, 2026-12-09, comment 7544168498, K4, "At the fill"). An `idle` longer than the time to live is
+accepted, the earlier end winning *(assumed, §9: C3 (a))*. `for` and `idle` take any expression of the type `duration`, and
+`max` any of the type `int` (§9, the owner, 2026-12-09, comment 7544168498, K1, "Any expression"): a literal, a `const` or a value
+folded from them of zero or less is refused by the build, `cache-duration` for a duration and `cache-bound` for the bound
+*(assumed, §9: C2 (a))*, a `const` being a name that a use at the top level declares from a constant (J17, Q59) *(assumed, §9:
+the build's reading of K1)*,
+and a computed value of zero or less at the program's start, before any top-level code and before the first test of a test
+build, by the run-time error `invalid-input` at the line of the declaration *(assumed, §9: the id a computed bound of
+`within` takes, U40, U41)*. A computed value reads what a function's body reads, so that a top-level variable is
+`unknown-name` there *(assumed, §9)*. A duration written as a bare number is `type-mismatch` *(assumed, §9: C15)*; a
+declaration with no `for` is `syntax`, its text naming the time to live *(assumed, §9: C4)*; a declaration that is no
+statement of a file's top level is `syntax` *(assumed, §9)*; and a declaration whose name a cache, a function, a type, state
+outside a function, a top-level variable or a name of J17 takes already is `redeclared` at it, naming what takes the name, as
+a variable or a parameter named as a cache is *(assumed, §9: C10)*. The key is refused as a `Map` key is (M9), and a value
+type that is or holds a value that no word makes cross between heaps, or a limit of the build's crossing (U12), by
+`cache-value-type`, its text naming the type and the reason *(assumed, §9: C6)*.
+
+Two misses of one key at once run the body once, the others waiting for its value, but for a call made after a `Remove` of
+the key while its fill runs (Q23), and a body that reads its own key is `deadlock` at the use (§9, issue 713, Q4); so is a fill
+that waits on another actor which waits on the same entry, found by the runtime's walk of the chain of waits at each fill
+that waits (§9, the owner, 2026-12-09, comment 7543506436, F4, "Runtime walks the chain"). Under a `within` block a read that
+waits for another reader's fill ends at the block's deadline with `call-timeout`, and the fill runs on and stores its value
+*(assumed, §9: F5 (a))*. A `Remove` of a key whose fill runs drops that fill when it lands: its waiters, which joined it
+before the `Remove`, get its value, and nothing is stored (§9, issue 713, Q8); a call made after the `Remove` does not join
+the dropped fill but starts one of its own, by a generation number of the entry, so that for a moment two fills of the key
+run, and the new one's value alone is stored (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q23 of comment
+7397531478, "A fill of its own"). `Remove` returns a `bool`, true where it dropped an entry that held a value and false for a
+key with none, a key whose fill runs among them; `Clear` returns nothing and drops every running fill as `Remove` drops one
+*(assumed, §9: C5 (b), C8 (a))*. A body that crashes or throws stores nothing: the crash or the throw reaches the use as the
+body's own would, and one of the waiters runs the body in turn (§9, issue 713, Q5; assumed: C9).
+
+A `cached` use whose name names nothing is `unknown-name`, and one whose name names no cache `cached-not-a-cache`
+*(assumed, §9: C7)*; a key of another type is `type-mismatch` *(assumed, §9: C15)*; the body's last statement gives the
+value, and a body whose last statement gives none is `syntax` *(assumed, §9)*; a `return`, `break` or `continue` that leaves
+the body is `cached-jump` (§9, issue 713, Q6, under an id of the form's own, assumed there). A cache's name stands after
+`cached` and before `.Remove(key)` and `.Clear()` alone: where a value stands it is `syntax`, and another member after it
+`unknown-name` *(assumed, §9)*; `Remove` with other arguments than the key, `Clear` with any, and an argument written with a
+name or a word are `argument-mismatch` *(assumed, §9)*. `kurz build --report` writes on standard output, after a build that succeeded, a line for each
+declaration, `cache users (line 3): key int, value User, bound 5000 entries; a hit copies the value`, `bound computed at
+start` for a computed bound, and nothing more: the build writes none of the report's other contents; and the lint
+`cache-copies` warns at a `cached` use whose value type is or holds a list or a map, which `allow` silences (E5) (§9, the
+owner, 2026-12-09, comment 7544168498, K3, "Report line + warning"; assumed there: the lint's id, `cache-copies`, the flag, standard output
+and the line's form). The clock is the runtime's, so that `advance` in a test (Y10) ends an entry with no wait; every test starts with every
+cache empty, and a declaration at the top level opens its cache in a test build before the first test *(assumed, §9: C13
+(a), F3 (a))*. A cache of the cluster is `not supported` *(assumed, §9: C11)*.
+
+Case: [keywords/cache-fill.kz](../corpus/keywords/cache-fill.kz)
+```kurz
+// a miss runs the body and a hit gives the stored value; `Remove` says whether it dropped a value, and `Clear` drops every entry;
+// `cache` and `cached` are forms only where the declaration and the use stand, and name variables everywhere else
+cache squares<int, int> for 60s max 10
+
+int Fill(int k, int v) {
+    print("fill {k}")
+    return v
+}
+
+print(cached squares[7] { Fill(7, 70) })
+print(cached squares[7] { Fill(7, 71) })
+print(cached squares[8] { Fill(8, 80) })
+print(squares.Remove(8))
+print(squares.Remove(8))
+squares.Clear()
+print(cached squares[7] { Fill(7, 71) })
+cache = 3
+cached = cache + 1
+print("{cache} {cached}")
+```
+
+Case: [keywords/cache-propagates.kz](../corpus/keywords/cache-propagates.kz)
+```kurz
+// a case the body propagates leaves the use as the body's own would, and the cache stores nothing, and a read after it fills the key
+data NotFound
+
+cache users<int, string> for 5min
+
+string | NotFound Load(int id, bool found) {
+    print("load {id}")
+    if !found {
+        return NotFound
+    }
+
+    return "user {id}"
+}
+
+string | NotFound Name(int id, bool found) {
+    return cached users[id] { Load(id, found) }
+}
+
+match Name(1, false) {
+    string n => print(n)
+    NotFound => print("not found")
+}
+
+match Name(1, true) {
+    string n => print(n)
+    NotFound => print("not found")
+}
+
+match Name(1, false) {
+    string n => print(n)
+    NotFound => print("not found")
+}
+```
+
+Case: [keywords/cache-own-key.kz](../corpus/keywords/cache-own-key.kz)
+```kurz
+// a body that reads its own key waits for its own fill
+cache users<int, string> for 5min
+
+string Name(int id) {
+    return cached users[id] { Name(id) }
+}
+
+print(Name(1))
+```
+
+Case: [keywords/cache-no-for.kz](../corpus/keywords/cache-no-for.kz)
+```kurz
+// a declaration writes its time to live after `for`
+cache users<int, string> max 100
+print(1)
+```
+
+Case: [keywords/cache-bound.kz](../corpus/keywords/cache-bound.kz)
+```kurz
+// a bound the build knows, of zero or less, is refused by the build
+cache users<int, string> for 5min max 0
+print(1)
+```
+
+Case: [keywords/cache-duration.kz](../corpus/keywords/cache-duration.kz)
+```kurz
+// a time to live or an idle time the build knows, of zero or less, is refused by the build
+cache users<int, string> for 5min idle 0s
+print(1)
+```
+
+Case: [keywords/cache-bare-number.kz](../corpus/keywords/cache-bare-number.kz)
+```kurz
+// a duration written as a bare number is no duration
+cache users<int, string> for 5
+print(1)
+```
+
+Case: [keywords/cache-computed.kz](../corpus/keywords/cache-computed.kz)
+```kurz
+// a bound the program computes, of zero or less, is refused at the program's start, before any top-level code
+int Bound() {
+    return 0
+}
+
+cache users<int, string> for 5min max Bound()
+print("never")
+```
+
+Case: [keywords/cache-value-type.kz](../corpus/keywords/cache-value-type.kz)
+```kurz
+// the table holds a copy of each value, and a function value crosses into no other heap
+cache handlers<int, () => int> for 5min
+print(1)
+```
+
+Case: [keywords/cache-redeclared.kz](../corpus/keywords/cache-redeclared.kz)
+```kurz
+// a cache's name is a name every function reads, which a function's name takes already
+int users() {
+    return 1
+}
+
+cache users<int, string> for 5min
+print(users())
+```
+
+Case: [keywords/cache-as-value.kz](../corpus/keywords/cache-as-value.kz)
+```kurz
+// a cache is no value: its name stands after `cached` and before `Remove` and `Clear` alone
+cache users<int, string> for 5min
+all = users
+print(1)
+```
+
+Case: [keywords/cached-unknown.kz](../corpus/keywords/cached-unknown.kz)
+```kurz
+// a name that names nothing
+print(cached nothing[1] { "a" })
+```
+
+Case: [keywords/cached-not-a-cache.kz](../corpus/keywords/cached-not-a-cache.kz)
+```kurz
+// `cached` reads a cache, and a map is none
+names = Map<int, string>()
+print(cached names[1] { "a" })
+```
+
+Case: [keywords/cached-key-type.kz](../corpus/keywords/cached-key-type.kz)
+```kurz
+// the key is of the cache's key type
+cache users<int, string> for 5min
+print(cached users["7"] { "a" })
+```
+
+Case: [keywords/cached-jump.kz](../corpus/keywords/cached-jump.kz)
+```kurz
+// the body gives the cache its value, and a `return` would leave it with none
+cache users<int, string> for 5min
+
+string Name(int id) {
+    return cached users[id] {
+        if id < 0 {
+            return "none"
+        }
+
+        "user {id}"
+    }
+}
+
+print(Name(1))
+```
+
+Case: [keywords/cached-within.kz](../corpus/keywords/cached-within.kz)
+```kurz
+// a read that waits under `within` for another reader's fill ends at the deadline, and the fill runs on
+cache users<int, string> for 5min
+
+string Slow(int id) {
+    Environment.Sleep(1s)
+    return "user {id}"
+}
+
+actor Loader {
+    pub void Load(int id) {
+        print(cached users[id] { Slow(id) })
+    }
+}
+
+actor Pinger {
+    pub int Ping() => 1
+}
+
+loader = spawn Loader()
+pinger = spawn Pinger()
+send loader.Load(1)
+n = pinger.Ping()
+within 50ms {
+    print(cached users[1] { "never {n}" })
+}
+```
+
+Case: [keywords/cache-mutable-key.kz](../corpus/keywords/cache-mutable-key.kz)
+```kurz
+// the key is refused as a map's key is: a class whose `equal by` names a `mut` field changes its hash
+class Tag(mut string Name) equal by Name
+
+cache counts<Tag, int> for 5min
+print(cached counts[Tag("a")] { 1 })
+```
+
+Case: [keywords/cache-remove-arguments.kz](../corpus/keywords/cache-remove-arguments.kz)
+```kurz
+// `Remove` takes the key alone
+cache users<int, string> for 5min
+print(users.Remove())
+```
+
+Case: [keywords/cached-in-condition.kz](../corpus/keywords/cached-in-condition.kz)
+```kurz
+// before the block of an `if` or a `for` `cached` is a name, as `attempt` is there, and the form again inside the header's
+// parentheses and brackets
+cache users<int, int> for 5min
+
+if (cached users[1] { 2 }) == 2 {
+    print("two")
+}
+
+for n in [cached users[1] { 3 }] {
+    print(n)
+}
+```
+
+Case: [keywords/cache-keyword.kz](../corpus/keywords/cache-keyword.kz)
+```kurz
+// `cache` and `cached` are the words of forms of the language, and no keyword is declared as either
+keyword cache <name n> from <int start> {
+    int n = start
+}
+```
 
 ### J17 (decided, §9) A use that declares a name at the top level
 
@@ -2851,7 +3132,7 @@ such a type is (§9, the owner, 2026-12-09, issue 39, comment 7543506745, which 
 
 Case: [keywords/declares-name.kz](../corpus/keywords/declares-name.kz)
 ```kurz
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     int n = start * 2
 }
 
@@ -2862,7 +3143,7 @@ keyword label <name n> <string text> {
 // every declaring use is made before any top-level code runs, so this line reads `users` too
 print(users)
 
-cache users from 21
+table users from 21
 label greeting "hi"
 
 int Twice() => users * 2
@@ -2880,13 +3161,13 @@ print("{greeting} {users}")
 
 Case: [keywords/declares-name-place.kz](../corpus/keywords/declares-name-place.kz)
 ```kurz
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     int n = start
 }
 
 // a use that declares a name stands at the outermost level of a file's top-level code alone
 void Fill() {
-    cache users from 1
+    table users from 1
 }
 
 Fill()
@@ -2894,25 +3175,25 @@ Fill()
 
 Case: [keywords/declares-name-clash.kz](../corpus/keywords/declares-name-clash.kz)
 ```kurz
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     int n = start
 }
 
 int users() => 1
 
 // a function of the file takes the name already: the use is `redeclared`
-cache users from 2
+table users from 2
 
 print(users())
 ```
 
 Case: [keywords/declares-name-assign.kz](../corpus/keywords/declares-name-assign.kz)
 ```kurz
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     int n = start
 }
 
-cache users from 1
+table users from 1
 
 // `users` is visible, so this line assigns it, and nothing assigns a declared name
 void Reset() {
@@ -2925,11 +3206,11 @@ print(users)
 
 Case: [keywords/declares-name-mut.kz](../corpus/keywords/declares-name-mut.kz)
 ```kurz
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     int n = start
 }
 
-cache users from 1
+table users from 1
 
 void Bump(mut int x) {
     x = x + 1
@@ -2942,11 +3223,11 @@ print(users)
 
 Case: [keywords/declares-name-local.kz](../corpus/keywords/declares-name-local.kz)
 ```kurz
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     int n = start
 }
 
-cache users from 1
+table users from 1
 
 // the declared name is reserved in every function, as a top-level variable's is (F16)
 int Count() {
@@ -2977,7 +3258,7 @@ Case: [keywords/declares-name-made.kz](../corpus/keywords/declares-name-made.kz)
 ```kurz
 int Compute() => 5
 
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     int n = start
     print("made {n}")
 }
@@ -2990,7 +3271,7 @@ keyword k <name c> <block body> {
 
 // the code of each declaring use runs once, in the order of the lines, before the first line of the top-level code
 print("first")
-cache users from Compute()
+table users from Compute()
 k y {
     print("in {y}")
 }
@@ -3067,24 +3348,24 @@ print(other)
 Case: [keywords/declares-name-mut-slot.kz](../corpus/keywords/declares-name-mut-slot.kz)
 ```kurz
 // the name a use at the top level declares is immutable, so a template declares its name slot without `mut`
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     mut int n = start
 }
 
-cache users from 1
+table users from 1
 print(users)
 ```
 
 Case: [keywords/declares-name-reads-top.kz](../corpus/keywords/declares-name-reads-top.kz)
 ```kurz
-keyword cache <name n> <block body> {
+keyword table <name n> <block body> {
     n = 1
     body
 }
 
 // the code of a use runs before the top-level code, where `x` holds no value
 x = 3
-cache users {
+table users {
     print(x)
 }
 print(users)

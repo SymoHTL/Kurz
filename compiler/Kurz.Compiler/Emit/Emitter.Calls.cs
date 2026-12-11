@@ -37,6 +37,8 @@ public sealed partial class Emitter
         var value = info.Kind switch
         {
             CallKind.Print => EmitPrint(c, 1),
+            CallKind.CacheRemove => EmitCacheRemove(c), // J16
+            CallKind.CacheClear => EmitCacheClear(c),
             CallKind.ErrorPrint => EmitPrint(c, 2),
             CallKind.Log => EmitLog(c),
             CallKind.Intrinsic => EmitIntrinsic(c, info),

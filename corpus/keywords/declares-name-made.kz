@@ -8,7 +8,7 @@
 
 int Compute() => 5
 
-keyword cache <name n> from <int start> {
+keyword table <name n> from <int start> {
     int n = start
     print("made {n}")
 }
@@ -21,7 +21,7 @@ keyword k <name c> <block body> {
 
 // the code of each declaring use runs once, in the order of the lines, before the first line of the top-level code
 print("first")
-cache users from Compute()
+table users from Compute()
 k y {
     print("in {y}")
 }

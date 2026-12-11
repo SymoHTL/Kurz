@@ -140,6 +140,8 @@ public sealed partial class Emitter
                 return EmitLambda(l, (FunctionType)type);
             case KeywordExpression k:
                 return Temp(EmitKeywordValue(k, type), type);
+            case CachedExpression c:
+                return Temp(EmitCached(c), type); // J16: the entry's value, a copy the use owns
             default:
                 throw Unsupported(e.Line, ExpressionName(e));
         }

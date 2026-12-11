@@ -578,6 +578,7 @@ public sealed partial class Checker
         MakeDataMethodViews(); // D16: of the methods no duplicate took out (F12)
         MakeUnionMethodViews(); // D24: as a data type's
         RegisterDeclaredNames(program.Statements); // J17: before any value is read, which may name one
+        RegisterCaches(program.Statements); // J16: after the names of J17, which a cache's name may meet (C10)
         CheckStates();
         CheckEnumNumbers();
         CheckFlagsNumbers();
@@ -590,6 +591,7 @@ public sealed partial class Checker
         RefuseReservedTypeParameters(); // F16
         CheckTemplatesOnce(); // J7, J2, Q-G3 (a): here, or before a declared name a default reads is made (Q59)
         MakeDeclaredNames(); // J17: before every body and the top-level code, which read the names (Q41 (b))
+        CheckCaches(); // J16: after the names of J17, which its values may read, and before every body, which reads the caches
         RefuseEntriesWithoutValue(); // J12
         CheckFieldDefaults(); // K7
 
@@ -3524,6 +3526,10 @@ public sealed partial class Checker
         {
             Report(ErrorIds.Redeclared, line, DeclaredNameTaken(declaredName)); // J17, F16
         }
+        else if (caches.TryGetValue(name, out var cache) && !IsMemberName(name))
+        {
+            Report(ErrorIds.Redeclared, line, CacheTaken(cache)); // J16, F16
+        }
         else if (IsTypeParameterName(name))
         {
             Report(ErrorIds.Redeclared, line, TypeParameterClash(name));
@@ -3747,6 +3753,12 @@ public sealed partial class Checker
         if (declaredNames.TryGetValue(name, out var declaredName) && !IsMemberName(name) && !Making(name))
         {
             Report(ErrorIds.Redeclared, line, DeclaredNameTaken(declaredName)); // J17, F16
+            return true;
+        }
+
+        if (caches.TryGetValue(name, out var cache) && !IsMemberName(name))
+        {
+            Report(ErrorIds.Redeclared, line, CacheTaken(cache)); // J16, F16
             return true;
         }
 
@@ -4019,6 +4031,8 @@ public sealed partial class Checker
             case TestDeclaration t:
                 CheckTestDeclaration(t); // Y1: declared in the first passes and its body checked with the functions'; the parser holds it to the top level
                 return Flow.Completes;
+            case CacheDeclaration:
+                return Flow.Completes; // J16: read in the first passes (CheckCaches); the parser holds it to the top level
             case AssertionStatement a:
                 CheckAssertion(a); // Y6
                 return Flow.Completes;
@@ -4400,6 +4414,15 @@ public sealed partial class Checker
             return;
         }
 
+        if (caches.TryGetValue(a.Name, out var cache) && !IsMemberName(a.Name))
+        {
+            // J16, F16: a variable named as a cache, as a declaration with its type is (Redeclares)
+            Report(ErrorIds.Redeclared, a.Line, CacheTaken(cache));
+            DeclareUnreadable(a.Name, VariableKind.Local, a.Line, a);
+            CheckExpression(a.Value, null);
+            return;
+        }
+
         if (IsTypeParameterName(a.Name) || IsDeclaredName(a.Name))
         {
             // E1: the declaration is the one error, and a read of the name after it reports nothing more, as F16's branch above
@@ -4665,6 +4688,9 @@ public sealed partial class Checker
                 break;
             case AttemptExpression a:
                 RecordThrough(e.Expression, CheckWhole(e.Expression, () => CheckAttempt(a, null, keepCases: false))); // U46, as a call
+                break;
+            case CachedExpression cached:
+                RecordThrough(e.Expression, CheckWhole(e.Expression, () => CheckCached(cached, null))); // J16: a use run for its fill, as a call
                 break;
             case MatchExpression m:
                 RecordThrough(e.Expression, new Typed(CheckMatch(m.Subject, m.Arms, isExpression: false, expected: null, m.Line).Type));
