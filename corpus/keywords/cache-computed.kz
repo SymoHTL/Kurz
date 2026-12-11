@@ -1,0 +1,10 @@
+// expect: throws invalid-input at 9
+// rules: J16
+
+// a bound the program computes, of zero or less, is refused at the program's start, before any top-level code
+int Bound() {
+    return 0
+}
+
+cache users<int, string> for 5min max Bound()
+print("never")

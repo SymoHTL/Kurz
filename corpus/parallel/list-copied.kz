@@ -1,0 +1,21 @@
+// expect: output
+// | 2
+// | 1
+// rules: Z5
+
+class Cart(mut int Items)
+
+int Grow(List<Cart> items) {
+    c = items[0]
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// a list of mutable instances crosses into a statement only after `copy`, and the change the statement makes stays in its copy
+carts = [Cart(1)]
+parallel {
+    n = Grow(copy carts)
+    m = 0
+}
+print(n + m)
+print(carts[0].Items)

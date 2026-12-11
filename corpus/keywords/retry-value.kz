@@ -1,0 +1,23 @@
+// expect: output
+// | work 1
+// | work 2
+// | work 3
+// | 30
+// rules: J14, U46
+
+// a run that throws is a failed run, and the body runs again with the run's number, at most three times in all
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 3 as k {
+    Work(k)
+} else {
+    0
+}
+print(x)

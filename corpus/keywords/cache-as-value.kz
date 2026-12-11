@@ -1,0 +1,7 @@
+// expect: error syntax at 6
+// rules: J16
+
+// a cache is no value: its name stands after `cached` and before `Remove` and `Clear` alone
+cache users<int, string> for 5min
+all = users
+print(1)

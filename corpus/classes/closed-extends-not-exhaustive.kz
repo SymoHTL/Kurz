@@ -1,0 +1,26 @@
+// expect: error match-not-exhaustive at 21
+// rules: K21
+
+closed interface Shape {
+    int Area()
+}
+
+interface Round : Shape {
+    int Radius()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R) : Shape, Round {
+    pub int Area() => 3 * R * R
+    pub int Radius() => R
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+    Disc c => c.Area()
+}
+
+print(Size(Disc(2)))

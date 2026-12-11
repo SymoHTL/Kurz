@@ -32,6 +32,10 @@ public sealed partial class Emitter
     // list (the owner, 2026-11-01, "Iterative, never crashes")
     private readonly List<(string Drop, string List)> released = [];
 
+    // whether a helper holds the work lists while it lets go of several values (`Hold`), which reads the flag of a release under way
+    // and calls the function that works the lists off, so that both are emitted even when no class and no family was released
+    private bool holds;
+
     // K6: the classes whose tables the program names, in the order first named, and the classes whose values `==` and a map's hash
     // read through the table (K13)
     private readonly List<ClassSymbol> tabled = [];
@@ -44,16 +48,26 @@ public sealed partial class Emitter
     private readonly HashSet<InterfaceSymbol> comparedThroughInterface = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<InterfaceSymbol> hashedThroughInterface = new(ReferenceEqualityComparer.Instance);
 
-    // K6: the slots of a table before its methods: the release, the weak release, the equality, the hash and the link, which in a
-    // class's table is its base's table and in a class's table for an interface the class's own table, where it has one
-    private const int MethodSlots = 5;
+    // K6: the slots of a table before its methods: the release, the weak release, the equality, the hash, the link, which in a
+    // class's table is its base's table and in a class's table for an interface the class's own table, where it has one, and the copy
+    // of an instance (U12)
+    private const int MethodSlots = 6;
     private const int LinkSlot = 4;
+    private const int CopySlot = 5;
 
-    // each class whose body's defaults are queued for their function, with its name (K7)
-    private readonly Queue<(ClassSymbol Class, string Name)> defaultsPending = new();
+    // O7: the text of a thrown value is being made, in which an instance of a class that neither declares nor inherits a `Text()` has its
+    // class's name (the owner, 2026-11-20, issue 598, comment 7051500939), and one held as such a class the text of its own class where
+    // that class has one (2026-11-21, comment 7060156252, Q9 of comment 7055578588); everywhere else the checker reports such an instance's
+    // text as `no-text` (A4, A7), so that a helper this text builds for a type that holds one is built for a throw alone
+    private bool namesClasses;
 
-    // each constructor of a class's body queued for its function, with its name (K14)
-    private readonly Queue<(ConstructorSymbol Constructor, string Name)> constructorsPending = new();
+    // each class whose body's defaults are queued for their function, with its name and the program's statement that first needed
+    // it, which a refusal for Windows names (K7, S11)
+    private readonly Queue<(ClassSymbol Class, string Name, int From)> defaultsPending = new();
+
+    // each constructor of a class's body queued for its function, with its name and the program's statement that first needed it,
+    // which a refusal for Windows names (K14, S11)
+    private readonly Queue<(ConstructorSymbol Constructor, string Name, int From)> constructorsPending = new();
 
     /// <summary>
     /// K1, K7, K10, K14: an instance with both counts at one, filled as <see cref="Construct"/> fills it. A class with derived classes
@@ -61,7 +75,7 @@ public sealed partial class Emitter
     /// </summary>
     private string EmitClassNew(CallExpression c, CallInfo info)
     {
-        var symbol = ((ClassType)info.Target!).Symbol;
+        var symbol = ((ClassType)Sub(info.Target!)).Symbol; // T19: of a generic class, the instance its type arguments give
         var block = layout.ClassBlock(symbol);
         var p = Construct(symbol, c, info, () =>
         {
@@ -79,21 +93,26 @@ public sealed partial class Emitter
     /// without one, store each field of the primary constructor, which owns the argument bound to it or its default; where a class
     /// of the chain has a call of its base, the fields of each class from its constructor's arguments (<see cref="FillFields"/>);
     /// then each field of the body with an <c>=</c> its default, in their order, read in the class's file through the instance being
-    /// built, as C# runs a field's initializer before the constructor's body; a class in a chain declares none (K6, K7, K18).
+    /// built, as C# runs a field's initializer before the constructor's body; a class in a chain declares none (K6, K7, K18). With
+    /// <paramref name="making"/>, which makes the heap of the actor whose state <c>spawn</c> makes where its first crossing argument
+    /// is evaluated next (<see cref="Arguments"/>), the arguments cross into it (U12), and
+    /// <paramref name="kept"/> is given them, with their types, before the block is made (U22).
     /// </summary>
-    private string Construct(ClassSymbol symbol, CallExpression c, CallInfo info, Func<string> block)
+    private string Construct(ClassSymbol symbol, CallExpression c, CallInfo info, Func<string> block, Func<int, string>? making = null, Action<List<string>, List<KurzType>>? kept = null)
     {
         string p;
         if (info.Constructor is { } made)
         {
-            var arguments = Arguments(c, info, j => made.Parameters[j].Type, _ => false, j => Default(made.Declaration.Parameters[j].Default, classOwners[symbol]), cConvention: false, owned: false);
+            var arguments = Arguments(c, info, j => made.Parameters[j].Type, _ => false, j => Default(made.Declaration.Parameters[j].Default, classOwners[symbol]), cConvention: false, owned: false, making: making);
+            kept?.Invoke(arguments, made.Parameters.Select(x => Sub(x.Type)).ToList());
             p = block();
             fn.Emit($"call void {Constructor(made)}({string.Join(", ", arguments.Prepend($"ptr {p}"))})");
         }
         else if (symbol.Chain.All(x => x.BaseCall is null))
         {
             // each parameter of the constructor is a field, which owns the argument bound to it
-            var arguments = Arguments(c, info, j => symbol.Constructor[j].Field.Type, _ => false, j => ClassFieldDefault(symbol, j), cConvention: false, owned: true);
+            var arguments = Arguments(c, info, j => symbol.Constructor[j].Field.Type, _ => false, j => ClassFieldDefault(symbol, j), cConvention: false, owned: true, making: making);
+            kept?.Invoke(arguments, symbol.Constructor.Select(x => Sub(x.Field.Type)).ToList());
             p = block();
             for (var i = 0; i < arguments.Count; i++)
             {
@@ -109,7 +128,7 @@ public sealed partial class Emitter
         }
         else
         {
-            var arguments = Arguments(c, info, j => symbol.Constructor[j].Field.Type, _ => false, j => ClassFieldDefault(symbol, j), cConvention: false, owned: false);
+            var arguments = Arguments(c, info, j => symbol.Constructor[j].Field.Type, _ => false, j => ClassFieldDefault(symbol, j), cConvention: false, owned: false, making: making);
             p = block();
             FillFields(symbol, arguments, p);
         }
@@ -179,12 +198,12 @@ public sealed partial class Emitter
     /// </summary>
     private string ClassDefaults(ClassSymbol symbol)
     {
-        var key = $"{classOwners[symbol].Prefix}.{symbol.Name}.{Number(symbol.Declaration.Line)}";
+        var key = $"{classOwners[symbol.Declared].Prefix}.{symbol.Name}.{Number(symbol.Declaration.Line)}";
         if (!instances.TryGetValue(key, out var name))
         {
             name = $"@\"{key}\"";
             instances[key] = name;
-            defaultsPending.Enqueue((symbol, name));
+            defaultsPending.Enqueue((symbol, name, origin));
         }
 
         return name;
@@ -194,11 +213,11 @@ public sealed partial class Emitter
     private void EmitClassDefaults(ClassSymbol symbol, string name)
     {
         var caller = unit;
-        unit = classOwners[symbol];
+        unit = classOwners[symbol.Declared];
         try
         {
             features = NoFeatures; // one function serves every construction, so what it calls is compiled for the CPU alone (R18)
-            Begin(new IrFunction($"internal void {name}(ptr %this)", FeatureAttributes(features)), NoMap, Types.Void);
+            Begin(new IrFunction($"internal void {name}(ptr %this)", FeatureAttributes(features)), symbol.Map, Types.Void); // T19: an instance's type arguments
             Trace(symbol.Name, Symbol(name), symbol.Declaration.Line);
             var self = fn.Alloca("ptr", "this");
             fn.Emit($"store ptr %this, ptr {self}");
@@ -233,7 +252,7 @@ public sealed partial class Emitter
         {
             name = $"@\"{key}\"";
             instances[key] = name;
-            constructorsPending.Enqueue((made, name));
+            constructorsPending.Enqueue((made, name, origin));
         }
 
         return name;
@@ -280,6 +299,7 @@ public sealed partial class Emitter
                 }
             }
 
+            EmitClauses([.. (d.Contracts ?? []).Select(c => (c, symbol.Name))]); // I4: every `requires` before what the constructor runs, the `ensures` at each return
             At(d.Line);
             if (made.ThisCall is { } call)
             {
@@ -301,6 +321,7 @@ public sealed partial class Emitter
             }
 
             EmitBody(null, d.Body, d.Line);
+            ensuring.Remove(fn);
             End();
         }
         finally
@@ -311,7 +332,7 @@ public sealed partial class Emitter
 
     /// <summary>The default written for the parameter of the primary constructor in the slot, and the file of the class that writes it.</summary>
     private (Expression Value, Unit File) ClassFieldDefault(ClassSymbol symbol, int slot) =>
-        (symbol.Constructor[slot].Declaration.Default ?? throw new InvalidOperationException($"the parameter {slot} of `{symbol.Name}` has no argument and no default"), classOwners[symbol.Constructor[slot].Owner]);
+        (symbol.Constructor[slot].Declaration.Default ?? throw new InvalidOperationException($"the parameter {slot} of `{symbol.Name}` has no argument and no default"), classOwners[symbol.Constructor[slot].Owner.Declared]);
 
     /// <summary>K6: the address of the block a value of the class holds, the first of the pair where the class has derived classes.</summary>
     private string Address(string value, ClassSymbol symbol) => Layout.Fat(symbol) ? fn.Value($"extractvalue %kz.obj {value}, 0") : value;
@@ -377,6 +398,142 @@ public sealed partial class Emitter
         var faceTable = fn.Value($"load ptr, ptr {fn.Value($"getelementptr ptr, ptr {table}, i64 {Number(slot)}")}");
         return Pair(fn.Value($"extractvalue %kz.obj {value}, 0"), faceTable);
     }
+
+    /// <summary>
+    /// U1: the reference of an actor, held by a value of an interface the actor implements: a block of the heap the code allocates in,
+    /// counted as an instance's is (section 3), that holds the reference's two words, paired with the actor's table for the interface,
+    /// whose slots build a message to the actor (<see cref="ActorSlot"/>), as Rust boxes an actor's handle behind <c>dyn Trait</c>
+    /// (I1 (a) of #519, comment 7211586386, chosen 2026-11-27, comment 7215317481; the box a reading of the build).
+    /// </summary>
+    private string ActorAsInterface(string reference, ClassSymbol actor, InterfaceSymbol face)
+    {
+        var block = ActorBox();
+        var allocated = Allocate(block);
+        fn.Emit($"store i64 1, ptr {allocated}");
+        fn.Emit($"store i64 1, ptr {fn.Value($"getelementptr {block}, ptr {allocated}, i32 0, i32 1")}");
+        fn.Emit($"store %kz.actor {reference}, ptr {fn.Value($"getelementptr {block}, ptr {allocated}, i32 0, i32 2")}");
+        return Pair(allocated, InterfaceTable(actor, face));
+    }
+
+    /// <summary>U1: the IR type of the block that holds an actor's reference for an interface: the strong count, the weak count, then the reference (<see cref="ActorAsInterface"/>).</summary>
+    private string ActorBox()
+    {
+        if (!actorBoxed)
+        {
+            actorBoxed = true;
+            module.Global("%\"c.actor.box\" = type { i64, i64, %kz.actor }");
+        }
+
+        return "%\"c.actor.box\"";
+    }
+
+    private bool actorBoxed;
+
+    private bool faceSited;
+
+    /// <summary>U1: the thread's place of the last call through an interface an actor implements, its file and its line, declared once (<see cref="CallThrough"/>, <see cref="ActorSlot"/>).</summary>
+    private string FaceSite()
+    {
+        if (!faceSited)
+        {
+            faceSited = true;
+            module.Global("@\"kz.face.site\" = internal thread_local global { %kz.str, i32 } zeroinitializer");
+        }
+
+        return "@\"kz.face.site\"";
+    }
+
+    /// <summary>U1: the reference the block of a value of an interface holds, where the value is an actor's (<see cref="ActorAsInterface"/>).</summary>
+    private string BoxedReference(string box) => fn.Value($"load %kz.actor, ptr {fn.Value($"getelementptr {ActorBox()}, ptr {box}, i32 0, i32 2")}");
+
+    /// <summary>
+    /// U1: one strong count less of an actor's block for an interface; the last lets go of the weak count all the strong ones held, whose
+    /// last frees the block, as <see cref="ReleaseInstance"/> and <see cref="ReleaseWeak"/> end an instance with no counted field.
+    /// </summary>
+    private string ReleaseActorBox() => Helper("release.actor.box", "void", ["ptr"], () =>
+    {
+        var strong = fn.Value($"sub i64 {fn.Value("load i64, ptr %a0")}, 1");
+        fn.Emit($"store i64 {strong}, ptr %a0");
+        var last = fn.Label("last");
+        var held = fn.Label("held");
+        fn.CondBranch(fn.Value($"icmp eq i64 {strong}, 0"), last, held);
+        fn.Block(last);
+        fn.Emit($"call void {ReleaseWeakActorBox()}(ptr %a0)");
+        fn.Return(null);
+        fn.Block(held);
+        fn.Return(null);
+    });
+
+    /// <summary>U1, R3: one weak count less of an actor's block for an interface, none for <c>null</c>; the last frees the block.</summary>
+    private string ReleaseWeakActorBox() => Helper("release.weak.actor.box", "void", ["ptr"], () =>
+    {
+        var count = fn.Label("count");
+        var none = fn.Label("none");
+        fn.CondBranch(fn.Value("icmp eq ptr %a0, null"), none, count);
+        fn.Block(count);
+        var block = ActorBox();
+        var weakCount = fn.Value($"getelementptr {block}, ptr %a0, i32 0, i32 1");
+        var weak = fn.Value($"sub i64 {fn.Value($"load i64, ptr {weakCount}")}, 1");
+        fn.Emit($"store i64 {weak}, ptr {weakCount}");
+        var free = fn.Label("free");
+        fn.CondBranch(fn.Value($"icmp eq i64 {weak}, 0"), free, none);
+        fn.Block(free);
+        var end = fn.Value($"getelementptr {block}, ptr null, i32 1");
+        fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {fn.Value($"ptrtoint ptr {end} to i64")})");
+        fn.Return(null);
+        fn.Block(none);
+        fn.Return(null);
+    });
+
+    /// <summary>U1, U2: two actors' blocks for an interface are equal where their references name one actor, the slot and the number (I4 (a) of #519, comment 7211586386, chosen 2026-11-27, comment 7215317481; Q10 of 2026-11-14).</summary>
+    private string ActorBoxEqual() => Helper("equal.actor.box", "i1", ["ptr", "ptr"], () =>
+    {
+        var a = BoxedReference("%a0");
+        var b = BoxedReference("%a1");
+        var slot = fn.Value($"icmp eq i64 {fn.Value($"extractvalue %kz.actor {a}, 0")}, {fn.Value($"extractvalue %kz.actor {b}, 0")}");
+        var number = fn.Value($"icmp eq i64 {fn.Value($"extractvalue %kz.actor {a}, 1")}, {fn.Value($"extractvalue %kz.actor {b}, 1")}");
+        fn.Return($"i1 {fn.Value($"and i1 {slot}, {number}")}");
+    });
+
+    /// <summary>U1, K13: the hash of an actor's block for an interface, <c>%a1</c>, under the keys of a map's block, <c>%a0</c>: that of the two words of its reference (I4 (a) of #519, comment 7211586386, chosen 2026-11-27, comment 7215317481; assumed: the box and its two words, the mechanism no answer gave).</summary>
+    private string ActorBoxHash() => Helper("hash.actor.box", "i64", ["ptr", "ptr"], () =>
+    {
+        var words = fn.Value($"getelementptr {ActorBox()}, ptr %a1, i32 0, i32 2");
+        fn.Return($"i64 {fn.Value($"call i64 {StdFunction("MapHash")}(ptr %a0, ptr {words}, i64 16)")}");
+    });
+
+    /// <summary>
+    /// U1, U4: what the slot of the interface's method holds in an actor's table for it: a function that takes the actor's block, reads
+    /// its reference and sends the actor's method that implements the interface's as a message, which waits for its reply, an argument
+    /// of a parameter the interface's method writes <c>move</c> the slot's own (<see cref="EmitMessageOf"/>), with the
+    /// place of the call through the interface the thread's site holds (<see cref="CallThrough"/>; I1 (a) of #519, comment 7211586386,
+    /// chosen 2026-11-27, comment 7215317481), as a Rust trait implemented for an actor's handle sends in each method.
+    /// </summary>
+    private string ActorSlot(ClassSymbol actor, InterfaceSymbol face, FunctionSymbol method)
+    {
+        var implementation = Implementing(actor, method);
+        var result = Ir(method.ReturnType);
+        var parameters = method.Parameters.Select(p => Ir(p.Type)).ToList();
+        return Helper($"face.actor.{actor.Name}.{face.Name}.{Number(face.Methods.IndexOf(method))}", result, ["ptr", .. parameters], () =>
+        {
+            var reference = BoxedReference("%a0");
+            var site = fn.Value($"load {{ %kz.str, i32 }}, ptr {FaceSite()}");
+            var file = fn.Value($"extractvalue {{ %kz.str, i32 }} {site}, 0");
+            var line = fn.Value($"extractvalue {{ %kz.str, i32 }} {site}, 1");
+            var arguments = implementation.Parameters.Select((p, i) => ($"%a{Number(i + 1)}", p.Type)).ToList();
+            var answer = EmitMessageOf(implementation, method, reference, arguments, file, line);
+            fn.Return(Types.IsVoid(method.ReturnType) ? null : $"{result} {answer}");
+        });
+    }
+
+    /// <summary>
+    /// T19: the method of <paramref name="receiver"/> that <paramref name="f"/> is, where the receiver is an instance of a generic class and
+    /// <paramref name="f"/> a method of that class or of another instance of it, which the checker records as the class declares it
+    /// (GA6); <paramref name="f"/> itself for every other class.
+    /// </summary>
+    private static FunctionSymbol MethodOf(ClassSymbol receiver, FunctionSymbol f) =>
+        receiver.Generic is null || ReferenceEquals(f.Owner, receiver) ? f
+            : receiver.Methods[f.Name].First(m => ReferenceEquals(m.Declared, f.Declared));
 
     /// <summary>K6, K7: the method of the class that implements the interface's method: the nearest of its chain with the method's name, parameter types and <c>mut</c> marks, which a call on an instance of the class runs.</summary>
     private static FunctionSymbol Implementing(ClassSymbol symbol, FunctionSymbol method) =>
@@ -453,6 +610,12 @@ public sealed partial class Emitter
         var table = fn.Value($"extractvalue %kz.obj {value}, 1");
         var holds = "false";
         var found = "null";
+        if (Model.Classes.FirstOrDefault(c => c.IsGeneric && c.Implements(from) && c.Implements(arm)) is { } generic)
+        {
+            // an instance of a generic class gets its tables where the emitter first needs them, so no walk here finds them all (T19)
+            throw new NotSupportedException($"an arm of the interface `{arm.Name}` on a value of the interface `{from.Name}`, which the generic class `{generic.Name}` implements (C4, T19)");
+        }
+
         foreach (var symbol in Model.Classes.Where(c => c.Implements(from) && c.Implements(arm)))
         {
             var same = fn.Value($"icmp eq ptr {table}, {InterfaceTable(symbol, from)}");
@@ -461,6 +624,20 @@ public sealed partial class Emitter
         }
 
         return (holds, Pair(address, found));
+    }
+
+    /// <summary>
+    /// C4 with U1: branches to <paramref name="take"/> with the reference stored in <paramref name="slot"/> where the value of the interface
+    /// <paramref name="from"/> holds a reference to the actor <paramref name="arm"/>, else to <paramref name="other"/> (#519, comment
+    /// 7211586386, I4 (a), chosen 2026-11-27, comment 7215317481). The actor's table for the interface is its own, so the test is one comparison, and the reference is read
+    /// from the box only once the test held, since a class instance has no such field (<see cref="ActorAsInterface"/>).
+    /// </summary>
+    private void ActorArm(string value, InterfaceSymbol from, ClassSymbol arm, string slot, string take, string other)
+    {
+        var table = fn.Value($"extractvalue %kz.obj {value}, 1");
+        fn.CondBranch(fn.Value($"icmp eq ptr {table}, {InterfaceTable(arm, from)}"), take, other);
+        fn.Block(take);
+        fn.Emit($"store %kz.actor {BoxedReference(fn.Value($"extractvalue %kz.obj {value}, 0"))}, ptr {slot}");
     }
 
     /// <summary>
@@ -541,7 +718,7 @@ public sealed partial class Emitter
             throw new InvalidOperationException($"`this` that the checker did not read at line {line}");
         }
 
-        return fn.Value($"load {Ir(self.Type)}, ptr {Place(self, line)}");
+        return fn.Value($"load {Ir(Sub(self.Type))}, ptr {Place(self, line)}");
     }
 
     /// <summary>K7: a field of the instance read by its name inside a method.</summary>
@@ -554,7 +731,7 @@ public sealed partial class Emitter
 
     /// <summary>The class whose method holds the implicit field or method <paramref name="node"/>, as the type of its <c>this</c>.</summary>
     private ClassType ClassOfThis(object node, int line) =>
-        Model.IsImplicitField(node, out var self, out _) && self.Type is ClassType c ? c : throw new InvalidOperationException($"no `this` at line {line}");
+        Model.IsImplicitField(node, out var self, out _) && Sub(self.Type) is ClassType c ? c : throw new InvalidOperationException($"no `this` at line {line}"); // T19: of a generic class, the instance
 
     /// <summary>
     /// K2, K9, M4: an assignment into a <c>mut</c> field of an instance, the value read first (the owner, 2026-10-24, "Value first"),
@@ -576,9 +753,20 @@ public sealed partial class Emitter
         }
     }
 
-    /// <summary>M5, M9: the place of a list, a map or a hasher held by a field of an instance, for a <c>mut</c> member; null for any other receiver.</summary>
-    private string? InstanceFieldPlace(Expression receiver)
+    /// <summary>
+    /// M5, M9: the place of a list, a map or a hasher held by a field of an instance, for a <c>mut</c> member; null for any other receiver.
+    /// <paramref name="narrowed"/> takes an instance read as a nullable value too, after <c>?.</c> or as a member of a chain, where the
+    /// chain's test of <c>null</c> ran before (<see cref="EmitChainCall"/>, N5, issue 630).
+    /// </summary>
+    private string? InstanceFieldPlace(Expression receiver, bool narrowed = false)
     {
+        if (narrowed && Unwrap(receiver) is MemberAccess { Target: var target } read && TypeOf(target) is Semantics.UnionType union && Types.NonNull(union) is ClassType held)
+        {
+            var at = held.Symbol.FieldIndex(read.Member);
+            var instance = WithoutNull(EmitExpression(target), union);
+            return NarrowedPlace(InstanceFieldPointer(held.Symbol, Address(instance, held.Symbol), at), held.Symbol.Fields[at].Type, TypeOf(receiver), read.Line).Place;
+        }
+
         switch (Unwrap(receiver))
         {
             case NameExpression n when Model.IsImplicitField(n, out _, out var field) && field is not null:
@@ -606,6 +794,21 @@ public sealed partial class Emitter
     private string EmitMethodCall(CallExpression c, CallInfo info)
     {
         var f = info.Function!;
+        if (f.Interface is { TextOnly: true } && c.Callee is MemberAccess { Target: var texted })
+        {
+            // T19 with A10: the method of a limit that a type meets by its text alone is, in each copy, the text of the type the copy
+            // binds, as `print` makes it (Q21 of issue 605, comment 7051071380); a call's result is its own count, so a string, which is
+            // its own text, is counted once more
+            var type = TypeOf(texted);
+            var text = TextOf(EmitExpression(texted), type, c.Line);
+            if (!MakesText(type) && type is PrimitiveType { Kind: Primitive.String })
+            {
+                Retain(text, type);
+            }
+
+            return text;
+        }
+
         if (c.Callee is MemberAccess { Target: var target } && TypeOf(target) is InterfaceType face)
         {
             // the receiver is borrowed past the arguments, as a class's is below: one read from a field holds a count of its own to the end
@@ -622,7 +825,7 @@ public sealed partial class Emitter
                 j => throw new InvalidOperationException($"a default of the method `{f.Name}` of an interface at line {c.Line}"),
                 cConvention: false,
                 owned: false);
-            return CallThrough(f, value, face.Symbol, passed);
+            return CallThrough(f, value, face.Symbol, passed, c.Line);
         }
 
         var (receiver, receiverType) = c.Callee switch
@@ -631,12 +834,24 @@ public sealed partial class Emitter
             NameExpression n => (This(n, n.Line), ClassOfThis(n, n.Line)),
             _ => throw new InvalidOperationException($"a method called through `{c.Callee.GetType().Name}` at line {c.Line}"),
         };
+        if (f.Interface is null && f.Owner is { } owner && ReferenceEquals(owner.Declared, receiverType.Symbol.Declared))
+        {
+            f = MethodOf(receiverType.Symbol, f); // T19: of a generic class, the method of the instance the receiver holds (GA6)
+        }
+        else if (f.Interface is not null || !ReferenceEquals(f.Owner, receiverType.Symbol))
+        {
+            // T19: a call through a limit, in a copy that binds a class: the class's method, as a call on the class's value runs it,
+            // directly or through the class's own table (K7); of a class limit, the method of the class the copy binds that overrides
+            // the limit's, which is the limit's where none does (Q5, Q14 of issue 605)
+            f = Implementing(receiverType.Symbol, f);
+        }
+
         var arguments = Arguments(
             c,
             info,
             j => Sub(f.Parameters[j].Type),
             j => f.Parameters[j].Mut,
-            j => Default(f.Declaration!.Parameters[j].Default, owners[f]),
+            j => Default(f.Declaration!.Parameters[j].Default, owners[f.Declared]),
             cConvention: false,
             owned: false);
         return CallOn(f, receiver, receiverType, arguments);
@@ -674,8 +889,16 @@ public sealed partial class Emitter
     /// the method holds in the instance's class's table for the interface (<see cref="InterfaceSlot"/>), as Rust calls through a
     /// <c>dyn Trait</c>'s vtable.
     /// </summary>
-    private string CallThrough(FunctionSymbol method, string value, InterfaceSymbol face, IEnumerable<string> arguments)
+    private string CallThrough(FunctionSymbol method, string value, InterfaceSymbol face, IEnumerable<string> arguments, int line)
     {
+        if (face.ByActor)
+        {
+            // U1: an actor implements the interface, whose slot builds a message that names the call's place, for `call-timeout`,
+            // `actor-gone` and the wait's line (U4, U37), read from the thread's site the call stores first (`ActorSlot`)
+            fn.Emit($"store %kz.str {StringValue(unit.File)}, ptr {FaceSite()}");
+            fn.Emit($"store i32 {Number(line)}, ptr {fn.Value($"getelementptr {{ %kz.str, i32 }}, ptr {FaceSite()}, i32 0, i32 1")}");
+        }
+
         var slot = MethodSlots + face.Methods.IndexOf(method);
         var table = fn.Value($"extractvalue %kz.obj {value}, 1");
         var callee = fn.Value($"load ptr, ptr {fn.Value($"getelementptr ptr, ptr {table}, i64 {Number(slot)}")}");
@@ -685,9 +908,100 @@ public sealed partial class Emitter
         return Types.IsVoid(result) ? Emitted(call) : fn.Value(call);
     }
 
-    /// <summary>A5, A9: the text of an instance, which its <c>Text()</c> gives, the override of the instance's class where it is <c>virtual</c>; the caller holds a count of it.</summary>
+    /// <summary>
+    /// A5, A9: the text of an instance, which its <c>Text()</c> gives, the override of the instance's class where it is <c>virtual</c>; the
+    /// caller holds a count of it. In the text of a thrown value an instance held as a class with none has the text of its own class, or
+    /// that class's name (O7, <see cref="ClassText"/>).
+    /// </summary>
     private string InstanceText(string value, ClassType type) =>
-        CallOn(type.Symbol.TextMethod ?? throw new InvalidOperationException($"`{type}` has no `Text()`: `no-text`, which the checker reports (A4)"), value, type, []);
+        type.Symbol.TextMethod is { } text ? CallOn(text, value, type, [])
+        : namesClasses ? ClassText(value, type)
+        : throw new InvalidOperationException($"`{type}` has no `Text()`: `no-text`, which the checker reports (A4)");
+
+    /// <summary>
+    /// O7: the text a thrown value gives an instance held as a class with no <c>Text()</c>: what the <c>Text()</c> of the instance's own
+    /// class gives, its own or the nearest base's, found when the program runs, as C#'s virtual <c>ToString()</c> is (the owner, 2026-11-21,
+    /// issue 598, comment 7060156252, Q9 of comment 7055578588), and where that class's chain declares none, the bare name of the instance's
+    /// own class, a literal, which no count holds (the owner, 2026-11-20, comment 7051500939, and 2026-11-21, comment 7060156252, Q2 and Q3
+    /// of comment 7055011193). Where a class derives from the value's, the table the value carries is compared with the table of each
+    /// class of the program that derives from it, as <see cref="FaceArm"/> searches.
+    /// </summary>
+    private string ClassText(string value, ClassType type)
+    {
+        var symbol = type.Symbol;
+        var name = StringValue(symbol.Name);
+        if (!Layout.Fat(symbol))
+        {
+            return name;
+        }
+
+        var table = fn.Value($"extractvalue %kz.obj {value}, 1");
+        var derived = Model.Classes.Where(c => !ReferenceEquals(c, symbol) && c.HasBaseOrIs(symbol)).ToList();
+        foreach (var named in derived.Where(c => c.TextMethod is null))
+        {
+            name = fn.Value($"select i1 {fn.Value($"icmp eq ptr {table}, {Table(named)}")}, %kz.str {StringValue(named.Name)}, %kz.str {name}");
+        }
+
+        var texted = derived.Where(c => c.TextMethod is not null).ToList();
+        if (texted.Count == 0)
+        {
+            return name;
+        }
+
+        // each class whose chain declares a `Text()` below the value's: its call on the branch the instance's table takes, the name on the rest
+        var made = fn.Alloca("%kz.str", "thrown");
+        var done = fn.Label("thrown");
+        fn.Emit($"store %kz.str {name}, ptr {made}");
+        foreach (var own in texted)
+        {
+            var call = fn.Label("own");
+            var next = fn.Label("next");
+            fn.CondBranch(fn.Value($"icmp eq ptr {table}, {Table(own)}"), call, next);
+            fn.Block(call);
+            fn.Emit($"store %kz.str {CallOn(own.TextMethod!, value, type, [])}, ptr {made}");
+            fn.Branch(done);
+            fn.Block(next);
+        }
+
+        fn.Block(done);
+        return fn.Value($"load %kz.str, ptr {made}");
+    }
+
+    /// <summary>
+    /// O7: the text a thrown value gives an instance held as an interface that declares no <c>Text()</c>, that of a thrown class instance:
+    /// what the <c>Text()</c> of the instance's own class gives, its own or the nearest base's, found when the program runs, and where that
+    /// class's chain declares none, the bare name of the class, a literal, which no count holds (the owner, 2026-11-21, issue 621, comment
+    /// 7067091007). The table a value of the interface carries is its instance's class's own for the interface, so the class is found as
+    /// <see cref="FaceArm"/> finds it: the table is compared with the one for the interface of each class of the program that implements it.
+    /// </summary>
+    private string FaceText(string value, InterfaceSymbol face)
+    {
+        var address = fn.Value($"extractvalue %kz.obj {value}, 0");
+        var table = fn.Value($"extractvalue %kz.obj {value}, 1");
+        if (Model.Classes.FirstOrDefault(c => c.IsGeneric && c.Implements(face)) is { } generic)
+        {
+            // as in FaceArm: no walk here finds every instance of a generic class (T19)
+            throw new NotSupportedException($"the text of a thrown value of the interface `{face.Name}`, which the generic class `{generic.Name}` implements (O7, T19)");
+        }
+
+        var made = fn.Alloca("%kz.str", "thrown");
+        var done = fn.Label("thrown");
+        foreach (var symbol in Model.Classes.Where(c => c.Implements(face)))
+        {
+            var own = fn.Label("own");
+            var next = fn.Label("next");
+            fn.CondBranch(fn.Value($"icmp eq ptr {table}, {InterfaceTable(symbol, face)}"), own, next);
+            fn.Block(own);
+            var text = symbol.TextMethod is { } method ? CallOn(method, Layout.Fat(symbol) ? Pair(address, Table(symbol)) : address, new ClassType(symbol), []) : StringValue(symbol.Name);
+            fn.Emit($"store %kz.str {text}, ptr {made}");
+            fn.Branch(done);
+            fn.Block(next);
+        }
+
+        fn.Unreachable(); // the table is the one of a class of the program that implements the interface
+        fn.Block(done);
+        return fn.Value($"load %kz.str, ptr {made}");
+    }
 
     /// <summary>One more strong count of an instance.</summary>
     private string RetainInstance() => Helper("retain.instance", "void", ["ptr"], () =>
@@ -748,6 +1062,28 @@ public sealed partial class Emitter
         fn.Return(null);
         fn.Block(waits);
         fn.Return(null);
+    }
+
+    /// <summary>
+    /// In a release helper that may run outside a release under way: <paramref name="walk"/>, which lets go of several values, with the
+    /// work lists held, so that each value whose last count it lets go of waits on its list, and then, unless a release was already
+    /// under way, the lists worked off (<see cref="EmitDrain"/>): the values end in the order of their lists, as they do inside a
+    /// release, not each one at its last count (R1, the owner, 2026-11-05, issue 39, comment 6659239659).
+    /// </summary>
+    private void Hold(Action walk)
+    {
+        holds = true;
+        var under = fn.Value("load i1, ptr @\"kz.releasing\"");
+        fn.Emit("store i1 true, ptr @\"kz.releasing\"");
+        walk();
+        var drain = fn.Label("held.drain");
+        var done = fn.Label("held.done");
+        fn.CondBranch(under, done, drain);
+        fn.Block(drain);
+        fn.Emit("call void @\"kz.drain\"()");
+        fn.Emit("store i1 false, ptr @\"kz.releasing\"");
+        fn.Branch(done);
+        fn.Block(done);
     }
 
     /// <summary>
@@ -946,6 +1282,23 @@ public sealed partial class Emitter
     /// <summary>K6: the helpers and methods the class's table for the interface holds, made while functions are still emitted.</summary>
     private void PrepareInterfaceTable(ClassSymbol symbol, InterfaceSymbol face)
     {
+        if (symbol.IsActor)
+        {
+            // U1: an actor's block for the interface, and a message for each method (`ActorAsInterface`, `ActorSlot`), built at the line
+            // that names the interface after the actor's name, the line the checker reports the crossing at, which the functions the
+            // slots queue carry, as a queued function carries the line that queued it (`Emitter.cs`)
+            var outer = origin;
+            origin = symbol.Declaration.Bases.FirstOrDefault(b => b.Type is NamedType n && n.Name == face.Name)?.Line ?? symbol.Line;
+            ReleaseActorBox();
+            foreach (var method in face.Methods)
+            {
+                ActorSlot(symbol, face, method);
+            }
+
+            origin = outer;
+            return;
+        }
+
         ReleaseInstance(symbol);
         ReleaseWeak(symbol);
         if (Related(symbol))
@@ -961,7 +1314,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// K13: the equality and the hash in the table of each class the program names, where <c>==</c> or a map's key reads a base of the
-    /// class through the table; returns whether it made one not made before, which can name more functions.
+    /// class through the table, and U12: its copy, where a copy does; returns whether it made one not made before, which can name more
+    /// functions.
     /// </summary>
     private bool TableFacets(HashSet<string> made)
     {
@@ -979,10 +1333,35 @@ public sealed partial class Emitter
                 ClassHash(symbol);
                 more = true;
             }
+
+            if (symbol.Chain.Any(copiedThroughTable.Contains) && made.Add($"copy {symbol.Name}"))
+            {
+                CopyClass(symbol);
+                more = true;
+            }
         }
 
         foreach (var (symbol, face) in interfaceTabled.ToList())
         {
+            if (symbol.IsActor)
+            {
+                // U1: an actor's block compares and hashes by its reference (`ActorBoxEqual`, `ActorBoxHash`), made while functions are
+                // still emitted, as a class's equality is
+                if (comparedThroughInterface.Contains(face) && made.Add("equal actor box"))
+                {
+                    ActorBoxEqual();
+                    more = true;
+                }
+
+                if (hashedThroughInterface.Contains(face) && made.Add("hash actor box"))
+                {
+                    ActorBoxHash();
+                    more = true;
+                }
+
+                continue;
+            }
+
             if (comparedThroughInterface.Contains(face) && made.Add($"equal {symbol.Name}"))
             {
                 ClassEqual(symbol);
@@ -1002,9 +1381,10 @@ public sealed partial class Emitter
     /// <summary>
     /// K6, K13: the table of each class the program names, a constant array of addresses: the release of an instance, its weak
     /// release, its equality where `==` reads a base of the class through the table and its hash where a map's key does, else null,
-    /// the table of its base, null for a class with none, and the method each <c>virtual</c> slot runs, the base's slots first, so
-    /// that a base's slot has one place in every derived class's table; and of each class's table for an interface, the same four,
-    /// the class's own table where the class has a base or derived classes, else null, then its methods. Emitted after the last
+    /// the table of its base, null for a class with none, its copy where a copy reads a base of the class through the table, else null
+    /// (U12), and the method each <c>virtual</c> slot runs, the base's slots first, so that a base's slot has one place in every derived
+    /// class's table; and of each class's table for an interface, the same four, the class's own table where the class has a base or
+    /// derived classes, else null, then null, since no copy reads an interface's value (U12), then its methods. Emitted after the last
     /// function, when every use is known.
     /// </summary>
     private void EmitTables()
@@ -1020,6 +1400,7 @@ public sealed partial class Emitter
                 compared ? ClassEqual(symbol) : "null",
                 hashed ? ClassHash(symbol) : "null",
                 symbol.Base is { } b ? Table(b) : "null",
+                symbol.Chain.Any(copiedThroughTable.Contains) ? CopyClass(symbol) : "null",
             };
             entries.AddRange(Slots(symbol).Select(slot => slot is FunctionSymbol root ? Instance(Implementation(symbol, root), NoMap) : InterfaceTable(symbol, (InterfaceSymbol)slot)));
             module.Global($"{Table(symbol)} = internal constant [{Number(entries.Count)} x ptr] [{string.Join(", ", entries.Select(e => "ptr " + e))}]");
@@ -1027,6 +1408,27 @@ public sealed partial class Emitter
 
         foreach (var (symbol, face) in interfaceTabled)
         {
+            if (symbol.IsActor)
+            {
+                // U1: an actor's table for the interface: its block's release and weak release, the equality and the hash of its reference
+                // (I4 (a), chosen 2026-11-27, comment 7215317481; assumed: the mechanism), null for the link a class's arm reads, which so answers false for an actor's table (`ClassArm`,
+                // `Descends`), an arm of another interface finding the actor's table by `FaceArm`'s search of the implementers, and null
+                // for the copy, since `CrossingOf` refuses every value of an interface, which no word makes cross, so that no copy reads
+                // it, as a class's table for an interface holds null there, then a message for each method (`ActorSlot`)
+                List<string> actorEntries =
+                [
+                    ReleaseActorBox(),
+                    ReleaseWeakActorBox(),
+                    comparedThroughInterface.Contains(face) ? ActorBoxEqual() : "null",
+                    hashedThroughInterface.Contains(face) ? ActorBoxHash() : "null",
+                    "null",
+                    "null",
+                    .. face.Methods.Select(method => ActorSlot(symbol, face, method)),
+                ];
+                module.Global($"{InterfaceTable(symbol, face)} = internal constant [{Number(actorEntries.Count)} x ptr] [{string.Join(", ", actorEntries.Select(e => "ptr " + e))}]");
+                continue;
+            }
+
             var entries = new List<string>
             {
                 ReleaseInstance(symbol),
@@ -1034,6 +1436,7 @@ public sealed partial class Emitter
                 comparedThroughInterface.Contains(face) ? ClassEqual(symbol) : "null",
                 hashedThroughInterface.Contains(face) ? ClassHash(symbol) : "null",
                 Related(symbol) ? Table(symbol) : "null",
+                "null", // U12: no copy reads an interface's value, which no word makes cross
             };
             entries.AddRange(face.Methods.Select(method => InterfaceSlot(symbol, face, method)));
             module.Global($"{InterfaceTable(symbol, face)} = internal constant [{Number(entries.Count)} x ptr] [{string.Join(", ", entries.Select(e => "ptr " + e))}]");
@@ -1041,19 +1444,14 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// The end of an instance whose last strong count was let go of: its fields let go of in their order, as Rust drops them, and then
-    /// the weak count all the strong ones held, whose last frees the block, as Rust's <c>Rc</c> and <c>Weak</c> do (section 3).
+    /// The end of an instance whose last strong count was let go of: its fields let go of in their order, as Rust drops them, those
+    /// that put a value on a work list in the reverse order, which ends those values in the fields' order (<see cref="ReleaseInOrder"/>),
+    /// and then the weak count all the strong ones held, whose last frees the block, as Rust's <c>Rc</c> and <c>Weak</c> do (section 3).
     /// </summary>
     private string DropInstance(ClassSymbol symbol) => Helper($"drop.class.{symbol.Name}", "void", ["ptr"], () =>
     {
-        for (var i = 0; i < symbol.Fields.Count; i++)
-        {
-            var type = symbol.Fields[i].Type;
-            if (Counted(type))
-            {
-                Release(fn.Value($"load {Ir(type)}, ptr {InstanceFieldPointer(symbol, "%a0", i)}"), type);
-            }
-        }
+        var types = symbol.Fields.Select(f => f.Type).ToList();
+        ReleaseInOrder(types, i => fn.Value($"load {Ir(types[i])}, ptr {InstanceFieldPointer(symbol, "%a0", i)}"));
 
         var block = layout.ClassBlock(symbol);
         var weakCount = fn.Value($"getelementptr {block}, ptr %a0, i32 0, i32 1");
@@ -1074,7 +1472,7 @@ public sealed partial class Emitter
     /// The function that works the lists off: each instance on a class's list, and each block on its family's, is taken off, its
     /// count set back to 0, and ended (<see cref="DropInstance"/>, <see cref="DropBlock"/>), which may put more on the lists, until
     /// every list is empty. Emitted after the last function, when every class whose instances are released and every family whose
-    /// blocks are is known; it calls only the helpers made with them.
+    /// blocks are is known, or a helper holds the lists (<see cref="Hold"/>); it calls only the helpers made with them.
     /// </summary>
     private void EmitDrain()
     {

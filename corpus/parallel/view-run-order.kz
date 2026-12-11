@@ -1,0 +1,19 @@
+// expect: output
+// | 358
+// | 3
+// | 5
+// | 8
+// | 3
+// | 5
+// | true
+// rules: Z10
+
+xs = [3, 5, 8]
+
+// this build runs the bodies one after another on the caller's thread, in the items' order, so that a fold that joins strings gives them in that order, and `Any` ends at the first item its test passes
+print(xs.Parallel().Aggregate("", (acc, x) => "{acc}{x}"))
+xs.Parallel().ForEach(x => print(x))
+print(xs.Parallel().Any(x => {
+    print(x)
+    return x > 4
+}))

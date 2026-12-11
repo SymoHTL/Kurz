@@ -112,6 +112,11 @@ public sealed partial class Checker
             {
                 return bound;
             }
+
+            if (f.Folding?.GetValueOrDefault(name) is { } folded)
+            {
+                return folded; // J12, D16: a field's constant, as a copy binds a constant parameter's (T35)
+            }
         }
 
         return null;
@@ -132,15 +137,37 @@ public sealed partial class Checker
     }
 
     /// <summary><c>T.Kind</c> in a copy: the value of <c>TypeKind</c> for the type the copy binds to <c>T</c>, a constant.</summary>
-    private Typed? KindOfCopy(string name, string member)
+    private Typed? KindOfCopy(string name, string member, int line)
     {
         if (member != "Kind" || TypeParameter(name) is not null || BoundType(name) is not { } bound)
         {
             return null;
         }
 
+        if (KindOfInterface(name, member, bound, line))
+        {
+            return Typed.Error;
+        }
+
         var kinds = enums["TypeKind"];
         return new Typed(new EnumType(kinds), new EnumConstant(kinds.IndexOf(KindOf(bound))));
+    }
+
+    /// <summary>
+    /// T33 with T19: an interface type, which a value whose type is the interface gives a type parameter (Q11 of issue 605), is of no
+    /// kind T33 names, so <c>T.Kind</c>, a loop over <c>T.Fields</c> and <c>T.Make</c> in a copy that binds one are <c>not supported</c>,
+    /// with a text that names the interface *(assumed: a reading of the build, proposed with this record and not put to the owner)*;
+    /// a copy for a type parameter without a limit takes it as well.
+    /// </summary>
+    private bool KindOfInterface(string name, string member, KurzType bound, int line)
+    {
+        if (bound is not InterfaceType face)
+        {
+            return false;
+        }
+
+        NotSupported(line, $"`{name}.{member}` where `{name}` is the interface type `{face.Symbol.Name}`, whose kind T33 does not name (T33)");
+        return true;
     }
 
     /// <summary>The name of the value of <c>TypeKind</c> for a type (T33; section 4, assumed with "Kinds + parts"). No copy binds <c>void</c>, which has none: it is
@@ -153,8 +180,8 @@ public sealed partial class Checker
         UnionType u when u.Cases.Any(c => c is NullType) => "Nullable",
         UnionType => "Union",
         DataType => "Data",
-        EnumType => "Enum",
-        ClassType or HandleType or HasherType => "Class",
+        EnumType or FlagsType => "Enum", // a flags type as C#'s `[Flags]` enum (T33, section 4, the owner, 2026-11-11, issue 452, "All as built")
+        ClassType or HandleType or HasherType or CommandType or ChildProcessType => "Class", // a file, a socket, a hasher, a command and a child (T33)
         FunctionType or CFunctionType => "Function",
         PointerType => "Pointer",
         _ => throw new InvalidOperationException($"`{type.Text}` has no kind of type"),
@@ -222,7 +249,7 @@ public sealed partial class Checker
     private void ReadForCycles(FunctionSymbol f)
     {
         checking = f;
-        Push();
+        Push(drops: true);
         CheckFunctionBody(f);
         Pop(commit: false);
         checking = null;
@@ -575,7 +602,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// T33: <c>for f in T.Fields</c> in a copy, unrolled: its body is checked once for each field of the primary constructor of the
-    /// <c>data</c> type the copy binds to <c>T</c> (D14), in the order of their declaration, each pass a copy of the body's syntax in which
+    /// <c>data</c> type the copy binds to <c>T</c> (D14), then for each <c>pub</c> field of its body (D16), in the order of their
+    /// declaration, each pass a copy of the body's syntax in which
     /// <c>f.Get(value)</c> reads <c>(value).Field</c> (section 4, assumed with "for f in T.Fields"); <c>f.Name</c> is a constant
     /// <c>string</c> there and <c>f.Type</c> the field's type. Where the copy binds a type of another kind, the loop is
     /// <c>kind-not-read</c> (section 4, assumed with "Fixed compile error"). A <c>break</c> and a <c>continue</c> of the loop are
@@ -596,6 +624,12 @@ public sealed partial class Checker
             return true;
         }
 
+        if (KindOfInterface(n.Name, "Fields", bound, f.Collection.Line))
+        {
+            CountNamesRead(f.Body);
+            return true;
+        }
+
         if (bound is not DataType walked)
         {
             var outermost = copy.Outermost;
@@ -609,7 +643,7 @@ public sealed partial class Checker
 
         var passes = new List<Block>();
         var redeclared = Redeclares(f.Variable, f.VariableLine); // V9: the loop's name, once, whatever the count of fields
-        foreach (var field in walked.Symbol.Fields)
+        foreach (var field in walked.Symbol.Fields.Where(f => f.IsPub)) // the primary constructor's, then the `pub` fields of the body (section 4, the owner, 2026-11-01, "Readable ones")
         {
             var pass = new FieldPass(f.Variable, n.Name, walked, field, SubstituteData(walked, field.Type));
             var body = SyntaxCopy.Copy(f.Body, (e, copyOf) => FieldGet(e, copyOf, pass), KeepOrigin);
@@ -626,7 +660,7 @@ public sealed partial class Checker
 
             passVariables[frame.Scope.Variables[f.Variable]] = pass;
             activePasses.Add(pass);
-            frame.Loops.Add(new LoopExits { Unrolled = true });
+            frame.Loops.Add(new LoopExits { Unrolled = true, Label = f.Label }); // C12: its label, which a jump in its body names
             frame.LoopDepth++;
             CheckBlock(body);
             frame.LoopDepth--;
@@ -678,6 +712,11 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
+        if (KindOfInterface(n.Name, "Make", bound, c.Line))
+        {
+            return Typed.Error;
+        }
+
         if (bound is not DataType made)
         {
             var outermost = copy.Outermost;
@@ -685,6 +724,13 @@ public sealed partial class Checker
                 ErrorIds.KindNotRead,
                 outermost.Origin.Line,
                 $"`{outermost.Symbol.Name}`: {Named(copy, bound)} is of the kind `TypeKind.{KindOf(bound)}`, and `{n.Name}.Make` in `{copy.Original.Name}` makes a value of a `data` type alone (T33)");
+            return Typed.Error;
+        }
+
+        if (made.Symbol.IsClosed)
+        {
+            ClosedMade(made.Symbol.Name, true, null, c.Line); // K21: a copy for a `closed` type makes a value of it no more than its name does
+            CountNamesRead(new ExpressionStatement(body.Line, body));
             return Typed.Error;
         }
 
@@ -696,12 +742,12 @@ public sealed partial class Checker
         }
 
         var arguments = new List<Argument>();
-        foreach (var field in made.Symbol.Fields)
+        foreach (var field in made.Symbol.ConstructorFields) // the primary constructor's alone: the body computes its own (section 4, the owner, 2026-11-01, "Readable ones")
         {
             var pass = new FieldPass(parameter.Name, n.Name, made, field, SubstituteData(made, field.Type));
             var argument = SyntaxCopy.Copy(body, (e, copyOf) => FieldGet(e, copyOf, pass), KeepOrigin);
             madeArguments[argument] = (pass, parameter);
-            arguments.Add(new Argument(argument.Line, null, false, argument));
+            arguments.Add(new Argument(argument.Line, null, ArgumentWord.None, argument));
         }
 
         var construction = new CallExpression(c.Line, new NameExpression(n.Line, made.Symbol.Name), [], arguments);

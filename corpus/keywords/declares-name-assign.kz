@@ -1,0 +1,17 @@
+// expect: error assign-immutable at 13
+// allow: keywords
+// rules: J17
+
+keyword table <name n> from <int start> {
+    int n = start
+}
+
+table users from 1
+
+// `users` is visible, so this line assigns it, and nothing assigns a declared name
+void Reset() {
+    users = 0
+}
+
+Reset()
+print(users)

@@ -1,0 +1,11 @@
+// expect: error label-shares-name at 7
+// rules: C12
+
+// a label that shares its name with a variable in scope is refused at the label (C12, the owner's Q7b): were it allowed,
+// `break n - 1` could give the loop `n` the value -1 or give it the variable's value less one
+n = 4
+x = n: loop {
+    break n - 1
+}
+print(x)
+print(n)

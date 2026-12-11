@@ -1,0 +1,13 @@
+// expect: error keyword-no-match at 11
+// allow: keywords
+// rules: J3
+
+keyword at "[" <int i> "]" <block body> {
+    print(i * 2)
+    body
+}
+
+// the use writes the token `[` in quotes, a string, where the pattern's quoted token stands for `[` written bare
+at "[" 3 "]" {
+    print("x")
+}

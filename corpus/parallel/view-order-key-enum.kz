@@ -1,0 +1,9 @@
+// expect: error enum-number at 8
+// rules: Z11
+
+// a view's `OrderBy` orders by a key's numbers where the key is an enum, and `Color` numbers none of its values
+enum Color { Red, Green }
+
+xs = [1, 2]
+ys = xs.Parallel().OrderBy(x => Color.Red).ToList()
+print(ys.Count)

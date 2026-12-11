@@ -123,9 +123,23 @@ public sealed record DataType(DataSymbol Symbol, IReadOnlyList<KurzType> TypeArg
 /// <summary>A <c>class</c> (K1): a reference to a counted instance with identity (K3), one type per declaration.</summary>
 public sealed record ClassType(ClassSymbol Symbol) : KurzType
 {
-    public override string Text => Symbol.Name;
+    public override string Text => Types.ClassText(Symbol);
 
     public bool Equals(ClassType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
+
+    public override int GetHashCode() => Symbol.Name.GetHashCode(StringComparison.Ordinal);
+}
+
+/// <summary>
+/// U1, U4: a reference to an actor, which <c>spawn</c> gives (U2): a call of a <c>pub</c> method through it is a message (U4, U6), and
+/// nothing outside the actor reaches its fields (U8). Its <see cref="Symbol"/> is the actor's state, a class's body, whose instance
+/// is <c>this</c> inside its methods and a <see cref="ClassType"/> there.
+/// </summary>
+public sealed record ActorType(ClassSymbol Symbol) : KurzType
+{
+    public override string Text => Types.ClassText(Symbol);
+
+    public bool Equals(ActorType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
 
     public override int GetHashCode() => Symbol.Name.GetHashCode(StringComparison.Ordinal);
 }
@@ -156,6 +170,16 @@ public sealed record EnumType(EnumSymbol Symbol) : KurzType
     public override string Text => Symbol.Name;
 
     public bool Equals(EnumType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
+
+    public override int GetHashCode() => Symbol.Name.GetHashCode(StringComparison.Ordinal);
+}
+
+/// <summary>A <c>flags</c> type (D13), one type per declaration, whose value is a set of its names, held as the bits of an <c>int</c>.</summary>
+public sealed record FlagsType(FlagsSymbol Symbol) : KurzType
+{
+    public override string Text => Symbol.Name;
+
+    public bool Equals(FlagsType? other) => other is not null && ReferenceEquals(Symbol, other.Symbol);
 
     public override int GetHashCode() => Symbol.Name.GetHashCode(StringComparison.Ordinal);
 }
@@ -197,32 +221,72 @@ public sealed record HasherType(Hasher Kind) : KurzType
 }
 
 /// <summary>
+/// A command (S17): a program to run with its arguments, its working directory, the changes of its environment and its streams, each
+/// member giving a new command (section 12, the owner, 2026-11-01, "Chain, each step a new value"), laid out as a list of strings (the
+/// emitter's choice): the program, then three strings for each member in the order of the calls. It has no text and no <c>==</c> (S17,
+/// assumed), as a file has none.
+/// </summary>
+public sealed record CommandType : KurzType
+{
+    public override string Text => "Command";
+}
+
+/// <summary>
+/// A child beside the program (S19), which a command's <c>Spawn()</c> gives: held by every copy of the value, as a file is (S5), its
+/// pipes <c>File</c> values of their own, and let go of with neither a wait nor a kill (S19). It has no text and no <c>==</c>, as a
+/// file has none.
+/// </summary>
+public sealed record ChildProcessType : KurzType
+{
+    public override string Text => "ChildProcess";
+}
+
+/// <summary>
+/// Z9: the parallel view <c>xs.Parallel()</c> of a list of <paramref name="Element"/>, and what its <c>Select</c>, <c>Where</c> and
+/// <c>OrderBy</c> give: a chain consumed by its read (section 6, "What a view gives"). It stands only before a member of the view and as
+/// the collection of a <c>for</c> loop (Z10), so that no variable, field, argument or result holds one.
+/// </summary>
+public sealed record ParallelViewType(KurzType Element) : KurzType
+{
+    public override string Text => $"parallel view of {Element.Text}";
+}
+
+/// <summary>
 /// A union (D9). The cases are flat and distinct, in the order written; the first is the success
 /// case of a result (O1). Two unions are one type when they have the same first case and the same
 /// other cases, in whatever order (D9, the owner, 2026-10-21): <c>List&lt;A | B | C&gt;</c> and
 /// <c>List&lt;A | C | B&gt;</c> are one type, and <c>List&lt;int | string&gt;</c> and
 /// <c>List&lt;string | int&gt;</c> two. A value of one union stands where another is required when
 /// its first case goes to the first case and each other case to one case after the first (D9 with O1,
-/// <see cref="Types.Assignable"/>).
+/// <see cref="Types.Assignable"/>). <paramref name="Named"/> is the symbol of a named union (D22, <see cref="UnionSymbol"/>),
+/// whose cases are its symbol's and which is one type by its name alone, one value and one case of a
+/// union that lists it (D23); null for a union written with <c>|</c>.
 /// </summary>
-public sealed record UnionType(IReadOnlyList<KurzType> Cases) : KurzType
+public sealed record UnionType(IReadOnlyList<KurzType> Cases, UnionSymbol? Named = null) : KurzType
 {
-    /// <summary>A nullable type is written with its <c>?</c>, <c>string?</c> (N1); any other union with its cases.</summary>
-    public override string Text => Types.NonNull(this) is { } inner
-        ? (inner is FunctionType or CFunctionType or UnionType ? "(" + inner.Text + ")?" : inner.Text + "?")
-        : string.Join(" | ", Cases.Select(c => c is FunctionType or UnionType or CFunctionType ? "(" + c.Text + ")" : c.Text));
+    /// <summary>A named union is written with its name (D22); a nullable type with its <c>?</c>, <c>string?</c> (N1); any other union with its cases.</summary>
+    public override string Text => Named is { } named ? named.Name : Types.NonNull(this) is { } inner
+        ? (inner is FunctionType or CFunctionType or UnionType { Named: null } ? "(" + inner.Text + ")?" : inner.Text + "?")
+        : string.Join(" | ", Cases.Select(c => c is FunctionType or UnionType { Named: null } or CFunctionType ? "(" + c.Text + ")" : c.Text));
 
     public bool Equals(UnionType? other) => other is not null && Types.Same(this, other);
 
-    public override int GetHashCode() => HashCode.Combine(Cases[0], Cases.Count);
+    public override int GetHashCode() => Named is { } named ? HashCode.Combine(nameof(UnionType), named.Name) : HashCode.Combine(Cases[0], Cases.Count);
 }
 
-/// <summary>The type of a function value (F11): <c>(int) => bool</c>.</summary>
-public sealed record FunctionType(IReadOnlyList<KurzType> Parameters, KurzType Result) : KurzType
+/// <summary>
+/// The type of a function value (F11): <c>(int) => bool</c>, with <c>move</c> on a parameter the function may send where
+/// <paramref name="Moves"/> says so, <c>(move Cart) => void</c> (U12; section 6, a parameter written <c>move</c>); null where no
+/// parameter has it.
+/// </summary>
+public sealed record FunctionType(IReadOnlyList<KurzType> Parameters, KurzType Result, IReadOnlyList<bool>? Moves = null) : KurzType
 {
-    public override string Text => $"({string.Join(", ", Parameters.Select(p => p.Text))}) => {(Result is UnionType ? "(" + Result.Text + ")" : Result.Text)}";
+    public override string Text => $"({string.Join(", ", Parameters.Select((p, i) => (MovesAt(i) ? "move " : "") + p.Text))}) => {(Result is UnionType { Named: null } ? "(" + Result.Text + ")" : Result.Text)}";
 
-    public bool Equals(FunctionType? other) => other is not null && Types.AllSame(Parameters, other.Parameters) && Types.Same(Result, other.Result);
+    /// <summary>U12: whether the parameter at <paramref name="index"/> is written <c>move</c>.</summary>
+    public bool MovesAt(int index) => Moves is { } moves && index < moves.Count && moves[index];
+
+    public bool Equals(FunctionType? other) => other is not null && Types.AllSame(Parameters, other.Parameters) && Types.Same(Result, other.Result) && Types.SameMoves(this, other);
 
     public override int GetHashCode() => HashCode.Combine(Parameters.Count, Result);
 }
@@ -265,6 +329,39 @@ public sealed record VectorType(KurzType Lane, int Bits) : KurzType
     public bool Equals(VectorType? other) => other is not null && Bits == other.Bits && Types.Same(Lane, other.Lane);
 
     public override int GetHashCode() => HashCode.Combine(nameof(VectorType), Lane, Bits);
+}
+
+/// <summary>The atomic types of R19, each Rust's type of <c>core::sync::atomic</c> for the word it views.</summary>
+public enum Atomic
+{
+    Bool,
+    Int,
+    Long,
+    Ptr,
+}
+
+/// <summary>
+/// <c>AtomicBool</c>, <c>AtomicInt</c>, <c>AtomicLong</c> or <c>AtomicPtr&lt;T&gt;</c> (R19): a view of a word through a pointer, as
+/// Rust's <c>AtomicI64::from_ptr</c> gives one (design record, section 6, the owner, 2026-11-17, #519, comment 6946657505, answer 1,
+/// "Rust's set"), laid out as the pointer it holds; <paramref name="Pointee"/> is the <c>T</c> of <c>AtomicPtr&lt;T&gt;</c>, whose word
+/// is a <c>T*</c>, and null for the others.
+/// </summary>
+public sealed record AtomicType(Atomic Kind, KurzType? Pointee = null) : KurzType
+{
+    public override string Text => Kind == Atomic.Ptr ? $"AtomicPtr<{Pointee!.Text}>" : "Atomic" + Kind;
+
+    /// <summary>The type of the word the view reads and writes: a <c>bool</c>, an <c>int</c>, a <c>long</c> or a <c>T*</c>.</summary>
+    public KurzType Word => Kind switch
+    {
+        Atomic.Bool => Types.Bool,
+        Atomic.Int => Types.Int,
+        Atomic.Long => Types.Long,
+        _ => new PointerType(Pointee!),
+    };
+
+    public bool Equals(AtomicType? other) => other is not null && Kind == other.Kind && (Kind != Atomic.Ptr || Types.Same(Pointee!, other.Pointee!));
+
+    public override int GetHashCode() => HashCode.Combine(nameof(AtomicType), Kind);
 }
 
 /// <summary>A type parameter inside the generic function or type that declares it (T19).</summary>
@@ -337,6 +434,8 @@ public static class Types
     public static readonly HandleType File = new(Handle.File);
     public static readonly HandleType TcpListener = new(Handle.TcpListener);
     public static readonly HandleType TcpStream = new(Handle.TcpStream);
+    public static readonly CommandType Command = new();
+    public static readonly ChildProcessType ChildProcess = new();
 
     /// <summary>The built-in types by the names L19 reserves.</summary>
     public static readonly IReadOnlyDictionary<string, PrimitiveType> ByName = new Dictionary<string, PrimitiveType>(StringComparer.Ordinal)
@@ -364,7 +463,7 @@ public static class Types
     /// </summary>
     public static KurzType? NonNull(KurzType type)
     {
-        if (type is not UnionType u || !u.Cases.Skip(1).Any(c => c is NullType))
+        if (type is not UnionType { Named: null } u || !u.Cases.Skip(1).Any(c => c is NullType))
         {
             return null;
         }
@@ -380,11 +479,12 @@ public static class Types
     /// like a variable", a constructor's field, "Keep, as any parameter", a list literal's items, "Keep, as the item type", and a
     /// written union that holds a type parameter, "Keep, infer T = int"; at the other places the reading section 5 marks as assumed), or any union while that result is not read yet; a <c>T?</c> of one type is no list of cases (N8),
     /// and a union that names none of the call's other cases, <c>int | string</c> for an <c>int | NotFound</c> call, is a type the
-    /// success converts to (D9), so the call stands for its success there, as for any other such type. The one test of every place
-    /// that keeps a call's cases.
+    /// success converts to (D9), so the call stands for its success there, as for any other such type. A named union as the whole is
+    /// one value and no list of cases (D23), so a written type keeps none of its cases. The one test of every place that keeps a call's
+    /// cases.
     /// </summary>
     public static bool KeepsCases(KurzType? written, KurzType? whole = null) =>
-        written is UnionType && (NonNull(written) ?? written) is UnionType kept
+        written is UnionType { Named: null } && (NonNull(written) ?? written) is UnionType { Named: null } kept && whole is not UnionType { Named: not null }
         && (whole is not UnionType u || u.Cases.Skip(1).Any(c => kept.Cases.Any(w => Same(w, c))));
 
     /// <summary>
@@ -399,7 +499,7 @@ public static class Types
     /// that is nullable already, that type (section 4, "Flatten, as C#").
     /// </summary>
     public static UnionType Nullable(KurzType inner) =>
-        NonNull(inner) is not null ? (UnionType)inner : new(inner is UnionType u ? [.. u.Cases, Null] : [inner, Null]);
+        NonNull(inner) is not null ? (UnionType)inner : new(inner is UnionType { Named: null } u ? [.. u.Cases, Null] : [inner, Null]);
 
     public static bool IsInteger(KurzType type) => type is PrimitiveType { Kind: <= Primitive.ULong };
 
@@ -494,17 +594,24 @@ public static class Types
             (MapType x, MapType y) => Same(x.Key, y.Key) && Same(x.Value, y.Value),
             (DataType x, DataType y) => ReferenceEquals(x.Symbol, y.Symbol) && AllSame(x.TypeArguments, y.TypeArguments),
             (EnumType x, EnumType y) => ReferenceEquals(x.Symbol, y.Symbol),
+            (FlagsType x, FlagsType y) => ReferenceEquals(x.Symbol, y.Symbol),
             (ClassType x, ClassType y) => ReferenceEquals(x.Symbol, y.Symbol),
+            (ActorType x, ActorType y) => ReferenceEquals(x.Symbol, y.Symbol), // U1
             (InterfaceType x, InterfaceType y) => ReferenceEquals(x.Symbol, y.Symbol),
             (WeakRefType x, WeakRefType y) => ReferenceEquals(x.Target.Symbol, y.Target.Symbol),
             (HandleType x, HandleType y) => x.Kind == y.Kind,
             (HasherType x, HasherType y) => x.Kind == y.Kind,
+            (CommandType, CommandType) => true,
+            (ChildProcessType, ChildProcessType) => true,
+            (UnionType { Named: not null } x, UnionType y) => ReferenceEquals(x.Named, y.Named), // D23: a named union is the same type by its name alone
+            (UnionType, UnionType { Named: not null }) => false,
             (UnionType x, UnionType y) => x.Cases.Count == y.Cases.Count && Same(x.Cases[0], y.Cases[0]) && x.Cases.Skip(1).All(c => y.Cases.Skip(1).Any(d => Same(c, d))),
-            (FunctionType x, FunctionType y) => AllSame(x.Parameters, y.Parameters) && Same(x.Result, y.Result),
+            (FunctionType x, FunctionType y) => AllSame(x.Parameters, y.Parameters) && Same(x.Result, y.Result) && SameMoves(x, y),
             (PointerType x, PointerType y) => Same(x.Pointee, y.Pointee),
             (CFunctionType x, CFunctionType y) => AllSame(x.Parameters, y.Parameters) && Same(x.Result, y.Result),
             (TypeParameterType x, TypeParameterType y) => ReferenceEquals(x.Symbol, y.Symbol),
             (VectorType x, VectorType y) => x.Bits == y.Bits && Same(x.Lane, y.Lane),
+            (AtomicType x, AtomicType y) => x.Kind == y.Kind && (x.Kind != Atomic.Ptr || Same(x.Pointee!, y.Pointee!)), // R19
             _ => false,
         };
     }
@@ -514,6 +621,14 @@ public static class Types
 
     /// <summary>R18: the width of a lane of the type in bits.</summary>
     public static int LaneBits(KurzType lane) => lane is PrimitiveType { Kind: Primitive.Float } ? 32 : lane is PrimitiveType { Kind: Primitive.Double } ? 64 : Width(lane);
+
+    /// <summary>U12: whether two function types write <c>move</c> on the same parameters.</summary>
+    public static bool SameMoves(FunctionType a, FunctionType b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        return Enumerable.Range(0, Math.Max(a.Parameters.Count, b.Parameters.Count)).All(i => a.MovesAt(i) == b.MovesAt(i));
+    }
 
     public static bool AllSame(IReadOnlyList<KurzType> a, IReadOnlyList<KurzType> b)
     {
@@ -533,7 +648,7 @@ public static class Types
         var flat = new List<KurzType>();
         foreach (var c in cases)
         {
-            foreach (var one in c is UnionType u ? u.Cases : [c])
+            foreach (var one in c is UnionType { Named: null } u ? u.Cases : [c]) // D23: a named union stays one case (Q9 of the product pass of issue 720, comment 7373853594, assumed)
             {
                 if (!flat.Any(f => Same(f, one)))
                 {
@@ -572,19 +687,31 @@ public static class Types
             return true;
         }
 
+        if (from is FunctionType ff && to is FunctionType tf)
+        {
+            // U12: the word goes one way, a parameter without `move` fitting one with it, whose caller's paths end at the call, and a
+            // parameter written `move` fitting none without it, whose callers keep theirs (section 6, the owner, 2026-11-05, issue 156,
+            // comment 6657251688, Q4)
+            return AllSame(ff.Parameters, tf.Parameters) && Same(ff.Result, tf.Result) && Enumerable.Range(0, ff.Parameters.Count).All(i => !ff.MovesAt(i) || tf.MovesAt(i));
+        }
+
         if (to is WeakRefType weak)
         {
             // R3: a `T`, a `T?` or `null` where a `weak T?` stands, and with K6 a weak reference to a class derived from `T`
             return from is NullType || (from is WeakRefType fw && Assignable(fw.Target, weak.Target)) || Assignable(from, Read(weak));
         }
 
-        if (from is UnionType fu)
+        if (from is UnionType { Named: null } fu)
         {
             // D9 with O1 (the owner, 2026-10-21): the first case goes to the first case, the success, and each other case to a case after
             // the first, so that no case becomes a success it was not; one that is a case there goes to it (the owner, 2026-10-21), and that
-            // one that would otherwise go to two is no fit is the record's reading
-            return to is UnionType tu && Assignable(fu.Cases[0], tu.Cases[0]) && fu.Cases.Skip(1).All(c => CasesFor(c, tu.Cases.Skip(1).ToList()).Count == 1);
+            // one that would otherwise go to two is no fit is the record's reading; never into a named union, which takes a value of a
+            // case and no union (D23, the owner, 2026-12-03, issue 720, Q4, "Strictly nominal")
+            return to is UnionType { Named: null } tu && Assignable(fu.Cases[0], tu.Cases[0]) && fu.Cases.Skip(1).All(c => CasesFor(c, tu.Cases.Skip(1).ToList()).Count == 1);
         }
+
+        // D23: a named union is one value, so it stands where it is required and where a union that lists it is required (the case
+        // below), and nowhere its cases are (the owner, 2026-12-03, issue 720, Q4, "Strictly nominal", and Q5, "One value")
 
         if (to is UnionType union)
         {
@@ -617,6 +744,23 @@ public static class Types
         if (from is ClassType ic && to is InterfaceType face)
         {
             return ic.Symbol.Implements(face.Symbol); // K6: an instance of a class that implements the interface where it is required
+        }
+
+        if (from is ActorType ia && to is InterfaceType actorFace)
+        {
+            return ia.Symbol.Implements(actorFace.Symbol); // U1: an actor's reference where an interface it implements is required, whose calls are messages (I1 (a) of #519, comment 7211586386, chosen 2026-11-27, comment 7215317481)
+        }
+
+        if (from is TypeParameterType limited && to is InterfaceType limit)
+        {
+            // T19: a value of a type parameter where an interface among its limits is required, as C# converts it; not one that a type
+            // meets by its text alone (A10), whose value a type without the interface can be; and one that its class limit implements
+            return (limited.Symbol.Limits.Contains(limit.Symbol) && !limit.Symbol.TextOnly) || (limited.Symbol.ClassLimit?.Implements(limit.Symbol) ?? false);
+        }
+
+        if (from is TypeParameterType based && to is ClassType required && based.Symbol.ClassLimit is { } classLimit)
+        {
+            return classLimit.HasBaseOrIs(required.Symbol); // T19, K6: a value of a type parameter where its class limit or a base of it is required
         }
 
         if (from is ListType fl && to is ListType tl)
@@ -805,19 +949,33 @@ public static class Types
                     return arguments.Any(a => a is ErrorType) ? Error : new DataType(d.Symbol, arguments);
                 }
 
+            case ClassType { Symbol: var c } when c.IsGeneric || c.Generic is not null:
+                return SubstituteClass(c, map) is { } made ? new ClassType(made) : Error; // T19: the instance its type arguments give
+            case ActorType { Symbol: var c } when c.IsGeneric || c.Generic is not null:
+                return SubstituteClass(c, map) is { } actor ? new ActorType(actor) : Error;
+            case WeakRefType { Target.Symbol: var c } when c.IsGeneric || c.Generic is not null:
+                return SubstituteClass(c, map) is { } held ? new WeakRefType(new ClassType(held)) : Error;
+            case UnionType { Named: not null }:
+                return type; // D22: the build refuses a named union with type parameters (`not supported`), so one it reads holds none
             case UnionType u:
                 return Union(u.Cases.Select(c => Substitute(c, map)));
             case FunctionType f:
                 {
                     var parameters = f.Parameters.Select(p => Substitute(p, map)).ToList();
                     var result = Substitute(f.Result, map);
-                    return parameters.Any(p => p is ErrorType) || result is ErrorType ? Error : new FunctionType(parameters, result);
+                    return parameters.Any(p => p is ErrorType) || result is ErrorType ? Error : new FunctionType(parameters, result, f.Moves);
                 }
 
             case PointerType p:
                 {
                     var pointee = Substitute(p.Pointee, map);
                     return pointee is ErrorType ? Error : new PointerType(pointee);
+                }
+
+            case AtomicType { Kind: Atomic.Ptr } a:
+                {
+                    var pointee = Substitute(a.Pointee!, map);
+                    return pointee is ErrorType ? Error : new AtomicType(Atomic.Ptr, pointee); // R19
                 }
 
             case CFunctionType f:
@@ -832,6 +990,22 @@ public static class Types
         }
     }
 
+    /// <summary>T19: of a generic class or an instance of one, the instance its type arguments give with <paramref name="map"/>'s put in; null where one becomes the error type (E1).</summary>
+    private static ClassSymbol? SubstituteClass(ClassSymbol c, IReadOnlyDictionary<TypeParameterSymbol, KurzType> map)
+    {
+        var arguments = c.Generic is not null ? c.TypeArguments.Select(a => Substitute(a, map)).ToList()
+            : c.TypeParameters.Select(p => map.TryGetValue(p, out var t) ? t : new TypeParameterType(p)).ToList();
+        return arguments.Any(a => a is ErrorType) ? null : c.Declared.Instance(arguments);
+    }
+
+    /// <summary>T19: the type arguments a type of a class names: an instance's own, a generic class's type parameters; empty for any other class.</summary>
+    public static IEnumerable<KurzType> ClassArguments(ClassSymbol c) =>
+        c.Generic is not null ? c.TypeArguments : c.TypeParameters.Select(p => (KurzType)new TypeParameterType(p));
+
+    /// <summary>T19: the text of a type of a class: its name, with its type parameters for a generic class, <c>Box&lt;T&gt;</c>, as an instance's name holds its type arguments.</summary>
+    public static string ClassText(ClassSymbol c) =>
+        c.IsGeneric ? $"{c.Name}<{string.Join(", ", c.TypeParameters.Select(p => p.Name))}>" : c.Name;
+
     public static bool Mentions(KurzType type, TypeParameterSymbol parameter)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -841,9 +1015,13 @@ public static class Types
             ListType l => Mentions(l.Element, parameter),
             MapType m => Mentions(m.Key, parameter) || Mentions(m.Value, parameter),
             DataType d => d.TypeArguments.Any(a => Mentions(a, parameter)),
+            ClassType c => ClassArguments(c.Symbol).Any(a => Mentions(a, parameter)), // T19
+            ActorType c => ClassArguments(c.Symbol).Any(a => Mentions(a, parameter)),
+            WeakRefType w => ClassArguments(w.Target.Symbol).Any(a => Mentions(a, parameter)),
             UnionType u => u.Cases.Any(c => Mentions(c, parameter)),
             FunctionType f => f.Parameters.Any(p => Mentions(p, parameter)) || Mentions(f.Result, parameter),
             PointerType p => Mentions(p.Pointee, parameter),
+            AtomicType { Pointee: { } pointee } => Mentions(pointee, parameter), // R19
             CFunctionType f => f.Parameters.Any(p => Mentions(p, parameter)) || Mentions(f.Result, parameter),
             _ => false,
         };

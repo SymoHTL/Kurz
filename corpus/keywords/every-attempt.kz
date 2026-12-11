@@ -1,0 +1,33 @@
+// expect: output
+// | ticked
+// rules: J15
+
+// a use in the block of an `attempt` that stands in the top-level code starts a job that the root supervises, as a use beside the
+// `attempt` would, so that the job outlives the block, whose end ends the block's own children (U13): the count is taken once the
+// `attempt` ended, and three more ticks are waited for beyond it, which only a job that outlives the block gives, and the program
+// ends with the job still standing
+actor Count {
+    mut int n = 0
+
+    pub void Add() {
+        n = n + 1
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+attempt {
+    every 10ms {
+        c.Add()
+    }
+} else {
+    Crashed => print("crashed")
+}
+
+ended = c.Get()
+while c.Get() < ended + 3 {
+    Environment.Sleep(5ms)
+}
+
+print("ticked")

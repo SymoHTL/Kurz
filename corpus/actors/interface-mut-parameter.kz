@@ -1,0 +1,13 @@
+// expect: error mut-in-message at 8
+// rules: U1
+
+interface Taker {
+    void Take(mut int n)
+}
+
+actor T : Taker {
+    // the method's `mut` parameter raises nothing at its declaration (U9), and the interface's is refused at the line that names it (U1)
+    pub void Take(mut int n) {
+        n = 1
+    }
+}

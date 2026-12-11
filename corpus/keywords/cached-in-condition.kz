@@ -1,0 +1,16 @@
+// expect: output
+// | two
+// | 2
+// rules: J16
+
+// before the block of an `if` or a `for` `cached` is a name, as `attempt` is there, and the form again inside the header's
+// parentheses and brackets
+cache users<int, int> for 5min
+
+if (cached users[1] { 2 }) == 2 {
+    print("two")
+}
+
+for n in [cached users[1] { 3 }] {
+    print(n)
+}

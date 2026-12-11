@@ -32,7 +32,7 @@ On 2026-11-05 two takes of `main` came out with conflicts that git had already r
   takes a resolution made for another branch without anyone reading it.
 - **The standing approval covers a conflict only of the kinds it names.** The over-red rule of
   `CLAUDE.md` names them, and it is their definition; each came with an answer of the owner's on
-  issue 39, the last on pull request 385:
+  issue 39, but the one of 2026-11-09, which is on pull request 385:
   - text whose two sides changed different words, every word kept (2026-11-06, comment
     6680237539);
   - the floor of `RunTests` (2026-11-06, comment 6680659012), held to the bound the rule sets:
@@ -46,7 +46,13 @@ On 2026-11-05 two takes of `main` came out with conflicts that git had already r
     comment 6710283110);
   - the numbers `tools/quality_evidence.py` generates in `guides/quality-bar-evidence.md`, nothing
     else of that file, resolved by that tool on the merged tree with the gate `knowledge` green
-    (2026-11-09, pull request 385, comment 6735260898).
+    (2026-11-09, pull request 385, comment 6735260898);
+  - a chain of calls or a list whose two sides added or removed different whole lines at its
+    end alone, the line that was last or lines next to it, and none elsewhere, and changed no other
+    line but by its end mark,
+    taken off the line that was last or put on the line that became last, every added line kept,
+    every removed one dropped, the end mark on the line that ends up last and on no other
+    (2026-11-11, comment 6792362885, on the take of pull request 460).
 
   A conflict that rerere resolved is still a conflict, read as any other.
 

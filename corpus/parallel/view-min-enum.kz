@@ -1,0 +1,9 @@
+// expect: error enum-number at 8
+// rules: Z9
+
+// a view's `Min` compares an enum's values by their numbers, as a list's does, and `Color` numbers none of its values
+enum Color { Red, Green }
+
+xs = [Color.Red, Color.Green]
+m = xs.Parallel().Min()
+print(m)

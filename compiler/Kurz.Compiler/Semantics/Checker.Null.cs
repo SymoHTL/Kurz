@@ -18,8 +18,43 @@ internal sealed class LoopExits
 
     public List<ImmutableHashSet<NullPath>> Continues { get; } = [];
 
+    /// <summary>U12: the moves at each <c>break</c> and <c>continue</c> of <see cref="Breaks"/> and <see cref="Continues"/>, in their order.</summary>
+    public List<MoveState> BreakMoves { get; } = [];
+
+    public List<MoveState> ContinueMoves { get; } = [];
+
     /// <summary>T33: a loop over <c>T.Fields</c>, unrolled into a pass for each field, whose <c>break</c> and <c>continue</c> are <c>not supported</c>.</summary>
     public bool Unrolled { get; init; }
+
+    /// <summary>C11: a <c>loop</c>, the one loop whose <c>break</c> takes a value.</summary>
+    public bool Valued { get; init; }
+
+    /// <summary>C12: the label the loop carries, which a <c>break</c> or a <c>continue</c> inside it names; null without one.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>C11: the type written or expected around a <c>loop</c> used as a value, which each <c>break</c>'s value fits.</summary>
+    public KurzType? Expected { get; init; }
+
+    /// <summary>
+    /// C11: a <c>loop</c> used as a statement, which drops its value, so that a <c>break</c> whose value is a call, an <c>attempt</c> or an
+    /// <c>else</c> after one, with a <c>void</c> success, gives none.
+    /// </summary>
+    public bool Dropped { get; init; }
+
+    /// <summary>C11: the type and the line of each <c>break v</c> of a <c>loop</c>, in their order.</summary>
+    public List<(KurzType Type, int Line)> Values { get; } = [];
+
+    /// <summary>C11: the line of each <c>break</c> with no value of a <c>loop</c>.</summary>
+    public List<int> Bare { get; } = [];
+
+    /// <summary>C11: the value of each <c>break v</c> of <see cref="Values"/>, in their order.</summary>
+    public List<Expression> Given { get; } = [];
+
+    /// <summary>C11: a <c>break v</c> of the <c>loop</c> whose value was reported, so that the loop reports nothing more of its value (E1).</summary>
+    public bool Reported { get; set; }
+
+    /// <summary>U12, C11: the regions of the values of a <c>loop</c>'s breaks, which its value joins, as a <c>match</c>'s value joins its arms'.</summary>
+    public ImmutableHashSet<int> Regions { get; set; } = [];
 }
 
 /// <summary>
@@ -35,6 +70,12 @@ public sealed partial class Checker
 {
     // N5: the type of each member, and of each item of `?[`, of a chain before the chain makes it nullable, which the next member of the chain reads
     private readonly Dictionary<Expression, KurzType> chainMembers = new(ReferenceEqualityComparer.Instance);
+
+    // N5: the value each call after `?.` or `?[` is called on, of the type the chain makes nullable; each such call by the call it is
+    // read as, with its member and the calls read before its arguments; and those of them that write the place their chain names
+    private readonly Dictionary<ChainValue, Typed> chainValues = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<CallExpression, (CallExpression Chain, MemberAccess Member, int Calls)> chainCalls = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<CallExpression> placeCalls = new(ReferenceEqualityComparer.Instance);
 
     // N3, N7: what was known after the right side of each `&&` and `||`, which a path the left side showed must still be in
     private readonly Dictionary<BinaryExpression, ImmutableHashSet<NullPath>> afterRight = new(ReferenceEqualityComparer.Instance);
@@ -301,15 +342,28 @@ public sealed partial class Checker
     /// own that can be reached, as the end point of C#'s <c>while (true)</c> is reached only through one (F3), and the same constant decides
     /// both; the body of one whose condition is the constant <c>false</c> is never reached, as in C#.
     /// </summary>
-    private bool CheckLoop(Expression? condition, Block body)
+    private bool CheckLoop(Expression? condition, Block body, Action? round = null, string? label = null) => CheckLoop(condition, body, round, endless: false, expected: null, out _, label: label);
+
+    /// <summary>
+    /// <see cref="CheckLoop(Expression?, Block, Action?, string?)"/>, and for a <c>loop</c> (C11, <paramref name="endless"/>), which has no
+    /// condition and ends only through a <c>break</c> of its own that can be reached, as a <c>while true</c> does; <paramref name="final"/>
+    /// is what the reading that stands found at its <c>break</c>s, their values among them; <paramref name="label"/> is the label the loop
+    /// carries (C12), whose <c>break</c>s and <c>continue</c>s inside loops within it count as its own.
+    /// </summary>
+    private bool CheckLoop(Expression? condition, Block body, Action? round, bool endless, KurzType? expected, out LoopExits final, bool dropped = false, string? label = null)
     {
         var head = frame.Known;
+        var before = frame.Moves; // U12: a round starts with what the rounds before it may have moved, which a read meets as moved in an earlier round
+        var headMoves = before;
         while (true)
         {
             var variables = declared.Count;
             frame.Known = head;
+            frame.Moves = headMoves;
+            round?.Invoke();
             Push();
             var tested = head;
+            var testedMoves = frame.Moves;
             var (whenTrue, whenFalse) = (ImmutableHashSet<NullPath>.Empty, ImmutableHashSet<NullPath>.Empty);
             bool? constant = null;
             if (condition is not null)
@@ -318,10 +372,11 @@ public sealed partial class Checker
                 CheckCondition(condition);
                 constant = ConstantCondition(condition);
                 tested = frame.Known; // what the condition's `mut` arguments changed, while the head stays what a round comes back to
+                testedMoves = frame.Moves;
                 (whenTrue, whenFalse) = ConditionTests(condition, calls);
             }
 
-            var exits = new LoopExits();
+            var exits = new LoopExits { Valued = endless, Expected = expected, Dropped = dropped, Label = label };
             frame.Loops.Add(exits);
             frame.Known = tested.Union(whenTrue);
             frame.LoopDepth++;
@@ -332,24 +387,32 @@ public sealed partial class Checker
             frame.LoopDepth--;
             frame.Loops.RemoveAt(frame.Loops.Count - 1);
             var rounds = exits.Continues.ToList();
+            var movesRounds = exits.ContinueMoves.ToList();
             if (flow == Flow.Completes && constant != false)
             {
                 rounds.Add(frame.Known);
+                movesRounds.Add(frame.Moves);
             }
 
             var next = head.Intersect(Join(rounds, head));
-            if (next.Count == head.Count)
+            var fresh = declared.Skip(variables).ToList(); // a variable declared in the body is new each round
+            var nextMoves = headMoves.Union(MoveState.Join(movesRounds, headMoves).Without(fresh).Rounds(before, earlier: true));
+            if (next.Count == head.Count && nextMoves.Same(headMoves))
             {
                 Pop(commit: true);
-                var forever = constant == true;
+                final = exits;
+                var forever = endless || constant == true;
                 var leaves = forever ? exits.Breaks : exits.Breaks.Prepend(tested.Union(whenFalse));
                 frame.Known = Join(leaves, tested);
+                var movesLeaving = forever ? exits.BreakMoves : exits.BreakMoves.Prepend(testedMoves);
+                frame.Moves = MoveState.Join(movesLeaving, testedMoves).Without(fresh).Rounds(before, earlier: false);
                 return !forever || exits.Breaks.Count > 0;
             }
 
             Pop(commit: false);
             declared.RemoveRange(variables, declared.Count - variables); // the variables of a reading that does not stand
             head = next;
+            headMoves = nextMoves;
         }
     }
 
@@ -404,8 +467,116 @@ public sealed partial class Checker
         return Typed.Error;
     }
 
-    /// <summary>N5: whether the member is read in a chain of <c>?.</c> or <c>?[</c>: the chain goes on through members until a parenthesis ends it.</summary>
-    private static bool InChain(Expression e) => e is IndexExpression { Conditional: true } || (e is MemberAccess m && (m.Conditional || InChain(m.Target)));
+    /// <summary>
+    /// T40: <c>c ? a : b</c> is <c>a</c> where the condition holds and <c>b</c> where it does not, as in C# (section 4, the owner,
+    /// 2026-11-29, issue 626, comment 7253279344, Q1). The condition is a <c>bool</c> (C3); each side runs on its branch alone, read
+    /// with what the condition shows there (N3, R18) and with what was moved before the conditional (U12), as a branch of an <c>if</c>
+    /// is; after it a variable stays narrowed where both sides narrow it, and a value moved on either side counts as moved. A side made
+    /// of literals alone beside a side of a number type takes that type as a literal operand does (L17): an integer literal takes it,
+    /// while a fraction literal beside a side of an integer type keeps its own type, which that side widens to; two sides of literals
+    /// alone each keep their own type. The type is <see cref="SidesType"/>'s.
+    /// </summary>
+    private Typed CheckConditional(ConditionalExpression c, KurzType? expected)
+    {
+        CheckCondition(c.Condition);
+        var start = frame.Known;
+        var startMoves = frame.Moves;
+        var (whenTrue, whenFalse) = Tests(c.Condition);
+        var thenFirst = expected is not null || !TakesOther(c.Then, c.Else);
+        var first = thenFirst ? c.Then : c.Else;
+        var second = thenFirst ? c.Else : c.Then;
+        var (firstValue, firstKnown, firstMoves) = Side(first, start.Union(thenFirst ? whenTrue : whenFalse), startMoves, expected);
+        var reach = expected is not null ? expected
+            : IsNull(second) ? (firstValue.IsError ? Types.Error // the other side's error was reported, a `null` there N6's among them (E1)
+                : firstValue.Type is PointerType ? firstValue.Type // R10: a pointer takes `null` itself
+                : Types.Nullable(firstValue.Type)) // N1: `null` beside a side of a type is that type's case `null`
+            : TakesOther(second, first) ? Reach(firstValue.Type)
+            : null;
+        var (secondValue, secondKnown, secondMoves) = Side(second, start.Union(thenFirst ? whenFalse : whenTrue), startMoves, reach);
+        frame.Known = Join([firstKnown, secondKnown], start);
+        frame.Moves = MoveState.Join([firstMoves, secondMoves], startMoves);
+        return new Typed(thenFirst ? SidesType(c, firstValue, secondValue, expected) : SidesType(c, secondValue, firstValue, expected));
+    }
+
+    /// <summary>
+    /// T40: whether a side is read after the other and takes its type: <c>null</c> beside a side that is not <c>null</c> (N6, which gives
+    /// <c>null</c> no type of its own), and a side of literals alone beside one that is neither literals alone nor <c>null</c> (L17).
+    /// </summary>
+    private static bool TakesOther(Expression side, Expression other) =>
+        IsNull(side) ? !IsNull(other) : IsLiteralOnly(side) && !IsLiteralOnly(other) && !IsNull(other);
+
+    /// <summary>T40: the literal <c>null</c>, in parentheses or not.</summary>
+    private static bool IsNull(Expression e) => e is NullLiteral || (e is ParenthesizedExpression p && IsNull(p.Inner));
+
+    /// <summary>T40: one side of a conditional, read from what holds on its branch; what holds at its end.</summary>
+    private (Typed Value, ImmutableHashSet<NullPath> Known, MoveState Moves) Side(Expression side, ImmutableHashSet<NullPath> known, MoveState moves, KurzType? expected)
+    {
+        frame.Known = known;
+        frame.Moves = moves;
+        RecordGuards(side); // R18: the side runs where the condition showed what it shows, as the right side of `&&` does
+        var value = CheckExpression(side, expected);
+        return (value, frame.Known, frame.Moves);
+    }
+
+    /// <summary>
+    /// T40: the type of <c>c ? a : b</c>: the one written or expected around it, which each side fits (T1); where none is, the type of
+    /// the side the other widens to (T8, T23), and beside <c>null</c> the other side's nullable type (N1), so that <c>c ? 1 : null</c> is
+    /// an <c>int?</c> (section 4, the owner, 2026-11-29, issue 626, comment 7258003647, Q-B). Two sides neither of which widens to the
+    /// other are <c>type-mismatch</c> at the side after the <c>:</c>, and a side of no value, a call with a <c>void</c> success, is O10's
+    /// <c>syntax</c>; each error of a whole side stands at the line where the side starts (E1, <see cref="BoundLine"/>).
+    /// </summary>
+    private KurzType SidesType(ConditionalExpression c, Typed then, Typed other, KurzType? expected)
+    {
+        if (then.IsError || other.IsError)
+        {
+            return Types.Error;
+        }
+
+        if (Types.IsVoid(then.Type) || Types.IsVoid(other.Type))
+        {
+            Report(ErrorIds.Syntax, BoundLine(Types.IsVoid(then.Type) ? c.Then : c.Else), "a call with a `void` success used as a value (O10)");
+            return Types.Error;
+        }
+
+        if (expected is not null && !Types.IsError(expected))
+        {
+            var fits = true;
+            foreach (var (value, side) in new[] { (then, c.Then), (other, c.Else) })
+            {
+                if (!Types.Assignable(value.Type, expected))
+                {
+                    ReportMismatch(value.Type, expected, BoundLine(side), $"a side of `c ? a : b` is {Types.A(value.Type)} where {Types.A(expected)} is required", "T40");
+                    fits = false;
+                }
+            }
+
+            return fits ? expected : Types.Error;
+        }
+
+        if (Types.Assignable(then.Type, other.Type))
+        {
+            return other.Type;
+        }
+
+        if (Types.Assignable(other.Type, then.Type))
+        {
+            return then.Type;
+        }
+
+        if (then.Type is NullType || other.Type is NullType)
+        {
+            return Types.Nullable(then.Type is NullType ? other.Type : then.Type);
+        }
+
+        Report(ErrorIds.TypeMismatch, BoundLine(c.Else), $"the side after `:` is {Types.A(other.Type)} where the side after `?` is {Types.A(then.Type)}: one side of `c ? a : b` widens to the other's type (T40)");
+        return Types.Error;
+    }
+
+    /// <summary>N5: whether the member is read in a chain of <c>?.</c> or <c>?[</c>: the chain goes on through members and the calls of members until a parenthesis ends it.</summary>
+    private static bool InChain(Expression e) =>
+        e is IndexExpression { Conditional: true }
+        || (e is MemberAccess m && (m.Conditional || InChain(m.Target)))
+        || (e is CallExpression { Callee: MemberAccess c } && (c.Conditional || InChain(c.Target)));
 
     /// <summary>
     /// N5: <c>a?.M</c> is null where <c>a</c> is and <c>a.M</c> otherwise, and each member after it in the chain is read only where the
@@ -470,6 +641,239 @@ public sealed partial class Checker
         model.RecordChainMember(m, member.Type);
         return new Typed(Types.NonNull(member.Type) is null ? Types.Nullable(member.Type) : member.Type);
     }
+
+    /// <summary>
+    /// N5: <c>a?.M(x)</c> is null where <c>a</c> is, its arguments not run, and otherwise the call <c>M(x)</c> on <c>a</c>'s case other
+    /// than <c>null</c>, of its result made nullable, a <c>T?</c> as it is and a union with <c>null</c> among its cases, and the rest of the
+    /// chain is skipped at null, as C# reads a call after <c>?.</c> (section 4, the owner, 2026-11-24, #624, comment 7130490403, "yes support
+    /// calls after ?. like c#"); a call in the chain, after a member or <c>?[</c>, is read from the value before it as a member is
+    /// (<see cref="CheckChainMember"/>). The call is read as the same call on a <see cref="ChainValue"/>, so it is every call's reading
+    /// (<paramref name="read"/>), its errors among it: a <c>void</c> call gives <c>void</c>, which as a value is O10's, and a <c>mut</c>
+    /// one writes the place the chain names (<see cref="ChainReceiver"/>).
+    /// </summary>
+    private Typed CheckChainCall(MemberAccess m, CallExpression c, Func<CallExpression, Typed> read)
+    {
+        // N9: a call in the chain's index or key runs before the place is taken, as one in the arguments does, so it is counted with
+        // them (the owner, 2026-11-24, pull request 631, comment 7143447670, "Refuse it in the push (Recommended)")
+        var callsBefore = callsRun;
+        var target = m.Conditional ? CheckNullable(m.Target) : CheckExpression(m.Target, null);
+        if (target.IsError)
+        {
+            CheckArgumentsLoosely(c);
+            return Typed.Error;
+        }
+
+        KurzType from;
+        if (m.Conditional)
+        {
+            if (Types.NonNull(target.Type) is not { } inner)
+            {
+                Report(ErrorIds.TypeMismatch, m.Line, $"`?.` needs a nullable left side; `{target.Type}` is not one (N5)");
+                CheckArgumentsLoosely(c);
+                return Typed.Error;
+            }
+
+            from = inner;
+        }
+        else
+        {
+            from = chainMembers[m.Target];
+            if (Types.NonNull(from) is { } known && PathOf(m.Target) is { } path && frame.Known.Contains(path))
+            {
+                from = known; // N3, as a member after it reads
+            }
+            else if (Types.NonNull(from) is not null)
+            {
+                Report(ErrorIds.NullableUnchecked, m.Line, $"`{m.Member}` is read from {Types.A(from)} without a check (N2)");
+                CheckArgumentsLoosely(c);
+                return Typed.Error;
+            }
+        }
+
+        var receiver = new ChainValue(m.Target.Line, m.Target);
+        chainValues[receiver] = new Typed(from);
+        var call = c with { Callee = new MemberAccess(m.Line, receiver, m.Member, false) };
+        chainCalls[call] = (c, m, callsBefore);
+        var outer = sending;
+        if (ReferenceEquals(c, sending))
+        {
+            sending = call; // U6: `send a?.M()`, a message where the chain did not stop
+        }
+
+        var result = read(call);
+        sending = outer;
+        if (result.IsError)
+        {
+            return Typed.Error;
+        }
+
+        if (Types.NonNull(result.Type) is null && result.Type is PointerType or CFunctionType)
+        {
+            NotSupported(m.Line, $"`?.` to {Types.A(result.Type)}, which no `?` makes nullable (N1, N5)");
+            return Typed.Error;
+        }
+
+        chainMembers[c] = result.Type;
+        model.RecordChainCall(c, new ChainCall(call, receiver, result.Type, placeCalls.Contains(c)));
+        return new Typed(Types.IsVoid(result.Type) || Types.NonNull(result.Type) is not null ? result.Type : Types.Nullable(result.Type));
+    }
+
+    /// <summary>
+    /// N5, M5: the receiver of a <c>mut</c> method after <c>?.</c> (<see cref="CheckChainCall"/>). Where the chain names a place, a
+    /// variable, a path of fields from one, or an item of a list or an entry of a map such a path holds, the call changes that place, so
+    /// that <c>groups[key]?.Add(n)</c> adds to the map's list, as Rust's <c>get_mut</c> and <c>push</c> do (section 4, the owner,
+    /// 2026-11-24, #624, comment 7131301981, "Write the place (Recommended)"); the place is read as M5 reads the receiver of the same call
+    /// without <c>?.</c>, so that a value that is no place is the error that call gets. A place a call can change (N9) whose call's
+    /// arguments run a call is N2's <c>nullable-unchecked</c>, the error the call gets in a test's branch with that call on the line before
+    /// it (the owner, 2026-11-24, #624, comment 7131654435, "Refuse it (Recommended)"). After a member of the chain on a path of fields
+    /// from a variable, <c>cfg?.Items.Add(3)</c>, the call changes the field's place in the value the chain read, as the same call in a
+    /// test's branch does (<see cref="MutPlace"/>; #624, comment 7135538740, issue 630), and a call in its arguments that can set a nullable
+    /// variable or field on the way to <c>null</c> is <c>nullable-unchecked</c>, as in that branch (<see cref="NullableStepOnTheWay"/>).
+    /// After an item or a call of the chain, the receiver is what the same call in a test's branch reaches: an item of a list, a value.
+    /// </summary>
+    private void ChainReceiver(CallExpression call, ChainValue value, int line, string what)
+    {
+        var (chain, member, callsBefore) = chainCalls[call];
+        var of = Unwrap(value.Of);
+        if (!member.Conditional && of is MemberAccess && PathRoot(of) is NameExpression or ThisExpression)
+        {
+            Push();
+            MutReceiver(chain, of, line, what);
+            if (Pop(commit: true).Count > 0)
+            {
+                return;
+            }
+
+            if (callsRun > callsBefore && NullableStepOnTheWay(of) is var (step, declared))
+            {
+                Add(Diagnostic.Error(ErrorIds.NullableUnchecked, step.Line, $"`{step.Member}` is read from {Types.A(declared)} without a check (N2)") with { OwnHelp = EndedHelp(step.Target) });
+                return;
+            }
+
+            placeCalls.Add(chain);
+            return;
+        }
+
+        if (!member.Conditional)
+        {
+            if (of is IndexExpression)
+            {
+                NotSupported(line, "a `mut` method on an element of a list (M5, M9)");
+            }
+            else if (of is MemberAccess)
+            {
+                NotSupported(line, "a `mut` method on a path through a nullable item, entry or call's result (N5, M5)");
+            }
+            else
+            {
+                Report(ErrorIds.MutRequired, line, $"{what}, and only a value reachable through a `mut` variable changes (M5)");
+            }
+
+            return;
+        }
+
+        var place = of is IndexExpression { Conditional: false } i && model.HasType(i.Target) && model.TypeOf(i.Target).Type is ListType or MapType ? Unwrap(i.Target) : of;
+        Push();
+        MutReceiver(chain, place, line, what);
+        if (Pop(commit: true).Count > 0)
+        {
+            return;
+        }
+
+        if (PathOf(place) is { } path && Changeable(path) && callsRun > callsBefore)
+        {
+            Add(Diagnostic.Error(ErrorIds.NullableUnchecked, member.Line, $"`{member.Member}` is read from {Types.A(model.TypeOf(of).Type)} without a check (N2)") with { OwnHelp = EndedHelp(of) });
+            return;
+        }
+
+        placeCalls.Add(chain);
+    }
+
+    /// <summary>The root of a path of members, conditional or not: the expression the first member is read from.</summary>
+    private static Expression PathRoot(Expression e)
+    {
+        var root = Unwrap(e);
+        while (root is MemberAccess m)
+        {
+            root = Unwrap(m.Target);
+        }
+
+        return root;
+    }
+
+    /// <summary>
+    /// N9: the first member, from the root, of the path to a <c>mut</c> method's receiver after <c>?.</c> that is read from a nullable
+    /// variable or field a call can change, with that step's declared type: a call in the arguments can set it to <c>null</c> before the
+    /// call takes the place (issue 630); null where no step is so.
+    /// </summary>
+    private (MemberAccess Step, KurzType Declared)? NullableStepOnTheWay(Expression place)
+    {
+        var steps = new List<MemberAccess>();
+        for (var e = Unwrap(place); e is MemberAccess m; e = Unwrap(m.Target))
+        {
+            steps.Insert(0, m);
+        }
+
+        foreach (var m in steps)
+        {
+            if (PathOf(m.Target) is { } path && Changeable(path) && NarrowedPathType(m.Target) is { } declared && Types.NonNull(declared) is not null)
+            {
+                return (m, declared);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// N9: a write into a path a call can change, a <c>mut</c> method on it or an item or an entry written into it, read where the path
+    /// was known not null, after a call in the write's arguments or value ended that (<see cref="EndChangeableNarrowing"/>): the write
+    /// meets what it meets with that call on the line before it, N2's <c>nullable-unchecked</c>, <paramref name="written"/> naming the
+    /// write (the owner, 2026-11-24, #628, comment 7131654741, "Refuse it (Recommended)", and comment 7131713661). A longer path through
+    /// such a field is refused before (K2, M4, M5). <paramref name="throughNullable"/> reads the declared type of a path that runs through
+    /// a nullable step before it (<see cref="NarrowedPathType"/>), for a step on the way to a <c>mut</c> method's receiver (issue 630).
+    /// Returns whether it reported.
+    /// </summary>
+    private bool NarrowingEnded(Expression receiver, Func<KurzType, string> written, int line, bool throughNullable = false)
+    {
+        var e = Unwrap(receiver);
+        if (PathOf(e) is { } path && Changeable(path) && !frame.Known.Contains(path) && model.HasType(e) && Types.NonNull(model.TypeOf(e).Type) is null
+            && (throughNullable ? NarrowedPathType(e) : PathType(e)) is { } declared && Types.NonNull(declared) is not null)
+        {
+            Add(Diagnostic.Error(ErrorIds.NullableUnchecked, line, $"{written(declared)} without a check (N2)") with { OwnHelp = EndedHelp(e) });
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// N9: the help line of a write that a call in its arguments or its value refused (<see cref="ChainReceiver"/>,
+    /// <see cref="NarrowingEnded"/>): that call can set the path to <c>null</c>, and it runs into a variable first (section 4, the owner,
+    /// 2026-11-24, #624, comment 7135538740, "A help line of its own (Recommended)"), the call and the path as the source writes them, or
+    /// "a call in this line" where the last call to end the check is no call of a function or a method (section 4, an assumption there).
+    /// </summary>
+    private string EndedHelp(Expression path) =>
+        $"{(endedBy is { } call && SourceOf(call) is { } text ? $"`{text}`" : "a call in this line")} can set {(SourceOf(path) is { } p ? $"`{p}`" : "the path")} to `null`: run it into a variable before this line";
+
+    /// <summary>N9: an expression as its source writes it, for a help line: a name, a member, an item, a call and the forms of <see cref="DefaultText"/>; null for another form.</summary>
+    private static string? SourceOf(Expression e) => e switch
+    {
+        NameExpression n => n.Name,
+        ThisExpression => "this",
+        ParenthesizedExpression p => SourceOf(p.Inner) is { } inner ? $"({inner})" : null,
+        MemberAccess m => SourceOf(m.Target) is { } target ? $"{target}{(m.Conditional ? "?." : ".")}{m.Member}" : null,
+        IndexExpression i => SourceOf(i.Target) is { } target && SourceOf(i.Index) is { } index ? $"{target}{(i.Conditional ? "?[" : "[")}{index}]" : null,
+        CallExpression { TypeArguments.Count: 0, Within: null } c => SourceOf(c.Callee) is { } callee && c.Arguments.Select(ArgumentSource).ToList() is var arguments && arguments.All(a => a is not null)
+            ? $"{callee}({string.Join(", ", arguments)})" : null,
+        _ => DefaultText(e) is var text && !text.Contains("...", StringComparison.Ordinal) ? text : null,
+    };
+
+    /// <summary>An argument as its source writes it, its name and its word in front (D11, M7, U12), or null (<see cref="SourceOf"/>).</summary>
+    private static string? ArgumentSource(Argument a) =>
+        SourceOf(a.Value) is { } value
+            ? (a.Name is null ? "" : $"{a.Name}: ") + a.Word switch { ArgumentWord.Mut => "mut ", ArgumentWord.Copy => "copy ", ArgumentWord.Move => "move ", _ => "" } + value
+            : null;
 
     /// <summary>
     /// N5: <c>xs?[i]</c> is null where <c>xs</c> is and its item at <c>i</c> otherwise, and the rest of the chain is skipped with it, as

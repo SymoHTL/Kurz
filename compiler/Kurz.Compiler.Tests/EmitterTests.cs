@@ -13,7 +13,7 @@ namespace Kurz.Compiler.Tests;
 /// say (design record, section 6; the owner, 2026-10-23, "Caller passes it" and "Id + size"), the test build left unoptimised and
 /// the line tables (section 2; the owner, 2026-10-29), the texts of the integers at their edges (A2), a conversion from an unsigned type to a signed one (T20), the empty
 /// string's pointer (R15), the largest string (T15; the owner, 2026-10-23, "C#'s limit"), the integer an enum's value is stored in (D12;
-/// section 4, an assumption there), the layout of a nullable value and the address of one known not null (N1, N3, R10), the reference to an instance of a class (K6), the runtime of every target emitted, and a
+/// section 4, an assumption there), the layout of a nullable value and the address of one known not null (N1, N3, R10), the reference to an instance of a class (K6), the constraints and the attributes of an `asm` and the module's assembly of a `naked` function (R11, R12), the runtime of every target emitted, and a
 /// construct of the runtime the emitter does not lay out, which is the compiler's defect.
 /// </summary>
 public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
@@ -40,8 +40,8 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// <summary>The runtime of this machine's target with the target's <c>Memory</c> refusing every request, as a system out of memory does.</summary>
     internal static CheckedRuntime RuntimeWithoutMemory(Target target)
     {
-        var path = $"runtime/{Runtime.Directory(target)}/";
-        var files = Runtime.Files.Select(f => f.Path.StartsWith(path, StringComparison.Ordinal)
+        var path = $"runtime/{Runtime.Directory(target)}/{Runtime.Directory(target)}.kz"; // the target's own file, beside its architectures' directories
+        var files = Runtime.Files.Select(f => f.Path == path
             ? new RuntimeFile(f.Path, Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(f.Bytes).Replace("pub byte* Memory(long bytes) {", "byte* Granted(long bytes) {", StringComparison.Ordinal) + "\npub byte* Memory(long bytes) => null\n"))
             : f).ToList();
         Assert.NotEqual(Runtime.Files.Select(f => f.Bytes), files.Select(f => f.Bytes)); // the target's file did change
@@ -49,6 +49,42 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var runtime = Runtime.Check(files, target, errors);
         Assert.Empty(errors);
         return runtime;
+    }
+
+    [Fact]
+    public void An_eprint_writes_its_line_to_standard_error_as_a_print_writes_to_standard_output()
+    {
+        // A17: the text and the one line feed of `print` (A1), on standard error, and nothing of it on standard output
+        var run = BuildAndRun("eprint(\"to error\")\nprint(1)\nname = \"kurz\"\neprint(\"hi {name}\")\neprint(25)\n", "eprint");
+        Assert.Equal(["1"], run.Output);
+        Assert.Equal(0, run.Code);
+        Assert.Equal("to error\nhi kurz\n25\n", run.Error);
+    }
+
+    [Fact]
+    public async Task An_eprint_the_system_refuses_ends_the_program_with_the_code_of_an_error_and_its_report_dropped()
+    {
+        // A17: the failed write raises `print-failed`, whose report goes to the same closed standard error and is dropped; the program
+        // ends with 1, as a crash does (section 6), and no statement after the `eprint` runs
+        var compilation = Compile("mut i = 0\nwhile i < 100000000 {\n    eprint(\"line\")\n    i = i + 1\n}\nprint(\"after\")\n", toolchain.Runtime, false);
+        var executable = toolchain.Build(compilation.Program!, "eprint-failed");
+        var info = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        using var process = Process.Start(info)!;
+        try
+        {
+            process.StandardError.Close(); // the reader is gone: the next write is refused (a closed pipe)
+            var output = process.StandardOutput.ReadToEndAsync();
+            Assert.True(process.WaitForExit(30_000), "the program did not end once its standard error was closed");
+            Assert.Equal(1, process.ExitCode);
+            Assert.Equal("", await output);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill();
+            }
+        }
     }
 
     [Theory]
@@ -167,6 +203,152 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_lambda_and_a_parallel_block_in_a_statement_of_a_parallel_block_are_named_after_the_statement()
+    {
+        // design record, section 6: a statement of a `parallel` block is `<function>.parallel` in the line tables, and a lambda or a
+        // `parallel` block written in it is named after it, as a lambda is after its function, whatever function was emitted before
+        // the statement's: `Apply` and `Twice`, which the first statement calls, come before the lambda and the second statement
+        // (issue 39, comment 7307020242)
+        const string text = "int Twice(int n) => n * 2\n\nint Apply((int) => int f, int n) => f(n)\n\nparallel {\n    a = Apply(x => x + 1, Twice(1))\n"
+            + "    if Twice(2) > 0 {\n        parallel {\n            p = 1\n            q = 2\n        }\n\n        print(p + q)\n    }\n}\n\nprint(a)\n";
+        var ir = Emit(text).Ir;
+        foreach (var name in new[] { "main.parallel", "main.parallel.lambda", "main.parallel.parallel" })
+        {
+            Assert.Contains($"!DISubprogram(name: \"{name}\",", ir, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void A_statement_that_takes_a_variable_with_move_is_handed_it_in_place_where_it_runs_in_the_top_level_code()
+    {
+        // Z5 (section 6, the owner, 2026-12-03, issue 717, comments 7372016977, "No copy, as Rust", and 7374631941, "Walk at start"): the
+        // code around a statement that takes `cart` with `move` asks where it runs (`ParallelInPlace`), and there its heap puts off the
+        // frees of blocks of other heaps (`HeapDefers`) and the instance is walked where it stands (`adopt.into`), else copied; the block's
+        // end frees what the statement put off (`HeapDeferred`) before it takes the statement's heap. A statement that takes `cart` with
+        // `copy` does none of it
+        const string program = "class Cart(mut int Items)\n\nint Count(Cart c) => c.Items\n\ncart = Cart(2)\nparallel {\n    n = Count(@ cart)\n    m = 1\n}\n\nprint(n + m)\n";
+        string Main(string word)
+        {
+            var ir = Emit(program.Replace("@", word, StringComparison.Ordinal)).Ir;
+            var start = ir.IndexOf("define internal void @kz.main()", StringComparison.Ordinal);
+            Assert.True(start >= 0, "no kz.main in the IR");
+            return ir[start..ir.IndexOf("\n}", start, StringComparison.Ordinal)];
+        }
+
+        var moved = Main("move");
+        var copied = Main("copy");
+        foreach (var name in new[] { "ParallelInPlace", "HeapDefers", "adopt.into.", "HeapDeferred" })
+        {
+            Assert.Contains(name, moved, StringComparison.Ordinal);
+            Assert.DoesNotContain(name, copied, StringComparison.Ordinal);
+        }
+
+        Assert.True(moved.LastIndexOf("HeapDeferred", StringComparison.Ordinal) < moved.LastIndexOf("HeapTake", StringComparison.Ordinal), "the frees put off come before the heap is taken");
+    }
+
+    [Fact]
+    public void Each_loop_written_in_a_statement_of_a_parallel_block_loads_the_flag_at_its_turn_in_the_copy_a_deadline_runs_and_no_other_loop_does()
+    {
+        // Z15 (section 6, the owner, 2026-12-04, issue 39, comment 7406997097, Q22b, "a check of the deadline ... at each turn of a loop";
+        // 2026-12-08, comment 7519822150, "Flag set by a timer", "Two copies, zero cost" and "As built"): each statement is emitted twice.
+        // In the copy a block with a deadline runs, each loop written in the statement's own code, a `while`, a range of each kind, a
+        // list's, a map's, a `loop` and the loop over a file's lines, loads the statement's flag at its turn, an atomic load, and calls `ParallelTurn` only behind it;
+        // the copy a block with no deadline runs holds no test, and neither does a loop of the top-level code or of a function a statement
+        // calls; a build for Windows, whose runtime gives no files (S11), reads the program without the loop over a file's lines
+        var statements = OperatingSystem.IsWindows() ? 6 : 7;
+        var functions = Emit(OperatingSystem.IsWindows() ? TurnsProgram : LinesProgram).Ir.Split("\ndefine ").Skip(1).ToList();
+        string Head(string f) => f[..f.IndexOf('\n', StringComparison.Ordinal)];
+        var bounded = functions.Where(f => Head(f).Contains("(ptr %env, ptr %out, ptr %stop)", StringComparison.Ordinal)).ToList();
+        var free = functions.Where(f => Head(f).Contains("(ptr %env, ptr %out)", StringComparison.Ordinal)).ToList();
+        Assert.Equal(statements, bounded.Count);
+        Assert.Equal(statements, free.Count);
+        foreach (var statement in bounded)
+        {
+            Assert.Equal(1, Regex.Count(statement, "call void [^(]*ParallelTurn[^(]*\\("));
+            var load = Assert.Single(Regex.Matches(statement, "(%[\\w.]+) = load atomic i64, ptr %stop monotonic"));
+            Assert.Contains($"icmp ne i64 {load.Groups[1].Value}, 0", statement, StringComparison.Ordinal);
+            Assert.Equal(1, Regex.Count(statement, "%stop\\b(?!\\))")); // no other use of the flag than that load
+            var name = Head(statement)[Head(statement).IndexOf('@', StringComparison.Ordinal)..Head(statement).IndexOf('(', StringComparison.Ordinal)];
+            Assert.EndsWith(".bounded\"", name, StringComparison.Ordinal);
+            Assert.Single(free, f => Head(f).Contains($"{name[..^".bounded\"".Length]}\"(", StringComparison.Ordinal));
+        }
+
+        foreach (var statement in free)
+        {
+            Assert.DoesNotContain("%stop", statement, StringComparison.Ordinal);
+            Assert.DoesNotContain("ParallelTurn", statement, StringComparison.Ordinal);
+            Assert.DoesNotContain("load atomic", statement, StringComparison.Ordinal);
+        }
+
+        foreach (var name in new[] { "@kz.main()", "@\"f.Count." })
+        {
+            var other = Assert.Single(functions, f => Head(f).Contains(name, StringComparison.Ordinal));
+            Assert.DoesNotContain("ParallelTurn", other, StringComparison.Ordinal);
+            Assert.DoesNotContain("%stop", other, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A program of one <c>parallel</c> block of six statements, a loop of each kind, beside a loop of the top-level code and one of a function.</summary>
+    private const string TurnsProgram = "int Count(int n) {\n    mut s = 0\n    while s < n {\n        s = s + 1\n    }\n\n    return s\n}\n\n"
+        + "mut t = 0\nwhile t < 2 {\n    t = t + 1\n}\n\nxs = [1, 2]\nmut ages = Map<string, int>()\nages[\"a\"] = 1\nparallel {\n"
+        + "    while Count(1) < 0 {\n    }\n\n    for i in 0..<2 {\n        print(i)\n    }\n\n    for i in 1..2 {\n        print(i)\n    }\n\n"
+        + "    for x in xs {\n        print(x)\n    }\n\n    for name, age in ages {\n        print(age)\n    }\n\n"
+        + "    m = loop {\n        break Count(2)\n    }\n}\n\nprint(m + t)\n";
+
+    /// <summary>
+    /// <see cref="TurnsProgram"/> with a block of one statement in a function, the loop over a file's lines, whose failures the function
+    /// passes on: a program for the systems whose runtime gives files (S11).
+    /// </summary>
+    private const string LinesProgram = TurnsProgram + "Show() else {\n    IoError => throw\n    InvalidUtf8 => throw\n}\n\n"
+        + "void | IoError | InvalidUtf8 Show() {\n    parallel {\n        for line in File.Open(\"turns.txt\").Lines() {\n            print(line)\n        }\n    }\n}\n";
+
+    [Fact]
+    public void A_statement_of_a_block_inside_a_statement_is_emitted_twice_and_no_more()
+    {
+        // Z15 (section 6, the owner, 2026-12-08, issue 39, comment 7524666027, "Two copies at any depth"): a block inside a statement,
+        // and a block inside a statement of that one, give two functions for each of their statements, the copy with the test and the
+        // copy without, and one function of its message, where each copy of the statement around a block queued the block's
+        // statements once more, four functions at one level and eight at two
+        var functions = Emit("parallel {\n    parallel {\n        parallel {\n            a = 1\n            b = 2\n        }\n\n        c = 3\n    }\n\n    d = 4\n}\n\nprint(a + b + c + d)\n").Ir.Split("\ndefine ").Skip(1).ToList();
+        var heads = functions.Select(f => f[..f.IndexOf('\n', StringComparison.Ordinal)]).ToList();
+        Assert.Equal(6, heads.Count(h => h.Contains("(ptr %env, ptr %out, ptr %stop)", StringComparison.Ordinal)));
+        Assert.Equal(6, heads.Count(h => h.Contains("(ptr %env, ptr %out)", StringComparison.Ordinal)));
+        Assert.Equal(6, heads.Count(h => h.Contains("parallel.run.", StringComparison.Ordinal)));
+        foreach (var line in new[] { 2, 3, 4, 5, 8, 11 })
+        {
+            Assert.Equal(2, heads.Count(h => Regex.IsMatch(h, $"\\.parallel\\.{line}\\.\\d+(\\.bounded)?\"\\(ptr %env")));
+        }
+    }
+
+    [Fact]
+    public void The_function_of_a_statement_s_message_picks_the_copy_of_the_statement_by_whether_a_deadline_bounds_it()
+    {
+        // Z15 (section 6, the owner, 2026-12-08, issue 39, comment 7519822150, "Two copies, zero cost"): the function of each statement's
+        // message asks the runtime for the statement's flag (`StatementFlag`), null where no deadline bounds the statement, and branches on
+        // it: the copy whose loops load the flag, called with it, on the one side, the copy with no test on the other, each called once,
+        // in the module emitted for each system, read with the line ends of neither: a block's label ends its line, and the module's
+        // lines end as the system's do
+        foreach (var target in new[] { Target.Linux, Target.Windows })
+        {
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", TurnsProgram), [], Builder.CheckRuntime(target, Arch.X64), true, cpu: () => Cpu.Baseline);
+            Assert.True(compilation.Program is not null, $"{target}: " + string.Join("; ", compilation.Diagnostics.Sorted));
+            var functions = compilation.Program.Ir.ReplaceLineEndings("\n").Split("\ndefine ").Skip(1).ToList();
+            var runs = functions.Where(f => f[..f.IndexOf('\n', StringComparison.Ordinal)].Contains("parallel.run.", StringComparison.Ordinal)).ToList();
+            Assert.Equal(6, runs.Count);
+            foreach (var run in runs)
+            {
+                var flag = Assert.Single(Regex.Matches(run, "(%[\\w.]+) = call ptr [^(]*StatementFlag[^(]*\\(\\)")).Groups[1].Value;
+                var test = Assert.Single(Regex.Matches(run, $"(%[\\w.]+) = icmp ne ptr {Regex.Escape(flag)}, null")).Groups[1].Value;
+                var branch = Assert.Single(Regex.Matches(run, $"br i1 {Regex.Escape(test)}, label %([\\w.]+), label %([\\w.]+)"));
+                var with = Assert.Single(Regex.Matches(run, $"\n([\\w.]+):\n[^\n]*call [^@]*(@\"[^\"]*)\\.bounded\"\\(ptr %[\\w.]+, ptr %[\\w.]+, ptr {Regex.Escape(flag)}\\)"));
+                var without = Assert.Single(Regex.Matches(run, $"\n([\\w.]+):\n[^\n]*call [^@]*{Regex.Escape(with.Groups[2].Value)}\"\\(ptr %[\\w.]+, ptr %[\\w.]+\\)"));
+                Assert.Equal(branch.Groups[1].Value, with.Groups[1].Value);
+                Assert.Equal(branch.Groups[2].Value, without.Groups[1].Value);
+            }
+        }
+    }
+
+    [Fact]
     public void An_instruction_after_a_nested_statement_carries_the_line_of_the_statement_around_it()
     {
         // compiler/README.md: the line of each statement on the instructions emitted for it, so that the back edge of a loop, emitted
@@ -237,6 +419,891 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // the owner, "C#'s limit" on 2026-10-23 and "allocation-failed" on 2026-10-24; no byte at the pointer is read
         Ran(BuildAndRun($"raw {{\n    {statement}\n}}\n", $"string-limit-{code}-{statement.Length}", "raw"), code, line is null ? [] : [line], error);
+    }
+
+    [Fact]
+    public void An_asm_takes_the_constraints_and_the_attributes_Rusts_compiler_gives_it_and_a_naked_function_is_assembly_of_the_module()
+    {
+        // R11, R12, lowered as rustc lowers `asm!` and `#[naked]` (README, "What the emitter emits"); what each call does is run by the
+        // corpus cases memory/asm-operands.kz and memory/naked-function.kz, and what a run cannot show is pinned here: the options' words,
+        // clobbers and attributes, each statement a control of the others, and the registers each `clobber_abi` lets go of
+        const string text = "mut long a = 1\nmut long b = 2\nmut long c = 3\nraw {\n"
+            + "    asm(\"add {r}, 1\", r = inout(reg) a)\n"
+            + "    asm(\"lea {o}, [{i} + 1]\", i = in(reg) a, o = out(reg) b, options(pure, nomem, nostack, preserves_flags))\n"
+            + "    asm(\"mov ({p}), {o}\", p = in(reg) &c, o = out(reg) b, options(pure, readonly, att_syntax))\n"
+            + "    asm(\"nop\", options(nomem, nostack))\n"
+            + "    asm(\"nop\", out(\"rsi\") b, clobber_abi(\"sysv64\"))\n"
+            + "    asm(\"nop\", clobber_abi(\"win64\"))\n"
+            + "}\nprint(b)\n";
+        var program = Compile(text, Builder.CheckRuntime(Target.Linux), testBuild: true, "raw").Program;
+        Assert.True(program is not null, "no program");
+        var calls = program.Ir.ReplaceLineEndings("\n").Split('\n').Where(l => l.Contains(" asm ", StringComparison.Ordinal) && l.Contains("call ", StringComparison.Ordinal) && !l.Contains("\"\", \"r,~{memory}\"", StringComparison.Ordinal))
+            .Select(l => Regex.Replace(l, @", !srcloc !\{i64 \d+\}, !dbg !\d+$", string.Empty)).ToList(); // the call's mark and the line's location set aside
+        var shown = string.Join("\n", calls);
+        Assert.True(calls.Count == 6, shown);
+        Assert.Contains("asm sideeffect alignstack inteldialect \"add ${0:q}, 1\", \"=&r,0,~{dirflag},~{fpsr},~{flags},~{memory}\"(", calls[0], StringComparison.Ordinal);
+        Assert.EndsWith(") nounwind", calls[0], StringComparison.Ordinal);
+        Assert.Contains("asm inteldialect \"lea ${0:q}, [${1:q} + 1]\", \"=&r,r\"(", calls[1], StringComparison.Ordinal);
+        Assert.EndsWith(") nounwind willreturn memory(none)", calls[1], StringComparison.Ordinal);
+        Assert.Contains("asm alignstack \"mov (${1:q}), ${0:q}\", \"=&r,r,~{dirflag},~{fpsr},~{flags},~{memory}\"(", calls[2], StringComparison.Ordinal);
+        Assert.EndsWith(") nounwind willreturn memory(read)", calls[2], StringComparison.Ordinal);
+        Assert.Contains("call void asm sideeffect inteldialect \"nop\", \"~{dirflag},~{fpsr},~{flags}\"()", calls[3], StringComparison.Ordinal);
+        Assert.EndsWith(") nounwind memory(inaccessiblemem: readwrite)", calls[3], StringComparison.Ordinal);
+        Assert.Contains("\"=&{si},={ax},={cx},={dx},={di},={r8},={r9},={r10},={r11},={xmm0},", calls[4], StringComparison.Ordinal); // rsi once, as the output names it
+        Assert.Contains(",={xmm15},~{xmm16},", calls[4], StringComparison.Ordinal); // Rust 1.91's list: AVX-512's registers, which no operand names, as clobbers
+        Assert.Contains(",~{xmm31},~{k0},", calls[4], StringComparison.Ordinal);
+        Assert.Contains(",~{k7},~{st},~{st(1)},", calls[4], StringComparison.Ordinal);
+        Assert.Contains(",~{mm7},~{tmm0},", calls[4], StringComparison.Ordinal);
+        Assert.Contains(",~{tmm7},~{dirflag},", calls[4], StringComparison.Ordinal);
+        Assert.Contains("\"={ax},={cx},={dx},={r8},={r9},={r10},={r11},={xmm0},", calls[5], StringComparison.Ordinal); // no rsi, no rdi
+        Assert.Contains(",={xmm5},={xmm6},", calls[5], StringComparison.Ordinal); // xmm6 to xmm15 too, whose upper halves no callee keeps
+        Assert.Contains(",={xmm15},~{xmm16},", calls[5], StringComparison.Ordinal);
+
+        const string naked = "long Nine() => 9\n\nnaked long Forward() {\n    asm(\"jmp {f}\", f = sym Nine)\n}\n\nprint(Forward())\n";
+        const string symbol = @"\\22[^\\""]*\bForward\b[^\\""]*\\22"; // the function's symbol, quoted as LLVM writes a quote in a string
+        foreach (var (target, typed) in new[] { (Target.Linux, $@"module asm ""\.type {symbol},@function"""), (Target.Windows, $@"module asm ""\.def {symbol}""") })
+        {
+            var emitted = Compile(naked, Builder.CheckRuntime(target), testBuild: true, "raw").Program;
+            Assert.True(emitted is not null, $"no program for {target}");
+            var ir = emitted.Ir.ReplaceLineEndings("\n"); // the module's lines end as the system's do
+            var module = string.Join("\n", ir.Split('\n').Where(l => l.StartsWith("module asm ", StringComparison.Ordinal) || l.StartsWith("@llvm.compiler.used", StringComparison.Ordinal)));
+            Assert.True(Regex.IsMatch(module, typed), $"{target}:\n{module}");
+            Assert.Matches($@"module asm ""{symbol}:""", module);
+            Assert.Contains("module asm \".p2align 4\"", module, StringComparison.Ordinal);
+            Assert.Contains("module asm \".popsection\"", module, StringComparison.Ordinal); // the section the module's assembly was in, given back
+            Assert.Contains(target == Target.Windows ? "module asm \".pushsection .text,\\22xr\\22\"" : "module asm \".pushsection .text\"", module, StringComparison.Ordinal);
+            Assert.Matches(@"module asm ""jmp \\22[^\\""]*\bNine\b[^\\""]*\\22""", module); // the `sym` as the symbol it names
+            Assert.Matches(@"@llvm\.compiler\.used = appending global \[1 x ptr\] \[ptr @""[^""]*\bNine\b[^""]*""\]", module);
+            Assert.Matches(@"(?m)^declare dso_local i64 @""[^""]*\bForward\b[^""]*""\(\)$", ir);
+            Assert.DoesNotMatch(@"(?m)^define [^\n]*@""[^""]*\bForward\b", ir); // no body of LLVM's, so no prologue
+        }
+    }
+
+    [Fact]
+    public void White_space_after_the_operand_of_a_placeholder_is_set_aside_as_Rusts_parser_sets_it_aside()
+    {
+        // R11 (assumed: Rust's reading of a template, as section 3 marks it): `{ }` takes the operands without a name in their order, `{0 }` the
+        // first and `{o }` the one named `o`, as `{}`, `{0}` and `{o}` do, as Rust's parser sets white space aside after the operand
+        // (rustc_parse_format's `argument`); the program the emitter writes from them runs and prints twice its input
+        const string text = "long a = 1\nmut long b = 0\nraw {\n    asm(\"lea {o }, [{ } + {0 }]\", in(reg) a, o = out(reg) b)\n}\nprint(b)\n";
+        Ran(BuildAndRun(text, "asm-white-space", "raw"), 0, ["2"], "");
+    }
+
+    [Fact]
+    public void White_space_at_the_end_of_a_modifier_is_set_aside_and_an_empty_modifier_is_none_as_Rusts_parser_reads_them()
+    {
+        // R11 (assumed: Rust's reading of a template, as section 3 marks it): `{o:e }` is `{o:e}`, the low 32 bits of `o`'s register, as
+        // Rust's parser sets white space aside before the `}` (rustc_parse_format's `next`), and `{0:}` and `{0: }` are `{0}`, the 64 bits
+        // of the first operand's, as an empty modifier is none (rustc_builtin_macros' `expand_preparsed_asm`); the program the emitter
+        // writes from them runs and prints the low 32 bits of twice its input, 2 of 2^32 + 2, where all 64 would print 4294967298
+        const string text = "long a = 2147483649\nmut long b = 0\nraw {\n    asm(\"lea {o:e }, [{0:} + {0: }]\", in(reg) a, o = out(reg) b)\n}\nprint(b)\n";
+        Ran(BuildAndRun(text, "asm-modifier-white-space", "raw"), 0, ["2"], "");
+    }
+
+    [Fact]
+    public void On_an_arm_machine_a_naked_function_is_assembly_of_the_module_and_an_asm_is_not_supported_at_its_line()
+    {
+        // R12 on 64-bit Arm (the owner, 2026-11-15, #519, comment 6892812780, Q2, "Rust: AArch64 switch now"): a `naked` function is the
+        // module's assembly there as on x86-64, in the one syntax Arm's assembler reads, on Linux typed `%function`, since `@` begins a
+        // comment in it, and on Windows, whose module is COFF, named by `.def` and typed `.type 32`, as on x86-64; on an Arm machine it runs. R11: an `asm` statement, whose operands the checker reads for x86-64 alone, gets one `not
+        // supported` at its line in a build for Arm and no assembly of x86-64 in a module of Arm; the same program builds for x86-64
+        // (the control)
+        const string asm = "mut long n = 1\nraw {\n    asm(\"add {r}, 1\", r = inout(reg) n)\n}\nprint(n)\n";
+        var refused = Builder.Compile(SourceText.FromString("program.kz", asm), ["raw"], toolchain.For(Cpu.ArmBaseline), testBuild: true, cpu: () => Cpu.ArmBaseline);
+        Assert.Null(refused.Program);
+        var d = Assert.Single(refused.Diagnostics.Items);
+        Assert.Equal((DiagnosticKind.NotSupported, 3), (d.Kind, d.Line));
+        Assert.NotNull(Builder.Compile(SourceText.FromString("program.kz", asm), ["raw"], toolchain.For(Cpu.Baseline), testBuild: true, cpu: () => Cpu.Baseline).Program); // x86-64's baseline, whatever machine runs the test
+
+        const string naked = "long Two() => 2\n\nnaked long Seven() {\n    asm(\"mov x0, #7\", \"ret\")\n}\n\nprint(Seven())\n";
+        var built = Builder.Compile(SourceText.FromString("program.kz", naked), ["raw"], toolchain.For(Cpu.ArmBaseline), testBuild: true, cpu: () => Cpu.ArmBaseline);
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        var module = string.Join("\n", built.Program.Ir.ReplaceLineEndings("\n").Split('\n').Where(l => l.StartsWith("module asm ", StringComparison.Ordinal)));
+        Assert.Matches(OperatingSystem.IsWindows() ? @"module asm ""\.def \\22[^\\""]*\bSeven\b[^\\""]*\\22""\nmodule asm ""\.scl 3""\nmodule asm ""\.type 32""" : @"module asm ""\.type \\22[^\\""]*\bSeven\b[^\\""]*\\22,%function""", module); // the module of the host's system on Arm
+        Assert.Contains("module asm \"mov x0, #7\"", module, StringComparison.Ordinal);
+        Assert.DoesNotContain("_syntax", module, StringComparison.Ordinal);
+        if (Builder.HostCpu.X86)
+        {
+            return; // the run, on an Arm machine alone
+        }
+
+        Ran(Toolchain.Run(toolchain.Build(built.Program, "naked-arm")), 0, ["7"], "");
+    }
+
+    [Fact]
+    public void The_switch_of_every_target_and_architecture_is_assembled_by_clang_for_its_machine()
+    {
+        // section 2, the switch of a thread to an actor's stack, a `naked` function of each architecture's directory (round 20, "Dir per
+        // arch"; the owner, 2026-11-15, #519, comment 6892812780, Q1 and Q2): the program of each pair is emitted on this machine and
+        // compiled into an object by clang for the pair's machine, so that the assembler of each reads its switch, whose last load from
+        // the save area the module holds
+        var counter = "actor Counter {\n    mut long count = 0\n\n    pub void Add(long n) {\n        count = count + n\n    }\n\n    pub long Get() => count\n}\n\nc = spawn Counter()\nsend c.Add(2)\nprint(c.Get())\n";
+        foreach (var (target, arch, triple, last) in new[]
+        {
+            (Target.Linux, Arch.X64, "x86_64-unknown-linux-gnu", "mov r15, qword ptr [rsi + 48]"),
+            (Target.Windows, Arch.X64, "x86_64-pc-windows-msvc", "mov r15, qword ptr [rdx + 64]"),
+            (Target.Linux, Arch.Arm64, "aarch64-unknown-linux-gnu", "ldr x16, [x1, #104]"),
+            (Target.Windows, Arch.Arm64, "aarch64-pc-windows-msvc", "ldr x16, [x1, #104]"),
+        })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", counter), [], Builder.CheckRuntime(target, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir;
+            Assert.Contains($"module asm \"{last}\"", ir, StringComparison.Ordinal);
+            var directory = Path.Combine(toolchain.Directory, $"switch-{triple}");
+            Directory.CreateDirectory(directory);
+            var input = Path.Combine(directory, "program.ll");
+            File.WriteAllText(input, ir);
+            var (code, _, error) = Processes.Capture(toolchain.Clang.Path, [$"--target={triple}", "-O0", "-c", input, "-o", Path.Combine(directory, "program.o")], null, TimeSpan.FromMinutes(2));
+            Assert.True(code == 0, $"{triple}: {error}");
+        }
+    }
+
+    [Fact]
+    public void A_call_of_std_s_LeadingZeros_is_llvm_s_ctlz_and_no_function_of_it_is_emitted()
+    {
+        // #694, the owner, 2026-12-03, comment 7381534479, "Name compiler knows": the parse of a `double` and of a `float` reaches
+        // `Lemire` and `LemireFloat`, which call std's `LeadingZeros`; each call is LLVM's `ctlz` of the 64 bits with `i1 false`,
+        // truncated to an `int`, and no function of `LeadingZeros` is defined, for each system and architecture the build emits for
+        const string program = "match double.Parse(\"1.5\") {\n    double d => print(d)\n    ParseError e => print(e)\n}\n\nmatch float.Parse(\"2.5\") {\n    float f => print(f)\n    ParseError e => print(e)\n}\n";
+        foreach (var (target, arch) in new[] { (Target.Linux, Arch.X64), (Target.Windows, Arch.X64), (Target.Linux, Arch.Arm64), (Target.Windows, Arch.Arm64) })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", program), [], Builder.CheckRuntime(target, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, $"{target} {arch}: " + string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir;
+            Assert.DoesNotMatch(new Regex(@"^define [^\n]*@""?std\.LeadingZeros\b", RegexOptions.Multiline), ir);
+            foreach (var lemire in new[] { "Lemire", "LemireFloat" })
+            {
+                var body = Regex.Match(ir, $@"^define [^\n]*@""?std\.{lemire}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(body.Success, $"{target} {arch}: no function of `{lemire}` in the IR");
+                Assert.Matches(@"(%[\w.]+) = call i64 @llvm\.ctlz\.i64\(i64 %[\w.]+, i1 false\)[^\n]*\n\s*%[\w.]+ = trunc i64 \1 to i32", body.Groups[1].Value); // a line may end in its `!dbg`
+                Assert.DoesNotContain("LeadingZeros", body.Groups[1].Value);
+            }
+        }
+    }
+
+    [Fact]
+    public void The_LeadingZeros_the_emitter_makes_ctlz_is_std_s_one_of_one_ulong_and_a_narrower_argument_reaches_it_widened()
+    {
+        // #694: the function whose call is `ctlz` is the one top-level `LeadingZeros` of std whose parameters are one `ulong`, so that an
+        // overload for another type leaves the build as it was, where the lookup by the name alone found two, and none or two such are the
+        // compiler's own error, which names `LeadingZeros(ulong)`; the argument is converted to the parameter's `ulong` as the argument of
+        // every call is, where a `uint` reached `ctlz` as an `i32` written as an `i64`. A program cannot call `LeadingZeros`, so each case
+        // edits std and parses a `double`, which reaches `Lemire`
+        const string path = "std/std.kz";
+        var program = SourceText.FromString("program.kz", "match double.Parse(\"1.5\") {\n    double d => print(d)\n    ParseError e => print(e)\n}\n");
+        var std = Encoding.UTF8.GetString(Runtime.Files.Single(f => f.Path == path).Bytes).ReplaceLineEndings("\n");
+        CheckedRuntime Edited(Func<string, string> edit, List<string> errors)
+        {
+            var files = Runtime.Files.Select(f => f.Path == path ? new RuntimeFile(f.Path, Encoding.UTF8.GetBytes(edit(std))) : f).ToList();
+            Assert.NotEqual(Runtime.Files.Select(f => f.Bytes), files.Select(f => f.Bytes)); // std did change
+            return Runtime.Check(files, Target.Linux, Arch.X64, errors);
+        }
+
+        string Lemire(CheckedRuntime runtime)
+        {
+            var compilation = Builder.Compile(program, [], runtime, true, cpu: () => Cpu.Baseline);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var body = Regex.Match(compilation.Program.Ir, @"^define [^\n]*@""?std\.Lemire\b[^\n]*\n(.*?)\n\}", RegexOptions.Multiline | RegexOptions.Singleline);
+            Assert.True(body.Success, "no function of `Lemire` in the IR");
+            return body.Groups[1].Value;
+        }
+
+        var overloadErrors = new List<string>();
+        var overload = Lemire(Edited(t => t + "\nint LeadingZeros(uint w) => 32\n", overloadErrors));
+        Assert.Empty(overloadErrors);
+        Assert.Matches(@"call i64 @llvm\.ctlz\.i64\(i64 %[\w.]+, i1 false\)", overload);
+        Assert.DoesNotContain("LeadingZeros", overload);
+
+        var narrowErrors = new List<string>();
+        var narrow = Lemire(Edited(t => t.Replace("LeadingZeros(w)", "LeadingZeros(uint(w))", StringComparison.Ordinal), narrowErrors));
+        Assert.Empty(narrowErrors);
+        var zeros = Regex.Match(narrow, @"call i64 @llvm\.ctlz\.i64\(i64 (%[\w.]+), i1 false\)");
+        Assert.True(zeros.Success, narrow);
+        Assert.Matches($@"{Regex.Escape(zeros.Groups[1].Value)} = zext i32 %[\w.]+ to i64", narrow);
+
+        var noneErrors = new List<string>();
+        var none = Edited(t => t.Replace("int LeadingZeros(ulong w)", "int LeadingZeros(uint w)", StringComparison.Ordinal).Replace("LeadingZeros(w)", "LeadingZeros(uint(w))", StringComparison.Ordinal), noneErrors);
+        Assert.Empty(noneErrors);
+        var noneThrown = Assert.Throws<InvalidOperationException>(() => Builder.Compile(program, [], none, true, cpu: () => Cpu.Baseline));
+        Assert.Contains("has 0 functions `LeadingZeros(ulong)`", noneThrown.Message, StringComparison.Ordinal);
+
+        var twoErrors = new List<string>();
+        var two = Edited(t => t + "\nint LeadingZeros(ulong v) => 64\n", twoErrors);
+        var again = std.Split('\n').Length + 1;
+        Assert.Contains(twoErrors, e => e.StartsWith($"{path}:{again}: duplicate-function: ", StringComparison.Ordinal)); // the check refuses it
+        var twoThrown = Assert.Throws<InvalidOperationException>(() => Builder.Compile(program, [], two, true, cpu: () => Cpu.Baseline));
+        Assert.Contains("has 2 functions `LeadingZeros(ulong)`", twoThrown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_lock_word_s_wait_and_wake_call_futex_by_its_number_on_each_architecture_and_windows_waits_on_the_address()
+    {
+        // section 2, round 20, "Dir per arch": `futex` is 202 on x86-64, and 98 on AArch64, where 202 is `accept`, so each Linux
+        // architecture's file gives the lock word's wait and wake with its own number, which every program reaches through the lock of
+        // its streams (`Print`): the wait by `FUTEX_WAIT_PRIVATE` (128) while the word holds the value the lock gives it, 2, with no time
+        // limit, and the wake of one by `FUTEX_WAKE_PRIVATE` (129); Windows waits by `WaitOnAddress` on the 4 bytes of the word with no
+        // time limit (`INFINITE`) and wakes by `WakeByAddressSingle`, as Rust's futex does there
+        const string windowsWait = @"@WaitOnAddress\(ptr %[\w.]+, ptr %[\w.]+, i64 4, i32 -1\)";
+        foreach (var (target, arch, wait, wake) in new[]
+        {
+            (Target.Linux, Arch.X64, @"@syscall\(i64 202, ptr %[\w.]+, i64 128, i64 %[\w.]+, i64 0\)", @"@syscall\(i64 202, ptr %[\w.]+, i64 129, i64 1\)"),
+            (Target.Linux, Arch.Arm64, @"@syscall\(i64 98, ptr %[\w.]+, i64 128, i64 %[\w.]+, i64 0\)", @"@syscall\(i64 98, ptr %[\w.]+, i64 129, i64 1\)"),
+            (Target.Windows, Arch.X64, windowsWait, @"@WakeByAddressSingle\(ptr %"),
+            (Target.Windows, Arch.Arm64, windowsWait, @"@WakeByAddressSingle\(ptr %"),
+        })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", "print(1)\n"), [], Builder.CheckRuntime(target, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir;
+            foreach (var (function, call) in new[] { ("LockWait", wait), ("LockWake", wake) })
+            {
+                var body = Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(body.Success, $"{target} {arch}: no `{function}` in the module");
+                Assert.True(Regex.IsMatch(body.Groups[1].Value, call), $"{target} {arch}: no `{call}` in `{function}`:\n{body.Groups[1].Value}");
+            }
+
+            // the value the wait sleeps on, which the lock gives it: 2, taken with a thread that may sleep (`Lock`)
+            var locked = Regex.Match(ir, @"^define [^\n]*@""rt\.common\.Lock\.[0-9]+""\([^\n]*\n(.*?)\n\}", RegexOptions.Multiline | RegexOptions.Singleline);
+            Assert.True(locked.Success, $"{target} {arch}: no `Lock` in the module");
+            Assert.True(Regex.IsMatch(locked.Groups[1].Value, @"@""?rt\.sys\.LockWait\b[^\n(]*\(ptr %[\w.]+, i32 2\)"), $"{target} {arch}: `Lock` waits on no 2:\n{locked.Groups[1].Value}");
+            Assert.Equal(target == Target.Linux ? 2 : 0, Regex.Count(ir, @"@syscall\(i64 (202|98), ")); // no other number of the two
+        }
+    }
+
+    [Fact]
+    public void A_directory_s_creation_reads_st_mode_at_the_byte_of_its_architecture_s_struct_stat()
+    {
+        // S8, section 2, round 20, "Dir per arch": `Directory.Create` takes a directory that is there by the type in `st_mode`, at byte
+        // 24 of x86-64's `struct stat` and at byte 16 of AArch64's, the kernel's generic one, where 24 is `st_uid`; each Linux
+        // architecture's file gives the byte (`StatModeAt`), the emitted call passes it to `CreateDirectories`, which hands it through
+        // `MakeDirectory` to `IsDirectory`, and `IsDirectory` reads the mode at the byte it was given
+        const string text = "void | IoError Make() {\n    Directory.Create(\"made\")\n}\n\nMake() else {\n    IoError e => print(e)\n}\n";
+        foreach (var (arch, at) in new[] { (Arch.X64, 24), (Arch.Arm64, 16) })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Linux, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
+            string Body(string function)
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            }
+
+            var given = Body(@"rt\.sys\.StatModeAt");
+            Assert.True(Regex.IsMatch(given, $@"\bi64 {at}\b") && !Regex.IsMatch(given, $@"\bi64 {40 - at}\b"), $"{arch}: `StatModeAt` gives no {at}:\n{given}");
+            var made = Body(@"f\.Make\.[0-9]+");
+            Assert.True(Regex.IsMatch(made, @"(%[\w.]+) = call i64 @""?rt\.sys\.StatModeAt\b[^\n(]*\(\)[^\n]*\n(?:[^\n]*\n)*?[^\n]*call i64 @""?rt\.sys\.CreateDirectories\b[^\n(]*\(ptr %[\w.]+, i64 %[\w.]+, i64 \1\)"),
+                $"{arch}: `CreateDirectories` is not given what `StatModeAt` gave:\n{made}");
+            // the mode loaded from the pointer the parameter's own load offsets, since a literal offset is a value too (`sext i32 24
+            // to i64`), so that no operand of a pointer's offset is a constant
+            var read = Body(@"rt\.sys\.IsDirectory");
+            Assert.True(Regex.IsMatch(read, @"store i64 %p1, ptr (%[\w.]+)\b[^\n]*\n(?:[^\n]*\n)*?[^\n]*?(%[\w.]+) = load i64, ptr \1\b[^\n]*\n(?:[^\n]*\n)*?[^\n]*?(%[\w.]+) = getelementptr i8, ptr %[\w.]+, i64 \2\b[^\n]*\n(?:[^\n]*\n)*?[^\n]*load i32, ptr \3\b"),
+                $"{arch}: `IsDirectory` reads `st_mode` at no byte its parameter gave:\n{read}");
+            // each function between the emitted call and that read hands on its own parameter: `CreateDirectories`' `modeAt` to its two
+            // calls of `MakeDirectory` and its call of itself, `MakeDirectory`'s to its call of `IsDirectory`, each a load of the slot
+            // the parameter was stored in, so that a byte of a function's own given on turns it red
+            const string chain = @"call [^\n@]*@""?rt\.sys\.(?:IsDirectory|MakeDirectory|CreateDirectories)\b[^\n(]*\(";
+            foreach (var (function, parameter, calls) in new[] { (@"rt\.sys\.CreateDirectories", "%p2", 3), (@"rt\.sys\.MakeDirectory", "%p1", 1) })
+            {
+                var passing = Body(function);
+                var slot = Regex.Match(passing, $@"store i64 {parameter}, ptr (%[\w.]+)\b");
+                Assert.True(slot.Success, $"{arch}: `{function}` stores no `{parameter}`:\n{passing}");
+                var loaded = Regex.Matches(passing, $@"(%[\w.]+) = load i64, ptr {Regex.Escape(slot.Groups[1].Value)}\b").Select(m => m.Groups[1].Value).ToHashSet();
+                var handed = Regex.Matches(passing, chain + @"[^\n]*, i64 ([%\w.-]+)\)").Select(m => m.Groups[1].Value).ToList();
+                Assert.True(handed.Count == calls && handed.All(loaded.Contains), $"{arch}: `{function}` hands on {string.Join(", ", handed)}, not {calls} loads of its `{parameter}`:\n{passing}");
+            }
+
+            Assert.Equal(5, Regex.Count(ir, chain)); // the emitted call and the four above, no other
+        }
+    }
+
+    [Fact]
+    public void The_kernel_timer_of_a_forked_child_is_made_and_armed_by_the_numbers_of_its_architecture()
+    {
+        // Z15, section 2, round 20, "Dir per arch"; the owner, 2026-12-09, issue 749, comment 7545195842: the child of a `fork` arms a
+        // kernel timer for a flag by `timer_create` and `timer_settime`, 222 and 223 on x86-64 and 107 and 110 on AArch64, where 222 is
+        // `mmap` and 107 on x86-64 `geteuid`; each Linux architecture's file gives the two numbers (`TimerMakeCall`, `TimerSetCall`),
+        // the common runtime hands them to `StopArm` and `StopDisarm` in each function that calls those, and the two make their
+        // system calls by the numbers they were given, with no number of their own
+        const string text = "within 1s {\n    parallel {\n        a = 1\n    }\n\n    print(a)\n}\n";
+        foreach (var (arch, make, set) in new[] { (Arch.X64, 222, 223), (Arch.Arm64, 107, 110) })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Linux, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
+            string Body(string function)
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            }
+
+            foreach (var (function, number) in new[] { ("TimerMakeCall", make), ("TimerSetCall", set) })
+            {
+                var given = Body($@"rt\.sys\.{function}");
+                Assert.True(Regex.IsMatch(given, $@"\bret i64 {number}\b"), $"{arch}: `{function}` gives no {number}:\n{given}");
+            }
+
+            // the numbers reach the system calls as the third and the fourth parameter of `StopArm` and the second of `StopDisarm`:
+            // `timer_create` on `CLOCK_MONOTONIC` (1), and `timer_settime` with no flag and no place for the time the timer held
+            const string settime = @"@syscall\(i64 {0}, i64 %[\w.]+, i64 0, ptr %[\w.]+, i64 0\)";
+            foreach (var (function, parameter, call) in new[]
+            {
+                (@"rt\.sys\.StopArm", "%p2", @"@syscall\(i64 {0}, i64 1, ptr %[\w.]+, ptr %[\w.]+\)"),
+                (@"rt\.sys\.StopArm", "%p3", settime),
+                (@"rt\.sys\.StopDisarm", "%p1", settime),
+            })
+            {
+                var body = Body(function);
+                var slot = Regex.Match(body, $@"store i64 {parameter}, ptr (%[\w.]+)\b");
+                Assert.True(slot.Success, $"{arch}: `{function}` stores no `{parameter}`:\n{body}");
+                var loaded = Regex.Matches(body, $@"(%[\w.]+) = load i64, ptr {Regex.Escape(slot.Groups[1].Value)}\b").Select(m => m.Groups[1].Value).ToList();
+                Assert.True(loaded.Any(l => Regex.IsMatch(body, string.Format(call, Regex.Escape(l)))), $"{arch}: `{function}` makes no `{string.Format(call, parameter)}` by a load of its `{parameter}`:\n{body}");
+            }
+
+            // each call of the two is given what a call of the architecture's function gave in the function that makes it: `StopNew`
+            // and `StopForked` arm, `StopLeft` disarms
+            const string one = @"[^\n]*?(%[\w.]+) = call i64 @""?rt\.sys\.{0}\b[^\n(]*\(\)[^\n]*\n(?:[^\n]*\n)*?";
+            var arm = string.Format(one, "TimerMakeCall") + string.Format(one, "TimerSetCall").Replace(@"(%[\w.]+)", @"(?<set>%[\w.]+)") + @"[^\n]*call i64 @""?rt\.sys\.StopArm\b[^\n(]*\(ptr %[\w.]+, i64 %[\w.]+, i64 \1, i64 \k<set>\)";
+            var disarm = string.Format(one, "TimerSetCall") + @"[^\n]*call void @""?rt\.sys\.StopDisarm\b[^\n(]*\(ptr %[\w.]+, i64 \1\)";
+            foreach (var (function, call) in new[] { (@"rt\.common\.StopNew\.[0-9]+", arm), (@"rt\.common\.StopForked", arm), (@"rt\.common\.StopLeft\.[0-9]+", disarm) })
+            {
+                var body = Body(function);
+                Assert.True(Regex.IsMatch(body, call), $"{arch}: `{function}` hands on no number its architecture's function gave:\n{body}");
+            }
+
+            Assert.Equal(2, Regex.Count(ir, @"call i64 @""?rt\.sys\.StopArm\b")); // those of `StopNew` and `StopForked`, no other
+            Assert.Equal(1, Regex.Count(ir, @"call void @""?rt\.sys\.StopDisarm\b"));
+            Assert.Equal(0, Regex.Count(ir, @"@syscall\(i64 (222|223|107|110), ")); // no number of the four written at a call
+        }
+    }
+
+    [Fact]
+    public void The_poller_reads_the_data_of_an_event_at_the_byte_of_its_architecture_s_struct_epoll_event()
+    {
+        // S10, issue 658: the data of an `epoll_event` stands at byte 4 of x86-64's struct, which the kernel packs, and at byte 8 of
+        // AArch64's, the kernel's generic one; each Linux architecture's file gives the byte (`EpollDataAt`), and every call of the
+        // registration (`PollAdd`, from `SocketWaited`, `Rearm` and the wait for a child, `ManyWaited`, for the pool of
+        // threads for blocking calls from `PoolArm`, issue 661, and for the event of a worker thread from `WakeArmed`, U35) and of the
+        // wait (`PollWait`, from `Polled`) is given, in the
+        // function that makes it, what a call of `EpollDataAt` gave there
+        const string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n";
+        foreach (var (arch, at) in new[] { (Arch.X64, 4), (Arch.Arm64, 8) })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Linux, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
+            var bodies = Regex.Matches(ir, @"^define [^\n]*@(""?[^\s(]+)\([^\n]*\n(.*?)\n\}", RegexOptions.Multiline | RegexOptions.Singleline);
+            var given = bodies.Where(b => Regex.IsMatch(b.Groups[1].Value, @"^""?rt\.sys\.EpollDataAt\b")).ToList();
+            Assert.True(given.Count == 1, $"{arch}: {given.Count} definitions of `EpollDataAt`");
+            Assert.True(Regex.IsMatch(given[0].Groups[2].Value, $@"\bi64 {at}\b") && !Regex.IsMatch(given[0].Groups[2].Value, $@"\bi64 {12 - at}\b"),
+                $"{arch}: `EpollDataAt` gives no {at}:\n{given[0].Groups[2].Value}");
+            foreach (var callee in new[] { "PollAdd", "PollWait" })
+            {
+                var calls = 0;
+                foreach (Match body in bodies)
+                {
+                    foreach (Match call in Regex.Matches(body.Groups[2].Value, $@"call i64 @""?rt\.sys\.{callee}\b[^\n(]*\([^\n]*, i64 (%[\w.]+)\)"))
+                    {
+                        calls++;
+                        Assert.True(Regex.IsMatch(body.Groups[2].Value, $@"{Regex.Escape(call.Groups[1].Value)} = call i64 @""?rt\.sys\.EpollDataAt\b"),
+                            $"{arch}: `{body.Groups[1].Value}` gives `{callee}` no byte of `EpollDataAt`:\n{body.Groups[2].Value}");
+                    }
+                }
+
+                Assert.True(calls == (callee == "PollAdd" ? 5 : 1), $"{arch}: {calls} calls of `{callee}`");
+            }
+        }
+    }
+
+    [Fact]
+    public void A_function_of_sys_that_neither_file_or_both_give_is_named_with_both_files()
+    {
+        // round 20, "Dir per arch": a call on a file finds the runtime's function in the target's file or in the architecture's, which the
+        // folder `sys` reads beside it (`SysFunction`); where neither gives it, the error names both files and the function, and where both
+        // do, which the runtime's check refuses as `redeclared` (V9), it names each declaration by its file and line, where `.Single` named
+        // neither
+        const string linux = "runtime/linux/linux.kz", x64 = "runtime/linux/x86-64/x86-64.kz";
+        var program = SourceText.FromString("program.kz", "print(Environment.Args().Count)\n");
+        CheckedRuntime Edited(string path, Func<string, string> edit, List<string> errors)
+        {
+            var files = Runtime.Files.Select(f => f.Path == path ? new RuntimeFile(f.Path, Encoding.UTF8.GetBytes(edit(Encoding.UTF8.GetString(f.Bytes).ReplaceLineEndings("\n")))) : f).ToList();
+            Assert.NotEqual(Runtime.Files.Select(f => f.Bytes), files.Select(f => f.Bytes)); // the file did change
+            return Runtime.Check(files, Target.Linux, Arch.X64, errors);
+        }
+
+        Assert.NotNull(Builder.Compile(program, [], Builder.CheckRuntime(Target.Linux, Arch.X64), true, cpu: () => Cpu.Baseline).Program); // the positive control
+
+        var errors = new List<string>();
+        var missing = Edited(linux, t => t.Replace("pub int Arguments(", "int Arguments(", StringComparison.Ordinal), errors);
+        Assert.Empty(errors); // only a program's call reaches `Arguments`, so that the check finds nothing missing
+        var none = Assert.Throws<InvalidOperationException>(() => Builder.Compile(program, [], missing, true, cpu: () => Cpu.Baseline));
+        Assert.True(none.Message.Contains(linux, StringComparison.Ordinal) && none.Message.Contains(x64, StringComparison.Ordinal) && none.Message.Contains("`Arguments`", StringComparison.Ordinal), none.Message);
+
+        var declared = Encoding.UTF8.GetString(Runtime.Files.Single(f => f.Path == linux).Bytes).ReplaceLineEndings("\n").Split('\n').ToList().FindIndex(l => l.StartsWith("pub int Arguments(", StringComparison.Ordinal)) + 1;
+        var twice = Edited(x64, t => t + "\npub int Arguments(int skip) => skip\n", errors);
+        var again = Encoding.UTF8.GetString(Runtime.Files.Single(f => f.Path == x64).Bytes).ReplaceLineEndings("\n").Split('\n').Length + 1;
+        Assert.Contains(errors, e => e.StartsWith($"{x64}:{again}: redeclared: ", StringComparison.Ordinal)); // the check refuses it
+        var both = Assert.Throws<InvalidOperationException>(() => Builder.Compile(program, [], twice, true, cpu: () => Cpu.Baseline));
+        Assert.True(declared > 0 && both.Message.Contains($"{linux}:{declared}", StringComparison.Ordinal) && both.Message.Contains($"{x64}:{again}", StringComparison.Ordinal) && both.Message.Contains("`Arguments`", StringComparison.Ordinal), both.Message);
+    }
+
+    [Fact]
+    public void Random_s_words_on_linux_are_each_thread_s_own()
+    {
+        // section 6 (assumed: each thread's own, as the `rand` crate's `ThreadRng` is one per thread, not checked at source): the two flags and the descriptor `Random` keeps
+        // on Linux are the thread's local storage, since an atomic view takes the address of its word (R19) and no `static` gives one
+        foreach (var arch in new[] { Arch.X64, Arch.Arm64 })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", "print(1)\n"), [], Builder.CheckRuntime(Target.Linux, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            foreach (var name in new[] { "insecureTaken", "getrandomRefused", "urandom" })
+            {
+                Assert.Matches($@"@""s\.[\w.]+\.{name}"" = internal thread_local global ", compilation.Program.Ir);
+            }
+        }
+    }
+
+    [Fact]
+    public void A_build_refuses_a_runtime_of_another_architecture_than_its_cpus()
+    {
+        // round 20, "Dir per arch": a program for one architecture calls that architecture's switch, so a runtime checked for the other
+        // is refused and not emitted, by the emitter, which `Compile` calls; the command reads `--cpu` for the machine's own
+        // architecture, and a caller of the API names both
+        var source = SourceText.FromString("program.kz", "print(1)\n");
+        foreach (var (arch, own, other) in new[] { (Arch.X64, Cpu.Baseline, Cpu.ArmBaseline), (Arch.Arm64, Cpu.ArmBaseline, Cpu.Baseline) })
+        {
+            var runtime = Builder.CheckRuntime(Target.Linux, arch);
+            Assert.NotNull(Builder.Compile(source, [], runtime, testBuild: true, cpu: () => own).Program); // the positive control
+            Assert.Throws<InvalidOperationException>(() => Builder.Compile(source, [], runtime, testBuild: true, cpu: () => other));
+        }
+    }
+
+    [Fact]
+    public void An_instruction_the_assembler_refuses_is_asm_refused_at_the_line_of_its_asm()
+    {
+        // R11, R12 (the owner, 2026-11-13, "Rust's srcloc", for the error at the line of the `asm`, and pull request 530, comment
+        // 6855725580, "LLVM's order everywhere", for the order): clang's text for IR names no line of the program, so where it refuses
+        // inline assembly the build assembles the program's `asm`s together in the order LLVM meets them, a `naked` function's
+        // module-level assembly before every function, each with those before it that clang took, and each one whose addition clang
+        // refuses is `asm-refused` at its line, an inline one and a `naked` function's, in that order, each under its rule; one that
+        // assembles is named by none, and the program without the refused instructions builds (the controls). Of two `naked` functions
+        // that define one label and are called in the order of their lines, the second is named, whose label clang refuses beside the
+        // first's, and an `asm` between them that assembles is named by none; an inline `asm` defines no named label (R11, the owner,
+        // 2026-11-13, "Refuse as Rust")
+        const string program = """
+            mut long n = 1
+            raw {
+                asm("add {r}, 1", r = inout(reg) n)
+                asm("frobnicate {r}", r = inout(reg) n)
+            }
+
+            naked long Seven() {
+                asm("mov eax, 7", "frobnicate eax", "ret")
+            }
+
+            print(n)
+            print(Seven())
+            """;
+        var compiled = Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!;
+        Assert.Equal([(8, "R12"), (3, "R11"), (4, "R11")], compiled.Asms.Select(a => (a.Line, a.Rule)).ToList());
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(compiled, "asm-refused"));
+        Assert.Equal([(ErrorIds.AsmRefused, 8), (ErrorIds.AsmRefused, 4)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        Assert.True(File.Exists(toolchain.Build(Compile(program.Replace("frobnicate", "inc", StringComparison.Ordinal), toolchain.Runtime, testBuild: true, "raw").Program!, "asm-assembled")));
+        const string twice = "naked long One() {\n    asm(\"twice:\", \"mov eax, 1\", \"ret\")\n}\n\nnaked long Two() {\n    asm(\"mov eax, 2\", \"ret\")\n}\n\n"
+            + "naked long Three() {\n    asm(\"twice:\", \"mov eax, 3\", \"ret\")\n}\n\nprint(One() + Two() + Three())\n";
+        refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(twice, toolchain.Runtime, testBuild: true, "raw").Program!, "asm-twice"));
+        Assert.Equal([(ErrorIds.AsmRefused, 10)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+    }
+
+    [Fact]
+    public void Of_two_naked_functions_that_define_one_label_the_build_names_the_one_LLVM_refuses_in_the_order_of_their_calls()
+    {
+        // R12 (the owner, 2026-11-13, pull request 530, comment 6855725580, "LLVM's order everywhere"): the compiler writes the functions
+        // in the order their first uses are reached (R11), and LLVM writes the `naked` functions' module-level assembly in that order, so of two that define one label and
+        // are called out of the order of their lines, LLVM refuses the label of the earlier line, the one it meets second, and the build
+        // names that line
+        const string program = """
+            naked long One() {
+                asm("twice:", "mov eax, 1", "ret")
+            }
+
+            naked long Two() {
+                asm("mov eax, 2", "ret")
+            }
+
+            naked long Three() {
+                asm("twice:", "mov eax, 3", "ret")
+            }
+
+            print(Three() + Two() + One())
+            """;
+        var compiled = Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!;
+        Assert.Equal([10, 6, 2], compiled.Asms.Select(a => a.Line).ToList());
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(compiled, "asm-twice-out-of-order"));
+        Assert.Equal([(ErrorIds.AsmRefused, 2)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+    }
+
+    [Fact]
+    public void Of_two_asm_statements_that_define_one_symbol_the_build_names_the_one_LLVM_refuses_in_the_order_of_their_functions()
+    {
+        // R11, R18 (the owner, 2026-11-13, pull request 530, comment 6855725580, "LLVM's order everywhere"): the compiler writes a guarded
+        // block's function before the function the block stands in, so LLVM meets the `asm` of the block before the function's own `asm`
+        // of an earlier line and refuses the symbol of the earlier line, and the build names that line; `.equiv` defines a symbol that
+        // is no label (named-asm-label), and the program with one of the two builds (the control)
+        const string program = """
+            mut long n = 1
+            raw {
+                asm(".equiv twice, 1", "add {r}, 1", r = inout(reg) n)
+            }
+            if X86.Sse41.IsSupported {
+                raw {
+                    asm(".equiv twice, 2", "add {r}, 2", r = inout(reg) n)
+                }
+            }
+            print(n)
+            """;
+        var compiled = Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!;
+        Assert.Equal([7, 3], compiled.Asms.Select(a => a.Line).ToList());
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(compiled, "asm-symbol-twice"));
+        Assert.Equal([(ErrorIds.AsmRefused, 3)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        Assert.True(File.Exists(toolchain.Build(Compile(program.Replace(".equiv twice, 2", ".equiv once, 2", StringComparison.Ordinal), toolchain.Runtime, testBuild: true, "raw").Program!, "asm-symbol-once")));
+    }
+
+    [Fact]
+    public void The_copies_the_build_assembles_define_no_symbol_the_program_does_not()
+    {
+        // R11, R12: the build writes the calls of the `asm` statements in the copies' `main`, which every program defines, in place of its
+        // label, so no symbol of the program, a `naked` function's label or a symbol an `asm` statement's directive defines, meets a
+        // function only the copies define: the build names the one `asm` the assembler refuses and no other, the copy it took before it,
+        // the second, assembles whole, as no symbol is defined twice, and the program without the refused one builds (the control)
+        const string program = """
+            naked long Seven() {
+                asm("kz.asm1:", "mov eax, 7", "ret")
+            }
+
+            mut long n = 1
+            raw {
+                asm(".equiv kz.asm0, 1", "add {r}, 1", r = inout(reg) n)
+                asm("frobnicate {r}", r = inout(reg) n)
+            }
+            print(n)
+            print(Seven())
+            """;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!, "asm-copies-names"));
+        Assert.Equal([(ErrorIds.AsmRefused, 8)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        Assert.True(File.Exists(Path.Combine(toolchain.Directory, "asm-copies-names", "asm1.o")));
+        Assert.True(File.Exists(toolchain.Build(Compile(program.Replace("frobnicate", "inc", StringComparison.Ordinal), toolchain.Runtime, testBuild: true, "raw").Program!, "asm-copies-names-built")));
+    }
+
+    [Fact]
+    public void A_label_of_a_naked_function_that_is_a_symbol_of_the_program_is_asm_refused_at_the_line_of_its_asm()
+    {
+        // R12, R11: LLVM writes a `naked` function's module-level assembly before the program's own definitions, and refuses a label of it
+        // that is a symbol the program defines where it writes that definition, with no line of the template, so the build assembles the
+        // copies beside a label for each symbol the program's IR defines: `main`, which the C library's start calls, `kz.main`, the
+        // program's top-level code, and the string constant `.str.0`, private, `.L.str.0` in the assembly; each is refused in its
+        // function's text and named at its line, and a label that is no symbol of the program is named by none (the control)
+        const string program = """
+            naked long One() {
+                asm("main:", "mov eax, 1", "ret")
+            }
+
+            naked long Two() {
+                asm("kz.main:", "mov eax, 2", "ret")
+            }
+
+            naked long Three() {
+                asm(".L.str.0:", "mov eax, 3", "ret")
+            }
+
+            naked long Four() {
+                asm("done:", "mov eax, 4", "ret")
+            }
+
+            print(One() + Two() + Three() + Four())
+            """;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!, "asm-symbol"));
+        Assert.Equal([(ErrorIds.AsmRefused, 2), (ErrorIds.AsmRefused, 6), (ErrorIds.AsmRefused, 10)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+    }
+
+    [Fact]
+    public void A_pure_asm_whose_output_nothing_reads_is_asm_refused_in_a_test_build_and_builds_in_a_release_build()
+    {
+        // R11 (the owner, 2026-11-13, "As Rust, builds differ"): an `asm` the optimiser drops before the assembler reads it raises
+        // nothing, so a `pure` one whose output nothing reads, in a function, is `asm-refused` at its line in a test build, whose store into
+        // the variable keeps the call, and builds in a release build, whose optimiser drops the store and the call, as Rust's dev and
+        // release profiles hand LLVM the same call; the variable is read before the `asm` alone, as V5 refuses one never read
+        const string program = """
+            long Zero() {
+                mut long n = 0
+                long kept = n
+                raw {
+                    asm("frobnicate {r}", r = out(reg) n, options(pure, nomem))
+                }
+                return kept
+            }
+
+            print(Zero())
+            """;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!, "asm-dropped-test"));
+        Assert.Equal([(ErrorIds.AsmRefused, 5)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        Assert.True(File.Exists(toolchain.Build(Compile(program, toolchain.Runtime, testBuild: false, "raw").Program!, "asm-dropped-release")));
+    }
+
+    [Fact]
+    public void A_pure_asm_the_assembler_refuses_is_asm_refused_at_its_line_in_a_test_build_and_a_release_build()
+    {
+        // R11: the call of a `pure` `asm` has no effect, and LLVM drops a call of no effect whose value nothing uses, at -O0 too, so the
+        // copy the build assembles to find a refused `asm` has an effect whatever its options; the program's own call has its value used
+        const string program = """
+            mut long n = 1
+            mut long m = 2
+            raw {
+                asm("frobnicate {r}", r = inout(reg) n, options(pure, nomem))
+                asm("frobnicate {r}", r = inout(reg) m, options(pure, readonly))
+            }
+            print(n)
+            print(m)
+            """;
+        foreach (var testBuild in new[] { true, false })
+        {
+            var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild, "raw").Program!, testBuild ? "asm-pure-test" : "asm-pure-release"));
+            Assert.Equal([(ErrorIds.AsmRefused, 4), (ErrorIds.AsmRefused, 5)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        }
+    }
+
+    [Fact]
+    public void An_asm_the_optimiser_of_a_release_build_copies_is_asm_refused_at_its_line_where_the_assembler_refuses_a_copy()
+    {
+        // R11 (the owner, 2026-11-13, pull request 532, comment 6860019854, "Copies from optimised IR"): the optimiser of a release build
+        // inlines `Bump` into its two callers, so the module defines the symbol of `.equiv k, 1` twice and clang refuses it; the build reads
+        // the calls its code generator holds by the mark on each, its line, and assembles a copy of each, so the second is refused and
+        // named at the line of the `asm`, once; a test build, which keeps one call, builds the program (the control)
+        const string program = """
+            long Bump(long x) {
+                mut long n = x
+                raw {
+                    asm(".equiv k, 1", "add {r}, 1", r = inout(reg) n)
+                }
+                return n
+            }
+
+            long One() => Bump(1)
+
+            long Two() => Bump(2)
+
+            print(One() + Two())
+            """;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: false, "raw").Program!, "asm-copied-release"));
+        Assert.Equal([(ErrorIds.AsmRefused, 4)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        Assert.True(File.Exists(toolchain.Build(Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!, "asm-copied-test")));
+    }
+
+    [Fact]
+    public void An_asm_the_code_generator_of_a_release_build_copies_is_asm_refused_at_its_line_where_the_assembler_refuses_a_copy()
+    {
+        // R11 (the owner, 2026-11-13, pull request 532, comment 6860019854, "Copies from optimised IR", for the line named in a release
+        // build, the one LLVM refuses): the optimised module of a release build holds one call of `.equiv k, 1`, and LLVM's code generator
+        // duplicates the block that holds it, after the inner `if`, into the two blocks before it, so clang refuses the second copy; the
+        // build reads the calls the code generator holds once it placed the blocks, by the mark each copy keeps (assumed: the build's
+        // mechanism, as section 3 marks it), so the second is refused and named at the line of the `asm`, once; a test build, which
+        // copies no block, builds the program (the control)
+        const string program = """
+            void Pick(bool a, bool b) {
+                if a {
+                    if b { print(1) } else { print("two") }
+                    raw { asm(".equiv k, 1") }
+                } else {
+                    print(3.5)
+                }
+                print(4)
+            }
+
+            Pick(true, false)
+            Pick(true, true)
+            Pick(false, true)
+            """;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: false, "raw").Program!, "asm-generated-release"));
+        Assert.Equal([(ErrorIds.AsmRefused, 4)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        Assert.True(File.Exists(toolchain.Build(Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!, "asm-generated-test")));
+    }
+
+    [Fact]
+    public void A_release_build_names_no_asm_its_optimiser_dropped_beside_one_the_assembler_refuses()
+    {
+        // R11 (the owner, 2026-11-13, pull request 530, comment 6854386584, "As Rust, builds differ", and pull request 532, comment
+        // 6860019854, "Copies from optimised IR"): where clang refuses a release build, the build assembles copies of the calls its code
+        // generator holds alone, so the `pure` `asm` whose output nothing reads, which the optimiser dropped, raises nothing beside
+        // the `asm` of the top-level code the assembler refuses; a test build's copies, taken as the compiler wrote the program, hold both
+        // calls and name both, in the order LLVM meets them, the top-level code's function first (the control)
+        const string program = """
+            long Zero() {
+                mut long n = 0
+                long kept = n
+                raw {
+                    asm("frobnicate {r}", r = out(reg) n, options(pure, nomem))
+                }
+                return kept
+            }
+
+            raw {
+                asm("frobnicate")
+            }
+            print(Zero())
+            """;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: false, "raw").Program!, "asm-held-release"));
+        Assert.Equal([(ErrorIds.AsmRefused, 11)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!, "asm-held-test"));
+        Assert.Equal([(ErrorIds.AsmRefused, 11), (ErrorIds.AsmRefused, 5)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+    }
+
+    [Fact]
+    public void Of_two_asm_statements_at_one_line_a_release_build_copies_each_call_as_its_own_asm()
+    {
+        // R11 (the owner, 2026-11-13, pull request 532, comment 6860019854, "Copies from optimised IR"): the mark of a call is its line,
+        // and two `asm`s can stand at one line, so the build copies each call the code generator holds as the `asm` of that line whose
+        // template the call has: the one the assembler refuses is named, and the one beside it that it takes is no copy
+        // of it (the control: the program without the refused instruction builds)
+        const string program = """
+            long Pick(bool c) {
+                if c { raw { asm("nop") } } else { raw { asm("frobnicate") } }
+                return 1
+            }
+
+            print(Pick(true) + Pick(false))
+            """;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: false, "raw").Program!, "asm-one-line-release"));
+        Assert.Equal([(ErrorIds.AsmRefused, 2)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        Assert.True(File.Exists(toolchain.Build(Compile(program.Replace("frobnicate", "pause", StringComparison.Ordinal), toolchain.Runtime, testBuild: false, "raw").Program!, "asm-one-line-built")));
+    }
+
+    [Fact]
+    public void Copies_of_one_asm_the_assembler_refuses_with_two_texts_are_two_errors_at_its_line()
+    {
+        // R11 (assumed: Rust's, whose compiler reports identical diagnostics once, as section 3 marks it): the optimiser of a release
+        // build inlines `Bump` into its two callers, and the build assembles the copies in the order LLVM meets them, the first, then
+        // the `asm` of `Two`, which defines `j`, then the second; the assembler refuses the first for `frobnicate` and the second for
+        // the `.err` the `.ifdef j` before it reaches, beside `frobnicate`, whose message comes after the one of `.err`, the first the
+        // build compares, two messages, so the line of the `asm` is named twice; with `nop` in place of `.equiv j, 1` it refuses both
+        // copies with one message, which are one error at that line (the control)
+        const string program = """
+            long Bump(long x) {
+                mut long n = x
+                raw {
+                    asm(".ifdef j", ".err", ".endif", "frobnicate", "add {r}, 1", r = inout(reg) n)
+                }
+                return n
+            }
+
+            long One() => Bump(1)
+
+            long Two() {
+                raw { asm(".equiv j, 1") }
+                return Bump(2)
+            }
+
+            print(One() + Two())
+            """;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: false, "raw").Program!, "asm-two-texts"));
+        Assert.Equal([(ErrorIds.AsmRefused, 4), (ErrorIds.AsmRefused, 4)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program.Replace(".equiv j, 1", "nop", StringComparison.Ordinal), toolchain.Runtime, testBuild: false, "raw").Program!, "asm-one-text"));
+        Assert.Equal([(ErrorIds.AsmRefused, 4)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+    }
+
+    [Fact]
+    public void A_global_the_IR_declares_and_does_not_define_takes_no_label_beside_the_copies()
+    {
+        // R12: the copies hold a label for each symbol the program's IR defines, and a global the IR declares, `external` or `extern_weak`,
+        // defines none, so where clang refuses another `asm` the label of a `naked` function of that name is named by none; the program
+        // whose `asm` the assembler takes builds beside the same declarations (the control: clang takes both labels)
+        const string program = """
+            naked long Seven() {
+                asm("declared:", "mov eax, 7", "ret")
+            }
+
+            naked long Eight() {
+                asm("weakly:", "mov eax, 8", "ret")
+            }
+
+            raw {
+                asm("frobnicate")
+            }
+            print(Seven() + Eight())
+            """;
+        const string declarations = "@declared = external global i64\n@weakly = extern_weak global i64\n";
+        var compiled = Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(compiled with { Ir = compiled.Ir + declarations }, "asm-declared"));
+        Assert.Equal([(ErrorIds.AsmRefused, 10)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        var built = Compile(program.Replace("frobnicate", "nop", StringComparison.Ordinal), toolchain.Runtime, testBuild: true, "raw").Program!;
+        Assert.True(File.Exists(toolchain.Build(built with { Ir = built.Ir + declarations }, "asm-declared-built")));
+    }
+
+    [Fact]
+    public void A_C_function_the_program_declares_takes_no_label_beside_the_copies()
+    {
+        // R12 (assumed: Rust's way, as section 3 marks it): a label of a `naked` function's `asm` that is a symbol the program defines is
+        // `asm-refused`, and a C function the program declares (R16) is a `declare` line of the IR, no definition, beside which the
+        // assembler takes a label of its name, so where clang refuses another `asm` the label `abs:` is named by none; the program whose
+        // `asm` the assembler takes builds beside the same declaration (the control: clang takes the label), and its call of `abs`, which
+        // the assembler resolves in the one object a test build writes, runs the label's code and prints 7, where the C library's
+        // `abs(-3)` is 3: a misuse of `raw` code, which no compiler checks (assumed: Rust's way, as section 3 marks it)
+        const string program = """
+            extern "C" {
+                int abs(int n)
+            }
+
+            naked long Seven() {
+                asm("abs:", "mov eax, 7", "ret")
+            }
+
+            raw {
+                asm("frobnicate")
+                print(abs(-3))
+            }
+            print(Seven())
+            """;
+        var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(Compile(program, toolchain.Runtime, testBuild: true, "raw", "native").Program!, "asm-c-declared"));
+        Assert.Equal([(ErrorIds.AsmRefused, 10)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+        Ran(Toolchain.Run(toolchain.Build(Compile(program.Replace("frobnicate", "nop", StringComparison.Ordinal), toolchain.Runtime, testBuild: true, "raw", "native").Program!, "asm-c-declared-built")), 0, ["7", "7"], "");
+    }
+
+    [Fact]
+    public void The_command_writes_each_asm_the_assembler_refuses_as_a_compile_error_at_its_line()
+    {
+        // R11, R12: a build the assembler refuses reaches the command's error stream as its other compile errors do,
+        // `<file>:<line>: <id>: <text>`, one line for each refused `asm` in the order LLVM meets them, and not as clang's failure; a program
+        // clang builds writes nothing (the control)
+        const string program = """
+            mut long n = 1
+            raw {
+                asm("add {r}, 1", r = inout(reg) n)
+                asm("frobnicate {r}", r = inout(reg) n)
+            }
+
+            naked long Seven() {
+                asm("mov eax, 7", "frobnicate eax", "ret")
+            }
+
+            print(n)
+            print(Seven())
+            """;
+        var directory = Path.Combine(toolchain.Directory, "asm-command");
+        using var error = new StringWriter();
+        Assert.False(Command.Built(Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!, toolchain.Clang, directory, Path.Combine(directory, OperatingSystem.IsWindows() ? "refused.exe" : "refused"), "program.kz", error));
+        Assert.Matches(@"^program\.kz:8: asm-refused: [^\n]*\nprogram\.kz:4: asm-refused: [^\n]*\n$", error.ToString());
+        using var none = new StringWriter();
+        Assert.True(Command.Built(Compile(program.Replace("frobnicate", "inc", StringComparison.Ordinal), toolchain.Runtime, testBuild: true, "raw").Program!, toolchain.Clang, directory, Path.Combine(directory, OperatingSystem.IsWindows() ? "built.exe" : "built"), "program.kz", none));
+        Assert.Equal("", none.ToString());
     }
 
     [Fact]
@@ -341,6 +1408,212 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             "Map<Named, int>\" = type { i64, %kz.obj, i32 }",
         ];
         Assert.All(layouts, layout => Assert.Contains($"\n%\"entry.{layout}", compiled.Ir, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_map_hashes_an_actors_reference_by_its_number_and_keeps_no_hash_of_it()
+    {
+        // U2, U12: a reference is the index of its actor's slot in the runtime's table and its number, two words (section 6, the owner,
+        // 2026-11-16, #519, comment 6919351399); its hash reads the number alone, as `==` does, which no other actor of the process has,
+        // so that the hashes are those of the number the record held before the table, and a key of one word keeps no hash in its slot
+        // (`KeepsHash`; section 6, assumed there). A run cannot tell the index's hash from the number's, which `==` tells apart
+        // (ActorTests), so the IR is read
+        const string program = "actor Counter {\n    pub int Get() => 1\n}\n\nc = spawn Counter()\nmut m = Map<Counter, int>()\nm[c] = 1\nprint(m.Count)\n";
+        var compiled = Compile(program, Builder.CheckRuntime(Builder.HostTarget!.Value)).Program;
+        Assert.True(compiled is not null, "no program");
+        Assert.Contains("\n%\"entry.Map<Counter, int>\" = type { %kz.actor, i32 }", compiled.Ir, StringComparison.Ordinal);
+        Assert.NotEmpty(Regex.Matches(compiled.Ir, @"(%[\w.]+) = extractvalue %kz\.actor %[\w.]+, 1(, !dbg ![0-9]+)?\r?\n\s+store i64 \1, ptr %v\.key\."));
+        Assert.DoesNotMatch(@"(%[\w.]+) = extractvalue %kz\.actor %[\w.]+, 0(, !dbg ![0-9]+)?\r?\n\s+store i64 \1, ptr %v\.key\.", compiled.Ir);
+    }
+
+    [Theory]
+    [InlineData("d", 1)]
+    [InlineData("2s", 0)]
+    [InlineData("(2s)", 0)]
+    [InlineData("(1s + 1s)", 0)]
+    [InlineData("(d)", 1)]
+    [InlineData("ds[0]", 1)]
+    [InlineData("(ds[0])", 1)]
+    public void A_message_whose_clauses_bound_can_raise_with_no_call_in_it_is_built_in_a_heap_of_its_own(string bound, int heaps)
+    {
+        // U39, U12: the bound of a call's clause runs after the message is built, so a bound that can raise with no call in it, an index,
+        // or a read of a name, whose value of zero or less is `invalid-input` (U41; assumed: T78 and T81 of comment 7055305138), either in
+        // brackets, builds the message in a heap of its own (the runtime's `MessageHeapNew`), which the crash of its builder frees
+        // (ActorTests, `A_message_whose_clauses_bound_crashes_its_builder_leaves_no_block_in_its_callees_heap` and
+        // `A_message_whose_clauses_bound_is_refused_at_run_time_leaves_no_block_in_its_callees_heap`); a constant, a duration's literal
+        // or one folded from literals (T25), in brackets or not, raises nothing, the checker refusing one of zero or less (assumed: T79 of
+        // that comment, as corrected on 2026-11-21), and the message is built in the callee's heap; the IR is read, since a call whose
+        // bound raises nothing answers alike from either heap
+        var compilation = Compile("actor Store {\n    pub int Get(List<int> xs) => xs[0]\n}\n\ns = spawn Store()\nds = [1s]\nd = 1s\nitems = [1]\n"
+            + $"print([d, ds[0]].Count)\nprint(s.Get(items) within {bound})\n", Builder.CheckRuntime(Builder.HostTarget!.Value));
+        var program = compilation.Program;
+        Assert.True(program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        Assert.Equal(heaps, Regex.Count(program.Ir, @"call ptr @""[^""]+\.MessageHeapNew\.[0-9]+[^""]*""\(\)"));
+    }
+
+    [Theory]
+    [InlineData("print(s.Take(items, n))", 0, "")]
+    [InlineData("print(s.Take(items, (n)))", 0, "")]
+    [InlineData("print(s.Take(items, 2))", 0, "")]
+    [InlineData("print(s.Text(items, \"a\"))", 0, "")]
+    [InlineData("print(s.Letter(items, 'a'))", 0, "")]
+    [InlineData("print(s.Flag(items, true))", 0, "")]
+    [InlineData("print(s.Maybe(items, null))", 0, "")]
+    [InlineData("print(s.Wait(items, -2s))", 0, "")]
+    [InlineData("print(s.Take(items, -2))", 0, "")]
+    [InlineData("print(s.Take(items, ns[0]))", 0, "after")]
+    [InlineData("print(s.Take(items, (ns[0])))", 0, "after")]
+    [InlineData("print(s.Take(items, n + 1))", 0, "after")]
+    [InlineData("print(s.Text(items, \"{n}\"))", 0, "")]
+    [InlineData("send s.Add(items, ns[0])", 0, "after")]
+    [InlineData("print(s.Take(items, ns[0]) within 2s)", 0, "after")]
+    [InlineData("print(s.Take(items, n))\nprint(Cache.Take(items, n))", 0, "")]
+    [InlineData("print(s.Take(items, n))\nprint(Cache.Take(items, ns[0]))", 0, "after")]
+    [InlineData("print(s.Three(items, ns[0], items))", 0, "after")]
+    [InlineData("print(s.First(ns[0], items))", 0, "")]
+    [InlineData("print(s.Two(n, ns[0]))", 0, "")]
+    [InlineData("print(s.Take(items, ns[s.Two(n, n)]))", 1, "before")]
+    [InlineData("print(s.Take(move items, ns[0]))", 0, "after")]
+    public void A_message_whose_argument_after_a_crossing_one_can_raise_with_no_call_in_it_copies_its_crossing_arguments_after_its_last(string statement, int heaps, string copies)
+    {
+        // section 6 (the owner, 2026-11-21, #519, comment 7060155980, "T83 1"): where an argument after one that crosses, `items`, can
+        // raise with no call in it, an index, an operator or a string's hole, the crossing arguments are copied into the callee's heap
+        // after the last argument, `items` held as it was read from its name, or as it was moved, so that the raise comes before the last copy and leaves
+        // no copy (ActorTests, `A_message_whose_argument_after_a_crossing_one_crashes_its_builder_leaves_no_block_in_its_callees_heap`),
+        // and no heap of its own is made (the runtime's `MessageHeapNew`, which T24 (1), comment 7051492844, made there), a `send`'s, a
+        // call's with a clause and a `per node` actor's alike; a message with an argument that runs a call, which can wait, is built in
+        // a heap of its own, `items` copied into it where it is evaluated, before the raise that follows; a literal, a number's or a
+        // duration's with its sign, and a read of a name, either in brackets, raise nothing, and neither does a message whose argument
+        // that can raise comes before every crossing one, or none of whose arguments crosses, as the reading of the product pass has it
+        // (comment 7056985643), each copied where it is evaluated, which no program tells from a copy after the last; the IR is read,
+        // since the copy of a message whose builder does not crash answers alike wherever it is made
+        var text = "actor Store {\n    pub int Take(List<int> xs, int k) => k\n\n    pub int First(int k, List<int> xs) => k\n\n"
+            + "    pub int Two(int a, int k) => k\n\n    pub int Three(List<int> xs, int k, List<int> zs) => k\n\n    pub int Text(List<int> xs, string t) => xs.Count\n\n"
+            + "    pub int Letter(List<int> xs, char c) => xs.Count\n\n    pub int Flag(List<int> xs, bool b) => xs.Count\n\n"
+            + "    pub int Maybe(List<int> xs, string? t) => xs.Count\n\n    pub int Wait(List<int> xs, duration d) => xs.Count\n\n"
+            + "    pub void Add(List<int> xs, int k) {\n    }\n}\n\nactor Cache per node {\n    pub int Take(List<int> xs, int k) => k\n}\n\n"
+            + $"s = spawn Store()\nns = [1]\nn = 1\nitems = [1]\nprint(ns.Count + n + items.Count)\n{statement}\n";
+        var compilation = Compile(text, Builder.CheckRuntime(Builder.HostTarget!.Value));
+        var program = compilation.Program;
+        Assert.True(program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        Assert.Equal(heaps, Regex.Count(program.Ir, @"call ptr @""[^""]+\.MessageHeapNew\.[0-9]+[^""]*""\(\)"));
+        if (copies.Length > 0)
+        {
+            // the raise at the statement's last line, and the last copy of the function that holds it and builds the message, after or
+            // before it
+            var line = text.Split('\n').Length - 1;
+            var raise = new Regex($@"call void @""[^""]+\.Raise\.[0-9]+[^""]*""\([^\n]*, i32 {line}\)");
+            var function = Assert.Single(program.Ir.Split("\ndefine "), f => raise.IsMatch(f) && f.Contains("@\"message.table.", StringComparison.Ordinal));
+            var copy = function.LastIndexOf("call void @\"copy.run\"(", StringComparison.Ordinal);
+            Assert.True(copy >= 0, $"no copy in the function that raises at line {line}");
+            Assert.Equal(copies, copy > raise.Match(function).Index ? "after" : "before");
+        }
+    }
+
+    /// <summary>
+    /// The program of the tests of a <c>spawn</c>'s heap: the actors <c>Holder</c>, <c>First</c> and <c>Two</c>, whose slots of a list
+    /// cross into the new actor's heap, an actor whose method a call waits for, a function, and <paramref name="statement"/>, which
+    /// spawns <c>h</c>.
+    /// </summary>
+    private static string SpawnProgram(string statement) =>
+        "actor Holder(List<int> Items, int K) {\n    pub int Get() => K\n}\n\nactor First(int K, List<int> Items) {\n    pub int Get() => K\n}\n\n"
+        + "actor Two(int A, int K) {\n    pub int Get() => K\n}\n\nactor Store {\n    pub int Get() => 1\n}\n\nint Twice(int k) => k * 2\n\n"
+        + $"s = spawn Store()\nns = [1]\nn = 1\nitems = [1]\nrows = [[1]]\nprint(ns.Count + n + items.Count + rows.Count + s.Get() + Twice(n))\n{statement}\nprint(h.Get())\n";
+
+    [Theory]
+    [InlineData("h = spawn Holder(items, n)", 0)]
+    [InlineData("h = spawn Holder(items, 2)", 0)]
+    [InlineData("h = spawn Holder(items, ns[0])", 1)]
+    [InlineData("h = spawn Holder(items, n + 1)", 1)]
+    [InlineData("h = spawn Holder(items, Twice(n))", 1)]
+    [InlineData("h = spawn Holder(items, s.Get())", 1)]
+    [InlineData("h = spawn Holder(rows[0], n)", 1)]
+    [InlineData("h = spawn Holder([ns[0]], n)", 1)]
+    [InlineData("h = spawn First(ns[0], items)", 0)]
+    [InlineData("h = spawn Two(n, ns[0])", 0)]
+    [InlineData("h = spawn Two(n, s.Get())", 0)]
+    [InlineData("h = spawn First(s.Get(), items)", 0)]
+    public void A_spawn_whose_first_crossing_argument_or_one_after_it_can_raise_or_wait_lists_its_heap_with_its_builder(string statement, int listed)
+    {
+        // section 6 (the owner, 2026-11-21, #519, comment 7060155980, "T82 1", and 2026-11-23, comment 7095825398, "T87 3"): the heap a
+        // `spawn` makes just before its first argument that crosses into it, `items`, `rows[0]` or the list `[ns[0]]`, is listed with the
+        // actor whose code spawns (the runtime's `SpawnHeapNew`) where that argument or one after it can raise, an index, an operator or
+        // a call, or wait, a call of another actor's method, so that its crash frees it (ActorTests,
+        // `A_spawn_whose_argument_after_a_crossing_one_crashes_its_spawner_leaves_no_heap_of_the_actor_it_was_making`), and taken off
+        // that list before the actor takes it (`SpawnHeapTaken`); a literal and a read of a name raise nothing, and an argument before
+        // the first crossing one, or of a `spawn` none of whose arguments crosses, whose heap is made after its last, runs before the
+        // heap is made and lists nothing (`ActorHeapNew`); the IR is read, since a `spawn` whose spawner does not crash answers alike with
+        // its heap listed or not
+        var compilation = Compile(SpawnProgram(statement), Builder.CheckRuntime(Builder.HostTarget!.Value));
+        var program = compilation.Program;
+        Assert.True(program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        Assert.Equal(listed, Regex.Count(program.Ir, @"call ptr @""[^""]+\.SpawnHeapNew\.[0-9]+[^""]*""\(i64 "));
+        Assert.Equal(listed, Regex.Count(program.Ir, @"call void @""[^""]+\.SpawnHeapTaken\.[0-9]+[^""]*""\(ptr "));
+    }
+
+    [Theory]
+    [InlineData("h = spawn Two(n, ns[0]) on crash stop", "raise heap")]
+    [InlineData("h = spawn First(ns[0], items) on crash stop", "raise heap copy")]
+    [InlineData("h = spawn Holder(items, ns[0]) on crash stop", "heap copy raise")]
+    public void A_spawn_makes_its_heap_just_before_its_first_crossing_argument_or_after_its_last_where_none_crosses(string statement, string order)
+    {
+        // section 6 (the owner, 2026-11-23, #519, comment 7095825398, "T87 3"): the new actor's heap (the runtime's `ActorHeapNew` or
+        // `SpawnHeapNew`) is made after the index `ns[0]` where no argument crosses, after it and before the copy of `items` into the
+        // heap where the index comes before the first crossing argument, and before both where `items` comes first, so that a raise
+        // before that point finds no heap (ActorTests, `A_spawn_whose_argument_raises_before_its_heap_is_made_leaves_no_heap`); the
+        // statement's raise, the last heap made and the last copy of the function that holds them are read in the IR, `on crash stop`
+        // keeping no copy of the arguments for a restart, so that the one copy is the crossing one
+        var text = SpawnProgram(statement);
+        var compilation = Compile(text, Builder.CheckRuntime(Builder.HostTarget!.Value));
+        var program = compilation.Program;
+        Assert.True(program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var line = Array.IndexOf(text.Split('\n'), statement) + 1;
+        var raise = new Regex($@"call void @""[^""]+\.Raise\.[0-9]+[^""]*""\([^\n]*, i32 {line}\)");
+        var function = Assert.Single(program.Ir.Split("\ndefine "), f => raise.IsMatch(f));
+        var marks = new (string Name, int At)[]
+        {
+            ("raise", raise.Match(function).Index),
+            ("heap", Regex.Matches(function, @"call ptr @""[^""]+\.(ActorHeapNew|SpawnHeapNew)\.[0-9]+[^""]*""\(i64 ").LastOrDefault()?.Index ?? -1),
+            ("copy", function.LastIndexOf("call void @\"copy.run\"(", StringComparison.Ordinal)),
+        };
+        Assert.Equal(order, string.Join(" ", marks.Where(m => m.At >= 0).OrderBy(m => m.At).Select(m => m.Name)));
+    }
+
+    [Fact]
+    public void A_slot_of_an_actor_s_table_for_an_interface_lets_go_of_an_argument_written_move_once_it_crossed()
+    {
+        // U1 with U12 (the owner, 2026-11-27, #39, comment 7220200988, "Yes, it crosses (Recommended)"): the call through the interface
+        // gives the slot an argument of a parameter written `move`, whose copy crosses into the actor's heap, and the slot lets go of the
+        // moved value, as a message with `move` does (`Emitter.Arguments`), while one of a parameter with no word stays the caller's; the
+        // IR is read, since nothing a run prints shows the release, which no reference of the program reaches
+        var ir = Emit("class Tag(string Name)\n\ninterface Shelf {\n    void Look(Tag t)\n    void Keep(move Tag t)\n}\n\n"
+            + "actor Store : Shelf {\n    pub void Look(Tag t) {\n        print(t.Name)\n    }\n\n    pub void Keep(move Tag t) {\n        print(t.Name)\n    }\n}\n\n"
+            + "Shelf s = spawn Store()\ns.Look(Tag(\"a\"))\nb = Tag(\"b\")\ns.Keep(move b)\n").Ir;
+        string Slot(int index) => Assert.Single(ir.Split("\ndefine "), f => f.StartsWith($"internal void @\"face.actor.Store.Shelf.{index}\"(", StringComparison.Ordinal));
+        const string release = "call void @\"release.class.Tag\"(ptr %a1)";
+        Assert.Contains(release, Slot(1), StringComparison.Ordinal);
+        Assert.DoesNotContain(release, Slot(0), StringComparison.Ordinal);
+
+        // U35: the table of the slot's message holds a fourth function, which copies the message's arguments out of a heap of its
+        // own on worker threads (the runtime's `Adopted`), as a message through the actor's reference does
+        Assert.Equal(2, Regex.Count(ir, @"@""message\.table\.[0-9]+"" = private unnamed_addr constant \[4 x ptr\] \[[^\n]*@""message\.adopt\.Store\."));
+    }
+
+    [Fact]
+    public void A_message_whose_argument_is_the_name_of_a_property_is_built_in_a_heap_of_its_own()
+    {
+        // U39, U12, K7: a name that reads a property inside its class, `Items`, is the call of its getter, which can raise, an index
+        // there, and the checker reads it as a call that can wait (`Checker.Calls`, `SemanticModel.CanWait`), so that a message with it
+        // among its arguments is built in a heap of its own, as one whose argument runs a call is; the name of a field, `items`, raises
+        // nothing, and its message is built in the callee's heap: one call of `MessageHeapNew` in the IR, the property's; the bounds are
+        // literals, which raise nothing, since a name there can raise `invalid-input` (U41)
+        var compilation = Compile("actor Store {\n    pub int Get(List<int> xs) => xs[0]\n}\n\nclass Box {\n    List<List<int>> ls = [[1]]\n"
+            + "    List<int> items = [1]\n\n    List<int> Items => ls[0]\n\n    pub void Ask(Store store) {\n"
+            + "        print(store.Get(Items) within 1s)\n        print(store.Get(items) within 1s)\n    }\n}\n\ns = spawn Store()\nBox().Ask(s)\n",
+            Builder.CheckRuntime(Builder.HostTarget!.Value));
+        var program = compilation.Program;
+        Assert.True(program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        Assert.Equal(1, Regex.Count(program.Ir, @"call ptr @""[^""]+\.MessageHeapNew\.[0-9]+[^""]*""\(\)"));
     }
 
     [Fact]
@@ -459,9 +1732,9 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // R1, the owner, 2026-11-04: the end of a value lets go of what its fields hold in the order of the fields, as Rust drops a
         // value's fields, a block by the release of its family and an instance by its class's; `Pair` and `Two` let go of their
         // string before their list, `Rev` and `Owt` of their list before their string, so that an order by the kind of a field
-        // fails one of them; a derived block lets go of its base's fields first (R1, the owner, 2026-11-05), so `Tagged`
-        // lets go of the string of `Named` before its own list, and so does an instance of a derived class (R1, assumed: a
-        // reading of that answer), so `Hand` lets go of the string of `Who` before its own list
+        // fails one of them; a derived block lets go of its base's fields first (R1, assumed: a reading of the owner's answer
+        // of 2026-11-05), so `Tagged` lets go of the string of `Named` before its own list, and so does an instance of a
+        // derived class (R1, assumed: a reading of that answer), so `Hand` lets go of the string of `Who` before its own list
         const string text = "data Pair(string A, List<int> B, Pair? Next)\nclass Two(string A, List<int> B)\ndata Rev(List<int> B, string A, Rev? Next)\nclass Owt(List<int> B, string A)\ndata Named(string A)\ndata Tagged(List<int> B) : Named\nclass Who(string A)\nclass Hand(List<int> B) : Who\n\np = Pair(\"{1}\", [2], null)\nt = Two(\"{3}\", [4])\nr = Rev([5], \"{6}\", null)\no = Owt([7], \"{8}\")\ng = Tagged(\"{9}\", [10])\nh = Hand(\"{11}\", [12])\nprint(p.B)\nprint(t.B)\nprint(r.B)\nprint(o.B)\nprint(g.B)\nprint(h.B)\n";
         const string release = "call void @\"release.string\"(";
         const string releaseList = "call void @\"release.List<int>\"(";
@@ -560,6 +1833,37 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_set_of_flags_is_an_int_of_its_bits_with_its_names_as_its_text()
+    {
+        // D19: a set is stored in an `int`, the bits of its names, whose `Number` it is; `From` gives the set of a number with no other
+        // bit and `Invalid` otherwise, a negative number among them; D17: `~` of a set that is not a constant keeps the type's bits alone;
+        // A13: the names in the order of their declaration, whatever their bits, and `None` for the empty set, in a hole too
+        const string Program = "flags Access { Read, Write, Run }\nflags Mode { Read = 4, Write = 2, Exec = 1 }\n\n"
+            + "Access Flip(Access a) => ~a\n\nstring Show(Access a) => \"[{a}]\"\n\n"
+            + "void Look(int n) {\n    match Access.From(n) {\n        Access a => print(a)\n        Invalid => print(\"invalid\")\n    }\n}\n\n"
+            + "Look(0)\nLook(6)\nLook(8)\nLook(-1)\nprint(Flip(Access.Read))\nprint(Flip(Access.Read).Number)\nprint(Flip(Access.None))\n"
+            + "print(Mode.Exec | Mode.Read)\nprint((Mode.Exec | Mode.Read).Number)\nprint(Show(Access.Run | Access.Read))\nprint(Access.Read.Has(Access.None))\n"
+            + "mut q = Access.None\nq = q | Access.Write\nprint(q)\nprint(q.Has(Access.Write | Access.Run))\nprint(~Access.Write)";
+        var program = Emit(Program);
+        Assert.Contains("@\"text.Access\"(i32 %a0)", program.Ir, StringComparison.Ordinal);
+        Ran(Toolchain.Run(toolchain.Build(program, "flags-layout")), 0,
+            ["None", "Write | Run", "invalid", "invalid", "Write | Run", "6", "Read | Write | Run", "Read | Exec", "5", "[Read | Run]", "true", "Write", "false", "Read | Run"], string.Empty);
+    }
+
+    [Fact]
+    public void Two_sets_of_flags_are_equal_by_their_names_and_a_set_is_a_key_by_them()
+    {
+        // D13 (section 4, the owner, 2026-11-11, issue 452): `==` compares the bits of two sets, written in any order; a list finds a set
+        // by them, a map hashes a set by them, and a `data` value compares and hashes a field of a set as the set compares
+        const string Program = "flags Access { Read, Write, Run }\ndata Grant(string Who, Access Can)\n\n"
+            + "a = Access.Read | Access.Write\nb = Access.Write | Access.Read\nprint(a == b)\nprint(a != b)\nprint(a == Access.Read)\n"
+            + "print([Access.Run, b].IndexOf(a))\nmut names = Map<Access, string>()\nnames[a] = \"rw\"\nprint(names[b] ?? \"none\")\nprint(names[Access.Run] ?? \"none\")\n"
+            + "print(Grant(\"x\", a) == Grant(\"x\", b))\nprint(Grant(\"x\", a) == Grant(\"x\", Access.Run))\n"
+            + "mut grants = Map<Grant, int>()\ngrants[Grant(\"x\", a)] = 1\nprint(grants[Grant(\"x\", b)] ?? 0)\nprint(grants[Grant(\"x\", Access.Run)] ?? 0)";
+        Ran(Toolchain.Run(toolchain.Build(Emit(Program), "flags-equal")), 0, ["true", "false", "false", "1", "rw", "none", "true", "false", "1", "0"], string.Empty);
+    }
+
+    [Fact]
     public void A_nullable_value_is_a_union_and_the_address_of_one_known_not_null_is_the_address_of_its_value()
     {
         // N1 with section 5, a reading of this directory: the tag beside the room of a `long`; N3, R10: where the checker reads a nullable
@@ -648,6 +1952,31 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_call_through_a_limit_is_direct_in_a_copy_that_binds_a_class_and_through_the_table_in_one_that_binds_the_interface()
+    {
+        // T19 (Q14 of issue 605, comment 7051071380): in `AreaOf<Square>` the call is `Square`'s `Area`, as a call on a `Square` runs it, with no
+        // table read; in `AreaOf<Shape>` it loads the slot of `Area` from the instance's table for `Shape` (K6)
+        var program = Compile(
+            "interface Shape {\n    int Area()\n}\n\nclass Square(int Side) : Shape {\n    pub int Area() => Side * Side\n}\n\nint AreaOf<T: Shape>(T item) => item.Area()\n\nShape s = Square(2)\nprint(AreaOf(Square(3)) + AreaOf(s))\n",
+            Builder.CheckRuntime(Builder.HostTarget!.Value)).Program;
+        Assert.True(program is not null, "no program");
+        string Body(string copy)
+        {
+            var lines = program.Ir.ReplaceLineEndings("\n").Split('\n'); // the module's lines end as the system's do
+            var start = Array.FindIndex(lines, l => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($".AreaOf<{copy}>.", StringComparison.Ordinal));
+            Assert.True(start >= 0, $"no copy `AreaOf<{copy}>` in the IR");
+            return string.Join("\n", lines.Skip(start).TakeWhile(l => l != "}"));
+        }
+
+        var direct = Body("Square");
+        Assert.Contains(".Square.Area.", direct, StringComparison.Ordinal);
+        Assert.DoesNotContain("extractvalue %kz.obj", direct, StringComparison.Ordinal);
+        var through = Body("Shape");
+        Assert.DoesNotContain(".Square.Area.", through, StringComparison.Ordinal);
+        Assert.Contains("extractvalue %kz.obj", through, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_value_of_an_interface_is_the_address_and_the_table_its_class_has_for_the_interface()
     {
         // K6, as Rust lays out `Rc<dyn Trait>`: a value of an interface is the address of the instance's block and its class's table for
@@ -689,8 +2018,278 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal("%kz.obj %p0, %kz.obj %p1", Parameters("Both"));
         Assert.Equal("ptr %p0", Parameters("Own"));
         Assert.Contains("%\"c.Holder\" = type { i64, i64, %kz.obj, %kz.obj }", program.Ir, StringComparison.Ordinal);
-        Assert.Contains("@\"table.Dot.Shape\" = internal constant [7 x ptr] [", program.Ir, StringComparison.Ordinal);
+        Assert.Contains("@\"table.Dot.Shape\" = internal constant [8 x ptr] [", program.Ir, StringComparison.Ordinal);
         Assert.DoesNotContain("@\"table.Dot\" =", program.Ir, StringComparison.Ordinal);
         Ran(Toolchain.Run(toolchain.Build(program, "interface-layout")), 0, ["1", "8", "4"], string.Empty);
+    }
+
+    [Theory]
+    [InlineData("(move Cart) => void g = (Cart c) => print(c.Items)\ng(move Cart(4))\n")]
+    [InlineData("((move Cart) => void)? g = (Cart c) => print(c.Items)\nif g != null {\n    g(move Cart(4))\n}\n")]
+    public void A_function_value_whose_parameter_is_not_written_move_given_for_a_type_that_writes_it_is_not_supported_through_a_nullable_too(string text)
+    {
+        // U12: a lambda whose parameter's type is written without `move` fits a type that writes it (2026-11-05, Q4), which the build does
+        // not wrap, so that the callee would borrow what its caller hands over; a nullable function type reaches the refusal through its
+        // case, as the plain one does
+        var refused = Compile("class Cart(mut int Items)\n\n" + text, toolchain.Runtime);
+        Assert.Null(refused.Program);
+        var d = Assert.Single(refused.Diagnostics.Items);
+        Assert.Equal((DiagnosticKind.NotSupported, 3), (d.Kind, d.Line));
+    }
+
+    /// <summary>The lines of a program's IR that hold an atomic instruction of the program's own, which the values given mark.</summary>
+    private static List<string> AtomicLines(EmittedProgram program) =>
+        Regex.Match(program.Ir.ReplaceLineEndings("\n"), @"^define [^\n]*@kz\.main\([^\n]*\n(.*?)\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value
+            .Split('\n').Where(l => Regex.IsMatch(l, @"\b(load atomic|store atomic|atomicrmw|cmpxchg|fence) .*\b7000\d\b|^\s*fence ")).ToList();
+
+    [Fact]
+    public void An_atomic_member_with_its_order_written_is_one_llvm_instruction_of_that_order_aligned_to_its_word()
+    {
+        // R19 (section 6, 2026-11-17, comment 6946657505, Q1): Rust's lowering, `Relaxed` LLVM's `monotonic`; the values 70001 to
+        // 70009 mark the program's own instructions among the runtime's, which are read in the program's `main`, where its fence stands
+        // apart from the runtime's of the worker threads (U35)
+        const string text = "mut long w = 5\nmut int i = 1\nmut bool b = false\nmut long* slot = &w\na = AtomicLong.FromPtr(&w)\nn = AtomicInt.FromPtr(&i)\n"
+            + "c = AtomicBool.FromPtr(&b)\np = AtomicPtr<long>.FromPtr(&slot)\nraw {\n"
+            + "    a.Store(70001, MemoryOrder.Release)\n    print(a.Swap(70002, MemoryOrder.AcqRel))\n    print(a.FetchAdd(70003, MemoryOrder.Acquire))\n"
+            + "    print(a.FetchSub(70004, MemoryOrder.SeqCst))\n    print(n.FetchAnd(70005, MemoryOrder.Relaxed))\n    print(long(p.FetchOr(70006, MemoryOrder.Relaxed)) - long(&w))\n"
+            + "    print(a.FetchXor(70007, MemoryOrder.Relaxed))\n"
+            + "    match a.CompareExchangeWeak(70008, 70009, MemoryOrder.AcqRel, MemoryOrder.Acquire) {\n        long found => print(found)\n        NotExchanged<long> missed => print(missed.Value)\n    }\n"
+            + "    print(c.Swap(true, MemoryOrder.SeqCst))\n    print(a.Load(MemoryOrder.Relaxed))\n    Fence(MemoryOrder.Acquire)\n}\n";
+        var program = Emit(text, "raw");
+        var lines = AtomicLines(program);
+        var shown = string.Join("\n", lines);
+        string[] expected =
+        [
+            @"store atomic i64 70001, ptr %[\w.]+ release, align 8",
+            @"atomicrmw xchg ptr %[\w.]+, i64 70002 acq_rel, align 8",
+            @"atomicrmw add ptr %[\w.]+, i64 70003 acquire, align 8",
+            @"atomicrmw sub ptr %[\w.]+, i64 70004 seq_cst, align 8",
+            @"atomicrmw and ptr %[\w.]+, i32 70005 monotonic, align 4",
+            @"atomicrmw or ptr %[\w.]+, i64 70006 monotonic, align 8", // an `AtomicPtr`'s bits on the address as an `i64`
+            @"atomicrmw xor ptr %[\w.]+, i64 70007 monotonic, align 8",
+            @"cmpxchg weak ptr %[\w.]+, i64 70008, i64 70009 acq_rel acquire, align 8",
+            @"^\s*fence acquire",
+        ];
+        Assert.True(lines.Count == expected.Length, shown);
+        for (var k = 0; k < expected.Length; k++)
+        {
+            Assert.Matches(expected[k], lines[k]);
+        }
+
+        Assert.Matches(@"atomicrmw xchg ptr %[\w.]+, i8 %[\w.]+ seq_cst, align 1", program.Ir); // a `bool`'s word is a byte
+        Assert.Matches(@"load atomic i64, ptr %[\w.]+ monotonic, align 8", program.Ir);
+        Assert.Matches(@"inttoptr i64 %[\w.]+ to ptr", program.Ir);
+        Ran(Toolchain.Run(toolchain.Build(program, "atomic-orders")), 0, ["70001", "70002", "140005", "1", "0", "70001", "6", "false", "6"], string.Empty);
+    }
+
+    [Fact]
+    public void An_atomic_order_held_in_a_value_is_chosen_when_the_call_runs_and_one_rust_refuses_raises_at_the_call()
+    {
+        // R19: a `switch` over the five values of `MemoryOrder`, as Rust's `match` on the order: each order a load takes goes to its
+        // instruction, and `Release` and `AcqRel`, which a load does not take, raise `invalid-ordering-at-run-time` at the call's line
+        const string text = "long Read(AtomicLong a, MemoryOrder order) {\n    mut long v = 0\n    raw {\n        v = a.Load(order)\n    }\n\n    return v\n}\n\n"
+            + "mut long w = 70001\nview = AtomicLong.FromPtr(&w)\nprint(Read(view, MemoryOrder.Relaxed))\nprint(Read(view, MemoryOrder.Acquire))\nprint(Read(view, MemoryOrder.SeqCst))\nprint(Read(view, MemoryOrder.AcqRel))\n";
+        var program = Emit(text, "raw");
+        foreach (var order in new[] { "monotonic", "acquire", "seq_cst" })
+        {
+            Assert.Matches($@"load atomic i64, ptr %[\w.]+ {order}, align 8", program.Ir);
+        }
+
+        Assert.Matches(@"switch i8 %[\w.]+, label %[\w.]+ \[ i8 0, label %[\w.]+ i8 1, label %[\w.]+ i8 2, label %[\w.]+ i8 3, label %[\w.]+ i8 4, label %[\w.]+ \]", program.Ir);
+        Ran(Toolchain.Run(toolchain.Build(program, "atomic-order-chosen")), 1, ["70001", "70001", "70001"], "error: invalid-ordering-at-run-time at program.kz:4\n");
+    }
+
+    [Fact]
+    public void The_reply_and_the_state_word_are_taken_and_set_by_atomic_operations_of_their_protocols_orders()
+    {
+        // U12, U17, R19: the call stores its reply's waiter (`ReplyWaiter`) before `Enqueue` queues its message; the message's function
+        // takes the reply off the message after the method returned by one swap (`ReplyTaken`), as the crash's unhook does, so that one
+        // of them owns it, as tokio's `oneshot` decides by one word (not checked at source); the owner reads the waiter, then stores the
+        // reply's word with release, then wakes (`Replied`, `Signal`), the waiter loads it with acquire (`ReplyState`), which the
+        // waits, the readiness, the take and the crash call (`Answer`, its loop in the top-level code in `RootLoop`, its loop in an activation and its
+        // kind, `Ready`, `RunTake`, `Fall`), as the crash and the end take a reply by the swap (`Fall`, the end's `Drained`); a wake sets QUEUED by
+        // one `or` (`Wake`), a take, a hold's end, a constructor's end and a restart's hold change the state word by one compare-exchange
+        // (`Exchanged`) after a load with acquire, the restart's hold loading it with acquire again while a take holds the actor
+        // (`HeldAlone`); the orders are Rust's for each, which a thread of their own needs and one thread does not show
+        const string text = "actor Counter {\n    mut long count = 0\n\n    pub void Add(long n) {\n        count = count + n\n    }\n\n    pub long Get() => count\n}\n\n"
+            + "c = spawn Counter()\nsend c.Add(2)\nprint(c.Get())\n";
+        var program = Emit(text);
+        var ir = program.Ir.ReplaceLineEndings("\n");
+        string Body(string name)
+        {
+            var defined = Regex.Match(ir, $@"^define [^\n]*@{name}\([^\n]*\n(.*?)\n\}}\n", RegexOptions.Multiline | RegexOptions.Singleline);
+            Assert.True(defined.Success, $"no function {name}");
+            return defined.Groups[1].Value;
+        }
+
+        string Runtime(string name) => Body($@"""rt\.common\.{name}\.[0-9]+""");
+        void InOrder(string body, params string[] patterns)
+        {
+            var at = 0;
+            foreach (var pattern in patterns)
+            {
+                var found = new Regex(pattern).Match(body, at);
+                Assert.True(found.Success, $"no `{pattern}` after the place {at} of:\n{body}");
+                at = found.Index + found.Length;
+            }
+        }
+
+        InOrder(Body(@"kz\.main"), @"store i32 0, ptr %v\.reply\.\d+", @"call void @""rt\.common\.ReplyWaiter\.\d+""\(ptr %v\.reply\.\d+\)",
+            @"store ptr %v\.reply\.\d+, ptr %t\d+", @"call void @""rt\.common\.Enqueue\.\d+""", @"call void @""rt\.common\.Wait\.\d+""");
+        Assert.Contains("getelementptr { i32, ptr, i64, ptr, ptr, i64, ptr, i64, i64, ptr, ptr, i64 }, ptr %v.reply.", ir, StringComparison.Ordinal); // U36, U43, U22: the deadline, the timers' links, the time of a crash or an end and the call's place, and U60: the callee, before the heap
+        InOrder(Body(@"""message\.Counter\.Get\.\d+"""), @"call i64 @""f\.Counter\.Get\.\d+""", @"call ptr @""rt\.common\.ReplyTaken\.\d+""\(ptr %a1\)",
+            @"call void @""rt\.common\.Replied\.\d+""");
+        InOrder(Runtime("ReplyTaken"), @"atomicrmw xchg ptr %t\d+, ptr null acq_rel, align 8");
+        InOrder(Runtime("ReplyState"), @"load atomic i32, ptr %t\d+ acquire, align 4");
+        InOrder(Runtime("Replied"), @"store ptr %t\d+, ptr %v\.waiter\.\d+", @"store atomic i32 1, ptr %t\d+ release, align 4", @"call void @""rt\.common\.Wake\.\d+""");
+        InOrder(Runtime("Signal"), @"store ptr %t\d+, ptr %v\.waiter\.\d+", @"store atomic i32 %t\d+, ptr %t\d+ release, align 4", @"call void @""rt\.common\.Wake\.\d+""");
+        InOrder(Runtime("Wake"), @"atomicrmw or ptr %t\d+, i32 2 acq_rel, align 4", @"call void @""rt\.common\.Queue\.\d+""");
+        InOrder(Runtime("Exchanged"), @"cmpxchg ptr %t\d+, i32 %t\d+, i32 %t\d+ acq_rel acquire, align 4");
+        foreach (var name in new[] { "Claimed", "LetGo", "ActorBuilt", "HeldAlone" })
+        {
+            InOrder(Runtime(name), @"load atomic i32, ptr %t\d+ acquire, align 4", @"call i32 @""rt\.common\.Exchanged\.\d+""");
+        }
+
+        InOrder(Runtime("HeldAlone"), @"call i32 @""rt\.common\.Exchanged\.\d+""", @"load atomic i32, ptr %t\d+ acquire, align 4");
+        const string state = @"call i32 @""rt\.common\.ReplyState\.\d+""", taken = @"call ptr @""rt\.common\.ReplyTaken\.\d+""";
+        InOrder(Runtime("Answer"), state, state);
+        InOrder(Runtime("RootLoop"), state);
+        InOrder(Runtime("Ready"), state);
+        InOrder(Runtime("RunTake"), state);
+        InOrder(Runtime("FallAnswering"), state, taken, state, taken); // `Fall`'s body, which `FellHeld` calls with the crash it writes (issue 685)
+        InOrder(Runtime("EndActor"), @"call void @""rt\.common\.Drained\.\d+""");
+        InOrder(Runtime("Drained"), taken);
+
+        Ran(Toolchain.Run(toolchain.Build(program, "reply-orders")), 0, ["2"], string.Empty);
+    }
+
+    [Fact]
+    public void The_queues_the_locks_and_the_slots_the_threads_share_are_taken_and_set_by_atomic_operations_of_their_orders()
+    {
+        // section 6, R19: a sender puts its message on the actor's queue by one swap of its end with acquire and release, after a
+        // relaxed store of the message's link, and stores the link of the end it found with release, which the holder loads with
+        // acquire (`Pushed`, `Popped`, an intrusive queue of many producers and one consumer, not checked at source); the lock of the shared words is of the shape of Rust's futex mutex (not checked at source), a compare-exchange from 0
+        // to 1 with acquire, relaxed where it fails, relaxed loads in its spin, a swap of 2 with acquire, and its end a swap of 0 with
+        // release before the wake (`LockTried`, `LockSpun`, `Lock`, `Unlock`); the count of the actors is one relaxed add (`ActorNew`); a
+        // slot is set with release, its state before its number, cleared with release, its number before its link, and looked up with
+        // no lock by three loads with acquire, the number, the state and the number again (`SlotTake`, `SlotFree`, `Lookup`); the orders
+        // are what a thread of its own needs and one thread does not show; the end of a supervisor holds its child, then sets its ENDING bit by
+        // one `or` with acquire and release, and the child's holder loads it with acquire (`EndChildren`, `Ending`)
+        const string text = "actor Counter {\n    mut long count = 0\n\n    pub void Add(long n) {\n        count = count + n\n    }\n\n    pub long Get() => count\n}\n\n"
+            + "c = spawn Counter()\nsend c.Add(2)\nprint(c.Get())\n";
+        var program = Emit(text);
+        var ir = program.Ir.ReplaceLineEndings("\n");
+        string Runtime(string name)
+        {
+            var defined = Regex.Match(ir, $@"^define [^\n]*@""rt\.common\.{name}\.[0-9]+""\([^\n]*\n(.*?)\n\}}\n", RegexOptions.Multiline | RegexOptions.Singleline);
+            Assert.True(defined.Success, $"no function {name}");
+            return defined.Groups[1].Value;
+        }
+
+        void InOrder(string body, params string[] patterns)
+        {
+            var at = 0;
+            foreach (var pattern in patterns)
+            {
+                var found = new Regex(pattern).Match(body, at);
+                Assert.True(found.Success, $"no `{pattern}` after the place {at} of:\n{body}");
+                at = found.Index + found.Length;
+            }
+        }
+
+        InOrder(Runtime("Pushed"), @"store atomic ptr null, ptr %[\w.]+ monotonic, align 8", @"atomicrmw xchg ptr %[\w.]+, ptr %[\w.]+ acq_rel, align 8",
+            @"store atomic ptr %[\w.]+, ptr %[\w.]+ release, align 8");
+        InOrder(Runtime("Popped"), @"load atomic ptr, ptr %[\w.]+ acquire, align 8", @"load atomic ptr, ptr %[\w.]+ acquire, align 8",
+            @"load atomic ptr, ptr %[\w.]+ acquire, align 8", @"call void @""rt\.common\.Pushed\.\d+""", @"load atomic ptr, ptr %[\w.]+ acquire, align 8");
+        InOrder(Runtime("LockTried"), @"cmpxchg ptr %[\w.]+, i32 0, i32 1 acquire monotonic, align 4");
+        InOrder(Runtime("LockSpun"), @"load atomic i32, ptr %[\w.]+ monotonic, align 4", @"load atomic i32, ptr %[\w.]+ monotonic, align 4");
+        InOrder(Runtime("Lock"), @"call i32 @""rt\.common\.LockTried\.\d+""", @"call i32 @""rt\.common\.LockSpun\.\d+""",
+            @"atomicrmw xchg ptr %[\w.]+, i32 2 acquire, align 4", @"call i64 @""?rt\.sys\.LockWait");
+        InOrder(Runtime("Unlock"), @"atomicrmw xchg ptr %[\w.]+, i32 0 release, align 4", @"call i64 @""?rt\.sys\.LockWake");
+        InOrder(Runtime("ActorNew"), @"atomicrmw add ptr %[\w.]+, i64 1 monotonic, align 8", @"call i64 @""rt\.common\.SlotTake\.\d+""");
+        InOrder(Runtime("SlotTake"), @"call void @""rt\.common\.Lock\.\d+""", @"store atomic ptr %[\w.]+, ptr %[\w.]+ release, align 8",
+            @"store atomic i64 %[\w.]+, ptr %[\w.]+ release, align 8", @"call void @""rt\.common\.Unlock\.\d+""");
+        InOrder(Runtime("SlotFree"), @"call void @""rt\.common\.Lock\.\d+""", @"store atomic i64 0, ptr %[\w.]+ release, align 8",
+            @"store atomic i64 %[\w.]+, ptr %[\w.]+ release, align 8", @"call void @""rt\.common\.Unlock\.\d+""");
+        InOrder(Runtime("Lookup"), @"load atomic i64, ptr %[\w.]+ acquire, align 8", @"load atomic ptr, ptr %[\w.]+ acquire, align 8",
+            @"load atomic i64, ptr %[\w.]+ acquire, align 8");
+        InOrder(Runtime("EndChildren"), @"call void @""rt\.common\.HeldAlone\.\d+""", @"atomicrmw or ptr %[\w.]+, i32 16 acq_rel, align 4",
+            @"call void @""rt\.common\.LetGo\.\d+""");
+        InOrder(Runtime("Ending"), @"load atomic i32, ptr %[\w.]+ acquire, align 4");
+        Ran(Toolchain.Run(toolchain.Build(program, "shared-orders")), 0, ["2"], string.Empty);
+    }
+
+    [Fact]
+    public void An_atomic_order_a_copy_holds_as_its_constant_that_rust_refuses_raises_at_the_call()
+    {
+        // R19: an order no call writes, held as a constant by a copy of a function (T35), is no compile error; the copy that holds
+        // one Rust refuses for a load raises `invalid-ordering-at-run-time` at the call's line, as Rust's `match` on the order panics
+        const string text = "long Read<const MemoryOrder O>(AtomicLong a) {\n    mut long v = 0\n    raw {\n        v = a.Load(O)\n    }\n\n    return v\n}\n\n"
+            + "mut long w = 70001\nview = AtomicLong.FromPtr(&w)\nprint(Read<MemoryOrder.Acquire>(view))\nprint(Read<MemoryOrder.Release>(view))\n";
+        Ran(BuildAndRun(text, "atomic-order-copy", "raw"), 1, ["70001"], "error: invalid-ordering-at-run-time at program.kz:4\n");
+    }
+
+    [Fact]
+    public void The_void_arm_of_else_loads_no_case_and_a_guarded_block_in_it_takes_none()
+    {
+        // O5 (issue 638): the `void` case has no payload, so its arm of `else` loads nothing from a slot, which `Test` makes for no `void`
+        // case, as the `void` arm of a `match` holds nothing (issue 625, the owner, comment 7141775138), and a guarded block in the arm,
+        // a function of its own, takes no case as a parameter; the program builds, and the arm beside it runs
+        const string text = "data Circle(int R)\ndata NotFound\n\nCircle | void | NotFound Find(int id) {\n    if id == 1 {\n        return Circle(1)\n    }\n"
+            + "    return NotFound\n}\n\nint R(int id) {\n    Circle c = Find(id) else {\n        void => {\n            if X86.Sse41.IsSupported {\n"
+            + "                print(0)\n            }\n            return 0\n        }\n        NotFound => Circle(5)\n    }\n    return c.R\n}\n\n"
+            + "print(R(1))\nprint(R(2))\n";
+        var program = Emit(text);
+        Assert.Contains(".guarded.", program.Ir, StringComparison.Ordinal);
+        Assert.DoesNotContain("load void", program.Ir, StringComparison.Ordinal);
+        Assert.DoesNotContain("void %case", program.Ir, StringComparison.Ordinal);
+        Ran(Toolchain.Run(toolchain.Build(program, "else-void-arm-guarded")), 0, ["1", "5"], string.Empty);
+    }
+
+    [Fact]
+    public void The_offset_of_the_clock_is_read_in_every_build_of_kurz_test_and_in_no_other()
+    {
+        // Y10 with D8 of issue 586, comment 6992687784: every build `kurz test` makes, the release build of `--release` among them, adds
+        // the runtime's offset (`Ahead`) to each of the program's reads of the clock, here one of `instant.Now`, one of `Elapsed` and two
+        // of `timestamp.Now`, and `advance` writes it; a build of `run`, `build` or `exec` reads the system's clock alone and stores to the
+        // offset nowhere, so that the read of it in the runtime's `PauseClock` reads a global no code changes, which the optimiser folds to
+        // 0; Linux alone, where the clock's reads are built (S25)
+        if (Builder.HostTarget != Target.Linux)
+        {
+            return;
+        }
+
+        const string text = "instant start = instant.Now\nprint(start.Elapsed >= 0s)\n\ntest \"reads\" {\n    instant first = instant.Now\n    timestamp wall = timestamp.Now\n    advance 1s\n    check first.Elapsed >= 1s\n    check timestamp.Now - wall >= 1s\n}\n";
+        var stores = new Regex(@"store i64 [^\n]*, ptr @""s\.rt\.common\.ahead""");
+        foreach (var release in new[] { false, true })
+        {
+            var run = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: !release).Program?.Ir;
+            var test = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: !release, tests: true).Program?.Ir;
+            Assert.NotNull(run);
+            Assert.NotNull(test);
+            Assert.DoesNotContain("@\"rt.common.Ahead.", run, StringComparison.Ordinal);
+            Assert.DoesNotMatch(stores, run);
+            Assert.Contains("@\"s.rt.common.ahead\" = internal global i64 0", run, StringComparison.Ordinal); // the global the optimiser folds
+            Assert.Equal(4, Regex.Count(test, @"call i64 @""rt\.common\.Ahead\.[^""]*""\(\)"));
+            Assert.Matches(stores, test);
+        }
+    }
+
+    [Fact]
+    public void The_word_of_a_message_s_heap_of_its_own_is_stored_through_its_one_definition()
+    {
+        // U35, T17: the word at 48 of a message (field 6) has one meaning, which `Emitter.OwnHeapStored` states, so that no site stores
+        // there a heap that the runtime's `Enqueue` and `Adopted` would take off the list of the heaps being built and free on worker
+        // threads: the one line of the emitter's sources that names field 6 of a message is that helper's, and the four sites that build
+        // a message (`EmitMessage`, `EmitMessageOf`, the `attempt`'s and a `parallel` block's statement's) call it; a store written in
+        // another form is not seen here
+        var sources = Path.Combine(CorpusTests.Root, "compiler", "Kurz.Compiler", "Emit");
+        var lines = Directory.EnumerateFiles(sources, "*.cs", SearchOption.AllDirectories)
+            .SelectMany(f => File.ReadLines(f).Select(line => (File: Path.GetFileName(f), Line: line)))
+            .ToList();
+        var store = Assert.Single(lines, x => Regex.IsMatch(x.Line, @"MessageField\([^()]*, 6\)"));
+        Assert.Equal("Emitter.Actors.cs", store.File);
+        Assert.Contains("private void OwnHeapStored(", store.Line, StringComparison.Ordinal);
+        Assert.Equal(4, lines.Count(x => x.Line.Contains("OwnHeapStored(message, ", StringComparison.Ordinal)));
     }
 }

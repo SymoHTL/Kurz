@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Kurz.Compiler;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace Kurz.Compiler;
 /// a case expects. The checker gives it to a construct it does not read, and the emitter to one it does not lay out, a build for
 /// Windows to the calls on files and sockets and the reads of the command line, the environment and the clock among them (S11); a
 /// corpus case that gets one fails its theory unless the theory names the case or its rules lie outside the checker. A <see cref="DiagnosticKind.Warning"/>
-/// is a lint with its id, <c>md5-insecure</c> (H5), which builds the program (design record, section 12, "Warning, build goes on").
+/// is a lint with its id, <c>md5-insecure</c> (H5), <c>vouch-unneeded</c> (U59), <c>move-copies</c> (U47, J14), <c>cache-copies</c> (J16) or <c>allow-unneeded</c> (E6), which builds the program (design record, section 12, "Warning, build goes on").
 /// </summary>
 public enum DiagnosticKind
 {
@@ -40,16 +42,24 @@ public sealed record Diagnostic(DiagnosticKind Kind, string Id, int Line, string
     public bool IsNotSupported => Kind == DiagnosticKind.NotSupported;
 
     /// <summary>
-    /// What to do about the error, the line below it, or null: <c>nullable-unchecked</c> says how to check (section 4, the owner,
-    /// 2026-10-30, "Text + help line"), indented by two spaces as the command's own failures indent their <c>help:</c> (section 2, an
-    /// assumption in section 4).
+    /// The help line the place of an error gives it, or null: N9's, of a <c>nullable-unchecked</c> whose check a call in its line ended,
+    /// in place of the one that says how to check (section 4, the owner, 2026-11-24, #624, comment 7135538740, "A help line of its own
+    /// (Recommended)"), and T39's, of a duration divided by a duration or converted to a number (section 4, the owner, 2026-11-25,
+    /// #629, comment 7159373153, "Add a help line (Recommended)").
     /// </summary>
-    public string? Help => IsError && Id == ErrorIds.NullableUnchecked ? "check it with `!= null`, or give a value for null with `??`" : null;
+    public string? OwnHelp { get; init; }
+
+    /// <summary>
+    /// What to do about the error, the line below it, or null: <see cref="OwnHelp"/>, or for <c>nullable-unchecked</c> how to check
+    /// (section 4, the owner, 2026-10-30, "Text + help line"), indented by two spaces as the command's own failures indent their
+    /// <c>help:</c> (section 2, an assumption in section 4).
+    /// </summary>
+    public string? Help => !IsError ? null : OwnHelp ?? (Id == ErrorIds.NullableUnchecked ? "check it with `!= null`, or give a value for null with `??`" : null);
 
     /// <summary>
     /// The diagnostic as the command writes it, the file's name and the line in front: <c>hello.kz:3: &lt;id&gt;: &lt;text&gt;</c> (design
     /// record, section 2), <c>hello.kz:3: warning: &lt;id&gt;: &lt;text&gt;</c> (H5), or <c>hello.kz:3: not supported: &lt;text&gt;</c>; an
-    /// error that has a <see cref="Help"/>, N2's <c>nullable-unchecked</c>, gets it on the line below.
+    /// error that has a <see cref="Help"/>, N2's <c>nullable-unchecked</c> and T39's <c>type-mismatch</c> among them, gets it on the line below.
     /// </summary>
     public string At(string file) => Kind switch
     {
@@ -68,11 +78,37 @@ public sealed record Diagnostic(DiagnosticKind Kind, string Id, int Line, string
 }
 
 /// <summary>The diagnostics of one compilation, in the order they were found; <see cref="Sorted"/> orders them by line.</summary>
-public sealed class DiagnosticBag
+public sealed partial class DiagnosticBag
 {
     private readonly List<Diagnostic> items = [];
 
-    public IReadOnlyList<Diagnostic> Items => items;
+    /// <summary>The names an expansion took in the place of names its template wrote (J7), each to the name as written.</summary>
+    private readonly Dictionary<string, string> taken = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Each diagnostic as it was added, but that a name an expansion took reads as its template wrote it, so that an error points at what
+    /// the developer wrote and not at the expansion (record section 9, rule 4): <c>`n` was declared without `mut`</c>, not <c>`n_1`</c>.
+    /// The bag keeps the diagnostics as they were added: where a message or a help names a taken name, this list gives a copy, so that
+    /// <see cref="Remove"/> and <see cref="Holds"/> take the diagnostic <see cref="Add"/> got, and never one read back from here.
+    /// </summary>
+    public IReadOnlyList<Diagnostic> Items => taken.Count == 0 ? items : items.Select(Written).ToList();
+
+    /// <summary>J7: a name that an expansion took for <paramref name="written"/>, a name that no identifier of the file holds.</summary>
+    internal void Took(string fresh, string written) => taken[fresh] = written;
+
+    /// <summary>J7: the names the expansions took, each in the place of a name its template wrote.</summary>
+    internal IReadOnlyCollection<string> Taken => taken.Keys;
+
+    [GeneratedRegex(@"[\p{L}_][\p{L}\p{N}_]*")]
+    private static partial Regex Name();
+
+    private Diagnostic Written(Diagnostic diagnostic)
+    {
+        string Named(string text) => Name().Replace(text, m => taken.GetValueOrDefault(m.Value, m.Value));
+        var message = Named(diagnostic.Message);
+        var help = diagnostic.OwnHelp is { } own ? Named(own) : null;
+        return message == diagnostic.Message && help == diagnostic.OwnHelp ? diagnostic : diagnostic with { Message = message, OwnHelp = help };
+    }
 
     public bool HasErrors => items.Any(d => d.IsError);
 
@@ -83,11 +119,14 @@ public sealed class DiagnosticBag
     /// <summary>Takes back a diagnostic added before, by its reference: T33's generic check of a function that turned out to read its type in its copies alone.</summary>
     internal void Remove(Diagnostic diagnostic) => items.RemoveAll(d => ReferenceEquals(d, diagnostic));
 
+    /// <summary>Whether the bag holds a diagnostic added before, by its reference, as <see cref="Remove"/> takes it back.</summary>
+    internal bool Holds(Diagnostic diagnostic) => items.Any(d => ReferenceEquals(d, diagnostic));
+
     public void Error(string id, int line, string message) => items.Add(Diagnostic.Error(id, line, message));
 
     public void NotSupported(int line, string construct) => items.Add(Diagnostic.NotSupported(line, construct));
 
-    public IReadOnlyList<Diagnostic> Sorted => items.OrderBy(d => d.Line).ThenBy(d => d.Kind).ToList();
+    public IReadOnlyList<Diagnostic> Sorted => Items.OrderBy(d => d.Line).ThenBy(d => d.Kind).ToList();
 }
 
 /// <summary>
@@ -132,14 +171,21 @@ public static class ErrorIds
     public const string NakedBody = "naked-body";
     public const string IntrinsicUnguarded = "intrinsic-unguarded";
     public const string LaneOutOfRange = "lane-out-of-range";
+    public const string InvalidOrdering = "invalid-ordering";
     public const string NativeNotAllowed = "native-not-allowed";
     public const string NativeType = "native-type";
     public const string AsmOperand = "asm-operand";
+    public const string AsmRefused = "asm-refused"; // the build's, once clang refuses the program: an `asm` whose text the assembler refuses, alone or beside the copies taken before it (R11, R12)
+    public const string NamedAsmLabel = "named-asm-label";
+    public const string BinaryAsmLabel = "binary-asm-label";
     public const string Semicolon = "semicolon";
     public const string ReservedWord = "reserved-word";
     public const string CaptureAssign = "capture-assign";
+    public const string CaptureNeedsWord = "capture-needs-word";
+    public const string SiblingRead = "sibling-read"; // Z3: a statement of a `parallel` block reads a variable another statement of it declares
     public const string ReversedRange = "reversed-range";
     public const string AmbiguousCall = "ambiguous-call";
+    public const string LimitNotInterface = "limit-not-interface";
     public const string CannotInfer = "cannot-infer";
     public const string EqualByUnknown = "equal-by-unknown";
     public const string EqualsMethod = "equals-method";
@@ -149,11 +195,18 @@ public static class ErrorIds
     public const string BlockIndentation = "block-indentation";
     public const string ThrowNeedsValue = "throw-needs-value";
     public const string BreakOutsideLoop = "break-outside-loop";
+    public const string BreakValue = "break-value";
+    public const string UnknownLabel = "unknown-label";
+    public const string LabelNotLoop = "label-not-loop";
+    public const string DuplicateLabel = "duplicate-label";
+    public const string LabelSharesName = "label-shares-name";
     public const string UnknownEscape = "unknown-escape";
     public const string StaticState = "static-state";
     public const string StaticMismatch = "static-mismatch";
     public const string StaticCycle = "static-cycle";
     public const string OverrideWithoutVirtual = "override-without-virtual";
+    public const string AddedRequires = "added-requires";
+    public const string SeveralRequires = "several-requires"; // I4: a method that stands for more than one method with a `requires`, or for one with and one without
     public const string HidesMember = "hides-member";
     public const string NoPrimaryConstructor = "no-primary-constructor";
     public const string ConstructorMustChain = "constructor-must-chain";
@@ -163,14 +216,49 @@ public static class ErrorIds
     public const string MissingMember = "missing-member";
     public const string InterfaceMethodPrivate = "interface-method-private";
     public const string UnreachableArm = "unreachable-arm";
+    public const string ClosedMade = "closed-made";
     public const string OverrideReturnType = "override-return-type";
+    public const string OverrideMut = "override-mut";
     public const string DefaultNotConstant = "default-not-constant";
     public const string BaseCycle = "base-cycle";
+    public const string UnionCaseTwice = "union-case-twice"; // D22
+    public const string UnionOneCase = "union-one-case"; // D22
+    public const string UnionCycle = "union-cycle"; // D22
     public const string KindNotRead = "kind-not-read";
     public const string ConstAssertFailed = "const-assert-failed";
     public const string VoidTypeArgument = "void-type-argument";
     public const string GrowingTypeArgument = "growing-type-argument";
     public const string LogTemplate = "log-template";
+    public const string RegexInvalid = "regex-invalid";
+    public const string SpawnRequired = "spawn-required";
+    public const string SendResult = "send-result";
+    public const string ActorFieldPublic = "actor-field-public";
+    public const string MutInMessage = "mut-in-message";
+    public const string SendNeedsWord = "send-needs-word";
+    public const string ParamNotCrossing = "param-not-crossing";
+    public const string UsedAfterMove = "used-after-move";
+    public const string MoveReachable = "move-reachable";
+    public const string MoveAtCall = "move-at-call";
+    public const string BoundNotPositive = "bound-not-positive";
+    public const string PointerCrosses = "pointer-crosses";
+    public const string CallLoop = "call-loop";
+    public const string AdvanceOutside = "advance-outside";
+    public const string KeywordRedefined = "keyword-redefined";
+    public const string KeywordNoMatch = "keyword-no-match";
+    public const string KeywordDepth = "keyword-depth";
+    public const string KeywordJump = "keyword-jump";
+    public const string KeywordGrant = "keyword-grant";
+    public const string KeywordPlace = "keyword-place";
+    public const string KeywordEntry = "keyword-entry";
+    public const string KeywordEntryValue = "keyword-entry-value";
+    public const string UnknownFormat = "unknown-format";
+    public const string FormatMismatch = "format-mismatch";
+    public const string UnknownLint = "unknown-lint"; // E7: an id after `allow` that names no lint of LintIds
+    public const string CacheBound = "cache-bound"; // J16: a constant bound of a cache of zero or less
+    public const string CacheDuration = "cache-duration"; // J16: a constant time to live or idle time of a cache of zero or less
+    public const string CacheValueType = "cache-value-type"; // J16: a value type that no copy takes between heaps
+    public const string CachedNotACache = "cached-not-a-cache"; // J16: `cached` before a name that names no cache
+    public const string CachedJump = "cached-jump"; // J16: a `return`, `break` or `continue` that leaves the body of `cached`
 
     /// <summary>L1 names this id in its rule and keeps it out of the table, which lists the ids cases expect: no corpus file can be a file that is not UTF-8.</summary>
     public const string InvalidSource = "invalid-source";
@@ -182,11 +270,40 @@ public static class ErrorIds
     public const string IndexOutOfRange = "index-out-of-range";
     public const string NotCharBoundary = "not-char-boundary";
     public const string ReversedRangeAtRunTime = "reversed-range-at-run-time";
+    public const string InvalidOrderingAtRunTime = "invalid-ordering-at-run-time";
     public const string StackOverflow = "stack-overflow";
+    public const string CheckFailed = "check-failed";
+    public const string InvalidInput = "invalid-input";
+    public const string AdvanceNegative = "advance-negative";
+    public const string RetryCount = "retry-count";
+    public const string EveryInterval = "every-interval";
+    public const string ContractFailed = "contract-failed";
 }
 
 /// <summary>The ids of the lints, which warn and build the program (H5): no case expects one, and the error table keeps them out.</summary>
 public static class LintIds
 {
     public const string Md5Insecure = "md5-insecure";
+
+    /// <summary>U59: a <c>vouch</c> that covers no loop of calls that wait (U56), read with every <c>vouch</c> left out.</summary>
+    public const string VouchUnneeded = "vouch-unneeded";
+
+    /// <summary>
+    /// U47, J14: a <c>move</c> in the body of a <c>retry</c> of a variable from outside it, which the body reads as <c>copy</c> for each
+    /// run (the owner, 2026-12-04, issue 519, comment 7406725057, AM4, "The copy warning"; the id decided on 2026-12-08, issue 39, comment 7523432942, "Decided by Q2/Q3"), a body inside a block that
+    /// took the variable and a block inside the body among it (comment 7408462055, Q2 and Q3).
+    /// </summary>
+    public const string MoveCopies = "move-copies";
+
+    /// <summary>
+    /// J16: a <c>cached</c> use whose value type is or holds a list or a map, which each hit copies out of the table into the reader's
+    /// heap (the owner, 2026-12-09, issue 713, comment 7544168498, K3, "Report line + warning").
+    /// </summary>
+    public const string CacheCopies = "cache-copies";
+
+    /// <summary>E6: an id of an <c>allow</c> mark (E5) that silences no lint at its statement or its block.</summary>
+    public const string AllowUnneeded = "allow-unneeded";
+
+    /// <summary>E5, E7: every lint, the ids an <c>allow</c> mark takes and the text of <c>unknown-lint</c> names, in this order.</summary>
+    public static IReadOnlyList<string> All { get; } = [Md5Insecure, VouchUnneeded, MoveCopies, CacheCopies, AllowUnneeded];
 }

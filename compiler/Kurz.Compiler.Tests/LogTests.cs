@@ -90,6 +90,19 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     }
 
     [Fact]
+    public void A_format_in_a_hole_formats_the_message_and_the_field_keeps_the_value_s_own_text()
+    {
+        // X13 (the owner, 2026-11-29, issue 626, Q4-C, "Message only"): the message takes the format, the field the value's own text, as
+        // .NET's message templates keep the value of `{Price:F2}` for its field; a nullable number writes `null` in both (Q4-D)
+        const string text = "price = 3.14159\nint? none = null\nLog.Information(\"price {price:F2} of { price :E1}, {none:D3}\")\n";
+        if (Logged(text, "log-format") is { } run)
+        {
+            Assert.Equal(0, run.Code);
+            Assert.Equal(["Information program: price 3.14 of 3.1E+000, null price=3.14159 price=3.14159 none=null"], run.Lines);
+        }
+    }
+
+    [Fact]
     public void The_category_is_the_class_whose_method_holds_the_call_and_outside_a_class_the_files_name()
     {
         const string text = "class Orders {\n    pub void Pay() {\n        Log.Information(\"in a method\")\n    }\n}\n\nvoid Top() {\n    Log.Information(\"in a function\")\n}\n\no = Orders()\no.Pay()\nTop()\nLog.Information(\"at the top\")\n";
@@ -97,6 +110,46 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
         {
             Assert.Equal(0, run.Code);
             Assert.Equal(["Information Orders: in a method", "Information program: in a function", "Information program: at the top"], run.Lines);
+        }
+    }
+
+    /// <summary>P8: the chain ID in the span of a line, which the test names by a letter of its own for each chain, in the order they appear.</summary>
+    [GeneratedRegex(@"\{chain=([0-9a-f]{32})\}")]
+    private static partial Regex SpanChain();
+
+    [Fact]
+    public void A_line_written_while_a_message_runs_holds_the_actors_span_with_the_chain_of_that_message()
+    {
+        // P8: a line of an actor's method and a line a function writes while the message runs hold the actor's type and the message's
+        // chain between the level and the category, the category staying the function's; the line of the crash takes the span of the
+        // actor it names with the chain of the message that crashed (Q7); each call of the top-level code starts a chain of its own, and
+        // a line of the top-level code holds no span, before the actor and after it (Q2)
+        const string text = "void Note(int n) {\n    Log.Information(\"noted {n}\")\n}\n\nactor Keeper {\n    mut int total = 0\n\n    pub int Add(int n) {\n        total = total + n\n        Note(total)\n        Log.Information(\"added {n}\")\n        return total\n    }\n\n    pub void Fail() {\n        Log.Warning(\"failing\")\n        throw \"down\"\n    }\n}\n\nLog.Information(\"at the top\")\nk = spawn Keeper()\nprint(k.Add(2))\nsend k.Fail()\nprint(k.Add(3))\nNote(0)\n";
+        if (Logged(text, "log-in-message") is { } run)
+        {
+            Assert.Equal(0, run.Code);
+            Assert.Equal(["2", "3"], run.Output);
+            var chains = new List<string>();
+            var named = run.Lines.Select(line => SpanChain().Replace(line, chain =>
+            {
+                if (!chains.Contains(chain.Groups[1].Value))
+                {
+                    chains.Add(chain.Groups[1].Value);
+                }
+
+                return $"{{chain={(char)('A' + chains.IndexOf(chain.Groups[1].Value))}}}";
+            })).ToList();
+            Assert.Equal(
+            [
+                "Information program: at the top",
+                "Information Keeper{chain=A}: program: noted 2 n=2",
+                "Information Keeper{chain=A}: Keeper: added 2 n=2",
+                "Warning Keeper{chain=B}: Keeper: failing",
+                "Error Keeper{chain=B}: Kurz.Actor: Keeper#1 crashed: thrown \"down\" at program.kz:17",
+                "Information Keeper{chain=C}: program: noted 3 n=3",
+                "Information Keeper{chain=C}: Keeper: added 3 n=3",
+                "Information program: noted 0 n=0",
+            ], named);
         }
     }
 
@@ -289,6 +342,13 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
         var diagnostic = Assert.Single(refused.Diagnostics.Items);
         Assert.Equal((DiagnosticKind.NotSupported, 2), (diagnostic.Kind, diagnostic.Line)); // E2: the id and the line, not the wording
         Assert.NotNull(Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Linux), testBuild: true).Program); // the positive control
+
+        // P8: a log call inside an actor's method, which a build for Linux takes, keeps that `not supported` at its line (S11)
+        const string inActor = "actor A {\n    pub void Go() {\n        Log.Information(\"x\")\n    }\n}\n\na = spawn A()\na.Go()\n";
+        var inside = Builder.Compile(SourceText.FromString("program.kz", inActor), [], Builder.CheckRuntime(Target.Windows), testBuild: true);
+        Assert.Null(inside.Program);
+        Assert.Contains(inside.Diagnostics.Items, d => (d.Kind, d.Line) == (DiagnosticKind.NotSupported, 3));
+        Assert.NotNull(Builder.Compile(SourceText.FromString("program.kz", inActor), [], Builder.CheckRuntime(Target.Linux), testBuild: true).Program);
     }
 
     [Theory]
@@ -308,6 +368,24 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.Equal(["done"], run.Output);
             var log = File.ReadAllText(Path.Combine(toolchain.Directory, name, "log.txt"));
             Assert.Equal([line, "Information program: c", "Information program: d"], Unstamped(log, before, DateTime.UtcNow));
+        }
+    }
+
+    [Fact]
+    public void The_line_that_names_dropped_lines_holds_no_span_before_an_actors_line_and_print_in_an_actor_writes_none()
+    {
+        // P8, Q7: the line of `Kurz.Log` that names the lines dropped before it holds no span, written in the one write of the line of
+        // an actor's message, which holds the actor's; a `print` of that message writes its value alone
+        const string text = "void | IoError Empty() {\n    File.WriteAll(\"log.txt\", \"\".Bytes)\n}\n\nactor Keeper {\n    pub int Add(int n) {\n        print(\"adding\")\n        Log.Information(\"added {n}\")\n        return n\n    }\n}\n\nLog.Information(\"a\")\nEmpty() else {\n    IoError e => print(e)\n}\n\nk = spawn Keeper()\nprint(k.Add(2))\n";
+        const string name = "log-dropped-actor";
+        var before = DateTime.UtcNow;
+        if (Ran(text, name, "printf '%0600d' 0 > log.txt; trap '' XFSZ; ulimit -f 1; exec 2>>log.txt; ") is { } run)
+        {
+            Assert.Equal((0, ""), (run.Code, run.Error));
+            Assert.Equal(["adding", "2"], run.Output);
+            var log = File.ReadAllText(Path.Combine(toolchain.Directory, name, "log.txt"));
+            Assert.Equal(["Warning Kurz.Log: dropped 1 line", "Information Keeper{chain=A}: Keeper: added 2 n=2"],
+                Unstamped(log, before, DateTime.UtcNow).Select(line => SpanChain().Replace(line, "{chain=A}")).ToList());
         }
     }
 
@@ -343,6 +421,53 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.StartsWith("\n", log, StringComparison.Ordinal);
             Assert.Equal(["Warning Kurz.Log: dropped 1 line", "Information program: c"], Unstamped(log[1..], before, DateTime.UtcNow));
         }
+    }
+
+    [Fact]
+    public void The_time_of_a_line_in_a_test_reads_the_clock_that_advance_moved()
+    {
+        // Y10 with F14 of issue 586, comment 6993110710: in the build of `kurz test` the time of a line reads the clock `advance` moved,
+        // a line the program writes and the line of an actor's crash (U24), and the next test's line reads the clock with no offset
+        // (F6); on Windows no program with a log call builds, nor one with `advance`
+        const string text = """
+            actor Crasher {
+                pub void Fail() {
+                    throw "down"
+                }
+            }
+
+            test "ten days on" {
+                advance 10days
+                Log.Information("later")
+                c = spawn Crasher()
+                send c.Fail()
+                advance 0s
+            }
+
+            test "back" {
+                Log.Information("now")
+            }
+
+            """;
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true, tests: true);
+        if (Builder.HostTarget == Target.Windows)
+        {
+            Assert.Null(compilation.Program);
+            return;
+        }
+
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, "log-advanced");
+        var before = DateTime.UtcNow;
+        var (code, output, error) = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_LOG"] = null });
+        var after = DateTime.UtcNow;
+        Assert.Equal((0, "test \"ten days on\" ... ok\ntest \"back\" ... ok\n2 tests: 2 passed, 0 failed\n"), (code, output));
+        var lines = Toolchain.Lines(error);
+        Assert.Equal(3, lines.Count);
+        // a line of the test's own actor holds no span (P8, assumed in section 12), the crash of the actor it spawned holds that actor's
+        Assert.Equal(["Information program: later", "Error Crasher{chain=A}: Kurz.Actor: Crasher#2 crashed: thrown \"down\" at program.kz:3"],
+            Unstamped($"{lines[0]}\n{lines[1]}\n", before.AddDays(10), after.AddDays(10)).Select(line => SpanChain().Replace(line, "{chain=A}")).ToList());
+        Assert.Equal(["Information program: now"], Unstamped($"{lines[2]}\n", before, after));
     }
 
     [Fact]

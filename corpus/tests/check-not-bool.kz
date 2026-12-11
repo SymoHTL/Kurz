@@ -1,0 +1,4 @@
+// expect: error type-mismatch at 4
+// rules: Y6
+
+check 1

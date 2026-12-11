@@ -1,0 +1,9 @@
+// expect: error nullable-unchecked at 9
+// rules: X14
+
+string? Find(bool b) => b ? "a" : null
+
+// the argument converts as an argument to a parameter of the item's type does, and a `string?` is no `string` (N2)
+xs = ["a", "b"]
+s = Find(true)
+print(xs.Contains(s))

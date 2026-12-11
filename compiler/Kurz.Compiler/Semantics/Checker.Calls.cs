@@ -78,7 +78,19 @@ public sealed partial class Checker
         /// <summary>The first argument whose own type does not fit its parameter, with the parameter's type after substitution.</summary>
         public (int Argument, KurzType Parameter)? Misfit { get; set; }
 
-        public bool Fits => BindingError is null && !CannotInfer && Misfit is null;
+        /// <summary>T19: the first limit that a type argument, inferred or written, does not meet, with the parameter and the argument; null where each meets all.</summary>
+        public UnmetLimit? Unmet { get; set; }
+
+        /// <summary>The name of the data type a construction builds, which an unmet limit's message names where no function stands (T19).</summary>
+        public string? Of { get; init; }
+
+        /// <summary>T19, T33 (Q22): in a copy, the type arguments that the arguments read through a view give, as the function's text writes them; null for none.</summary>
+        public Dictionary<TypeParameterSymbol, KurzType>? Written { get; set; }
+
+        /// <summary>T19, T33 (Q8, Q22): in a copy, the type arguments the call writes that name the function's type parameters, as written; null for none.</summary>
+        public Dictionary<TypeParameterSymbol, KurzType>? WrittenTypeArguments { get; set; }
+
+        public bool Fits => BindingError is null && !CannotInfer && Misfit is null && Unmet is null;
 
         public bool Exact { get; set; }
 
@@ -90,16 +102,22 @@ public sealed partial class Checker
 
     private Typed CheckCall(CallExpression c, KurzType? expected, bool keepCases)
     {
-        var result = CallResult(c, expected);
-        CallRan(); // N9: a call can assign a `mut` field through another reference (K2) and free the target of a `weak` one (R3)
-        if (result.IsError || result.Type is not UnionType u || Types.NonNull(u) is not null || keepCases && (expected is null || Types.KeepsCases(expected, u)))
+        if (c.Callee is MemberAccess m && (m.Conditional || InChain(m.Target)))
         {
-            return result; // N8: a `T?` is no outcome list, and a call that returns one yields it whole
+            // N5: the call where the chain did not stop, read as every call is, its other cases among it
+            return CheckChainCall(m, c, call => CheckExpression(call, null, keepCases));
         }
 
-        if (model.HasCall(c) && model.CallOf(c).Kind == CallKind.FileLines)
+        var result = CallResult(c, expected);
+        CallRan(c); // N9: a call can assign a `mut` field through another reference (K2) and free the target of a `weak` one (R3)
+        if (result.IsError || result.Type is not UnionType { Named: null } u || Types.NonNull(u) is not null || keepCases && (expected is null || Types.KeepsCases(expected, u)))
         {
-            return result; // S16: the loop takes the cases of `f.Lines()`, after its `else` (CheckForIn)
+            return result; // N8: a `T?` is no outcome list, and a call that returns one yields it whole; D23: so does a named union, one value
+        }
+
+        if (model.HasCall(c) && model.CallOf(c).Kind is CallKind.FileLines or CallKind.StdinLines)
+        {
+            return result; // S16, S22: the loop takes the cases of `f.Lines()` and `Stdin.Lines()`, after its `else` (CheckForIn)
         }
 
         // O2: the success case is the value; every other case leaves the calling function (O3, O9)
@@ -108,6 +126,78 @@ public sealed partial class Checker
     }
 
     private Typed CallResult(CallExpression c, KurzType? expected)
+    {
+        var result = CalleeResult(c, expected);
+        if (c.Callee is MemberAccess m && (m.Conditional || InChain(m.Target)))
+        {
+            return result; // N5: its words and its clause are the call's it is read as (CheckChainCall)
+        }
+
+        if (!result.IsError && PlainCallWords(c))
+        {
+            result = Typed.Error;
+        }
+
+        if (c.Vouch > 0 && !result.IsError && !Vouched(c))
+        {
+            result = Typed.Error; // E1: the call's one error, and a clause after it read with no diagnostic
+        }
+
+        if (c.Within is { } bound)
+        {
+            CallClause(c, bound, result);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// U12: <c>copy</c> and <c>move</c> before an argument of a call that is no message and makes no actor, after the call's own errors
+    /// (E1), the words of a message and of a <c>spawn</c> being read with its crossing (<see cref="CrossingErrors"/>): <c>copy</c> is a
+    /// deep copy wherever it is written, a plain call among them, as Rust's <c>.clone()</c> stands anywhere (the owner, 2026-11-15, #519,
+    /// comment 6896192351, Q6, "Rust: deep copy anywhere"), recorded for the code generator, unless the value reaches what the build
+    /// does not copy (<see cref="CrossingOf"/>), a function value and an interface's value among them, which no word makes cross, which is
+    /// <c>not supported</c>; then <c>move</c> and the regions the call merges (<see cref="PlainCallMoves"/>); whether it reported one.
+    /// </summary>
+    private bool PlainCallWords(CallExpression c)
+    {
+        if (ReferenceEquals(c, spawning) || ReferenceEquals(c, sending) || model.TryCallOf(c) is { Kind: CallKind.ActorCall or CallKind.ActorSend })
+        {
+            return false;
+        }
+
+        foreach (var a in c.Arguments)
+        {
+            if (a.Word == ArgumentWord.Copy)
+            {
+                var (kind, why, limit, _) = CrossingOf(model.TypeOf(a.Value).Type);
+                if ((limit ?? (kind == ActorCrossing.Never ? why : null)) is { } refused)
+                {
+                    NotSupported(a.Line, $"`copy` of {refused} (U12)");
+                    return true;
+                }
+
+                model.RecordCopied(a.Value);
+            }
+        }
+
+        if (model.TryCallOf(c) is { } info)
+        {
+            return PlainCallMoves(c, info, $"`{CalleeText(c.Callee)}`");
+        }
+
+        // a call that typed clean has its callee recorded, a call of a function value as `CallKind.Value`, which `PlainCallMoves` reads by
+        // the words of its type (`MoveSlot`), so that what stands here is a call typed with no recorded callee
+        if (c.Arguments.FirstOrDefault(a => a.Word == ArgumentWord.Move) is { } moved)
+        {
+            Report(ErrorIds.MoveAtCall, moved.Line, $"`move` stands before an argument of `{CalleeText(c.Callee)}`, whose parameter is not written `move` (U12)");
+            return true;
+        }
+
+        return false;
+    }
+
+    private Typed CalleeResult(CallExpression c, KurzType? expected)
     {
         if (CheckMake(c) is { } made)
         {
@@ -123,11 +213,19 @@ public sealed partial class Checker
         {
             case NameExpression n:
                 {
+                    if (LeftOutSlot(n.Name, out _))
+                    {
+                        CheckName(n); // J2, J5: a call of a slot of a part left out reads it, whatever function of the file has its name
+                        CheckArgumentsLoosely(c);
+                        return Typed.Error;
+                    }
+
                     var (variable, _) = Lookup(n.Name);
                     if (variable is not null)
                     {
                         variable.Read = true;
                         model.RecordName(n, variable);
+                        UseOfMoved(n, variable, n.Line); // U12: a call of a function value is a use of it
                         var value = Narrowed(n, new Typed(variable.Type)); // N3: a nullable C function known not null (R17)
                         model.RecordType(n, value);
                         return CallValue(value.Type, c);
@@ -187,9 +285,19 @@ public sealed partial class Checker
                         return Typed.Error;
                     }
 
-                    if (n.Name == "print")
+                    if (n.Name.StartsWith(Parser.StdName, StringComparison.Ordinal))
                     {
-                        return CheckPrint(c);
+                        return CheckStdName(c, n.Name[Parser.StdName.Length..], expected); // J14: a function or an actor of `std/` that its keyword's template names
+                    }
+
+                    if (n.Name is "print" or "eprint")
+                    {
+                        return CheckPrint(c, n.Name);
+                    }
+
+                    if (IsFenceName(n.Name))
+                    {
+                        return CheckFence(c); // R19
                     }
 
                     if (Types.ByName.TryGetValue(n.Name, out var primitive))
@@ -224,12 +332,12 @@ public sealed partial class Checker
 
                     if (dataTypes.TryGetValue(n.Name, out var data))
                     {
-                        return CheckConstruction(data, c, expected);
+                        return ClosedMade(data.Name, data.IsClosed, c) ? Typed.Error : CheckConstruction(data, c, expected); // K21, D2
                     }
 
                     if (classes.TryGetValue(n.Name, out var classSymbol))
                     {
-                        return CheckClassConstruction(classSymbol, c, expected); // K1
+                        return ClosedMade(classSymbol.Name, classSymbol.IsClosed, c) || SpawnRequired(classSymbol, c) ? Typed.Error : CheckClassConstruction(classSymbol, c, expected); // K21, U2, K1
                     }
 
                     if (interfaces.ContainsKey(n.Name))
@@ -248,7 +356,14 @@ public sealed partial class Checker
                         return Typed.Error;
                     }
 
-                    if (IsUnreadName(n.Name) || UnreadProcessName(n.Name, n.Line) || UnreadRegexName(n.Name, n.Line))
+                    if (flagsTypes.ContainsKey(n.Name))
+                    {
+                        Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` is a flags type, and the set of a number is `{n.Name}.From(n)` (D19)");
+                        CheckArgumentsLoosely(c);
+                        return Typed.Error;
+                    }
+
+                    if (IsUnreadName(n.Name) || ProcessNameAsValue(n.Name, n.Line))
                     {
                         CheckArgumentsLoosely(c);
                         return Typed.Error;
@@ -282,13 +397,24 @@ public sealed partial class Checker
                         return Typed.Error;
                     }
 
-                    Report(ErrorIds.UnknownName, n.Line, $"no `{n.Name}` is visible here (V10)");
+                    if (standingIn is null && declaredNames.TryGetValue(n.Name, out var declaredName))
+                    {
+                        return CallValue(ReadDeclaredName(n, declaredName).Type, c); // J17: its value is called, as a field's value is (F11)
+                    }
+
+                    if (!ImplNameRead(n.Name, n.Line))
+                    {
+                        NothingVisible(n);
+                    }
+
                     CheckArgumentsLoosely(c);
                     return Typed.Error;
                 }
 
             case TypeMemberAccess t:
                 return CheckTypeMemberCall(t, c); // R15
+            case MemberAccess { Target: NameExpression cacheName, Conditional: false } m when caches.TryGetValue(cacheName.Name, out var cache) && Lookup(cacheName.Name).Variable is null && !IsMemberName(cacheName.Name):
+                return CheckCacheCall(c, m, cache); // J16: a cache's `Remove(key)` and `Clear()`
             case MemberAccess { Target: NameExpression folderName } m when used.TryGetValue(folderName.Name, out var folder) && Lookup(folderName.Name).Variable is null:
                 return CheckFolderCall(folder, folderName.Name, m, c, expected);
             case MemberAccess m:
@@ -301,10 +427,16 @@ public sealed partial class Checker
         }
     }
 
-    /// <summary>A call of a function of a folder a `use` brought in (F10), qualified by the folder's name, `sys.Write(...)`, as the design record's section 2 states it (the owner, 2026-10-23, "Rust's sys"); a function of the folder that is not `pub` is not visible here (F9).</summary>
+    /// <summary>
+    /// A call of a function of a folder a `use` brought in (F10), qualified by the folder's name, `sys.Write(...)`, as the design record's
+    /// section 2 states it (the owner, 2026-10-23, "Rust's sys"), among the functions of the folder's file and of the file read beside it,
+    /// the architecture's in <c>sys</c> (round 20, "Dir per arch"); a function of the folder that is not `pub` is not visible here (F9).
+    /// </summary>
     private Typed CheckFolderCall(Checker folder, string name, MemberAccess m, CallExpression c, KurzType? expected)
     {
-        var all = folder.functions.TryGetValue(m.Member, out var list) ? list : [];
+        var all = (folder.functions.TryGetValue(m.Member, out var list) ? list : [])
+            .Concat(folder.Beside is { } beside && beside.functions.TryGetValue(m.Member, out var besideList) ? besideList : [])
+            .ToList();
         var visible = all.Where(f => f.Declaration is { } d && d.Modifiers.HasFlag(Modifiers.Pub)).ToList();
         if (visible.Count == 0)
         {
@@ -412,16 +544,17 @@ public sealed partial class Checker
         return Record(c, CallKind.Value, Call([candidate], c, null, out var picked), picked);
     }
 
-    private Typed CheckPrint(CallExpression c)
+    /// <summary>A1, A17: <c>print(value)</c> and <c>eprint(value)</c>, which the same rules hold; <paramref name="name"/> is the one called.</summary>
+    private Typed CheckPrint(CallExpression c, string name)
     {
-        if (RefusesTypeArguments(c, "`print`"))
+        if (RefusesTypeArguments(c, $"`{name}`"))
         {
             return new Typed(Types.Void);
         }
 
         if (c.Arguments.Count != 1 || c.Arguments[0].Name is not null)
         {
-            Report(ErrorIds.ArgumentMismatch, c.Line, "`print` takes one value (A1)");
+            Report(ErrorIds.ArgumentMismatch, c.Line, $"`{name}` takes one value (A1)");
             CheckArgumentsLoosely(c);
             return new Typed(Types.Void);
         }
@@ -429,7 +562,7 @@ public sealed partial class Checker
         var argument = c.Arguments[0];
         if (argument.Mut)
         {
-            Report(ErrorIds.MutAtCall, argument.Line, "`print` changes nothing: no `mut` before its argument (M7)");
+            Report(ErrorIds.MutAtCall, argument.Line, $"`{name}` changes nothing: no `mut` before its argument (M7)");
             CheckArgumentsLoosely(c); // the call's own error: nothing more about it (E1)
             return new Typed(Types.Void);
         }
@@ -451,16 +584,91 @@ public sealed partial class Checker
         {
             // A9, A15: reported
         }
-        else if (HoldsHttpError(t.Type))
-        {
-            NotSupported(c.Line, HttpErrorText);
-        }
         else if (HoldsRaw(t.Type, []))
         {
             NotSupported(c.Line, "the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)");
         }
 
-        model.RecordCall(c, new CallInfo(CallKind.Print, null, null, null, NoMap, [0], 1, Types.Void));
+        model.RecordCall(c, new CallInfo(name == "print" ? CallKind.Print : CallKind.ErrorPrint, null, null, null, NoMap, [0], 1, Types.Void));
+        return new Typed(Types.Void);
+    }
+
+    /// <summary>
+    /// J15: whether a use of <c>every</c> in the code that <paramref name="f"/> reads starts a job: the top-level code, a block of it among
+    /// it, an <c>if</c>'s or a loop's (record section 10, the owner, 2026-12-03, issue 39, comment 7372015498, F1, "Builds"), and a
+    /// statement of a <c>parallel</c> block there (assumed: the build's reading, which the question of F1, comment 7359728864, did not
+    /// name); the block of an <c>attempt</c> that
+    /// stands where a use starts a job, the block of another such <c>attempt</c> among them, whose job the root supervises as it does
+    /// the top-level code's (B1 there, "Top-level code", and comment 7372074277, "Root's job"; assumed: the build's reading of a block
+    /// in a block), but for the block of an <c>attempt</c> of <c>retry</c>'s template, which runs the body of a use up to its count of
+    /// times (comment 7356547731, "Top level only"); and a keyword's template read where the keyword is declared, whose every use
+    /// decides it where the use stands (B1).
+    /// </summary>
+    private bool StartsJobs(Frame f) => f switch
+    {
+        { IsTopLevel: true, Class: null } or { Template: true } => true,
+        { Attempt: { } a, Outer: { } outer } => !retryFirsts.ContainsKey(a) && StartsJobs(outer),
+        _ => false,
+    };
+
+    /// <summary>
+    /// J14: the call of <c>RetryCount(times)</c> that the template of <c>retry</c> makes, a function of <c>std/</c> with no <c>pub</c>, which
+    /// no file names and which its keyword's template reaches all the same (record section 9, the owner, issue 667, comment 7338241330,
+    /// Q9, "No `pub`"), lowered where it stands, so that a count under 1 is <c>retry-count</c> at the use's file and line (section 9, the
+    /// owner, 2026-11-29, issue 667, comment 7247937713, rule 7; assumed: R1 and R2 of the product pass, comment 7342498754). A name of
+    /// <c>std/</c>'s templates that names no such function is the parser's defect. The call of <c>EveryInterval(interval)</c> that the
+    /// template of <c>every</c> makes is lowered so too, an interval of zero or less <c>every-interval</c> at the use's file and line (record
+    /// section 10, assumed: E5 of issue 667, comment 7350230053), and <c>EveryJob(...)</c>, the actor of <c>std/</c> that the template
+    /// spawns, is constructed as an actor of the file is (E3 of comment 7350253807), in the top-level code alone (J15). In a file read without <c>std/</c> the use is
+    /// <c>not supported</c>, and its block is read with what it reports dropped (<see cref="WithoutStd"/>).
+    /// </summary>
+    private Typed CheckStdName(CallExpression c, string name, KurzType? expected)
+    {
+        if (std is null)
+        {
+            NotSupported(c.Line, name == "RetryCount"
+                ? "`retry`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls (J14)"
+                : "`every`, a keyword of `std/`, in a file read without `std/`, which declares what its template calls (J15)");
+            return Typed.Error;
+        }
+
+        if (std.classes.TryGetValue(name, out var actor) && actor.IsActor)
+        {
+            if (!StartsJobs(frame))
+            {
+                // section 10: a use starts no job in a function, a method, a lambda, the body of another `every` or of `retry`, or the block
+                // of an `attempt` that stands in one of them (StartsJobs), so that one there is not read (the owner, 2026-12-02, issue 39,
+                // comment 7356547731, "Top level only"; F1 and B1 of comment 7372015498 for where it builds), and one inside an actor, whose
+                // job belongs to each instance, with it (E4 of issue 667, comment 7350253807)
+                NotSupported(c.Line, "`every` outside the top-level code, which alone starts a job of `every` (section 10, J15)");
+                CheckArgumentsLoosely(c);
+                return Typed.Error;
+            }
+
+            model.RecordRootJob(c); // B1: the root supervises the job wherever the code that spawns it runs
+            return SpawnRequired(actor, c) ? Typed.Error : CheckClassConstruction(actor, c, expected); // U2: the job of `every`
+        }
+
+        var (kind, type, what) = name switch
+        {
+            "RetryCount" => (CallKind.RetryCount, (KurzType)Types.Int, "the count of `retry`"),
+            "EveryInterval" => (CallKind.EveryInterval, Types.Duration, "the interval of `every`"),
+            _ => throw new InvalidOperationException($"the template of a keyword of `std/` names `{name}` at line {c.Line}, which `std/` declares as no check of a keyword and no actor"),
+        };
+
+        if (!std.functions.TryGetValue(name, out var declared) || declared is not [{ Parameters: [{ Type: var parameter }] } function]
+            || !Types.Same(parameter, type) || !Types.IsVoid(function.ReturnType) || c.Arguments is not [{ Name: null, Word: ArgumentWord.None } argument])
+        {
+            throw new InvalidOperationException($"the template of a keyword of `std/` calls `{name}` at line {c.Line}, which `std/` declares as no `void {name}({type} ...)`");
+        }
+
+        var t = CheckExpression(argument.Value, type);
+        if (!t.IsError && !Types.Assignable(t.Type, type))
+        {
+            throw new InvalidOperationException($"{what} at line {c.Line} is {Types.A(t.Type)}, which its template binds to {Types.A(type)} (J5)");
+        }
+
+        model.RecordCall(c, new CallInfo(kind, function, null, null, NoMap, [0], 1, Types.Void));
         return new Typed(Types.Void);
     }
 
@@ -553,7 +761,8 @@ public sealed partial class Checker
             return new Typed(Types.Long); // R14: the address a pointer holds
         }
 
-        Report(ErrorIds.TypeMismatch, c.Line, $"{Types.A(source.Type)} is not converted to {Types.A(target)} (T10, {(Types.IsInstant(source.Type) || Types.IsInstant(target) ? "T36" : "T13")})");
+        Add(Diagnostic.Error(ErrorIds.TypeMismatch, c.Line, $"{Types.A(source.Type)} is not converted to {Types.A(target)} (T10, {(Types.IsInstant(source.Type) || Types.IsInstant(target) ? "T36" : "T13")})")
+            with { OwnHelp = Types.IsDuration(source.Type) && Types.IsNumber(target) ? DurationHelp(source.Type) : null });
         return Typed.Error;
     }
 
@@ -767,6 +976,22 @@ public sealed partial class Checker
     };
 
     /// <summary>
+    /// T39: the nanoseconds of the unit a duration's <c>TotalX</c> member counts in, the unit of <c>duration.FromX</c> in <see cref="TimeFrom"/>,
+    /// or null where <paramref name="member"/> names no such member.
+    /// </summary>
+    internal static long? TotalScale(string member) =>
+        member.StartsWith("Total", StringComparison.Ordinal) && TimeFrom.TryGetValue(("duration", "From" + member["Total".Length..]), out var scale) ? scale : null;
+
+    /// <summary>
+    /// T39: the help line of a refusal that asked for the count of a duration, divided by a duration or converted to a number, naming the
+    /// members that give it (section 4, the owner, 2026-11-25, #629, comment 7159373153, "Add a help line (Recommended)"), the operands
+    /// <paramref name="types"/>; <c>WholeNanoseconds</c> where none is a <c>longduration</c>, which has no such member.
+    /// </summary>
+    private static string DurationHelp(params KurzType[] types) => types.All(t => t is PrimitiveType { Kind: Primitive.Duration })
+        ? "read its count with a member: `.TotalMilliseconds` or another unit's, a `double`, or `.WholeNanoseconds`, the exact `long`"
+        : "read its count with a member: `.TotalMilliseconds` or another unit's, a `double`";
+
+    /// <summary>
     /// T38: <c>duration.FromSeconds(n)</c> and the other constructors of <see cref="TimeFrom"/>, the time of a count, a <c>long</c> or a
     /// <c>double</c> (section 4, the owner, 2026-11-08, issue 110, comment 6723644046, "Also a double, as C#"). A count of an integer type
     /// that widens to <c>long</c> (T8) takes the <c>long</c> form and any other number the <c>double</c> form, as C# picks
@@ -892,6 +1117,41 @@ public sealed partial class Checker
         return symbol.Refused ? Typed.Error : typed;
     }
 
+    /// <summary>
+    /// D19: <c>Access.From(n)</c>, the set whose number is <c>n</c>, an <c>int</c>, or the case <c>Invalid</c> where <c>n</c> has a bit
+    /// that no name has, an outcome (O1); 0 has no such bit, so it gives the set that holds nothing.
+    /// </summary>
+    private Typed CheckFlagsFrom(FlagsSymbol symbol, CallExpression c)
+    {
+        if (RefusesTypeArguments(c, $"`{symbol.Name}.From`"))
+        {
+            return Typed.Error;
+        }
+
+        var type = new FlagsType(symbol);
+        var result = new UnionType([type, new DataType(dataTypes["Invalid"], [])]);
+        var candidate = new Candidate { Slots = [new Slot("number", Types.Int, false, false, false)], Result = result };
+        var typed = Call([candidate], c, null, out var picked);
+        if (picked is not null && !typed.IsError)
+        {
+            model.RecordCall(c, new CallInfo(CallKind.FlagsFrom, null, null, type, NoMap, picked.Binding, 1, result));
+        }
+
+        return symbol.Refused ? Typed.Error : typed;
+    }
+
+    /// <summary>D13, D17: <c>set.Has(flag)</c>, true when the set holds every name of <c>flag</c>, as C#'s <c>HasFlag</c>, whose parameter's name it takes.</summary>
+    private Typed CheckFlagsHas(CallExpression c, FlagsType flags)
+    {
+        if (RefusesTypeArguments(c, "`Has`"))
+        {
+            return Typed.Error;
+        }
+
+        var candidate = new Candidate { Slots = [new Slot("flag", flags, false, false, false)], Result = Types.Bool, Form = $"bool Has({flags} flag)" };
+        return Record(c, CallKind.FlagsHas, Call([candidate], c, null, out var picked), picked);
+    }
+
     /// <summary>M9: <c>List&lt;T&gt;()</c> makes an empty list.</summary>
     private Typed CheckListConstruction(CallExpression c)
     {
@@ -943,7 +1203,7 @@ public sealed partial class Checker
                 ? "`[]` has no item type, and no list type stands where it does: `List<int> xs = []` (M11, T27)"
                 : "the items have no one type, and no list type stands where the list does (M11, T27)",
         };
-        var call = new CallExpression(l.Line, l, [], l.Items.Select(e => new Argument(e.Line, null, false, e)).ToList());
+        var call = new CallExpression(l.Line, l, [], l.Items.Select(e => new Argument(e.Line, null, ArgumentWord.None, e)).ToList());
         return Call([candidate], call, null);
     }
 
@@ -1047,7 +1307,9 @@ public sealed partial class Checker
     {
         switch (type)
         {
-            case ErrorType or EnumType:
+            case ErrorType or EnumType or FlagsType: // D13: a set by the names it holds (section 4, the owner, 2026-11-11)
+                return null;
+            case ActorType: // U12: by the actor it names, its hash its actor's number's (section 6, Q10 of comment 6880404917)
                 return null;
             case TypeParameterType when textFieldTypes.ContainsValue(type):
                 return null; // T34: the field's type on a function's text, which the walk alone reads (KeepFieldTypeOfText)
@@ -1057,7 +1319,7 @@ public sealed partial class Checker
                 return (false, $"the hash of {Types.A(p)}, which reads 1.5 and 1.50 as one value, is not built");
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
-            case FunctionType or HandleType or HasherType or CFunctionType or VoidType:
+            case FunctionType or HandleType or HasherType or CommandType or ChildProcessType or CFunctionType or VoidType:
                 return (true, $"`==` takes no `{type}`");
             case ClassType c when c.Symbol.EqualBy.Any(f => f.Mut):
                 return (false, $"`{c}` names a `mut` field in its `equal by`, and whether `mutable-key` reaches a key type that holds it is open (K12, section 14)");
@@ -1161,13 +1423,13 @@ public sealed partial class Checker
     {
         switch (type)
         {
-            case ErrorType or EnumType or NullType or VoidType:
+            case ErrorType or EnumType or FlagsType or NullType or VoidType:
                 return null;
             case PrimitiveType:
                 return null;
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
-            case FunctionType or CFunctionType or HandleType or HasherType:
+            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType:
                 return (true, $"`==` takes no `{type}`");
             case ClassType c:
                 return ByFieldsThatCount(c, held => HeldEquality(held, seen, path, cut));
@@ -1229,7 +1491,7 @@ public sealed partial class Checker
     {
         switch (item)
         {
-            case ErrorType or EnumType:
+            case ErrorType or EnumType or FlagsType:
                 return null;
             case PrimitiveType:
                 return null;
@@ -1241,7 +1503,7 @@ public sealed partial class Checker
                 return u.Cases.Where(c => c is not NullType).Select(ItemEquality).FirstOrDefault(w => w is not null); // N10: `null` equals `null` alone
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
-            case FunctionType or CFunctionType or HandleType or HasherType or VoidType:
+            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or VoidType:
                 return (true, $"`==` takes no `{item}`");
             case ClassType or InterfaceType:
                 return HeldEquality(item, [], [], []);
@@ -1329,8 +1591,8 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        var slots = data.Fields.Select(f => new Slot(f.Name, f.Type, false, f.HasDefault, data.TypeParameters.Any(p => Types.Mentions(f.Type, p)))).ToList();
-        var candidate = new Candidate { Slots = slots, TypeParameters = data.TypeParameters, Result = Types.Void }; // the result is built below from the type arguments
+        var slots = data.ConstructorFields.Select(f => new Slot(f.Name, f.Type, false, f.HasDefault, data.TypeParameters.Any(p => Types.Mentions(f.Type, p)))).ToList();
+        var candidate = new Candidate { Slots = slots, TypeParameters = data.TypeParameters, Result = Types.Void, Of = data.Name }; // the result is built below from the type arguments
         if (c.TypeArguments.Count > 0)
         {
             if (c.TypeArguments.Count != data.TypeParameters.Count)
@@ -1348,6 +1610,7 @@ public sealed partial class Checker
             }
 
             candidate.Map = data.TypeParameters.Zip(written).ToDictionary(p => p.First, p => p.Second);
+            candidate.WrittenTypeArguments = WrittenTypeArguments(c, data.TypeParameters, written); // T19, T33 (Q8, Q22)
         }
 
         if (typeArguments is not null)
@@ -1369,6 +1632,7 @@ public sealed partial class Checker
 
         var made = new DataType(data, arguments);
         model.RecordCall(c, new CallInfo(CallKind.DataNew, null, data, null, candidate.Map, candidate.Binding, candidate.Slots.Count, made));
+        RecordWritten(c, candidate, new DataType(data, [.. data.TypeParameters.Select(p => new TypeParameterType(p))])); // T19, T33 (Q22)
         return new Typed(made);
     }
 
@@ -1377,11 +1641,13 @@ public sealed partial class Checker
     {
         if (m.Conditional || InChain(m.Target))
         {
-            // N5: C# reads a call after `?.` inside the chain, which section 4 does not say
-            NotSupported(m.Line, "a call after `?.` or `?[` (N5)");
-            CheckExpression(m.Target, null);
-            CheckArgumentsLoosely(c);
-            return Typed.Error;
+            // N5: after `send` (U6) or before `else` (O5), the call's whole result, where the chain did not stop
+            return CheckChainCall(m, c, call =>
+            {
+                var whole = CallResult(call, null);
+                model.RecordType(call, whole);
+                return whole;
+            });
         }
 
         if (CheckIntrinsicCall(m, c) is { } intrinsic)
@@ -1389,17 +1655,22 @@ public sealed partial class Checker
             return intrinsic; // R18
         }
 
-        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false))
+        if (CheckAtomicFunction(m, c) is { } view)
         {
-            if (IsUnreadName(n.Name) || UnreadProcessName(n.Name, n.Line) || UnreadTypeMember(n.Name, m.Member, m.Line))
+            return view; // R19: `AtomicLong.FromPtr(p)`
+        }
+
+        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _))
+        {
+            if (IsUnreadName(n.Name) || ProcessNameAsValue(n.Name, n.Line) || UnreadTypeMember(n.Name, m.Member, m.Line) || TypeParameterMember(n.Name, m.Member, m.Line))
             {
                 CheckArgumentsLoosely(c);
                 return Typed.Error;
             }
 
-            if (dataTypes.TryGetValue(n.Name, out var data) && data.HasFields && HasBody(data))
+            if (dataTypes.TryGetValue(n.Name, out var data) && data.HasFields && BodyDeclares(data, m.Member))
             {
-                NotSupported(m.Line, "a method of a data type (D16)"); // a member its body declares, which the checker does not read
+                NotSupported(m.Line, "a member of a data type read through the type's name (D16, K19)"); // its body has no `static` member the checker reads
                 CheckArgumentsLoosely(c);
                 return Typed.Error;
             }
@@ -1454,6 +1725,16 @@ public sealed partial class Checker
                 return CheckEnvironmentFunction(m, c); // S13, S14
             }
 
+            if (n.Name == "Stdin")
+            {
+                return CheckStdinFunction(m, c); // S22
+            }
+
+            if (n.Name == "Command")
+            {
+                return CheckCommandFunction(m, c); // S17
+            }
+
             if (n.Name == "Log")
             {
                 return CheckLogFunction(m, c); // P1, P2
@@ -1469,6 +1750,11 @@ public sealed partial class Checker
                 return CheckHintFunction(m, c); // F18
             }
 
+            if (n.Name == "Regex" && IsStdRegex())
+            {
+                return CheckRegexFunction(m, c); // G3
+            }
+
             if (enums.TryGetValue(n.Name, out var enumSymbol))
             {
                 if (m.Member == "From")
@@ -1481,9 +1767,23 @@ public sealed partial class Checker
                 return Typed.Error;
             }
 
+            if (flagsTypes.TryGetValue(n.Name, out var flagsSymbol))
+            {
+                if (m.Member == "From")
+                {
+                    return CheckFlagsFrom(flagsSymbol, c); // D19
+                }
+
+                Report(ErrorIds.UnknownName, m.Line, $"`{n.Name}` has no function `{m.Member}`: a flags type's one is `From` (D19, V10)");
+                CheckArgumentsLoosely(c);
+                return Typed.Error;
+            }
+
             if (classes.TryGetValue(n.Name, out var classSymbol) && ImplicitField(n.Name) is null)
             {
-                return CallStatic(classSymbol, m, c, null); // K7: `T.M(args)`, as a method on an instance is read (CallMethod)
+                return classSymbol.PerNode
+                    ? CallByName(classSymbol, m, c, null) // U51: `Cache.Get(1)`, a message to the one actor of a `per node` type
+                    : CallStatic(classSymbol, m, c, null); // K7: `T.M(args)`, as a method on an instance is read (CallMethod)
             }
 
             if ((data is not null && data.HasFields) || IsBuiltInName(n.Name) || functions.ContainsKey(n.Name))
@@ -1494,11 +1794,28 @@ public sealed partial class Checker
             }
         }
 
+        ViewPlace(m.Target, may: true); // Z10: a parallel view stands before its member
         var target = CheckExpression(m.Target, null);
+        ViewPlace(m.Target, may: false);
         if (target.IsError)
         {
             CheckArgumentsLoosely(c);
             return Typed.Error;
+        }
+
+        if (target.Type is ParallelViewType parallelView)
+        {
+            return CheckViewMember(parallelView, m, c); // Z9
+        }
+
+        if (target.Type is TypeParameterType { Symbol: { } limited })
+        {
+            return CallThroughLimits(limited, m, c); // T19
+        }
+
+        if (ViewedLimit(m.Target, target.Type) is { } viewed)
+        {
+            return CallThroughLimits(viewed, m, c); // T19, T33: in a copy, through a parameter or a local of a type parameter with limits
         }
 
         if (target.Type is VectorType vector)
@@ -1506,9 +1823,29 @@ public sealed partial class Checker
             return CheckVectorMethod(vector, m, c); // R18
         }
 
+        if (target.Type is AtomicType atomic)
+        {
+            return CheckAtomicMethod(atomic, m, c); // R19
+        }
+
         if (target.Type is ClassType classType)
         {
             return CallMethod(classType, m, c, null); // K7
+        }
+
+        if (target.Type is ActorType actor)
+        {
+            return CallActor(actor, m, c, null); // U4, U6
+        }
+
+        if (target.Type is DataType dataType && (dataType.Symbol.Field(m.Member) is null || MethodOverPrivateField(dataType.Symbol, m.Member)) && BodyDeclares(dataType.Symbol, m.Member))
+        {
+            return CallDataMethod(dataType, m, c, null); // D16
+        }
+
+        if (target.Type is UnionType { Named: { } namedUnion } && UnionDeclares(namedUnion, m.Member))
+        {
+            return CallUnionMethod(namedUnion, m, c, null); // D24
         }
 
         if (target.Type is InterfaceType face)
@@ -1521,6 +1858,11 @@ public sealed partial class Checker
             return CheckStringSearch(c, m);
         }
 
+        if (target.Type is FlagsType flags && m.Member == "Has")
+        {
+            return CheckFlagsHas(c, flags); // D13, D17
+        }
+
         if (target.Type is PrimitiveType { Kind: Primitive.String } && m.Member is "Trim" or "TrimStart" or "TrimEnd" or "TrimAscii" or "TrimStartAscii" or "TrimEndAscii" or "Split" or "Replace" or "ToLower" or "ToUpper" or "ToLowerAscii" or "ToUpperAscii" or "Substring")
         {
             return CheckStringMember(c, m);
@@ -1528,6 +1870,11 @@ public sealed partial class Checker
 
         if (target.Type is ListType list)
         {
+            if (CheckListQuery(c, m, list) is { } query)
+            {
+                return query; // X12
+            }
+
             switch (m.Member)
             {
                 case "IndexOf":
@@ -1561,6 +1908,33 @@ public sealed partial class Checker
                         var run = new Candidate { Slots = [new Slot("value", list, false, false, false)], Result = position, Form = $"int? IndexOf({list} value)" };
                         var typed = Call([item, run], c, null, out var picked);
                         return Record(c, ReferenceEquals(picked, run) ? CallKind.ListIndexOfRun : CallKind.ListIndexOf, typed, picked);
+                    }
+
+                case "Contains":
+                    {
+                        // X14: whether an item is in the list, C#'s `List<T>.Contains(T item)`, by the `==` `IndexOf` compares by (X9)
+                        if (RefusesTypeArguments(c, "`Contains`"))
+                        {
+                            return Typed.Error;
+                        }
+
+                        if (ItemEquality(list.Element) is { } refused)
+                        {
+                            if (refused.Mismatch)
+                            {
+                                Report(ErrorIds.TypeMismatch, c.Line, $"`Contains` compares the items of {Types.A(list)} by `==`: {refused.Why} (X14, X9, M9)");
+                            }
+                            else
+                            {
+                                NotSupported(c.Line, $"`Contains` on {Types.A(list)}: {refused.Why} (X14, X9, M9)");
+                            }
+
+                            CheckArgumentsLoosely(c);
+                            return Typed.Error;
+                        }
+
+                        var item = new Candidate { Slots = [new Slot("item", list.Element, false, false, false)], Result = Types.Bool, Form = $"bool Contains({list.Element} item)" };
+                        return Record(c, CallKind.ListContains, Call([item], c, null, out var picked), picked);
                     }
 
                 case "AddRange":
@@ -1712,6 +2086,9 @@ public sealed partial class Checker
                         return result;
                     }
 
+                case "Parallel":
+                    return CheckParallelView(list, c); // Z9
+
                 case "Where":
                     {
                         if (RefusesTypeArguments(c, "`Where`"))
@@ -1761,13 +2138,14 @@ public sealed partial class Checker
             return CheckHasherMethod(hasher, m, c); // H3
         }
 
-        if (m.Member == "Text" && IsHttpError(target.Type))
+        if (target.Type is CommandType)
         {
-            // W2: the `Text()` the body in `std/` declares gives that text, so a call of it has the answer and the place of printing
-            // one (the owner, 2026-11-02)
-            NotSupported(c.Line, HttpErrorText);
-            CheckArgumentsLoosely(c);
-            return Typed.Error;
+            return CheckCommandMethod(m, c); // S17 to S21
+        }
+
+        if (target.Type is ChildProcessType)
+        {
+            return CheckChildMethod(m, c); // S19
         }
 
         var member = Narrowed(m, MemberOf(target.Type, m.Member, m.Line)); // N3: a nullable C function known not null (R17)
@@ -1846,7 +2224,8 @@ public sealed partial class Checker
     /// X6: <c>string.Join(separator, values)</c>, a <c>string</c>, of a list of any item type, with a <c>string</c> or a <c>char</c>
     /// separator: <c>Join&lt;T&gt;(string separator, List&lt;T&gt; values)</c> and <c>Join&lt;T&gt;(char separator, List&lt;T&gt;
     /// values)</c>, two forms, picked as F13 picks one; an item type that has no text, the text <c>print</c> writes (A4, A7), is
-    /// <c>no-text</c>. The parameters take C#'s names.
+    /// <c>no-text</c>, and one whose text is a <c>Text()</c> without <c>pub</c> is <c>not-visible</c>, as <c>print</c> of it is (A9, A15; the
+    /// owner, 2026-11-11, "(a) Join refuses it"). The parameters take C#'s names.
     /// </summary>
     private Typed CheckStringJoin(CallExpression c)
     {
@@ -1880,9 +2259,8 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        if (HoldsHttpError(item))
+        if (PrivateText(item, c.Line, join: true))
         {
-            NotSupported(c.Line, HttpErrorText);
             return Typed.Error;
         }
 
@@ -1986,16 +2364,58 @@ public sealed partial class Checker
 
     /// <summary>
     /// M5: the receiver of a <c>mut</c> method is a <c>mut</c> variable or a path of data fields from one; in a lambda, such a variable
-    /// is not changed (F11). A path through an index is not read (M9). The call changes what it takes as <c>mut</c> (M7).
+    /// is not changed (F11). A path through an index is not read (M9). The call changes what it takes as <c>mut</c> (M7). After
+    /// <c>?.</c> it is the place the chain names (<see cref="ChainReceiver"/>, N5); a path a call can change, known not null where it was
+    /// read and left nullable by a call in the arguments, is N2's (<see cref="NarrowingEnded"/>, N9), the path itself or a nullable
+    /// variable or field on the way to it, the first one from its root (issue 630).
     /// </summary>
     private void MutReceiver(CallExpression call, Expression receiver, int line, string what)
     {
+        if (Unwrap(receiver) is ChainValue chain)
+        {
+            ChainReceiver(call, chain, line, what); // N5
+            return;
+        }
+
+        MutPlace(call, receiver, line, what);
+        var steps = new List<MemberAccess>();
+        for (var e = Unwrap(receiver); e is MemberAccess m; e = Unwrap(m.Target))
+        {
+            steps.Insert(0, m);
+        }
+
+        foreach (var m in steps)
+        {
+            if (NarrowingEnded(m.Target, declared => $"`{m.Member}` is read from {Types.A(declared)}", line, throughNullable: true))
+            {
+                return; // N9: a nullable step on the way, read known not null, which a call in the arguments left nullable
+            }
+        }
+
+        NarrowingEnded(receiver, declared => $"`{((MemberAccess)call.Callee).Member}` is read from {Types.A(declared)}", line); // N9
+    }
+
+    /// <summary>
+    /// M5: the receiver of a <c>mut</c> method as <see cref="MutReceiver"/> reads it, a place its path reaches. A path through a nullable
+    /// variable or field, read where the checker knew it not null (N3) or after <c>?.</c> (N5, <see cref="ChainReceiver"/>), reaches the
+    /// place in the case other than <c>null</c>, as Rust's <c>if let Some(c) = &amp;mut cfg { c.items.push(2) }</c> and
+    /// <c>cfg.as_mut().map(|c| c.items.push(3))</c> reach it (section 4: the build of both forms the owner's answer, 2026-11-24, #624, comment
+    /// 7135538740, and the place the product pass's reading, issue 630, comment 7161590400, assumed); a step the checker did not know not
+    /// null was reported where the path was read (N2).
+    /// </summary>
+    private void MutPlace(CallExpression call, Expression receiver, int line, string what)
+    {
         var members = new List<MemberAccess>();
         var root = Unwrap(receiver);
-        while (root is MemberAccess { Conditional: false } m)
+        while (root is MemberAccess m)
         {
             members.Insert(0, m);
             root = Unwrap(m.Target);
+        }
+
+        if (root is NameExpression slot && ChangedThroughSlot(slot, call, what))
+        {
+            return; // J7: the template's call changes the use's variable through a name slot it reads
         }
 
         if (root is IndexExpression)
@@ -2004,7 +2424,7 @@ public sealed partial class Checker
             return;
         }
 
-        if (MutReceiverThroughInstance(receiver, members, line, what))
+        if (MutReceiverThroughInstance(receiver, members, line, what, narrowed: true))
         {
             return; // K2, M5: a `mut` field of an instance
         }
@@ -2027,24 +2447,21 @@ public sealed partial class Checker
             return; // reported where the receiver was read
         }
 
-        if (ThroughNullable(variable, members, "a `mut` method on a path through a nullable variable or field (N3, M5)"))
-        {
-            return;
-        }
-
-        if (!IsFieldPath(variable.Type, members, out var notField))
+        if (!IsFieldPath(variable.Type, members, out var notField, narrowed: true))
         {
             Report(ErrorIds.MutRequired, line, $"{what}, and `{notField}` is no field of a data value: only a path of data fields from a `mut` variable reaches a value that changes (M5, M4)");
             return;
         }
 
-        if (captured)
+        if (Taken(variable, captured, name.Name, "change @") is { } taken)
         {
-            Report(ErrorIds.CaptureAssign, line, $"a lambda reads `{name.Name}` and cannot change it (F11)");
+            Report(ErrorIds.CaptureAssign, line, taken);
         }
         else if (!variable.Mut)
         {
-            Report(ErrorIds.MutRequired, line, $"{what}, and `{name.Name}` was declared without `mut` (M5)");
+            Report(ErrorIds.MutRequired, line, IsDataThis(variable)
+                ? $"{what}, and a method without `mut` changes nothing of the value it was called on (M5, D16)"
+                : $"{what}, and `{name.Name}` was declared without `mut` (M5)");
         }
         else
         {
@@ -2088,13 +2505,53 @@ public sealed partial class Checker
         return false;
     }
 
-    /// <summary>M4: whether every member of the path from a value of <paramref name="type"/> is a field of a data type; a type the checker could not tell passes.</summary>
-    private static bool IsFieldPath(KurzType type, List<MemberAccess> members, out string notField)
+    /// <summary>
+    /// M7 (the owner, 2026-11-25, issue 646, "Data fields only"): the text of a path after <c>mut</c> that leaves its <c>data</c> fields
+    /// through a form the build leaves out, a <c>weak</c> reference (R3) or a field of a class instance, each naming its form; null where
+    /// the step it leaves at is neither, a property of a class (K7) among them, which stays <c>mut-at-call</c>.
+    /// </summary>
+    private static string? LeftOutStep(KurzType type, List<MemberAccess> members)
+    {
+        var current = type;
+        foreach (var m in members)
+        {
+            if (current is WeakRefType weak)
+            {
+                return HasField(weak.Target, m.Member) ? "a path through a `weak` reference passed as `mut` (M7, R3)" : null;
+            }
+
+            var plain = Types.NonNull(current) ?? current;
+            if (plain is ClassType instance)
+            {
+                return HasField(instance, m.Member) ? "a path through a class instance passed as `mut` (M7)" : null;
+            }
+
+            if (plain is not DataType d || d.Symbol.Field(m.Member) is not { } field)
+            {
+                return null;
+            }
+
+            current = SubstituteData(d, field.Type);
+        }
+
+        return null;
+    }
+
+    /// <summary>K1: whether the member is a field of the class or of a base, which a property (K7) is not.</summary>
+    private static bool HasField(ClassType type, string member) => type.Symbol.Chain.Any(c => c.Field(member) is not null);
+
+    /// <summary>
+    /// M4: whether every member of the path from a value of <paramref name="type"/> is a field of a data type; a type the checker could not
+    /// tell passes. <paramref name="narrowed"/> reads each nullable step as the case other than <c>null</c>, for a path the checker read known
+    /// not null or after <c>?.</c> (<see cref="MutPlace"/>, N3, N5).
+    /// </summary>
+    private static bool IsFieldPath(KurzType type, List<MemberAccess> members, out string notField, bool narrowed = false)
     {
         notField = "";
         var current = type;
         foreach (var m in members)
         {
+            current = narrowed ? Types.NonNull(current) ?? current : current;
             if (Types.IsError(current))
             {
                 return true;
@@ -2151,6 +2608,7 @@ public sealed partial class Checker
                     // T35: a type parameter the call leaves out takes its default, one that was not read the error type, since its
                     // diagnostic stands at the default (E1)
                     candidate.Map = f.TypeParameters.Zip(typeArguments.Concat(left.Select(p => (KurzType?)p.Default ?? Types.Error))).ToDictionary(p => p.First, p => p.Second);
+                    candidate.WrittenTypeArguments = WrittenTypeArguments(c, f.TypeParameters, typeArguments); // T19, T33 (Q8, Q22)
                 }
             }
 
@@ -2290,8 +2748,8 @@ public sealed partial class Checker
 
             if (a.Mut && IsElementPath(a.Value))
             {
-                NotSupported(a.Line, "an element of a list passed as `mut` (M7, M9)"); // before the pick, so that no misfit of its type is reported beside it (E1)
-                Push();
+                NotSupported(a.Line, "an item of a list or an entry of a map, or a path through one, passed as `mut` (M7, M9)"); // before the pick, so that no misfit of its type is reported beside it (E1)
+                Push(drops: true);
                 CheckExpression(a.Value, null);
                 Pop(commit: false);
                 pres.Add(new Pre { Argument = a, Typed = Typed.Error, Unread = true });
@@ -2312,7 +2770,7 @@ public sealed partial class Checker
             var call = a.Mut ? null : Unwrap(a.Value) as CallExpression;
             var typed = CheckExpression(a.Value, null, keepCases: call is not null);
             UnionType? whole = null;
-            if (call is not null && !typed.IsError && typed.Type is UnionType u && Types.NonNull(u) is null)
+            if (call is not null && !typed.IsError && typed.Type is UnionType { Named: null } u && Types.NonNull(u) is null)
             {
                 // O4: the call's whole result, which Commit keeps where the parameter picked is a written union and unwraps elsewhere (O2)
                 whole = u;
@@ -2416,8 +2874,18 @@ public sealed partial class Checker
         if (picked is not null && !typed.IsError)
         {
             var map = picked.Map.Count == 0 ? NoMap : picked.Map;
+            var function = picked.Function;
+            if (function?.Owner is { Generic: not null } instance)
+            {
+                // T19: a method of an instance of a generic class, recorded as the method its class declares, with the instance's type
+                // arguments, as a generic data type's method is called with its value's (GA2, GA6)
+                function = function.Declared;
+                map = instance.Map.Concat(picked.Map).ToDictionary(p => p.Key, p => p.Value);
+            }
+
             var recorded = kind == CallKind.Method && picked.Function is { IsStatic: true } ? CallKind.Function : kind; // K7: a `static` method has no instance
-            model.RecordCall(c, new CallInfo(recorded, picked.Function, null, null, map, binding ?? picked.Binding, picked.Slots.Count, Types.Substitute(picked.Result, picked.Map)));
+            model.RecordCall(c, new CallInfo(recorded, function, null, null, map, binding ?? picked.Binding, picked.Slots.Count, Types.Substitute(picked.Result, picked.Map)));
+            RecordWritten(c, picked, picked.Result); // T19, T33: the call's result as the function's text writes it (Q22)
             if (kind == CallKind.Function)
             {
                 KeepGenericCall(c, picked.Function); // T33: a call that may make a copy
@@ -2448,7 +2916,7 @@ public sealed partial class Checker
                 Push();
                 var typed = CheckExpression(item, null, keepCases: true);
                 Pop(commit: false);
-                if (!typed.IsError && typed.Type is UnionType u && Types.NonNull(u) is null && !Types.IsVoid(u.Cases[0]))
+                if (!typed.IsError && typed.Type is UnionType { Named: null } u && Types.NonNull(u) is null && !Types.IsVoid(u.Cases[0]))
                 {
                     whole = u;
                 }
@@ -2523,6 +2991,15 @@ public sealed partial class Checker
         {
             Fit(candidate, pres, only);
         }
+
+        if (candidate.Fits)
+        {
+            // T19: the types inferred or written are checked against the limits after the inference (T27), and a function whose limit
+            // they do not meet does not fit the call (F13) (Q10 of issue 605, comment 7051071380); in a copy, a type argument that an
+            // argument read through the copy's type parameter gives is that type parameter, as the function's text writes it (Q22)
+            var written = candidate.Written = WrittenArguments(candidate, pres);
+            candidate.Unmet = Unmet(candidate.TypeParameters.Where(candidate.Map.ContainsKey).Select(p => (p, written?.GetValueOrDefault(p) ?? candidate.Map[p])));
+        }
     }
 
     /// <summary>
@@ -2533,7 +3010,7 @@ public sealed partial class Checker
     private bool FitsAnIndex(FunctionSymbol method)
     {
         var candidate = CandidateOf(method);
-        Weigh(candidate, [new Pre { Argument = new Argument(method.Line, null, false, new NameExpression(method.Line, "i")), Typed = new Typed(Types.Int) }], only: false);
+        Weigh(candidate, [new Pre { Argument = new Argument(method.Line, null, ArgumentWord.None, new NameExpression(method.Line, "i")), Typed = new Typed(Types.Int) }], only: false);
         return candidate.Fits;
     }
 
@@ -2880,6 +3357,10 @@ public sealed partial class Checker
                 return Unify(m.Key, ma.Key, map) && Unify(m.Value, ma.Value, map);
             case DataType d when argument is DataType da && ReferenceEquals(d.Symbol, da.Symbol):
                 return d.TypeArguments.Zip(da.TypeArguments).All(pair => Unify(pair.First, pair.Second, map));
+            case ClassType { Symbol: var c } when argument is ClassType { Symbol: var ca } && SameGenericClass(c, ca):
+                return Types.ClassArguments(c).Zip(Types.ClassArguments(ca)).All(pair => Unify(pair.First, pair.Second, map)); // T19: as a data type's
+            case ActorType { Symbol: var c } when argument is ActorType { Symbol: var ca } && SameGenericClass(c, ca):
+                return Types.ClassArguments(c).Zip(Types.ClassArguments(ca)).All(pair => Unify(pair.First, pair.Second, map));
             case FunctionType f when argument is FunctionType fa && f.Parameters.Count == fa.Parameters.Count:
                 return f.Parameters.Zip(fa.Parameters).All(pair => Unify(pair.First, pair.Second, map)) && Unify(f.Result, fa.Result, map);
             case UnionType u when u.Cases.Count(c => c is TypeParameterType) == 1:
@@ -2891,7 +3372,7 @@ public sealed partial class Checker
                     // type parameter, is read through that case first (the owner, 2026-11-01, "Same shape first"; every shape read here,
                     // assumed, section 5)
                     var bare = (TypeParameterType)u.Cases.First(c => c is TypeParameterType);
-                    IEnumerable<KurzType> cases = argument is UnionType ua ? ua.Cases : [argument];
+                    IEnumerable<KurzType> cases = argument is UnionType { Named: null } ua ? ua.Cases : [argument]; // D23: a named union is one value
                     var rest = new List<KurzType>();
                     foreach (var c in cases.Where(c => !u.Cases.Any(w => Types.Same(w, c))))
                     {
@@ -2913,12 +3394,17 @@ public sealed partial class Checker
         }
     }
 
+    /// <summary>T19: whether two classes are the same generic class, each as declared or an instance of it, whose type arguments <see cref="Unify"/> reads.</summary>
+    private static bool SameGenericClass(ClassSymbol a, ClassSymbol b) => ReferenceEquals(a.Declared, b.Declared) && a.Declared.IsGeneric;
+
     /// <summary>O4 with T27: whether an argument's case has the shape of a written case, the shapes <see cref="Unify"/> reads inside a type (assumed, section 5: the defaults of the product pass of 2026-11-01).</summary>
     private static bool SameShape(KurzType written, KurzType argument) => (written, argument) switch
     {
         (ListType, ListType) => true,
         (MapType, MapType) => true,
         (DataType d, DataType da) => ReferenceEquals(d.Symbol, da.Symbol),
+        (ClassType c, ClassType ca) => SameGenericClass(c.Symbol, ca.Symbol), // T19
+        (ActorType c, ActorType ca) => SameGenericClass(c.Symbol, ca.Symbol),
         (FunctionType f, FunctionType fa) => f.Parameters.Count == fa.Parameters.Count,
         _ => false,
     };
@@ -3033,6 +3519,12 @@ public sealed partial class Checker
             return;
         }
 
+        if (bound.Unmet is { } unmet)
+        {
+            ReportUnmet(unmet, c.Line, bound.Function?.Name ?? bound.Of!); // T19: at the line of the call
+            return;
+        }
+
         var (index, parameter) = bound.Misfit!.Value;
         var pre = pres[index];
         var own = ArgumentType(bound, pres, index);
@@ -3128,6 +3620,11 @@ public sealed partial class Checker
         if (candidate.CannotInfer)
         {
             return $"its type arguments are neither written nor inferable from the arguments{GivesNothing(candidate, pres)} (T27)";
+        }
+
+        if (candidate.Unmet is { } unmet)
+        {
+            return UnmetText(unmet, candidate.Function?.Name ?? candidate.Of!); // T19
         }
 
         var (index, parameter) = candidate.Misfit!.Value;
@@ -3227,7 +3724,9 @@ public sealed partial class Checker
             var a = pre.Argument;
             if (pre.Lambda is not null)
             {
+                lambdaText = WrittenType(candidate, slot.Type); // T19, T33 (Q22)
                 var typed = CheckExpression(pre.Lambda, type);
+                lambdaText = null;
                 if (!typed.IsError && !Types.IsError(type) && !Types.Assignable(typed.Type, type))
                 {
                     Report(ErrorIds.TypeMismatch, a.Line, $"{Types.A(typed.Type)} where {Types.A(type)} is required (F11, T1)");
@@ -3295,7 +3794,7 @@ public sealed partial class Checker
         return fits;
     }
 
-    /// <summary>M7, M9: whether the path after <c>mut</c> starts at an element of a list, which the checker does not read.</summary>
+    /// <summary>M7, M9: whether the path after <c>mut</c> starts at an item of a list or an entry of a map, which the checker does not read.</summary>
     private static bool IsElementPath(Expression value)
     {
         var root = Unwrap(value);
@@ -3354,6 +3853,13 @@ public sealed partial class Checker
             return;
         }
 
+        if (variable is null && declaredNames.TryGetValue(name.Name, out var declaredName) && !IsMemberName(name.Name) && !declaredName.Refused)
+        {
+            // J17: a name a use at the top level declares has no `mut`, and a read gives its value (Q40 (c)), the trap of a name without a variable
+            Report(ErrorIds.MutRequired, a.Line, $"`{name.Name}` is declared by a use of `{declaredName.Word}`, whose value nothing changes, and cannot be passed as `mut` (J17, M7)");
+            return;
+        }
+
         if (variable is null || Types.IsError(variable.Type))
         {
             return;
@@ -3366,14 +3872,20 @@ public sealed partial class Checker
 
         if (!IsFieldPath(variable.Type, members, out var notField))
         {
+            if (LeftOutStep(variable.Type, members) is { } leftOut)
+            {
+                NotSupported(a.Line, leftOut);
+                return;
+            }
+
             Report(ErrorIds.MutAtCall, a.Line, $"`{notField}` is no field of a data value: after `mut` stands a `mut` variable or a path of data fields from one (M7)");
             return;
         }
 
         var path = string.Join(".", members.Select(m => m.Member).Prepend(name.Name));
-        if (captured)
+        if (Taken(variable, captured, name.Name, "pass @ as `mut`") is { } taken)
         {
-            Report(ErrorIds.CaptureAssign, a.Line, $"a lambda reads `{name.Name}` and cannot pass it as `mut` (F11)");
+            Report(ErrorIds.CaptureAssign, a.Line, taken);
         }
         else if (!variable.Mut)
         {

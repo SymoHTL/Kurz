@@ -1,0 +1,11 @@
+// expect: throws deadlock at 8
+// rules: J16
+
+// a body that reads its own key waits for its own fill
+cache users<int, string> for 5min
+
+string Name(int id) {
+    return cached users[id] { Name(id) }
+}
+
+print(Name(1))

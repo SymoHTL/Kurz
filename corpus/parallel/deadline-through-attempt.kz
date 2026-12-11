@@ -1,0 +1,48 @@
+// expect: output
+// | CallTimeout
+// | 19
+// | 1
+// | 0
+// | true
+// rules: Z15
+
+start = instant.Now
+
+// a `within` block around an `attempt` bounds a `parallel` block in the block of that `attempt`, as it bounds one in a called
+// function: the statement stops at a turn of its loop once the deadline passed, the block raises `call-timeout` at its line in the
+// child of the `attempt`, whose `else` takes it, and the wait of the `attempt` itself, which has no deadline of its own, raises
+// nothing in the code around it. A loop that no deadline stopped would end by the clock after 3 seconds, a bound of this case and
+// not of the language, and the last line would read `false`
+outer = attempt {
+    within 100ms {
+        v = attempt {
+            parallel {
+                while start.Elapsed < 3s {
+                }
+
+                b = 2
+            }
+
+            print("ran on")
+            return b
+        } else {
+            Crashed e => {
+                print(e.Reason.Kind)
+                print(e.Place.Line)
+                1
+            }
+        }
+
+        print(v)
+    }
+
+    return 0
+} else {
+    Crashed e => {
+        print(e.Reason.Kind)
+        print(e.Place.Line)
+        -1
+    }
+}
+print(outer)
+print(start.Elapsed < 2s)

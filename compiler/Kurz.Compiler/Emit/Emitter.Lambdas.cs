@@ -27,6 +27,9 @@ public sealed partial class Emitter
     {
         /// <summary>The sets of the function the lambda is made in, which a test there guarded it with (R18).</summary>
         public System.Collections.Immutable.ImmutableSortedSet<string> Features { get; init; } = NoFeatures;
+
+        /// <summary>The program's statement the lambda is made in, or that reached the function it is made in, which a refusal for Windows names (S11, W1).</summary>
+        public int Origin { get; init; }
     }
 
     /// <summary>The function value of a lambda where it is made: its code, and an environment of the values it reads (F15), a temporary of the region.</summary>
@@ -42,7 +45,7 @@ public sealed partial class Emitter
         var captures = Model.LambdaOf(l).Captures;
         if (captures.Count == 0)
         {
-            lambdas.Enqueue(new PendingLambda(unit, l, map, name, null, captures, display) { Features = features });
+            lambdas.Enqueue(new PendingLambda(unit, l, map, name, null, captures, display) { Features = features, Origin = origin });
             return $"{{ ptr {name}, ptr null }}";
         }
 
@@ -52,29 +55,71 @@ public sealed partial class Emitter
             throw Unsupported(l.Line, $"a lambda that reads a variable of type `{vector}`, whose environment is not aligned to it (R18)");
         }
 
+        var (made, environment) = Enclosed(key, name, captures, types, l.Line);
+        lambdas.Enqueue(new PendingLambda(unit, l, map, name, environment, captures, display) { Features = features, Origin = origin });
+        return Temp(made, type);
+    }
+
+    /// <summary>
+    /// F15: the function value of the code <paramref name="name"/> with an environment of the values of <paramref name="captures"/>, of
+    /// the types <paramref name="types"/>, allocated where it is made: its count, 1, the function that lets go of it, then the values, each
+    /// held once more; the IR type of that environment beside it, named after <paramref name="key"/>. A lambda's (<see cref="EmitLambda"/>)
+    /// and a statement's of a <c>parallel</c> block (<see cref="EmitParallel"/>), whose second copy of the statement around it makes the
+    /// value again with the type <paramref name="declared"/> already (Z15).
+    /// </summary>
+    private (string Value, string Environment) Enclosed(string key, string name, IReadOnlyList<VariableSymbol> captures, List<KurzType> types, int line, bool declared = false)
+    {
         var environment = $"%\"env.{key}\"";
-        module.Global($"{environment} = type {{ i64, ptr{string.Concat(types.Select(t => ", " + Ir(t)))} }}");
-        lambdas.Enqueue(new PendingLambda(unit, l, map, name, environment, captures, display) { Features = features });
-        var drop = Helper($"drop.{key}", "void", ["ptr"], () =>
+        if (!declared)
         {
-            for (var i = 0; i < types.Count; i++)
+            module.Global($"{environment} = type {{ i64, ptr{string.Concat(types.Select(t => ", " + Ir(t)))} }}");
+        }
+
+        var drop = Helper($"drop.{key}", "void", ["ptr", "i32"], () =>
+        {
+            // R1: the captures that end at once in their order, then, back to front, those that put a value on a work list, then the
+            // split containers, freed with the environment: all three walks at 0, and the one walk a split release asks for at 1 to 3
+            // (SplitBody)
+            string Load(int i) => fn.Value($"load {Ir(types[i])}, ptr {Capture(environment, "%a0", i)}");
+            void FreeEnvironment()
             {
-                if (Counted(types[i]))
-                {
-                    Release(fn.Value($"load {Ir(types[i])}, ptr {Capture(environment, "%a0", i)}"), types[i]);
-                }
+                var end = fn.Value($"getelementptr {environment}, ptr null, i32 1");
+                fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {fn.Value($"ptrtoint ptr {end} to i64")})");
             }
 
-            var end = fn.Value($"getelementptr {environment}, ptr null, i32 1");
-            fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {fn.Value($"ptrtoint ptr {end} to i64")})");
+            var all = fn.Label("all");
+            var walks = Walks.Select(w => fn.Label(w.ToString().ToLowerInvariant())).ToList();
+            fn.Terminate($"switch i32 %a1, label %{all} [{string.Concat(walks.Select((w, i) => $" i32 {Number(i + 1)}, label %{w}"))} ]");
+            fn.Block(all);
+            if (types.Any(t => Holds(t, Walk.Listed)))
+            {
+                Hold(() => ReleaseInOrder(types, Load));
+            }
+            else
+            {
+                ReleaseInOrder(types, Load);
+            }
+
+            FreeEnvironment();
             fn.Return(null);
+            for (var w = 0; w < Walks.Length; w++)
+            {
+                fn.Block(walks[w]);
+                ReleaseWalk(types, Load, Walks[w]);
+                if (Walks[w] == Walk.Free)
+                {
+                    FreeEnvironment();
+                }
+
+                fn.Return(null);
+            }
         });
         var p = Allocate(environment);
         fn.Emit($"store i64 1, ptr {p}");
         fn.Emit($"store ptr {drop}, ptr {fn.Value($"getelementptr {environment}, ptr {p}, i32 0, i32 1")}");
         for (var i = 0; i < types.Count; i++)
         {
-            var value = fn.Value($"load {Ir(types[i])}, ptr {Place(captures[i], l.Line)}");
+            var value = fn.Value($"load {Ir(types[i])}, ptr {Place(captures[i], line)}");
             if (Counted(types[i]))
             {
                 Retain(value, types[i]);
@@ -83,7 +128,7 @@ public sealed partial class Emitter
             fn.Emit($"store {Ir(types[i])} {value}, ptr {Capture(environment, p, i)}");
         }
 
-        return Temp(fn.Value($"insertvalue %kz.fn {{ ptr {name}, ptr null }}, ptr {p}, 1"), type);
+        return (fn.Value($"insertvalue %kz.fn {{ ptr {name}, ptr null }}, ptr {p}, 1"), environment);
     }
 
     /// <summary>The address of the value of the variable at <paramref name="index"/> that the environment holds.</summary>
@@ -112,6 +157,11 @@ public sealed partial class Emitter
                 slots[pending.Captures[i]] = Capture(pending.Environment!, "%env", i);
             }
 
+            if (Model.IsAttemptLambda(l))
+            {
+                heldCaptures.UnionWith(pending.Captures); // U47: a `move` in the block of what it takes counts it once more, as a statement's (Z5)
+            }
+
             for (var i = 0; i < info.Parameters.Count; i++)
             {
                 var ir = Ir(type.Parameters[i]);
@@ -120,7 +170,8 @@ public sealed partial class Emitter
                 slots[info.Parameters[i]] = slot;
             }
 
-            EmitBody(l.ExpressionBody, l.BlockBody, l.Line);
+            // U12: a parameter its function type writes `move` is the lambda's (section 6, Q4 of comment 6657251688)
+            OwningMoved(info.Parameters.Select((p, i) => (p, i)).Where(x => type.MovesAt(x.i)).Select(x => (x.p, type.Parameters[x.i])), () => EmitBody(l.ExpressionBody, l.BlockBody, l.Line));
             End();
         }
         finally
@@ -130,20 +181,20 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// F11: a call of a function value, its code given its environment and the arguments, which it borrows for the call. The value
-    /// it calls and each argument are borrowed across the arguments after them: the checker holds them there (M7), refuses a change
-    /// of a list among them, <c>f(xs, Push(mut xs))</c>, and marks a read of a copied type that a change meets, <c>f</c> in
-    /// <c>f(Swap(mut f))</c>, which <see cref="HeldCopy"/> counts.
+    /// F11: a call of a function value, its code given its environment and the arguments, taken as a direct call takes them
+    /// (<see cref="Arguments"/>): an argument of a parameter its type writes <c>move</c> is handed over to the lambda, which owns it
+    /// and lets go of it at its end (<see cref="OwningMoved"/>), a value <see cref="Taken"/> lists to the call's last
+    /// argument, so that a jump out of the call that an argument after it takes lets go of it there (issue 587); every other argument it
+    /// borrows for the call. The value it calls and each argument it borrows are borrowed across the arguments after them: the
+    /// checker holds them there (M7), refuses a change of a list among them, <c>f(xs, Push(mut xs))</c>, and marks a read of a copied
+    /// type that a change meets, <c>f</c> in <c>f(Swap(mut f))</c>, which <see cref="HeldCopy"/> counts.
     /// </summary>
     private string EmitFunctionValueCall(CallExpression c, FunctionType type)
     {
         var callee = EmitExpression(c.Callee);
-        var arguments = new List<string> { $"ptr {fn.Value($"extractvalue %kz.fn {callee}, 1")}" };
-        for (var i = 0; i < c.Arguments.Count; i++)
-        {
-            var a = c.Arguments[i].Value;
-            arguments.Add($"{Ir(type.Parameters[i])} {Convert(EmitExpression(a), TypeOf(a), type.Parameters[i], a.Line)}");
-        }
+        var environment = $"ptr {fn.Value($"extractvalue %kz.fn {callee}, 1")}";
+        var arguments = Arguments(c, Model.CallOf(c), j => type.Parameters[j], _ => false, _ => null, cConvention: false, owned: false);
+        arguments.Insert(0, environment);
 
         var call = $"call {Ir(type.Result)} {fn.Value($"extractvalue %kz.fn {callee}, 0")}({string.Join(", ", arguments)})";
         return Types.IsVoid(type.Result) ? Emitted(call) : fn.Value(call);
@@ -168,7 +219,7 @@ public sealed partial class Emitter
         fn.CondBranch(fn.Value($"icmp eq i64 {count}, 0"), last, held);
         fn.Block(last);
         var drop = fn.Value($"load ptr, ptr {fn.Value($"getelementptr {{ i64, ptr }}, ptr {environment}, i32 0, i32 1")}");
-        fn.Emit($"call void {drop}(ptr {environment})");
+        fn.Emit($"call void {drop}(ptr {environment}, i32 0)");
         fn.Return(null);
         fn.Block(held);
         fn.Return(null);

@@ -1,0 +1,8 @@
+// expect: error syntax at 6
+// allow: keywords
+// rules: J2
+
+// `""` holds no token of the language, so it stands for nothing a use can write
+keyword at "" <block body> {
+    body
+}

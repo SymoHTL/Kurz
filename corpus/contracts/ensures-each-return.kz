@@ -1,0 +1,18 @@
+// expect: throws contract-failed at 5
+// | 0
+// rules: I2
+
+void Reset(mut int n, bool all) ensures n == 0 {
+    if !all {
+        return
+    }
+
+    n = 0
+}
+
+mut x = 5
+Reset(mut x, true)
+print(x)
+x = 3
+Reset(mut x, false)
+print("after")

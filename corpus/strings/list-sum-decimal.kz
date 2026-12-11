@@ -1,0 +1,9 @@
+// expect: output
+// | 3.75
+// | 6.50
+// rules: X12
+
+xs = [1.5m, 2.25m]
+// a `decimal` sum keeps the digits after the point, as `+` on two `decimal` values does
+print(xs.Sum())
+print(xs.Sum(x => x * 2m - 1m) + 1m)

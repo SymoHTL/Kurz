@@ -87,12 +87,17 @@ internal sealed class Layout(IrModule module)
         _ => [],
     };
 
-    /// <summary>The number of a type in this program, given out on first use.</summary>
+    /// <summary>
+    /// The number of a type in this program, given out on first use. A data type has the number of its name, as the IR names it
+    /// (<see cref="Lower.Mangle"/>): the runtime's files are checked apart from the program's, so that a built-in type every file
+    /// sees, <c>IoError</c> or <c>ExitError</c>, is one symbol in the runtime and another in the program, and a union the runtime
+    /// gives a program, as <c>CommandOutput</c> does (S18), holds the tag the program reads.
+    /// </summary>
     public int Number(KurzType type)
     {
         foreach (var (t, n) in numbers)
         {
-            if (Types.Same(t, type))
+            if (Types.Same(t, type) || (t is DataType && type is DataType && Lower.Mangle(t) == Lower.Mangle(type)))
             {
                 return n;
             }
@@ -325,6 +330,21 @@ internal sealed class Layout(IrModule module)
             default:
                 return (Lower.Size(type), Lower.Align(type));
         }
+    }
+
+    /// <summary>
+    /// J12: a constant of the union that holds <paramref name="text"/>, a constant of the IR type <paramref name="ir"/>, as the case
+    /// <paramref name="c"/>: the case's number as the tag and the value at the room's offset, as <c>MakeUnion</c> stores them, in a
+    /// structure of the union's size and alignment, since a constant of the union's own IR type holds no value of another type in its room;
+    /// an empty array of the room's item gives the structure the room's alignment and puts the value where the room starts.
+    /// </summary>
+    public (string Ir, string Text) Fill(UnionType union, KurzType c, string ir, string text)
+    {
+        var bits = TagBits(union).ToString(CultureInfo.InvariantCulture);
+        var (_, align) = Room(union);
+        var tail = (Measure(union).Size - RoundUp(TagBits(union) / 8, align) - Measure(c).Size).ToString(CultureInfo.InvariantCulture);
+        var room = $"[0 x i{(align * 8).ToString(CultureInfo.InvariantCulture)}]";
+        return ($"{{ i{bits}, {room}, {ir}, [{tail} x i8] }}", $"{{ i{bits} {Number(c).ToString(CultureInfo.InvariantCulture)}, {room} zeroinitializer, {ir} {text}, [{tail} x i8] zeroinitializer }}");
     }
 
     /// <summary>The room of a union: the size of its largest case rounded up to the alignment of its most aligned case, and that alignment.</summary>

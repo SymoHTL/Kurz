@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Kurz.Compiler.Build;
 using Kurz.Compiler.Text;
 
 namespace Kurz.Compiler.Syntax;
@@ -45,6 +46,7 @@ public sealed class Lexer
 
     public IReadOnlyList<Token> Lex()
     {
+        using var timed = Timings.In(Phase.Lex); // `kurz build --timings` (section 2)
         while (!AtEnd)
         {
             var c = Current;
@@ -1018,8 +1020,10 @@ public sealed class Lexer
 
         var parts = new List<StringPart>();
         var buffer = new StringBuilder();
+        var lineStarts = template ? new List<int>() : null; // a template takes no hole, so its text is the buffer alone (R11)
         for (var i = 0; i < lines.Count; i++)
         {
+            lineStarts?.Add(buffer.Length);
             var (offset, line) = lines[i];
             var content = line.TrimEnd('\r');
             if (content.Trim(' ', '\t').Length == 0)
@@ -1121,7 +1125,7 @@ public sealed class Lexer
 
         // the position is right after the closing quotes; the rest of their line is read as code
         FlushText(parts, buffer);
-        Add(TokenKind.StringLiteral, start, position - start, new StringLiteralValue(parts) { IsTemplate = template });
+        Add(TokenKind.StringLiteral, start, position - start, new StringLiteralValue(parts) { IsTemplate = template, LineStarts = lineStarts });
     }
 
     /// <summary>

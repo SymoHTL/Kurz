@@ -25,9 +25,24 @@ public static class SyntaxCopy
     public static Block Copy(Block b, Func<Expression, Func<Expression, Expression>, Expression?> rewrite, Action<Expression, Expression>? copied = null) =>
         (Block)new Copier(null, rewrite, copied).Statement(b);
 
+    /// <summary>
+    /// As the block's copy above, where <paramref name="statements"/> also gives a statement its own: it is shown each statement before
+    /// its copy, with the copier for the expressions inside it, and returns the statement to stand in its place or null for the copy.
+    /// D16: the body of a method of a <c>data</c> type, in which <c>Count = Count + 1</c> assigns the field of the value it was called on.
+    /// </summary>
+    public static Block Copy(Block b, Func<Expression, Func<Expression, Expression>, Expression?> rewrite, Func<Statement, Func<Expression, Expression>, Statement?> statements) =>
+        (Block)new Copier(null, rewrite, statementRewrite: statements).Statement(b);
+
     /// <summary>As the block's copy above, of an expression: T33, an argument of the call <c>T.Make(f => ...)</c> becomes, its lambda's body for one field.</summary>
     public static Expression Copy(Expression e, Func<Expression, Func<Expression, Expression>, Expression?> rewrite, Action<Expression, Expression>? copied = null) =>
         new Copier(null, rewrite, copied).Expression(e);
+
+    /// <summary>
+    /// As the block's copy with <paramref name="statements"/> above, of an expression: D16, the expression body of a method of a
+    /// <c>data</c> type, whose lambdas' blocks are read as a block body's are.
+    /// </summary>
+    public static Expression Copy(Expression e, Func<Expression, Func<Expression, Expression>, Expression?> rewrite, Func<Statement, Func<Expression, Expression>, Statement?> statements) =>
+        new Copier(null, rewrite, statementRewrite: statements).Expression(e);
 
     /// <summary>
     /// Shows <paramref name="visit"/> every expression of the declaration, its parameters' default values among them, and
@@ -35,18 +50,20 @@ public static class SyntaxCopy
     /// </summary>
     public static void Walk(FunctionDeclaration d, Action<Expression> visit, Action<Statement>? statements = null) => new Copier(visit, statements: statements).Function(d);
 
-    /// <summary>Shows <paramref name="visit"/> every expression of a statement.</summary>
-    public static void Walk(Statement s, Action<Expression> visit) => new Copier(visit).Statement(s);
+    /// <summary>Shows <paramref name="visit"/> every expression of a statement, and <paramref name="statements"/> the statement and every statement in it.</summary>
+    public static void Walk(Statement s, Action<Expression> visit, Action<Statement>? statements = null) => new Copier(visit, statements: statements).Statement(s);
 
-    private sealed class Copier(Action<Expression>? visit, Func<Expression, Func<Expression, Expression>, Expression?>? rewrite = null, Action<Expression, Expression>? copied = null, Action<Statement>? statements = null)
+    private sealed class Copier(Action<Expression>? visit, Func<Expression, Func<Expression, Expression>, Expression?>? rewrite = null, Action<Expression, Expression>? copied = null, Action<Statement>? statements = null, Func<Statement, Func<Expression, Expression>, Statement?>? statementRewrite = null)
     {
         public FunctionDeclaration Function(FunctionDeclaration d) => d with
         {
             ReturnType = Type(d.ReturnType),
-            TypeParameters = d.TypeParameters.Select(p => p with { Limit = OptionalType(p.Limit), Constant = OptionalType(p.Constant), Default = Optional(p.Default) }).ToList(),
+            TypeParameters = d.TypeParameters.Select(p => p with { Limits = p.Limits.Select(Type).ToList(), Constant = OptionalType(p.Constant), Default = Optional(p.Default) }).ToList(),
             Parameters = d.Parameters.Select(Parameter).ToList(),
             ExpressionBody = Optional(d.ExpressionBody),
             BlockBody = d.BlockBody is null ? null : Block(d.BlockBody),
+            Within = Optional(d.Within),
+            Contracts = d.Contracts?.Select(c => c with { Check = (AssertionStatement)Statement(c.Check) }).ToList(),
         };
 
         private Parameter Parameter(Parameter p) => p with { Type = OptionalType(p.Type), Default = Optional(p.Default) };
@@ -95,11 +112,13 @@ public static class SyntaxCopy
                     Callee = Expression(c.Callee),
                     TypeArguments = c.TypeArguments.Select(Type).ToList(),
                     Arguments = c.Arguments.Select(a => a with { Value = Expression(a.Value) }).ToList(),
+                    Within = Optional(c.Within),
                 },
                 ListLiteral l => l with { Items = l.Items.Select(Expression).ToList() },
                 IndexExpression i => i with { Target = Expression(i.Target), Index = Expression(i.Index) },
                 UnaryExpression u => u with { Operand = Expression(u.Operand) },
                 BinaryExpression b => b with { Left = Expression(b.Left), Right = Expression(b.Right) },
+                ConditionalExpression c => c with { Condition = Expression(c.Condition), Then = Expression(c.Then), Else = Expression(c.Else) }, // T40
                 RangeExpression r => r with { Start = Expression(r.Start), End = Expression(r.End) },
                 LambdaExpression l => l with
                 {
@@ -111,6 +130,11 @@ public static class SyntaxCopy
                 WithExpression w => w with { Target = Expression(w.Target), Assignments = w.Assignments.Select(a => a with { Value = Expression(a.Value) }).ToList() },
                 ElseExpression el => el with { Call = Expression(el.Call), Arms = el.Arms.Select(Arm).ToList() },
                 ParenthesizedExpression p => p with { Inner = Expression(p.Inner) },
+                SpawnExpression s => s with { Call = (CallExpression)Expression(s.Call), Policy = s.Policy is { Block: { } block } p ? p with { Block = (LambdaExpression)Expression(block) } : s.Policy },
+                AttemptExpression a => a with { Body = Block(a.Body) },
+                LoopExpression l => l with { Body = Block(l.Body) },
+                KeywordExpression k => k with { Expansion = Block(k.Expansion) },
+                CachedExpression c => c with { Key = Expression(c.Key), Body = Block(c.Body) },
                 _ => throw new InvalidOperationException($"the expression `{e.GetType().Name}` has no copy"),
             };
         }
@@ -133,27 +157,38 @@ public static class SyntaxCopy
 
         private Block Block(Block b) => b with { Statements = b.Statements.Select(Statement).ToList() };
 
-        public Statement Statement(Statement s) => Seen(s) switch
+        public Statement Statement(Statement s) => statementRewrite?.Invoke(s, Expression) ?? Copied(Seen(s));
+
+        private Statement Copied(Statement s) => s switch
         {
             Block b => Block(b),
             VariableDeclaration v => v with { Type = OptionalType(v.Type), Value = Optional(v.Value) },
             AssignOrDeclare a => a with { Value = Expression(a.Value) },
             Assignment a => a with { Target = Expression(a.Target), Value = Expression(a.Value) },
             ExpressionStatement e => e with { Expression = Expression(e.Expression) },
+            SendStatement e => e with { Call = (CallExpression)Expression(e.Call) },
+            WithinStatement w => w with { Bound = Expression(w.Bound), Body = Block(w.Body) },
+            DecisionStatement d => d with { },
             IfStatement i => i with { Condition = Expression(i.Condition), Then = Block(i.Then), Else = i.Else is null ? null : Statement(i.Else) },
             WhileStatement w => w with { Condition = Expression(w.Condition), Body = Block(w.Body) },
             ForInStatement f => f with { Collection = Expression(f.Collection), Body = Block(f.Body), Second = f.Second is null ? null : f.Second with { } },
             MatchStatement m => m with { Subject = Expression(m.Subject), Arms = m.Arms.Select(Arm).ToList() },
-            BreakStatement or ContinueStatement => s with { },
+            BreakStatement b => b with { Value = Optional(b.Value) },
+            ContinueStatement => s with { },
             ReturnStatement r => r with { Value = Optional(r.Value) },
             ThrowStatement t => t with { Value = Optional(t.Value) },
             RawBlock r => r with { Body = Block(r.Body) },
             ConstAssertStatement c => c with { Condition = Expression(c.Condition), Text = (StringLiteral)Expression(c.Text) },
+            AssertionStatement a => a with { Condition = Expression(a.Condition) },
+            AdvanceStatement a => a with { Duration = Expression(a.Duration) },
+            MockStatement m => m with { Target = Type(m.Target), Replacement = Type(m.Replacement) },
             AsmStatement a => a with
             {
                 Operands = a.Operands.Select(o => o with { Value = Optional(o.Value), Output = Optional(o.Output), Body = o.Body is null ? null : Block(o.Body) }).ToList(),
             },
             FunctionDeclaration or TypeDeclaration or ExternBlock or UseStatement or FieldDeclaration or ConstructorDeclaration => s, // not supported in a body (F1)
+            TestDeclaration => s, // `syntax` in a body (Y1)
+            CacheDeclaration => s, // `syntax` in a body (J16)
             _ => throw new InvalidOperationException($"the statement `{s.GetType().Name}` has no copy"),
         };
 

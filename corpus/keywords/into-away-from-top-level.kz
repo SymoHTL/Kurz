@@ -1,0 +1,16 @@
+// expect: error keyword-entry at 15
+// allow: keywords
+// rules: J12
+
+data Route(string Path, (int) => int Handler)
+
+keyword route <string path> to <(int) => int handler> into routes {
+    Route(path, handler)
+}
+
+List<Route> routes
+
+void Add() {
+    // an entry is added at the top level of the file alone
+    route "/f" to x => x
+}

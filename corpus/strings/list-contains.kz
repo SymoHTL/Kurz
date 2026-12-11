@@ -1,0 +1,49 @@
+// expect: output
+// | true
+// | false
+// | true
+// | false
+// | true
+// | false
+// | true
+// | true
+// | false
+// | true
+// | true
+// | false
+// | false
+// rules: X14
+
+data P(int X, string Y)
+
+xs = ["a", "b"]
+print(xs.Contains("a"))
+print(xs.Contains(item: "c"))
+// a null item is found by `null`, a value by its own (N10)
+List<string?> ys = ["a", null]
+print(ys.Contains(null))
+print(ys.Contains("b"))
+// one form, so the literal takes the item's type, `byte` (F14)
+b = "ab\r".Bytes
+print(b.Contains(13))
+print(b.Contains(10))
+// a `data` value by its content (D3), and a list of lists by its items
+ps = [P(1, "a")]
+print(ps.Contains(P(1, "a")))
+grid = [[1], [2]]
+print(grid.Contains([2]))
+// NaN is unequal to itself, so `Contains` finds none, though the list holds one, and `-0.0 == 0.0`
+double z = 0.0
+nan = z / z
+ds = [nan, -z]
+print(ds.Contains(nan))
+print(ds.Contains(z))
+// 100 items of `int`, which the standard library's search of their width searches
+mut many = List<int>()
+for i in 0..<100 {
+    many.Add(i)
+}
+
+print(many.Contains(99))
+print(many.Contains(100))
+print(List<int>().Contains(0))

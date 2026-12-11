@@ -1,0 +1,8 @@
+// expect: error syntax at 6
+// allow: keywords
+// rules: J2
+
+// `"[ ]"` holds two tokens, where a quoted token holds one: the pattern writes `"[" "]"`
+keyword at "[ ]" <block body> {
+    body
+}

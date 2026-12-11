@@ -1,0 +1,14 @@
+// expect: error match-not-exhaustive at 9
+// rules: K21
+
+closed class Shape
+class Circle(int R) : Shape()
+class Ring(int Inner) : Circle
+class Square(int Side) : Shape()
+
+string Describe(Shape s) => match s {
+    Ring r => "ring {r.Inner}"
+    Square q => "square {q.Side}"
+}
+
+print(Describe(Square(1)))

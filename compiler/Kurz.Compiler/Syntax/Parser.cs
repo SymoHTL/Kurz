@@ -1,3 +1,4 @@
+using Kurz.Compiler.Build;
 using Kurz.Compiler.Text;
 
 namespace Kurz.Compiler.Syntax;
@@ -13,7 +14,7 @@ namespace Kurz.Compiler.Syntax;
 /// reported on the line where the text stops making sense, and a case holds one error (E1): after
 /// it the rest of the statement is skipped.
 /// </summary>
-public sealed class Parser
+public sealed partial class Parser
 {
     private readonly SourceText source;
     private readonly List<Token> tokens;
@@ -28,7 +29,10 @@ public sealed class Parser
     private bool committed; // the speculative parse has seen the shape of a declaration: an error after that is reported, not rewound
     private bool noLambda; // the value of an operand of `asm`, where `=>` splits the operand (R11) and starts no lambda
     private int statementDepth; // the statements being parsed around the cursor: 1 at the top level of a file, more inside a block of code (R12, R16)
+    private bool deciding; // U29: inside the block of `on crash (c) { ... }`, outside a lambda in it, where `restart`, `stop` and `escalate` are statements
+    private int headers; // the conditions, collections and subjects being parsed before their blocks, where a name before `{` is no `attempt`, outside brackets and braces (U28; assumed: section 6, comment 6847932993, Q10; inside them the form, section 6, the owner, 2026-11-17, #570, comment 6961064167, Q3, "Block's words"; Unheaded)
     private readonly List<(int Index, Token Original)> tokenEdits = new(); // tokens a speculative parse rewrote (`>>`): undone with the rewind
+    private readonly Dictionary<int, AllowMark> allows = new(); // E5: the file's marks, by the index of the word, so that a statement read again keeps one
 
     private Parser(SourceText source, IEnumerable<Token> tokens, DiagnosticBag diagnostics)
     {
@@ -40,12 +44,21 @@ public sealed class Parser
     }
 
     /// <summary>Lexes and parses a whole file.</summary>
-    public static ProgramSyntax Parse(SourceText source, DiagnosticBag diagnostics)
+    public static ProgramSyntax Parse(SourceText source, DiagnosticBag diagnostics) => Parse(source, diagnostics, std: false);
+
+    /// <summary>
+    /// Lexes and parses a whole file, where the file of <c>std/</c>, <paramref name="std"/>, declares the keywords of <c>std/</c>, which
+    /// every other file uses (J14).
+    /// </summary>
+    internal static ProgramSyntax Parse(SourceText source, DiagnosticBag diagnostics, bool std)
     {
+        using var timed = Timings.In(Phase.Parse); // `kurz build --timings` (section 2): the lexing inside counts in its own row
         var tokens = new Lexer(source, diagnostics).Lex();
-        var parser = new Parser(source, tokens, diagnostics);
-        var statements = parser.ParseStatementsUntil(TokenKind.EndOfFile);
-        return new ProgramSyntax(statements);
+        var parser = new Parser(source, tokens, diagnostics) { stdFile = std };
+        var keywords = parser.ReadKeywords(); // J1: before the statements, so that a use may stand before its declaration and in a template
+        var statements = parser.FillLists(parser.ParseStatementsUntil(TokenKind.EndOfFile)); // J12: after every use, wherever it stands
+        parser.HandTaken(); // J7, rule 4: the diagnostics name what a template wrote, not the names its expansions took
+        return new ProgramSyntax(statements) { Keywords = keywords, StdKeywords = std ? [] : StdDeclarations.Value, Std = std, Allows = [.. parser.allows.Values.OrderBy(m => m.Line)] };
     }
 
     private sealed class ParseError(int line, string message) : Exception(message)
@@ -112,7 +125,8 @@ public sealed class Parser
         return tokens[i];
     }
 
-    /// <summary><c>else =></c> after the line breaks is the default arm of an enclosing <c>match</c> (C9), not an <c>else</c> clause.</summary>
+    /// <summary><c>else =></c> or <c>else v =></c> after the line breaks is the default arm of an enclosing <c>match</c> (C9), not an
+    /// <c>else</c> clause.</summary>
     private bool ElseStartsAnArm()
     {
         var i = index;
@@ -121,7 +135,8 @@ public sealed class Parser
             i++;
         }
 
-        return i + 1 < tokens.Count && tokens[i + 1].Kind == TokenKind.Arrow;
+        return (i + 1 < tokens.Count && tokens[i + 1].Kind == TokenKind.Arrow)
+            || (i + 2 < tokens.Count && tokens[i + 1].Kind is TokenKind.Name or TokenKind.Keyword && tokens[i + 2].Kind == TokenKind.Arrow);
     }
 
     private bool At(TokenKind kind) => Current.Kind == kind;
@@ -223,6 +238,7 @@ public sealed class Parser
     {
         if (At(TokenKind.Name))
         {
+            NoKeywordName(Current, what); // J9: the word of a keyword of `std/` is no name in any file (Q25 (a)), a file's keyword none in it (Q30 (a))
             return Advance();
         }
 
@@ -302,6 +318,10 @@ public sealed class Parser
             }
 
             tokenEdits.RemoveRange(savedEdits, tokenEdits.Count - savedEdits);
+            foreach (var mark in allows.Keys.Where(k => k >= saved).ToList())
+            {
+                allows.Remove(mark); // E5: a mark the rewound parse read is read again, or not at all
+            }
         }
         finally
         {
@@ -342,7 +362,13 @@ public sealed class Parser
     /// </summary>
     private void FailStatement(ParseError error, int startIndex, int suppression)
     {
-        var open = suppressNewlines - suppression; // the parentheses, brackets and braces the failing construct left open
+        // the parentheses, brackets and braces the failing construct left open; a construct gives its count back before it expects
+        // its `)` or `]`, so the tokens it read are counted too where their closers stand after the cursor, or a `)` missing on the
+        // line before its closer draws a second error on the closer's line (E1, issue 702); a closer that stands nowhere leaves the
+        // count as it was, so that the rest of the file is not passed over with it
+        var counted = suppressNewlines - suppression;
+        var read = OpenedSince(startIndex);
+        var open = read > counted && ClosedAhead(read) ? read : counted;
         var braces = openBraces;
         suppressNewlines = suppression;
         openBraces = 0;
@@ -387,7 +413,11 @@ public sealed class Parser
             try
             {
                 var statement = ParseStatement();
-                statements.Add(statement);
+                if (statement is not KeywordDeclaration)
+                {
+                    statements.Add(statement); // J1: a declaration stands in the program's list of keywords alone
+                }
+
                 EndStatement();
             }
             catch (ParseError e)
@@ -426,6 +456,74 @@ public sealed class Parser
         {
             Advance();
         }
+    }
+
+    /// <summary>
+    /// The parentheses and brackets the tokens from <paramref name="start"/> to the cursor opened and did not close; one opened
+    /// inside a block those tokens hold counts in that block alone, whose statements recover on their own.
+    /// </summary>
+    private int OpenedSince(int start)
+    {
+        var open = 0;
+        var outside = new Stack<int>();
+        for (var i = start; i < index; i++)
+        {
+            switch (tokens[i].Kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket:
+                    open++;
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket:
+                    open = Math.Max(0, open - 1);
+                    break;
+                case TokenKind.LeftBrace:
+                    outside.Push(open);
+                    open = 0;
+                    break;
+                case TokenKind.RightBrace when outside.Count > 0:
+                    open = outside.Pop();
+                    break;
+            }
+        }
+
+        return open;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="open"/> parentheses and brackets close after the cursor, before the block around them ends; a block
+    /// opened after the cursor is passed over.
+    /// </summary>
+    private bool ClosedAhead(int open)
+    {
+        var depth = 0;
+        for (var i = index; i < tokens.Count && tokens[i].Kind != TokenKind.EndOfFile; i++)
+        {
+            switch (tokens[i].Kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket:
+                    open++;
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket:
+                    if (--open == 0)
+                    {
+                        return true;
+                    }
+
+                    break;
+                case TokenKind.LeftBrace:
+                    depth++;
+                    break;
+                case TokenKind.RightBrace:
+                    if (depth-- == 0)
+                    {
+                        return false; // the closing brace of the block around the statement
+                    }
+
+                    break;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -502,9 +600,88 @@ public sealed class Parser
         }
     }
 
+    /// <summary>
+    /// C12: the labels of the loops around the code being read, in the function or the lambda being read, the innermost last, against
+    /// which a name after <c>break</c> is read as a label or as its value; the checker reads which loop of the function or the lambda
+    /// carries it. A lambda's or a function's body starts with none (<see cref="Detached"/>).
+    /// </summary>
+    private readonly List<string> labels = [];
+
+    /// <summary>
+    /// C7, C12: a lambda's or a function's body, which no loop around it reaches into, so no label of one either, as
+    /// <see cref="KeywordWalk"/> reads it: a name after <c>break</c> there that only a loop outside it carries starts the value.
+    /// </summary>
+    private T Detached<T>(Func<T> parse)
+    {
+        var around = labels.ToList();
+        labels.Clear();
+        try
+        {
+            return parse();
+        }
+        finally
+        {
+            labels.Clear();
+            labels.AddRange(around);
+        }
+    }
+
+    /// <summary>
+    /// C12: <c>outer:</c> before a loop on its line, read with its <c>:</c>, and the loop after it, read by <paramref name="loop"/> while
+    /// the label stands for the code inside it, which <paramref name="label"/> puts on the loop: <c>label-not-loop</c> where no
+    /// <c>for</c>, <c>while</c> or <c>loop</c> follows on the line, which is then read without it.
+    /// </summary>
+    private T Labelled<T>(Func<T> loop, Func<T, string, T> label)
+    {
+        var name = Advance();
+        Advance(); // the `:`
+        if (Current is not ({ Kind: TokenKind.Keyword, Text: "for" or "while" } or { Kind: TokenKind.Name, Text: "loop" }) || (Current.Text == "loop" && Peek().Kind != TokenKind.LeftBrace))
+        {
+            Report(ErrorIds.LabelNotLoop, name.Line, $"the label `{name.Text}` stands before what is no loop: a label names the `for`, the `while` or the `loop` after it on its line (C12)");
+            return loop();
+        }
+
+        labels.Add(name.Text);
+        try
+        {
+            return label(loop(), name.Text);
+        }
+        finally
+        {
+            labels.RemoveAt(labels.Count - 1);
+        }
+    }
+
+    /// <summary>
+    /// C12: a label before a <c>loop</c> that starts a longer expression, <c>outer: loop { ... } + 1</c>, which no jump can name:
+    /// <c>label-not-loop</c> at the label's line, and the code read without it (C12, the owner, 2026-12-04, issue 39, comment 7406616704,
+    /// Q7a, "Limit in C12, as built"). Only code that starts with <c>for</c>, <c>while</c> or <c>loop {</c> reaches it: <see cref="Labelled{T}"/>
+    /// reports every other label, one alone on its line among them, with its own text and never calls it.
+    /// </summary>
+    private T Unlabelled<T>(T read, string label, int line)
+    {
+        Report(ErrorIds.LabelNotLoop, line, $"the label `{label}` stands before a `loop` that starts a longer expression: a label names a `for`, a `while` or a `loop` that is the whole statement, or the whole value after `name =` (C12)");
+        return read;
+    }
+
     private Statement ParseOneStatement()
     {
         var token = Current;
+        if (token.Kind == TokenKind.Name && Peek().Kind == TokenKind.Colon)
+        {
+            // C12: `outer: for ... { }`, a label before a loop on its line (the owner, 2026-12-03, issue 720, Q3, "C# 15 spelling"); a label
+            // alone on its line stands before nothing, `label-not-loop` alone, reported by `Labelled` before the arms below are read (the
+            // owner, 2026-12-04, issue 39, comment 7406616704, Q8, "One id each, with a case"); the last arm takes a statement that starts
+            // with `for`, `while` or `loop {` and is none of them, a `loop` that starts a longer expression
+            return Labelled(() => EndsStatement() ? new Block(token.Line, [], token.Line) : ParseOneStatement(), (s, label) => s switch
+            {
+                WhileStatement w => w with { Label = label },
+                ForInStatement f => f with { Label = label },
+                ExpressionStatement { Expression: LoopExpression l } e => e with { Expression = l with { Label = label } },
+                _ => Unlabelled(s, label, token.Line),
+            });
+        }
+
         if (token.Kind == TokenKind.Keyword && Peek().Kind == TokenKind.Assign)
         {
             // L12, L19: a core word as the name of a variable, `if = 1` as much as `equal = 1`. The parser does not know whether the line
@@ -524,8 +701,22 @@ public sealed class Parser
                 case "for": return ParseFor();
                 case "match" when CanStartExpression(Peek().Kind): return ParseMatchStatement();
                 // `match` with no value after it is a variable of that name (L12), an expression statement below
-                case "break": Advance(); return new BreakStatement(token.Line); // C7
-                case "continue": Advance(); return new ContinueStatement(token.Line); // C7
+                case "break":
+                {
+                    // C7, C11, C12: a name after `break` that a loop around it carries, in the function or the lambda being read, is its
+                    // label, and a value elsewhere (assumed: the build's reading, as `break` in C# takes no value)
+                    Advance();
+                    var label = At(TokenKind.Name) && labels.Contains(Current.Text) ? Advance().Text : null;
+                    return new BreakStatement(token.Line) { Label = label, Value = EndsStatement() ? null : ParseExpression() };
+                }
+
+                case "continue":
+                    // C7, C12: a name after `continue` is its label, which the checker finds on a loop around it or reports
+                    Advance();
+                    return new ContinueStatement(token.Line) { Label = At(TokenKind.Name) ? Advance().Text : null };
+                case "return" when deciding:
+                    // U29: the block decides with its words, and a path of it ends with one (assumed: S3 of issue 519, comment 6907441402)
+                    throw new ParseError(token.Line, "`return` in the block of `on crash`, which ends a path with `restart`, `stop` or `escalate` (U29)");
                 case "return": Advance(); return new ReturnStatement(token.Line, EndsStatement() ? null : ParseExpression());
                 case "throw":
                     // O7: `throw` takes a value, and stands bare in an arm of `else`; a bare one anywhere else is the checker's `throw-needs-value`
@@ -545,8 +736,12 @@ public sealed class Parser
                 case "asm" when Peek().Kind == TokenKind.LeftParen:
                     return ParseAsm(); // R11: a statement of its own
                 case "use": return ParseUse();
-                case "data": case "class": case "interface": case "enum": case "flags":
+                case "data": case "class": case "interface": case "enum": case "flags": case "impl":
                     return ParseTypeDeclaration(Modifiers.None);
+                case "actor" when Peek().Kind is TokenKind.Name or TokenKind.Keyword:
+                    return ParseTypeDeclaration(Modifiers.None); // U1: an actor's declaration; `actor` alone is a name (the reading on L12)
+                case "send" when CanStartExpression(Peek().Kind):
+                    return ParseSend(); // U6
                 case "else":
                     // C2: `else` follows the closing brace on its line; one on a line of its own is `syntax` (E4 lists it; decided)
                     ReportSyntax(token.Line, "`else` follows the closing brace of the `if` block on the same line");
@@ -573,10 +768,63 @@ public sealed class Parser
 
         if (token.Kind == TokenKind.Name)
         {
+            if (token.Text == "cache" && Peek().Kind == TokenKind.Name && Peek(2).Kind == TokenKind.Less)
+            {
+                return ParseCache(); // J16: `cache users<...` declares a cache; the word is a name everywhere else (K2)
+            }
+
+            if (token.Text == "cached" && Peek().Kind == TokenKind.Name && Peek(2).Kind == TokenKind.LeftBracket)
+            {
+                return new ExpressionStatement(token.Line, ParseExpression()); // J16: a `cached` use that stands as a statement, for its fill
+            }
+
+            if (TryKeyword(out var keyword))
+            {
+                return keyword!; // J1, J3: a keyword's declaration, or a use of a keyword the file declares
+            }
+
+            if (deciding && token.Text is "restart" or "stop" or "escalate" && Peek().Kind != TokenKind.Assign)
+            {
+                return ParseDecision(); // U29: a decision of the block; the words stay names elsewhere, and before `=` there too, as `send` does (U6)
+            }
+
+            if (token.Text == "within" && TryWithin(out var within))
+            {
+                return within!; // U38: the block `within d { ... }`; the word stays a name elsewhere (U40)
+            }
+
+            if (token.Text == "allow" && Peek() is { Kind: TokenKind.Name or TokenKind.Keyword } id && id.Line == token.Line)
+            {
+                return ParseAllow(); // E5: the mark before a statement or a block, where a lint's id follows the word on its line; a name elsewhere
+            }
+
+            if (token.Text == "parallel" && Peek().Kind == TokenKind.LeftBrace)
+            {
+                Advance();
+                return ParseBlock() with { Parallel = true }; // Z1: the block `parallel { ... }`; the word stays a name elsewhere (Z1, L12)
+            }
+
             if (token.Text == "const" && Peek() is { Kind: TokenKind.Name, Text: "assert" } && Peek(2).Kind == TokenKind.LeftParen
                 && !BodyFollowsTheParentheses())
             {
                 return ParseConstAssert(); // T37: a statement of its own; `const` and `assert` are names everywhere else (L18)
+            }
+
+            if (token.Text == "test" && (Peek().Kind == TokenKind.StringLiteral
+                || (Peek() is { Kind: TokenKind.Name, Text: "cluster" } && CanStartExpression(Peek(2).Kind) && Peek(2).Kind != TokenKind.LeftBracket)))
+            {
+                return ParseTest(); // Y1, Y8: `test` before a string, or `test cluster`, and a name everywhere else (L18)
+            }
+
+            if (token.Text is "check" or "advance" && CanStartExpression(Peek().Kind) && Peek().Kind != TokenKind.LeftBracket)
+            {
+                // Y6, Y10: `check(x)` among them, as `const assert(` is the statement (L18); before `=`, `.` and `[` the word is a name
+                return token.Text == "check" ? ParseAssertion() : ParseAdvance();
+            }
+
+            if (token.Text == "mock" && Peek().Kind == TokenKind.Name && TryMock(out var mock))
+            {
+                return mock!; // Y9: `mock X with Y`; the word is a name where no `with` and type follow its type (L18)
             }
 
             if (Peek().Kind == TokenKind.Assign)
@@ -584,7 +832,14 @@ public sealed class Parser
                 Advance();
                 Advance();
                 SkipNewlines();
-                return new AssignOrDeclare(token.Line, token.Text, ParseExpression()); // V1, V8: a declaration or an assignment
+                if (At(TokenKind.Name) && Peek().Kind == TokenKind.Colon && Peek(2) is { Kind: TokenKind.Name, Text: "loop" } && Peek(3).Kind == TokenKind.LeftBrace)
+                {
+                    // C12: `n = outer: loop { ... break outer v ... }`, a labelled `loop` whose value the statement takes (C11)
+                    var at = Current.Line;
+                    return new AssignOrDeclare(token.Line, token.Text, Labelled(ParseExpression, (e, label) => e is LoopExpression l ? l with { Label = label } : Unlabelled(e, label, at))) { Depth = expansionDepth };
+                }
+
+                return new AssignOrDeclare(token.Line, token.Text, ParseExpression()) { Depth = expansionDepth }; // V1, V8: a declaration or an assignment
             }
 
             if (TryDeclaration(out var named))
@@ -616,6 +871,39 @@ public sealed class Parser
         }
 
         return new ExpressionStatement(token.Line, expression);
+    }
+
+    /// <summary>The condition, the collection or the subject before the block of an <c>if</c>, a <c>while</c>, a <c>for</c> or a <c>match</c>.</summary>
+    private Expression Header()
+    {
+        headers++;
+        try
+        {
+            return ParseExpression();
+        }
+        finally
+        {
+            headers--;
+        }
+    }
+
+    /// <summary>
+    /// What <paramref name="parse"/> reads between brackets or braces of an expression, where no <c>{</c> can open the block of a header
+    /// around it, so that <c>attempt { ... }</c> and a use of <c>retry</c> are the form there again, as Rust reads a struct literal inside
+    /// parentheses, brackets and braces of a condition (U28; assumed: section 6, comment 6847932993, Q10).
+    /// </summary>
+    private T Unheaded<T>(Func<T> parse)
+    {
+        var saved = headers;
+        headers = 0;
+        try
+        {
+            return parse();
+        }
+        finally
+        {
+            headers = saved;
+        }
     }
 
     private bool EndsStatement() => At(TokenKind.Newline) || At(TokenKind.EndOfFile) || At(TokenKind.RightBrace) || At(TokenKind.Semicolon);
@@ -761,7 +1049,7 @@ public sealed class Parser
         {
             if (Current.Kind == TokenKind.StringLiteral && Current.Value is StringLiteralValue { IsTemplate: true } template)
             {
-                templates.Add(new AsmTemplate(Advance().Line, template.PlainText!));
+                templates.Add(new AsmTemplate(Advance().Line, template.PlainText!, template.LineStarts));
             }
             else if (templates.Count == 0)
             {
@@ -827,6 +1115,155 @@ public sealed class Parser
         SkipNewlines();
         Expect(TokenKind.RightParen, "`)`");
         return new ConstAssertStatement(keyword.Line, condition, ParseStringLiteral(text));
+    }
+
+    /// <summary>
+    /// Y1: <c>test "name" { ... }</c>, its name a string literal of one line, plain or raw, with at least one character, a hole in it, a
+    /// <c>"""</c> block and the empty name <c>syntax</c>, its block opening on the line of its name
+    /// as C1 has an <c>if</c>'s; it stands at the top level of a file alone, and inside a block it is <c>syntax</c> (E4), read all the same, as R16's
+    /// block is, so that the rest of the file is read. Y8: <c>test cluster N seed S { ... }</c> of section 13, whose words and body are
+    /// passed over, as an actor's <c>per</c> is (U1), and kept for the checker's <c>not supported</c>.
+    /// </summary>
+    private TestDeclaration ParseTest()
+    {
+        var word = Advance(); // `test`
+        if (statementDepth > 1)
+        {
+            ReportSyntax(word.Line, "a `test` block stands at the top level of a file alone (Y1)");
+        }
+
+        if (!At(TokenKind.StringLiteral))
+        {
+            Advance(); // `cluster`
+            return new TestDeclaration(word.Line, null, null, PassOverClusterTest(), Cluster: true);
+        }
+
+        var name = Advance();
+        var text = ((StringLiteralValue)name.Value!).PlainText;
+        if (text is null && statementDepth == 1)
+        {
+            ReportSyntax(name.Line, "the name of a test is a plain string, with no interpolation (Y1)");
+        }
+        else if (name.Text.Contains('\n') && statementDepth == 1)
+        {
+            // Y1: a literal of one line, plain or raw, so that a name fits its result line; a `"""` block, raw or not, is none (L13, L20)
+            ReportSyntax(name.Line, "the name of a test is a string literal of one line, not a `\"\"\"` block (Y1)");
+        }
+        else if (text is "" && statementDepth == 1)
+        {
+            ReportSyntax(name.Line, "the name of a test has at least one character (Y1)");
+        }
+
+        return new TestDeclaration(word.Line, text, name.Text, ParseBlockAfter(name.Line, "a `test`"));
+    }
+
+    /// <summary>Y8: the words of <c>test cluster</c> up to the block that opens on their line, and the block, passed over; an empty block that ends on the line of its closing brace.</summary>
+    private Block PassOverClusterTest()
+    {
+        var open = 0;
+        while (!(At(TokenKind.LeftBrace) && open == 0))
+        {
+            if (At(TokenKind.EndOfFile) || (At(TokenKind.Newline) && open == 0))
+            {
+                throw Fail("the block of `test cluster`, on its line (Y8, C1)");
+            }
+
+            open = Current.Kind is TokenKind.LeftParen or TokenKind.LeftBracket ? open + 1
+                : Current.Kind is TokenKind.RightParen or TokenKind.RightBracket ? Math.Max(0, open - 1)
+                : open;
+            Advance();
+        }
+
+        var brace = Advance();
+        for (var depth = 1; depth > 0;)
+        {
+            if (At(TokenKind.EndOfFile))
+            {
+                throw Fail("`}`");
+            }
+
+            var token = Advance();
+            depth += token.Kind == TokenKind.LeftBrace ? 1 : token.Kind == TokenKind.RightBrace ? -1 : 0;
+        }
+
+        return new Block(brace.Line, [], tokens[index - 1].Line);
+    }
+
+    /// <summary>Y6: <c>check condition</c>, the condition read as any expression is, with its text as written (<see cref="WrittenBetween"/>).</summary>
+    private AssertionStatement ParseAssertion()
+    {
+        var word = Advance(); // `check`
+        var first = index;
+        var condition = ParseExpression();
+        return new AssertionStatement(word.Line, condition, WrittenBetween(first, index - 1));
+    }
+
+    /// <summary>Y10: <c>advance d</c>, its duration read as any expression is.</summary>
+    private AdvanceStatement ParseAdvance()
+    {
+        var word = Advance(); // `advance`
+        return new AdvanceStatement(word.Line, ParseExpression());
+    }
+
+    /// <summary>
+    /// Y9: <c>mock X with Y</c>, two types; tried, so that where no <c>with</c> and type follow the first type, the word is a name, a type
+    /// named <c>mock</c> in <c>mock x = 1</c> among such uses (L18). False, with the cursor back where it was, when it is no <c>mock</c>.
+    /// </summary>
+    private bool TryMock(out Statement? statement)
+    {
+        var word = Current;
+        TypeSyntax? target = null;
+        TypeSyntax? replacement = null;
+        var ok = Try(() =>
+        {
+            Advance();
+            target = ParseType();
+            if (!AtKeyword("with"))
+            {
+                throw Fail("`with` and the type that stands in for the first (Y9)");
+            }
+
+            Advance();
+            replacement = ParseType();
+        });
+        statement = ok ? new MockStatement(word.Line, target!, replacement!) : null;
+        return ok;
+    }
+
+    /// <summary>
+    /// F10's text of the tokens from <paramref name="first"/> to <paramref name="last"/>, the line breaks after the last passed over: each
+    /// token as the source writes it, and what stands between two tokens, spaces, line breaks and comments, one space, so that a condition
+    /// over several lines reads as one line; a <c>&gt;</c> of a <c>&gt;&gt;</c> the type arguments took apart (<see cref="ExpectGreater"/>)
+    /// stands between its two tokens as written.
+    /// </summary>
+    private string WrittenBetween(int first, int last)
+    {
+        while (last > first && tokens[last].Kind is TokenKind.Newline or TokenKind.EndOfFile)
+        {
+            last--;
+        }
+
+        var text = new System.Text.StringBuilder();
+        var end = -1;
+        for (var i = first; i <= last; i++)
+        {
+            var token = tokens[i];
+            if (token.Kind is TokenKind.Newline or TokenKind.EndOfFile)
+            {
+                continue;
+            }
+
+            if (end >= 0 && token.Offset > end)
+            {
+                var gap = System.Text.RegularExpressions.Regex.Replace(source.Text[end..token.Offset], "//[^\n]*", " ");
+                text.Append(System.Text.RegularExpressions.Regex.Replace(gap, "[ \t\r\n]+", " "));
+            }
+
+            text.Append(source.Text, token.Offset, token.Text.Length);
+            end = token.Offset + token.Text.Length;
+        }
+
+        return text.ToString();
     }
 
     /// <summary>
@@ -1010,7 +1447,7 @@ public sealed class Parser
     private IfStatement ParseIf()
     {
         var keyword = Advance();
-        var condition = ParseExpression();
+        var condition = Header();
         // C1: the block opens where the condition ends, and E1: a block that is missing or opens on the next line is an error of the
         // whole `if`, reported on the line of its condition, its last line when the condition runs over several lines (the two rules
         // record the owner's choices of 2026-10-10 and 2026-10-11); a statement in its place is read as the block's one statement
@@ -1070,7 +1507,7 @@ public sealed class Parser
     private WhileStatement ParseWhile()
     {
         var keyword = Advance();
-        var condition = ParseExpression();
+        var condition = Header();
         return new WhileStatement(keyword.Line, condition, ParseBlockAfter(tokens[index - 1].Line, "`while`")); // C1: the last line of the header
     }
 
@@ -1095,7 +1532,7 @@ public sealed class Parser
             throw Fail("`in`");
         }
 
-        var collection = ParseExpression();
+        var collection = Header();
         var body = ParseBlockAfter(tokens[index - 1].Line, "`for`");
         List<MatchArm>? arms = null;
         var elseLine = 0;
@@ -1121,12 +1558,41 @@ public sealed class Parser
     private MatchStatement ParseMatchStatement()
     {
         var keyword = Advance();
-        var subject = ParseExpression();
+        var subject = Header();
         return new MatchStatement(keyword.Line, subject, ParseArms(keyword.Line, "`match`"));
     }
 
-    /// <summary>The arms of a <c>match</c> or of a postfix <c>else</c>, one per line between braces.</summary>
-    private List<MatchArm> ParseArms(int line, string what)
+    /// <summary>The arms of a <c>match</c> or of a postfix <c>else</c>, one per line between braces, which a header's reading does not reach (<see cref="Unheaded"/>);
+    /// <paramref name="valued"/> arms are those of a <c>match</c> used as a value and of a postfix <c>else</c>, whose bodies can give a value (C9, O5).</summary>
+    private List<MatchArm> ParseArms(int line, string what, bool valued = false) => Unheaded(() => ParseArmsBetweenBraces(line, what, valued));
+
+    /// <summary>
+    /// C9, O5: the body of an arm that can give a value. One that opens with <c>match</c> is a <c>match</c> used as a value, with what follows it,
+    /// as the value of a declaration reads it, where a statement's reading takes it as a <c>match</c> used as a statement (issue 709, comment
+    /// 7354292191: the arms of a <c>match</c> used as a value and of a postfix <c>else</c>). Where the arm of a postfix <c>else</c> gives no value,
+    /// its success being <c>void</c> or no arm of such a <c>match</c> giving one (<c>MatchExpression.GivesValue</c>), the checker and the emitter
+    /// read such a <c>match</c> as a statement (<c>Checker.CheckStatement</c>).
+    /// </summary>
+    private Statement ParseValuedArmBody()
+    {
+        if (!AtKeyword("match") || !CanStartExpression(Peek().Kind))
+        {
+            return ParseStatement();
+        }
+
+        statementDepth++;
+        try
+        {
+            var line = Current.Line;
+            return new ExpressionStatement(line, ParseExpression());
+        }
+        finally
+        {
+            statementDepth--;
+        }
+    }
+
+    private List<MatchArm> ParseArmsBetweenBraces(int line, string what, bool valued)
     {
         if (At(TokenKind.LeftBrace) && index > 0 && tokens[index - 1].Kind == TokenKind.Newline)
         {
@@ -1169,7 +1635,7 @@ public sealed class Parser
                 var pattern = ParsePattern();
                 Expect(TokenKind.Arrow, "`=>`");
                 SkipNewlines();
-                var body = At(TokenKind.LeftBrace) ? ParseBlock() : ParseStatement();
+                var body = At(TokenKind.LeftBrace) ? ParseBlock() : valued ? ParseValuedArmBody() : ParseStatement();
                 if (sawElse)
                 {
                     ReportSyntax(armLine, "no arm follows `else`, which matches whatever the arms before it did not (C9); an arm after it is `syntax` (E4)");
@@ -1196,7 +1662,16 @@ public sealed class Parser
         if (token.IsKeyword("else"))
         {
             Advance();
-            return new ElsePattern(token.Line);
+
+            // C9: `else v` binds what no arm before it matched, as Rust's `v =>` (section 5, the owner, 2026-12-02, issue 706, comment
+            // 7353285204); a word that is no name there is refused as one after an arm's type is
+            string? name = null;
+            if (At(TokenKind.Name) || (At(TokenKind.Keyword) && Peek().Kind == TokenKind.Arrow))
+            {
+                name = ExpectName("the name of the value").Text;
+            }
+
+            return new ElsePattern(token.Line, name);
         }
 
         // C9: an arm names a literal, `true`, `false` or `null`; D12: a value by its path, `Plan.Free`. The front end takes a `-`
@@ -1258,6 +1733,8 @@ public sealed class Parser
             {
                 // R13: `thread` is a word only before `static`, and a name everywhere else (L18)
                 { Kind: TokenKind.Name, Text: "thread" } when Peek().IsKeyword("static") => Modifiers.Thread,
+                // K21: `closed` is a word only right before `class`, `data` or `interface`, and a name everywhere else (L18)
+                { Kind: TokenKind.Name, Text: "closed" } when Peek().IsKeyword("class") || Peek().IsKeyword("data") || Peek().IsKeyword("interface") => Modifiers.Closed,
                 // `extern "C"` before a function, its C calling convention (R16), or before a data type, C's layout (R17); before `(`
                 // it starts the type of a C function (R17), which the type is read as
                 { Kind: TokenKind.Keyword, Text: "extern" } when Peek().Kind == TokenKind.StringLiteral && Peek(2).Kind != TokenKind.LeftParen => Modifiers.Extern,
@@ -1315,10 +1792,16 @@ public sealed class Parser
     {
         var start = Current;
         var modifiers = ParseModifiers();
-        if (At(TokenKind.Keyword) && Current.Text is "data" or "class" or "interface" or "enum" or "flags")
+        if (At(TokenKind.Keyword) && Current.Text is "data" or "class" or "interface" or "enum" or "flags" or "actor" or "impl")
         {
             committed = true; // `pub class`: a type declaration, whatever follows; an error in its body is reported where it stands
             return ParseTypeDeclaration(modifiers);
+        }
+
+        if (Current is { Kind: TokenKind.Name, Text: "union" } && Peek().Kind == TokenKind.Name && Peek(2).Kind is TokenKind.LeftParen or TokenKind.Less
+            && TryUnion(modifiers, out var union))
+        {
+            return union!; // D22: `union` is a word at the start of a declaration of a named union alone, and a name everywhere else (L18)
         }
 
         // `mut x = 1`: a declaration without a written type (V2); in a type body a field without one, the reading on K7 with V2 the
@@ -1361,8 +1844,9 @@ public sealed class Parser
                 }
             }
 
-            var body = ParseBlockAfter(name.Line, "the constructor");
-            return new ConstructorDeclaration(start.Line, modifiers, name.Text, parameters, thisArguments, baseArguments, body);
+            var contracts = ParseContracts(); // I4: before the body, as a function's
+            var body = Detached(() => ParseBlockAfter(name.Line, "the constructor"));
+            return new ConstructorDeclaration(start.Line, modifiers, name.Text, parameters, thisArguments, baseArguments, body, contracts);
         }
 
         var type = ParseType();
@@ -1381,7 +1865,7 @@ public sealed class Parser
         if (At(TokenKind.LeftParen) || At(TokenKind.Less))
         {
             committed = true; // `Type name(`: a function, whatever follows
-            return ParseFunctionRest(start.Line, modifiers, type, declared, typeName);
+            return Detached(() => ParseFunctionRest(start.Line, modifiers, type, declared, typeName));
         }
 
         if (typeName is not null && At(TokenKind.Arrow))
@@ -1391,7 +1875,14 @@ public sealed class Parser
             committed = true; // `Type name =>`: a property, whatever follows
             Advance();
             SkipNewlines();
-            return new FunctionDeclaration(start.Line, modifiers, type, declared.Text, [], [], ParseExpression(), null, Property: true);
+            return new FunctionDeclaration(start.Line, modifiers, type, declared.Text, [], [], Detached(ParseExpression), null, Property: true);
+        }
+
+        if (typeName is null && file && statementDepth == 1 && expansionDepth == 0 && table.Lists.Contains(declared.Text) && EndsStatement())
+        {
+            // J12: the list a keyword's `into` names, declared at the top level with its type and no value (record section 9, the owner,
+            // 2026-11-29, issue 667, comment 7255855111, Q40); the uses' entries become its value once the file is read (FillLists)
+            return new VariableDeclaration(start.Line, modifiers, type, declared.Text, null) { Filled = true };
         }
 
         if (typeName is null && (modifiers & (Modifiers.Static | Modifiers.Mut)) == (Modifiers.Static | Modifiers.Mut) && EndsStatement())
@@ -1403,6 +1894,15 @@ public sealed class Parser
         {
             // K7, K14: `int x` in a class body, a field a constructor assigns; whether another kind of body may hold one is the checker's
             return new FieldDeclaration(start.Line, modifiers, type, declared.Text, null);
+        }
+
+        if (EndsStatement())
+        {
+            // issue 696: a type and a name, two names in a row, are no expression, so the shape of a declaration is seen: its one error
+            // (E1) is the value it lacks, `syntax` naming J12's list, the one declaration with its type and no value (the owner,
+            // 2026-12-02, issue 696, comment 7342054272), where the statement read again as values gave an error for each part
+            committed = true;
+            throw new ParseError(start.Line, $"`{declared.Text}` is declared with its type and no value, which only a list a keyword's `into` names may be (J12): a variable takes its value at its declaration, `Type name = value` (V3, E4)");
         }
 
         throw Fail(typeName is null
@@ -1421,15 +1921,32 @@ public sealed class Parser
 
         var typeParameters = ParseTypeParameters();
         var parameters = ParseParameters(typesOptional: false);
+        Expression? within = null;
+        if (Current is { Kind: TokenKind.Name, Text: "within" })
+        {
+            // U39, U41: the declaration clause `pub T M(...) within d` bounds every call of the method (U39); its operand is a number
+            // literal alone, its sign included, as a knob of a policy takes one (U26), anything else there being `syntax` (U41;
+            // assumed: T13 of comment 6967625156, the literal alone), its type read as U40 reads a bound by the checker (U41; assumed:
+            // a reading of the build, any number literal and its sign); whether the declaration is one a clause applies to is the
+            // checker's (U41; assumed: T11 of comment 6967625156)
+            Advance();
+            within = PolicyValue("a number literal after `within`, `within 2s` (U41)");
+            if (!At(TokenKind.Arrow) && !At(TokenKind.LeftBrace) && !EndsStatement() && !AtContract())
+            {
+                throw Fail("the body after the number literal of `within`, which stands alone (U41)");
+            }
+        }
+
+        var contracts = ParseContracts();
         if (Match(TokenKind.Arrow))
         {
             SkipNewlines();
-            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, ParseExpression(), null);
+            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, ParseExpression(), null, Within: within, Contracts: contracts);
         }
 
         if (At(TokenKind.LeftBrace))
         {
-            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, ParseBlock());
+            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, ParseBlock(), Within: within, Contracts: contracts);
         }
 
         if (typeName is not null && EndsStatement())
@@ -1437,12 +1954,50 @@ public sealed class Parser
             // C1, last sentence, which records the owner's choice of 2026-10-10: "A method signature inside a type body that ends its
             // line is the bodiless form of an interface member (K7), so its `{` on the next line is `syntax` (E4)"; whether this kind
             // of body may hold the form is the checker's
-            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, null);
+            return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, null, Within: within, Contracts: contracts);
         }
 
         // C1: the body of a function outside a type body opens on the first line of its signature; one on the next line, one that
         // is missing (E1: an error of the whole construct) or a statement in its place is `braces-required` there
-        return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, ParseBlockAfter(line, "the body of a function"));
+        return new FunctionDeclaration(line, modifiers, returnType, name.Text, typeParameters, parameters, null, ParseBlockAfter(line, "the body of a function"), Within: within, Contracts: contracts);
+    }
+
+    /// <summary>I1: whether the word of a contract, <c>requires</c> or <c>ensures</c>, stands here, after a signature's parameters.</summary>
+    private bool AtContract() => Current is { Kind: TokenKind.Name, Text: "requires" or "ensures" };
+
+    /// <summary>
+    /// I1: the contracts after a function's parameters, on the line of its signature and before its body, <c>requires condition</c>
+    /// and <c>ensures condition</c>, any number of each in any order, null where none stands. Each condition is read as a
+    /// <c>check</c>'s is, with its text as written (Y6), and as the condition of a header is (<see cref="Header"/>), so that the
+    /// <c>{</c> after it opens the body, and with no lambda at its top, so that the <c>=&gt;</c> after it opens an expression body as
+    /// the <c>=&gt;</c> after the operand of an <c>asm</c> splits it (R11); inside brackets a lambda stands as anywhere. The words
+    /// are names everywhere else (I1; assumed: section 13, words only where their form stands).
+    /// </summary>
+    private List<ContractClause>? ParseContracts()
+    {
+        List<ContractClause>? contracts = null;
+        while (AtContract())
+        {
+            var word = Advance();
+            var first = index;
+            var savedNoLambda = noLambda;
+            noLambda = true;
+            headers++;
+            Expression condition;
+            try
+            {
+                condition = ParseExpression();
+            }
+            finally
+            {
+                headers--;
+                noLambda = savedNoLambda;
+            }
+
+            (contracts ??= []).Add(new ContractClause(word.Line, word.Text == "ensures", new AssertionStatement(word.Line, condition, WrittenBetween(first, index - 1))));
+        }
+
+        return contracts;
     }
 
     private List<TypeParameter> ParseTypeParameters()
@@ -1465,25 +2020,25 @@ public sealed class Parser
                 var constant = ParseCoreType();
                 var named = ExpectName("a type parameter");
                 var value = Match(TokenKind.Assign) ? ParseUnary() : null;
-                result.Add(new TypeParameter(line, named.Text, null, constant, value));
+                result.Add(new TypeParameter(line, named.Text, [], constant, value));
                 continue;
             }
 
             var name = ExpectName("a type parameter");
-            TypeSyntax? limit = null;
+            var limits = new List<TypeSyntax>();
             if (Match(TokenKind.Colon))
             {
-                // T19: a limit names an interface, so it is one type by name; a union, a function type or a type in parentheses there
-                // is text no rule gives a meaning (E4), whatever the parentheses
-                var limitToken = Current;
-                limit = ParseCoreType();
-                if (limit is not NamedType)
+                // T19: several limits are joined by `+` (Q4 of issue 605, comment 7051071380), and `&` there is text no rule gives a
+                // meaning (E4) as any other token; a limit is read as a type, so that one that names no interface and no class, a union
+                // and a function type among them, is the checker's `limit-not-interface` (Q6)
+                do
                 {
-                    throw new ParseError(limitToken.Line, "a type parameter's limit names an interface (T19)");
+                    limits.Add(ParseType());
                 }
+                while (Match(TokenKind.Plus));
             }
 
-            result.Add(new TypeParameter(name.Line, name.Text, limit));
+            result.Add(new TypeParameter(name.Line, name.Text, limits));
         }
         while (Match(TokenKind.Comma));
         suppressNewlines--;
@@ -1514,11 +2069,19 @@ public sealed class Parser
     {
         var start = Current;
         var mut = MatchKeyword("mut");
+        var move = MoveWord(); // U12: `move` before the type, or before an untyped lambda parameter, read as `mut` is
+        if ((mut && move) || (At(TokenKind.Name) && Current.Text == "move" && Peek().IsKeyword("mut")))
+        {
+            // U12: a parameter takes one of `mut` and `move`, `syntax` for both, in either order (assumed, section 6)
+            throw new ParseError(start.Line, "a parameter takes one of `mut` and `move`, not both (U12)");
+        }
+
         TypeSyntax? type = null;
         if (typesOptional && At(TokenKind.Name) && Peek().Kind is TokenKind.Comma or TokenKind.RightParen)
         {
+            NoKeywordName(Current, "a parameter's name"); // J9: a lambda's parameter, `(every) => 1` (Q25 (a), Q30 (a))
             var only = Advance();
-            return new Parameter(start.Line, mut, null, only.Text, null);
+            return new Parameter(start.Line, mut, null, only.Text, null, move);
         }
 
         type = ParseType();
@@ -1529,18 +2092,40 @@ public sealed class Parser
             defaultValue = ParseExpression(); // D11, F12: a default value after the name, `int Count = 1`
         }
 
-        return new Parameter(start.Line, mut, type, name.Text, defaultValue);
+        return new Parameter(start.Line, mut, type, name.Text, defaultValue, move);
+    }
+
+    /// <summary>
+    /// U12: <c>move</c> before a parameter's type or before a parameter of a function type (section 6, a parameter written <c>move</c>),
+    /// taken where a type or a name follows it, as <c>mut</c> stands there; before anything else it is a name, so that a parameter or a
+    /// type named <c>move</c> reads as before, <c>(move) => void</c> and <c>int move</c>.
+    /// </summary>
+    private bool MoveWord()
+    {
+        if (!At(TokenKind.Name) || Current.Text != "move" || !(Peek().Kind is TokenKind.Name or TokenKind.LeftParen || (Peek().Kind == TokenKind.Keyword && CoreWords.TypeNames.Contains(Peek().Text))))
+        {
+            return false;
+        }
+
+        Advance();
+        return true;
     }
 
     private TypeDeclaration ParseTypeDeclaration(Modifiers modifiers)
     {
         var keyword = Advance();
+        if (keyword.Text == "impl")
+        {
+            return ParseImpl(keyword, modifiers);
+        }
+
         var kind = keyword.Text switch
         {
             "data" => TypeDeclarationKind.Data,
             "class" => TypeDeclarationKind.Class,
             "interface" => TypeDeclarationKind.Interface,
             "enum" => TypeDeclarationKind.Enum,
+            "actor" => TypeDeclarationKind.Actor,
             _ => TypeDeclarationKind.Flags,
         };
         var name = ExpectName("the name of the type");
@@ -1556,7 +2141,8 @@ public sealed class Parser
         var equalBy = new List<string>();
         List<Statement>? members = null; // null where no body is written; an empty list for `{ }`
         var values = new List<EnumMember>();
-        if (kind is TypeDeclarationKind.Data or TypeDeclarationKind.Class)
+        List<ActorClause>? clauses = null;
+        if (kind is TypeDeclarationKind.Data or TypeDeclarationKind.Class or TypeDeclarationKind.Actor)
         {
             if (At(TokenKind.LeftParen))
             {
@@ -1596,13 +2182,32 @@ public sealed class Parser
                 }
             }
 
-            if (At(TokenKind.LeftBrace) || BraceOnNextLine())
+            if (kind == TypeDeclarationKind.Actor)
+            {
+                clauses = ParseActorClauses();
+                members = ParseTypeBody(name.Text, name.Line); // U1: an actor has a body, as an interface has one
+            }
+            else if (At(TokenKind.LeftBrace) || BraceOnNextLine())
             {
                 members = ParseTypeBody(name.Text, name.Line);
             }
         }
         else if (kind == TypeDeclarationKind.Interface)
         {
+            if (Match(TokenKind.Colon))
+            {
+                // K21: the interfaces an interface extends after `:`, read as a class's list is, which the checker judges (the owner,
+                // 2026-12-04, issue 39, comment 7406616704, Q5 of comment 7394845821, "A direct descendant")
+                do
+                {
+                    SkipNewlines(); // L4: as after the `:` of a class
+                    var baseType = ParseType();
+                    IReadOnlyList<Argument>? arguments = At(TokenKind.LeftParen) ? ParseArguments() : null;
+                    bases.Add(new BaseSpecifier(baseType.Line, baseType, arguments));
+                }
+                while (Match(TokenKind.Comma));
+            }
+
             members = ParseTypeBody(name.Text, name.Line);
         }
         else
@@ -1633,7 +2238,448 @@ public sealed class Parser
             openBraces--; // after the `}`: an error at the `}` leaves the brace for recovery to close
         }
 
-        return new TypeDeclaration(keyword.Line, modifiers, kind, name.Text, typeParameters, primary, bases, equalBy, members, values);
+        return new TypeDeclaration(keyword.Line, modifiers, kind, name.Text, typeParameters, primary, bases, equalBy, members, values, clauses);
+    }
+
+    /// <summary>
+    /// Section 4: <c>impl Shape for Circle { ... }</c>, the interface, <c>for</c>, the type and a body of methods, as Rust's
+    /// <c>impl Trait for Type</c> (the owner, 2026-10-30, "Rust's impl block"), with <c>impl</c> a core word (L18, assumed there); the
+    /// modifiers before it stay on the node for the checker to judge.
+    /// </summary>
+    private TypeDeclaration ParseImpl(Token keyword, Modifiers modifiers)
+    {
+        var face = ParseType();
+        if (!MatchKeyword("for"))
+        {
+            throw Fail("`for` after the interface of an `impl` block");
+        }
+
+        var target = ParseType();
+        var members = ParseTypeBody("impl", keyword.Line);
+        return new TypeDeclaration(keyword.Line, modifiers, TypeDeclarationKind.ImplBlock, "", [], null, [new BaseSpecifier(face.Line, face, null)], [], members, [], Target: target);
+    }
+
+    /// <summary>
+    /// D22: <c>union Pet(Cat, Dog, Bird)</c>, the types it lists between its parentheses, with a body of methods where a brace opens on its
+    /// line or on the line after it, as a <c>data</c> body's (D24), tried, so that where no list of types follows the name the line is read as before, <c>union Make(int x) =&gt; ...</c> a
+    /// function whose type is named <c>union</c> (L18): a case is a type alone and a parameter a type and a name, so the declaration is
+    /// seen once its first case ends at <c>,</c> or <c>)</c>, and an error after that is the declaration's.
+    /// </summary>
+    private bool TryUnion(Modifiers modifiers, out TypeDeclaration? declaration)
+    {
+        TypeDeclaration? parsed = null;
+        var ok = Try(() => parsed = ParseUnion(modifiers));
+        declaration = parsed;
+        return ok;
+    }
+
+    private TypeDeclaration ParseUnion(Modifiers modifiers)
+    {
+        var keyword = Advance(); // `union`
+        var name = ExpectName("the name of the union");
+        var typeParameters = ParseTypeParameters(); // T17: which the checker says `not supported` to (D22)
+        Expect(TokenKind.LeftParen, "`(`");
+        suppressNewlines++;
+        var cases = new List<TypeSyntax>();
+        do
+        {
+            cases.Add(ParseType());
+            if (!At(TokenKind.Comma) && !At(TokenKind.RightParen))
+            {
+                throw Fail("`,` or `)` after a case of the union, which is a type alone (D22)");
+            }
+
+            committed = true; // `union Name(Type,` or `union Name(Type)`: a named union, whatever follows
+        }
+        while (Match(TokenKind.Comma));
+
+        suppressNewlines--;
+        Expect(TokenKind.RightParen, "`)`");
+        List<Statement>? members = null; // null where no body is written, as for a `data` type
+        if (At(TokenKind.LeftBrace) || BraceOnNextLine())
+        {
+            members = ParseTypeBody(name.Text, name.Line);
+        }
+
+        return new TypeDeclaration(keyword.Line, modifiers, TypeDeclarationKind.Union, name.Text, typeParameters, null, [], [], members, [], Cases: cases);
+    }
+
+    /// <summary>
+    /// U1: the clauses after an actor's name, before its body, in any order (section 6, the owner, 2026-11-13, #519, comment 6847932993,
+    /// Q10): each starts with <c>per</c>, <c>yield</c>, <c>inbox</c>, <c>stack</c> or <c>on crash</c>, words only there, which the parser
+    /// keeps with their lines, and passes over the words that follow each, which the checker says <c>not supported</c> to, but for a
+    /// <c>:</c>, whose list stands in the head before the clauses (U1), and keeps the words after <c>per</c> as its own, which the checker
+    /// reads, <c>per node</c> among them (U51). <c>stack</c> takes one literal of bytes, <c>stack 8mb</c>, and a
+    /// size written another way, or a second <c>stack</c>, is <c>syntax</c>, as C# refuses a modifier written twice (U1; section 6, the
+    /// owner, 2026-11-15, #519, comment 6892812780, Q3, "Build it now"). <c>on crash</c> takes the words of a policy, the type's default
+    /// (U27, <see cref="ParseCrashPolicy"/>), its block <c>on crash (c) { ... }</c> among them (U28), so that the braces after the block
+    /// are the body, and a second <c>on crash</c> is <c>syntax</c>, as a second <c>stack</c> is (assumed). Any other text before the body
+    /// is <c>syntax</c> (E4).
+    /// </summary>
+    private List<ActorClause> ParseActorClauses()
+    {
+        var clauses = new List<ActorClause>();
+        var passing = false; // whether the words after the last clause are its own, which the parser passes over
+        List<string>? words = null; // the words of the last clause where it is `per`, which the parser keeps (U51)
+        while (!At(TokenKind.LeftBrace) && !At(TokenKind.Newline) && !At(TokenKind.EndOfFile))
+        {
+            if (Current is { Kind: TokenKind.Name, Text: "stack" })
+            {
+                var word = Advance();
+                if (clauses.Any(c => c.Word == "stack"))
+                {
+                    throw new ParseError(word.Line, "a second `stack` clause after the actor's name: one sets the size of its stack (U1)");
+                }
+
+                if (Current is not { Kind: TokenKind.UnitLiteral, Value: UnitLiteralValue { Unit: "kb" or "mb" or "gb" } })
+                {
+                    throw new ParseError(word.Line, "the size of an actor's stack after `stack` is a literal of bytes, `stack 8mb` (U1, L14)");
+                }
+
+                var size = Advance();
+                clauses.Add(new ActorClause(word.Line, word.Text, new UnitLiteral(size.Line, (UnitLiteralValue)size.Value!)));
+                passing = false;
+            }
+            else if (Current is { Kind: TokenKind.Name, Text: "per" or "yield" or "inbox" })
+            {
+                var word = Advance();
+                words = word.Text == "per" ? [] : null;
+                clauses.Add(new ActorClause(word.Line, word.Text, Words: words));
+                passing = true;
+            }
+            else if (Current is { Kind: TokenKind.Name, Text: "on" } && Peek() is { Kind: TokenKind.Name, Text: "crash" })
+            {
+                if (clauses.Any(c => c.Word == "on crash"))
+                {
+                    throw new ParseError(Current.Line, "a second `on crash` clause after the actor's name: one gives the type's policy (U27)");
+                }
+
+                var on = Advance();
+                Advance();
+                clauses.Add(new ActorClause(on.Line, "on crash", Policy: ParseCrashPolicy(on.Line)));
+                passing = false;
+            }
+            else if (clauses.Count == 0)
+            {
+                throw Fail("a clause after the actor's name, `per`, `yield`, `inbox`, `stack` or `on crash`, or its body (U1)");
+            }
+            else if (At(TokenKind.Colon))
+            {
+                throw new ParseError(Current.Line, "the `:` list of an actor stands in its head, before its clauses (U1, K7)"); // no clause's words hold a `:`
+            }
+            else if (!passing)
+            {
+                throw Fail("a clause after the actor's name, `per`, `yield`, `inbox`, `stack` or `on crash`, or its body (U1)"); // `stack` takes its literal alone
+            }
+            else
+            {
+                var passed = Advance(); // a word of the clause before it
+                words?.Add(passed.Text); // kept where the clause is `per` (U51)
+            }
+        }
+
+        return clauses;
+    }
+
+    /// <summary>
+    /// U38, U40: <c>within d { ... }</c>, the word, its bound read as the condition of an <c>if</c> is (<see cref="Header"/>), and a block
+    /// that opens on the line where the bound ends, as C1 has an <c>if</c>'s, or, with nothing but line breaks between, on a following line,
+    /// which is the statement still and <c>braces-required</c> (U40's reading, assumed in section 6); tried, so that where no block
+    /// follows the bound the word is a name, <c>within(3)</c> a call and <c>within + 1</c> a sum, as <c>on crash</c>, <c>attempt</c> and
+    /// <c>vouch</c> are words only where they stand (section 6, comment 6847932993, Q10). False, with the cursor back where it was, when
+    /// no block follows.
+    /// </summary>
+    private bool TryWithin(out Statement? statement)
+    {
+        var word = Current;
+        Expression? bound = null;
+        var ok = Try(() =>
+        {
+            Advance();
+            bound = Header();
+            if (!At(TokenKind.LeftBrace) && !BraceOnNextLine())
+            {
+                throw Fail("the block of `within`");
+            }
+        });
+        statement = ok ? new WithinStatement(word.Line, bound!, ParseBlockAfter(tokens[index - 1].Line, "`within`")) : null;
+        return ok;
+    }
+
+    /// <summary>
+    /// E5: <c>allow md5-insecure print(x)</c>, the word, the ids of one lint or more apart by commas on its line, and the statement after
+    /// them, or <c>allow md5-insecure { ... }</c>, a block that opens on their line, a scope as a <c>within</c> block is (U38), each id the
+    /// words of a lint joined by <c>-</c> with no space; the statement or the block is what the parse gives, and the mark is kept beside the
+    /// file's statements (<see cref="ProgramSyntax.Allows"/>). An id that names no lint of <see cref="LintIds.All"/> is <c>unknown-lint</c>
+    /// (E7). The build reads no mark in a keyword's template or in <c>std/</c>, none before a declaration, none of <c>allow-unneeded</c>
+    /// (E6) and none on a line that holds code outside its statement or its block, each <c>not supported</c> at the word, so that every
+    /// line a mark covers is a line of its statement or its block alone (assumed: the narrowest form of the answers of issue 736, comment
+    /// 7407329705).
+    /// </summary>
+    private Statement ParseAllow()
+    {
+        var start = index;
+        var word = Advance();
+        var ids = new List<string>();
+        do
+        {
+            ids.Add(LintId());
+        }
+        while (Match(TokenKind.Comma));
+
+        var block = At(TokenKind.LeftBrace);
+        if (!block && EndsStatement())
+        {
+            throw new ParseError(word.Line, "`allow` and its lints' ids stand before a statement or a block on their line (E5)");
+        }
+
+        if (At(TokenKind.Assign))
+        {
+            // E5: a declaration with a type named `allow` reads as the mark, the cost of the contextual word (Q-b of comment 7521616278),
+            // `syntax` alone, its text naming the mark (the owner's instruction, issue 39, comment 7543506745, for Q-c of comment 7537849984)
+            throw new ParseError(word.Line, $"`allow {ids[0]}` is the mark that silences a lint before a statement (E5), and `=` starts no statement: a variable of a type named `allow` cannot be declared");
+        }
+
+        var statement = block ? ParseBlock() : ParseOneStatement();
+        var unknown = ids.Where(i => !LintIds.All.Contains(i)).ToList();
+        foreach (var id in unknown)
+        {
+            Report(ErrorIds.UnknownLint, word.Line, $"`{id}` names no lint: the lints are {string.Join(", ", LintIds.All.SkipLast(1).Select(l => $"`{l}`"))} and `{LintIds.All[^1]}` (E7)");
+        }
+
+        var declaration = statement is FunctionDeclaration or TypeDeclaration or KeywordDeclaration or TestDeclaration or ExternBlock or UseStatement
+            || (statement is VariableDeclaration v && (v.Modifiers & Modifiers.Static) != 0);
+        var refused = unknown.Count > 0 ? null
+            : expansionDepth > 0 ? "an `allow` mark in the template of a keyword (E5)"
+            : stdFile ? "an `allow` mark in `std/` (E5)"
+            : ids.Contains(LintIds.AllowUnneeded) ? "`allow allow-unneeded`, a mark that silences the lint of the marks (E6)"
+            : declaration ? "an `allow` mark before a declaration of a function, a type, a keyword, a test, C functions, state or a `use` (E5)"
+            : (start > 0 && tokens[start - 1].Kind != TokenKind.Newline) || At(TokenKind.RightBrace)
+                ? "an `allow` mark on a line that holds code outside its statement or its block (E5)"
+            : null;
+        if (refused is not null)
+        {
+            Keep(Diagnostic.NotSupported(word.Line, refused));
+        }
+        else if (unknown.Count == 0)
+        {
+            allows[start] = new AllowMark(word.Line, tokens[index - 1].Line, ids, block);
+        }
+
+        return statement;
+    }
+
+    /// <summary>E5: the id of a lint after <c>allow</c>, its words joined by <c>-</c> with no space, <c>md5-insecure</c> read from three tokens.</summary>
+    private string LintId()
+    {
+        if (Current.Kind is not (TokenKind.Name or TokenKind.Keyword) || Current.Line != tokens[index - 1].Line)
+        {
+            throw Fail("the id of a lint after `allow` (E5)");
+        }
+
+        var part = Advance();
+        var id = part.Text;
+        while (Current is { Kind: TokenKind.Minus } dash && dash.Offset == part.Offset + part.Text.Length
+            && Peek() is { Kind: TokenKind.Name or TokenKind.Keyword } next && next.Offset == dash.Offset + 1)
+        {
+            Advance();
+            part = Advance();
+            id += "-" + part.Text;
+        }
+
+        return id;
+    }
+
+    /// <summary><c>send c.Add(1)</c> (U6): the call that follows is the statement's; anything but a call there is <c>syntax</c> (U14).</summary>
+    private SendStatement ParseSend()
+    {
+        var send = Advance();
+        var value = ParseExpression();
+        if (value is not CallExpression call)
+        {
+            throw new ParseError(send.Line, "`send` stands before a call of an actor's method, `send c.Add(1)` (U6, U14)");
+        }
+
+        return new SendStatement(send.Line, call);
+    }
+
+    /// <summary>
+    /// <c>spawn Counter(1)</c> (U2): the actor's name, its type arguments where it writes them, <c>spawn Pair&lt;int&gt;(1)</c>, as a
+    /// generic class's construction takes them (T19, U14), and the arguments of its constructor, which bind as C#'s <c>new</c> does, so
+    /// that a member after them is the new reference's, <c>spawn Counter(1).Get()</c>. The words of a policy after the arguments,
+    /// <c>on crash stop</c>, or its block, <c>on crash (c) { ... }</c>, end the expression, so that anything but its end after them is
+    /// <c>syntax</c> (U25, U28).
+    /// </summary>
+    private SpawnExpression ParseSpawn()
+    {
+        var spawn = Advance();
+        var name = Advance();
+        var typeArguments = new List<TypeSyntax>();
+        if (At(TokenKind.Less))
+        {
+            Advance();
+            suppressNewlines++;
+            do
+            {
+                typeArguments.Add(AtConstantTypeArgument() ? new ConstantTypeArgument(Current.Line, ParseUnary()) : ParseType());
+            }
+            while (Match(TokenKind.Comma));
+            suppressNewlines--;
+            ExpectGreater();
+        }
+
+        if (!At(TokenKind.LeftParen))
+        {
+            throw Fail("the arguments of the actor's constructor, `spawn Counter(1)` (U2)");
+        }
+
+        var call = new CallExpression(name.Line, new NameExpression(name.Line, name.Text), typeArguments, ParseArguments());
+        if (Current is { Kind: TokenKind.Name, Text: "on" } && Peek() is { Kind: TokenKind.Name, Text: "crash" })
+        {
+            var line = Advance().Line;
+            Advance();
+            var policy = ParseCrashPolicy(line);
+            if (!At(TokenKind.Newline) && !At(TokenKind.Comma) && !At(TokenKind.RightParen) && !At(TokenKind.RightBracket) && !At(TokenKind.RightBrace) && !At(TokenKind.EndOfFile))
+            {
+                throw Fail("the end of the expression after the policy of `spawn` (U25)");
+            }
+
+            return new SpawnExpression(spawn.Line, call, policy);
+        }
+
+        return new SpawnExpression(spawn.Line, call);
+    }
+
+    /// <summary>
+    /// U25, U26: the words of a policy after <c>on crash</c>, at <c>spawn</c> and after an actor's name (U27): <c>restart</c>, <c>stop</c> or
+    /// <c>escalate</c>, and after <c>restart</c> the knobs <c>after &lt;duration&gt;</c> and <c>max N in &lt;duration&gt;</c>, each at most once,
+    /// in either order, each value a number literal, which the checker reads (section 6, "Policy at <c>spawn</c>"); or, where a <c>(</c>
+    /// follows, the block (U28, <see cref="ParseCrashBlock"/>). Any other word after <c>on crash</c>, a knob after <c>stop</c> or
+    /// <c>escalate</c> (which the caller meets after the policy), a knob written twice, <c>max</c> without its <c>in</c> and a value that is
+    /// no number literal are <c>syntax</c> (E4).
+    /// </summary>
+    private CrashPolicy ParseCrashPolicy(int line)
+    {
+        if (At(TokenKind.LeftParen))
+        {
+            return ParseCrashBlock(line);
+        }
+
+        if (Current is not { Kind: TokenKind.Name, Text: "restart" or "stop" or "escalate" })
+        {
+            throw Fail("`restart`, `stop`, `escalate` or the block after `on crash` (U25)");
+        }
+
+        var word = Advance().Text;
+        if (word != "restart")
+        {
+            return new CrashPolicy(line, word);
+        }
+
+        Expression? after = null, max = null, within = null;
+        while (Current is { Kind: TokenKind.Name, Text: "after" or "max" })
+        {
+            var knob = Advance();
+            if (knob.Text == "after")
+            {
+                if (after is not null)
+                {
+                    throw new ParseError(knob.Line, "a second `after` after `on crash restart`: one sets the first pause (U26)");
+                }
+
+                after = PolicyValue("a duration after `after`, `after 1ms` (U26)");
+            }
+            else
+            {
+                if (max is not null)
+                {
+                    throw new ParseError(knob.Line, "a second `max` after `on crash restart`: one sets the limit (U26)");
+                }
+
+                max = PolicyValue("a count after `max`, `max 10 in 1min` (U26)");
+                if (!MatchKeyword("in"))
+                {
+                    throw Fail("`in` and a duration after the count of `max`, `max 10 in 1min` (U26)");
+                }
+
+                within = PolicyValue("a duration after `in`, `max 10 in 1min` (U26)");
+            }
+        }
+
+        return new CrashPolicy(line, word, after, max, within);
+    }
+
+    /// <summary>
+    /// U28, U29: the block of a policy, <c>on crash (c) { ... }</c>, after <c>on crash</c>: its one parameter in parentheses, a name with no
+    /// type, which names the crash, and the block on the same line, whose statements <c>restart</c>, <c>stop</c> and <c>escalate</c> are
+    /// its decisions (<see cref="ParseDecision"/>), held as a lambda of that parameter (section 6, the owner, 2026-11-15, #519, comment
+    /// 6902210646, Q2). No name, a second one, a written type, a block on the next line and a <c>return</c> in it are <c>syntax</c> (E4;
+    /// assumed: S3 of issue 519, comment 6907441402, a typed parameter and <c>return</c> among it).
+    /// </summary>
+    private CrashPolicy ParseCrashBlock(int line)
+    {
+        var open = Advance();
+        if (Current.Kind != TokenKind.Name)
+        {
+            throw Fail("the name of the crash in the parentheses after `on crash`, `on crash (c) { ... }` (U28)");
+        }
+
+        var name = Advance();
+        if (!At(TokenKind.RightParen))
+        {
+            throw new ParseError(name.Line, "one name with no type in the parentheses after `on crash`, `on crash (c) { ... }` (U28, U29)");
+        }
+
+        Advance();
+        if (!At(TokenKind.LeftBrace))
+        {
+            throw Fail("the block after `on crash (c)`, opened on its line, `on crash (c) { ... }` (U28)");
+        }
+
+        var saved = deciding;
+        deciding = true;
+        try
+        {
+            var block = Unheaded(() => Detached(ParseBlock)); // a block at a `spawn` in a header, as a lambda's (ParseLambdaBody)
+            return new CrashPolicy(line, "block", Block: new LambdaExpression(open.Line, [new Parameter(name.Line, false, null, name.Text, null)], null, block));
+        }
+        finally
+        {
+            deciding = saved;
+        }
+    }
+
+    /// <summary>
+    /// U29: <c>restart</c>, <c>stop</c> or <c>escalate</c> as a statement of the block of <c>on crash</c>, which ends its statement: a word
+    /// after it, a knob of <c>restart</c> among them, is <c>syntax</c> (assumed: S3 of issue 519, comment 6907441402, <c>restart</c> with no
+    /// knobs, as Akka's directive carries none).
+    /// </summary>
+    private DecisionStatement ParseDecision()
+    {
+        var word = Advance();
+        if (!EndsStatement())
+        {
+            throw new ParseError(word.Line, word.Text == "restart"
+                ? "`restart` in the block of `on crash` takes no knobs: the default pause and no limit (U29)"
+                : $"`{word.Text}` in the block of `on crash` ends its statement (U29)");
+        }
+
+        return new DecisionStatement(word.Line, word.Text);
+    }
+
+    /// <summary>
+    /// U26: the number literal a knob of a policy takes, with its sign where it has one, as an arm's literal (C9, L17), so that the
+    /// checker reads a value below its bound; anything else is <c>syntax</c> (E4).
+    /// </summary>
+    private Expression PolicyValue(string expected)
+    {
+        if (At(TokenKind.Minus) && Peek() is { Kind: TokenKind.IntegerLiteral or TokenKind.RealLiteral or TokenKind.UnitLiteral })
+        {
+            var minus = Advance();
+            return new UnaryExpression(minus.Line, minus.Kind, ParsePrimary());
+        }
+
+        return Current.Kind is TokenKind.IntegerLiteral or TokenKind.RealLiteral or TokenKind.UnitLiteral ? ParsePrimary() : throw Fail(expected);
     }
 
     private List<Statement> ParseTypeBody(string typeName, int line)
@@ -1668,6 +2714,71 @@ public sealed class Parser
     }
 
     // ---- types ---------------------------------------------------------------------------------
+
+    /// <summary>
+    /// J16: <c>cache users&lt;int, User&gt; for 5min idle 1min max 5000</c>, the words <c>idle</c> and <c>max</c> each in an optional part,
+    /// in that order, as <c>per node</c> is in <c>every</c>'s pattern (record section 9, Q7), each value any expression (K1). A
+    /// declaration that writes no <c>for</c> is <c>syntax</c>, its text naming the time to live, and one that is no statement of a
+    /// file's top level is <c>syntax</c> and read all the same, so that the rest of the file is read (record section 9, assumed: C4 of
+    /// issue 713, comment 7544154434, and a reading of Q1).
+    /// </summary>
+    private CacheDeclaration ParseCache()
+    {
+        var word = Advance();
+        var name = Advance();
+        Advance(); // `<`
+        suppressNewlines++;
+        var key = ParseType();
+        Expect(TokenKind.Comma, "`,` and the type of the cache's values");
+        var value = ParseType();
+        suppressNewlines--;
+        ExpectGreater();
+        if (!AtKeyword("for"))
+        {
+            throw new ParseError(ErrorLine(), $"the cache `{name.Text}` writes its time to live after `for`, `cache {name.Text}<...> for 5min`, and found {Current} (J16)");
+        }
+
+        Advance();
+        var life = ParseExpression();
+        Expression? idle = null;
+        Expression? max = null;
+        if (Current is { Kind: TokenKind.Name, Text: "idle" })
+        {
+            Advance();
+            idle = ParseExpression();
+        }
+
+        if (Current is { Kind: TokenKind.Name, Text: "max" })
+        {
+            Advance();
+            max = ParseExpression();
+        }
+
+        if (statementDepth > 1)
+        {
+            ReportSyntax(word.Line, $"a `cache` declaration stands at the top level of a file alone, and `{name.Text}` stands inside a block (J16)");
+        }
+
+        return new CacheDeclaration(word.Line, name.Text, key, value, life, idle, max);
+    }
+
+    /// <summary>J16: <c>cached users[id] { ... }</c>, the key between the brackets and the body, a block, after them.</summary>
+    private CachedExpression ParseCached()
+    {
+        var word = Advance();
+        var name = Advance();
+        Advance(); // `[`
+        suppressNewlines++;
+        var key = ParseExpression();
+        suppressNewlines--;
+        Expect(TokenKind.RightBracket, "`]` after the key of `cached`");
+        if (!At(TokenKind.LeftBrace))
+        {
+            throw Fail($"the body of `cached {name.Text}[...]`, a block whose last statement gives the value");
+        }
+
+        return new CachedExpression(word.Line, name.Text, key, ParseBlock());
+    }
 
     private TypeSyntax ParseType()
     {
@@ -1735,10 +2846,12 @@ public sealed class Parser
             Advance();
             suppressNewlines++;
             var parameters = new List<TypeSyntax>();
+            var moves = new List<bool>();
             if (!At(TokenKind.RightParen))
             {
                 do
                 {
+                    moves.Add(MoveWord()); // U12: `(move Cart) => void`
                     parameters.Add(ParseType());
                 }
                 while (Match(TokenKind.Comma));
@@ -1752,7 +2865,12 @@ public sealed class Parser
                 // F11: the `=>` of a function type reaches to the end of the type, so `(int) => int | NotFound` returns the union, and a
                 // union of a function type and another type is written `((int) => int) | NotFound` (the rule records the owner's choice of
                 // 2026-10-11)
-                return new FunctionType(token.Line, parameters, ParseType());
+                return new FunctionType(token.Line, parameters, ParseType(), moves.Contains(true) ? moves : null);
+            }
+
+            if (moves.Contains(true))
+            {
+                throw new ParseError(token.Line, "`move` stands before a parameter of a function type, `(move Cart) => void` (U12)");
             }
 
             if (parameters.Count == 1)
@@ -1783,6 +2901,11 @@ public sealed class Parser
             if (ParseCoreType() is not FunctionType function)
             {
                 throw new ParseError(token.Line, "`extern \"C\"` before a type takes a function type, `extern \"C\" (int) => void` (R17)");
+            }
+
+            if (function.Moves is not null)
+            {
+                throw new ParseError(token.Line, "a C function's parameter takes no `move`, which a function type of F11 writes (R17, U12)");
             }
 
             return new ExternFunctionType(token.Line, function.Parameters, function.Result);
@@ -1820,7 +2943,28 @@ public sealed class Parser
 
     // ---- expressions ---------------------------------------------------------------------------
 
-    private Expression ParseExpression() => ParseCoalesce();
+    private Expression ParseExpression() => ParseConditional();
+
+    // T40: C#'s `c ? a : b`, binding less tightly than N4's `??` and grouping to the right, as in C#, so `a ?? b ? c : d` is `(a ?? b) ? c : d` and
+    // `c ? x : d ? y : z` is `c ? x : (d ? y : z)`; its side after `?` is any expression, a conditional among them. A `?` that `.`,
+    // `?` or `[` follows is N5's or N4's, `?.`, `??` and `?[` (ParsePostfix), as C# reads them, and the line goes on after the `?` and
+    // after the `:`, as after an operator at a line's end (L4) *(assumed: Q-B2 of issue 626, comment 7256204901, at its default)*
+    private Expression ParseConditional()
+    {
+        var condition = ParseCoalesce();
+        if (!At(TokenKind.Question))
+        {
+            return condition;
+        }
+
+        var question = Advance();
+        SkipNewlines();
+        var then = ParseConditional();
+        Expect(TokenKind.Colon, "the `:` of `c ? a : b` (T40)");
+        SkipNewlines();
+        var other = ParseConditional();
+        return new ConditionalExpression(question.Line, condition, then, other);
+    }
 
     private Expression ParseCoalesce()
     {
@@ -1886,6 +3030,15 @@ public sealed class Parser
         or TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.Minus or TokenKind.Bang or TokenKind.Tilde or TokenKind.Star or TokenKind.Ampersand;
 
     /// <summary>
+    /// L12: the core words that start no expression, each a <c>syntax</c> error where an expression stands, and the words for which a
+    /// <c>[</c> of a keyword's template that names no optional part is refused as <c>syntax</c> at the group's line (J2).
+    /// </summary>
+    private static readonly HashSet<string> NoExpressionWords = new(StringComparer.Ordinal)
+    {
+        "if", "while", "for", "else", "return", "throw", "break", "continue", "data", "class", "interface", "enum", "flags", "raw", "use", "with", "in",
+    };
+
+    /// <summary>
     /// T35: a literal among a call's type arguments: an integer, with a `-` before it as Rust takes `f::&lt;-1&gt;()`, `true`, `false`
     /// or a <c>char</c>; read as a unary expression, which stops before the `,` or the `>` after it.
     /// </summary>
@@ -1917,6 +3070,22 @@ public sealed class Parser
             }
 
             return new UnaryExpression(op.Line, op.Kind, operand);
+        }
+
+        // U58: `vouch c.Size()`, the word before a call that waits, where a name, `this` or `spawn` follows it on its line, as no name of
+        // an expression is followed, so that `vouch` is a word only where it stands and a name elsewhere, `vouch(3)` a call and `vouch + 1` a sum
+        // (section 6, comment 6847932993, Q10); it takes the postfix expression after it, as C#'s `await` does, which is a call, its
+        // clause and its postfix `else` among it, and the word is the call's; before anything else it is `syntax` (E4)
+        if (Current is { Kind: TokenKind.Name, Text: "vouch" } && Peek() is var next && next.Line == Current.Line
+            && (next.Kind == TokenKind.Name || next.IsKeyword("this") || next.IsKeyword("spawn")))
+        {
+            var word = Advance();
+            return ParsePostfix() switch
+            {
+                CallExpression call => call with { Vouch = word.Line },
+                ElseExpression { Call: CallExpression call } e => e with { Call = call with { Vouch = word.Line } },
+                _ => throw new ParseError(word.Line, "`vouch` stands before a call of an actor's method through a reference, `vouch c.Size()` (U58)"),
+            };
         }
 
         return ParsePostfix();
@@ -2022,7 +3191,7 @@ public sealed class Parser
                 var conditional = Match(TokenKind.Question);
                 var open = Advance();
                 suppressNewlines++;
-                var indexValue = ParseExpression();
+                var indexValue = Unheaded(ParseExpression);
                 suppressNewlines--;
                 Expect(TokenKind.RightBracket, "`]`");
                 expression = new IndexExpression(open.Line, expression, indexValue, conditional);
@@ -2036,10 +3205,22 @@ public sealed class Parser
                 continue;
             }
 
-            if (AtKeyword("else") && expression is CallExpression)
+            if (Current is { Kind: TokenKind.Name, Text: "within" } && expression is CallExpression { Within: null } bounded)
             {
-                var elseKeyword = Advance(); // O5: `call else { Case => ... }` handles the listed cases at the call, so only a call takes the postfix `else`
-                expression = new ElseExpression(elseKeyword.Line, expression, ParseArms(elseKeyword.Line, "`else`"));
+                // U39, U41: the call clause `x.M() within d` bounds the one call (U39); its operand is a unary expression, as T35's
+                // constant operand is, and the clause stands before a postfix `else` (U41; assumed: T12 of comment 6967625156); a call
+                // takes one clause, the token right after the call, so that outside brackets it stands on the line where the call
+                // ends (U41; assumed: a reading of the build); whether the call is one a clause applies to is the checker's (U41;
+                // assumed: T11 of comment 6967625156)
+                Advance();
+                expression = bounded with { Within = ParseUnary() };
+                continue;
+            }
+
+            if (AtKeyword("else") && expression is CallExpression or AttemptExpression)
+            {
+                var elseKeyword = Advance(); // O5: `call else { Case => ... }` handles the listed cases at the call, so only a call takes the postfix `else`, and an `attempt`, whose value is a union as a call's (U46)
+                expression = new ElseExpression(elseKeyword.Line, expression, ParseArms(elseKeyword.Line, "`else`", valued: true));
                 continue;
             }
 
@@ -2091,9 +3272,26 @@ public sealed class Parser
 
                 // M7: the caller writes `mut` in front of an argument for a `mut` parameter. A `mut` with nothing that can start an
                 // expression after it, `f(mut)` or `f(mut, 1)`, is a name (the reading on L12), so a variable of that name is used
-                // without a second error (E1)
-                var mut = AtKeyword("mut") && CanStartExpression(Peek().Kind) && MatchKeyword("mut");
-                arguments.Add(new Argument(start.Line, name, mut, ParseExpression()));
+                // without a second error (E1). U12: `copy` and `move`, the contextual words of section 6, are read as `mut` is, so
+                // that `copy(x)` is the word before `(x)` and a variable named `copy` is called as `(copy)(x)`; before a token that
+                // also goes on from a name, `[`, `-`, `*`, `&` and `with`, the one core word that does (CoreWords.Syntax; `else` goes on
+                // from a call alone), each is the name, so that `copy[i]` and `copy - 1` read a variable, and a list written after the
+                // word stands in parentheses, `copy ([a])`
+                var word = ArgumentWord.None;
+                if (CanStartExpression(Peek().Kind))
+                {
+                    if (MatchKeyword("mut"))
+                    {
+                        word = ArgumentWord.Mut;
+                    }
+                    else if (At(TokenKind.Name) && Current.Text is "copy" or "move"
+                        && Peek().Kind is not (TokenKind.LeftBracket or TokenKind.Minus or TokenKind.Star or TokenKind.Ampersand) && !Peek().IsKeyword("with"))
+                    {
+                        word = Advance().Text == "copy" ? ArgumentWord.Copy : ArgumentWord.Move;
+                    }
+                }
+
+                arguments.Add(new Argument(start.Line, name, word, Unheaded(ParseExpression)));
             }
             while (Match(TokenKind.Comma));
         }
@@ -2125,13 +3323,45 @@ public sealed class Parser
                 Advance();
                 return ParseStringLiteral(token);
             case TokenKind.Name:
+                if (token.Text == "cached" && Peek().Kind == TokenKind.Name && Peek(2).Kind == TokenKind.LeftBracket && headers == 0)
+                {
+                    return ParseCached(); // J16: `cached users[id] { ... }`; the word is a name everywhere else (K2)
+                }
+
+                if (KeywordInExpression() is { } used)
+                {
+                    return used; // J11: a use of a keyword the file declares, as an expression
+                }
+
                 Advance();
                 if (At(TokenKind.Arrow) && !noLambda)
                 {
+                    NoKeywordName(token, "a parameter's name"); // J9 (Q25 (a), Q30 (a))
                     Advance(); // F7: `x => ...`, a lambda written as in C#
                     return ParseLambdaBody(token.Line, [new Parameter(token.Line, false, null, token.Text, null)]);
                 }
 
+                if (token.Text == "attempt" && At(TokenKind.LeftBrace) && headers == 0)
+                {
+                    // section 6: `attempt { ... }`, its block, which the checker reads (U46); `attempt` stays a name elsewhere, and before the
+                    // block of an `if`, a `while`, a `for` or a `match` outside brackets and braces, so that a variable of that name stands in
+                    // a condition (U28; assumed: section 6, comment 6847932993, Q10, as Rust reads a struct literal in a condition); a use of
+                    // `retry` is a use of the keyword of `std/` (J14), which `KeywordInExpression` reads
+                    return new AttemptExpression(token.Line, token.Text, ParseBlock());
+                }
+
+                if (token.Text == "loop" && At(TokenKind.LeftBrace) && headers == 0)
+                {
+                    // C11: `loop { ... }`, Rust's loop, which stands as a statement and where a value does (section 8, the owner, 2026-11-29,
+                    // through the session's question form at about 15:30Z, recorded in issue 667, comment 7258771307, Q1 of comment
+                    // 7258061080); `loop` is a word only where a `{` follows it, which a `{` on the line after it does inside brackets alone,
+                    // where the line break ends no statement, while a statement ends at the line break before it, and a name elsewhere
+                    // and before the block of an `if`, a `while`, a `for` or a `match`, as `attempt` is (assumed: the reading of the
+                    // answer, and the build's reading before such a block)
+                    return new LoopExpression(token.Line, ParseBlock());
+                }
+
+                NoKeywordName(token, "a name"); // J9: `retry(3)`, `while every {` (Q25 (a)) and a file's keyword alone (Q30 (a))
                 return new NameExpression(token.Line, token.Text);
             case TokenKind.Keyword:
                 switch (token.Text)
@@ -2146,13 +3376,16 @@ public sealed class Parser
                         return new NameExpression(token.Line, token.Text);
                     case "match":
                         Advance();
-                        var subject = ParseExpression();
-                        return new MatchExpression(token.Line, subject, ParseArms(token.Line, "`match`"));
+                        var subject = Header();
+                        return new MatchExpression(token.Line, subject, ParseArms(token.Line, "`match`", valued: true));
                     case "asm" when Peek().Kind == TokenKind.LeftParen:
                         throw new ParseError(token.Line, "`asm` is a statement of its own (R11)");
+                    case "spawn" when Peek().Kind == TokenKind.Name:
+                        return ParseSpawn(); // U2
+                    case "send" when CanStartExpression(Peek().Kind):
+                        throw new ParseError(token.Line, "`send` is a statement of its own (U6)");
                     default:
-                        if (token.Text is "if" or "while" or "for" or "else" or "return" or "throw" or "break" or "continue"
-                            or "data" or "class" or "interface" or "enum" or "flags" or "raw" or "use" or "with" or "in")
+                        if (NoExpressionWords.Contains(token.Text))
                         {
                             throw new ParseError(token.Line, $"`{token.Text}` is a core word and cannot stand here");
                         }
@@ -2179,7 +3412,7 @@ public sealed class Parser
 
                 Advance();
                 suppressNewlines++;
-                var inner = ParseExpression();
+                var inner = Unheaded(ParseExpression);
                 suppressNewlines--;
                 Expect(TokenKind.RightParen, "`)`");
                 return new ParenthesizedExpression(token.Line, inner);
@@ -2197,7 +3430,7 @@ public sealed class Parser
                 var items = new List<Expression>();
                 while (!At(TokenKind.RightBracket))
                 {
-                    items.Add(ParseExpression());
+                    items.Add(Unheaded(ParseExpression));
                     if (!Match(TokenKind.Comma))
                     {
                         break;
@@ -2226,12 +3459,24 @@ public sealed class Parser
     private LambdaExpression ParseLambdaBody(int line, List<Parameter> parameters)
     {
         SkipNewlines();
-        if (At(TokenKind.LeftBrace))
+        var saved = deciding;
+        var savedHeaders = headers;
+        deciding = false; // U29: a lambda inside the block of `on crash` decides nothing, its `restart` a name (assumed: S3 of comment 6907441402)
+        headers = 0;
+        try
         {
-            return new LambdaExpression(line, parameters, null, ParseBlock());
-        }
+            if (At(TokenKind.LeftBrace))
+            {
+                return new LambdaExpression(line, parameters, null, Detached(ParseBlock));
+            }
 
-        return new LambdaExpression(line, parameters, ParseExpression(), null);
+            return new LambdaExpression(line, parameters, Detached(ParseExpression), null);
+        }
+        finally
+        {
+            deciding = saved;
+            headers = savedHeaders;
+        }
     }
 
     /// <summary>The segments of a string literal; each hole is parsed as an expression of its own (L6).</summary>
@@ -2248,29 +3493,81 @@ public sealed class Parser
             }
 
             var hole = (HolePart)part;
+            // X13: a `:` token outside parentheses, brackets and braces starts the hole's format, as in C#, so that a `:` in a string or a
+            // char literal, a part of the literal's token, starts none; the format is no Kurz text, so the hole is lexed once into a bag
+            // nobody reads to find that `:`, and the expression before it is lexed again for its parse
+            var end = hole.Offset + hole.Source.Length;
+            string? format = null;
+            if (FormatColon(new Lexer(source, new DiagnosticBag(), hole.Offset, end).Lex()) is { } colon)
+            {
+                format = hole.Source[(colon.Offset - hole.Offset + 1)..];
+                end = colon.Offset;
+            }
+
             // the hole's lexer reports into a bag of its own, and its errors go the way of every report: a
             // speculative parse that is rewound lexes the hole again, so they wait in `pending` with the rest;
             // a line it flagged is a bad line of this parser too, so that the inner parse failing on that
             // token adds no second `syntax`
             var holeBag = new DiagnosticBag();
-            var holeTokens = new Lexer(source, holeBag, hole.Offset, hole.Offset + hole.Source.Length).Lex();
+            var holeTokens = new Lexer(source, holeBag, hole.Offset, end).Lex();
             foreach (var diagnostic in holeBag.Items)
             {
                 Keep(diagnostic);
             }
 
-            var inner = new Parser(source, holeTokens, diagnostics) { speculating = speculating, pending = pending };
+            if (expansion is not null)
+            {
+                holeTokens = expansion(holeTokens); // J4, J7: a hole of a template stands at the use, with the template's names renamed
+            }
+
+            var inner = new Parser(source, holeTokens, diagnostics)
+            {
+                speculating = speculating, pending = pending, table = table, expansion = expansion, expansionDepth = expansionDepth,
+            };
             badLines.UnionWith(inner.badLines);
             inner.suppressNewlines = 1;
-            var expression = inner.ParseExpression();
+            var expression = format is null ? inner.ParseExpression() : inner.ParseCoalesce();
+            if (format is not null && inner.At(TokenKind.Question))
+            {
+                // T40: the expression before the format's `:` is read up to where `ParseConditional` meets a conditional's `?`, past N5's
+                // `?.` and `?[` and a nullable type's `?`, which it reads as theirs; that `:` starts the format in C#, so a conditional
+                // stands there in parentheses, `{(c ? a : b)}` *(assumed: Q-A of issue 626, comment 7256204901, at its default)*
+                throw new ParseError(inner.Current.Line, "a conditional in an interpolation stands in parentheses, `{(c ? a : b)}`, as in C#, where a `:` in a hole starts its format (T40)");
+            }
+
             if (!inner.At(TokenKind.EndOfFile))
             {
                 throw new ParseError(inner.Current.Line, $"an interpolation holds one expression; found {inner.Current}"); // E1: the line of that token
             }
 
-            segments.Add(new HoleSegment(expression, hole.Source));
+            segments.Add(new HoleSegment(expression, hole.Source[..(end - hole.Offset)], format));
         }
 
         return new StringLiteral(token.Line, segments);
+    }
+
+    /// <summary>
+    /// X13: the first `:` of a hole's tokens outside parentheses, brackets and braces, which starts the hole's format; null for a hole
+    /// with no such `:`.
+    /// </summary>
+    private static Token? FormatColon(IReadOnlyList<Token> tokens)
+    {
+        var depth = 0;
+        foreach (var token in tokens)
+        {
+            switch (token.Kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace:
+                    depth++;
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace:
+                    depth--;
+                    break;
+                case TokenKind.Colon when depth == 0:
+                    return token;
+            }
+        }
+
+        return null;
     }
 }

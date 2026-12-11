@@ -1,0 +1,16 @@
+// expect: output
+// | 1
+// | 14
+// | -1
+// | pear
+// rules: Z9
+
+xs = [4, 1, 7]
+none = List<int>()
+words = ["fig", "pear", "apple"]
+
+// `Min` and `Max` give the least and the greatest value as a `T?`, and `null` for a view with no items
+print(xs.Parallel().Min() ?? -1)
+print(xs.Parallel().Max(x => x * 2) ?? -1)
+print(none.Parallel().Min() ?? -1)
+print(words.Parallel().Max() ?? "none")

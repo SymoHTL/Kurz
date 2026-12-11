@@ -62,7 +62,27 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
   ([knowledge/the-gates-job-runs-in-its-image.md](knowledge/the-gates-job-runs-in-its-image.md)).
   The same gate runs on Windows in the workflow `compiler-windows`, which installs the pinned
   release on every run and which the ruleset does not require: a red Windows run holds no merge
-  (HAZARD #30). Gate: `compiler-tests`, in every gates run.
+  (HAZARD #30). The workflow `compiler-arm` runs the gate's tests of the actors' stacks and of `naked`
+  on the forge's hosted Arm runner, `py -3 tools/compiler_gate.py --arm`, installing the pinned release
+  as the Windows job does, and is not required either (HAZARD #30). Gate: `compiler-tests`, in every
+  gates run.
+- A run of the suite keeps on the disk only the programs of the tests that run at one moment. A build hands its
+  IR to clang on its standard input and writes no `.ll` file (`Builder.Build`); a program's directory goes when the
+  test that built it ends (`ProgramsEndWithTheirTestAttribute`), so a build kept across tests is made outside a test,
+  in a fixture's or a class's constructor; each class's `Toolchain` builds into a place of its own under `kurz-tests`
+  in the temp path, on Linux `kurz-tests-` with the account's number and refused where another account owns it
+  (`Place`), which `SIGTERM`, `SIGINT` and `SIGQUIT` remove, once the builds under way ended, before they end the
+  run, and a new `Toolchain` removes the place a run killed outright left. On 2026-12-04 a full run kept every program to its
+  end, 3.7 GB in 1725 directories at one sample of it and 4671 MB in 2161 at the peak of the measured run, 88% of the
+  sample IR text, and wrote it to the disk of the temp path on every run
+  ([knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md](knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md)).
+  Gate: `compiler-tests` (`ToolchainTests` for a build's directory, a test's end, a left place, the account's own
+  directory and a removal that waits for a build under way, `PlaceTests` for a name that is no UTF-8, which a test's
+  program leaves in its place and .NET's own removal cannot take, and for a directory swapped for a link while its
+  place is removed); a build kept across tests that a test makes, which goes at that test's end, a file a
+  test writes itself, outside `Toolchain.Build`, which stays to its class's end, the IR texts that `EmitterTests`,
+  `ListTests` and `ThreadsTests` write for their own reads among them, and the handler of the signals, which no test
+  sends and three runs of 2026-12-08 showed, one stopped by each signal: `judgment step`.
 - `py -3 tools/lint_reference.py --sync` rewrites every sample in `reference/` from its corpus
   file. Change the `.kz` file, then sync: a sample edited by hand is red until it is overwritten.
   Gate: `reference`.
@@ -84,10 +104,11 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
   [knowledge/the-gates-job-runs-in-its-image.md](knowledge/the-gates-job-runs-in-its-image.md).
   The other jobs run on hosted runners named by their versioned labels: the forge offers no
   digest for a hosted image. Of those images the tools use python3, node (for the CLI), gh (every
-  forge call) and git, of the Windows image zstd and tar, which unpack LLVM's archive there, and of
+  forge call) and git, of the Windows image zstd and tar, which unpack LLVM's archive there, of the Arm
+  image curl, zstd, tar and sudo, which fetch it and unpack it into `/usr/local` there, and of
   the gates image python3, git and the point release of the pinned LLVM major, which the
   distribution's and LLVM's packages give on the day the image is built, and the .NET runtime that
-  `actions/setup-dotnet` installs in the Windows job beside the SDK `compiler/global.json` pins,
+  `actions/setup-dotnet` installs in the Windows and Arm jobs beside the SDK `compiler/global.json` pins,
   10.0.15 on 2026-11-10, the day that patch was released
   ([knowledge/a-test-of-dotnets-own-text-breaks-on-a-runtime-patch.md](knowledge/a-test-of-dotnets-own-text-breaks-on-a-runtime-patch.md)):
   none of them pinned to a version, HAZARD (#15). The runtime stays open because `kurz` is a .NET 10
@@ -129,6 +150,23 @@ Each line names a trap; its evidence is in the entry it links.
   request 426; [knowledge/the-pull-request-shows-the-old-head-after-a-push.md](knowledge/the-pull-request-shows-the-old-head-after-a-push.md)).
   HAZARD (#432): the merge tool refuses the old head only when it is given the pushed commit, or
   when that head is behind `main`.
+- A compiler gate that ends with "no answer within N s" and names no test: read the step's time on
+  earlier heads first. After steps near the limit, the suite grew into the gate's budget; after steps
+  far below it, the run is read as a hang, which can come and go and pass when run again, as an
+  orphan child does ([knowledge/an-orphan-holds-the-output-of-its-program.md](knowledge/an-orphan-holds-the-output-of-its-program.md)).
+  On 2026-11-17 two Windows runs met the 900 s the gate had, after steps of up to 887 s on earlier
+  heads (run 43929000363), and the `gates` job took 23 min 44 s of its 25
+  ([knowledge/a-suite-grows-into-its-timeout.md](knowledge/a-suite-grows-into-its-timeout.md)).
+  The budget, with what each job that runs the gate spends outside it, ends before that job's
+  `timeout-minutes`. A test whose program `gave no answer within 30 s`, the limit of a program's run,
+  is the same at that limit: the fenced program of `RegexTests`' backtracking engine, 818441 blocks in
+  one run, met it three times in the `gates` job (runs 43260266243, 43624514303 and 43634665720), and
+  its work is split into programs of at most 1500 rows since 2026-11-19
+  ([knowledge/a-fenced-program-grows-into-the-limit-of-its-run.md](knowledge/a-fenced-program-grows-into-the-limit-of-its-run.md)).
+  Gate: `self-tests` (the compiler gate's case of the budget and its red proofs), and `compiler-tests`
+  for the split's rows (the two tests through `RegexTests.HoldToNet`); that a job's share still covers
+  what it spends outside the gate, and that a program a test runs stays well within its limit, are a
+  `judgment step`.
 - A run of a program that comes back at its limit with "an orphan holds its output": a child the
   program left running held its streams after the program ended, a forked server whose `kill` an
   error skipped among them. A run of the suite waited on such a child for 80 minutes on 2026-11-05
@@ -383,7 +421,16 @@ Gate: review rule "rules for sessions".
   whose walk missed an assignment in an arm reached it with pull request 64, and two in an
   interpolation, a string's hole and one hole that was the string itself, with pull request 78, and a
   key of `SortBy` that changed the list it sorted through an instance, which the methods of pull
-  request 181 made possible (the line `sortby-change-fenced` holds it)
+  request 181 made possible (the line `sortby-change-fenced` holds it), and the place of an `asm`
+  output into a path of fields of a block, found where its operand stood and held across the place of
+  another output and across a later operand whose call gave the variable another block, with pull
+  request 520 (the line `asm-places-fenced` holds it), and a field passed to a `mut` parameter and read
+  before a call that assigns it through the instance, a direct call or a call of the chain that a call
+  that waits lets in, found on 2026-11-15 (the line `actor-waits-fenced` holds it), and a message whose
+  arguments were written into its callee's heap taken before an argument that waits, while the callee
+  crashed or ended and its heap was freed or emptied, found on 2026-11-16 in pull request 554 (the lines
+  `actor-crash-wait-fenced` and `actor-crash-wait-first-fenced` hold it, and `actor-end-wait-fenced` an end
+  that frees the first page too)
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
   such construct has a line in a fenced program of `ListTests`, and a refusal counts every form that
   changes a place. Gate: `compiler-tests`
@@ -405,7 +452,7 @@ Gate: review rule "rules for sessions".
 
 - **The case tables are generated, never edited.** `compiler/Kurz.Compiler/Emit/CaseTables.cs` is what
   `tools/unicode_tables.py` writes from the Unicode Character Database of the version Rust's stable
-  release pins, each of its three files fetched and checked by its SHA-256 (section 12 of the design
+  release pins, each of its fourteen files fetched and checked by its SHA-256 (section 12 of the design
   record: the owner, 2026-10-31, "Rust's pin" and "Generated, as Rust"); a newer version comes in by a
   pull request that runs the tool and lists the mappings it prints, with no question to the owner
   ([knowledge/a-new-unicode-version-is-one-generator-run.md](knowledge/a-new-unicode-version-is-one-generator-run.md)).
@@ -434,6 +481,52 @@ Gate: review rule "rules for sessions".
   ([knowledge/a-class-of-std-is-no-class-of-the-file.md](knowledge/a-class-of-std-is-no-class-of-the-file.md)).
   Gate: `compiler-tests` (`CheckerTests.A_class_of_the_file_may_hold_a_class_of_std_in_its_fields`)
   for the cycle rule; another walk keyed by the file's classes: review rule "compiler".
+
+- **A system call's number and a layout of the kernel's structs stand in each architecture's file.**
+  `runtime/linux/linux.kz` is the runtime of every Linux architecture, and the numbers of the system calls
+  and the structs the kernel fills differ between them: `futex` is 202 on x86-64 and 98 on AArch64, where
+  202 is `accept`, and `st_mode` stands at byte 24 of x86-64's `struct stat` and at byte 16 of AArch64's,
+  where 24 is `st_uid`. The lock's wait and wake reached `main` with x86-64's number in that file, which pull
+  request 579 moved into each architecture's file, and the read of `st_mode` at x86-64's byte reached it too,
+  found on 2026-11-18
+  ([knowledge/a-system-calls-number-is-the-architectures.md](knowledge/a-system-calls-number-is-the-architectures.md)).
+  Gate: `compiler-tests`
+  (`EmitterTests.The_lock_word_s_wait_and_wake_call_futex_by_its_number_on_each_architecture_and_windows_waits_on_the_address`
+  for `futex`, its operations and its value,
+  `EmitterTests.A_directory_s_creation_reads_st_mode_at_the_byte_of_its_architecture_s_struct_stat` for
+  `st_mode`), each reading the IR emitted for each Linux target; another number or layout written in
+  `linux.kz`: review rule "compiler".
+
+- **A function the emitter queues carries the line of the statement that queued it.** A lambda, the
+  defaults of a class's body and a constructor are emitted after the function that made or first needed
+  them, and a refusal of the build names the line the emitter stands on. They took the line of the function
+  emitted before them, and on the first head of pull request 579, which queued functions of the runtime at
+  line 0, a streamed response's lambda was emitted at line 0 and ten tests of the Windows job ended in the
+  compiler's own error (run 44295220997). A test of a line puts its target on a line nothing else the program emits stands
+  on: the mutation that kept the line before the lambda passed twice where that line was the lambda's own
+  ([knowledge/a-queued-function-carries-the-line-that-queued-it.md](knowledge/a-queued-function-carries-the-line-that-queued-it.md)).
+  Gate: `compiler-tests`
+  (`HttpResponseTests.A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_reaches_a_socket`)
+  for the three queues; another queue: review rule "compiler"; the line a test's target stands on alone: `judgment step`.
+
+- **A read of a block an actor's end frees names what keeps it, on one thread too.** The runtime frees the
+  heap of an actor that ends, the child of a statement of a `parallel` block after its one message among them,
+  at the turn of the scheduler that ends it, and a wait or a call lets such turns run. The top-level code's
+  wait (`Answer` in `runtime/common/runtime.kz`) read two words of a statement's message before it waited,
+  with nothing that kept the message on one thread: where the first statement's child waited on its own
+  `parallel` block, the second statement's child had ended during the wait on the first, and the job
+  `compiler-windows`, which runs every actor on the main thread, ended the case with the exit code 139 under
+  the fenced allocator, found on 2026-12-04 (issue 734). On worker threads the thread's epoch, the lock of
+  the process or the hold of the actor keeps such a block; on one thread a reply with no answer keeps its
+  message, and `Answer` reads the chain only then
+  ([knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md](knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md)).
+  The list of the frees a statement's heap defers is such a read: the copy of a crash that an `attempt` in
+  the statement takes stood in the heap of the statement's child, its free waited on that list, and the code
+  around the block walked the list after the child's end, found on 2026-12-08 (pull request 741); `Fell`
+  makes that copy in the heap the code that waits runs in, which the reply with no answer keeps.
+  Gate: `compiler-tests` (`RunTests`, which runs `parallel/nested-beside.kz` on one thread under the fenced
+  allocator, and `actors/attempt-move-retry-in-statement.kz` on one thread under both) for those reads;
+  another read of such a block: review rule "compiler".
 
 ### A public repository
 
@@ -485,8 +578,10 @@ Gate: review rule "rules for sessions".
   case. The second: a head that took `main` after the round at the cap carries the owner's approval of
   2026-11-02 (issue 39, comments 6577407245 and 6577439799), widened on 2026-11-06 (comment
   6680237539, for the floor comment 6680659012, and for an append at one end comment 6694541027) and on
-  2026-11-07 (for lines, comment 6710283110, and for the floor's bound comment 6711916489), to merge
-  over red for the check `review` at that head, when all of these hold:
+  2026-11-07 (for lines, comment 6710283110, and for the floor's bound comment 6711916489) and on
+  2026-11-09 (for the numbers the evidence guide's tool generates, pull request 385, comment
+  6735260898) and on 2026-11-11 (for the end mark of a chain, comment 6792362885), to merge over red
+  for the check `review` at that head, when all of these hold:
   - its round at the cap completed, as in the first case;
   - the merge of `main` was made with rerere off (comment 6680237539), since a conflict that rerere
     resolves is still a conflict
@@ -500,6 +595,13 @@ Gate: review rule "rules for sessions".
       which the two sides changed different lines, one side's whole lines standing between lines the
       other side changed, or only added items or table rows, both at the end of one list, in either
       order, and the merge keeps every line of both;
+    - a chain of calls or a list whose two sides added or removed different whole lines at its
+      end alone, the line that was last or lines next to it, and none elsewhere, and changed no other
+      line but by its end mark
+      (a closing call such as `.ToDictionary(...)`, or a `;`), taken off the line that was last or put
+      on the line that became last, and the merge keeps every line either side added, drops every line
+      either side removed, and puts the end mark on the line that ends up last and on no other (comment
+      6792362885);
     - the floor of `RunTests` (`RunFloor`), held on each system to a bound: `main`'s floor plus the
       pull request's own change to it, its floor less the merge base's, so that a merge that lost the
       cases either side added is caught. On Linux the floor is the count of cases measured on the
@@ -513,21 +615,26 @@ Gate: review rule "rules for sessions".
       nothing else of that file, resolved by running that tool on the merged tree, with the gate
       `knowledge` green there (pull request 385, comment 6735260898);
   - the pull request's own diff is the one its round read, line for line, but for `main`'s words in
-    the lines a conflict block joined, for the floor and for the numbers that tool generates (this
-    rule's reading of comment 6735260898, which approved a take with the evidence guide generated
-    again, not the owner's own words);
+    the lines a conflict block joined, for the end mark the merge of such a chain moved (comment
+    6792362885), for the floor and for the numbers that tool generates (this rule's reading of
+    comment 6735260898, which approved a take with the evidence guide generated again, not the
+    owner's own words);
   - after a conflict, `tools/gates.py` passed on the merge commit in the image the `gates` job runs in,
     before its push: every word kept does not keep every test
     ([knowledge/a-merge-of-main-with-every-word-kept-can-fail-a-test.md](knowledge/a-merge-of-main-with-every-word-kept-can-fail-a-test.md));
   - `gates` and `compiler-windows` are green on that head, read after the walk at the cap (the rule
     "A pull request gets at most one review round" below), which resolves every thread of the round;
-  - every defect its round found is named on issue 39, and no high finding of it holds.
+  - every defect its round found is named on issue 39, a high finding that holds among them, whose
+    fix goes into the batch of that issue (the owner, 2026-12-11, issue 39, comment 7623366899: "dont
+    ask if you should merge then  fix smth, it is the default to keep CI at low cost").
 
   The round need not have converged (the owner, 2026-11-06, issue 39, comment 6680905808): for a
   round that did not, this case is the owner's choice that the refusal of a branch behind `main` at
   the cap (the rule below) asks for. Any other conflict, any
-  other change to its own diff, a round at the cap that did not complete, a high finding that holds
-  and a red gate need the owner's approval for that head. Whether the conditions of either case hold
+  other change to its own diff, a round at the cap that did not complete and a red gate need the
+  owner's approval for that head; a high finding that holds needs none, and its fix goes into the
+  batch of issue 39 (comment 7623366899). Retired on 2026-12-11 by that comment: "a high finding that
+  holds" among what needs the owner's approval for that head. Whether the conditions of either case hold
   is read by the caller, a `judgment step`: the merge tool takes `--over-red` as the caller's
   statement (HAZARD #3). Retired on 2026-10-21 by the cap of the first case: "An approval is never
   standing" with no case. Narrowed on 2026-11-06 by pull request 358, which wrote down the owner's
@@ -539,7 +646,8 @@ Gate: review rule "rules for sessions".
   count pull request 362 bounded; and on 2026-11-07 by pull request 377, to the same-end append
   (comment 6694541027, of 2026-11-06) and the line verdicts (comment 6710283110), with the floor's
   bound that the owner chose that day (comment 6711916489); and on 2026-11-09 to the numbers the
-  evidence guide's tool generates (pull request 385, comment 6735260898). The tool switches the whole ruleset off for the one merge and restores it; while it is off
+  evidence guide's tool generates (pull request 385, comment 6735260898); and on 2026-11-11 to the
+  end mark of a chain (issue 39, comment 6792362885, on the take of pull request 460). The tool switches the whole ruleset off for the one merge and restores it; while it is off
   nothing on the server holds any pull request or any push to `main`, so the tool reads the checks and the threads again once it
   is off and merges nothing when they changed (exit 1, the ruleset restored; the approval is
   given again for the new state, or not at all). What changes between that reading and the
@@ -574,7 +682,11 @@ Gate: review rule "rules for sessions".
   goes on the collection ticket, the open issue labelled `review-leftovers`: one section per pull
   request, with the head the findings were made on, the links of its threads and the link of its
   lows on the `review-lows` issue; every open thread gets a reply that links the ticket and is
-  resolved, and the pull request merges as it is, on the approval the cap gives (above). The skill
+  resolved, and the pull request merges as it is, on the approval the cap gives (above). What the
+  ticket collects is fixed together, in one pull request that takes every section posted since the
+  last such pull request, and never in a pull request of its own per round; that pull request's own
+  round puts its leftovers on the ticket as any other does (the owner, 2026-11-26, "Put a round's
+  leftovers on #39 and fix them in one batch, instead of a follow-up PR per round": `judgment step`). The skill
   `change-walk` has the walk (section 3, item 8), and `py -3 tools/pr_gates.py cap --pr N --analysis <file>`
   takes it: the section as a comment on the ticket, the replies and the resolutions
   ([knowledge/the-walk-at-the-cap-is-a-command.md](knowledge/the-walk-at-the-cap-is-a-command.md)).
@@ -697,7 +809,7 @@ Gate: review rule "rules for sessions".
 | | the author and committer address a push publishes (#12) |
 | | a title or description edited after the review (#13) |
 | | a merge by the button, which skips what only the merge tool does (#14) |
-| | the hosted images' python3, node, gh and git, the Windows image's zstd and tar, the Windows job's .NET runtime, and the gates image's python3, git and LLVM point release, pinned to no version (#15) |
+| | the hosted images' python3, node, gh and git, the Windows image's zstd and tar, the Arm image's curl, zstd, tar and sudo, the Windows and Arm jobs' .NET runtime, and the gates image's python3, git and LLVM point release, pinned to no version (#15) |
 | | the gates job judging a pull request with the pull request's own gates (#16) |
 | | a review that stopped at the pass cap posting `success` (#17) |
 | | the evidence digest, which a recomputed hash passes (#18) |

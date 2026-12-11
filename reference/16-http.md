@@ -187,21 +187,26 @@ failure of the network, which stays an `IoError` (S1), neither wrapped in the ot
 `enum HttpKind { Protocol, TooLarge, Status, Unsupported }`. An `HttpError` prints its detail alone,
 `malformed response: no status line`, with no words of its kind (§12, the owner, 2026-11-01, Q4 (a)).
 It gives that text through a `Text()` that `std/` declares in its body, as a `data` type declares its
-text (A5) (§12, the owner, 2026-11-02). `std/` declares `HttpError` without that body, since the
-compiler reads no body of a `data` type (D16) and `std/` compiles with every program, so a build says
-`not supported` to the text of an `HttpError` and of a value of a type whose text can hold an
-`HttpError`'s text, a list, a union, a nullable form, a map or a `data` type with one among its
-items, its cases, its value, its keys and values or its fields, whatever the value holds when the
-program runs, a class whose own `Text()` reads none being no such type, at the expression where
-`print`, a hole of an interpolated string (L6) or `string.Join` (X6) takes it (§12, the owner,
-2026-11-02, the design standing), so that the text of an HTTP outcome,
-`string | IoError | HttpError` among them, is `not supported` whatever case it holds, until a
-`match` gives each case its own arm, and an empty `List<HttpError>` and a null `HttpError?` are
-refused as well (§12, the owner, 2026-11-03, Q2 (a))
-*(assumed: the values and the expressions named, as §12 marks them)*, and to a call of that
-`Text()`, `e.Text()`, at the call, with the same words (§12, the
-owner, 2026-11-02, against `unknown-name`, which says that the method does not exist, and against a
-`Text()` that builds by reading the body, the mechanism Q15 (a) set aside).
+text (A5) (§12, the owner, 2026-11-02). `std/` declares that body, `pub virtual string Text() => Detail`, which the compiler reads as the body of any
+`data` type (D16): `print`, a hole of an interpolated string (L6) and `string.Join` (X6) take the text
+of an `HttpError` and of a value that holds one as any other's, an HTTP outcome
+`string | IoError | HttpError` the text of the case it holds (A4), and `e.Text()` is a call of that
+method (§12, the owner, 2026-11-11, "(a) It lapses", issue 457, comment 6790380307: the `not supported`
+the owner chose on 2026-11-02 and 2026-11-03, while the compiler read no body of a `data` type, lapses
+with its cause). That `Text()` is `virtual` (§12, the owner, 2026-11-12, issue 457, comment
+6833680029, "Yes, virtual"), and a `data` type of a file may derive from `HttpError`, and from every
+`data` type of `std/` with a body, `RegexError` among them, as from one of the file (D6, D16) (§12,
+the same comment, "Every one"): its text is that of the nearest `override` of `Text()` along its
+chain of bases, its own among them, and `HttpError`'s, its `Detail`, where no type of the chain
+overrides it, and a `Text()` of its own without `override` is `hides-member` (D16, K7).
+*(assumed, §12: the nearest `override` along the chain, as D16 gives the text of a value of a chain;
+that `std/` acts on the type of an `HttpError` it is given only where §4 does for a value of any
+chain, in its text, its `==` and its hash (D15, D16): `print`, a hole of an interpolated string (L6)
+and `string.Join` (X6) take its text through its `virtual` `Text()`, a `List`'s `IndexOf` (X9)
+compares it by `==`, and a `Map` compares and hashes it as a key (M9), each reading the number of
+the type the value holds; that no other call of `std/` acts on its type, and none but a generic
+container's gives one the program made back to it, a `List` or a `Map` giving a derived value back
+as it took it)*
 
 Case: [http/http-error-kind.kz](../corpus/http/http-error-kind.kz)
 
@@ -214,6 +219,26 @@ Case: [http/http-error-text-call.kz](../corpus/http/http-error-text-call.kz)
 ```kurz
 e = HttpError(HttpKind.Protocol, "malformed response: no status line")
 print(e.Text())
+```
+
+Case: [http/http-error-derived.kz](../corpus/http/http-error-derived.kz)
+```kurz
+data Coded(int Code) : HttpError {
+    pub override string Text() => "{Code} {Detail}"
+}
+
+data Plain(int Code) : HttpError
+
+data Tagged(string Tag) : Coded
+
+HttpError e = Coded(HttpKind.Status, "teapot", 418)
+print(e)
+print(e.Text())
+print(e.Detail)
+print(Plain(HttpKind.Protocol, "short", 1))
+HttpError t = Tagged(HttpKind.Status, "clash", 409, "twice")
+print(t)
+print(t.Text())
 ```
 
 ### W3 (decided, §12) A server's request sent to another actor moves with its body
@@ -231,15 +256,17 @@ The server calls the handler with the word at the argument, `handler(move r)`, a
 parameter written `move` does. An argument of such a parameter without the word is section 6's
 `move-at-call` (§6, the owner, 2026-11-05, issue 156, comment 6657251688, Q3), and so is `move` at a
 call in front of an argument whose parameter is not written `move`, as `mut-at-call` is for `mut`
-(§6) *(assumed, §6: the name `move-at-call`, and the reading said back for the word in front of a
-parameter not written `move`)*. At a send to an actor, `move` at an argument is the send's word, however
+(§6) *(assumed, §6: the reading said back for the word in front of a parameter not written
+`move`)*, the name `move-at-call` decided there (§6, the owner, 2026-11-13, #519, comment 6847932993,
+Q8). At a send to an actor, `move` at an argument is the send's word, however
 the method's parameter is written, while `client.Send`, the client's method, is a call and no send
 (§12), and a `move` at a call that is both in front of a parameter not
-written `move` and of a value held as its caller's is `move-at-call`, the call's word checked
-first (§6) *(assumed, §6: those readings)*. A lambda given for the handler whose parameter is written without
+written `move` and of a value held as its caller's is `move-at-call`, and not `move-reachable`,
+the call's word checked first, at a call outside a statement of a `parallel` block (§6) *(assumed, §6: those readings)*. A lambda given for the handler whose parameter is written without
 `move` fits the type and sends nothing of its request: its check holds the parameter as its
-caller's, so that a send or a `move` of it is section 6's `move-reachable` (§6) *(assumed, §6:
-that error for it)*. A lambda's parameter
+caller's, so that a `move` of it, into a message or before a parameter written `move`, is section 6's
+`move-reachable` (§6) *(assumed, §6: that error for it)*, a send of it with `copy` taking `copy-server-request`,
+and one with no word `send-needs-word`, as any send of an `HttpRequest` does (§12). A lambda's parameter
 whose type is not written takes `move` from the type, and a lambda whose parameter is written with
 `move` fits no type without it, with `type-mismatch` (§6, the owner, 2026-11-05, issue 156, comment
 6657251688, Q4). A named function, or a value of a function type whose parameter is written
@@ -286,22 +313,26 @@ unread by every actor, and gets Q10's close at the return (below), and where it 
 moved, that close does not hold, a failed `100 Continue` closing the connection with no head (above)
 (§6, §12) *(assumed, §6, §12: those moves)*. The
 socket's write bound, 5 seconds for each call of the system by default, bounds the reading actor's
-write, a write on the connection's socket, held in that actor as the moved body's reads are, which
-stands open in §14 (§6, §12) *(assumed, §6, §12: that reading, which the owner's answer of
-2026-11-08 took, issue 39, comment 6724695653, but for the bound's open dependency, a reading not
-put to the owner)*; it holds each call of the system, and the server's wait only where the write
+write, a write on the connection's socket, held in that actor as the moved body's reads are, by a
+timer in the poller's wait (§12, the owner, 2026-11-13, #519, comment 6847932993, "Poller timer (Recommended)")
+(§6) *(assumed, §6, §12: that reading, which the owner's answer of 2026-11-08 took, issue 39,
+comment 6724695653, with the bound held as the moved body's reads are, a reading not put to the owner)*; it holds each call of the system, and the server's wait only where the write
 ends, a write of 25 bytes being able to take more than one call, so that the wait has no bound of
-its own, and none where the reading actor ends during its write (below) (§6) *(assumed, §6: that
-reading)*. The wait is the server's read of the flag, each read again a switch point at which the
+its own, and none where the reading actor ends during its write, whose end then sets the flag (§6, the owner,
+2026-11-13, #519, comment 6851105334, "Actor's end sets failed (Recommended)") *(assumed, §6: the reading of the
+round of pull request 415, issue 39, comment 6735602401, that the write bound holds each call of the system and the
+server's wait only where the write ends, so that the wait has no bound of its own)*. The wait is the server's read of the flag, each read again a switch point at which the
 other actors of its thread run, the reading actor among them where it shares that thread, at the
 cost of the server held from its next connection for the write's time (§6, the owner, 2026-11-09,
 pull request 415, comment 6735589705, "Re-read yields", against a wait that blocks the thread,
-which never ends where both actors share one thread). What sets the flag where the reading
-actor ends during its write, as a stop at its supervisor's end without finishing its message or at
-its bound would end it, stands open with that stop in §14, among the flag left under way, so that
-the server's wait has no end, the runtime's end of the actor setting it to failed, and the server
-reading an ended reader as failed *(assumed, §6: failed in those two, the state the owner chose for
-a write cut by its failure, and not for an ended actor)*. The exception covers the pair's state
+which never ends where both actors share one thread). No stop at its supervisor's end ends
+the reading actor during its write, since an actor whose supervisor ends without a crash stops after
+its current message (§6, the owner, 2026-11-13, #519, comment 6847932993, "After current message
+(Recommended)"), so that its write ends and sets the flag to written or failed *(assumed, §6: that
+reading of the answer)*. A crash of the reading actor during its write leaves the flag at failed,
+which the runtime's end of the crashed actor sets (§6, the owner, 2026-11-13, #519, comment 6851105334,
+"Actor's end sets failed (Recommended)", against the server reading an ended reader as failed and
+against the case kept open). The exception covers the pair's state
 as a whole, the flag, the
 time of the body's last read and the server's end of the body, each part atomic and shared only
 between the two halves of one connection (§6, the owner, 2026-11-07, issue 39, comment 6706852249);
@@ -391,17 +422,16 @@ the longest time since the body's last read too; a body that the handler reads i
 the time a read waits, since Q8 was asked of a moved body, and a body the handler reads and then
 moves is a moved body, whose last read is the handler's until another actor reads it (§12)
 *(assumed, §12: those readings)*. That a moved body's read under the rate closes the connection is decided, as is
-its error, while that it ends the body is a reading (above), and the timing of a read's wait is open: how it is
-timed on the socket of the actor that got the body stands open in §14, a timer in the poller's
-wait or a deadline the scheduler reads at each switch, while the time between reads is timed by
+its error, while that it ends the body is a reading (above), and a read's wait is timed on the socket of the
+actor that got the body by a timer in the poller's wait (§12, the owner, 2026-11-13, #519, comment 6847932993, "Poller timer (Recommended)"), while the time between reads is timed by
 the server once the handler's call has returned, as the server times the grace, and checked by
 each read itself, during the call and after it (above) (§12) *(assumed, §12: that check, the
 reading above)*.
 
 A send of an `HttpRequest` with `copy` is the compile error `copy-server-request`, which names
 `move`, and a send of it with no word is section 6's `send-needs-word` (§12, the owner, 2026-11-03,
-issue 156, comment 6603205575) *(assumed, §12: the error's name, `copy-server-request`; §6: the name
-`send-needs-word`)*. A send with `copy` of any value whose type can hold an `HttpRequest` or an
+issue 156, comment 6603205575) *(assumed, §12: the error's name, `copy-server-request`)*, the name
+`send-needs-word` decided in §6 (the owner, 2026-11-13, #519, comment 6847932993, Q8). A send with `copy` of any value whose type can hold an `HttpRequest` or an
 `HttpBody`, a class instance, a list, a map, a union, a nullable `HttpRequest?` or a `data` type
 among them, is refused with the same error, `r.Body` and an `HttpBody` made for an upload among
 them, while `r.Headers` copies, and a send of such a value with no word is `send-needs-word`, as a
@@ -426,17 +456,14 @@ those readings)*. An
 `HttpBody` for an upload is made from a stream, a file or a series of chunks (§12, the owner,
 2026-11-05, issue 156, comment 6668914650, Q11), and the makers' names and forms stand open in §14.
 
-No case: the compiler reads no `copy` and no `move`, at a send, on a parameter or at a call (§6), so
-that no case can expect the move, `copy-server-request`, `send-needs-word` or `move-at-call`, and a
-send to another actor needs two actors, which the compiler does not build, as it builds no HTTP
-server or client of §12, which the halves of the stream, the first read's `100 Continue` and its
-compare-and-swap on a flag of five states, the pair's shared state, the rate
-between reads, the count of a body without a declared length, the two bodies of a client's call
-and the makers of an `HttpBody` need. The id
-`copy-server-request` stands in this rule, and `send-needs-word` and `move-at-call` in the record's
-section 6, as `move-reachable` does, and none of them in [12-errors.md](12-errors.md), since no case
-can expect them (§12, the owner, 2026-11-03, issue 156, comment 6603359338) *(assumed, §6: that
-answer's rule, which named the ids before it, applied to `move-at-call`)*.
+No case: the compiler builds no HTTP server or client of §12, which the move of a request, the
+halves of the stream, the first read's `100 Continue` and its compare-and-swap on a flag of five
+states, the pair's shared state, the rate between reads, the count of a body without a declared
+length, the two bodies of a client's call and the makers of an `HttpBody` need, so that no case can
+expect `copy-server-request`. The id
+`copy-server-request` stands in this rule, and not in [12-errors.md](12-errors.md), since no case can
+expect it (§12, the owner, 2026-11-03, issue 156, comment 6603359338); `move-at-call` and
+`move-reachable` have their rows there, since cases of U12 expect them (§6).
 
 ### W4 (decided, §12) `HttpHeaders`
 
@@ -2373,8 +2400,10 @@ grace, and under it the connection closes, since its status has gone out (§12, 
 `TimedOut` (§12, assumed); and an idle connection closes without an answer at `KeepAliveTimeout`
 (§12, the owner, 2026-10-31, "Persistent, 100 req, 5 s", and 2026-11-03), `ServeConnection` giving
 `void` (§12, assumed; W9). The server measures these
-bounds by `instant` and holds them by the socket's own times, `SO_RCVTIMEO` set before each refill to
-what remains of the bound that read is under (§12, the owner, 2026-11-04, the monotonic clock, Q9 (a));
+bounds by `instant` and holds them to what remains of the bound each read is under before each refill
+(§12, the owner, 2026-11-04, the monotonic clock, Q9 (a)), the poller's timer measuring that remainder
+in place of `SO_RCVTIMEO`, which bounds no call under `epoll` (§12, the owner, 2026-11-13, #519, comment 6848732694,
+"Same bounds, poller timer (Recommended)");
 a read of a head waits what remains of the head's time alone, with no 5 seconds of a read on a socket
 inside the server (Q10 (b)); before each refill of a body the read may wait until the body would fall
 under its rate, the longer of the grace and the bytes read so far at the rate, less the time its reads
@@ -3310,10 +3339,22 @@ options, as .NET's `HttpClient`, `client.Options` being the options it was made 
 2026-10-31, "Instance", the member assumed); `client.Get(uri)` sends a
 `GET` of the `Uri` and gives `HttpResponseMessage | IoError | HttpError`, the failures of the network
 an `IoError` with the texts of a lookup and a `Connect` (S9) and those of HTTP an `HttpError`, neither
-wrapped in the other (§12, the owner, 2026-10-31, "IoError + HttpError"), and an address of `https`
-`HttpError(Unsupported, "https is not supported: no TLS")`, before any connect (§12, the same answer).
-A client keeps a pool of connections, several to each host, as .NET's `SocketsHttpHandler` keeps
-one, each connection carrying one request at a time, as hyper's client `conn` carries it, and a
+wrapped in the other (§12, the owner, 2026-10-31, "IoError + HttpError"), and an address of `https`, in a
+build without TLS, one whose `std/` holds no TLS, as the build's holds none,
+`HttpError(Unsupported, "https is not supported: no TLS")`, before any connect (§12, the
+same answer, the build's text kept, assumed there). A client takes `https://` with the TLS of §2, its ML-KEM
+groups alone, and has one switch of its own that also accepts `X25519` for servers without ML-KEM (§12, the
+owner, 2026-12-03, issue 727, comment 7394478561, Q6, "https + client switch"), the member `AllowX25519` of
+`HttpClientOptions`, a `bool`, `false` by default (§12, the name assumed there). It checks a server's
+certificate against the roots the system trusts, signed by ECDSA, RSA or ML-DSA (§12, the owner, 2026-12-04,
+pull request 729, comment 7406735300, Q11, "The system's roots, ECDSA and RSA, beside ML-DSA"), and a
+handshake that fails, refused by the server or by the client, and a certificate that fails that check give
+`HttpError(Protocol, "tls handshake failed: <what>")`, its `<what>` naming the group or the certificate
+(§12, the same comment, Q10, "`HttpError`, of kind `Protocol`", the words `tls handshake failed` assumed
+there).
+A client keeps a pool of connections, several to each scheme, host and port, as .NET's `SocketsHttpHandler` keeps
+one, the connections a client made under `AllowX25519` staying in its own pool (§12, the key and those
+connections assumed there), each connection carrying one request at a time, as hyper's client `conn` carries it, and a
 response whose body is open holds its connection, so that two responses read side by side use two
 (§12, the owner, 2026-10-31, "Full pool"). The pool takes .NET's defaults, no limit on the connections
 to one host, an idle connection evicted after 1 minute and no bound on a connection's life, each set
@@ -3358,7 +3399,7 @@ Case: [http/client-get.kz](../corpus/http/client-get.kz)
 extern "C" {
     int fork()
     int kill(int pid, int signal)
-    int waitpid(int pid, long status, int options)
+    int waitpid(int pid, int* status, int options)
     void _exit(int code)
 }
 
@@ -3472,7 +3513,7 @@ Run(listener.Port) else {
 
 raw {
     kill(child, 9)
-    waitpid(child, 0, 0)
+    waitpid(child, null, 0)
 }
 ```
 
@@ -3487,7 +3528,7 @@ Case: [http/client-pool.kz](../corpus/http/client-pool.kz)
 extern "C" {
     int fork()
     int kill(int pid, int signal)
-    int waitpid(int pid, long status, int options)
+    int waitpid(int pid, int* status, int options)
     int usleep(int microseconds)
     void _exit(int code)
 }
@@ -3629,7 +3670,7 @@ void Against(int most, (int) => void | IoError | HttpError | InvalidUtf8 part) {
 
     raw {
         kill(child, 9)
-        waitpid(child, 0, 0)
+        waitpid(child, null, 0)
     }
 }
 
@@ -3788,7 +3829,7 @@ Case: [http/client-malformed.kz](../corpus/http/client-malformed.kz)
 extern "C" {
     int fork()
     int kill(int pid, int signal)
-    int waitpid(int pid, long status, int options)
+    int waitpid(int pid, int* status, int options)
     void _exit(int code)
 }
 
@@ -3887,7 +3928,7 @@ void Against(List<string> answers, (int) => void part) {
     part(on.Port)
     raw {
         kill(child, 9)
-        waitpid(child, 0, 0)
+        waitpid(child, null, 0)
     }
 }
 
@@ -3950,7 +3991,8 @@ Against([
 ```
 
 No case: of the port 80 left out of `Host`, since that case would listen on port 80, which a run of the suite may not be
-allowed to bind; and of the grant, since a case is a program and no package, and the program needs no grant (S12).
+allowed to bind; of the grant, since a case is a program and no package, and the program needs no grant (S12); and of
+a client's `https`, its `AllowX25519`, its check of a certificate and a handshake that fails, since no build has TLS (§2).
 
 ### W14 (decided, §12) Reading a response
 
@@ -4000,7 +4042,7 @@ Case: [http/client-response.kz](../corpus/http/client-response.kz)
 extern "C" {
     int fork()
     int kill(int pid, int signal)
-    int waitpid(int pid, long status, int options)
+    int waitpid(int pid, int* status, int options)
     void _exit(int code)
 }
 
@@ -4099,7 +4141,7 @@ void Against(List<string> answers, (int) => void part) {
     part(on.Port)
     raw {
         kill(child, 9)
-        waitpid(child, 0, 0)
+        waitpid(child, null, 0)
     }
 }
 
@@ -4182,7 +4224,7 @@ Case: [http/client-limits.kz](../corpus/http/client-limits.kz)
 extern "C" {
     int fork()
     int kill(int pid, int signal)
-    int waitpid(int pid, long status, int options)
+    int waitpid(int pid, int* status, int options)
     void _exit(int code)
 }
 
@@ -4281,7 +4323,7 @@ void Against(List<string> answers, (int) => void part) {
     part(on.Port)
     raw {
         kill(child, 9)
-        waitpid(child, 0, 0)
+        waitpid(child, null, 0)
     }
 }
 
@@ -4330,7 +4372,7 @@ Against([
 ### W15 (decided, §12) Redirects
 
 The client follows up to 20 redirects: a `301`, `302` or `303` becomes a `GET`, a `307` or `308` keeps
-its method, a redirect to `https` is the error of an address of `https`, where the count is 1 or more
+its method, a redirect to `https` is the error of an address of `https` in a build without TLS (W13), where the count is 1 or more
 a chain past it gives `HttpError(Protocol, "too many redirects")`, and the options set the count, 0 for none (§12, the
 owner, 2026-10-31, "Up to 5, as ureq", and 2026-11-06, issue 39, comment 6683103582, the count 20, as
 browsers allow). `Get` sends neither `Authorization` nor `Cookie`, so that their
@@ -4340,6 +4382,9 @@ redirect as the response; a `Location` resolved against the address it
 answers (RFC 3986, section 5.2), its dot segments removed; a redirect without a `Location`, or with
 one that resolves to no `Uri`, the response, as .NET gives it; and the body of a redirect drained up to
 `MaxDrainSize` (W7), so that its connection goes back to the pool, and its connection closed past it)*
+In a build with TLS a redirect to `https` is followed as any other, by the rule of the owner's answer of 2026-10-31 that the client follows a redirect (§12), which adds none for it, and one from `https` to `http` is not
+followed, the call giving that redirect as its response, as .NET's `SocketsHttpHandler` does not follow
+it (§12, the redirect from `https` to `http` assumed there).
 
 Case: [http/client-redirects.kz](../corpus/http/client-redirects.kz)
 ```kurz
@@ -4351,7 +4396,7 @@ Case: [http/client-redirects.kz](../corpus/http/client-redirects.kz)
 extern "C" {
     int fork()
     int kill(int pid, int signal)
-    int waitpid(int pid, long status, int options)
+    int waitpid(int pid, int* status, int options)
     void _exit(int code)
 }
 
@@ -4482,7 +4527,7 @@ void Against((int) => void part) {
     part(on.Port)
     raw {
         kill(child, 9)
-        waitpid(child, 0, 0)
+        waitpid(child, null, 0)
     }
 }
 
@@ -4540,6 +4585,8 @@ Against((int port) => One(port))
 Against((int port) => Long(port))
 ```
 
+No case: of a redirect in a build with TLS, since no build has TLS (§2).
+
 ### W16 (decided, §12) The call's time
 
 A call of the client ends with `IoError(TimedOut)` after 100 seconds, from the lookup of the name to the
@@ -4550,7 +4597,7 @@ time, set before it, and a socket's 5 seconds do not apply inside the client (§
 "Reads use the 100 s budget"). The member `Timeout` of `HttpClientOptions`, a `duration`, sets the call's
 time, 100 seconds by default; a time of zero or below makes each call that passes the call's refusals `TimedOut` at once, before any
 lookup or connect, and no value turns the bound off; every end of the call's time is `IoError(TimedOut,
-0, "")`, as the bound of `Connect` gives it, a read that the system ended with its 11 among them, and a
+0, "")`, as the bound of `Connect` gives it, a read that the poller's timer ended, which a socket's call gives as 11 (§12, the owner, 2026-11-13, #519, comment 6851105334, "Keep 11 (Recommended)"), among them, and a
 write so ended under the bound of the writes assumed below; and one time bounds the whole call, its redirects (W15), the drains of their bodies and a request
 sent once more on a new connection (W13) among it, as .NET's `Timeout` covers the whole of a send (§12,
 the owner, 2026-11-05, issue 110, comment 6657251329, T1 to T3). A call whose scheme is neither `http` nor `https`, or whose host and port are at `MaxConnectionsPerServer`, is
@@ -4584,9 +4631,10 @@ body after its call returned, where .NET's `ResponseHeadersRead` ends the send a
 2026-11-07: the documentation of Go's `http.Client` and of .NET's `HttpClient.SendAsync`); a request whose
 time ran out not sent once more
 on a new connection, and its connection not given back to the pool, closed when the program lets go of
-the response or, where the time ran out before a response, at once; the bound held by the socket's own
-times, `SO_RCVTIMEO` and `SO_SNDTIMEO`, set before each read and each write that calls the system, as the
-server holds its bounds (W10), how it holds on an actor's socket standing open (§14); and the time read from `instant.Now`
+the response or, where the time ran out before a response, at once; the bound measured by a timer in the
+poller's wait before each read and each write that calls the system, as the server holds its bounds
+(W10), in place of the socket's own times, `SO_RCVTIMEO` and `SO_SNDTIMEO`, which bound no call under
+`epoll` (S10; §12, the owner, 2026-11-13, #519, comment 6848732694, "Same bounds, poller timer (Recommended)"); and the time read from `instant.Now`
 (S25)
 as the time passed against the bound, never as the sum of the start and the bound, which can overflow
 (T36))*
@@ -4603,7 +4651,7 @@ Case: [http/client-timeout.kz](../corpus/http/client-timeout.kz)
 extern "C" {
     int fork()
     int kill(int pid, int signal)
-    int waitpid(int pid, long status, int options)
+    int waitpid(int pid, int* status, int options)
     int usleep(int microseconds)
     void _exit(int code)
 }
@@ -4702,7 +4750,7 @@ void Against((int) => void part) {
     part(on.Port)
     raw {
         kill(child, 9)
-        waitpid(child, 0, 0)
+        waitpid(child, null, 0)
     }
 }
 
@@ -4799,7 +4847,7 @@ Case: [http/client-timeout-body.kz](../corpus/http/client-timeout-body.kz)
 extern "C" {
     int fork()
     int kill(int pid, int signal)
-    int waitpid(int pid, long status, int options)
+    int waitpid(int pid, int* status, int options)
     int usleep(int microseconds)
     void _exit(int code)
 }
@@ -4933,7 +4981,7 @@ void Against(List<string> answers, (int) => void part) {
     part(on.Port)
     raw {
         kill(child, 9)
-        waitpid(child, 0, 0)
+        waitpid(child, null, 0)
     }
 }
 

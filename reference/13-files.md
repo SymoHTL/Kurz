@@ -20,9 +20,15 @@ abbreviation written out: `NotFound`, `PermissionDenied`, `AlreadyExists`, `NotA
 `NetworkUnreachable`, `HostUnreachable`, `ConnectionRefused`, `ConnectionReset`,
 `ConnectionAborted` and `NotConnected`; beside them `WriteZero` and `InvalidData`, which no number gives,
 and `Other` for a number none of them has, which Rust gives `Uncategorized`. A path that holds a NUL byte is `InvalidInput` and a write
-of which the system takes no byte `WriteZero`, each with the number 0, which every error that is not the system's has. A call that
+of which the system takes no byte `WriteZero`, each with the number 0, which every error that is not the system's has, but for a socket's own read, write
+or `Accept` whose bound (S9) the poller's timer ends, which gives 11 outside the HTTP client's call (§12, the owner, 2026-11-13, #519, comment 6851105334, "Keep 11
+(Recommended)", and comment 6855469829, "11, as a read (Recommended)"), while the end of the HTTP client's call time gives 0, and a
+read, a write or a connect inside the call gives that 0 whichever bound ends it,
+its own (S9) or the call's, as the client maps a socket's run-out to the end of its call time (W16; §12, the
+owner, 2026-11-05, #110, comment 6657251329, T2, "always 0", "a socket's run-out is mapped to it"). A call that
 names two paths names the first in its error. *(assumed, §12: what raises in a call on a file or a socket, the
-list, the words, the number 0, the text without a path and the first path)*
+list, the words, the number 0 of an error that is not the system's, a NUL in a path and `WriteZero`, the text
+without a path and the first path)*
 
 Case: [system/open-missing.kz](../corpus/system/open-missing.kz)
 ```kurz
@@ -45,6 +51,24 @@ match File.Create("a\0b") {
         print(e.Code)
     }
 }
+```
+
+Case: [system/park-file-missing.kz](../corpus/system/park-file-missing.kz)
+```kurz
+// an opening inside a message runs on the pool of threads for blocking calls (S10), and one that fails gives the error a call
+// on the thread that runs every actor gives (S1): its kind, its number and the path it was given, as `open-missing.kz` holds
+// for the top-level code
+actor Opener {
+    pub string Open() {
+        return match File.Open("park-file-missing.txt") {
+            File => "opened"
+            IoError e => "{e}\n{e.Kind}\n{e.Code}"
+        }
+    }
+}
+
+o = spawn Opener()
+print(o.Open())
 ```
 
 ### S2 (decided, §12) Opening and creating a file
@@ -1126,6 +1150,106 @@ Closed() else {
 }
 ```
 
+Case: [system/park-file-close.kz](../corpus/system/park-file-close.kz)
+```kurz
+// `Shut`, a call of the chain, is let in while `Run`'s read of a FIFO runs on the pool of threads for blocking calls (S10), and its
+// `Close` through the copy `held` ends the handle at once while the read in flight keeps the descriptor (S5): that read gets the
+// byte the top-level code writes once `Shut` returned, and the next read through `f` gets the error of a closed handle, `Other`
+// with the number 9. The top-level code calls `Result` until `Poke` ran, so that it writes the byte after the `Close`. S5 alone is
+// the subject, the descriptor a call in flight keeps past a `Close`; S10 and U17 it passes through
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Helper {
+    mut string result = "none"
+
+    pub void Poke(Holder h) {
+        result = "shut {h.Shut()}"
+    }
+
+    pub string Result() => result
+}
+
+actor Holder {
+    mut File? held = null
+    mut string first = ""
+    mut string second = ""
+
+    pub void Run(Helper helper) {
+        f = File.Open("park-file-close") else {
+            IoError e => {
+                first = "open {e.Kind}"
+                return
+            }
+        }
+
+        held = f
+        send helper.Poke(this)
+        mut buffer = Bytes()
+        match f.Read(mut buffer, 1) {
+            int n => first = "read {Text(buffer)}"
+            IoError e => first = "{e.Kind} {e.Code}"
+        }
+
+        match f.Read(mut buffer, 1) {
+            int n => second = "read {n}"
+            IoError e => second = "{e.Kind} {e.Code}"
+        }
+    }
+
+    pub int Shut() {
+        s = held
+        if s == null {
+            return 0
+        }
+
+        s.Close() else {
+            IoError e => return -e.Code
+        }
+
+        return 1
+    }
+
+    pub string First() => first
+
+    pub string Second() => second
+}
+
+void | IoError | ExitError Main() {
+    if File.Exists("park-file-close") {
+        File.Delete("park-file-close")
+    }
+
+    Command.New("mkfifo").Arg("park-file-close").Status()
+    helper = spawn Helper()
+    h = spawn Holder()
+    send h.Run(helper)
+    w = File.Create("park-file-close")
+    mut result = helper.Result()
+    while result == "none" {
+        result = helper.Result()
+    }
+
+    print(result)
+    w.Write("x".Bytes)
+    w.Close()
+    print(h.First())
+    print(h.Second())
+    print("done")
+    File.Delete("park-file-close")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
 ### S6 (decided, §12) A whole file
 
 `File.ReadAll(path)` reads the whole file at `path` into a `Bytes`, `Bytes | IoError`, and
@@ -1146,6 +1270,108 @@ void | IoError Whole() {
 
 Whole() else {
     IoError e => print(e)
+}
+```
+
+### S29 (decided, §12) The lines of a whole file
+
+`File.ReadAllLines(path)` reads the whole file at `path`, as `File.ReadAll` reads it (S6), and gives its
+lines, each a string of its own, as .NET's `File.ReadAllLines` gives them, `List<string> | IoError |
+InvalidUtf8` (§12, the owner, 2026-12-02, issue 695, comment 7338241614, "Both, as in C#"). `\r\n`, `\n`
+and a lone `\r` end a line and are not part of it, as .NET's rule has it, where a loop over a file's
+lines keeps a lone `\r` in its line (S16); the bytes after the last line break are the last line, so
+that a final line break gives no empty line after it (the same answer, whose option named the three
+line breaks and no last empty item). Bytes that are not UTF-8 are the case `InvalidUtf8`, with the
+count of the bytes in front of the first such sequence (T15), as a loop over a file's lines gives it,
+where .NET reads them as U+FFFD (§12, the owner, 2026-12-02, comment 7339062104, Q2, "InvalidUtf8"); a
+byte order mark of UTF-8 at the start of the file is dropped, as .NET drops it, where `string.FromUtf8`
+and a loop over a file's lines keep it (the same comment, Q3, "Drop it, as C#"). A file of more bytes
+than a list holds raises `allocation-failed` (M9), as `File.ReadAll` does, and the list it gives stands in the
+build report as an allocation, not as a copy (§3), as a list X12's members make does *(assumed, §12: the
+defaults of the product pass, issue 695, comment 7338480829: the `List<string>` for .NET's `string[]`,
+Q1; an empty file gives no line, Q8; S16 as it stands, Q9; and the allocation line, Q10)*. The whole
+file is checked as UTF-8 before its mark is dropped, so that the count of `InvalidUtf8` is over the
+file's bytes, the mark's 3 among them, and a file that starts with the mark of UTF-16 or of UTF-32,
+which .NET reads in that encoding, is read as UTF-8 too, `InvalidUtf8` at the first byte of the mark
+that is not UTF-8, 0 for UTF-16's *(assumed, §12: the readings of the build, which the answers did not
+name)*.
+
+Case: [system/read-all-lines.kz](../corpus/system/read-all-lines.kz)
+```kurz
+// each line between angle brackets, so that an empty one shows
+void | IoError | InvalidUtf8 Show(string text) {
+    File.WriteAll("read-all-lines.txt", text.Bytes)
+    lines = File.ReadAllLines("read-all-lines.txt")
+    File.Delete("read-all-lines.txt")
+    mut shown = "{lines.Count}:"
+    for line in lines {
+        shown = "{shown} <{line}>"
+    }
+
+    print(shown)
+}
+
+void Lines(string text) {
+    Show(text) else {
+        IoError e => print(e)
+        InvalidUtf8 u => print(u)
+    }
+}
+
+// `\n`, `\r\n` and a lone `\r` end a line, and the last line needs no line break
+Lines("a\nb\r\n\r\nc")
+Lines("x\ry\n")
+// an empty file has no line, one line break alone one empty line, and a final line break no empty line after it
+Lines("")
+Lines("\n")
+Lines("a\n\n")
+// `\r\r\n` is a lone `\r` and a `\r\n`
+Lines("\r\r\n")
+```
+
+Case: [system/read-all-lines-bom.kz](../corpus/system/read-all-lines-bom.kz)
+```kurz
+// the count of the lines, then the bytes of each
+List<string> | IoError | InvalidUtf8 Read(List<byte> bytes) {
+    File.WriteAll("read-all-lines-bom.txt", bytes)
+    return File.ReadAllLines("read-all-lines-bom.txt")
+}
+
+void Show(List<byte> bytes) {
+    match Read(bytes) {
+        List<string> lines => {
+            print(lines.Count)
+            for line in lines {
+                print(line.Bytes.Count)
+            }
+        }
+        IoError e => print(e)
+        InvalidUtf8 u => print(u)
+    }
+
+    File.Delete("read-all-lines-bom.txt") else {
+        IoError e => print(e)
+    }
+}
+
+// a byte order mark of UTF-8 at the start is dropped, a file of the mark alone has no line, and one after the start stays
+Show([239, 187, 191, 97, 10, 98])
+Show([239, 187, 191])
+Show([97, 10, 239, 187, 191, 98])
+// bytes that are not UTF-8: the count of the bytes in front of the first such sequence (T15)
+Show([97, 10, 255, 10])
+// the whole file is checked before its mark is dropped, so that the count holds the mark's 3 bytes
+Show([239, 187, 191, 255])
+// UTF-8 alone is read: a file that starts with the mark of UTF-16, which .NET reads in that encoding, is not UTF-8 at its first byte
+Show([255, 254, 97, 0])
+
+void | IoError | InvalidUtf8 Missing() {
+    print(File.ReadAllLines("read-all-lines-missing.txt"))
+}
+
+Missing() else {
+    IoError e => print(e)
+    InvalidUtf8 u => print(u)
 }
 ```
 
@@ -1259,8 +1485,8 @@ how many of its bytes went out before the shutdown; the costs, issue 110, commen
 socket that another holder closes is woken at the close with that error, as Go's `net.Conn.Close`
 wakes the reads and writes that wait (§12, the owner, 2026-11-02, against leaving it waiting until its
 bound and against a kind of its own, as Go's `net.ErrClosed`; the cost is one wake-up for each caller
-that waits); the poller is the one under `epoll` that §12 decides for an actor's socket, and a call
-of a program without actors blocks its thread (S10) and waits in no poller, the shutdown waking it.
+that waits); the poller is the one under `epoll` that §12 decides for an actor's socket, every
+program's socket among them (S10).
 A listener's socket reuses
 its address and passes `listen` a backlog of 128. The line between the errors of a name is drawn by
 what `getaddrinfo` returns, asked for stream sockets of any family, as Rust's `LookupHost` asks: an
@@ -1316,7 +1542,11 @@ the Linux man-pages))* A read or a write whose time runs out gives `TimedOut` wi
 `EAGAIN`, 11, and a `Connect` whose bound runs out `TimedOut` with the number 0, as an error that is
 not the system's, while a connect the kernel times out keeps `ETIMEDOUT`, 110 (§12, the owner,
 2026-11-02, "11 (EAGAIN) for a read or a write, 0 for Connect's own bound", against 110 for both and
-against 0 for a read and a write too). The bound of a read and a write holds for each call of the
+against 0 for a read and a write too). Where the poller's timer ends a read or a write, the system gives no
+number and the runtime gives that 11 itself (§12, the owner, 2026-11-13, #519, comment 6851105334,
+"Keep 11 (Recommended)", against 0, the number of an error that is not the system's), and the telling
+of that case by `EAGAIN` describes the language as it stood without actors *(assumed, §12: that
+reading)*. The bound of a read and a write holds for each call of the
 system, so that a `Write` of many bytes to a peer that takes them slowly can take longer than the
 bound in all, as Rust's `write_all` does, and a peer that stops reading gives `TimedOut` after the
 bound (§12, the owner, 2026-11-02, "per system call", against one deadline for the whole `Write`, as
@@ -1326,8 +1556,11 @@ waits for the handle's lock behind another holder's fill (S3, S24) waits with no
 comment 6643376941, Q1 of issue 156, comment 6621376360, against a bound counted from the call's
 start with the wait included, and against a second call in flight refused; the cost is that a holder
 whose fill waits with no bound keeps every other holder waiting as long). The socket options `SO_RCVTIMEO` and
-`SO_SNDTIMEO`, which Rust's setters set, bound a call on a blocking socket outside an actor alone, and how
-the bound holds for an actor's socket, which runs without blocking, stands open (§14). The bound of
+`SO_SNDTIMEO`, which Rust's setters set, bound no call on a socket under `epoll`, as every program's
+socket is (S10): a call on it is bounded by a timer in the poller's wait that wakes the actor at the
+bound, as Tokio's `timeout` wraps a read (§12, the owner, 2026-11-13, #519, comment 6847932993, "Poller
+timer (Recommended)"), and every bound of this rule keeps its value and its meaning, the poller's timer
+measuring it in place of the options (§12, the owner, 2026-11-13, #519, comment 6848732694, "Same bounds, poller timer (Recommended)"). The bound of
 `TcpStream.Connect` starts once the lookup of the name has given its addresses, the lookup waiting
 without a bound of its own, as Rust's `connect` leaves `getaddrinfo`, and is one bound shared by its
 attempts to connect to the addresses it tries in turn, not given to each (§12, the owner, 2026-11-02,
@@ -1345,8 +1578,14 @@ listener", against the default of 5 seconds on `Accept` too). A listener's bound
 `l.SetAcceptTimeout(d)`, taking a `duration?` as the stream's setters do, and giving `void | IoError`,
 refusing a time of zero or below as `InvalidInput` and cutting a time down to whole microseconds as
 they do *(assumed, §12: following
-from Q8 (a), which set a property, as C#'s `Socket.ReceiveTimeout`, aside for a socket)*, and how
-the bound holds for an actor's socket stands open (§14).
+from Q8 (a), which set a property, as C#'s `Socket.ReceiveTimeout`, aside for a socket)*, and the
+poller's timer measures that bound (§12, the owner, 2026-11-13, #519, comment 6848732694, "Same bounds, poller timer (Recommended)"),
+as it measures every bound of this rule, in whole milliseconds, the end of a bound rounded up to a whole
+one, each timer an entry put into the process's one timer wheel and taken out, with no call of the system of
+its own *(assumed, §12: the timer's resolution, as Tokio's timer keeps it, and its cost)*. An `Accept` whose
+bound the poller's timer ends gives `TimedOut` with 11, which the runtime gives as it gives a read's, as
+Linux's `accept` under `SO_RCVTIMEO` gives `EAGAIN`, which Rust's standard library passes on (§12, the owner,
+2026-11-13, #519, comment 6855469829, "11, as a read (Recommended)", against 0, as `Connect`'s own bound gives).
 
 `s.ShutdownWrite()` ends a stream's writes and keeps its reads, as Rust's
 `TcpStream::shutdown(Shutdown::Write)` ends them: the peer's read then gives 0, the end of its stream
@@ -1359,7 +1598,7 @@ no `Shutdown(how)` (§12, the owner, 2026-11-02, a half-close on `TcpStream` for
 the HTTP server, and the answers to the product pass of the call).
 
 No case: a case runs one thread, and a call in flight beside a `Close` needs two; the runtime of
-Linux has no poller (S10); and whether a `Close` with no call in flight shuts the socket down no
+Linux, as built, has no poller; and whether a `Close` with no call in flight shuts the socket down no
 program can see, since the runtime shares no descriptor across processes.
 
 Case: [system/tcp-echo.kz](../corpus/system/tcp-echo.kz)
@@ -1440,9 +1679,9 @@ match TcpStream.Connect("127.0.0.1:65536") {
 
 Case: [system/read-timeout.kz](../corpus/system/read-timeout.kz)
 ```kurz
-// a read whose time runs out is `TimedOut`, with the number the system gave, `EAGAIN`, after its time, which the system counts in
-// its own ticks; the stream stays open, and the next read takes what the peer wrote. The time it took lies between the kernel's
-// floor, the 50 ms it was given, and 4 s, a margin no rule fixes, set below the 5 s of the default, so that a setter that set
+// a read whose time runs out is `TimedOut`, with the number of `EAGAIN`, 11, which the runtime gives, after its time, which the
+// poller's timer counts in whole milliseconds; the stream stays open, and the next read takes what the peer wrote. The time it took lies between the
+// poller's timer's floor, the 50 ms it was given, which it waits at least, and 4 s, a margin no rule fixes, set below the 5 s of the default, so that a setter that set
 // nothing, whose read would run out at the default with the same `TimedOut 11`, prints `false`
 void | IoError Wait() {
     listener = TcpListener.Bind("127.0.0.1:0")
@@ -1540,8 +1779,9 @@ Full() else {
 
 Case: [system/accept-timeout.kz](../corpus/system/accept-timeout.kz)
 ```kurz
-// an `Accept` whose time runs out is `TimedOut`, with the number the system gave, `EAGAIN`, after its time; the listener stays open,
-// and the next `Accept` takes the connection that came. The time it took lies between the kernel's floor, the 50 ms it was given,
+// an `Accept` whose time runs out is `TimedOut`, with the number of `EAGAIN`, 11, which the runtime gives as it gives a read's (S9),
+// after its time, which the poller's timer counts in whole milliseconds; the listener stays open, and the next `Accept` takes the
+// connection that came. The time it took lies between the poller's timer's floor, the 50 ms it was given, which it waits at least,
 // and 4 s, a margin no rule fixes, set below the 5 s a stream's call waits by default, so that a setter that gave the listener that
 // default in place of its time prints `false`; that `Accept` waits without a bound by default, and that the stream it gives gets the
 // default, `FileTests` reads back by `getsockopt`
@@ -1660,22 +1900,1757 @@ Case: [system/read-buffer-close-stream.kz](../corpus/system/read-buffer-close-st
 
 Case: [system/fill-timeout.kz](../corpus/system/fill-timeout.kz)
 
-### S10 (decided, §12) A call blocks its thread
+### S10 (assumed, §6, §12) A call parks its actor
 
-A call on a file or a socket is a system call that blocks the thread that makes it. A program
-without actors serves one connection at a time.
+A call on a file or a socket parks the actor that makes it, the root actor in a program that
+declares none, a socket waiting under `epoll` and a call on a file on a pool of threads for blocking
+calls (§12, the owner, 2026-10-30, "Readiness I/O, as Tokio"), since every program runs its
+top-level code as the root actor under the scheduler from its first line (§6, the owner,
+2026-11-13, #519, comment 6847932993, Q7, "both not") *(assumed, §6, §12: the reading of that answer
+said back on 2026-11-13, under which §12's "Block the thread" of 2026-10-29 describes the language as it stood
+without actors)*. A program without actors serves one connection at a time (§12, the owner,
+2026-10-30, "One at a time"). A wait for a child, `Command`'s run to its end (S18) and a spawned
+child's wait (S19), parks the actor in the same way, the child's pipes and the descriptor of its
+process waiting under `epoll`, with a bound (S20) or without one, with no thread of the pool for each
+child (§12, the owner, 2026-11-26, issue 661, comment 7189038013, Q14 (a)), so that a child with no
+pipe, or one whose pipes ended, parks its actor to its end. Where the system refuses the descriptor of a
+process to a wait with no bound with `ENOSYS`, as a kernel before Linux 5.3 does, the wait looks at the
+child as S19 says and waits for it after its pipes in `waitpid`, in a job on the pool of threads for
+blocking calls, so that the thread that runs its actor stays free, at the cost of a thread of the pool
+for each such child, on such a system alone; any other failure of the descriptor, `EMFILE` and `ENOMEM`
+among them, ends the wait with the system's error, as it ends a wait with a bound (S20) (§12, the owner,
+2026-11-28, issue 39, comment 7240793758, "Job on the pool (Recommended)"), and the child of `Output()`
+or `Status()` is then killed and waited for, as at a bound that passed *(assumed in §12)*. The cases of
+this rule's wait with no bound, `park-command-status` and `park-spawn-wait`, print as they say on such a
+system too. Retired by the answer of 2026-11-28: the wait in `waitpid` on the thread that runs its actor
+where the system refuses the descriptor to a wait with no bound, a reading of the build. Retired by Q14 (a), for a
+wait with no bound: "and the descriptor of its process too where a bound is set (S20), which the wait
+opens for that bound alone", the build's reading, under which a child with no pipe held the thread that
+runs its actor to its end. A crash of the actor over such a wait closes what the call holds: for S18 its pipes to the
+child, the input's among them, and for S18 and S19 the descriptor of the child's process where the
+wait opened one, S19's pipes staying the `ChildProcess` value's; it leaves the child to run, not
+waited for, as Rust's `Child` that is dropped leaves it, a child that ends after the crash staying in
+the system's table of processes to the end of the program (§12, assumed there). In the child of a
+`fork`, which a program makes in `raw` (R7) and which has no thread of the pool, the calls that wait
+on the pool end at the child's first look at the poller or at its first call handed to the pool,
+whichever comes first, each with its job's result where a thread of the parent's pool ended the call
+before the `fork`, its result stored, and otherwise, a job still running or not taken by a thread among them, with `Other` and the number 125, `ECANCELED`, and the child's first
+call handed after them makes a pool of its own (§12, assumed there).
 
-No case: a case prints what its calls return, and the same output stands for a call that blocks
-and for one that switches; S9's cases `tcp-echo.kz` and `bind-name.kz` connect before they accept, which
-the system completes without the accept.
+Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
+```kurz
+// the top-level code's `Accept` waits for a connection that only an actor makes: it parks the root actor under `epoll`, so that
+// the actor's `Run` runs, connects and parks on its own read, and the byte the top-level code writes after the `Accept` reaches
+// that read (S10); a thread that blocked in the `Accept` would run no actor and wait without end, since `Accept` has no bound.
+// The top-level code's `send` and its call of `Got` each start a chain of their own (U17), so that `Got` is not let in over the
+// parked read: it waits in `Client`'s inbox behind `Run` and reads what the read took
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Client {
+    mut string got = ""
+
+    pub void Run(int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => {
+                got = "connect {e.Kind}"
+                return
+            }
+        }
+
+        mut buffer = Bytes()
+        match stream.Read(mut buffer, 1) {
+            int n => got = "read {n} {Text(buffer)}"
+            IoError e => got = "read {e.Kind}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    c = spawn Client()
+    send c.Run(listener.Port)
+    server = listener.Accept()
+    server.Write("x".Bytes)
+    print(c.Got())
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-write.kz](../corpus/system/park-write.kz)
+```kurz
+// a writer connects, and then writes 32 MiB to a connection that nobody reads while it writes, more than a local connection's
+// buffers hold, so that a write would block: it parks its actor under `epoll` (S10), the top-level code's call of the ticker runs
+// while it waits, and the reads of the top-level code then take every byte, each of which lets the write go on; a thread that blocked
+// in the write would hold the ticker and the reads to the write's bound, 5 seconds by default (S9), and the write would end `TimedOut`
+actor Ticker {
+    pub string Tick() => "ticked"
+}
+
+actor Writer {
+    mut TcpStream? held = null
+    mut string result = "none"
+
+    pub string Connect(int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return "connect {e.Kind}"
+        }
+
+        held = stream
+        return "connected"
+    }
+
+    pub void Run(int total) {
+        stream = held
+        if stream == null {
+            return
+        }
+
+        piece = "0123456789abcdef".Bytes
+        mut chunk = Bytes()
+        while chunk.Count < 65536 {
+            chunk.AddRange(piece)
+        }
+
+        mut written = 0
+        while written < total {
+            stream.Write(chunk) else {
+                IoError e => {
+                    result = "{e.Kind} {e.Code}"
+                    return
+                }
+            }
+
+            written = written + chunk.Count
+        }
+
+        result = "wrote {written}"
+    }
+
+    pub string Result() => result
+}
+
+void | IoError Main() {
+    total = 33554432
+    listener = TcpListener.Bind("127.0.0.1:0")
+    w = spawn Writer()
+    t = spawn Ticker()
+    connected = w.Connect(listener.Port)
+    if connected != "connected" {
+        print(connected)
+        return
+    }
+
+    server = listener.Accept()
+    send w.Run(total)
+    print(t.Tick())
+    mut got = 0
+    while got < total {
+        mut buffer = Bytes()
+        got = got + server.Read(mut buffer, 65536)
+    }
+
+    print("read {got}")
+    print(w.Result())
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-two-readers.kz](../corpus/system/park-two-readers.kz)
+```kurz
+// two actors read a byte each from a connection of their own, and the byte of `b`'s comes first: `b` reads it while `a` still
+// waits, since each read that would block parks its actor under `epoll` (S10), and `a` reads its byte once it comes. The top-level
+// code writes `a`'s byte once `b`'s line stands and prints once both stand, each wait bounded by the 2 seconds the last line holds
+// the run to, so that it prints `true` where each read ended at its byte, and not at its bound of 5 seconds (S9). A thread that
+// blocked in a call on a socket would run no actor at the first `Accept` and wait there without end, since `Accept` has no
+// bound, as `park-accept-first.kz` says
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Journal {
+    mut string lines = ""
+    mut int count = 0
+
+    pub void Add(string line) {
+        lines = "{lines}{line};"
+        count = count + 1
+    }
+
+    pub string Lines() => lines
+
+    pub int Count() => count
+}
+
+// waits until the journal holds `count` lines, or until 2 seconds passed since `start`
+void WaitFor(Journal journal, int count, instant start) {
+    while journal.Count() < count && instant.Now - start < 2s {
+        Environment.Sleep(1ms)
+    }
+}
+
+actor Client(Journal Lines, string Name) {
+    pub void Run(int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => {
+                Lines.Add("{Name} connect {e.Kind}")
+                return
+            }
+        }
+
+        mut buffer = Bytes()
+        match stream.Read(mut buffer, 1) {
+            int n => Lines.Add("{Name} read {Text(buffer)}")
+            IoError e => Lines.Add("{Name} {e.Kind}")
+        }
+    }
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    journal = spawn Journal()
+    a = spawn Client(journal, "a")
+    b = spawn Client(journal, "b")
+    send a.Run(listener.Port)
+    first = listener.Accept()
+    send b.Run(listener.Port)
+    second = listener.Accept()
+    start = instant.Now
+    second.Write("2".Bytes)
+    WaitFor(journal, 1, start)
+    first.Write("1".Bytes)
+    WaitFor(journal, 2, start)
+    print(journal.Lines())
+    print(instant.Now - start < 2s)
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-read-crash.kz](../corpus/system/park-read-crash.kz)
+```kurz
+// `Boom`, a call `Helper` makes in the chain of `Outer`'s message (U17), is let in while `Outer` waits in the poller on its read,
+// and its crash takes the read's wait out of the poller and off the timers and gives both its callers `callee-crashed` (U20):
+// `Caller`, whose policy prints it, and `Helper`, whose policy stops it (U25). The byte written to the connection after it
+// reaches no wait whose block the crash freed, and the scheduler, which has nothing to run during the top-level code's sleep,
+// finds nothing registered with the poller
+actor Helper {
+    pub void Poke(Napper n) {
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper, int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return -1
+        }
+
+        send helper.Poke(this)
+        mut buffer = Bytes()
+        n = stream.Read(mut buffer, 1) else {
+            IoError e => return -2
+        }
+
+        return n
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+actor Caller(Napper N, Helper H) {
+    pub void Go(int port) {
+        print(N.Outer(H, port))
+    }
+
+    pub string Done() => "done"
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    poker = spawn Helper() on crash stop
+    napper = spawn Napper()
+    c = spawn Caller(napper, poker) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    send c.Go(listener.Port)
+    server = listener.Accept()
+    print(c.Done())
+    server.Write("x".Bytes)
+    Environment.Sleep(20ms)
+    print("slept")
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-crash-deadlock.kz](../corpus/system/park-crash-deadlock.kz)
+```kurz
+// `Boom`'s crash takes `Outer`'s wait on its read out of the poller, which `park-read-crash.kz` holds (S10, U20). Then the restart
+// of `Holder` runs its constructor, whose call of `Ask` waits on `Taker`, whose call of `Peek` waits in `Holder`'s inbox for that
+// constructor, a loop that layer 3 does not see, a call the start keeps out closing it (U22, U64), its calls' bounds standing (U42):
+// the top-level code's wait on `Get` finds no actor left to run, no timer pending and nothing registered with the poller, so that it
+// is `deadlock`, at the line of the call kept out (U18, U22), and not a wait in the poller without end.
+// U64's branch of a call kept out alone is the subject; S10, U18 (the top-level code's wait, ended at that call), U20, U22 and U42 it passes through
+actor Helper {
+    pub void Poke(Napper n) {
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper, int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return -1
+        }
+
+        send helper.Poke(this)
+        mut buffer = Bytes()
+        n = stream.Read(mut buffer, 1) else {
+            IoError e => return -2
+        }
+
+        return n
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+actor Caller(Napper N, Helper H) {
+    pub void Go(int port) {
+        print(N.Outer(H, port))
+    }
+
+    pub string Done() => "done"
+}
+
+actor Taker {
+    mut Holder? h = null
+
+    pub void Set(Holder x) {
+        h = x
+    }
+
+    pub int Ask() {
+        x = h
+        if x != null {
+            return vouch x.Peek()
+        }
+
+        return 0
+    }
+}
+
+actor Holder(Taker Other) {
+    int first = Other.Ask()
+
+    pub int Peek() => first
+
+    pub void Fail() {
+        throw "holder fails"
+    }
+
+    pub int Get() => first
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    poker = spawn Helper() on crash stop
+    napper = spawn Napper()
+    c = spawn Caller(napper, poker) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    send c.Go(listener.Port)
+    server = listener.Accept()
+    print(c.Done())
+    server.Write("x".Bytes)
+    t = spawn Taker()
+    h = spawn Holder(t)
+    t.Set(h)
+    send h.Fail()
+    print(h.Get())
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-read-close.kz](../corpus/system/park-read-close.kz)
+```kurz
+// `Shut`, a call of the chain, is let in while `Run` waits in the poller on its read, and its `Close` shuts the socket down, whose
+// event wakes the read: the read in flight ends with the closed handle's error, `EBADF`, 9 (S5), at once and not at its bound of
+// 5 seconds (S9), since the shutdown reaches the poller as any event does (S10). The top-level code prints both lines: its call of
+// `Result`, of a chain of its own, waits in `Helper`'s inbox behind `Poke` (U17), so that the order of the lines rests on no
+// order of the scheduler
+actor Helper {
+    mut string result = "none"
+
+    pub void Poke(Holder h) {
+        result = "shut {h.Shut()}"
+    }
+
+    pub string Result() => result
+}
+
+actor Holder {
+    mut TcpStream? held = null
+
+    pub string Run(Helper helper, int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return "connect {e.Kind}"
+        }
+
+        held = stream
+        send helper.Poke(this)
+        start = instant.Now
+        mut buffer = Bytes()
+        got = match stream.Read(mut buffer, 1) {
+            int n => "read {n}"
+            IoError e => "{e.Kind} {e.Code}"
+        }
+
+        return "{got} {instant.Now - start < 2s}"
+    }
+
+    pub int Shut() {
+        s = held
+        if s == null {
+            return 0
+        }
+
+        s.Close() else {
+            IoError e => return -e.Code
+        }
+
+        return 1
+    }
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    helper = spawn Helper()
+    h = spawn Holder()
+    print(h.Run(helper, listener.Port))
+    print(helper.Result())
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [tests/advance-read-bound.kz](../corpus/tests/advance-read-bound.kz)
+```kurz
+// the client's read of a connection that sends nothing waits in the poller with its bound of an hour among the runtime's timers,
+// so that the `advance` of an hour passes it and the read ends with `TimedOut` and the number 11 at the scheduler's turn after it,
+// in milliseconds (Y10, S10, S9); a read that blocked in the kernel would wait the hour out. The test's calls are of its chain,
+// which the client's waiting activation lets in (U17), so that the loop reads "reading" once the read waits, and the `advance`
+// comes after the read's bound stands among the timers
+actor Client {
+    mut string got = "none"
+
+    pub void Run(int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => {
+                got = "connect {e.Kind}"
+                return
+            }
+        }
+
+        stream.SetReadTimeout(1h) else {
+            IoError e => {
+                got = "bound {e.Kind}"
+                return
+            }
+        }
+
+        got = "reading"
+        mut buffer = Bytes()
+        match stream.Read(mut buffer, 1) {
+            int n => got = "read {n}"
+            IoError e => got = "{e.Kind} {e.Code}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+test "a read's bound of an hour passes at the advance" {
+    match TcpListener.Bind("127.0.0.1:0") {
+        TcpListener listener => {
+            c = spawn Client()
+            send c.Run(listener.Port)
+            match listener.Accept() {
+                TcpStream server => {
+                    while c.Got() != "reading" {
+                        Environment.Sleep(1ms)
+                    }
+
+                    advance 1h
+                    check c.Got() == "TimedOut 11"
+                    server.Close() else {
+                        IoError e => print(e)
+                    }
+                }
+                IoError e => print(e)
+            }
+        }
+        IoError e => print(e)
+    }
+}
+```
+
+Case: [system/park-read-write.kz](../corpus/system/park-read-write.kz)
+```kurz
+// a read waits in the poller on a connection that sends nothing, and a write of the same connection, made by a call of the read's
+// chain that the parked read lets in (U17), waits there too, for room in buffers nobody reads: each wait keeps its own direction's
+// interest in the descriptor's one registration (S10), so that the write goes on as the top-level code reads and the read takes the
+// byte the top-level code writes after it, at once and not at its bound of 5 seconds (S9); a registration that took the write's
+// interest in place of the read's would leave the read to end `TimedOut` at that bound
+actor Helper {
+    pub void Poke(Duplex d, int total) {
+        d.Write(total)
+    }
+}
+
+actor Duplex {
+    mut TcpStream? held = null
+    mut string wrote = "none"
+    mut string read = "none"
+
+    pub string Connect(int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return "connect {e.Kind}"
+        }
+
+        held = stream
+        return "connected"
+    }
+
+    pub void Read(Helper helper, int total) {
+        stream = held
+        if stream == null {
+            return
+        }
+
+        send helper.Poke(this, total)
+        mut buffer = Bytes()
+        read = match stream.Read(mut buffer, 1) {
+            int n => "read {n}"
+            IoError e => "{e.Kind} {e.Code}"
+        }
+    }
+
+    pub void Write(int total) {
+        stream = held
+        if stream == null {
+            return
+        }
+
+        piece = "0123456789abcdef".Bytes
+        mut chunk = Bytes()
+        while chunk.Count < 65536 {
+            chunk.AddRange(piece)
+        }
+
+        mut written = 0
+        while written < total {
+            stream.Write(chunk) else {
+                IoError e => {
+                    wrote = "{e.Kind} {e.Code}"
+                    return
+                }
+            }
+
+            written = written + chunk.Count
+        }
+
+        wrote = "wrote {written}"
+    }
+
+    pub string Result() => "{wrote}, {read}"
+}
+
+void | IoError Main() {
+    total = 33554432
+    listener = TcpListener.Bind("127.0.0.1:0")
+    d = spawn Duplex()
+    h = spawn Helper()
+    connected = d.Connect(listener.Port)
+    if connected != "connected" {
+        print(connected)
+        return
+    }
+
+    server = listener.Accept()
+    send d.Read(h, total)
+    mut got = 0
+    while got < total {
+        mut buffer = Bytes()
+        got = got + server.Read(mut buffer, 65536)
+    }
+
+    server.Write("x".Bytes)
+    print(d.Result())
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-two-accepts.kz](../corpus/system/park-two-accepts.kz)
+```kurz
+// two `Accept`s of one listener wait in the poller at once, the second made by a call of the first's chain that the first lets in
+// (U17), and an actor connects twice once both wait: each wait keeps its place among the descriptor's waits (S10), so that the
+// connections' event wakes both and each takes a connection; a registration that took the second wait in place of the first
+// would leave the first waiting without end, since `Accept` has no bound
+actor Connector {
+    mut TcpStream? first = null
+    mut TcpStream? second = null
+
+    pub void Go(int port) {
+        a = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return
+        }
+
+        first = a
+        b = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return
+        }
+
+        second = b
+    }
+}
+
+actor Helper {
+    pub void Poke(Gate g) {
+        g.Second()
+    }
+}
+
+actor Gate {
+    mut TcpListener? held = null
+    mut Connector? connector = null
+    mut int accepted = 0
+
+    pub int Open(Connector c) {
+        listener = TcpListener.Bind("127.0.0.1:0") else {
+            IoError e => return -1
+        }
+
+        held = listener
+        connector = c
+        return listener.Port
+    }
+
+    pub void First(Helper helper) {
+        listener = held
+        if listener == null {
+            return
+        }
+
+        send helper.Poke(this)
+        stream = listener.Accept() else {
+            IoError e => return
+        }
+
+        accepted = accepted + 1
+        stream.Close() else {
+            IoError e => return
+        }
+    }
+
+    pub void Second() {
+        listener = held
+        if listener == null {
+            return
+        }
+
+        connecting = connector
+        if connecting == null {
+            return
+        }
+
+        send connecting.Go(listener.Port)
+        stream = listener.Accept() else {
+            IoError e => return
+        }
+
+        accepted = accepted + 1
+        stream.Close() else {
+            IoError e => return
+        }
+    }
+
+    pub string Count() => "accepted {accepted}"
+}
+
+dialer = spawn Connector()
+poker = spawn Helper()
+gate = spawn Gate()
+if gate.Open(dialer) < 0 {
+    print("no listener")
+} else {
+    send gate.First(poker)
+    print(gate.Count())
+}
+```
+
+Case: [system/park-busy-scheduler.kz](../corpus/system/park-busy-scheduler.kz)
+```kurz
+// a read that waits in the poller beside an actor that never runs out of work: at each of its turns `Spinner` sends itself the
+// next, so that the one thread's scheduler always has an actor to run and never waits in the poller, and it reads the poller with
+// no wait every so many turns (S10), so that the connect, the `Accept` and the byte the top-level code writes each reach their
+// wait; a scheduler that read the poller only once it had nothing to run would run `Spinner` without end. The end of the read
+// stops `Spinner`, and the top-level code's call of `Got` waits in `Client`'s inbox behind `Run` (U17)
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Spinner {
+    mut bool stopped = false
+
+    pub void Spin() {
+        if !stopped {
+            send this.Spin()
+        }
+    }
+
+    pub void Stop() {
+        stopped = true
+    }
+}
+
+actor Client {
+    mut string got = ""
+
+    pub void Run(int port, Spinner s) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => {
+                got = "connect {e.Kind}"
+                send s.Stop()
+                return
+            }
+        }
+
+        mut buffer = Bytes()
+        match stream.Read(mut buffer, 1) {
+            int n => got = "read {n} {Text(buffer)}"
+            IoError e => got = "read {e.Kind}"
+        }
+
+        send s.Stop()
+    }
+
+    pub string Got() => got
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    s = spawn Spinner()
+    send s.Spin()
+    c = spawn Client()
+    send c.Run(listener.Port, s)
+    server = listener.Accept()
+    server.Write("x".Bytes)
+    print(c.Got())
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-file-fifo.kz](../corpus/system/park-file-fifo.kz)
+```kurz
+// `Reader`'s opening of a FIFO blocks until a writer opens it, and the call runs on the pool of threads for blocking calls while
+// `Reader` parks (S10), so that the one thread runs `Ticker` meanwhile and the top-level code goes on to open the FIFO to write,
+// which lets the opening to read end; the read of the byte parks the same way. A runtime that made the call on the thread that
+// runs every actor would wait in it without end, since no writer could open the FIFO
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Ticker {
+    pub string Tick() => "tick"
+}
+
+actor Reader {
+    mut string got = ""
+
+    pub void Read() {
+        f = File.Open("park-file-fifo") else {
+            IoError e => {
+                got = "open {e.Kind}"
+                return
+            }
+        }
+
+        mut buffer = Bytes()
+        match f.Read(mut buffer, 1) {
+            int n => got = "read {Text(buffer)}"
+            IoError e => got = "read {e.Kind}"
+        }
+
+        f.Close() else {
+            IoError e => got = "close {e.Kind}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+void | IoError | ExitError Main() {
+    if File.Exists("park-file-fifo") {
+        File.Delete("park-file-fifo")
+    }
+
+    Command.New("mkfifo").Arg("park-file-fifo").Status()
+    r = spawn Reader()
+    t = spawn Ticker()
+    send r.Read()
+    print(t.Tick())
+    w = File.Create("park-file-fifo")
+    w.Write("x".Bytes)
+    w.Close()
+    print(r.Got())
+    print("done")
+    File.Delete("park-file-fifo")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/park-file-crash.kz](../corpus/system/park-file-crash.kz)
+```kurz
+// `Boom`, a call `Helper` makes in the chain of `Outer`'s message (U17), is let in while `Outer` waits on the pool of threads for
+// blocking calls for its opening of a FIFO, and its crash drops the job and gives both its callers `callee-crashed` (U20): `Caller`,
+// whose policy prints it, and `Helper`, whose policy stops it (U25). The opening ends once the top-level code opens the FIFO to
+// write, on a thread of the pool, with no wait left to wake, and `Reader`'s read of a file on the pool after it reads its byte.
+// S10 alone is the subject, the job of a call whose actor fell dropped; U17, U20 and U25 it passes through
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Helper {
+    pub void Poke(Napper n) {
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper) {
+        send helper.Poke(this)
+        f = File.Open("park-file-crash") else {
+            IoError e => return -1
+        }
+
+        f.Close() else {
+            IoError e => return -2
+        }
+
+        return 1
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+actor Caller(Napper N, Helper H) {
+    pub void Go() {
+        print(N.Outer(H))
+    }
+
+    pub string Done() => "done"
+}
+
+actor Reader {
+    pub string Read() {
+        f = File.Open("park-file-crash.txt") else {
+            IoError e => return "open {e.Kind}"
+        }
+
+        mut buffer = Bytes()
+        n = f.Read(mut buffer, 1) else {
+            IoError e => return "read {e.Kind}"
+        }
+
+        return "read {n} {Text(buffer)}"
+    }
+}
+
+void | IoError | ExitError Main() {
+    k = File.Create("park-file-crash.txt")
+    k.Write("k".Bytes)
+    k.Close()
+    Command.New("mkfifo").Arg("park-file-crash").Status()
+    poker = spawn Helper() on crash stop
+    napper = spawn Napper()
+    c = spawn Caller(napper, poker) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    send c.Go()
+    print(c.Done())
+    w = File.Create("park-file-crash")
+    w.Close()
+    r = spawn Reader()
+    print(r.Read())
+    File.Delete("park-file-crash")
+    File.Delete("park-file-crash.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/park-command-fifo.kz](../corpus/system/park-command-fifo.kz)
+```kurz
+// `Runner` waits for a child, `cat` of a FIFO, which ends only once a writer opens the FIFO and closes it, and the wait for the
+// child and its output parks `Runner` in the poller (S10), so that the one thread runs
+// `Ticker` meanwhile and the top-level code goes on to write the FIFO. A runtime that waited for the child on the thread that runs
+// every actor would wait without end, since nothing could open the FIFO to write
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Ticker {
+    pub string Tick() => "tick"
+}
+
+actor Runner {
+    mut string got = ""
+
+    pub void Run() {
+        match Command.New("cat").Arg("park-command-fifo").Output() {
+            ProcessOutput o => got = "out {Text(o.Stdout)}"
+            IoError e => got = "run {e.Kind}"
+            ExitError e => got = "exit {e}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+void | IoError | ExitError Main() {
+    Command.New("mkfifo").Arg("park-command-fifo").Status()
+    r = spawn Runner()
+    t = spawn Ticker()
+    send r.Run()
+    print(t.Tick())
+    w = File.Create("park-command-fifo")
+    w.Write("x".Bytes)
+    w.Close()
+    print(r.Got())
+    File.Delete("park-command-fifo")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/park-command-status.kz](../corpus/system/park-command-status.kz)
+```kurz
+// `Runner` waits with no bound for a child that takes the program's three streams, so that no pipe of the child waits, `sh`
+// reading a FIFO, which ends only once a writer opens the FIFO and closes it, and the wait parks `Runner` in the poller on the
+// descriptor of the child's process (S10), so that the one thread runs `Ticker` meanwhile and the top-level code goes on to write
+// the FIFO. A runtime that waited for such a child in `waitpid` on the thread that runs every actor would wait without end, since
+// nothing could open the FIFO to write. The output holds where the system gives the descriptor of the child's process
+// (`pidfd_open`, Linux 5.3 and on), and where it refuses it with `ENOSYS`, the wait then a job on the pool of threads for blocking
+// calls, which leaves the one thread free (S10; the owner, 2026-11-28, issue 39, comment 7240793758); any other failure of the
+// descriptor ends the wait with the system's error, where this output does not hold. S10 alone is the subject, the
+// wait for a child with no pipe and no bound in the poller; S18 and U18 it passes through
+void | IoError | ExitError Reads() {
+    Command.New("sh").Arg("-c").Arg("cat park-command-status > /dev/null").Status()
+}
+
+actor Ticker {
+    pub string Tick() => "tick"
+}
+
+actor Runner {
+    mut string got = ""
+
+    pub void Run() {
+        got = "ended"
+        Reads() else {
+            IoError e => got = "run {e.Kind}"
+            ExitError e => got = "exit {e}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+void | IoError | ExitError Main() {
+    Command.New("mkfifo").Arg("park-command-status").Status()
+    r = spawn Runner()
+    t = spawn Ticker()
+    send r.Run()
+    print(t.Tick())
+    w = File.Create("park-command-status")
+    w.Write("x".Bytes)
+    w.Close()
+    print(r.Got())
+    File.Delete("park-command-status")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/park-spawn-wait.kz](../corpus/system/park-spawn-wait.kz)
+```kurz
+// `Runner` spawns a child that takes the program's three streams, so that no pipe of the child waits, `sh` reading a FIFO, which
+// ends only once a writer opens the FIFO and closes it, and its wait for the child with no bound parks `Runner` in the poller on
+// the descriptor of the child's process (S10), so that the one thread runs `Ticker` meanwhile and the top-level code goes on to
+// write the FIFO. A runtime that waited for such a child in `waitpid` on the thread that runs every actor would wait without end,
+// since nothing could open the FIFO to write. The output holds where the system gives the descriptor of the child's process
+// (`pidfd_open`, Linux 5.3 and on), and where it refuses it with `ENOSYS`, the wait then a job on the pool of threads for blocking
+// calls, which leaves the one thread free (S10; the owner, 2026-11-28, issue 39, comment 7240793758); any other failure of the
+// descriptor ends the wait with the system's error, where this output does not hold. S10 alone is the subject, the
+// wait for a spawned child with no pipe and no bound in the poller; S19 and U18 it passes through
+void | IoError | ExitError Reads() {
+    child = Command.New("sh").Arg("-c").Arg("cat park-spawn-wait > /dev/null").Spawn()
+    child.Wait()
+}
+
+actor Ticker {
+    pub string Tick() => "tick"
+}
+
+actor Runner {
+    mut string got = ""
+
+    pub void Run() {
+        got = "ended"
+        Reads() else {
+            IoError e => got = "run {e.Kind}"
+            ExitError e => got = "exit {e}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+void | IoError | ExitError Main() {
+    Command.New("mkfifo").Arg("park-spawn-wait").Status()
+    r = spawn Runner()
+    t = spawn Ticker()
+    send r.Run()
+    print(t.Tick())
+    w = File.Create("park-spawn-wait")
+    w.Write("x".Bytes)
+    w.Close()
+    print(r.Got())
+    File.Delete("park-spawn-wait")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/park-command-crash.kz](../corpus/system/park-command-crash.kz)
+```kurz
+// `Boom`, a call `Helper` makes in the chain of `Outer`'s message (U17), is let in while `Outer` waits in the poller for a child,
+// `cat` of a FIFO, and its output, and its crash takes those waits out of the poller and gives both its callers `callee-crashed`
+// (U20): `Caller`, whose policy prints it, and `Helper`, whose policy stops it (U25). The child ends once the top-level code opens
+// the FIFO to write, with no wait left to wake, and `Runner`'s wait for a child of its own after it gives that child's output.
+// S10 alone is the subject, the waits for a child taken out of the poller at a fall; S18, U17, U20 and U25 it passes through
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Helper {
+    pub void Poke(Napper n) {
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper) {
+        send helper.Poke(this)
+        o = Command.New("cat").Arg("park-command-crash").Output() else {
+            IoError e => return -1
+            ExitError e => return -2
+        }
+
+        return o.Stdout.Count
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+actor Caller(Napper N, Helper H) {
+    pub void Go() {
+        print(N.Outer(H))
+    }
+
+    pub string Done() => "done"
+}
+
+actor Runner {
+    pub string Run() {
+        o = Command.New("printf").Arg("y").Output() else {
+            IoError e => return "run {e.Kind}"
+            ExitError e => return "exit {e}"
+        }
+
+        return "out {Text(o.Stdout)}"
+    }
+}
+
+void | IoError | ExitError Main() {
+    Command.New("mkfifo").Arg("park-command-crash").Status()
+    poker = spawn Helper() on crash stop
+    napper = spawn Napper()
+    c = spawn Caller(napper, poker) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    send c.Go()
+    print(c.Done())
+    w = File.Create("park-command-crash")
+    w.Close()
+    r = spawn Runner()
+    print(r.Run())
+    File.Delete("park-command-crash")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/park-command-pipes.kz](../corpus/system/park-command-pipes.kz)
+```kurz
+// `Boom`, a call `Helper` makes in the chain of `Outer`'s message (U17), is let in while `Outer` waits in the poller for a child,
+// `cat` of a FIFO, and its output, and its crash closes the two pipes the call holds to the child (S10): the count of the process's
+// open descriptors, which the system lists in `/proc/self/fd`, is the same once the crash is over as before it. A crash that left the
+// pipes open would leave two more. `Runner`'s wait for a child of its own and its read of a file make the poller and the pool of
+// threads for blocking calls before the first count, so that neither is counted once only, and the top-level code opens the FIFO to
+// write once the crash is over, so that the child ends. S10 alone is the subject, the fall of a wait for a child; S18, U17, U20 and
+// U25 it passes through
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Helper {
+    pub void Poke(Napper n) {
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper) {
+        send helper.Poke(this)
+        o = Command.New("cat").Arg("park-command-pipes").Output() else {
+            IoError e => return -1
+            ExitError e => return -2
+        }
+
+        return o.Stdout.Count
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+actor Caller(Napper N, Helper H) {
+    pub void Go() {
+        print(N.Outer(H))
+    }
+
+    pub string Done() => "done"
+}
+
+actor Runner {
+    pub string Run() {
+        o = Command.New("printf").Arg("y").Output() else {
+            IoError e => return "run {e.Kind}"
+            ExitError e => return "exit {e}"
+        }
+
+        bytes = File.ReadAll("park-command-pipes.txt") else {
+            IoError e => return "read {e.Kind}"
+        }
+
+        return "out {Text(o.Stdout)} {Text(bytes)}"
+    }
+}
+
+void | IoError | ExitError Main() {
+    k = File.Create("park-command-pipes.txt")
+    k.Write("k".Bytes)
+    k.Close()
+    Command.New("mkfifo").Arg("park-command-pipes").Status()
+    runner = spawn Runner()
+    print(runner.Run())
+    before = Directory.List("/proc/self/fd").Count
+    poker = spawn Helper() on crash stop
+    napper = spawn Napper()
+    c = spawn Caller(napper, poker) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    send c.Go()
+    print(c.Done())
+    w = File.Create("park-command-pipes")
+    w.Close()
+    print(Directory.List("/proc/self/fd").Count - before)
+    File.Delete("park-command-pipes")
+    File.Delete("park-command-pipes.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+No case: for a fall over a job whose end the scheduler took, which gives the job back and closes the
+descriptor its opening gave (S10), since such a case rests on a margin of time that no rule fixes, the
+job's end taken between a writer's opening of the file and the crash; the program stands in
+`FileTests.A_fall_over_a_job_whose_end_the_scheduler_took_gives_the_job_back_at_the_fall`.
+
+Case: [system/park-file-fork-wait.kz](../corpus/system/park-file-fork-wait.kz)
+```kurz
+// `Opener`'s opening of a FIFO runs on the pool of threads for blocking calls (S10) and waits for a writer, and the top-level code
+// forks while it waits. The child of a `fork` drops the pool, whose threads it has none of, and the opening's wait in the child
+// ends with `Other` and the number 125, `ECANCELED`, so that the child's call of `Got`, queued behind it, gets its answer; a child
+// that kept the wait would wait without end, the wait counted among the registrations of the poller, which raises no `deadlock`
+// (U18). The parent waits for the child, then opens the FIFO to write, so that its own opening ends. The top-level code forks once
+// the opening has reached the pool, which it reads and does not wait for: it sleeps 1 ms at a time, each sleep a wait that runs
+// `Opener` on the one thread the header's `// threads: 1` gives, until the process holds more descriptors past the three standard
+// ones than before the `send`. The opening's hand adds the pool's `eventfd`, and the poller it is armed in where no earlier call
+// made it, and queues the job before `Opener` parks, and only then does the top-level code run again; a `fork` before the hand would leave the child's
+// opening waiting for a writer to the limit of the run. S10 alone is the subject, the waits on the pool in the child of a `fork`; R7
+// and U18 it passes through
+extern "C" {
+    int fork()
+    int waitpid(int pid, int* status, int options)
+    int fcntl(int fd, int cmd, ...)
+    void _exit(int code)
+}
+
+// The descriptors from 3 to 63 that `fcntl` finds open.
+int Held() {
+    mut int held = 0
+    raw {
+        mut int fd = 3
+        while fd < 64 {
+            if fcntl(fd, 1) >= 0 {
+                held = held + 1
+            }
+
+            fd = fd + 1
+        }
+    }
+
+    return held
+}
+
+actor Opener {
+    mut string got = "none"
+
+    pub void Open() {
+        f = File.Open("park-file-fork-wait") else {
+            IoError e => {
+                got = "open {e.Kind} {e.Code}"
+                return
+            }
+        }
+
+        got = "open"
+        f.Close() else {
+            IoError e => got = "close {e.Kind}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+void | IoError | ExitError Main() {
+    Command.New("mkfifo").Arg("park-file-fork-wait").Status()
+    o = spawn Opener()
+    before = Held()
+    send o.Open()
+    // to a bound of 10 seconds that no run meets
+    mut int sleeps = 0
+    while Held() == before && sleeps < 10000 {
+        Environment.Sleep(1ms)
+        sleeps = sleeps + 1
+    }
+
+    if Held() == before {
+        print("no hand of the opening")
+        return
+    }
+
+    mut int child = 0
+    raw {
+        child = fork()
+    }
+
+    // a fork that failed ends the case before the writer, so that no `waitpid` takes a pid below 0
+    if child < 0 {
+        print("fork failed")
+        return
+    }
+
+    if child == 0 {
+        print("child {o.Got()}")
+        raw {
+            _exit(0)
+        }
+    }
+
+    raw {
+        waitpid(child, null, 0)
+    }
+
+    w = File.Create("park-file-fork-wait")
+    w.Close()
+    print("parent {o.Got()}")
+    File.Delete("park-file-fork-wait")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/park-file-fork.kz](../corpus/system/park-file-fork.kz)
+```kurz
+// `Filer`'s read of a file runs on the pool of threads for blocking calls (S10), so that the scheduler takes the events of the
+// pool's `eventfd`. The child of a `fork` drops the pool and its `eventfd`, whose number its accepted connection then takes, and
+// the child's read of that connection waits in the poller of its own: the event of the connection reaches the read, and not the
+// pool the child does not have. The child writes `w` before its read, and the parent writes its byte 0.2 seconds after it reads
+// `w`, so that the read waits for the byte. What this case's output holds is that the child's read gets its byte after the
+// `fork`; a read whose event the pool's drain took would get it too, at its bound of 5 seconds, where the read looks at its
+// descriptor once more, so that the read's end as its byte comes is a bound of time, which `FileTests` holds and this case does not
+extern "C" {
+    int fork()
+    int waitpid(int pid, int* status, int options)
+    int usleep(int microseconds)
+    void _exit(int code)
+}
+
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Filer {
+    pub string Read() {
+        f = File.Open("park-file-fork.txt") else {
+            IoError e => return "open {e.Kind}"
+        }
+
+        mut buffer = Bytes()
+        n = f.Read(mut buffer, 8) else {
+            IoError e => return "read {e.Kind}"
+        }
+
+        f.Close() else {
+            IoError e => return "close {e.Kind}"
+        }
+
+        return "file {n} {Text(buffer)}"
+    }
+}
+
+void | IoError Main() {
+    k = File.Create("park-file-fork.txt")
+    k.Write("f".Bytes)
+    k.Close()
+    listener = TcpListener.Bind("127.0.0.1:0")
+    port = listener.Port
+    a = spawn Filer()
+    print(a.Read())
+    mut int child = 0
+    raw {
+        child = fork()
+    }
+
+    // a fork that failed ends the case before the client, so that no `waitpid` takes a pid below 0
+    if child < 0 {
+        print("fork failed")
+        return
+    }
+
+    if child == 0 {
+        conn = listener.Accept() else {
+            IoError e => {
+                print("child accept {e.Kind}")
+                raw {
+                    _exit(1)
+                }
+
+                return
+            }
+        }
+
+        conn.Write("w".Bytes) else {
+            IoError e => {
+                print("child write {e.Kind}")
+                raw {
+                    _exit(1)
+                }
+
+                return
+            }
+        }
+
+        mut buffer = Bytes()
+        match conn.Read(mut buffer, 1) {
+            int n => print("child read {Text(buffer)}")
+            IoError e => print("child read {e.Kind}")
+        }
+
+        raw {
+            _exit(0)
+        }
+    }
+
+    stream = TcpStream.Connect("127.0.0.1:{port}")
+    mut ready = Bytes()
+    match stream.Read(mut ready, 1) {
+        int n => print("parent got {Text(ready)}")
+        IoError e => print("parent read {e.Kind}")
+    }
+
+    raw {
+        usleep(200000)
+    }
+
+    stream.Write("r".Bytes)
+    raw {
+        waitpid(child, null, 0)
+    }
+
+    print("parent done")
+    File.Delete("park-file-fork.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-file-fork-done.kz](../corpus/system/park-file-fork-done.kz)
+```kurz
+// `Reader`'s opening of a FIFO runs on the pool of threads for blocking calls (S10) and waits for a writer, and `Forker`, whose
+// message runs while that opening waits, holds the thread that runs every actor, which the header's `// threads: 1` makes one, from
+// its start to its `fork`. The top-level code sends `Read` before it calls `Fork`, and one thread runs the ready actors first in,
+// first out (U35), so that `Reader`'s message hands its opening to the pool before `Forker`'s message starts. `Forker` opens the
+// FIFO to write with a call of the C library that does not block, which fails with `ENXIO` while no reader holds the FIFO open and
+// is retried every 1 ms to a bound of 10 seconds that no run meets, so that it opens once the pool's thread has opened the FIFO to
+// read; it writes two bytes into it and closes it, and reads the job's end with no wait of the scheduler, then forks. The opening's
+// job cannot end before `Forker`'s message starts, since no other writer opens the FIFO, and no turn of the scheduler runs while
+// `Forker` holds the thread, so that the job has ended and the scheduler has not taken its end at the `fork`, an order the FIFO's
+// opening holds. It reads the end from the descriptors the process opened since the top-level code read the open ones before its
+// `send`, so that no descriptor the process held at its start counts: in the build these are the pool's `eventfd` and the poller,
+// which the hand of the job makes and arms, since the top-level code makes the FIFO with the C library's `mkfifo` and no call before
+// that read makes either, and the FIFO's, which the opening makes, a detail of the build that no rule fixes. The pool's thread
+// signals the `eventfd` once it has put the opening's result in the job and the job among the jobs done, so that the `eventfd` and
+// the poller turn readable then and stay so while no turn of the scheduler reads them, and the FIFO holds the two bytes; every new
+// descriptor readable is the job's end, read and not waited for. The child of a `fork` drops the pool and ends the waits on it, and
+// the opening the parent's thread ended keeps its descriptor in the child, which then reads the FIFO through a pool of its own; a
+// child that ended that wait with `Other` and the number 125, `ECANCELED`, as a job no thread of the pool ended before the `fork`,
+// would print `child open Other 125`. The child's descriptor is the parent's, and the child's read of one byte fills the read buffer
+// of its `File` with one read of the system, which takes the FIFO's two bytes (S3), so that it gives `f`, and the parent, which waits
+// for the child, reads the end of the FIFO, which no writer holds open. S10 alone is the subject, the waits on the pool in the child
+// of a `fork` whose jobs the parent's threads ended; R7, S3, U17 and U35 it passes through
+extern "C" {
+    int fork()
+    int waitpid(int pid, int* status, int options)
+    int fcntl(int fd, int cmd, ...)
+    int poll(void* fds, ulong count, int timeout)
+    int usleep(int microseconds)
+    int open(byte* path, int mode, ...)
+    long write(int fd, byte* bytes, long count)
+    int close(int fd)
+    int mkfifo(byte* path, int mode)
+    int* __errno_location()
+    void _exit(int code)
+}
+
+// The descriptors from 3 to 63 that `fcntl` finds open, one bit of the `ulong` each.
+ulong Held() {
+    mut ulong held = 0UL
+    raw {
+        mut int fd = 3
+        while fd < 64 {
+            if fcntl(fd, 1) >= 0 {
+                held = held | 1UL << fd
+            }
+
+            fd = fd + 1
+        }
+    }
+
+    return held
+}
+
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Reader {
+    mut string got = "none"
+
+    pub void Read() {
+        f = File.Open("park-file-fork-done") else {
+            IoError e => {
+                got = "open {e.Kind} {e.Code}"
+                return
+            }
+        }
+
+        mut buffer = Bytes()
+        n = f.Read(mut buffer, 1) else {
+            IoError e => {
+                got = "read {e.Kind}"
+                return
+            }
+        }
+
+        got = "read {n}:{Text(buffer)}"
+        f.Close() else {
+            IoError e => got = "close {e.Kind}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+actor Forker {
+    pub string Fork(Reader r, ulong before) {
+        path = "park-file-fork-done\0"
+        bytes = "fg"
+        mut long written = 0
+        mut int child = 0
+        mut int ended = 0
+        raw {
+            // the FIFO opened to write and not to block (`O_WRONLY | O_NONBLOCK`, 2049), which fails with `ENXIO`, 6, while no
+            // reader holds it open: retried every 1 ms, to the bound of 10 seconds of the loop on the descriptors, so that it opens
+            // once the pool's thread has opened the FIFO to read; the two bytes written and the descriptor closed, so that the FIFO
+            // holds them and no writer holds it open
+            mut int w = open(path.Pointer, 2049)
+            mut int waits = 0
+            while w < 0 && *__errno_location() == 6 && waits < 10000 {
+                usleep(1000)
+                waits = waits + 1
+                w = open(path.Pointer, 2049)
+            }
+
+            if w >= 0 {
+                written = write(w, bytes.Pointer, 2)
+                close(w)
+            }
+        }
+
+        // an opening or a write that failed ends the case before the `fork`, an opening of `Reader`'s that still waits on the FIFO
+        // dropped with the process at the end of the top-level code (U13)
+        if written != 2 {
+            return "no write to the FIFO"
+        }
+
+        raw {
+            // each descriptor from 3 to 63 that `fcntl` finds open and `before` does not hold asked whether it is readable
+            // (`POLLIN`, at once), every 1 ms, to a bound of 10 seconds that no run meets
+            p = List<byte>.Allocate(8)
+            mut int tries = 0
+            while ended == 0 && tries < 10000 {
+                mut int opened = 0
+                mut int ready = 0
+                mut int fd = 3
+                while fd < 64 {
+                    if ((before >> fd) & 1UL) == 0UL && fcntl(fd, 1) >= 0 {
+                        opened = opened + 1
+                        *Ptr<int>(p) = fd
+                        *Ptr<int>(p + 4) = 1
+                        ready = ready + poll(Ptr<void>(p), 1, 0)
+                    }
+
+                    fd = fd + 1
+                }
+
+                if opened > 0 && ready == opened {
+                    ended = 1
+                } else {
+                    usleep(1000)
+                    tries = tries + 1
+                }
+            }
+        }
+
+        // an opening whose job did not end within the bound ends the case before the `fork`
+        if ended == 0 {
+            return "no end of the opening"
+        }
+
+        raw {
+            child = fork()
+        }
+
+        // a fork that failed ends the case before the wait, so that no `waitpid` takes a pid less than 0
+        if child < 0 {
+            return "fork failed"
+        }
+
+        if child == 0 {
+            print("child {r.Got()}")
+            raw {
+                _exit(0)
+            }
+        }
+
+        raw {
+            waitpid(child, null, 0)
+        }
+
+        return "parent {r.Got()}"
+    }
+}
+
+void | IoError Main() {
+    name = "park-file-fork-done\0"
+    mut int made = -1
+    raw {
+        // the FIFO made by the C library (`mkfifo`, the mode 0644, 420), a call that makes neither the pool nor the poller
+        made = mkfifo(name.Pointer, 420)
+    }
+
+    // a FIFO the system did not make ends the case before the `send`, its line naming the setup that failed
+    if made != 0 {
+        print("no FIFO made")
+        return
+    }
+
+    r = spawn Reader()
+    f = spawn Forker()
+    before = Held()
+    send r.Read()
+    print(f.Fork(r, before))
+    File.Delete("park-file-fork-done")
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-file-close.kz](../corpus/system/park-file-close.kz)
+
+Case: [system/park-file-missing.kz](../corpus/system/park-file-missing.kz)
 
 ### S11 (decided, §12) Not on Windows
 
 In a build for Windows, a call of this chapter is `not supported`, and the runtime of Windows gives
-none of these calls, and so are `args`, `Environment.Args()`, `Environment.Variable`, `timestamp.Now`
+none of these calls, but for `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build it for
+Windows"), and so are `args`, `Environment.Args()`, `Environment.Variable`, `timestamp.Now`
 and `File.Modified` (S13 to S15; §12, assumed), `instant.Now` and `t.Elapsed` (S25; §12, the owner,
-2026-11-04, the monotonic clock, Q6 (a)), and a `Command`'s calls, `Stdin` and `Environment.Exit`
-(S17 to S23; §12, assumed), and a log call (P6; §12, the owner, 2026-11-05, L2). A build for any other target whose runtime lacks them says `not supported` at the
+2026-11-04, the monotonic clock, Q6 (a)), and a `Command`'s calls and `Stdin` (S17 to S22; §12,
+assumed), and a log call (P6; §12, the owner, 2026-11-05, L2). A build for any other target whose runtime lacks them says `not supported` at the
 call as well, as the record says of a call of the program that reaches a function a target's runtime
 lacks (§2, §12, the owner, 2026-10-30).
 
@@ -1706,7 +3681,13 @@ shortest"). *(assumed, §13: `Directory` among the file functions; such a call c
 the function; of two paths of one length, the one that stands first where the two part, the call
 written first in that function, or, at one call through an interface or a function value, the
 implementer, or the function the function value holds, whose file comes first in the order of the file
-paths (§4) and, in one file, whose line and then whose column come first)* Whether a `send` to an actor puts the sender's package on the path stands open (§14).
+paths (§4) and, in one file, whose line and then whose column come first)* A `send` to an actor puts the
+sender's package on the path (§13, the owner, 2026-11-13, #519, comment 6847932993, Q23, "Yes
+(Recommended)"): it counts as a call of the receiving actor's method on the sender's path, read when the
+program is built, so that a refusal stays the compile error of its grant, `files-not-allowed`, `network-not-allowed`,
+`env-not-allowed` or `run-not-allowed`, the last two by their grants (§13, the owner, 2026-10-30, "`allow env`, as
+Deno", and 2026-11-01, "allow run"), and no message carries anything at run time (§13, the owner,
+2026-11-13, #519, comment 6853074601, "Build time, as Rust (Recommended)").
 
 No case: a case is a program and no package, and the program needs no grant.
 
@@ -2338,7 +4319,7 @@ No case: a case runs one actor, and two holders that pull at once need two.
 `Command.New(program)` names a program to run, and the members of a `Command` set its arguments,
 `Arg(x)` and `Args(list)`, its working directory, `Dir(path)`, its environment, `Env(name, value)`,
 `EnvRemove(name)` and `EnvClear()`, its three streams, `Stdin(s)`, `Stdout(s)` and `Stderr(s)`, each a
-value of `enum Stdio { Inherit, Piped, Null }`, its input, `Input(bytes)` (S19), and a bound on its time,
+value of `enum Stdio { Inherit, Piped, Null }`, its input, `Input(bytes)` or `Input(text)` (S19), and a bound on its time,
 `Timeout(d)` (S20); `Output()` (S18), `Status()` (S18) and `Spawn()` (S19) run it (§12, the owner,
 2026-11-01, "Chain, each step a new value"). Each member gives a new `Command` and leaves the one it was
 called on as it was, so that a chain needs no `mut` and a loop writes `cmd = cmd.Arg(x)` on a `mut`
@@ -2410,11 +4391,22 @@ data Command(string Program)
 print(1)
 ```
 
+Case: [system/command-no-text.kz](../corpus/system/command-no-text.kz)
+```kurz
+base = Command.New("printf")
+print(base)
+```
+
 ### S18 (decided, §12) Output, status and a code other than 0
 
 `Output()` runs the command to its end and gives `ProcessOutput | IoError | ExitError`, where `data
 ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)` holds what the child wrote as bytes, which
-`string.FromUtf8` (T15) turns into text (§12, the owner, 2026-11-01, "Bytes, as Rust"). A child that ends
+`string.FromUtf8` (T15) turns into text (§12, the owner, 2026-11-01, "Bytes, as Rust"). A read of the child's
+output that fails ends `Output()` with an `IoError` (S1) whose path is the program, once the call has closed
+every pipe it holds to the child, the input's of `Input` (S19) among them, and waited for the child's end (§12, the owner, 2026-11-11, "The program" and "Close pipes,
+wait"). The read's `IoError` is the call's error whatever status the child ends with, and where the command
+has a bound the wait after it is held to the bound (S20) *(assumed, §12: the order of the errors and the bound
+of the wait)*. A child that ends
 with a code other than 0, or that a signal ends, is a case of the call, which the unwrap rule sends to
 the caller unless an `else` takes it (O2, O5) (§12, the owner, 2026-11-01, "A case of the call"); that
 case is `data ExitError(string Program, ProcessOutput Output)`. `ExitStatus` holds `Code`, an `int` that is 128 and
@@ -2485,6 +4477,12 @@ Run() else {
 }
 ```
 
+Case: [system/park-command-fifo.kz](../corpus/system/park-command-fifo.kz)
+
+Case: [system/park-command-crash.kz](../corpus/system/park-command-crash.kz)
+
+Case: [system/park-command-pipes.kz](../corpus/system/park-command-pipes.kz)
+
 ### S19 (decided, §12) A child beside the program, and its input
 
 `Spawn()` starts the command and gives `ChildProcess | IoError`. A `ChildProcess`'s `Stdin`, `Stdout`
@@ -2494,19 +4492,41 @@ end and gives `void | IoError | ExitError`, `WaitWithOutput()` gives `ProcessOut
 ExitError` as `Output()` does, `Kill()` sends it `SIGKILL` and gives `void | IoError`, and `Id` is its
 process's number, an `int`. `Input(bytes)` gives the child an input that the call that waits writes
 while it reads the output, so that neither side waits on a full pipe (§12, the owner, 2026-11-01, "Both
-forms"). `Input` beside `Spawn()`, or beside a member `Stdin`, is `InvalidInput` (S1) at the call that
+forms"). `Input` takes `Bytes` or a `string`, whose UTF-8 bytes are the input, so that a call that fits
+neither is `argument-mismatch` (F13) (§12, the owner, 2026-11-11, "Bytes and string"). `Input` beside `Spawn()`, or beside a member `Stdin`, is `InvalidInput` (S1) at the call that
 starts the child, so that a spawned child takes its input through `child.Stdin`, and `Status()` writes
 the input and closes the child's input (§12, the owner, 2026-11-02, "`Input` beside `Spawn()` or beside
-a `Stdin` member is `InvalidInput` at the start"). `Status()` with a `Stdout` set to `Stdio.Piped`
+a `Stdin` member is `InvalidInput` at the start"). That `InvalidInput` has the program as its path, as a
+start that fails has (S21), and the number 0, the number of an error that is not the system's (S1). An empty input is closed at once, a NUL byte in an
+input is data, the bound of `Timeout(d)` holds the writing (S20), and a write of the input that fails, but for a child that
+closed its input (`EPIPE`), is handled as a read that fails is (S18): every pipe the call holds to the child is closed, the child's end is waited for under the bound, and the write's `IoError`, named by the program, is the call's whatever status the child ends with, the first failure of a read or a write being the one that stays. A write that gets `EPIPE` gives no error: the
+program's end of the input is closed and the rest of the input dropped, and the call reads the output and
+waits as before. The command holds the input as a `string`, each byte of 128 or more as two bytes, so that
+an input of N bytes takes up to 2N, the `string` form copying the text's bytes first, and the call that
+writes decodes it, piece by piece, into a buffer of 64 KiB that it writes from. `Status()` with a `Stdout` set to `Stdio.Piped`
 closes the program's end of that pipe at once, so that a child that writes there is ended by `SIGPIPE`
 (S21) and the call gives an `ExitError` (§12, the owner, 2026-11-02, "`Status()` with a piped Stdout
-closes the program's end of that pipe at once"). A second wait of either kind gives the status the
-first gave, and `WaitWithOutput()` reads each pipe from where the program stopped, a pipe read to its
+closes the program's end of that pipe at once"). A second wait of either kind after a first that waited for
+the child gives the status the first gave, and a wait after a `WaitWithOutput()` whose read failed waits
+for the child; `WaitWithOutput()` reads each pipe from where the program stopped, a pipe read to its
 end or closed giving empty `Bytes`; `Kill()` on a child that ended or was waited for gives `void` and
-sends no signal; a child let go of without a `Wait()` is neither waited for nor killed. *(assumed, §12:
+sends no signal; a child let go of without a `Wait()` is neither waited for nor killed, and a pipe's `File`
+outlives it, a holder of its own (S5). `Id` stays the number after the wait; `Kill()`'s `IoError` has the
+program as its path; a `ChildProcess` has no text and no `==`; and a later wait after a wait that gave
+`TimedOut` gives `TimedOut` again (S20). A copy of a `ChildProcess` holds the one child; `Wait()` and `WaitWithOutput()`
+close a piped `Stdin` before they wait; and a pipe's `File` has the program as its path (§12, the owner,
+2026-11-11, "All three as built"). `WaitWithOutput()` whose read of a pipe fails gives that `IoError`, with
+the program as its path, at once and waits for no child, so that a later `Wait()` or `Kill()` still reaches
+it (§12, the owner, 2026-11-11, "Error, no wait"). A `WaitWithOutput()` that gives an `IoError`, the failed read's or
+`TimedOut`, gives every byte it read of a pipe back to that pipe's `File`, before the rest of the pipe, so that a later read sees the
+output whole (§12, the owner, 2026-11-12, issue 174, (a)), the bytes the `File` read ahead before those the call read, and a later `WaitWithOutput()` reads the pipe
+whose read failed again, from where the program stopped, since the failed call left it open. A `WaitWithOutput()` never waits on the lock of a pipe's reader: it reads each pipe whose lock it took and tries the others again at each wake of its poll, so that `Timeout(d)` bounds the whole call and a pipe that another holder reads is read by that holder until it lets go (§12, the owner, 2026-11-12, issue 174, comment 6821985043, "Try the lock inside the poll"). Once the child ended and the pipes whose lock the call took are read to their ends, the call gives the child's status, with a bound and without one: a pipe whose lock another holder holds keeps its bytes for that holder, the call's result lacks them, and the call does not wait on that lock (§12, the owner, 2026-11-12, issue 174, comment 6825493833, "Child's end decides"). *(assumed, §12:
 the results of `Wait()`, `WaitWithOutput()` and `Kill()`, the signal, the later waits, `Kill()` after the
-end, the child let go of, `Id`'s type, `Status()` writing the input under `poll`, and a piped `Stderr`
-under `Status()` closed as a piped `Stdout` is)*
+end, the child let go of, `Id`'s type, a pipe's `File` after the child, `Id` after the wait, `Kill()`'s
+error, no text and no `==`, the wait after a bound, `Status()` writing the input under `poll`, an empty input closed
+at once, a NUL byte in an input, the bound over the writing, a write that fails, a write that gets `EPIPE`, the input held as a `string`
+and its buffer, the order of the bytes a failed `WaitWithOutput()` gives back, the build's costs of the give-back, which a wait that succeeds pays too (every `File` handle 8 bytes wider, 64 bytes, for the room of its reader's buffer, and the whole output a failed call gathered, of any size, held in the `File`'s buffer until the program reads it, where the build before freed it), the build's readings of the answer of comment 6821985043 (the next wake within 4 ms while another holder holds a lock; each lock the call took held from its read of the bytes the `File` read ahead until they are taken or given back, so that a read through that `File` on another thread waits for the call, its thread held as behind a fill's lock (S16), the cost that stays; the bytes read ahead read once the lock is taken, before what the pipe still gives; the lock tried by a helper of the compiler's that the runtime calls as a C function (R17), the runtime's code reaching it through none of R19's types; and each wake trying the output's lock before the error's), the build's reading of item 6 of the round of pull request 509 (the call in flight on each pipe's `File` from before its poll until it let go of the lock, as a read is (S5), so that a `Close` through another holder meanwhile marks the `File` and leaves its descriptor open to the call), the build's readings of the answer "Child's end decides" of 2026-11-12, issue 174, comment 6825493833 (the child's end seen through the descriptor of its process the call opens with a bound or without one (S10, §12, issue 661, Q14 (a)), and, where the system refuses that descriptor to a call with no bound, by a look at the child at each wake while a lock is held elsewhere (`waitid`, which leaves the child to be waited for), so that such a call works where the system refuses one, as before that answer, Q14 (a) retiring "a call with no bound opens no descriptor"; a look a signal interrupts (`EINTR`) tried again at the next wake, as a look that finds the child running is, and a look the system refuses with any other error ending the call with the system's error at once, with the program as its path, the child left to a later `Wait()` or `Kill()` and the bytes read given back, as for a read that failed; and a lock still held elsewhere tried once more at the wake that follows the child's end, and then no more, while a call that a refused look ended tries no lock again, since it has ended), the later read of a pipe whose read failed, the path and
+the number of the `InvalidInput` of an `Input` beside `Spawn()` or a `Stdin`, and a piped `Stderr` under `Status()` closed as a piped `Stdout` is)*
 
 Case: [system/spawn-pipes.kz](../corpus/system/spawn-pipes.kz)
 ```kurz
@@ -2561,8 +4581,10 @@ Run() else {
 Case: [system/command-input.kz](../corpus/system/command-input.kz)
 ```kurz
 void | IoError | ExitError | InvalidUtf8 Run() {
-    small = Command.New("cat").Input("hi".Bytes).Output()
+    small = Command.New("cat").Input("hi").Output()
     print(string.FromUtf8(small.Stdout))
+    accented = Command.New("cat").Input("é").Output()
+    print(accented.Stdout.Count)
     mut big = Bytes()
     while big.Count < 1048576 {
         big.Add(120)
@@ -2577,6 +4599,19 @@ Run() else {
     ExitError e => print(e)
     InvalidUtf8 e => print(e)
 }
+```
+
+Case: [system/command-input-stdin.kz](../corpus/system/command-input-stdin.kz)
+```kurz
+Command.New("cat").Input("x").Stdin(Stdio.Null).Status() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/command-input-mismatch.kz](../corpus/system/command-input-mismatch.kz)
+```kurz
+c = Command.New("cat").Input(1)
 ```
 
 Case: [system/spawn-input.kz](../corpus/system/spawn-input.kz)
@@ -2614,11 +4649,21 @@ Command.New("cat").Input("hi\n".Bytes).Status() else {
 `Timeout(d)`, a `duration`, bounds the run from its start: when it has passed, the call that waits
 kills the child, waits for its end and gives an `IoError` of the kind `TimedOut` (S1) whose path is the
 program, `timed out: sleep`; without it a call waits without a bound (§12, the owner, 2026-11-01,
-"Optional .Timeout(d)"). A bound of 0 or below has passed at the start, so that the child is killed at
-once and the call gives `TimedOut`. Under `Spawn()` the bound is held by `Wait()` and `WaitWithOutput()`,
-so that a read of the child's pipe before them and a child let go of are not bounded, and a child that
-ended before the bound gives its own status. *(assumed, §12: the kill by `SIGKILL`, the path, a bound of 0
-or below, the bound under `Spawn()` and the child's end)*
+"Optional .Timeout(d)"). The kill is `SIGKILL` and reaches the child alone, so that a process the child
+started lives on, and the call stops reading the pipes at the bound; a bound of 0 or below has passed at
+the start, so that the child is killed at once and the call gives `TimedOut`; and a child that ended before
+the bound gives its own status under `Output()` and `Status()` as under `Spawn()`, with what the call read,
+where a process it left behind still holds a pipe (§12, the owner, 2026-11-11, "All four as built" and
+"Child's end decides"). Under `Spawn()` the bound is
+held by `Wait()` and `WaitWithOutput()`, so that a read of the child's pipe before them and a child let go
+of are not bounded. Under `Output()` and `Status()`, after a read of the output or a write of the input that failed (S18,
+S19), the wait is held to the bound, and when it passes the child is killed and that `IoError` stays the
+call's error; a `WaitWithOutput()` whose read fails waits for no child (S19) and kills none at the bound, as
+before it. Where the system refuses
+`pidfd_open`, through which a call waits for the child's end, a call whose command has a bound fails: `Output()` and
+`Status()` kill the child, wait for its end and give the system's error at once, with the program as its path (S1 gives its
+kind and number). A wait on a spawned child under a bound kills no child: it gives that error at once and leaves the child to a later `Wait()` or `Kill()`, as a read that failed leaves it. *(assumed, §12: the bound under `Spawn()`, the bound after a failed
+read or write, no kill at the bound after a `WaitWithOutput()` whose read failed, and a refused `pidfd_open`)*
 
 Case: [system/command-timeout.kz](../corpus/system/command-timeout.kz)
 ```kurz
@@ -2650,12 +4695,14 @@ runtime sets to ignored at its start (§6), and no descriptor but its three stre
 child's output and error and gives it an input at its end; `Status()` and `Spawn()` give it the
 program's three streams; a member `Stdin`, `Stdout` or `Stderr` changes that, and `Input` gives the
 child its input (S19); `Output()` gives empty `Bytes` for a stream set to `Stdio.Inherit` or `Stdio.Null`.
-A call that waits for a child blocks its thread in a program without actors, and in an actor parks it
+A call that waits for a child parks its actor, the root actor in a program that declares none (S10),
 while the wait runs on the pool of threads for blocking calls, as a call on a file does (S10). A start that fails is an
 `IoError` (S1) whose path is the program, or the directory where that is what does not exist, and never
-an argument, the input or the output. A NUL byte in the program, an argument, the directory, or a name
-or a value of the environment is `InvalidInput` with the number 0 at the call that starts the child. A
-build for Windows says `not supported` to each of these calls, as to a call on a file (S11).
+an argument, the input or the output. A NUL byte in the program, an argument, any directory `Dir` was given,
+one a later `Dir` replaced among them, or a name or a value of the environment the child gets is
+`InvalidInput` with the number 0 at the call that starts the child, and a variable `EnvRemove` or `EnvClear`
+took away is none the child gets (§12, the owner, 2026-11-11, "Rust's split"). A build for Windows says
+`not supported` to each of these calls, as to a call on a file (S11).
 
 Case: [system/command-not-found.kz](../corpus/system/command-not-found.kz)
 
@@ -2702,6 +4749,32 @@ match Command.New("printf").Arg("a\0b").Output() {
 }
 ```
 
+Case: [system/command-nul-replaced.kz](../corpus/system/command-nul-replaced.kz)
+```kurz
+void | IoError | ExitError Replaced() {
+    Command.New("true").Dir("kurz-case\0").Dir(".").Status()
+    print("not reached")
+}
+
+void | IoError | ExitError Removed() {
+    Command.New("true").Env("KURZ_CASE", "1\0").EnvRemove("KURZ_CASE").Status()
+    print("started")
+}
+
+Replaced() else {
+    IoError e => {
+        print(e)
+        print(e.Code)
+    }
+    ExitError e => print(e)
+}
+
+Removed() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
 ### S22 (decided, §12) Standard input
 
 `Stdin` reads the program's standard input: `for line in Stdin.Lines() { }` takes its lines,
@@ -2716,7 +4789,16 @@ goes on where the loop stopped. A read waits until the other end writes or close
 runs as a call on a file does (S10). `Stdin` has no `Close`; its `IoError` names the path `<stdin>`; a read
 needs no grant (S12); a file's own declaration of `Stdin` is `redeclared` (V9); and a build for Windows
 says `not supported` to it (S11). *(assumed, §12: the reading of the lines as a file's, `ReadAll`'s
-result, the wait of a read, no `Close`, the path, the grant, the name and Windows)*
+result, the wait of a read, no `Close`, the path, the grant, the name and Windows)* A read of
+standard input that the system fails with its error 9 (`EBADF`), a descriptor 0 open for writing
+alone among them, is the end of the input: `ReadLine` gives `null`, `ReadAll` an empty `Bytes`,
+`Read` 0, and a loop runs no round, as Rust's `handle_ebadf` reads it *(decided, §12: the owner,
+2026-11-11, "End of input" and "End of input, as Rust")*. A descriptor 0 that the program's caller
+closed is `/dev/null` from the start on Linux, so that no file the program opens takes its number,
+and a read of it is the end, as of an empty input *(decided, §12: the owner, 2026-11-11, "0, 1, 2 as
+Rust"; assumed there: Linux alone, the check, and the end of the process where `/dev/null` cannot be
+opened)*. A `ReadAll` whose read fails gives its `IoError` and consumes nothing: the bytes it took
+are the next read's *(decided, §12: the owner, 2026-11-11, "Keep for next read")*.
 
 Both cases read the standard input a case is given, which holds nothing (chapter 0).
 
@@ -2771,11 +4853,12 @@ owner, 2026-11-01, "Top-level return n + Exit"). `Environment.Exit(code)` ends t
 and nothing a write that returned before the call wrote is lost, since `print` and `f.Write` keep no
 buffer, while a write in progress in another actor can be cut short. No path
 goes on after the call, so that no `return` follows it, as after a `throw`; Linux takes the low 8 bits
-of the code, `Environment.Exit(256)` ending with 0; a call in any actor ends the process; and a build for
-Windows says `not supported` to it (S11). A `return` with an `int` among the top-level statements ends
-the program with that code, of which Linux takes the low 8 bits too, and a build for Windows says
-`not supported` to it (F17). *(assumed, §12: the name, the end at once and what it keeps and cuts,
-the path after the call, the low 8 bits, any actor and Windows)*
+of the code, `Environment.Exit(256)` ending with 0; a call in any actor ends the process; and a build
+for Windows takes the call, and Windows the code's 32 bits (§12, the owner, 2026-11-11, "Build it for
+Windows"), a negative code as its bits, `-1` ending with 4294967295 (assumed, below). A `return` with an `int` among the top-level statements ends the program with that code, of
+which Linux takes the low 8 bits too and Windows its 32 bits (F17). *(assumed, §12: the name, the end at
+once and what it keeps and cuts, the path after the call, the low 8 bits, any actor and a negative
+code's bits on Windows)*
 
 No case for a code other than 0: a case that expects output ends with 0.
 
@@ -2789,4 +4872,151 @@ int Stop() {
 print("start")
 code = Stop()
 print(code)
+```
+
+### S28 (decided, §12) A wait for a time
+
+`Environment.Sleep(d)` waits for the `duration` `d`, a statement that gives nothing, beside
+`Environment.Exit` (S23) and `Environment.Variable` (S14). Inside an actor the call parks the actor for
+the time and its thread runs other actors, as a call that waits parks it (U4), and a `duration` of zero
+or less returns at once, as Go's `time.Sleep` does (§12, the owner, 2026-11-25, issue 627, comment
+7158347789, Q1 "Environment.Sleep(d)", Q2 "Park, thread runs others" and Q3 "Return at once").
+*(assumed, §12: the defaults of the product pass, issue 627, comment 7159631844: the wait lasts at least
+`d`, the clock's resolution deciding the rest, with no order promised between waits that end at one
+time; a parked actor takes no other message but the calls of its chain, which run above it as above an
+activation that waits for a call (U17); a `within` bound and the wait of a reply count the time a callee
+sleeps, so that `a.Nap(200ms) within 20ms` is `call-timeout` (U39); a call in a `test` block waits in
+real time; a `longduration` is `narrowing-conversion` (T29) and a number `type-mismatch`; no call wakes
+or cancels a sleep, and a crash of the actor ends its sleeping activation with the rest of its chain
+(U20); the call never raises; a build for Windows says `not supported`, as for `instant.Now`
+(S11, S25). And a reading of the build that nobody was asked: the top-level code's sleep runs the
+messages its wait on a call runs, to the end of the time, since every actor runs on its thread (U35); a
+top-level call that waits while an actor's activation sleeps is no `deadlock`, since that actor can still
+set the reply once it wakes, as Go reports no deadlock while a goroutine sleeps on a timer, at the cost
+that a reply nothing sets waits as long as an unrelated actor sleeps; and a `duration` whose end lies
+past the clock's range sleeps without end, as Rust's `thread::sleep` sleeps in pieces whose sum is the
+whole time.)*
+
+Case: [system/sleep.kz](../corpus/system/sleep.kz)
+```kurz
+// the wait lasts at least its duration; one of zero or less returns at once and raises nothing
+start = instant.Now
+Environment.Sleep(20ms)
+print(start.Elapsed >= 20ms)
+Environment.Sleep(0ns)
+Environment.Sleep(-5s)
+print("done")
+```
+
+Case: [actors/sleep-parks.kz](../corpus/actors/sleep-parks.kz)
+```kurz
+// a sleep parks its actor and the thread runs the others: `Quick` answers while `Napper` sleeps, and a sleep in a function
+// or a lambda its method calls parks it too; the wait lasts at least its duration. `7` prints before `napped` whatever the time:
+// every actor and the top level run on one thread (U35), `Nap` parks before `Get` runs, and a timer that fires late wakes
+// `Napper` behind `Quick`, whose reply ends the top level's wait first
+void Rest(duration d) => Environment.Sleep(d)
+
+actor Napper {
+    pub void Nap() {
+        Rest(50ms)
+        print("napped")
+    }
+
+    pub int Ping() => 1
+
+    pub int Twice() {
+        f = (int x) => {
+            Environment.Sleep(1ms)
+            return x + 1
+        }
+        return f(1)
+    }
+
+    pub bool Measured() {
+        start = instant.Now
+        Environment.Sleep(20ms)
+        return start.Elapsed >= 20ms
+    }
+}
+
+actor Quick {
+    pub int Get() => 7
+}
+
+a = spawn Napper()
+q = spawn Quick()
+send a.Nap()
+print(q.Get())
+print(a.Ping())
+print(a.Twice())
+print(a.Measured())
+```
+
+Case: [actors/sleep-top-level-runs.kz](../corpus/actors/sleep-top-level-runs.kz)
+```kurz
+// the top-level code's sleep runs the messages its wait on a call runs, since every actor runs on its thread
+actor Worker {
+    pub void Work() {
+        print("ran")
+    }
+}
+
+w = spawn Worker()
+send w.Work()
+Environment.Sleep(10ms)
+print("after")
+```
+
+Case: [actors/sleep-within.kz](../corpus/actors/sleep-within.kz)
+```kurz
+// a call's bound counts the time its callee sleeps
+actor Napper {
+    pub int Nap(duration d) {
+        Environment.Sleep(d)
+        return 1
+    }
+}
+
+a = spawn Napper()
+print(a.Nap(5ms) within 1s)
+print(a.Nap(200ms) within 20ms)
+```
+
+Case: [actors/sleep-chain-crash.kz](../corpus/actors/sleep-chain-crash.kz)
+```kurz
+// `Boom`, a call of the chain, is let in while `Outer` sleeps, and its crash takes the sleep off the timers and wakes the caller
+actor Helper {
+    pub void Poke(Napper n) {
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper) {
+        send helper.Poke(this)
+        Environment.Sleep(50ms)
+        return 1
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+poker = spawn Helper()
+a = spawn Napper()
+print(a.Outer(poker))
+```
+
+Case: [system/sleep-wide.kz](../corpus/system/sleep-wide.kz)
+```kurz
+// a `longduration` does not narrow to the `duration` the call takes without a word
+longduration w = 1s
+Environment.Sleep(w)
+```
+
+Case: [system/sleep-number.kz](../corpus/system/sleep-number.kz)
+```kurz
+// the call takes a `duration`, never a number of some unit
+Environment.Sleep(5)
 ```

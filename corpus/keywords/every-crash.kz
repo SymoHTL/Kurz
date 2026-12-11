@@ -1,0 +1,37 @@
+// expect: output
+// | run 1
+// | run 2
+// | run 3
+// | done
+// rules: J15, U24
+
+// a crash of a run is the crash of the job's actor, which its supervisor restarts, and the ticks go on: the first run throws after
+// `Count` printed it, and the runs after the restart print theirs
+actor Count {
+    mut int n = 0
+
+    pub int Next() {
+        n = n + 1
+        if n <= 3 {
+            print("run {n}")
+        }
+
+        return n
+    }
+
+    pub int Get() => n
+}
+
+c = spawn Count()
+every 10ms {
+    k = c.Next()
+    if k == 1 {
+        throw "first run"
+    }
+}
+
+while c.Get() < 3 {
+    Environment.Sleep(5ms)
+}
+
+print("done")

@@ -1,0 +1,10 @@
+// expect: output
+// | try 1
+// rules: J14
+
+// `as attempt` names the run's number too, and a body with no value stands as a statement
+retry 2 as attempt {
+    print("try {attempt}")
+} else {
+    print("no")
+}

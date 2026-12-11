@@ -1,0 +1,25 @@
+// expect: output
+// | 4
+// | 20
+// | 3
+// rules: Z1, Z2
+
+List<int> Doubled(List<int> items) {
+    mut ys = List<int>()
+    for x in items {
+        ys.Add(x * 2)
+    }
+
+    return ys
+}
+
+// the lists the statements make stand after the block with no copy
+xs = [1, 2, 3]
+parallel {
+    a = Doubled(xs)
+    b = Doubled([7])
+}
+
+print(a.Count + b.Count)
+print(a[2] + b[0])
+print(xs.Count)
