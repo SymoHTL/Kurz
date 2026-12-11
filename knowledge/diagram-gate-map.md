@@ -289,7 +289,8 @@ flowchart TD
     subgraph A["CI: workflow compiler-arm, on pull requests and pushes to main"]
         A1["job compiler-arm: the compiler gate's Arm call on the versioned Arm runner label: the tests of the
         actors' stacks, the runtime's check for every target and architecture, the naked function and the switch
-        of every pair, and the actors' corpus cases, held to their own floor; a skipped test is red as in G10.
+        of every pair, and the actors' corpus cases, held to their own floor, beside SelfHostTests with its
+        floor for Arm; a skipped test is red as in G10.
         Not a required check of the ruleset: a red run holds no merge. HAZARD issue 30"]
     end
     subgraph R["CI: workflow review, pull_request_target and dispatch"]
