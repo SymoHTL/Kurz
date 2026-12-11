@@ -68,14 +68,18 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
   gates run.
 - A run of the suite keeps on the disk only the programs of the tests that run at one moment. A build hands its
   IR to clang on its standard input and writes no `.ll` file (`Builder.Build`); a program's directory goes when the
-  test that built it ends (`ProgramsEndWithTheirTestAttribute`); each class's `Toolchain` builds into a place of its
-  own under `kurz-tests` in the temp path (`Place`), which `SIGTERM`, `SIGINT` and `SIGQUIT` remove before they end
-  the run, and a new `Toolchain` removes the place a run killed outright left. On 2026-12-04 a full run kept every program to its
+  test that built it ends (`ProgramsEndWithTheirTestAttribute`), so a build kept across tests is made outside a test,
+  in a fixture's or a class's constructor; each class's `Toolchain` builds into a place of its own under `kurz-tests`
+  in the temp path, on Linux `kurz-tests-` with the account's number and refused where another account owns it
+  (`Place`), which `SIGTERM`, `SIGINT` and `SIGQUIT` remove, once the builds under way ended, before they end the
+  run, and a new `Toolchain` removes the place a run killed outright left. On 2026-12-04 a full run kept every program to its
   end, 3.7 GB in 1725 directories at one sample of it and 4671 MB in 2161 at the peak of the measured run, 88% of the
   sample IR text, and wrote it to the disk of the temp path on every run
   ([knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md](knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md)).
-  Gate: `compiler-tests` (`ToolchainTests` for a build's directory, a test's end and a left place, `PlaceTests` for a
-  name that is no UTF-8, which a test's program leaves in its place and .NET's own removal cannot take); a file a
+  Gate: `compiler-tests` (`ToolchainTests` for a build's directory, a test's end, a left place, the account's own
+  directory and a removal that waits for a build under way, `PlaceTests` for a name that is no UTF-8, which a test's
+  program leaves in its place and .NET's own removal cannot take, and for a directory swapped for a link while its
+  place is removed); a build kept across tests that a test makes, which goes at that test's end, a file a
   test writes itself, outside `Toolchain.Build`, which stays to its class's end, the IR texts that `EmitterTests`,
   `ListTests` and `ThreadsTests` write for their own reads among them, and the handler of the signals, which no test
   sends and three runs of 2026-12-08 showed, one stopped by each signal: `judgment step`.

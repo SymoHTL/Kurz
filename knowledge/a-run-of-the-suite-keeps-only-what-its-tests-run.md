@@ -34,10 +34,16 @@ written, and a file removed before the kernel writes it out, which the process's
 
 - Each `Toolchain` builds into a place of its own under `kurz-tests` in the temp path (`Place`, the
   places of `kurz run`), holds the place's lock while it lives and removes the place at its end.
-  `SIGTERM`, `SIGINT` and `SIGQUIT` remove it too, and the handler leaves the signal as it is, so
-  that .NET goes on to end the process; a build after such a signal is refused. A run killed outright leaves its places with free locks, and
-  a new `Toolchain` removes every such place when it starts.
-- `Place` removes a place on 64-bit Linux by the bytes of each name, and takes the lock file only
+  `SIGTERM`, `SIGINT` and `SIGQUIT` remove it too, once the builds under way ended, and the handler
+  leaves the signal as it is, so that .NET goes on to end the process; a build after such a signal is
+  refused. A run killed outright leaves its places with free locks, with the programs of the tests
+  that ran at that moment in them and the IR texts that `EmitterTests`, `ListTests` and `ThreadsTests`
+  write there themselves, and a new `Toolchain` removes every such place when it starts. On Linux the
+  directory is `kurz-tests-` with the number of the account, which a toolchain makes readable by the
+  account alone and refuses where another account owns it or a link stands in its name (since
+  2026-12-11).
+- `Place` removes a place on 64-bit Linux by the bytes of each name, walking by descriptors since
+  2026-12-11, and takes the lock file only
   once it read the place and found nothing else in it. A test of the calls on processes gives a
   link a name that is no UTF-8, which .NET's own removal cannot take
   ([dotnet-cannot-remove-a-name-that-is-not-utf-8.md](dotnet-cannot-remove-a-name-that-is-not-utf-8.md)):
@@ -57,6 +63,8 @@ the start and again 10 seconds after the run's end:
 | `SIGKILL` | not listed | 4 places with their programs |
 
 A run of `ToolchainTests` with the temp path of the killed run, not stopped, then left nothing there.
+The `SIGKILL` row and that run of `ToolchainTests` were made on d75f14a, the three other rows on
+9b6019f; the two commits differ in the read of a place that cannot be opened and in texts.
 
 ## Measured
 
@@ -82,7 +90,9 @@ not measured.
 ## What to do
 
 - A test builds a program through `Toolchain.Build`, so that its directory goes with the test; a
-  file it writes beside it goes into the build's directory. A file a test writes into
+  file it writes beside it goes into the build's directory. A build kept across tests is made outside
+  a test, in a fixture's or a class's constructor: one a test makes, the first build of a cache that
+  the first test to ask for it makes among them, goes when that test ends. A file a test writes into
   `Toolchain.Directory` itself stays to its class's end, as the IR texts do that `EmitterTests`,
   `ListTests` and `ThreadsTests` write for their own reads.
 - A tool that hands a large text to another program hands it on a pipe where the program reads one
@@ -91,6 +101,7 @@ not measured.
   its peak.
 
 The gate is `compiler-tests`: `ToolchainTests` holds a build's directory free of IR and a program's
-directory gone at its test's end, a left place removed by a new toolchain and a living one kept, and
-`PlaceTests` holds the removal of a name that is no UTF-8. No test sends a signal to a run: the table
-under "Stopped runs" is what shows the handler.
+directory gone at its test's end, a left place removed by a new toolchain and a living one kept, the
+directory of the places the account's own, and a removal that waits for a build under way, and
+`PlaceTests` holds the removal of a name that is no UTF-8 and of a directory swapped for a link
+meanwhile. No test sends a signal to a run: the table under "Stopped runs" is what shows the handler.

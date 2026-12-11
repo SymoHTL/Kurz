@@ -352,7 +352,9 @@ ask about it.
   `flock`, called directly: .NET's own open of a file takes a `flock` of its own that does not
   wait, under which the maker the record lets wait would fail
   ([a .NET open takes a lock that does not wait](../knowledge/a-dotnet-open-takes-a-lock-that-does-not-wait.md)).
-  Pinned by `PlaceTests`.
+  A removal on Linux walks the place by descriptors, `openat` with `O_NOFOLLOW`, `fdopendir` and
+  `unlinkat`, so that a directory a program swaps for a link while the removal runs is not followed,
+  and leaves a path of 4096 bytes or more, as a call on a whole path does.Pinned by `PlaceTests`.
 - The classes of a CPU are those whose macro clang defines for it, and the classes under `Arm` are
   none, since the compiler builds the intrinsics of x86-64 alone (R18). Its sets beyond the baseline
   are the macros of a set clang defines for it and not for `x86-64`, and on a 64-bit Arm machine the

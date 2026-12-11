@@ -28,6 +28,11 @@ public sealed class Toolchain : IDisposable
         Runtime = Builder.CheckRuntime(target);
         x64 = new(() => Builder.CheckRuntime(target, Arch.X64));
         arm64 = new(() => Builder.CheckRuntime(target, Arch.Arm64));
+        if (PlacesRefusal() is { } refusal)
+        {
+            throw new InvalidOperationException(refusal);
+        }
+
         Place.RemoveLeft(Places);
         place = Place.Make(Places);
         Directory = place.Directory;
@@ -35,11 +40,45 @@ public sealed class Toolchain : IDisposable
     }
 
     /// <summary>
-    /// The directory of the toolchains' places, <c>kurz-tests</c> in the temp path: each toolchain builds into a place of its own
-    /// (<see cref="Place"/>), whose lock it holds while it lives, and a new one removes every place there whose lock is free, the
-    /// place of a run killed outright, which no handler of its own removed.
+    /// The directory of the toolchains' places, <c>kurz-tests</c> in the temp path, on Linux with the number of the account,
+    /// <c>kurz-tests-1000</c>, so that each account where several share the temp path has one of its own (<see cref="PlacesRefusal"/>):
+    /// each toolchain builds into a place of its own (<see cref="Place"/>), whose lock it holds while it lives, and a new one removes
+    /// every place there whose lock is free, the place of a run killed outright, which no handler of its own removed.
     /// </summary>
-    internal static string Places => Path.Combine(Path.GetTempPath(), "kurz-tests");
+    internal static string Places => Path.Combine(Path.GetTempPath(), OperatingSystem.IsLinux() ? $"kurz-tests-{Native.UserId()}" : "kurz-tests");
+
+    /// <summary>
+    /// On Linux, makes the directory of the places where it is not there, readable, writable and searchable by the account alone, and
+    /// reads it without following a link: a directory another account made or a link it put there in advance would have the suite build
+    /// into what that account holds. The text that refuses the toolchain, or null where the directory is the account's own.
+    /// </summary>
+    private static string? PlacesRefusal()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return null; // the temp path of Windows is the account's own
+        }
+
+        System.IO.Directory.CreateDirectory(Places, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var status = new byte[256];
+        if (Native.Statx(Native.CurrentDirectory, Places, Native.NoFollow, Native.TypeModeAndOwner, status) != 0)
+        {
+            return $"the directory of the places, {Places}, cannot be read: error {Marshal.GetLastPInvokeError()}";
+        }
+
+        return PlacesRefusal(Places, BitConverter.ToUInt32(status, 20), BitConverter.ToUInt16(status, 28), Native.UserId());
+    }
+
+    /// <summary>
+    /// The refusal of the directory of the places, <paramref name="places"/>, from its owner and its mode as the system gave them and
+    /// this account's number: one that is no directory, a link among them, one of another account, and one another account may read,
+    /// write or search; null where it is a directory of this account's alone.
+    /// </summary>
+    internal static string? PlacesRefusal(string places, uint owner, int mode, uint account) =>
+        (mode & 0xF000) != 0x4000 ? $"the directory of the places, {places}, is no directory: a link or a file stands under its name"
+        : owner != account ? $"the directory of the places, {places}, belongs to the account {owner} and not to this one, {account}"
+        : (mode & 0x3F) != 0 ? $"the directory of the places, {places}, is open to other accounts (mode {Convert.ToString(mode & 0x1FF, 8)}): it is the account's alone, 700"
+        : null;
 
     /// <summary>
     /// The signals that end a run: <c>timeout</c>'s, which it sends to the run's whole process group, a terminal's interrupt and its
@@ -49,17 +88,30 @@ public sealed class Toolchain : IDisposable
 
     private readonly Place place;
     private readonly PosixSignalRegistration[] stops;
+    private readonly ReaderWriterLockSlim building = new();
     private volatile bool stopped;
 
     /// <summary>
-    /// Removes the place when a signal ends the run. A build that starts after it is refused, so that it makes no directory in a
-    /// place with no lock file, which no start would remove; a build under way fails on its own, its directory gone.
+    /// Removes the place when a signal ends the run, once the builds under way ended, each of which holds <see cref="building"/> to read;
+    /// a build that starts after it is refused, so that no build makes a directory in a place with no lock file, which no start would
+    /// remove.
     /// </summary>
-    private void Stop()
+    internal void Stop()
     {
-        stopped = true;
-        place.Dispose();
+        building.EnterWriteLock();
+        try
+        {
+            stopped = true;
+            place.Dispose();
+        }
+        finally
+        {
+            building.ExitWriteLock();
+        }
     }
+
+    /// <summary>Called by a build once it found the run not stopped, before it makes anything: a test's stand-in for a signal that comes while a build is under way.</summary>
+    internal Action? Building { get; set; }
 
     public Clang Clang { get; }
 
@@ -84,7 +136,8 @@ public sealed class Toolchain : IDisposable
     /// <summary>
     /// The directories of the programs the test that runs on this flow built, which <see cref="ProgramsEndWithTheirTestAttribute"/>
     /// gives each test and removes when it ends; null outside a test, in a fixture's or a class's constructor, where a program's
-    /// directory stays to the fixture's end.
+    /// directory stays to the fixture's end. A build kept across tests is so made outside a test: one that a test makes, the first
+    /// build of a cache that the first test to ask for it makes among them, goes when that test ends.
     /// </summary>
     internal static readonly AsyncLocal<ConcurrentQueue<string>?> Built = new();
 
@@ -97,12 +150,22 @@ public sealed class Toolchain : IDisposable
         var directory = Path.Combine(Directory, name);
         var executable = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
         Built.Value?.Enqueue(directory); // before the build, so that a build that fails leaves nothing behind either
-        if (stopped)
+        building.EnterReadLock(); // a signal's removal of the place waits for the build (Stop)
+        try
         {
-            throw new InvalidOperationException("a signal ended the run, and the place of its builds is removed");
+            if (stopped)
+            {
+                throw new InvalidOperationException("a signal ended the run, and the place of its builds is removed");
+            }
+
+            Building?.Invoke();
+            Builder.Build(program, Clang, directory, executable);
+        }
+        finally
+        {
+            building.ExitReadLock();
         }
 
-        Builder.Build(program, Clang, directory, executable);
         return executable;
     }
 
@@ -186,6 +249,26 @@ public sealed class Toolchain : IDisposable
         }
 
         place.Dispose(); // a directory the system still holds is left to it, and to the next start
+        building.Dispose();
+    }
+
+    /// <summary>The calls of the system that read the directory of the places on Linux.</summary>
+    private static class Native
+    {
+        /// <summary><c>AT_FDCWD</c>.</summary>
+        public const int CurrentDirectory = -100;
+
+        /// <summary><c>AT_SYMLINK_NOFOLLOW</c>.</summary>
+        public const int NoFollow = 0x100;
+
+        /// <summary><c>STATX_TYPE | STATX_MODE | STATX_UID</c>: <c>stx_uid</c> stands at byte 20 of <c>struct statx</c>, <c>stx_mode</c> at byte 28, on every system.</summary>
+        public const uint TypeModeAndOwner = 0x1 | 0x2 | 0x8;
+
+        [DllImport("libc", EntryPoint = "getuid")]
+        public static extern uint UserId();
+
+        [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+        public static extern int Statx(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, uint mask, byte[] status);
     }
 }
 
