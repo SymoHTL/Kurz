@@ -86,8 +86,28 @@ public sealed partial class Emitter
     /// <summary>The bytes a read of a whole file asks room for where its list has none left (S6).</summary>
     private const string ReadAllChunk = "8192";
 
-    /// <summary>The result of a call on a file being emitted: its union, the case <c>IoError</c>, the slot that takes the value and the block after it.</summary>
-    private sealed record FileOutcome(UnionType Union, DataType Error, string Slot, string Done);
+    /// <summary>
+    /// The result of a call on a file being emitted: its union, the case <c>IoError</c>, the slot that takes the value, the block after
+    /// it, and the slot of the failure the system's call gave, 0 for none, which the end of the call reads (<see cref="CutAfter"/>).
+    /// </summary>
+    private sealed record FileOutcome(UnionType Union, DataType Error, string Slot, string Done, string Cut);
+
+    /// <summary>The slot of a call's failure (<see cref="FileOutcome"/>), 0 at the call's start.</summary>
+    private string CutSlot()
+    {
+        var cut = fn.Alloca("i64", "cut");
+        fn.Emit($"store i64 0, ptr {cut}");
+        return cut;
+    }
+
+    /// <summary>
+    /// A call that waited ended, once it let go of what it held: where the deadline of the code that waits cut its wait, the failure
+    /// <paramref name="failure"/> the runtime's mark of it, <c>call-timeout</c> raised at the call's line <paramref name="line"/> by the
+    /// runtime's <c>WaitCut</c>, which stops a statement of a <c>parallel</c> block as Z15 says, never an <c>IoError</c> an <c>else</c>
+    /// takes (issue 750; design record, section 6: the owner, 2026-12-11, comment 7624109333, Q1, "call-timeout, stopped").
+    /// </summary>
+    private void CutAfter(string failure, int line) =>
+        fn.Emit($"call void {RuntimeFunction("WaitCut")}(i64 {failure}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
 
     /// <summary>
     /// The IR name of a <c>pub</c> function of the runtime of the target, which a call into the runtime's <c>sys</c> needs: of the
@@ -121,7 +141,7 @@ public sealed partial class Emitter
         }
 
         var union = (UnionType)Sub(info.Result);
-        var outcome = new FileOutcome(union, (DataType)union.Cases.Single(IsIoError), fn.Alloca(Ir(union), "io"), fn.Label("io.done"));
+        var outcome = new FileOutcome(union, (DataType)union.Cases.Single(IsIoError), fn.Alloca(Ir(union), "io"), fn.Label("io.done"), CutSlot());
         if (info.Kind is CallKind.FileRead or CallKind.FileFill or CallKind.FileConsume or CallKind.FileSeek or CallKind.FileWrite or CallKind.FileClose or CallKind.TcpAccept or CallKind.TcpSetReadTimeout or CallKind.TcpSetWriteTimeout or CallKind.TcpSetAcceptTimeout
             or CallKind.TcpShutdownWrite or CallKind.TcpSetNoDelay or CallKind.TcpWriteWithin)
         {
@@ -197,6 +217,7 @@ public sealed partial class Emitter
         }
 
         fn.Block(outcome.Done);
+        CutAfter(fn.Value($"load i64, ptr {outcome.Cut}"), c.Line);
         return fn.Value($"load {Ir(union)}, ptr {outcome.Slot}");
     }
 
@@ -727,6 +748,7 @@ public sealed partial class Emitter
         var ok = fn.Label("io.ok");
         fn.CondBranch(fn.Value($"icmp slt i64 {result}, 0"), failed, ok);
         fn.Block(failed);
+        fn.Emit($"store i64 {result}, ptr {o.Cut}");
         before?.Invoke();
         Fail(o, fn.Value($"call {Ir(Layout.Fields(o.Error)[0])} {SysFunction(kinds)}(i64 {result})"), fn.Value($"call i32 {SysFunction("ErrorCode")}(i64 {result})"), path);
         fn.Block(ok);
@@ -871,7 +893,7 @@ public sealed partial class Emitter
         }
 
         var union = (UnionType)Sub(info.Result);
-        var outcome = new FileOutcome(union, (DataType)union.Cases.Single(IsIoError), fn.Alloca(Ir(union), "stdin"), fn.Label("stdin.done"));
+        var outcome = new FileOutcome(union, (DataType)union.Cases.Single(IsIoError), fn.Alloca(Ir(union), "stdin"), fn.Label("stdin.done"), CutSlot());
         switch (info.Kind)
         {
             case CallKind.StdinRead:
@@ -886,6 +908,7 @@ public sealed partial class Emitter
         }
 
         fn.Block(outcome.Done);
+        CutAfter(fn.Value($"load i64, ptr {outcome.Cut}"), c.Line);
         return fn.Value($"load {Ir(union)}, ptr {outcome.Slot}");
     }
 
@@ -1082,7 +1105,7 @@ public sealed partial class Emitter
     /// </summary>
     private void EmitLinesLoop(ForInStatement f, UnionType union, string handle, string descriptor, string reader, string path)
     {
-        var outcome = new FileOutcome(union, (DataType)union.Cases.Single(IsIoError), fn.Alloca(Ir(union), "lines"), fn.Label("lines.failed"));
+        var outcome = new FileOutcome(union, (DataType)union.Cases.Single(IsIoError), fn.Alloca(Ir(union), "lines"), fn.Label("lines.failed"), CutSlot());
         var slot = fn.Alloca("%kz.str", f.Variable);
         slots[Model.DeclarationOf(f)] = slot;
         var at = fn.Alloca("i32", "at");
@@ -1139,6 +1162,7 @@ public sealed partial class Emitter
         fn.Emit($"store {Ir(union)} {MakeUnion(union, data, position)}, ptr {outcome.Slot}");
         fn.Branch(outcome.Done);
         fn.Block(outcome.Done);
+        CutAfter(fn.Value($"load i64, ptr {outcome.Cut}"), f.Line);
         ElseArms(f.Arms ?? [], fn.Value($"load {Ir(union)}, ptr {outcome.Slot}"), union, null, exit, f.Line);
         fn.Block(exit);
     }

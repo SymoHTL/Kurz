@@ -27,7 +27,8 @@ namespace Kurz.Compiler.Tests;
 /// whose lookup gives that result; each system call of a stream's read and write waits at most 5 seconds by default and a listener's
 /// <c>accept</c> waits without a bound, a setter sets the time as Rust's <c>set_timeout</c> sets it, read back by <c>getsockopt</c>, the
 /// first form of <c>Connect</c> waits the default bound, a connection to a name ends within one bound over its addresses, and <c>EAGAIN</c>
-/// is <c>TimedOut</c> on a stream's read and write and a listener's <c>Accept</c> alone (S9);
+/// is <c>TimedOut</c> on a stream's read and write and a listener's <c>Accept</c> alone (S9); a read a deadline cut leaves the socket
+/// to a read after it, which gets every byte (S9, U38);
 /// a line is whole across the reads of the buffer, a <c>\r</c> in front of a <c>\n</c> in the next read is not part of it, a close gives
 /// up the bytes the buffer holds, and a loop over the lines holds its file (S16); the child of a <c>fork</c> reads a descriptor that took
 /// the number of the pool's <c>eventfd</c> as its data comes, and a fall over a job whose end the scheduler took gives the job back and
@@ -107,6 +108,72 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(["file 1 f", "parent got w", "child read r", "parent done"], run.Output);
         Assert.Equal((0, ""), (run.Code, run.Error));
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(4), $"the run took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public void A_read_a_deadline_cut_leaves_the_socket_to_a_read_after_it_which_gets_every_byte()
+    {
+        // S9, U38 (the owner, 2026-12-11, issue 750, comment 7624109333, Q4, "Stay in the socket"): the child of a `fork` reads the socket
+        // the parent holds too, with no bound of its own, under `within 30ms`; the deadline cuts the read, which raises `call-timeout` at
+        // its line and ends the child with the exit code 1, and the parent's read after it, of the two bytes the parent's client writes
+        // once the child ended, gets both, so that the cut read left the socket as it found it. A read the deadline did not cut would
+        // wait without end, and the run with it. A build for Windows makes no call on a socket (S11)
+        if (Builder.HostTarget == Target.Windows)
+        {
+            return;
+        }
+
+        const string text = """
+            extern "C" {
+                int fork()
+                int waitpid(int pid, int* status, int options)
+            }
+
+            int Fork() {
+                mut int child = 0
+                raw {
+                    child = fork()
+                }
+
+                return child
+            }
+
+            int Waited(int child) {
+                mut int status = 0
+                raw {
+                    waitpid(child, &status, 0)
+                }
+
+                return status
+            }
+
+            void | IoError Main() {
+                listener = TcpListener.Bind("127.0.0.1:0")
+                client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+                server = listener.Accept()
+                server.SetReadTimeout(null)
+                child = Fork()
+                if child == 0 {
+                    within 30ms {
+                        mut buffer = Bytes()
+                        n = server.Read(mut buffer, 2)
+                        print("child read {n}")
+                    }
+                }
+
+                print("child status {Waited(child) / 256}")
+                client.Write("xy".Bytes)
+                mut rest = Bytes()
+                m = server.Read(mut rest, 2)
+                print("after {m} {rest[0]} {rest[1]}")
+            }
+
+            Main() else {
+                IoError e => print(e)
+            }
+
+            """;
+        Ran(text, "read-within-after", ["child status 1", "after 2 120 121"], error: "error: call-timeout at program.kz:33\n", grants: ["raw", "native"]);
     }
 
     /// <summary>

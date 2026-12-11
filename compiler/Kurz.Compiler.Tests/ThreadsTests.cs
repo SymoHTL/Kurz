@@ -17,7 +17,7 @@ namespace Kurz.Compiler.Tests;
 /// <c>KURZ_THREADS</c> set or taken away; a build for Windows reads no <c>KURZ_THREADS</c>, its runtime giving no variable of the
 /// environment (S14), so the tests that run a program are skipped on Windows, where <c>Ran</c> gives null and they check nothing, while
 /// the test of the marks of the worker threads' forms, which emits a program for Linux on x86-64 and optimises its IR with clang, running
-/// no program, runs on every host.
+/// no program, runs on every host. The waits of a message under the deadline of its chain run with <c>KURZ_THREADS</c> set to 1 and to 4.
 /// </summary>
 public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -537,6 +537,137 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
         {
             Assert.Equal((0, ""), (run.Code, run.Error));
             Assert.Equal(["7", "napped", "true", "slept"], run.Output);
+        }
+    }
+
+    /// <summary>
+    /// U37, U38, S9, S10, S20, S28: the waits of a message end at the deadline of the chain its call started, where they would end after
+    /// it: a sleep, a read of a socket whose own bound comes after it, a run of a child, which is killed, and an opening of a FIFO that no writer
+    /// opens, a wait on the pool of threads with no bound of its own; each raises <c>call-timeout</c> at its line in the actor, the actor's
+    /// crash, and the call raises it at its own line in the code that waits (section 6, the owner, 2026-12-11, issue 750, comment
+    /// 7624109333, Q1 to Q3), on one worker thread and on four. Under a deadline past the end of every wait, the positive control, each wait
+    /// ends as it would: the sleep wakes, the read's own bound gives <c>TimedOut</c>, and the child ends after it wrote its file, which
+    /// the killed child never writes.
+    /// </summary>
+    [Theory]
+    [InlineData("1")]
+    [InlineData("4")]
+    public void Each_wait_of_a_message_ends_at_its_chain_s_deadline_and_a_child_it_waits_for_is_killed(string threads)
+    {
+        const string text = """
+            actor Waiter {
+                pub void Nap() {
+                    Environment.Sleep(300ms)
+                    print("woke")
+                }
+
+                pub void Listen() {
+                    Read() else {
+                        IoError e => print("read: {e.Kind}")
+                    }
+                }
+
+                pub void Run() {
+                    Child() else {
+                        IoError e => print("child: {e.Kind}")
+                        ExitError e => print("child: {e}")
+                    }
+                }
+
+                pub void Open() {
+                    Fifo() else {
+                        IoError e => print("open: {e.Kind}")
+                    }
+                }
+            }
+
+            void | IoError Read() {
+                listener = TcpListener.Bind("127.0.0.1:0")
+                client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+                server = listener.Accept()
+                server.SetReadTimeout(300ms)
+                mut buffer = Bytes()
+                n = server.Read(mut buffer, 1)
+                print("read {n}")
+                client.Close()
+            }
+
+            void | IoError | ExitError Child() {
+                Command.New("sh").Arg("-c").Arg("sleep 0.3; echo late > waits-late").Status()
+                print("ran")
+            }
+
+            void | IoError Fifo() {
+                f = File.Open("waits-fifo")
+                f.Close()
+                print("opened")
+            }
+
+            int Called(int which) {
+                w = spawn Waiter()
+                v = attempt {
+                    within BOUND {
+                        if which == 0 {
+                            w.Nap()
+                        } else if which == 1 {
+                            w.Listen()
+                        } else if which == 2 {
+                            w.Run()
+                        } else {
+                            w.Open()
+                        }
+                    }
+
+                    return 0
+                } else {
+                    Crashed c => {
+                        print("{c.Reason.Kind} {c.Place.Line}")
+                        1
+                    }
+                }
+
+                return v
+            }
+
+            void | IoError | ExitError Main() {
+                if File.Exists("waits-late") {
+                    File.Delete("waits-late")
+                }
+
+                if File.Exists("waits-fifo") {
+                    File.Delete("waits-fifo")
+                }
+
+                Command.New("mkfifo").Arg("waits-fifo").Status()
+                for which in 0..<COUNT {
+                    print(Called(which))
+                }
+
+                Environment.Sleep(500ms)
+                print("late {File.Exists("waits-late")}")
+            }
+
+            Main() else {
+                IoError e => print(e)
+                ExitError e => print(e)
+            }
+
+            """;
+        var setup = $"export KURZ_THREADS={threads}; ";
+        if (Ran(text.Replace("BOUND", "5s", StringComparison.Ordinal).Replace("COUNT", "3", StringComparison.Ordinal), "threads-waits-" + threads, setup) is { } control)
+        {
+            Assert.Equal((0, ""), (control.Code, control.Error));
+            Assert.Equal(["woke", "0", "read: TimedOut", "0", "ran", "0", "late true"], control.Output);
+        }
+
+        if (Ran(text.Replace("BOUND", "50ms", StringComparison.Ordinal).Replace("COUNT", "4", StringComparison.Ordinal), "threads-waits-cut-" + threads, setup) is { } run)
+        {
+            Assert.True(run.Code == 0, $"exit code {run.Code}, error: {run.Error}");
+            Assert.Equal(["CallTimeout 54", "1", "CallTimeout 56", "1", "CallTimeout 58", "1", "CallTimeout 60", "1", "late false"], run.Output);
+            foreach (var line in new[] { 3, 33, 39, 44 })
+            {
+                Assert.Matches($"Waiter#[0-9]+ crashed: call-timeout at program[.]kz:{line}\n", run.Error);
+            }
         }
     }
 

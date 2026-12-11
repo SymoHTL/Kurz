@@ -1139,7 +1139,15 @@ raised only where a statement was stopped or dropped (§6, the owner, 2026-12-08
 7524666027, Q-a, "Nothing raised, as built", against `call-timeout` at the block's end). The code that runs the block gets `call-timeout`, raised at the block's line, as a call past
 a `within` deadline raises it, so that an `attempt` around it takes it; what the stopped statements
 changed is dropped with them, an actor one spawned ends with it, and a message one sent stays sent
-(Q22c, "`call-timeout`, as `within`"; §6, "Reads and memory"). A turn learns of the deadline by a flag
+(Q22c, "`call-timeout`, as `within`"; §6, "Reads and memory"). A statement that waits when the deadline
+passes stops there: each wait of the runtime takes the smaller of its own bound and the deadline, a
+socket's in the poller, a sleep, one on the pool of threads for blocking calls, one for a child process,
+which is killed, a call's and a `cached` read's, so that a read with no bound of its own ends at the
+deadline too and a socket's own bound holds no block past it, and the cut wait stops the statement, the
+block raising `call-timeout` at its line, never an `IoError` that an `else` in the statement takes (§6, the
+owner, 2026-12-11, issue 750, comment 7615190478, "Ends at deadline (Recommended)", against the wait's own
+bound ending it, and comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within", and Q3,
+"Return; kill the child"; U38). A turn learns of the deadline by a flag
 that a timer sets when the deadline passes, a load and a branch at the turn, so that a statement stops as
 much after the deadline as the timer is late (§6, the owner, 2026-12-08, issue 39, comment 7519822150,
 "Flag set by a timer", against a read of the clock at each turn and at every 1024th turn). Each statement
@@ -1159,8 +1167,8 @@ the system adds to a sleep, where the system refuses that thread each turn reads
 of a `fork` made through C (R16), which has none of its parent's threads, starts the timer again; the block
 of an `attempt` and a guarded block in a statement are not the statement itself, and their loops test no
 flag; its waits are
-its calls, its sleeps (S28) and the queueing of a call or of a `parallel` block's statements, a socket's
-wait keeping its own bound (S9); a `within` block in a
+its calls, its sleeps (S28), the queueing of a call or of a `parallel` block's statements and every
+other wait of the runtime (U38); a `within` block in a
 statement bounds that statement's calls and waits, and its loops' turns keep the deadline of the block
 around it; a `within` block around a call on an actor whose method holds the `parallel` block bounds
 that call and its wait (U38) and none of the turns of the block's loops, while a `parallel` block in a
@@ -1671,4 +1679,101 @@ v = attempt {
 }
 print(v)
 print(since.Elapsed >= 400ms)
+```
+
+Case: [parallel/deadline-socket.kz](../corpus/parallel/deadline-socket.kz)
+```kurz
+bool Spinning() => true
+
+// a read whose own bound would end it after 300 ms, which waits when the deadline of the `within` block around its block passes, ends
+// at that deadline: its statement stops there, with no `IoError` that its `else` takes, so that no `read:` line is printed, and the code
+// that runs the block raises `call-timeout` at the block's line, as it does for the statement whose loop never waits; the block ends
+// near the 20 ms of the deadline and long before the read's own 300 ms, which the missing `read:` line holds, and its wall time is
+// read here from below alone
+void | IoError Waiting() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(300ms)
+    mut buffer = Bytes()
+    n = server.Read(mut buffer, 1)
+    print("read {n}")
+    client.Write("x".Bytes)
+}
+
+void Read() {
+    Waiting() else {
+        IoError e => print("read: {e.Kind} {e.Code}")
+    }
+}
+
+start = instant.Now
+v = attempt {
+    within 20ms {
+        parallel {
+            while Spinning() {
+            }
+
+            Read()
+        }
+    }
+
+    return 0
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        1
+    }
+}
+
+print(v)
+print(start.Elapsed >= 20ms)
+```
+
+Case: [parallel/deadline-socket-one-thread.kz](../corpus/parallel/deadline-socket-one-thread.kz)
+```kurz
+// on one thread: the read parks its statement, the other statement runs and ends, and the read, whose own bound would end it after
+// 300 ms, ends at the deadline of the `within` block around its block, so that its statement stops there, with no `read:` line, and
+// the code that runs the block raises `call-timeout` at the block's line; a read its own bound ended would print that line, and the
+// block, with no statement stopped, would give its values and raise nothing
+void | IoError Waiting() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(300ms)
+    mut buffer = Bytes()
+    n = server.Read(mut buffer, 1)
+    print("read {n}")
+    client.Write("x".Bytes)
+}
+
+void Read() {
+    Waiting() else {
+        IoError e => print("read: {e.Kind} {e.Code}")
+    }
+}
+
+start = instant.Now
+v = attempt {
+    within 20ms {
+        parallel {
+            Read()
+            b = 2
+        }
+
+        print(b)
+    }
+
+    return 0
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        1
+    }
+}
+
+print(v)
+print(start.Elapsed >= 20ms)
 ```

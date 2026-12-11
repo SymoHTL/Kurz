@@ -41,7 +41,10 @@ public sealed partial class Emitter
         if (info.Kind is CallKind.CommandOutput or CallKind.CommandStatus)
         {
             var run = EmitExpression(m.Target);
-            return fn.Value($"call {Ir(Sub(info.Result))} {SysFunction(info.Kind == CallKind.CommandOutput ? "CommandOutput" : "CommandStatus")}(ptr {run})");
+            var failed = fn.Alloca("i64", "run.failed");
+            var result = fn.Value($"call {Ir(Sub(info.Result))} {SysFunction(info.Kind == CallKind.CommandOutput ? "CommandOutput" : "CommandStatus")}(ptr {run}, ptr {failed})");
+            CutAfter(fn.Value($"load i64, ptr {failed}"), c.Line); // issue 750: the child killed at the deadline of the code that waits
+            return result;
         }
 
         if (info.Kind == CallKind.CommandSpawn)
@@ -182,9 +185,12 @@ public sealed partial class Emitter
         fn.Emit($"call i64 {CloseHandle()}(ptr {input}, i1 false)"); // a `File` closed before gives its error, which the wait drops
         fn.Branch(closed);
         fn.Block(closed);
+        var failed = fn.Alloca("i64", "wait.failed");
         if (info.Kind == CallKind.ChildWait)
         {
-            return fn.Value($"call {union} {SysFunction("ChildWait")}(ptr {state}, %kz.str {program})");
+            var waited = fn.Value($"call {union} {SysFunction("ChildWait")}(ptr {state}, %kz.str {program}, ptr {failed})");
+            CutAfter(fn.Value($"load i64, ptr {failed}"), c.Line); // issue 750: the child killed at the deadline of the code that waits
+            return waited;
         }
 
         var (outFd, outHandle) = Pipe(child, ChildStdout);
@@ -195,7 +201,7 @@ public sealed partial class Emitter
         fn.Emit($"store ptr null, ptr {errKept}");
         var held = fn.Alloca("[2 x i32]", "held");
         fn.Emit($"store [2 x i32] zeroinitializer, ptr {held}");
-        var result = fn.Value($"call {union} {SysFunction("ChildWaitWithOutput")}(ptr {state}, %kz.str {program}, i32 {outFd}, ptr {Reader(outHandle)}, i32 {errFd}, ptr {Reader(errHandle)}, ptr {TryReader()}, ptr {held}, ptr {outKept}, ptr {errKept})");
+        var result = fn.Value($"call {union} {SysFunction("ChildWaitWithOutput")}(ptr {state}, %kz.str {program}, i32 {outFd}, ptr {Reader(outHandle)}, i32 {errFd}, ptr {Reader(errHandle)}, ptr {TryReader()}, ptr {held}, ptr {outKept}, ptr {errKept}, ptr {failed})");
         var outTook = Took(held, 0, outHandle);
         var errTook = Took(held, 1, errHandle);
         var type = (UnionType)Sub(info.Result);
@@ -216,6 +222,7 @@ public sealed partial class Emitter
         LetGo(errTook);
         Leave(outHandle);
         Leave(errHandle);
+        CutAfter(fn.Value($"load i64, ptr {failed}"), c.Line); // issue 750, once the locks and the pipes are let go of
         return result;
     }
 
