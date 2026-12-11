@@ -319,6 +319,7 @@ public static class Runtime
 
     private static List<RuntimeFile> Embedded()
     {
+        using var timed = Timings.In(Phase.Read); // `kurz build --timings` (section 2): the runtime and `std/` in the rows of the program
         var assembly = typeof(Runtime).Assembly;
         var files = new List<RuntimeFile>();
         foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal) || n.StartsWith(StdDirectory, StringComparison.Ordinal)))

@@ -155,13 +155,13 @@ so a test cannot move that directory through a child's environment
 `--verbose` stands before or after `--version`, as rustc takes `-v` and `-V` in either order (the
 owner, 2026-10-23).
 
-`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] [--report] file.kz [-o output]` builds the program for the machine that
+`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] [--report] [--timings] file.kz [-o output]` builds the program for the machine that
 builds, the test build unless `--release` says otherwise, a release build with the line tables a
 test build has where `--lines` says so (the owner, 2026-10-29, "build, run and exec"), into the
 executable beside the source, named
 after it, `hello.exe` on Windows, or where `-o` says (design record, section 2). It writes over an
 executable that is there, writes nothing on standard output but under `--report`, whose lines, one for each `cache`
-declaration, it writes there after a build that succeeded (J16), and exits with 0. A program the
+declaration, it writes there after a build that succeeded (J16), and under `--timings`, whose lines follow them, and exits with 0. A program the
 compiler refuses gets its lines on standard error, one per diagnostic in the order of their lines, but an
 `asm-refused` line in the order LLVM meets its `asm` (R11), and no executable, and the command exits with 1:
 
@@ -307,10 +307,28 @@ or the text, a lint no mark silences fails the build as an error does: its line 
 `hello.kz:3: md5-insecure: <text>`, no program is built, and the command exits with 1 (E8; design record, section
 12, the owner, 2026-12-04, issue 736, comment 7407329705). `CommandTests` holds it on each command.
 
+With `--timings`, which `build` alone takes, once, where it takes `--release`, a build that succeeded writes on standard
+output, after the lines of `--report`, the wall time of each of its seven phases, a line each, then their total, in
+milliseconds with one decimal, the runtime and the standard library in the rows of the program (design record, section 2,
+the owner, 2026-12-03 and 2026-12-11, issue 760, comment 7624032298):
+
+    read 0.4 ms
+    lex 3.1 ms
+    parse 5.2 ms
+    check 20.3 ms
+    emit 15.0 ms
+    compile 210.4 ms
+    link 35.2 ms
+    total 289.6 ms
+
+The total is the sum of the rows as written. Under the flag clang is called twice, the IR to an object in the build's own
+place, which goes with it, then the link; without it the build makes its one call. A build that fails writes its error and
+no time, and a write of the times that fails is ignored. `CommandTests` holds each of these.
+
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
-           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] <file.kz> [-o <output>]
+           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
            kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>

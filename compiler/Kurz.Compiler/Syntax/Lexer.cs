@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Kurz.Compiler.Build;
 using Kurz.Compiler.Text;
 
 namespace Kurz.Compiler.Syntax;
@@ -45,6 +46,7 @@ public sealed class Lexer
 
     public IReadOnlyList<Token> Lex()
     {
+        using var timed = Timings.In(Phase.Lex); // `kurz build --timings` (section 2)
         while (!AtEnd)
         {
             var c = Current;

@@ -147,6 +147,7 @@ public sealed partial class Emitter
     /// </summary>
     public static EmittedProgram? Emit(ProgramSyntax tree, Checker checker, CheckedRuntime runtime, string file, bool testBuild, DiagnosticBag diagnostics, bool lines = false, Cpu? cpu = null, bool tests = false, ulong seed = 0, bool ordered = false)
     {
+        using var timed = Timings.In(Phase.Emit); // `kurz build --timings` (section 2)
         ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(checker);
         ArgumentNullException.ThrowIfNull(runtime);
