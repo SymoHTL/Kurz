@@ -444,10 +444,9 @@ public sealed class CommandTests : IDisposable
     }
 
     /// <summary>
-    /// Holds what <c>--timings</c> wrote to the bounds its rule fixes (section 2): a line for each of the seven phases in their order and a
-    /// line of the total, each a time in milliseconds with one decimal and no sign, so at least 0, the total the sum of the seven as
-    /// written. No upper bound of the wall's time: no rule fixes one
-    /// (knowledge/an-upper-bound-of-wall-clock-time-belongs-in-a-test.md).
+    /// Holds what <c>--timings</c> wrote (section 2): a line for each of the seven phases in their order and a line of the total, each a
+    /// time in milliseconds with one decimal and no sign, so at least 0, the total the sum of the seven as written: the shape, the minimum
+    /// and the sum. No rule fixes the time of a phase, so the test names no window of it.
     /// </summary>
     private static void HoldTimes(string written)
     {

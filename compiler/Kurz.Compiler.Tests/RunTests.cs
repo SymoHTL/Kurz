@@ -136,8 +136,9 @@ public sealed class Toolchain : IDisposable
     /// <summary>
     /// The directories of the programs the test that runs on this flow built, which <see cref="ProgramsEndWithTheirTestAttribute"/>
     /// gives each test and removes when it ends; null outside a test, in a fixture's or a class's constructor, where a program's
-    /// directory stays to the fixture's end. A build kept across tests is so made outside a test: one that a test makes, the first
-    /// build of a cache that the first test to ask for it makes among them, goes when that test ends.
+    /// directory stays to the fixture's end. A build kept across tests is so made outside a test, in a fixture's constructor or a
+    /// static member, since xunit runs a class's constructor for each test: one that a test makes, the first build of a cache that
+    /// the first test to ask for it makes among them, goes when that test ends.
     /// </summary>
     internal static readonly AsyncLocal<ConcurrentQueue<string>?> Built = new();
 
