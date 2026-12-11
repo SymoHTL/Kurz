@@ -189,6 +189,12 @@ public sealed record LoopExpression(int Line, Block Body) : Expression(Line)
 }
 
 /// <summary>
+/// J16: <c>cached users[id] { LoadUser(id) }</c>, the entry of the key <paramref name="Key"/> in the cache <paramref name="Name"/>, the
+/// block <paramref name="Body"/> run to fill it where the cache holds none, whose last statement gives the value (record section 9).
+/// </summary>
+public sealed record CachedExpression(int Line, string Name, Expression Key, Block Body) : Expression(Line);
+
+/// <summary>
 /// J11: a use of a keyword where an expression stands, <paramref name="Expansion"/> the block its template fills (J4), whose last
 /// statement is an expression, the use's value (record section 9, Q4, Q11 (a)); an empty block where the use's error was reported (E1).
 /// </summary>
@@ -431,6 +437,14 @@ public sealed record MockStatement(int Line, TypeSyntax Target, TypeSyntax Repla
 /// while where it stands is open.
 /// </summary>
 public sealed record AdvanceStatement(int Line, Expression Duration) : Statement(Line);
+
+/// <summary>
+/// J16: <c>cache users&lt;int, User&gt; for 5min idle 1min max 5000</c> at a file's top level, the cache <paramref name="Name"/> with keys
+/// of <paramref name="Key"/> and values of <paramref name="Value"/>, its time to live <paramref name="Life"/>, its idle time
+/// <paramref name="Idle"/> and its bound <paramref name="Max"/>, each of the last two null where the declaration writes none (record
+/// section 9).
+/// </summary>
+public sealed record CacheDeclaration(int Line, string Name, TypeSyntax Key, TypeSyntax Value, Expression Life, Expression? Idle, Expression? Max) : Statement(Line);
 
 /// <summary>
 /// A template of an <c>asm</c>, its text with the escapes of a string literal read and its braces as written; for a <c>"""</c> block (L13),

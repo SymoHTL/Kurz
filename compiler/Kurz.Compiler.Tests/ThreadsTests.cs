@@ -42,6 +42,136 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
         return (code, Toolchain.Lines(output), error);
     }
 
+    [Fact]
+    public void Readers_on_worker_threads_fill_each_key_of_a_cache_once_and_each_gets_the_value()
+    {
+        // J16, Q2, Q4: eight actors on four worker threads read the same 400 keys of two caches, whose fill calls an actor, so that fills
+        // and reads of one key meet; every reader gets every value, and each key's body ran once
+        const string program = """
+            cache numbers<int, int> for 60days max 100000
+            cache texts<string, string> for 60days max 100000
+
+            actor Counter {
+                mut int n = 0
+
+                pub int Add(int k) {
+                    n = n + 1
+                    return k * 2
+                }
+
+                pub int Total() => n
+            }
+
+            actor Reader(Counter Fills) {
+                mut long sum = 0
+
+                pub void Run(int rounds) {
+                    for k in 0..<rounds {
+                        sum = sum + cached numbers[k] { Fills.Add(k) }
+                        sum = sum + (cached texts["key {k}"] { "value {Fills.Add(k)}" }).Bytes.Count
+                    }
+                }
+
+                pub long Sum() => sum
+            }
+
+            fills = spawn Counter()
+            mut readers = List<Reader>()
+            for i in 0..<8 {
+                readers.Add(spawn Reader(fills))
+            }
+
+            for r in readers {
+                send r.Run(400)
+            }
+
+            for r in readers {
+                print(r.Sum())
+            }
+
+            print(fills.Total())
+            """;
+        if (Ran(program, "threads-cache", "export KURZ_THREADS=4; ") is { } run)
+        {
+            // the sum of 2k over the 400 keys, and of the bytes of "value 2k": 6 and the digits of 2k
+            var sum = Enumerable.Range(0, 400).Sum(k => 2L * k + 6 + (2 * k).ToString(CultureInfo.InvariantCulture).Length);
+            Assert.Equal((0, ""), (run.Code, run.Error));
+            Assert.Equal([.. Enumerable.Repeat(sum.ToString(CultureInfo.InvariantCulture), 8), "800"], run.Output);
+        }
+    }
+
+    [Fact]
+    public void Removes_and_a_bound_on_worker_threads_leave_every_reader_of_a_cache_its_value()
+    {
+        // J16, Q7, Q8, Q23: readers on four worker threads over a cache of 16 entries, whose fills pass the bound at every turn, while an
+        // actor removes its keys and clears it; a read gets its key's value whether it hit, waited for a fill that a remove dropped or
+        // filled on its own, and no block is read after its entry went
+        const string program = """
+            cache texts<string, string> for 60days max 16
+
+            actor Counter {
+                mut int n = 0
+
+                pub string Add(int k) {
+                    n = n + 1
+                    return "value {k}"
+                }
+
+                pub int Total() => n
+            }
+
+            actor Reader(Counter Fills) {
+                mut int wrong = 0
+
+                pub void Run(int rounds) {
+                    for round in 0..<rounds {
+                        k = round % 40
+                        if (cached texts["key {k}"] { Fills.Add(k) }) != "value {k}" {
+                            wrong = wrong + 1
+                        }
+                    }
+                }
+
+                pub int Wrong() => wrong
+            }
+
+            actor Remover {
+                pub void Run(int rounds) {
+                    for round in 0..<rounds {
+                        texts.Remove("key {round % 40}")
+
+                        if round % 97 == 0 {
+                            texts.Clear()
+                        }
+                    }
+                }
+            }
+
+            fills = spawn Counter()
+            mut readers = List<Reader>()
+            for i in 0..<8 {
+                readers.Add(spawn Reader(fills))
+            }
+
+            remover = spawn Remover()
+            for r in readers {
+                send r.Run(2000)
+            }
+
+            send remover.Run(2000)
+            for r in readers {
+                print(r.Wrong())
+            }
+
+            print(fills.Total() >= 40)
+            """;
+        if (Ran(program, "threads-cache-removes", "export KURZ_THREADS=4; ") is { } run)
+        {
+            Assert.Equal((0, ""), (run.Code, run.Error));
+            Assert.Equal([.. Enumerable.Repeat("0", 8), "true"], run.Output);
+        }
+    }
+
     [Theory]
     [InlineData("abc")]
     [InlineData("")] // empty, as tokio refuses an empty `TOKIO_WORKER_THREADS`

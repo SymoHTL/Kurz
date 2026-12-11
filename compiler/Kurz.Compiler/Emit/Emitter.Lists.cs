@@ -431,6 +431,7 @@ public sealed partial class Emitter
 
         EndHeaps(temporaries);
         EndWithin(temporaries);
+        EndFill(temporaries); // J16: a case propagated out of the body of a `cached` use fails its fill
     }
 
     private void LetGoOf(List<(string Slot, KurzType Type)> variables)

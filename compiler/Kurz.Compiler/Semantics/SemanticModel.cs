@@ -5,6 +5,12 @@ namespace Kurz.Compiler.Semantics;
 /// <summary>What a call is, as the checker read it.</summary>
 public enum CallKind
 {
+    /// <summary>J16: a cache's <c>Remove(key)</c>, which gives whether it dropped an entry that held a value (<see cref="SemanticModel.CacheOf(CallExpression)"/>).</summary>
+    CacheRemove,
+
+    /// <summary>J16: a cache's <c>Clear()</c>, which drops every entry and every fill that runs.</summary>
+    CacheClear,
+
     /// <summary>A call of a function of the file by name (F1), one of the C calling convention among them (R16); <see cref="CallInfo.Function"/> is the one picked (F13).</summary>
     Function,
 
@@ -889,6 +895,24 @@ public sealed class SemanticModel
     internal void RecordDeclaredName(NameExpression read, DeclaredNameSymbol name) => declaredNames[read] = name;
 
     private readonly List<(Block Use, IReadOnlyList<(DeclaredNameSymbol Name, VariableSymbol Variable)> Names)> makings = [];
+    private readonly List<CacheSymbol> caches = [];
+    private readonly Dictionary<CachedExpression, CacheSymbol> cachedUses = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<CallExpression, CacheSymbol> cacheCalls = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>J16: every cache the file declares and the checker took, in the order of the file, which the program's start opens.</summary>
+    public IReadOnlyList<CacheSymbol> Caches => caches;
+
+    /// <summary>J16: the cache a <c>cached</c> use reads.</summary>
+    public CacheSymbol CacheOf(CachedExpression use) => cachedUses.TryGetValue(use, out var cache) ? cache : throw Missing("cached", use.Line);
+
+    /// <summary>J16: the cache whose <c>Remove</c> or <c>Clear</c> the call is (<see cref="CallKind.CacheRemove"/>, <see cref="CallKind.CacheClear"/>).</summary>
+    public CacheSymbol CacheOf(CallExpression call) => cacheCalls.TryGetValue(call, out var cache) ? cache : throw Missing("cache call", call.Line);
+
+    internal void RecordCache(CacheSymbol cache) => caches.Add(cache);
+
+    internal void RecordCached(CachedExpression use, CacheSymbol cache) => cachedUses[use] = cache;
+
+    internal void RecordCacheCall(CallExpression call, CacheSymbol cache) => cacheCalls[call] = cache;
 
     /// <summary>
     /// J17: each use at the top level whose code makes its names, in the order of the uses, with each name and the variable its code

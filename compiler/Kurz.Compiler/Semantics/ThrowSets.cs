@@ -115,6 +115,7 @@ public sealed class ThrowSets
         [typeof(AttemptExpression)] = "nothing where it runs but what its block builds, whose throws its child's crash holds; for the loops its block, as the code that runs it (U49, U56); `retry`: no code, the checker refuses it",
         [typeof(LoopExpression)] = "its body",
         [typeof(KeywordExpression)] = "the statements of the block its use fills (J11)",
+        [typeof(CachedExpression)] = "its key and its body, which runs where the cache holds no value of the key (J16)",
         [typeof(Block)] = "its statements",
         [typeof(VariableDeclaration)] = "its value",
         [typeof(AssignOrDeclare)] = "its value",
@@ -139,6 +140,7 @@ public sealed class ThrowSets
         [typeof(AssertionStatement)] = "its condition, and the Text() of each side of the comparison its failure shows",
         [typeof(MockStatement)] = "no code: the checker refuses it",
         [typeof(AdvanceStatement)] = "its duration",
+        [typeof(CacheDeclaration)] = "its time to live, its idle time and its bound, which the program's start reads (J16)",
         [typeof(ExternBlock)] = "no code",
         [typeof(KeywordDeclaration)] = "no code, and in no list of statements: each use is the block its template fills (J4)",
         [typeof(FunctionDeclaration)] ="no code where it stands: its body where it is called",
@@ -1128,6 +1130,10 @@ public sealed class ThrowSets
                 case KeywordExpression k:
                     Statement(k.Expansion); // J11
                     break;
+                case CachedExpression c:
+                    Expression(c.Key);
+                    Statement(c.Body); // J16: what a fill runs, a case it propagates leaving the use (Q5)
+                    break;
                 case AttemptExpression a when sets.reach:
                     // U49, U56: the block's code, its calls that wait among it, is the code of the unit that runs the `attempt`, which waits on
                     // its child as on a call (the owner, 2026-11-21, #519, comment 7068198309, attempt 1)
@@ -1259,6 +1265,11 @@ public sealed class ThrowSets
                     break;
                 case AdvanceStatement a:
                     Expression(a.Duration);
+                    break;
+                case CacheDeclaration d:
+                    Expression(d.Life); // J16: read at the program's start
+                    Optional(d.Idle);
+                    Optional(d.Max);
                     break;
                 case AssertionStatement a:
                     Expression(a.Condition);

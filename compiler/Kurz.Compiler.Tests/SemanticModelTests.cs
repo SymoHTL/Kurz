@@ -952,6 +952,12 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     }
 
                     break;
+                case CacheDeclaration d:
+                    Need(model.Caches.Any(cache => ReferenceEquals(cache.Declaration, d)), d.Line, $"cache `{d.Name}`");
+                    Expression(d.Life); // J16: its values, read at the program's start
+                    Expression(d.Idle);
+                    Expression(d.Max);
+                    break;
                 case BreakStatement b:
                     Expression(b.Value); // C11: the value of `break v`
                     break;
@@ -1147,6 +1153,11 @@ public sealed class SemanticModelTests(ITestOutputHelper output)
                     break;
                 case KeywordExpression k:
                     Block(k.Expansion); // J11: the block the use fills, its last statement the value
+                    break;
+                case CachedExpression c:
+                    Need(Try(() => model.CacheOf(c)), c.Line, "`cached`");
+                    Expression(c.Key);
+                    Block(c.Body); // J16: the body a fill runs, its last statement the value
                     break;
                 case ListLiteral list:
                     foreach (var item in list.Items)

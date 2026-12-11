@@ -139,6 +139,8 @@ public sealed partial class Checker
                 return CheckAttempt(a, expected, keepCases); // U46
             case KeywordExpression k:
                 return CheckKeywordExpression(k, expected, keepCases, given); // J11
+            case CachedExpression c:
+                return CheckCached(c, expected); // J16
             default:
                 throw new InvalidOperationException(expression.GetType().Name);
         }
@@ -579,6 +581,13 @@ public sealed partial class Checker
         if (frame.Reserved is not null && frame.Reserved.Contains(n.Name))
         {
             Report(ErrorIds.UnknownName, n.Line, $"`{n.Name}` is a top-level variable, which a top-level function does not read (F16, V10)");
+            return Typed.Error;
+        }
+
+        if (caches.ContainsKey(n.Name))
+        {
+            // J16: a cache's name stands after `cached` and before `.Remove(key)` and `.Clear()` alone (assumed: as a class's name, K1, E4)
+            Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` is a cache, and no value stands here: its entry is read by `cached {n.Name}[key] {{ ... }}`, and `{n.Name}.Remove(key)` and `{n.Name}.Clear()` drop entries (J16; E4)");
             return Typed.Error;
         }
 

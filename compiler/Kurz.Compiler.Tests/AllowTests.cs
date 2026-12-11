@@ -130,7 +130,7 @@ public sealed class AllowTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var error = Assert.Single(compilation.Diagnostics.Sorted);
         Assert.Equal((DiagnosticKind.Error, ErrorIds.UnknownLint, 1), (error.Kind, error.Id, error.Line));
         Assert.Contains("`md5-unsafe`", error.Message, StringComparison.Ordinal);
-        Assert.Equal(4, LintIds.All.Count);
+        Assert.Equal(5, LintIds.All.Count);
         Assert.All(LintIds.All, id => Assert.Contains($"`{id}`", error.Message, StringComparison.Ordinal));
         Assert.Empty(Diagnostics("allow md5-insecure print(Md5.Hash(\"a\".Bytes).Count)\n"));
 

@@ -155,12 +155,13 @@ so a test cannot move that directory through a child's environment
 `--verbose` stands before or after `--version`, as rustc takes `-v` and `-V` in either order (the
 owner, 2026-10-23).
 
-`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] file.kz [-o output]` builds the program for the machine that
+`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] [--report] file.kz [-o output]` builds the program for the machine that
 builds, the test build unless `--release` says otherwise, a release build with the line tables a
 test build has where `--lines` says so (the owner, 2026-10-29, "build, run and exec"), into the
 executable beside the source, named
 after it, `hello.exe` on Windows, or where `-o` says (design record, section 2). It writes over an
-executable that is there, writes nothing on standard output, and exits with 0. A program the
+executable that is there, writes nothing on standard output but under `--report`, whose lines, one for each `cache`
+declaration, it writes there after a build that succeeded (J16), and exits with 0. A program the
 compiler refuses gets its lines on standard error, one per diagnostic in the order of their lines, but an
 `asm-refused` line in the order LLVM meets its `asm` (R11), and no executable, and the command exits with 1:
 
@@ -309,7 +310,7 @@ or the text, a lint no mark silences fails the build as an error does: its line 
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
-           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-o <output>]
+           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] <file.kz> [-o <output>]
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
            kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>

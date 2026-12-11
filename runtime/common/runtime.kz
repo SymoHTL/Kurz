@@ -43,6 +43,11 @@ pub void Start(int count, byte* values) {
         if words != null {
             sharedWords = SharedCleared(words)
         }
+
+        byte* caches = std.AllocateIn(null, 128)
+        if caches != null {
+            cacheWords = CacheWordsCleared(caches)
+        }
     }
 }
 
@@ -468,6 +473,46 @@ pub void InvalidBound(long bound, string file, int line) {
     }
 
     string text = "the bound of `within` is {sign}{TextOfDuration(magnitude, 0)}; a bound is positive"
+    CrashActor("invalid-input", file, line, true, text)
+    sys.Crashing()
+    WriteError("error: invalid-input at ")
+    WriteError(file)
+    WriteError(":")
+    WriteNumber(ulong(line))
+    WriteError(":\n")
+    WriteError(text)
+    WriteError("\n")
+    sys.Trace()
+    sys.Exit(1)
+}
+
+// The error line of `invalid-input` for a time to live, an idle time or a bound of a `cache` declaration of zero or less that is
+// no literal, read at the program's start, before any top-level code (J16; the owner, 2026-12-09, issue 713, comment 7544168498,
+// K1, "Any expression"; assumed: the run-time id a computed bound of `within` takes, U40, U41): `error: invalid-input at
+// <file>:<n>:`, the value on the line under it, `the time to live of the cache `users` is 0s; a duration of a cache is positive`,
+// `idle time` for the idle time, its duration written as a duration's text is (A12), or `the bound of the cache `users` is 0; a
+// bound is positive`, where the text of a `throw` stands (O6), the trace of the calls under that, and the end of the process with
+// the exit code 1. `kind` is 0 for the time to live, 1 for the idle time and 2 for the bound.
+pub void CacheRefused(int kind, long value, string name, string file, int line) {
+    mut string text = ""
+    if kind == 2 {
+        text = "the bound of the cache `{name}` is {TextOfLong(value)}; a bound is positive"
+    } else {
+        mut string sign = ""
+        mut ulong magnitude = 0
+        if value < 0 {
+            sign = "-"
+            magnitude = ulong(-(value + 1)) + 1
+        }
+
+        mut string what = "time to live"
+        if kind == 1 {
+            what = "idle time"
+        }
+
+        text = "the {what} of the cache `{name}` is {sign}{TextOfDuration(magnitude, 0)}; a duration of a cache is positive"
+    }
+
     CrashActor("invalid-input", file, line, true, text)
     sys.Crashing()
     WriteError("error: invalid-input at ")
@@ -9021,7 +9066,14 @@ long Looped(byte* header, byte* reply) {
     raw {
         byte* home = *Ptr<byte*>(header + 320)
         mut byte* callee = *Ptr<byte*>(reply + 72)
-        if !Reached(callee, header) {
+        mut byte* from = header
+        if *Ptr<byte*>(header + 432) == null {
+            // a wait on a cache's entry (`CacheJoined`), whose hop reaches the actor that runs the fill, none for the top-level code,
+            // with no chain of a call to read (`Along`)
+            from = null
+        }
+
+        if callee == null || !Reached(callee, from) {
             return 0
         }
 
@@ -9066,7 +9118,8 @@ byte* Along(byte* callee) {
         }
 
         mut byte* waiter = null
-        if *Ptr<int>(callee - 88) != 5 {
+        if *Ptr<int>(callee - 88) != 5 && *Ptr<byte*>(*Ptr<byte*>(callee - 8) + 432) != null {
+            // a wait on a cache's entry reads no chain: its activation runs no call to the actor that runs the fill (`Onward`)
             waiter = *Ptr<byte*>(callee - 8)
         }
 
@@ -9137,6 +9190,8 @@ bool Runs(byte* state, byte* message) {
 // at 56, the room of the call at 64) and `BlockingWaited`'s of 80 (its job at 48, its links among the waits on the pool at 64 and
 // 72), read only after the word at 432, which names the message of a call's wait (`Answer`) and no message of those (U60;
 // assumed: a sleep, a wait in the poller, a wait for a child and a wait on the pool wait on no actor, so that the line ends there).
+// A wait on a cache's entry names no message either, and its waiter, the mark -4 at 40, is shaped as a reply whose actor at 72 runs
+// the entry's fill, the line ending where the top-level code runs it (J16; the owner, 2026-12-09, issue 713, comment 7543506436, F4).
 // Each word is read once, the actor the reply reaches before the reply's word, so that on worker threads a reply its waiter's answer
 // let go of meanwhile is read as set (`Looped`).
 byte* Onward(byte* callee) {
@@ -9150,12 +9205,12 @@ byte* Onward(byte* callee) {
             return null
         }
 
-        if *Ptr<byte*>(top + 432) == null {
+        byte* next = *Ptr<byte*>(top + 360)
+        if next == null {
             return null
         }
 
-        byte* next = *Ptr<byte*>(top + 360)
-        if next == null {
+        if *Ptr<byte*>(top + 432) == null && *Ptr<long>(next + 40) != -4 {
             return null
         }
 
@@ -10604,6 +10659,8 @@ bool FallAnswering(byte* state, byte* header, byte* kept, byte* crash) {
                 }
             }
 
+            // a wait on a cache's entry and the fills the activation runs (`CacheFell`), before the wait is read: it leaves none
+            CacheFell(at)
             byte* waited = *Ptr<byte*>(at + 360)
             if waited != null {
                 TimerRemove(waited)
@@ -12456,6 +12513,881 @@ extern "C" void ActorStart() {
     }
 }
 
+// ---- the caches (design record, section 9; J16) ---------------------------------------------------------
+
+// The caches of the machine (design record, section 9, the owner, 2026-12-03, issue 713, comment 7372016737, Q2, "Runtime table"):
+// one table for each cache, outside every actor's heap, as Elixir's ETS table stands outside its processes and as moka's cache is
+// one concurrent map with a slot for each key being filled. `cache` and `cached` are forms of the language (J16; the owner,
+// 2026-12-09, issue 713, comment 7543506436, "Both core"), which the emitted code lowers to the entries of this part: a declaration
+// to `CacheMade` at the program's start, a `cached` use to `CacheJoined` and, where it runs the body, `CacheLanded`, and a cache's
+// `Remove` and `Clear` to `CacheDropped` and `CacheEmptied`.
+//
+// The words of the caches, 128 bytes of the main thread's own heap made at the start: the lock of every cache, an `int`; at 8 the
+// array of the caches, at 16 their count and at 24 the array's room; at 32 the first entry being filled; at 40 the count of the
+// entries being filled plus the waiters that stand in an activation's frame, loaded with no lock by an actor's fall (`CacheFell`);
+// and at 64 48 bytes of zeros, the block the emitted code hashes a key under, as it hashes a map's key under the map's block, with
+// the fast hash, since the block says that no keys of SipHash are set (`std.MapHash`).
+//
+// A cache is 80 bytes of the own heap of the thread that made it, which nothing frees: its time to live and its idle time in
+// nanoseconds, 0 for no idle time, its bound, the count of its entries that hold a value, its buckets and their count, a power of
+// two, the entry used last and the entry used least recently, the generation given last, and the count of the entries its buckets
+// hold. An entry is a heap of its own (`std.HeapNew`), freed whole, whose first block is the entry's record of 168 bytes: the entry
+// after it in its bucket; its key's hash; at 16 the entry used just after it and at 24 the one used just before; at 32 the clock at
+// its fill and at 40 at its last hit; its heap; at 56 its state, 0 while its fill runs, 1 where it holds a value the table gives,
+// 2 where its fill landed with the entry in no bucket; at 64 its generation and at 160 the generation its fill began with; at 72
+// the box of its key and at 80 the box of its value, blocks of its heap; at 88 the activation that runs its fill, null for the
+// top-level code, and at 96 whether one runs it; at 104 the first of its waiters and at 112 the last; at 120 the count of the
+// waiters that were given its value and have not read it; its cache; at 136 whether a bucket holds it; and at 144 and 152 the
+// entry after it and before it among the entries being filled.
+//
+// Every read and every write of a cache, of an entry and of a waiter in an entry's list is made under the lock of the caches,
+// which keeps each of them: an entry's heap is freed only under it, by the code that took the entry out of its bucket, once no
+// fill runs it and no waiter is left to read it (`CacheLeft`), and a waiter leaves its entry's list under it before its frame
+// goes, at its own going on or at its actor's fall (`CacheFell`). A fill copies its value into the entry's heap, and a hit copies
+// it into the heap the reader's allocation entry serves, each by the function of the value's type that the emitted code names in
+// the table of its types, as a call's result crosses (U12): 16 bytes the size of a key and of a value, then the function that
+// says whether two keys are equal, the copy of a key and the copy of a value, each copy taking the slot it fills, the slot it
+// reads and the heap it copies into. The copy under the lock runs no program code.
+static mut byte* cacheWords = null
+
+// The words of the caches at `words`, each 0.
+byte* CacheWordsCleared(byte* words) {
+    raw {
+        mut long i = 0
+        while i < 128 {
+            *Ptr<long>(words + i) = 0
+            i = i + 8
+        }
+    }
+
+    return words
+}
+
+// The words of the caches, made where the start could not make them (`cacheWords`).
+byte* CacheWords() {
+    raw {
+        if cacheWords == null {
+            cacheWords = CacheWordsCleared(AllocateOwn(128))
+        }
+
+        return cacheWords
+    }
+}
+
+// The lock of the caches.
+int* CacheLock() {
+    raw {
+        return Ptr<int>(CacheWords())
+    }
+}
+
+// The block the emitted code hashes a cache's key under (`cacheWords`).
+pub byte* CacheHashed() {
+    raw {
+        return CacheWords() + 64
+    }
+}
+
+// The cache of the number `id`, read under the lock of the caches, which the caller holds: the array is replaced under it.
+byte* CacheAt(long id) {
+    raw {
+        return *Ptr<byte*>(*Ptr<byte*>(CacheWords() + 8) + id * 8)
+    }
+}
+
+// The opening of a `cache` declaration, at the program's start: a new cache whose entries end `life` nanoseconds after their fill and, where `idle`
+// is over 0, `idle` nanoseconds after their last hit, and which holds at most `bound` entries (Q3, Q7); its number, which every
+// actor's code reaches it by. Memory the system refuses ends the process as a refused allocation does.
+pub long CacheMade(long life, long idle, int bound) {
+    mut long id = 0
+    Lock(CacheLock())
+    raw {
+        byte* words = CacheWords()
+        byte* cache = AllocateOwn(80)
+        byte* buckets = sys.Memory(512)
+        if buckets == null {
+            AllocationFailed(512)
+        }
+
+        *Ptr<long>(cache) = life
+        *Ptr<long>(cache + 8) = idle
+        *Ptr<long>(cache + 16) = long(bound)
+        *Ptr<long>(cache + 24) = 0
+        *Ptr<byte*>(cache + 32) = buckets
+        *Ptr<long>(cache + 40) = 64
+        *Ptr<byte*>(cache + 48) = null
+        *Ptr<byte*>(cache + 56) = null
+        *Ptr<long>(cache + 64) = 0
+        *Ptr<long>(cache + 72) = 0
+        id = *Ptr<long>(words + 16)
+        long space = *Ptr<long>(words + 24)
+        if id == space {
+            // the array of the caches grown to twice its room, the one it replaces left to the heap that holds it, which the
+            // end of the process frees: a program makes a cache at each declaration and at no other place
+            byte* grown = AllocateOwn((space + 4) * 16)
+            byte* held = *Ptr<byte*>(words + 8)
+            mut long i = 0
+            while i < id {
+                *Ptr<byte*>(grown + i * 8) = *Ptr<byte*>(held + i * 8)
+                i = i + 1
+            }
+
+            *Ptr<byte*>(words + 8) = grown
+            *Ptr<long>(words + 24) = (space + 4) * 2
+        }
+
+        *Ptr<byte*>(*Ptr<byte*>(words + 8) + id * 8) = cache
+        *Ptr<long>(words + 16) = id + 1
+    }
+
+    Unlock(CacheLock())
+    return id
+}
+
+// Whether the entry `entry` of the cache `cache`, which holds a value, ended by the clock `now`: at its time to live from its
+// fill, or, where the cache has an idle time, at that time from its last hit (Q3).
+bool CacheEnded(byte* cache, byte* entry, long now) {
+    raw {
+        long idle = *Ptr<long>(cache + 8)
+        return now - *Ptr<long>(entry + 32) >= *Ptr<long>(cache) || (idle > 0 && now - *Ptr<long>(entry + 40) >= idle)
+    }
+}
+
+// The entry `entry` taken out of the order of use of its cache `cache`.
+void CacheUnused(byte* cache, byte* entry) {
+    raw {
+        byte* newer = *Ptr<byte*>(entry + 16)
+        byte* older = *Ptr<byte*>(entry + 24)
+        if newer != null {
+            *Ptr<byte*>(newer + 24) = older
+        } else {
+            *Ptr<byte*>(cache + 48) = older
+        }
+
+        if older != null {
+            *Ptr<byte*>(older + 16) = newer
+        } else {
+            *Ptr<byte*>(cache + 56) = newer
+        }
+
+        *Ptr<byte*>(entry + 16) = null
+        *Ptr<byte*>(entry + 24) = null
+    }
+}
+
+// The entry `entry` put first in the order of use of its cache `cache`, the entry used last.
+void CacheUsed(byte* cache, byte* entry) {
+    raw {
+        byte* newest = *Ptr<byte*>(cache + 48)
+        *Ptr<byte*>(entry + 16) = null
+        *Ptr<byte*>(entry + 24) = newest
+        if newest != null {
+            *Ptr<byte*>(newest + 16) = entry
+        } else {
+            *Ptr<byte*>(cache + 56) = entry
+        }
+
+        *Ptr<byte*>(cache + 48) = entry
+    }
+}
+
+// The entry `entry` taken out of its bucket of the cache `cache`, and out of the order of use where it holds a value; an entry
+// no bucket holds stays as it is. Its heap stands (`CacheLeft`).
+void CacheOut(byte* cache, byte* entry) {
+    raw {
+        if *Ptr<long>(entry + 136) == 0 {
+            return
+        }
+
+        byte* slot = *Ptr<byte*>(cache + 32) + long(*Ptr<ulong>(entry + 8) & ulong(*Ptr<long>(cache + 40) - 1)) * 8
+        mut byte* at = *Ptr<byte*>(slot)
+        mut byte* before = null
+        while at != entry {
+            before = at
+            at = *Ptr<byte*>(at)
+        }
+
+        if before == null {
+            *Ptr<byte*>(slot) = *Ptr<byte*>(entry)
+        } else {
+            *Ptr<byte*>(before) = *Ptr<byte*>(entry)
+        }
+
+        *Ptr<byte*>(entry) = null
+        *Ptr<long>(entry + 136) = 0
+        *Ptr<long>(cache + 72) = *Ptr<long>(cache + 72) - 1
+        if *Ptr<long>(entry + 56) == 1 {
+            CacheUnused(cache, entry)
+            *Ptr<long>(cache + 24) = *Ptr<long>(cache + 24) - 1
+        }
+    }
+}
+
+// The heap of the entry `entry` freed where no bucket holds it, no fill runs it and no waiter is left to read its value.
+void CacheLeft(byte* entry) {
+    raw {
+        if *Ptr<long>(entry + 136) == 0 && *Ptr<long>(entry + 56) != 0 && *Ptr<long>(entry + 120) == 0 {
+            std.HeapFree(*Ptr<byte*>(entry + 48))
+        }
+    }
+}
+
+// The entry `entry` taken off the entries being filled, and the count of `cacheWords` lowered by it.
+void CacheUnfilled(byte* entry) {
+    raw {
+        byte* words = CacheWords()
+        byte* after = *Ptr<byte*>(entry + 144)
+        byte* before = *Ptr<byte*>(entry + 152)
+        if before != null {
+            *Ptr<byte*>(before + 144) = after
+        } else {
+            *Ptr<byte*>(words + 32) = after
+        }
+
+        if after != null {
+            *Ptr<byte*>(after + 152) = before
+        }
+
+        *Ptr<byte*>(entry + 144) = null
+        *Ptr<byte*>(entry + 152) = null
+        AtomicLong.FromPtr(Ptr<long>(words + 40)).FetchAdd(-1, MemoryOrder.Release)
+    }
+}
+
+// The buckets of the cache `cache` doubled where they hold more than two entries each on average, each entry placed again by
+// its hash; the buckets stay where the system refuses the memory.
+void CacheGrown(byte* cache) {
+    raw {
+        long count = *Ptr<long>(cache + 40)
+        if *Ptr<long>(cache + 72) <= count * 2 {
+            return
+        }
+
+        byte* grown = sys.Memory(count * 16)
+        if grown == null {
+            return
+        }
+
+        byte* held = *Ptr<byte*>(cache + 32)
+        mut long i = 0
+        while i < count {
+            mut byte* at = *Ptr<byte*>(held + i * 8)
+            while at != null {
+                byte* after = *Ptr<byte*>(at)
+                byte* slot = grown + long(*Ptr<ulong>(at + 8) & ulong(count * 2 - 1)) * 8
+                *Ptr<byte*>(at) = *Ptr<byte*>(slot)
+                *Ptr<byte*>(slot) = at
+                at = after
+            }
+
+            i = i + 1
+        }
+
+        *Ptr<byte*>(cache + 32) = grown
+        *Ptr<long>(cache + 40) = count * 2
+        sys.Release(held, count * 8)
+    }
+}
+
+// The entry of the cache `cache` whose key is equal to the key in the slot `key`, of the hash `hash`, by the function of the
+// table `types`, null for none: an entry that holds a value and ended by the clock `now` is taken out, its heap freed once no
+// waiter reads it, and counts as none (Q3; Y10: the clock is the runtime's, which `advance` moves in a test).
+byte* CacheFound(byte* cache, byte* types, ulong hash, byte* key, long now) {
+    raw {
+        extern "C" (byte*, byte*) => int same = *Ptr<extern "C" (byte*, byte*) => int>(types + 16)
+        mut byte* at = *Ptr<byte*>(*Ptr<byte*>(cache + 32) + long(hash & ulong(*Ptr<long>(cache + 40) - 1)) * 8)
+        while at != null {
+            if *Ptr<ulong>(at + 8) == hash && same(*Ptr<byte*>(at + 72), key) != 0 {
+                if *Ptr<long>(at + 56) == 1 && CacheEnded(cache, at, now) {
+                    CacheOut(cache, at)
+                    CacheLeft(at)
+                    return null
+                }
+
+                return at
+            }
+
+            at = *Ptr<byte*>(at)
+        }
+
+        return null
+    }
+}
+
+// A new entry of the cache `cache` for the key in the slot `key`, of the hash `hash`, whose fill the running activation runs: its
+// heap made, the key copied into it by the function of the table `types`, the entry put in its bucket with a generation of its
+// own, which no other entry of the cache has, and among the entries being filled. Memory the system refuses ends the process.
+byte* CacheStarted(byte* cache, byte* types, ulong hash, byte* key) {
+    raw {
+        byte* heap = std.HeapNew(168)
+        if heap == null {
+            AllocationFailed(168)
+        }
+
+        byte* entry = std.HeapFirst(heap)
+        mut long i = 0
+        while i < 168 {
+            *Ptr<long>(entry + i) = 0
+            i = i + 8
+        }
+
+        byte* box = std.AllocateIn(heap, *Ptr<long>(types) + 16)
+        if box == null {
+            AllocationFailed(*Ptr<long>(types) + 16)
+        }
+
+        extern "C" (byte*, byte*, byte*) => void copy = *Ptr<extern "C" (byte*, byte*, byte*) => void>(types + 24)
+        copy(box, key, heap)
+        long generation = *Ptr<long>(cache + 64) + 1
+        *Ptr<long>(cache + 64) = generation
+        *Ptr<ulong>(entry + 8) = hash
+        *Ptr<byte*>(entry + 48) = heap
+        *Ptr<long>(entry + 64) = generation
+        *Ptr<long>(entry + 160) = generation
+        *Ptr<byte*>(entry + 72) = box
+        *Ptr<byte*>(entry + 88) = running
+        *Ptr<long>(entry + 96) = 1
+        *Ptr<byte*>(entry + 128) = cache
+        *Ptr<long>(entry + 136) = 1
+        byte* slot = *Ptr<byte*>(cache + 32) + long(hash & ulong(*Ptr<long>(cache + 40) - 1)) * 8
+        *Ptr<byte*>(entry) = *Ptr<byte*>(slot)
+        *Ptr<byte*>(slot) = entry
+        *Ptr<long>(cache + 72) = *Ptr<long>(cache + 72) + 1
+        CacheGrown(cache)
+        byte* words = CacheWords()
+        byte* first = *Ptr<byte*>(words + 32)
+        *Ptr<byte*>(entry + 144) = first
+        if first != null {
+            *Ptr<byte*>(first + 152) = entry
+        }
+
+        *Ptr<byte*>(words + 32) = entry
+        AtomicLong.FromPtr(Ptr<long>(words + 40)).FetchAdd(1, MemoryOrder.Release)
+        return entry
+    }
+}
+
+// The value of the entry `entry` copied into the slot `out`, in the heap the reader's allocation entry serves, by the function of
+// the table `types` (Q2), under the lock of the caches, which keeps the entry's heap.
+void CacheGiven(byte* types, byte* entry, byte* out) {
+    raw {
+        extern "C" (byte*, byte*, byte*) => void copy = *Ptr<extern "C" (byte*, byte*, byte*) => void>(types + 32)
+        copy(out, *Ptr<byte*>(entry + 80), std.HeapCurrent())
+    }
+}
+
+// The waiter `waiter` set to `word`, 1 where its entry's value stands for it, 2 where it runs the body in turn, and woken, as
+// `Replied` wakes the waiter of a reply: its activation and that activation's actor and thread read before the word's release
+// store, under the lock of the caches, which keeps the waiter's frame while its entry's list holds it; the top-level code, whose
+// waiter names no activation, reads the word in its loop, and the main thread is woken on worker threads.
+void CacheWoken(byte* waiter, int word) {
+    raw {
+        byte* header = *Ptr<byte*>(waiter + 8)
+        mut byte* state = null
+        mut byte* home = null
+        if header != null {
+            state = *Ptr<byte*>(header + 320)
+            if Threaded() {
+                home = *Ptr<byte*>(header + 272)
+            }
+        }
+
+        AtomicInt.FromPtr(Ptr<int>(waiter)).Store(word, MemoryOrder.Release)
+        if Threaded() {
+            Answered(state, home)
+        } else if state != null && *Ptr<byte*>(state - 8) == header {
+            Wake(state)
+        }
+    }
+}
+
+// The waiter `waiter` taken out of the list of its entry `entry`.
+void CacheUnwaited(byte* entry, byte* waiter) {
+    raw {
+        byte* after = *Ptr<byte*>(waiter + 88)
+        byte* before = *Ptr<byte*>(waiter + 96)
+        if before != null {
+            *Ptr<byte*>(before + 88) = after
+        } else {
+            *Ptr<byte*>(entry + 104) = after
+        }
+
+        if after != null {
+            *Ptr<byte*>(after + 96) = before
+        } else {
+            *Ptr<byte*>(entry + 112) = before
+        }
+
+        *Ptr<byte*>(waiter + 88) = null
+        *Ptr<byte*>(waiter + 96) = null
+    }
+}
+
+// Whether the fill of the entry `entry` is run by the code that asks: the top-level code where it runs the fill, or an activation
+// of the actor whose activation runs it, whose fill goes on only once the activations over it ended, so that a wait on it would
+// wait on itself (Q4). The filling activation's header is read under the lock of the caches, which its fall takes before its
+// stack goes (`CacheFell`).
+bool CacheOwn(byte* entry) {
+    raw {
+        byte* filler = *Ptr<byte*>(entry + 88)
+        if *Ptr<long>(entry + 96) == 0 {
+            return false
+        }
+
+        if filler == null || running == null {
+            return filler == running
+        }
+
+        return *Ptr<byte*>(filler + 320) == *Ptr<byte*>(running + 320)
+    }
+}
+
+// The wait of the waiter `waiter` for its word to its deadline at 16, the deadline of the `within` block the read stands in, none
+// where it stands in none (J16; assumed: F5 (a) of issue 713, comment 7533987722): 0 where its word was set, 1 where the top-level
+// code found nothing left to run, 2 where the chain of waits from the fill leads back to the waiting actor, its text in `loop`, and 3
+// where the deadline passed. An activation first walks the chain of waits from the actor that runs the fill, as a call's wait walks
+// its wait line (`Answer`), each wait on a cache's entry a hop to the actor that runs its fill (`Onward`), with no lock on one
+// thread and under the lock of the process on worker threads (`LoopHeld`), and finds the loop the fill closes (J16; the owner,
+// 2026-12-09, issue 713, comment 7543506436, F4, "Runtime walks the chain"); else it parks among the timers, as one that waits for
+// a call parks. The top-level code runs what its wait on a call runs, to the deadline. Where the word is still 0 at the end, the
+// waiter is taken out of its entry's list under the lock of the caches, and the caller raises.
+int CacheWaited(byte* waiter, mut string loop) {
+    mut int ended = 0
+    mut bool looped = false
+    mut bool stuck = false
+    sys.Entered()
+    raw {
+        if running == null {
+            stuck = !RootLoop(waiter, *Ptr<long>(waiter + 16))
+        } else {
+            byte* header = running
+            if Threaded() {
+                Fence(MemoryOrder.SeqCst)
+                looped = LoopHeld(header, waiter, mut loop)
+            } else {
+                long hops = Looped(header, waiter)
+                if hops > 0 {
+                    loop = LoopText(*Ptr<byte*>(header + 320), hops)
+                    looped = true
+                }
+            }
+
+            if !looped {
+                TimerAdd(waiter)
+                byte* heap = std.HeapUse(null)
+                while ReplyState(waiter) == 0 && !Waited(waiter) {
+                    long entries = sys.Inside(0)
+                    sys.Switch(header, threadSide)
+                    sys.Inside(entries)
+                }
+
+                TimerRemove(waiter)
+                std.HeapUse(heap)
+            }
+        }
+
+        if ReplyState(waiter) == 0 {
+            Lock(CacheLock())
+            if ReplyState(waiter) == 0 {
+                CacheUnwaited(*Ptr<byte*>(waiter + 80), waiter)
+                AtomicLong.FromPtr(Ptr<long>(CacheWords() + 40)).FetchAdd(-1, MemoryOrder.Release)
+                ended = 3
+                if stuck {
+                    ended = 1
+                }
+
+                if looped {
+                    ended = 2
+                }
+            }
+
+            Unlock(CacheLock())
+        }
+    }
+
+    sys.Left()
+    return ended
+}
+
+// A `cached` use, its first part: 1 where the cache of the number `id` gave the value of the key in the slot `key`, of the hash
+// `hash`, copied into the slot `out` (Q2), and 0 where the caller runs the body and gives its value to `CacheLanded` with the entry
+// stored in the slot `fill`. An entry that holds a value is a hit, which sets its time of use and puts it first in the order of
+// use. With no entry the call begins a fill of its own. An entry whose fill runs is joined, the call waiting for it (Q4), but where
+// the code that asks runs that fill, which is `deadlock` at the line `line` of the file `file`; an entry whose fill a `Remove`
+// dropped stands in no bucket, so that a call made after the `Remove` finds none to join and fills on its own (Q23). A waiter is
+// 104 bytes of the heap of the code that waits, shaped as a reply, so that the walks of the wait line read it as one (`Onward`,
+// `WaitText`): its word, its activation, null for the top-level code, its deadline (`CacheWaited`), its links among the timers, at
+// 40 the mark -4, which tells an actor's fall what it waits on (`Fall`), the file and the line of the use at 48, 56 and 64, at 72
+// the actor that runs the entry's fill, null for the top-level code, at 80 its entry, and the waiters after it and before it at 88
+// and 96. A waiter woken with the value copies it out and lets go of the entry; one woken to run the body in turn (Q5) is the
+// entry's filler from that wake on. A wait that ends with its word 0 raises at the line: `deadlock` where the top-level code found
+// nothing left to run (U18) or the chain of waits leads back to the waiting actor (F4), with the loop's waits under the error line,
+// and `call-timeout` where the deadline of the `within` block passed (F5), the fill running on.
+pub int CacheJoined(long id, byte* types, ulong hash, byte* key, byte* out, byte* fill, string file, int line) {
+    mut byte* waiter = null
+    mut bool own = false
+    mut bool done = false
+    mut int given = 0
+    long fileCount = long(file.Bytes.Count)
+    Lock(CacheLock())
+    raw {
+        byte* cache = CacheAt(id)
+        long now = PauseClock()
+        byte* found = CacheFound(cache, types, hash, key, now)
+        if found == null {
+            *Ptr<byte*>(fill) = CacheStarted(cache, types, hash, key)
+            done = true
+        } else if *Ptr<long>(found + 56) == 1 {
+            *Ptr<long>(found + 40) = now
+            CacheUnused(cache, found)
+            CacheUsed(cache, found)
+            CacheGiven(types, found, out)
+            given = 1
+            done = true
+        } else if CacheOwn(found) {
+            own = true
+        } else {
+            mut long deadline = rootBlock
+            if running != null {
+                deadline = *Ptr<long>(*Ptr<byte*>(running + 328) + 48)
+            }
+
+            if deadline == 0 {
+                deadline = Never()
+            }
+
+            byte* filler = *Ptr<byte*>(found + 88)
+            mut byte* filling = null
+            if filler != null {
+                filling = *Ptr<byte*>(filler + 320)
+            }
+
+            waiter = Allocate(104)
+            *Ptr<long>(waiter) = 0
+            *Ptr<byte*>(waiter + 8) = running
+            *Ptr<long>(waiter + 16) = deadline
+            *Ptr<byte*>(waiter + 24) = null
+            *Ptr<byte*>(waiter + 32) = null
+            *Ptr<long>(waiter + 40) = -4
+            *Ptr<byte*>(waiter + 48) = file.Pointer
+            *Ptr<long>(waiter + 56) = fileCount
+            *Ptr<long>(waiter + 64) = long(line)
+            *Ptr<byte*>(waiter + 72) = filling
+            *Ptr<byte*>(waiter + 80) = found
+            *Ptr<byte*>(waiter + 88) = null
+            byte* last = *Ptr<byte*>(found + 112)
+            *Ptr<byte*>(waiter + 96) = last
+            if last != null {
+                *Ptr<byte*>(last + 88) = waiter
+            } else {
+                *Ptr<byte*>(found + 104) = waiter
+            }
+
+            *Ptr<byte*>(found + 112) = waiter
+            AtomicLong.FromPtr(Ptr<long>(CacheWords() + 40)).FetchAdd(1, MemoryOrder.Release)
+            if running != null {
+                // the header names the waiter before the lock is let go of, so that whoever wakes it finds the activation that
+                // parks, as a call's reply names its waiter before its message is queued (`ReplyWaiter`)
+                *Ptr<byte*>(running + 360) = waiter
+                *Ptr<byte*>(running + 432) = null
+            }
+        }
+    }
+
+    Unlock(CacheLock())
+    if own {
+        Raise("deadlock", file, line)
+    }
+
+    if done {
+        return given
+    }
+
+    mut string loop = ""
+    int ended = CacheWaited(waiter, mut loop)
+    if ended != 0 {
+        mut long deadline = 0
+        raw {
+            deadline = *Ptr<long>(waiter + 16)
+            if running != null {
+                *Ptr<byte*>(running + 360) = null
+            }
+
+            std.Free(waiter, 104)
+        }
+
+        if ended == 1 {
+            Raise("deadlock", file, line)
+        }
+
+        if ended == 2 {
+            Deadlocked(loop, file, line)
+        }
+
+        TimedOut(deadline, file, line)
+    }
+
+    Lock(CacheLock())
+    raw {
+        byte* entry = *Ptr<byte*>(waiter + 80)
+        if running != null {
+            *Ptr<byte*>(running + 360) = null
+        }
+
+        if ReplyState(waiter) == 1 {
+            CacheGiven(types, entry, out)
+            *Ptr<long>(entry + 120) = *Ptr<long>(entry + 120) - 1
+            CacheLeft(entry)
+            given = 1
+        } else {
+            *Ptr<byte*>(fill) = entry
+        }
+
+        AtomicLong.FromPtr(Ptr<long>(CacheWords() + 40)).FetchAdd(-1, MemoryOrder.Release)
+        std.Free(waiter, 104)
+    }
+
+    Unlock(CacheLock())
+    return given
+}
+
+// A `cached` use, its second part: the body's value in the slot `value` landed in the entry `entry`,
+// whose fill the caller ran: copied into the entry's heap by the function of the table `types` (Q2), and, where the entry's
+// generation is the one its fill began with, the entry holds the value from the clock's time on, first in the order of use,
+// while a fill whose entry a `Remove` or a `Clear` gave another generation stores nothing (Q8, Q23). Then the cache's entries
+// used least recently are taken out while it holds more than its bound, so that the count never stays past it (J16; the owner,
+// 2026-12-09, issue 713, comment 7544168498, K4, "At the fill"). The value stands in the entry before any waiter is woken, and each waiter of
+// the entry is woken to copy it out, those of a dropped fill too (Q8).
+pub void CacheLanded(byte* entry, byte* types, byte* value) {
+    Lock(CacheLock())
+    raw {
+        byte* heap = *Ptr<byte*>(entry + 48)
+        byte* cache = *Ptr<byte*>(entry + 128)
+        byte* box = std.AllocateIn(heap, *Ptr<long>(types + 8) + 16)
+        if box == null {
+            AllocationFailed(*Ptr<long>(types + 8) + 16)
+        }
+
+        extern "C" (byte*, byte*, byte*) => void copy = *Ptr<extern "C" (byte*, byte*, byte*) => void>(types + 32)
+        copy(box, value, heap)
+        *Ptr<byte*>(entry + 80) = box
+        *Ptr<byte*>(entry + 88) = null
+        *Ptr<long>(entry + 96) = 0
+        CacheUnfilled(entry)
+        if *Ptr<long>(entry + 64) == *Ptr<long>(entry + 160) {
+            long now = PauseClock()
+            *Ptr<long>(entry + 32) = now
+            *Ptr<long>(entry + 40) = now
+            *Ptr<long>(entry + 56) = 1
+            CacheUsed(cache, entry)
+            *Ptr<long>(cache + 24) = *Ptr<long>(cache + 24) + 1
+            while *Ptr<long>(cache + 24) > *Ptr<long>(cache + 16) {
+                byte* oldest = *Ptr<byte*>(cache + 56)
+                CacheOut(cache, oldest)
+                if oldest != entry {
+                    CacheLeft(oldest)
+                }
+            }
+        } else {
+            *Ptr<long>(entry + 56) = 2
+        }
+
+        mut byte* at = *Ptr<byte*>(entry + 104)
+        *Ptr<byte*>(entry + 104) = null
+        *Ptr<byte*>(entry + 112) = null
+        while at != null {
+            byte* after = *Ptr<byte*>(at + 88)
+            *Ptr<byte*>(at + 88) = null
+            *Ptr<byte*>(at + 96) = null
+            *Ptr<long>(entry + 120) = *Ptr<long>(entry + 120) + 1
+            CacheWoken(at, 1)
+            at = after
+        }
+
+        CacheLeft(entry)
+    }
+
+    Unlock(CacheLock())
+}
+
+// The fill of the entry `entry` ended with no value, its filler's crash or `throw` (Q5): the first of its waiters is its filler
+// from here on, which every other waiter names as the actor it waits on (`Onward`), and is woken to run the body in turn, and with
+// no waiter the entry is taken out of its bucket and off the entries being filled and its heap freed, so that nothing is stored.
+void CacheFailed(byte* entry) {
+    raw {
+        byte* first = *Ptr<byte*>(entry + 104)
+        if first == null {
+            CacheUnfilled(entry)
+            CacheOut(*Ptr<byte*>(entry + 128), entry)
+            std.HeapFree(*Ptr<byte*>(entry + 48))
+            return
+        }
+
+        CacheUnwaited(entry, first)
+        byte* filler = *Ptr<byte*>(first + 8)
+        *Ptr<byte*>(entry + 88) = filler
+        mut byte* filling = null
+        if filler != null {
+            filling = *Ptr<byte*>(filler + 320)
+        }
+
+        mut byte* rest = *Ptr<byte*>(entry + 104)
+        while rest != null {
+            *Ptr<byte*>(rest + 72) = filling
+            rest = *Ptr<byte*>(rest + 88)
+        }
+
+        CacheWoken(first, 2)
+    }
+}
+
+// The fill of the entry `entry` left by a case the body of its `cached` use propagated out of the use, its `throw` among them (O3):
+// failed as a crash fails it (`CacheFailed`; Q5), so that nothing is stored and a waiter runs the body in turn.
+pub void CacheAbandoned(byte* entry) {
+    Lock(CacheLock())
+    CacheFailed(entry)
+    Unlock(CacheLock())
+}
+
+// The fall of the activation `header` of an actor that crashed (`Fall`; Q5), with nothing done while no fill runs and no waiter
+// stands: where the activation waits on an entry, its waiter taken off the timers and out of that entry's list, or, where the value
+// was given to it and not read, the entry let go of; and each entry whose fill the activation runs, one it was woken to run in turn among them,
+// failed (`CacheFailed`). A waiter's frame and a filler's header go with the activation's stack only after this.
+void CacheFell(byte* header) {
+    raw {
+        if cacheWords == null || AtomicLong.FromPtr(Ptr<long>(cacheWords + 40)).Load(MemoryOrder.Acquire) == 0 {
+            return
+        }
+    }
+
+    Lock(CacheLock())
+    raw {
+        byte* words = CacheWords()
+        byte* waited = *Ptr<byte*>(header + 360)
+        if waited != null && *Ptr<byte*>(header + 432) == null && *Ptr<long>(waited + 40) == -4 {
+            TimerRemove(waited)
+            byte* entry = *Ptr<byte*>(waited + 80)
+            int word = ReplyState(waited)
+            if word == 0 {
+                CacheUnwaited(entry, waited)
+            }
+
+            if word == 1 {
+                *Ptr<long>(entry + 120) = *Ptr<long>(entry + 120) - 1
+                CacheLeft(entry)
+            }
+
+            AtomicLong.FromPtr(Ptr<long>(words + 40)).FetchAdd(-1, MemoryOrder.Release)
+            *Ptr<byte*>(header + 360) = null
+        }
+
+        mut byte* at = *Ptr<byte*>(words + 32)
+        while at != null {
+            byte* after = *Ptr<byte*>(at + 144)
+            if *Ptr<long>(at + 96) != 0 && *Ptr<byte*>(at + 88) == header {
+                CacheFailed(at)
+            }
+
+            at = after
+        }
+    }
+
+    Unlock(CacheLock())
+}
+
+// The entry `entry` of the cache `cache` dropped, by `Remove` and by `Clear`: taken out of its bucket; whether it held a value,
+// whose heap is freed once no waiter reads it. An entry whose fill runs gets a generation of its own, so that the fill stores
+// nothing when it lands and its waiters, which joined it before, get its value (Q8) *(assumed for `Clear`: C8 (a) of issue 713,
+// comment 7544154434, a `Clear` drops the running fills as a `Remove` does)*.
+bool CacheGone(byte* cache, byte* entry) {
+    raw {
+        bool held = *Ptr<long>(entry + 56) == 1
+        CacheOut(cache, entry)
+        if held {
+            CacheLeft(entry)
+        } else {
+            long generation = *Ptr<long>(cache + 64) + 1
+            *Ptr<long>(cache + 64) = generation
+            *Ptr<long>(entry + 64) = generation
+        }
+
+        return held
+    }
+}
+
+// A cache's `Remove(key)`: the entry of the key in the slot `key`, of the hash `hash`, dropped from the cache of the number `id`
+// (`CacheGone`); whether it dropped an entry that held a value, false for a key with no entry, with an entry that ended and with
+// one whose fill runs *(assumed: C5 (b) of issue 713, comment 7544154434)*.
+pub bool CacheDropped(long id, byte* types, ulong hash, byte* key) {
+    mut bool dropped = false
+    Lock(CacheLock())
+    raw {
+        byte* cache = CacheAt(id)
+        byte* found = CacheFound(cache, types, hash, key, PauseClock())
+        if found != null {
+            dropped = CacheGone(cache, found)
+        }
+    }
+
+    Unlock(CacheLock())
+    return dropped
+}
+
+// Every entry of the cache `cache` dropped (`CacheGone`), under the lock of the caches, which the caller holds.
+void CacheWiped(byte* cache) {
+    raw {
+        byte* buckets = *Ptr<byte*>(cache + 32)
+        mut long i = 0
+        while i < *Ptr<long>(cache + 40) {
+            while *Ptr<byte*>(buckets + i * 8) != null {
+                CacheGone(cache, *Ptr<byte*>(buckets + i * 8))
+            }
+
+            i = i + 1
+        }
+    }
+}
+
+// A cache's `Clear()`: every entry of the cache of the number `id` dropped.
+pub void CacheEmptied(long id) {
+    Lock(CacheLock())
+    CacheWiped(CacheAt(id))
+    Unlock(CacheLock())
+}
+
+// Every cache emptied at a test's end, before the stacks and the heaps of the test's actors go (`TestEnded`), so that every test
+// starts with every cache empty *(assumed: C13 (a) of issue 713, comment 7544154434)*: each entry dropped, and each entry whose fill a
+// test's actor ran, which that end leaves with no fall, freed with its waiters, whose frames go with those actors.
+void CacheReset() {
+    raw {
+        if cacheWords == null {
+            return
+        }
+    }
+
+    Lock(CacheLock())
+    raw {
+        byte* words = CacheWords()
+        mut long i = 0
+        while i < *Ptr<long>(words + 16) {
+            CacheWiped(CacheAt(i))
+            i = i + 1
+        }
+
+        mut byte* at = *Ptr<byte*>(words + 32)
+        while at != null {
+            byte* after = *Ptr<byte*>(at + 144)
+            std.HeapFree(*Ptr<byte*>(at + 48))
+            at = after
+        }
+
+        *Ptr<byte*>(words + 32) = null
+        AtomicLong.FromPtr(Ptr<long>(words + 40)).Store(0, MemoryOrder.Release)
+    }
+
+    Unlock(CacheLock())
+}
+
 // ---- the tests of `kurz test` (chapter 20, Y2, Y3, Y5) -------------------------------------------------------
 
 // The actor the running test runs in, null outside `kurz test` and between its tests, whose own crash writes no log line and keeps
@@ -12671,6 +13603,7 @@ void TestCrashKept(byte* id, long idCount, byte* file, long fileCount, long line
 // pauses, the clock the scheduler read, the deadline of the top-level code's `within` block, and the value of a `throw` and the
 // decision of a block that ran left at none; and the words of the test's crash freed.
 void TestEnded() {
+    CacheReset()
     raw {
         mut byte* queued = runFirst
         while queued != null {
