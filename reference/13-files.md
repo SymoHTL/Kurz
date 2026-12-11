@@ -1973,8 +1973,8 @@ block or a message's chain deadline (U37, U38) ends at that deadline where the c
 its own among them: the code returns, raising `call-timeout` at the call's line, while the pool's thread runs the call on
 and its result is dropped, the descriptor an opening gave closed, as a crash of the actor drops it (§6, the owner,
 2026-12-11, issue 750, comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within", and Q3, "Return; kill the
-child", as Rust's `spawn_blocking` runs on) *(assumed in §6: the top-level code under such a block hands its calls to the
-pool, as an actor does, so that its wait can end at the deadline)*.
+child", as Rust's `spawn_blocking` runs on); the top-level code under such a block hands its calls to the pool, as an actor
+does, so that its wait can end at the deadline (§6, the owner, 2026-12-11, issue 762, comment 7628822743, "Hop under within").
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
 ```kurz

@@ -7242,8 +7242,9 @@ own ends at the deadline too; the wait the deadline cuts raises `call-timeout` a
 `else` takes, the code returns while the pool's call for it runs on and its result is dropped, a child it waits for is killed,
 and a cut read stores nothing in the buffer, its bytes staying in the socket (§6, the owner, 2026-12-11, issue 750, comment
 7615190478, "Ends at deadline (Recommended)", and comment 7624109333, Q1 to Q4, which closed T5 of comment 6967147952)
-*(assumed in §6: a descriptor ready when the deadline passes is the call's; a cut call of `std/` raises at its line there; the
-top-level code under the block hands its blocking calls to the pool of threads)*. The deadline
+*(assumed in §6: a descriptor ready when the deadline passes is the call's; a cut call of `std/` raises at its line there)*; the
+top-level code under the block hands its blocking calls to the pool of threads (§6, the owner, 2026-12-11, issue 762, comment
+7628822743, "Hop under within"). The deadline
 is set at the block's entry and put back at every way out of the block *(assumed in §6, 2026-11-13)*. A block inside another takes
 the smaller of its own deadline and the enclosing block's, as Tokio's outer `timeout` still ends a future that holds an inner one
 (not checked at source) *(assumed in §6)*. The block bounds the statements of a `parallel` block inside it too, each stopping at
