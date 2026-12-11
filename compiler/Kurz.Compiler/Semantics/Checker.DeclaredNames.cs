@@ -166,7 +166,7 @@ public sealed partial class Checker
             var bound = new Dictionary<string, ConstantArgument>(made, StringComparer.Ordinal);
             var around = frame;
             frame = new Frame { ReturnType = Types.Void, Line = use.Line, Folding = bound };
-            var restore = ReadSlots(use, keyword);
+            var restore = ReadSlots(use, keyword, slotsAroundUses.Count);
             try
             {
                 foreach (var s in use.Statements)
