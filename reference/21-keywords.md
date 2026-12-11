@@ -85,8 +85,9 @@ the template need not write `K` (§9, the owner, 2026-12-04, issue 713, comment 
 named"), and one that the type of no expression slot names is `syntax` at the line of the pattern too, since a
 use gives it no type (§9, the same comment, Q14, "`syntax` at the declaration, `cannot-infer` at the use"); a
 use writes nothing for a type slot, so that two expression slots on its two sides follow each other with no
-fixed word between them, `syntax` at the line of the pattern as any two such slots are *(assumed: the build's
-error, stated, issue 39, comment 7406616704, Q3 of comment 7404855596, "The build's error, stated")*. A string of the pattern that holds no token, `""`, or more than one, `"[ ]"`, is `syntax` at the
+fixed word between them, `syntax` at the line of the pattern as any two such slots are (§9, the build's
+error, stated, issue 39, comment 7406616704, Q3 of comment 7404855596, "The build's error, stated", and the
+owner, 2026-12-09, comment 7543506745, which takes Q-B2 (a) of comment 7535242988). A string of the pattern that holds no token, `""`, or more than one, `"[ ]"`, is `syntax` at the
 line of the pattern, its text saying what to write *(assumed: the defaults of issue 713, comment
 7384769342)*. A quoted token right after an expression slot that goes on from the expression, as `else`
 does, joins that closed list: `"("` as a call, `"."` and `"?."` as a member, `"["` as an index and each
@@ -95,7 +96,7 @@ binary operator, the 23 tokens `||`, `&&`, `|`, `^`, `&`, `==`, `!=`, `<`, `<=`,
 29)*, are `syntax` at the line of the pattern (§9, the owner, 2026-12-04, issue
 713, comment 7406714338, Q49, "J2's list takes every token that continues an expression"), and `"?"`,
 which goes on as `c ? a : b`, is too *(assumed: the build's reading of Q49)*; each text names how the
-token goes on and says to put a fixed word between, as the text of `"["` did; a quoted core word is refused
+token goes on and says to put a fixed word between, as the text of `"["` did; a quoted core word right after an expression slot is `syntax` at the line of the pattern
 where the bare word is, `"else"` and `"with"` alone, and "right after" reads across a type slot and across an optional
 part, whose first element and what stands past the part both count, for a quoted token as for a second expression slot
 *(assumed, §9: the build's reading, not probed)*; and a quoted token that
@@ -111,9 +112,11 @@ an optional part inside another, a type slot inside an optional part and a limit
 `<type K: Shape>`, as T19 writes one on a type parameter, are `not supported`, the last two at the line of the
 pattern where the slot stands (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q17,
 "`not supported`", for a type slot inside an optional part). A type slot takes T19's limits and a default type (§9, the
-owner, 2026-12-04, issue 713, comment 7406714338, Q16, "Limits and defaults"), and this build reads
-neither on a type slot: the limit is the `not supported` of this paragraph, and a default, `<type K = int>`,
-is the parser's `syntax` *(assumed: limits of this build)*.
+owner, 2026-12-04, issue 713, comment 7406714338, Q16, "Limits and defaults"), and a default, `<type K = int>`, gives `K` the
+type `int` where no expression slot names it (§9, the owner, 2026-12-11, issue 39, comment 7618949822, "Defaults decided, build
+limit (Recommended)", which takes Q20 (a) of comment 7529862319). This build reads neither on a type slot, a limit of this
+build: the limit is the `not supported` of this paragraph, and a default is the parser's `syntax` (§9, Q25 of comment
+7398321535, "As built", and comment 7618949822).
 
 A template writes the code of an optional part between `[` and `]`, a group, which a use that wrote that
 part fills and a use that left it out does not, as Rust's `$( ... )?` in a macro's transcriber (§9, the
@@ -561,9 +564,9 @@ keyword pick <block body> ["[" <int i> "]"] {
 A use stands where a statement does: the keyword's word first, then what its pattern asks, in its order,
 to the end of the line or the closing brace of the pattern's last block (§9, rule 1). A fixed word is
 written as it stands, and a quoted token bare, as the one token it holds, so that the token written in
-quotes, `"["`, is a string and no `[`, and the use leaves the pattern there (§9, the owner, 2026-12-03,
-issue 713, comment 7384769342, Q10; the token written in quotes is J3's reading of that answer, which names no id
-for it). An expression slot takes an expression, read as the condition of an `if` is, so
+quotes, `"["`, is a string and no `[`, and the use leaves the pattern there, `keyword-no-match` at its line (§9, the owner, 2026-12-03,
+issue 713, comment 7384769342, Q10) *(assumed, §9: the token written in quotes and its id are J3's reading of that answer, which names no id
+for it)*. An expression slot takes an expression, read as the condition of an `if` is, so
 that a `{` after it opens the pattern's block. A block slot takes a block that opens on the line (C1), a
 name slot takes a name, and an optional part is written where the use writes its first word, on the line
 of the brace that closes the slot before it, as an `if`'s `else` is *(assumed: the build's reading)*. A
@@ -612,6 +615,8 @@ keyword sum <int a> "," <int b> {
 
 sum 1, 2
 ```
+
+Case: [keywords/quoted-token.kz](../corpus/keywords/quoted-token.kz)
 
 Case: [keywords/quoted-token-no-match.kz](../corpus/keywords/quoted-token-no-match.kz)
 ```kurz
@@ -682,7 +687,12 @@ alone or inside a list, `[null]` or `[[]]`, is `cannot-infer` there, as T27 and 
 nothing more (E1) (§9, the same comment, Q14, "`syntax` at the declaration, `cannot-infer` at the use"; issue
 39, comment 7406616704, Q2 of comment 7404855596, "The bare refusal's id", read from the type the values give);
 so is a use that leaves out the optional part whose expression slot alone gives the type slot its type, while
-the declaration builds (§9, issue 713, comment 7406714338, Q26, "Builds, `cannot-infer`").
+the declaration builds (§9, issue 713, comment 7406714338, Q26, "Builds, `cannot-infer`"). A list that holds
+`null` beside values, `[null, 1]`, gives the slot the list's own type, the type of its values made nullable,
+`List<int?>`, so that `K` is `int?` for `<List<K> keys>` and `int` for `<List<K?> keys>`, as C# infers `int?`
+for `new[] { null, (int?)1 }` (§9, the owner, 2026-12-09, issue 39, comment 7543506745, "lets do the
+recommended for all questions", which takes Q-A3 (a) of comment 7533471023, against `not supported`, as the
+build gave).
 
 Case: [keywords/slot-once.kz](../corpus/keywords/slot-once.kz)
 ```kurz
@@ -860,13 +870,18 @@ The template tells the two readings apart: a slot it declares, as `c = 0` before
 `mut c = 0` does, is its own variable (Q6), and a slot it reads and declares nowhere is read (§9, the
 owner, 2026-12-04, issue 713, comment 7406714338, Q32, "From the template"); `c = ...` declares where no
 read of `c` comes before it in the template and assigns after one (§9, the same comment, Q51, "The order
-rule, kept"). A template that both reads and declares a slot, a declaration with a type or with `mut` among
-them, reads as a declaration (§9, the cost named with Q32 of that comment). A template that assigns a slot it reads, `c = 1` after a read of `c`, is `syntax` at that
+rule, kept"). A template that reads a slot and declares it with a type or with `mut`, `print(c)` before
+`int c = 1`, reads it as a declaration (§9, the cost named with Q32 of that comment), and the read before that
+declaration is `unknown-name` at its line in the template, as a read before a declaration is in any code (V10)
+*(assumed, §9: the sentence held to a declaration with a type or `mut`, and the read's error, the build's,
+taken by the owner's instruction of 2026-12-09, issue 39, comment 7543506745, for Q-b of comment
+7537849984)*; a `c = ...` after a read of `c` assigns, the form Q34 refuses. A template that assigns a slot it reads, `c = 1` after a read of `c`, is `syntax` at that
 line in the template (§9, the same comment, Q34, "No, `syntax` at the declaration"). So is an assignment
 to an item or to a field through such a slot, `c[0] = 1` or `c.f = 1`, and such a slot handed to a `mut`
 parameter, each at its line in the template (§9, the owner, 2026-12-08, issue 39, comment 7521864534, "No
-change at all"). A call of a method that changes the instance through such a slot is not refused
-*(assumed, §9: a limit of this build, the parser holding no types at the declaration; where that call is reported is not answered)*. A name slot of an
+change at all"). A call of a method that changes the value it is called on (M5) through such a slot, `c.Add(1)`, is `syntax` at the template too: the parser holds no types at the declaration, so the checker reports it at the first use whose expansion shows the change, once for the template whatever the count of its uses, and a template stays unreported while no use shows it (§9, the owner, 2026-12-09, issue 39, comment 7543506745, Q-A2, "Checker, at first use (Recommended)").
+The error stands at the line of the declaration where the template's own text does not write the call, and a method of a class that assigns the `mut` fields of its instance, which carries no `mut` (K7), is not refused, through an interface either (§9, the owner, 2026-12-09, issue 39, comment 7544707088, "Template's declaration (Recommended)" and "Keep, as built (Recommended)"). Where the template's text writes the call, the error stands at the call's line; a changing method is one that carries `mut`, called on the use's variable or on a value that a path of fields from it reaches; and the value and the block a use gives are the use's own code, which changes the use's variable as any code does
+*(assumed, §9: the call's line, the reading of a changing method, and the code around the use)*. A name slot of an
 optional part that the template reads and does not declare reads the use's name where the use writes the
 part, inside a group of that part, and a read of it outside such a group is `unknown-name` at its line in
 the template, once, as an expression slot of a left-out part is (J2; §9, the same comment, Q50, "Read
@@ -874,7 +889,7 @@ where the use gives the part"). A name a use gives a read slot that names nothin
 `unknown-name` at the use, once, its text V10's with the slot's name *(assumed: issue 713, Q37, comment
 7399211727)*; the check at the declaration reads the slot as a name of no type, so that what the use's
 name names is checked at each use (J4), as Rust reports an error in each expansion of a macro (§9, the
-same comment, Q53, "Kept"): at the declaration no error follows on such a name, and every check that hangs on
+same comment, Q53, "Kept"): at the declaration no error follows on what such a name names, and every check that hangs on
 its type waits for each use *(assumed, §9: the build's reading of Q53)*.
 
 A use whose name for a slot the template declares, `c = 1` with no read of `c` before it, names a
@@ -886,7 +901,10 @@ field K7 reads by its name alone *(assumed: the build's reading of Q52)*; a slot
 At a use at the top level of a file, a name slot that a template declares at its outermost level names no
 variable of the template but a name of the top level (J17; §9, the owner, 2026-12-04, issue 713, comment
 7406714338, Q54), which is no top-level variable either (F16; §9, Q40 of that comment), but for the
-templates J17 keeps a block *(assumed, §9: the build's readings of Q54)*.
+templates J17 keeps a block *(assumed, §9: the build's readings of Q54)*. Such a template with no block
+slot is no block anywhere else: a use of it in a block of the top-level code, a function, a method, a
+lambda or an actor is `keyword-place`, one at the outermost level of another template is `not supported`,
+and one with `into` is `not supported` at its declaration, whatever uses it (J17).
 
 Case: [keywords/names-kept-apart.kz](../corpus/keywords/names-kept-apart.kz)
 ```kurz
@@ -1076,6 +1094,18 @@ keyword fill <name c> {
 mut x = 7
 fill x
 print(x)
+```
+
+Case: [keywords/name-slot-read-changing-call.kz](../corpus/keywords/name-slot-read-changing-call.kz)
+```kurz
+// the template reads `c` and does not declare it, so `c` stands for the use's name, and `Add` would change the use's list: the use shows it, and the error stands at the template's line
+keyword push <name c> {
+    c.Add(1)
+}
+
+mut xs = [7]
+push xs
+print(xs)
 ```
 
 Case: [keywords/name-slot-read-assigned.kz](../corpus/keywords/name-slot-read-assigned.kz)
@@ -1681,12 +1711,14 @@ error at its line, for each of these endings (§9, the owner, 2026-12-02, issue 
 and none of these endings. Where its breaks give values, the entry it makes is `keyword-entry-value` at
 its use, as the build computes no loop (§9, the owner, 2026-12-03, issue 39, comment 7372015498, B2,
 "Entry-value at use", against `keyword-place` at the declaration for such a `loop`). Where none of its
-breaks gives a value, the entry is `syntax` at the line of each use as a statement, since the value of a use
-of a keyword with `into` is its entry, so that the value of each such use is used, a `loop` with no
-value used as a value (C11, O10), and nothing where no use stands (§9, the owner, 2026-12-04, issue 39,
-comment 7406616704, Q11 of the product pass, comment 7394845821, "`syntax` at each use whose value is
-used", against `keyword-place` at the declaration, once, which the owner's answer of 2026-11-28, issue 667,
-comment 7240123573, Q20 (a), "At declaration, as now", gives the endings before it). For either `loop`, a use
+breaks gives a value, the entry is `syntax` at the line of each use as a statement, and nothing where no use
+stands (§9, the owner, 2026-12-04, issue 39, comment 7406616704, Q11 of the product pass, comment
+7394845821, "`syntax` at each use whose value is used", against `keyword-place` at the declaration, once,
+which the owner's answer of 2026-11-28, issue 667, comment 7240123573, Q20 (a), "At declaration, as now",
+gives the endings before it), since the template's value is the entry the use adds, so that the value of
+each such use is used, a `loop` with no value used as a value (C11, O10) *(assumed, §9: a reading of Q11,
+the build's, taken by the owner's instruction of 2026-12-09, issue 39, comment 7543506745, for Q-a of
+comment 7537849984)*. For either `loop`, a use
 as an expression is `keyword-entry` at the use alone, and nothing more is reported for it (E1)
 *(assumed: the build's reading)*.
 
@@ -1947,9 +1979,9 @@ instance the block took, and the block of an `attempt` or a statement of a `para
 takes that run's copy with `move`, the warning at that `move` (§6, the owner, 2026-12-04, issue 519,
 comment 7408462055, Q2, "Copy per run from the block", and Q3, "Copy per run, chain inward", each against
 the refusal the build gave). A read of the variable in such a block after the `retry` whose body moved it
-is `used-after-move` at the read, since the block took the variable where it starts (U47) (§6, the owner,
-2026-12-08, issue 39, comment 7523432942, Q-b, "used-after-move at both")
-*(assumed, §6: the build reports the read with no word, and a `copy` or a `move` of the variable in that block after such a `retry` is not refused, which the answer does not name)*. A `move` in the body is the one site at which the build warns `move-copies`
+is `used-after-move` at the read, since the block took the variable where it starts, so that the variable
+ends for the code after the `retry` though each run moved a copy of it (U47) (§6, the owner, 2026-12-08, issue 39, comment
+7523432942, Q-b, "used-after-move at both"). The read so refused is a read with no word, and a `copy` or a `move` of the variable in that block after such a `retry`, or a second such `retry`, builds (§6, the owner, 2026-12-09, issue 39, comment 7543506745, "lets do the recommended for all questions", which takes Q-A1 (a) of comment 7532479003). A `move` in the body is the one site at which the build warns `move-copies`
 *(assumed: §6, the build's reading of AM4's answer with issue 736's option)*.
 
 Case: [keywords/retry-move-read-after.kz](../corpus/keywords/retry-move-read-after.kz)
@@ -2735,7 +2767,11 @@ folded from them of zero or less is refused by the build, `cache-duration` for a
 the build's reading of K1)*,
 and a computed value of zero or less at the program's start, before any top-level code and before the first test of a test
 build, by the run-time error `invalid-input` at the line of the declaration *(assumed, §9: the id a computed bound of
-`within` takes, U40, U41)*. A computed value reads what a function's body reads, so that a top-level variable is
+`within` takes, U40, U41)*. The start computes and checks the values after the names of J17 are made, the declarations in
+the order of the file and each declaration's `for`, `idle` and `max` in that order, each checked as it is computed, so that
+the first of zero or less ends the program before any value after it is computed *(assumed, §9: Q-a of the reading of pull
+request 758's round, taken at its lean by the instruction of issue 39, comment 7543506745)*. A computed value reads what a
+function's body reads, so that a top-level variable is
 `unknown-name` there *(assumed, §9)*. A duration written as a bare number is `type-mismatch` *(assumed, §9: C15)*; a
 declaration with no `for` is `syntax`, its text naming the time to live *(assumed, §9: C4)*; a declaration that is no
 statement of a file's top level is `syntax` *(assumed, §9)*; and a declaration whose name a cache, a function, a type, state
@@ -3018,62 +3054,85 @@ keyword cache <name n> from <int start> {
 ### J17 (decided, §9) A use that declares a name at the top level
 
 A use at the outermost level of a file's top-level code whose template declares a name slot at its own
-outermost level declares the name it gives that slot at the top level of the program, as a Rust macro
-stands as an item, a name every function and actor reaches (§9, the owner, 2026-12-03, issue 713, comment
+outermost level, a declaring template, declares the name it gives that slot at the top level of the program,
+a declaring use, as a Rust macro stands as an item, a name every function and actor reaches (§9, the owner, 2026-12-03, issue 713, comment
 7383735208, Q9, "Grow mechanism"). Only the name a name slot gives is declared there, and every other name
 of the template stays its own (J7) (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q39). Every
 template with a name slot so declares, one with a block slot among them, whose block slot's statements run
 where the name is made (§9, Q54 of that comment); a template with a block slot whose declared slot is
 written `mut`, stands in an optional part or is declared in the code of a group, as `retry`'s `as n` (J14)
-and `each ... as n` (J7) are, stays a block at every use, as J7 reads it, and a name slot that a template
-with `into` declares at its outermost level is `not supported` at the declaration *(assumed, §9: the
-build's readings, which Q54, Q56 and Q57 leave open together)*; a use whose template declares no name slot
-stays a block *(assumed: issue 713, Q46, comment 7399823155)*. The name holds an immutable value of plain
+and `each ... as n` (J7) are, stays a block at every use, as J7 reads it (§9, the owner, 2026-12-09, issue
+39, comment 7543506745, "lets do the recommended for all questions", which takes Q-d (a) of comment
+7533279169, as built), and a name slot that a template with `into` declares at its outermost level is
+`not supported` at the declaration, a limit of this build; a use whose template declares no name slot
+stays a block *(assumed, §9: issue 713, Q46, comment 7399823155)*. The name holds an immutable value of plain
 data, made once and copied into each reader as a call's result is (U12), as a `static` field holds one
 (K18): a function and an actor read it, pass it and call its methods, nothing assigns it, `users = 1` being
 `assign-immutable` and `mut users` at a call `mut-required`, and a type that is or holds a class, an
 interface's type, a function type or a type parameter is `static-state` at the use (§9, Q40). It is no
-top-level variable, so no function's read of it is `unknown-name` (F16).
+top-level variable, so no read of it in a function or an actor is `unknown-name` (F16).
 
 Every declaring use is made before any top-level code runs, in the order of the files' paths and then of
-their lines, so the top-level code reads the name before the use's line too (§9, Q41): the use's code runs
+their lines (two paths compared by their bytes, as the package writes them, with `/` between their parts
+*(assumed, §9: the owner's instruction of 2026-12-09, issue 39, comment 7543506745, which takes Q-f (a) of
+comment 7533279169; this build reads one file)*), so the top-level code reads the name before the use's line too (§9, Q41): the use's code runs
 once there, the statements beside the declaration among them (§9, Q55), for any value of plain data (§9,
 Q60), when the program starts and never in the build. A making that fails, a `throw` or a crash, stops the
 program before the first line of the top-level code, with the exit and the text such a failure has in the
-top-level code, at the declaring use's line (§9, Q63); a case no arm lists is `unlisted-case` at the
-template's declaration, which J2 checks as code, and never reaches the run *(assumed, §9: the build's
+top-level code, at the declaring use's line (§9, Q63); a case no arm lists is `unlisted-case` at its line in the
+template, which J2 checks as code at its declaration, and never reaches the run *(assumed, §9: the build's
 reading of Q63)*. A parameter's default, a `static` field's
-value and state outside a function read a declared name, which the build makes before them (§9, Q59). A
-declared slot written `mut` is `syntax` at the declaration (§9, Q56), and so is one of an optional part or
-one declared in the code of a group (§9, Q57); code of a use that reads a variable of the top-level code, or
-a name that the use or one after it declares, is `unknown-name` at the use (§9, Q58) *(assumed, §9: the
-ids, the build's reading of Q56 to Q58)*. `move` of a declared name is `move-reachable` with a text of
+value and state outside a function read a declared name, which is made before them (§9, Q59), a name made by code as this rule's assumed reading
+of Q59 reads it. A
+declared slot of a template with no block slot written `mut` is `syntax` at the declaration (§9, Q56), and
+so is one of an optional part or one declared in the code of a group (§9, Q57), each at a line of the
+declaration: the `mut` slot at the statement that writes it, the slot of an optional part or of a group at
+the line of the pattern, where the slot stands; code of a use that reads a variable of the top-level code,
+or a name that a use after it declares, is `unknown-name` at the use (§9, Q58) *(assumed, §9: the ids and
+the lines, the build's reading of Q56 to Q58)*. The use's own name is read where the statement that
+declares it ran, by the statements after it and a block slot's statements among them, and a read before
+that statement is `unknown-name` at the use (§9, the owner, 2026-12-09, issue 39, comment 7543506745, which
+takes Q-a (a) of comment 7533279169, as built). A function that code of a use calls, or one it reaches
+through the calls of that function, reads no name made by code that is not made where the call runs, the
+use's own before its code ended or one of a use after it: the build follows those calls and refuses such a
+read at the use, whether or not the call reaches it at run time (§9, the owner, 2026-12-09, issue 39,
+comment 7543424866, Q-b, "Build-time refusal", and comment 7543506745), the cost the answer names; a call
+through a lambda's value or an interface's method is not followed, and such a read gives the zero of the
+name's type *(assumed, §9: the id, `unknown-name`, the line, the use's, and the zero, the build's)*. `move` of a declared name is `move-reachable` with a text of
 J17's own that names the declaring use and its line (§9, Q62).
 
-A name that a function, a type, a top-level variable, an actor or another use takes already is
-`redeclared` at the use, and a local, a parameter or a loop variable of that name is `redeclared` as F16
-reserves a top-level variable's name (§9, Q42). Two uses of one keyword declare two names, and the second
-of two uses that give one name is `redeclared` naming the first's line *(assumed: issue 713, Q45, comment
-7399823155)*. Every file of the program sees the name, made in Q41's order (§9, Q43), and this build reads
+A name that a function, a type, a top-level variable, an actor or another use takes, whichever line
+declares it, is `redeclared` at the use, and so are the program's `args` and a name of state outside a
+function, as V9 refuses a name that is visible, and a local, a parameter, a loop variable or a lambda's
+parameter of that name is `redeclared` as F16 reserves a top-level variable's name (§9, Q42, "as F16 and V9
+read"). A field of a class that takes the name hides it inside its class, where the name alone reads the
+field (K7) *(assumed, §9: the build's reading)*. Two uses of one keyword declare two names, and the second
+of two uses that give one name is `redeclared` naming the first's line *(assumed, §9: issue 713, Q45,
+comment 7399823155)*. Every file of the program sees the name, made in Q41's order (§9, Q43), and this build reads
 a program from one file (F10), a limit of this build. A declaring use that stands elsewhere, in a block
 of the top-level code, a function, a method, a lambda or an actor, is `keyword-place` at the use, and in a
 template it is found once at the declaration, at the line the template writes it, `keyword-place` inside a
 block of the template and `not supported` at the template's own outermost level (§9, Q44); a use elsewhere
 of a template with a block slot stays a block, as J7 reads its name slot there *(assumed, §9: the build's
-reading, which Q44 and Q54 leave open together)*. A free name of a template that reads a declared name is
+reading, which Q44 and Q54 leave open together)*. A use as an expression of a declaring template at the
+outermost level of the top-level code, `x = twice other from 1`, gives its value as J11 reads it, its name
+slot a variable of the use's block, and declares no name (§9, the owner, 2026-12-09, issue 39, comment
+7543506745, which takes Q-e (a) of comment 7533279169, as built). A free name of a template that reads a declared name is
 `unknown-name`, as J7 reads a free name (§9, Q61). The name's type is the template's, written there or the
-type of its value *(assumed: issue 713, Q47, comment 7399823155)*. `kurz expand` prints the expansion with
-no mark of the declared name *(assumed: issue 713, Q48, comment 7399823155)*, and this build has no
+type of its value *(assumed, §9: issue 713, Q47, comment 7399823155)*. `kurz expand` prints the expansion with
+no mark of the declared name *(assumed, §9: issue 713, Q48, comment 7399823155)*, and this build has no
 `kurz expand` (J13), a limit of this build.
 
 This build makes a value by code at run time for a number, a `bool`, a `char`, a time and a value of an
 enum, and a `string` from constants alone, the values of the slots and of the template's names bound before
-it folded as J12 folds an entry's, and says `not supported` at the use to any other value, a limit of this
+it folded as J12 folds an entry's, and says `not supported` at the use to any other value of plain data, a limit of this
 build. A parameter's default, a `static` field's value and state outside a function read a declared name
 that a constant gives, and one made by code is there what any value that is no constant is,
 `default-not-constant` (F12), `not supported` (K18) and `static-state` (R13) *(assumed, §9: the build's
-reading of Q59)*. A type slot's name (J2) in the code of a declaring template is `unknown-name` at the
-declaration, so no use declares a name of a type parameter's type *(assumed, §9: the build's reading)*.
+reading of Q59)*. A declaring template reads its type slots, as every other template does (J2, J5), and a declared name whose type
+is a type slot's that a use gives a class, an interface or a function type is `static-state` at the use, as
+such a type is (§9, the owner, 2026-12-09, issue 39, comment 7543506745, which takes Q1 (a) of comment
+7531555680, against `unknown-name` at the declaration, as the build gave).
 
 Case: [keywords/declares-name.kz](../corpus/keywords/declares-name.kz)
 ```kurz
@@ -3245,10 +3304,49 @@ keyword k <name c> <int id> {
     }
 }
 
-// the making of `y` fails before the first line of the top-level code runs, at the line of the use
+// the making of `y` fails before the first line of the top-level code runs, at the line of the use, so nothing is printed
 print("first")
 k y 2
 print(y)
+```
+
+Case: [keywords/declares-name-unlisted-case.kz](../corpus/keywords/declares-name-unlisted-case.kz)
+```kurz
+data NotFound
+
+data Gone
+
+int | NotFound | Gone Find(int id) {
+    if id == 1 {
+        return 10
+    }
+    return NotFound
+}
+
+// the making code of a declaring use passes no case on: a case no arm lists is refused at its line in the template
+keyword k <name c> <int id> {
+    c = Find(id) else {
+        NotFound => throw
+    }
+}
+
+k y 2
+print(y)
+```
+
+Case: [keywords/declares-name-expression.kz](../corpus/keywords/declares-name-expression.kz)
+```kurz
+keyword twice <name n> from <int start> {
+    n = start * 2
+    n + 1
+}
+
+// a use as an expression of a template that declares a name slot gives its value, and its name slot is a variable of the use's
+// block, so `other` stays a name the top-level code declares after it
+x = twice other from 1
+print(x)
+other = 5
+print(other)
 ```
 
 Case: [keywords/declares-name-mut-slot.kz](../corpus/keywords/declares-name-mut-slot.kz)

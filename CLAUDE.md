@@ -68,14 +68,18 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
   gates run.
 - A run of the suite keeps on the disk only the programs of the tests that run at one moment. A build hands its
   IR to clang on its standard input and writes no `.ll` file (`Builder.Build`); a program's directory goes when the
-  test that built it ends (`ProgramsEndWithTheirTestAttribute`); each class's `Toolchain` builds into a place of its
-  own under `kurz-tests` in the temp path (`Place`), which `SIGTERM`, `SIGINT` and `SIGQUIT` remove before they end
-  the run, and a new `Toolchain` removes the place a run killed outright left. On 2026-12-04 a full run kept every program to its
+  test that built it ends (`ProgramsEndWithTheirTestAttribute`), so a build kept across tests is made outside a test,
+  in a fixture's or a class's constructor; each class's `Toolchain` builds into a place of its own under `kurz-tests`
+  in the temp path, on Linux `kurz-tests-` with the account's number and refused where another account owns it
+  (`Place`), which `SIGTERM`, `SIGINT` and `SIGQUIT` remove, once the builds under way ended, before they end the
+  run, and a new `Toolchain` removes the place a run killed outright left. On 2026-12-04 a full run kept every program to its
   end, 3.7 GB in 1725 directories at one sample of it and 4671 MB in 2161 at the peak of the measured run, 88% of the
   sample IR text, and wrote it to the disk of the temp path on every run
   ([knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md](knowledge/a-run-of-the-suite-keeps-only-what-its-tests-run.md)).
-  Gate: `compiler-tests` (`ToolchainTests` for a build's directory, a test's end and a left place, `PlaceTests` for a
-  name that is no UTF-8, which a test's program leaves in its place and .NET's own removal cannot take); a file a
+  Gate: `compiler-tests` (`ToolchainTests` for a build's directory, a test's end, a left place, the account's own
+  directory and a removal that waits for a build under way, `PlaceTests` for a name that is no UTF-8, which a test's
+  program leaves in its place and .NET's own removal cannot take, and for a directory swapped for a link while its
+  place is removed); a build kept across tests that a test makes, which goes at that test's end, a file a
   test writes itself, outside `Toolchain.Build`, which stays to its class's end, the IR texts that `EmitterTests`,
   `ListTests` and `ThreadsTests` write for their own reads among them, and the handler of the signals, which no test
   sends and three runs of 2026-12-08 showed, one stopped by each signal: `judgment step`.
@@ -620,13 +624,17 @@ Gate: review rule "rules for sessions".
     ([knowledge/a-merge-of-main-with-every-word-kept-can-fail-a-test.md](knowledge/a-merge-of-main-with-every-word-kept-can-fail-a-test.md));
   - `gates` and `compiler-windows` are green on that head, read after the walk at the cap (the rule
     "A pull request gets at most one review round" below), which resolves every thread of the round;
-  - every defect its round found is named on issue 39, and no high finding of it holds.
+  - every defect its round found is named on issue 39, a high finding that holds among them, whose
+    fix goes into the batch of that issue (the owner, 2026-12-11, issue 39, comment 7623366899: "dont
+    ask if you should merge then  fix smth, it is the default to keep CI at low cost").
 
   The round need not have converged (the owner, 2026-11-06, issue 39, comment 6680905808): for a
   round that did not, this case is the owner's choice that the refusal of a branch behind `main` at
   the cap (the rule below) asks for. Any other conflict, any
-  other change to its own diff, a round at the cap that did not complete, a high finding that holds
-  and a red gate need the owner's approval for that head. Whether the conditions of either case hold
+  other change to its own diff, a round at the cap that did not complete and a red gate need the
+  owner's approval for that head; a high finding that holds needs none, and its fix goes into the
+  batch of issue 39 (comment 7623366899). Retired on 2026-12-11 by that comment: "a high finding that
+  holds" among what needs the owner's approval for that head. Whether the conditions of either case hold
   is read by the caller, a `judgment step`: the merge tool takes `--over-red` as the caller's
   statement (HAZARD #3). Retired on 2026-10-21 by the cap of the first case: "An approval is never
   standing" with no case. Narrowed on 2026-11-06 by pull request 358, which wrote down the owner's

@@ -9,8 +9,8 @@ namespace Kurz.Compiler.Tests;
 /// Where the suite's builds keep their files: a program's IR goes to clang on its standard input and reaches no file
 /// (<see cref="Builder.Build"/>), and a program's directory goes when the test that built it ends
 /// (<see cref="ProgramsEndWithTheirTestAttribute"/>), so that a run of the suite keeps the programs of the tests that run at one moment;
-/// a toolchain builds into a place of its own (<see cref="Place"/>), which a signal that ends the run removes, and a new toolchain
-/// removes the place of a run killed outright.
+/// a toolchain builds into a place of its own (<see cref="Place"/>), in a directory of the account's own, which a signal that ends the
+/// run removes once the builds under way ended, and a new toolchain removes the place of a run killed outright.
 /// </summary>
 public sealed class ToolchainTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -80,5 +80,50 @@ public sealed class ToolchainTests(Toolchain toolchain) : IClassFixture<Toolchai
         }
 
         Assert.False(Directory.Exists(made), "a toolchain's place outlived its end");
+    }
+
+    [Fact]
+    public void A_signal_waits_for_a_build_under_way_so_that_no_build_makes_the_removed_place_again()
+    {
+        // a signal that comes after a build found the run not stopped: its removal of the place waits for the build to end, and then
+        // takes the build's directory too, where a removal at once would leave the build to make the place again, with no lock file
+        var program = Program("print(3)\n");
+        string made;
+        using (var started = new Toolchain())
+        {
+            made = started.Directory;
+            var stop = new Thread(started.Stop); // the handler runs on a thread of its own, as .NET runs a signal's
+            started.Building = () =>
+            {
+                stop.Start();
+                Assert.False(stop.Join(TimeSpan.FromSeconds(1)), "the signal's removal did not wait for the build under way");
+            };
+            started.Build(program, "under-way");
+            Assert.True(stop.Join(TimeSpan.FromMinutes(1)));
+            Assert.False(Directory.Exists(made), "a build made the place again after the signal's removal");
+            Assert.Throws<InvalidOperationException>(() => started.Build(program, "after-the-signal"));
+        }
+
+        Assert.False(Directory.Exists(made));
+    }
+
+    [Fact]
+    public void The_directory_of_the_places_is_the_account_s_own()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return; // the temp path of Windows is the account's own
+        }
+
+        // the number of the account in the name, and a directory of its own that other accounts cannot enter
+        var places = Toolchain.Places;
+        Assert.Matches("^kurz-tests-[0-9]+$", Path.GetFileName(places));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(places));
+        const int Directory = 0x4000;
+        Assert.Null(Toolchain.PlacesRefusal(places, 1000, Directory | 0x1C0, 1000));
+        Assert.Contains("belongs to the account 0 and not to this one, 1000", Toolchain.PlacesRefusal(places, 0, Directory | 0x1C0, 1000));
+        Assert.Contains("is no directory", Toolchain.PlacesRefusal(places, 1000, 0xA000 | 0x1FF, 1000)); // a link
+        Assert.Contains("(mode 755)", Toolchain.PlacesRefusal(places, 1000, Directory | 0x1ED, 1000));
+        Assert.Contains("(mode 701)", Toolchain.PlacesRefusal(places, 1000, Directory | 0x1C1, 1000));
     }
 }

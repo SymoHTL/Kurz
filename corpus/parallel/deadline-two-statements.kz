@@ -3,7 +3,7 @@
 // | CallTimeout 33
 // | IndexOutOfRange 51
 // | true
-// rules: Z15
+// rules: Z15, Z7
 
 start = instant.Now
 xs = [1]

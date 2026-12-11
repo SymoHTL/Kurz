@@ -5,8 +5,8 @@ namespace Kurz.Compiler.Semantics;
 /// <summary>
 /// J17: a use at the top level of a file whose template declares a name slot at its own outermost level declares the name it gives that
 /// slot at the top level, as a Rust macro stands as an item, a name every function and actor of the file reads (record section 9, the
-/// owner, 2026-12-03, issue 713, comment 7383735208, Q9). It is no top-level variable, so F16 reserves no name for it: an immutable value
-/// made once, which each read gives (Q40), made before any top-level code runs, in the order of the uses (Q41), a name that a function, a
+/// owner, 2026-12-03, issue 713, comment 7383735208, Q9). It is no entry of the top-level variables' own list, and F16 reserves its name in
+/// every function as it reserves a top-level variable's (Q42): an immutable value made once, which each read gives (Q40), made before any top-level code runs, in the order of the uses (Q41), a name that a function, a
 /// type, a top-level variable, an actor or another use takes being <c>redeclared</c> at the use (Q42) (the owner, 2026-12-04, issue 713,
 /// comment 7406714338). A value folds to a constant where it can, and the use's code otherwise runs once before the top-level code (Q54,
 /// Q55, Q60 of that comment); this build says <c>not supported</c> to a <c>string</c> no constant gives and to a type it does not hold.
@@ -17,6 +17,7 @@ public sealed partial class Checker
     private readonly List<(Block Use, List<DeclaredNameSymbol> Names)> declaringUses = []; // J17: each use at the top level that declares names, in the order of the file, with them
     private bool namesMade; // J17: set once the build made every declared name, before the bodies and the top-level code are read
     private bool makingStarted; // J17: set once the build starts to make the declared names, at their turn or at a read before it (Q59)
+    private bool templatesChecked; // J2, J7: set once the templates are checked at their declarations, at their turn or before an early making
     private HashSet<string>? makingNames; // J17: the names of the use whose code the checker reads as the code that makes them, null elsewhere
     private IReadOnlyList<Statement> declaringStatements = []; // J17: the statements of the top-level code, whose variables a making reads none of
 
@@ -65,7 +66,7 @@ public sealed partial class Checker
     /// the variables of the top-level code are collected (F16) and the templates checked at their declarations (J2), or earlier, at the
     /// first read of a declared name in a parameter's default, a <c>static</c> field's value or state, which the build reads before them
     /// (Q59 of that comment, "Declared names made first"); a name such a use declares is no top-level variable, so a <c>name = value</c>
-    /// of the top-level code assigns it (V8) and reserves no name.
+    /// of the top-level code is read as an assignment of it, which is <c>assign-immutable</c> (V8), and reserves no name.
     /// </summary>
     private void MakeDeclaredNames(bool atTurn = true)
     {
@@ -74,9 +75,9 @@ public sealed partial class Checker
             reservedTopLevel.Remove(name);
         }
 
-        namesMade |= atTurn; // from here the bodies and the top-level code are read, where a read gives no constant (K18)
         if (makingStarted)
         {
+            namesMade |= atTurn; // from here the bodies and the top-level code are read, where a read gives no constant (K18)
             return;
         }
 
@@ -87,12 +88,14 @@ public sealed partial class Checker
             MakeDeclaredNames(use, names, made);
             names.ForEach(n => n.Made = true);
         }
+
+        namesMade |= atTurn; // once every use is made, whose code reads the constant of a name made before it at its turn as before it
     }
 
     /// <summary>
     /// J17, Q59: makes the declared names at a read that comes before their turn, in a parameter's default, a <c>static</c> field's value or
     /// state outside a function, in a frame of their own, with the variables of the top-level code collected first, which their code
-    /// reads none of (Q58).
+    /// reads none of (Q58), and the templates checked at their declarations first, whose refusals a making reads (E1).
     /// </summary>
     private void MakeDeclaredNamesFirst()
     {
@@ -102,12 +105,29 @@ public sealed partial class Checker
         try
         {
             CollectReserved(declaringStatements);
+            CheckTemplatesOnce();
             MakeDeclaredNames(atTurn: false);
         }
         finally
         {
             (frame, readingConstant, checking) = (around, reading, function);
         }
+    }
+
+    /// <summary>
+    /// J7, J2: the refusal of the templates that name a variable of the file and the check of every template at its declaration, once: at
+    /// their turn, or before the declared names are made early (Q59), since a making trusts what they refuse.
+    /// </summary>
+    private void CheckTemplatesOnce()
+    {
+        if (templatesChecked)
+        {
+            return;
+        }
+
+        templatesChecked = true;
+        RefuseTemplatesThatNameVariables();
+        CheckTemplates();
     }
 
     /// <summary>F16, Z2: the variables a declaration at the outermost level of the top-level code makes, a statement of a <c>parallel</c> block's among them.</summary>
@@ -166,7 +186,8 @@ public sealed partial class Checker
             var bound = new Dictionary<string, ConstantArgument>(made, StringComparer.Ordinal);
             var around = frame;
             frame = new Frame { ReturnType = Types.Void, Line = use.Line, Folding = bound };
-            var restore = ReadSlots(use, keyword);
+            BindTypeSlots(use); // a declaring template reads its type slots, as every template does (J5)
+            var restore = ReadSlots(use, keyword, slotsAroundUses.Count);
             try
             {
                 foreach (var s in use.Statements)
@@ -188,6 +209,7 @@ public sealed partial class Checker
             finally
             {
                 restore();
+                UnbindTypeSlots(use);
                 frame = around;
             }
         }
@@ -266,7 +288,8 @@ public sealed partial class Checker
     /// J17, Q41: the code of a use that reads a variable of the top-level code, which holds no value where the build makes the use's names,
     /// or a name a use declares that the build makes after this use's code or with it, the text of its <c>unknown-name</c> (the owner,
     /// 2026-12-04, issue 713, comment 7406714338, Q58, "Refused for good"; assumed: the id), or null; every statement of the code is read,
-    /// since each runs where the names are made (Q55).
+    /// since each runs where the names are made (Q55), and a name a statement declares inside it, a loop's variable, a lambda's parameter
+    /// or a variable of an inner block, is the statement's own there and no read of a variable of the top-level code.
     /// </summary>
     private string? ReadBeforeMade(Block use)
     {
@@ -275,9 +298,31 @@ public sealed partial class Checker
         foreach (var s in use.Statements)
         {
             var name = s switch { VariableDeclaration v => v.Name, AssignOrDeclare a => a.Name, _ => null };
+            var inner = new HashSet<string>(StringComparer.Ordinal); // the names the statement declares inside it, in a scope of its own
+            SyntaxCopy.Walk(
+                s,
+                e =>
+                {
+                    if (e is LambdaExpression l)
+                    {
+                        inner.UnionWith(l.Parameters.Select(p => p.Name));
+                    }
+                },
+                t =>
+                {
+                    if (t is ForInStatement f)
+                    {
+                        inner.Add(f.Variable);
+                        inner.UnionWith(f.Second is { } second ? [second.Name] : []);
+                    }
+                    else if (!ReferenceEquals(t, s) && t is VariableDeclaration or AssignOrDeclare)
+                    {
+                        inner.Add(t is VariableDeclaration v ? v.Name : ((AssignOrDeclare)t).Name);
+                    }
+                });
             SyntaxCopy.Walk(s, e =>
             {
-                if (found is not null || e is not NameExpression n || own.Contains(n.Name))
+                if (found is not null || e is not NameExpression n || own.Contains(n.Name) || inner.Contains(n.Name))
                 {
                     return;
                 }
@@ -299,6 +344,64 @@ public sealed partial class Checker
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// J17: a call in the code that makes a use's names, followed through the bodies of the functions and the methods it reaches, that
+    /// reads a name made by code which is not made where the call runs, the use's own or one of a use after it, whose value is stored at
+    /// the end of its use's code: <c>unknown-name</c> at the use, as Q58 refuses such a read in the use's code (the owner, 2026-12-09, issue
+    /// 39, comment 7543506745, of pull request 747, comment 7543424866, Q-b, "Build-time refusal"; assumed: the id and the line). A name a
+    /// constant gives is read as that constant wherever it stands. A call through a value, a lambda's among them, or of an interface's
+    /// method is not followed, and a read the walk reaches that the run never makes is refused too: the costs the answer names. Read once
+    /// every body is read, whose calls it follows.
+    /// </summary>
+    private void RefuseCallsThatReadUnmade()
+    {
+        for (var at = 0; at < declaringUses.Count; at++)
+        {
+            var use = declaringUses[at].Use;
+            var unmade = declaringUses.Skip(at).SelectMany(u => u.Names).Where(n => n.Made && !n.Refused && n.Value is null).ToHashSet();
+            if (unmade.Count == 0 || !model.Makings.Any(m => ReferenceEquals(m.Use, use)))
+            {
+                continue; // a use made from constants calls nothing at run time
+            }
+
+            var seen = new HashSet<FunctionDeclaration>(ReferenceEqualityComparer.Instance);
+            var queue = new Queue<(FunctionDeclaration Body, string Called)>();
+            void Follow(Expression e, string? called)
+            {
+                if (e is CallExpression call && model.HasCall(call) && model.CallOf(call) is { Kind: not CallKind.Value, Function.Declaration: { } body } && seen.Add(body))
+                {
+                    queue.Enqueue((body, called ?? body.Name));
+                }
+            }
+
+            foreach (var s in use.Statements)
+            {
+                SyntaxCopy.Walk(s, e => Follow(e, null));
+            }
+
+            (string Called, NameExpression Read, DeclaredNameSymbol Name)? found = null;
+            while (found is null && queue.TryDequeue(out var next))
+            {
+                SyntaxCopy.Walk(next.Body, e =>
+                {
+                    if (found is null && e is NameExpression n && model.IsDeclaredName(n, out var name) && unmade.Contains(name))
+                    {
+                        found = (next.Called, n, name);
+                    }
+
+                    Follow(e, next.Called);
+                });
+            }
+
+            if (found is { } f)
+            {
+                var whose = declaringUses[at].Names.Contains(f.Name) ? "a name this use makes by code, stored once its code ends"
+                    : $"a name the use of `{f.Name.Word}` at line {f.Name.Line} makes by code, after this use's code runs";
+                Report(ErrorIds.UnknownName, use.Line, $"a use of `{use.Expands}` whose code calls `{f.Called}`, which reads `{f.Name.Name}` at line {f.Read.Line}, {whose}: the build follows the calls of the code that makes a use's names and refuses a read of a name not made where the call runs (J17)");
+            }
+        }
     }
 
     /// <summary>
@@ -376,7 +479,11 @@ public sealed partial class Checker
     private bool JudgeDeclaredType(DeclaredNameSymbol name, KurzType type)
     {
         var held = new HashSet<ClassSymbol>();
-        ClassesHeld(type, held, []);
+        if (type is not InterfaceType)
+        {
+            ClassesHeld(type, held, []); // an interface's type is refused by the type, whichever class stands behind the value
+        }
+
         if (held.Count > 0)
         {
             Report(ErrorIds.StaticState, name.Line, $"`{name.Name}`, which the use of `{name.Word}` declares, would hold an instance of `{held.First().Name}`, which lives in one actor's heap: a name a use declares at the top level holds an immutable value no actor owns (J17, K18)");

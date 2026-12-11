@@ -2413,6 +2413,11 @@ public sealed partial class Checker
             root = Unwrap(m.Target);
         }
 
+        if (root is NameExpression slot && ChangedThroughSlot(slot, call, what))
+        {
+            return; // J7: the template's call changes the use's variable through a name slot it reads
+        }
+
         if (root is IndexExpression)
         {
             NotSupported(line, "a `mut` method on an element of a list (M5, M9)");
