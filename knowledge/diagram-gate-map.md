@@ -139,7 +139,9 @@ flowchart TD
         since adds, so that a case that stops being built there can leave it green until the next count
         (knowledge/the-run-floor-is-measured-not-merged.md), and on Linux on a crash whose trace is empty, holds a line that
         is not a frame, does not end at main or at the cut after a hundred frames, or, in a test build, does not start
-        at the error line's place; TraceTests, red on a trace
+        at the error line's place; SelfHostTests, red where stage 1 of the compiler written in Kurz (compiler/kz/)
+        gives a corpus case it reads another verdict than this compiler's or the header's, reads fewer cases than its
+        floor per system or fails its own test blocks; TraceTests, red on a trace
         other than the one each Linux program pins: its frames, names and lines, the cut and its count, the
         switch KURZ_TRACE=0, the release build with and without --lines, an executable stripped of its symbols
         or of its line tables, and a stack overflow's error line, cut trace and exit code in a test build and a
