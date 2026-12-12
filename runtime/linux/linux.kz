@@ -3960,7 +3960,14 @@ void JobEnded(byte* at, byte* job) {
 // or a write, waits under the pool's mutex for the end of the first job on its descriptor listed before it (`JobEnded`), and
 // takes that job out of the list where it has nothing left to give: a write, a read that read nothing or failed, or one whose bytes
 // were taken; a read then given the bytes of a read there that has some left, from the count taken at 80, as many as it asks for,
-// in place of a call of its own: their count, or -1 where the call is its own to make, after the cut calls before it ended. A job
+// in place of a call of its own: their count, or -1 where the call is its own to make, after the cut calls before it ended. A read
+// that takes some of them stands before that read where its own wait was cut (`ListedBefore`), and is marked so, 8 at 72, so that a
+// cut of its wait after it took them puts it before the cut calls on its descriptor (`CutListed`): the reads after it get its bytes
+// before the rest of that read's, the bytes in the order of the stream (issue 39, the reading of pull request 773, comment
+// 7643843071, 119). A write on the descriptor takes a cut read with bytes left out of the list and drops its bytes, which no program reaches,
+// since no descriptor the pool serves is both read and written: a `File` opens to read or to write (`OpenFile`), standard input and
+// standard output are two descriptors, a child's pipes go one way each, and a socket waits in the poller (`Socketed`) *(assumed:
+// the build's reading, from the reading of issue 39, comment 7643843071, 117)*. A job
 // listed after it, or itself where its own wait was cut, is no job it waits for, so that no two jobs wait for each other *(assumed:
 // the list, a word for each job and two for the pool, and the waits of the jobs in the pool's threads, the build's reading of the
 // answer's "one word per handle and a check at each call on the pool")*.
@@ -4001,10 +4008,15 @@ long Behind(byte* job) {
                     }
 
                     *Ptr<long>(first + 80) = already + n
+                    if (*Ptr<int>(job + 72) & 2) != 0 {
+                        ListedBefore(at, job, first)
+                    }
+
                     if n == left {
                         Unlisted(at, first)
                     }
 
+                    *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 8
                     took = n
                     waiting = false
                 } else {
@@ -4021,22 +4033,93 @@ long Behind(byte* job) {
 
 // The job `job` of a read or a write whose wait a deadline cut (`ReadFile`, `WriteFile`) put last among the cut calls of the pool
 // (`Behind`), so that a call on its descriptor after it waits for its end, which the scheduler gives back only once it left the list
-// (`JobDropped`).
+// (`JobDropped`); a read that took bytes of a cut read, 8 at 72, put before the first cut call on its descriptor, since its bytes
+// come first in the stream (issue 39, comment 7643843071, 119). The thread that cut the wait lists the job before its drain gives
+// the job back, with no turn of the scheduler between the cut (`Handed`) and this call, so that the job it lists is the one it
+// handed and not a block given back and taken again *(assumed: the build's reading, from the reading of issue 39, comment
+// 7643843071, 118)*.
 void CutListed(byte* job) {
     raw {
         byte* at = pool
         pthread_mutex_lock(Ptr<void>(at))
-        *Ptr<byte*>(job + 64) = null
-        byte* last = *Ptr<byte*>(at + 208)
-        if last == null {
-            AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Store(job, MemoryOrder.Release)
-        } else {
-            *Ptr<byte*>(last + 64) = job
+        long fd = *Ptr<long>(job + 40)
+        mut byte* before = null
+        mut byte* each = null
+        if (*Ptr<int>(job + 72) & 8) != 0 {
+            each = *Ptr<byte*>(at + 200)
+            while each != null && *Ptr<long>(each + 40) != fd {
+                before = each
+                each = *Ptr<byte*>(each + 64)
+            }
         }
 
-        *Ptr<byte*>(at + 208) = job
+        if each == null {
+            *Ptr<byte*>(job + 64) = null
+            byte* last = *Ptr<byte*>(at + 208)
+            if last == null {
+                AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Store(job, MemoryOrder.Release)
+            } else {
+                *Ptr<byte*>(last + 64) = job
+            }
+
+            *Ptr<byte*>(at + 208) = job
+        } else {
+            *Ptr<byte*>(job + 64) = each
+            if before == null {
+                AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Store(job, MemoryOrder.Release)
+            } else {
+                *Ptr<byte*>(before + 64) = job
+            }
+        }
+
         *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 2
         pthread_mutex_unlock(Ptr<void>(at))
+    }
+}
+
+// The cut read `job` moved to stand just before the cut read `first` in the list of the pool `at`, under its mutex, where it took
+// bytes of `first`, which come before the rest of them in the stream (`Behind`).
+void ListedBefore(byte* at, byte* job, byte* first) {
+    raw {
+        mut byte* before = null
+        mut byte* each = *Ptr<byte*>(at + 200)
+        while each != null && each != job {
+            before = each
+            each = *Ptr<byte*>(each + 64)
+        }
+
+        if each == null {
+            return
+        }
+
+        byte* after = *Ptr<byte*>(job + 64)
+        if before == null {
+            AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Store(after, MemoryOrder.Release)
+        } else {
+            *Ptr<byte*>(before + 64) = after
+        }
+
+        if *Ptr<byte*>(at + 208) == job {
+            *Ptr<byte*>(at + 208) = before
+        }
+
+        mut byte* ahead = null
+        each = *Ptr<byte*>(at + 200)
+        while each != null && each != first {
+            ahead = each
+            each = *Ptr<byte*>(each + 64)
+        }
+
+        *Ptr<byte*>(job + 64) = each
+        if ahead == null {
+            AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Store(job, MemoryOrder.Release)
+        } else {
+            *Ptr<byte*>(ahead + 64) = job
+        }
+
+        if each == null {
+            *Ptr<byte*>(at + 208) = job
+        }
     }
 }
 
@@ -4192,8 +4275,9 @@ pub long DeadlineCut() => -4103
 // result, the mark of `JobUnmade` before a thread of the pool made the call (`PoolLost`), at 24 the block of its wait, which the scheduler writes and drops
 // where the caller's actor fell (`BlockingWaited`), at 32 its size, one page where `count` fits in it, taken from `keptJobs`
 // where one is kept, at 40 the descriptor, at 48 `count`, at 64 the cut call after it (`CutListed`), at 72 the marks of its
-// end, of its place among the cut calls and of the scheduler's drop (`JobEnded`, `Unlisted`), at 80 the count of its
-// bytes the reads after it took (`Behind`) and at 88 the claim of a child's reap (`ChildReaped`). Null
+// end, of its place among the cut calls, of the scheduler's drop and of a read that took bytes of a cut read (`JobEnded`,
+// `Unlisted`, `Behind`), at 80 the count of its bytes the reads after it took (`Behind`) and at 88 the claim of a child's
+// reap (`ChildReaped`). Null
 // where the call is made on the calling thread: a thread whose page holds no waiter of blocking calls, a thread of the pool among
 // them; a socket the runtime made (`Socketed`), whose call that would block waits in the poller; a call the scheduler makes there
 // (`offloads`: the top-level code's, with nothing else left to run), but where a cut call on its descriptor still stands
