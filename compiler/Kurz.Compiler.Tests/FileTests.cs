@@ -444,10 +444,13 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // (Recommended)"): a write on the pool of threads for blocking calls that a deadline cut writes on, and a write on the same
         // descriptor after it waits for its end, so that the two land in the order they were made. No program makes a call on a file
         // after a cut call on it (the block of an `attempt` takes no file, U47, and a cut anywhere else ends its statement's code), so
-        // a runtime whose `print` writes through `WriteFile` makes the writes on standard output, a pipe whose reader waits a second:
-        // the top-level code fills it to 10 bytes short of its 64 KiB, the line of 4095 bytes printed in the block of an `attempt` under
-        // `within 50ms` waits on the pool for a slot of its own and is cut, and the top-level code's line of 9 bytes after it, which
-        // the pipe's last page holds at once, waits for the cut write's end. A write that did not wait would land first
+        // a runtime whose `print` writes through `WriteFile` makes the writes on standard output, a pipe whose reader waits for the
+        // file `ready`, which the program creates right before the block, and a second after it: the top-level code fills the pipe to
+        // 10 bytes short of its 64 KiB, the line of 4095 bytes printed in the block of an `attempt` under `within 50ms` waits on the
+        // pool for a slot of its own and is cut, and the top-level code's line of 9 bytes after it, which the pipe's last page holds at
+        // once, waits for the cut write's end. A write that did not wait would land first. The reader's second runs from the file, not
+        // from the program's start, which the load of the whole suite delayed past a second once, so that the pipe was drained before
+        // the block and its write was not cut (issue 785)
         if (Builder.HostTarget == Target.Windows)
         {
             return;
@@ -467,7 +470,16 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 return text
             }
 
+            void | IoError Ready() {
+                ready = File.Create("ready")
+                ready.Close()
+            }
+
             print(Line(65525, 120))
+            Ready() else {
+                IoError e => print(e)
+            }
+
             v = attempt {
                 within 50ms {
                     print(Line(4095, 65))
@@ -484,7 +496,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var compilation = Compile(text, through);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "write-after-cut");
-        var (code, output, _) = Processes.Capture("/bin/sh", ["-c", "\"$0\" | { sleep 1; cat; }", executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
+        var (code, output, _) = Processes.Capture("/bin/sh", ["-c", "\"$0\" | { n=0; while [ ! -e ready ] && [ $n -lt 500 ]; do sleep 0.01; n=$((n+1)); done; sleep 1; cat; }", executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
         Assert.Equal(0, code);
         Assert.Equal([new string('x', 65525), new string('A', 4095), "BBBBB -1"], Toolchain.Lines(output));
     }
