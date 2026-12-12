@@ -3726,14 +3726,15 @@ Main() else {
 
 Windows gets the whole language: every feature that runs on Linux runs on Windows (§12, the owner,
 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language, everything needs to
-work on windows too"). This build of the runtime of Windows gives `Environment.Exit` (S23; §12, the
-owner, 2026-11-11, "Build it for Windows"), the command line, the environment and both clocks, `args`,
-`Environment.Args()`, `Environment.Variable`, `timestamp.Now`, `instant.Now` and `t.Elapsed`
-(S13 to S15, S25; §12, the owner, 2026-12-12), and `Environment.Sleep` (S28). In a build for Windows a
-call on a file or a socket, `File.Modified` among them, is `not supported`, and the runtime of Windows
-gives none of these calls (§12), and so are a `Command`'s calls and `Stdin` (S17 to S22; §12,
-assumed), and a log call (P6; §12, the owner, 2026-11-05, L2): a limit of this build of the runtime of
-Windows (§12, the owner, 2026-12-12). A build for any other target whose runtime lacks them says `not supported` at the
+work on windows too", against the parts of §12 that a build for Windows refuses, the calls on files
+and sockets of 2026-10-29, the monotonic clock of 2026-11-04, Q6 (a), and the log of 2026-11-05, L2).
+This build of the runtime of Windows gives `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build
+it for Windows"), the command line, the environment and both clocks, `args`, `Environment.Args()`,
+`Environment.Variable`, `timestamp.Now`, `instant.Now` and `t.Elapsed` (S13 to S15, S25; §12, the
+owner, 2026-12-12, comment 7649781445), and `Environment.Sleep` (S28). In a build for Windows a call on
+a file or a socket, `File.Modified` among them, is `not supported`, and the runtime of Windows gives
+none of these calls (§12), and so are a `Command`'s calls and `Stdin` (S17 to S22; §12, assumed), and
+a log call (P6; §12): a limit of this build of the runtime of Windows. A build for any other target whose runtime lacks them says `not supported` at the
 call as well, as the record says of a call of the program that reaches a function a target's runtime
 lacks (§2, §12, the owner, 2026-10-30).
 
@@ -3913,7 +3914,10 @@ value's UTF-16 put in UTF-8, one that holds a surrogate that is not one of a pai
 its name compares with case, as on Linux, so that a name Windows holds in another case, `Path` asked
 for as `PATH`, is `NotPresent` there (§12, the owner, 2026-12-12, issue 775, comment 7649853468, Q2,
 "With case, as Linux"; the surrogate: pull request 776, comment 7651550433, Q2, "An error, as Rust",
-which turned down a lossy read with U+FFFD).
+which turned down a lossy read with U+FFFD). The first entry of a name in the block is read, and an
+entry whose name starts with `=`, as the system's `=C:` of a drive's directory, is named by none, since
+a name that holds `=` is `NotPresent`. *(assumed, §12: the first entry of a name, and the entries whose
+name starts with `=`)*
 
 Case: [system/environment-missing.kz](../corpus/system/environment-missing.kz)
 ```kurz
