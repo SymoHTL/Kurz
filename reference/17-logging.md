@@ -156,7 +156,7 @@ build wherever `eprint` builds (A17; §12, the owner, 2026-11-04, Q16 (a)), Wind
 The time, the line break, the category of a type's method and the category of top-level code are
 the owner's answers (§12, the owner, 2026-11-05, answers L3 and L8). A build for Windows writes a
 log call's line as a build for Linux does, its time read from the wall clock of S15 (§12, the owner,
-2026-12-12, issue 775), which reverses the owner's answer L2 of 2026-11-05, by which a build for
+2026-12-12, issue 775, comment 7649781445), which reverses the owner's answer L2 of 2026-11-05, by which a build for
 Windows said `not supported` at a log call (S11). Top-level code takes in a function at the top
 level, its file's name is the name without its folder, and a call in a lambda takes the category
 of the code that holds the lambda. *(proposed)*
