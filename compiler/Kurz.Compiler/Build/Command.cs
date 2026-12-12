@@ -16,7 +16,7 @@ namespace Kurz.Compiler.Build;
 /// search refused the clang it found, or found none, they write what they know before the clang, the
 /// failure on standard error in the form of the record's failures of the command (<c>error:</c>, then
 /// indented <c>note:</c> and <c>help:</c> lines), and exit with 1.
-/// <c>kurz build [--release] [--lines] [--cpu name] [--report] [--timings] file.kz [-o output]</c> builds the program for the machine that builds, the test build unless
+/// <c>kurz build [--release] [--lines] [--cpu name] [--report] [--timings] [--fine-timers] file.kz [-o output]</c> builds the program for the machine that builds, the test build unless
 /// <c>--release</c> says otherwise, a release build with the line tables a test build has where <c>--lines</c> says so (the owner,
 /// 2026-10-29, "build, run and exec"), for the baseline of the machine's architecture, or for the CPU <c>--cpu</c> names as clang knows
 /// it, <c>native</c> the machine's own, which clang gets as rustc passes <c>-C target-cpu</c> and whose sets make their tests constants
@@ -31,7 +31,10 @@ namespace Kurz.Compiler.Build;
 /// on standard output, after the lines of <c>--report</c>, the wall time of each of its seven phases and their total (<see cref="Timings"/>),
 /// for which clang is called twice, and a build that failed writes its error and no time (section 2, the owner, 2026-12-03, the flag and its
 /// phases, and 2026-12-11, issue 760, comment 7624032298, Q1 to Q3; assumed there: the flag of <c>build</c> alone, once, where
-/// <c>--release</c> stands, and a write of the times that fails ignored). The
+/// <c>--release</c> stands, and a write of the times that fails ignored). With <c>--fine-timers</c>, a build for Windows makes a
+/// program that asks the system for the finest period of its timer at its start, and a build for another target is the build without
+/// the flag (section 6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6a; assumed there: the flag of <c>build</c> alone, once,
+/// where <c>--release</c> stands, and its spelling). The
 /// command grants a program neither <c>raw</c> nor <c>native</c> (R7, R16). With <c>--warnings-as-errors</c>, on <c>build</c>, <c>run</c>,
 /// <c>exec</c> and <c>test</c>, a lint no mark silences (E5) fails the build as an error does: its line is written as an error's,
 /// <c>hello.kz:3: md5-insecure: &lt;text&gt;</c>, no program is built and the command exits with 1 (E8; section 12, the owner, 2026-12-04,
@@ -49,7 +52,7 @@ namespace Kurz.Compiler.Build;
 public static class Command
 {
     /// <summary>What the command prints for a command line it cannot read.</summary>
-    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]\n"
+    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
         + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
         + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
         + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
@@ -136,6 +139,7 @@ public static class Command
         var fatal = false;
         var report = false;
         var timed = false;
+        var fine = false;
         string? cpu = null;
         string? sourcePath = null;
         string? outputPath = null;
@@ -157,6 +161,9 @@ public static class Command
                     break;
                 case "--timings" when !timed:
                     timed = true; // section 2, the owner, 2026-12-03
+                    break;
+                case "--fine-timers" when !fine:
+                    fine = true; // section 6, the owner, 2026-12-12, Q6a
                     break;
                 case "--cpu" when cpu is null && i + 1 < arguments.Count:
                     cpu = arguments[++i];
@@ -208,7 +215,7 @@ public static class Command
         var reported = new List<string>();
         var timings = timed ? new Timings() : null;
         using var timing = Timings.On(timings);
-        if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error, report: reported) is not { } program)
+        if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error, report: reported, fineTimers: fine) is not { } program)
         {
             return 1;
         }
@@ -533,11 +540,11 @@ public static class Command
     /// written, named by the source's name, or where the CPU failed; in the build of <c>kurz test</c> (<paramref name="tests"/>), null for a
     /// program with no test too, with the command's failure written, so that a run that checked nothing does not look like a pass (Y4, Q6).
     /// Where <paramref name="fatal"/> holds (<c>--warnings-as-errors</c>), each lint is written as an error with its id and its text, and a
-    /// program with a lint is null as a program with an error is (E8).
+    /// program with a lint is null as a program with an error is (E8). <paramref name="fineTimers"/> is <c>--fine-timers</c> (section 6).
     /// </summary>
-    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, Func<Cpu?> cpu, bool fatal, TextWriter error, bool tests = false, ulong seed = 0, List<string>? report = null)
+    private static EmittedProgram? Compile(SourceText source, Target target, bool release, bool lines, Func<Cpu?> cpu, bool fatal, TextWriter error, bool tests = false, ulong seed = 0, List<string>? report = null, bool fineTimers = false)
     {
-        var compilation = Builder.Compile(source, [], Builder.CheckRuntime(target), testBuild: !release, lines, cpu, tests, seed);
+        var compilation = Builder.Compile(source, [], Builder.CheckRuntime(target), testBuild: !release, lines, cpu, tests, seed, fineTimers: fineTimers);
         report?.AddRange(compilation.Report);
         var linted = false;
         foreach (var d in compilation.Diagnostics.Sorted)
