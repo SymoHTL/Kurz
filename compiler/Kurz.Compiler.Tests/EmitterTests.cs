@@ -675,6 +675,163 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_build_with_fine_timers_asks_windows_for_a_period_of_1_ms_at_its_start_and_is_the_build_without_it_on_linux()
+    {
+        // section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6a, "but the option to enable the finer resolution from program
+        // start"; assumed there: the form, a flag of `kurz build`): on Windows `main` calls the runtime's `FineTimers` after the runtime's
+        // start and before the program's first statement, and `FineTimers` calls `timeBeginPeriod` of `winmm` with 1; the build without the
+        // flag, the control, has neither the call nor the library; a build for Linux emits the same module with the flag as without it
+        const string text = "print(1)\n";
+        foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
+        {
+            var runtime = Builder.CheckRuntime(Target.Windows, arch);
+            var fine = Builder.Compile(SourceText.FromString("program.kz", text), [], runtime, true, cpu: () => cpu, fineTimers: true).Program;
+            var plain = Builder.Compile(SourceText.FromString("program.kz", text), [], runtime, true, cpu: () => cpu).Program;
+            Assert.True(fine is not null && plain is not null, $"{arch}: no program");
+            var ir = fine.Ir.ReplaceLineEndings("\n");
+            var main = Regex.Match(ir, @"^define i32 @main\(i32 %argc, ptr %argv\)[^\n]*\n(.*?)\n\}", RegexOptions.Multiline | RegexOptions.Singleline);
+            Assert.True(main.Success, $"{arch}: no `main`");
+            Assert.Matches(@"call void @""?rt\.common\.Start\b[^\n]*\n\s*call void @""?rt\.sys\.FineTimers\b[^\n]*\n\s*call void @kz\.main\(\)", main.Groups[1].Value);
+            var body = Regex.Match(ir, @"^define [^\n]*@""?rt\.sys\.FineTimers\b[^\n]*\n(.*?)\n\}", RegexOptions.Multiline | RegexOptions.Singleline);
+            Assert.True(body.Success, $"{arch}: no `FineTimers` in the module");
+            Assert.Matches(@"call i32 @timeBeginPeriod\(i32 1\)", body.Groups[1].Value);
+            Assert.Contains("winmm", fine.Libraries);
+            Assert.DoesNotContain("timeBeginPeriod", plain.Ir, StringComparison.Ordinal);
+            Assert.DoesNotContain("FineTimers", plain.Ir, StringComparison.Ordinal);
+            Assert.DoesNotContain("winmm", plain.Libraries);
+        }
+
+        var linux = Builder.CheckRuntime(Target.Linux, Arch.X64);
+        var without = Builder.Compile(SourceText.FromString("program.kz", text), [], linux, true, cpu: () => Cpu.Baseline).Program;
+        var flagged = Builder.Compile(SourceText.FromString("program.kz", text), [], linux, true, cpu: () => Cpu.Baseline, fineTimers: true).Program;
+        Assert.True(without is not null && flagged is not null, "no program for Linux");
+        Assert.Equal(without.Ir, flagged.Ir);
+        Assert.Equal(without.Libraries, flagged.Libraries);
+    }
+
+    /// <summary>
+    /// The functions of the runtime of Windows, x64 and Arm64, that a program with a <c>spawn</c> emits, each body by its name, for the
+    /// tests of the poller and of the pool of blocking calls.
+    /// </summary>
+    private static IEnumerable<(Arch Arch, Func<string, string> Body)> WindowsBodies()
+    {
+        const string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n";
+        foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
+        {
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Windows, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
+            yield return (arch, function =>
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            });
+        }
+    }
+
+    /// <summary>The lines of <paramref name="body"/> that match <paramref name="lines"/> in their order, other lines between them.</summary>
+    private static void InOrder(Arch arch, string function, string body, params string[] lines) =>
+        Assert.True(Regex.IsMatch(body, string.Join(@"[^\n]*\n(?:[^\n]*\n)*?[^\n]*?", lines)), $"{arch}: `{function}` lacks, in this order, {string.Join(" / ", lines)}:\n{body}");
+
+    [Fact]
+    public void The_poller_of_windows_is_a_completion_port_per_thread_that_an_event_wakes_by_one_packet()
+    {
+        // section 6 (Q6b of issue 775, comment 7649853468, "Worker threads"; assumed there: the mechanism): the poller of a thread is a
+        // completion port of its own, made with one thread that runs its packets; an event is 1073741824 and its index in a table of
+        // 65536 the process installs once, by a compare-exchange; a signal swaps its count to 1 and posts one packet, its descriptor as
+        // the key and `EPOLLIN` as the count of bytes, only where the count was 0 and a port stands; an arming stores the thread's port
+        // and posts where the count stands, both sequentially consistent, so that of a signal and an arming that meet one posts; a drain
+        // sets the count to 0; the wait is `GetQueuedCompletionStatusEx`, not alertable, `WAIT_TIMEOUT` (258) giving 0, each entry's
+        // key at 0 and its count of bytes at 24 of its 32 bytes; the bound in milliseconds rounded up
+        foreach (var (arch, body) in WindowsBodies())
+        {
+            var made = body("EventNew");
+            InOrder(arch, "EventNew", made, @"cmpxchg ptr %[\w.]+, i64 0, i64 %[\w.]+ acq_rel acquire", @"atomicrmw add ptr %[\w.]+, i64 1 monotonic",
+                @"icmp sge i64 %[\w.]+, 65536", @"ret i64 -4\b", @"@llvm\.sadd\.with\.overflow\.i64\(i64 1073741824, i64 %");
+            InOrder(arch, "EventAt", body("EventAt"), @"@llvm\.ssub\.with\.overflow\.i64\(i64 %[\w.]+, i64 1073741824\)", @"icmp sge i64 %[\w.]+, 65536",
+                @"load atomic i64, ptr %[\w.]+ acquire", @"@llvm\.smul\.with\.overflow\.i64\(i64 %[\w.]+, i64 16\)");
+
+            var signal = body("EventSignal");
+            var swap = Regex.Match(signal, @"(%[\w.]+) = atomicrmw xchg ptr %[\w.]+, i64 1 seq_cst");
+            Assert.True(swap.Success, $"{arch}: `EventSignal` swaps no 1:\n{signal}");
+            InOrder(arch, "EventSignal", signal, $@"(%[\w.]+) = icmp eq i64 {Regex.Escape(swap.Groups[1].Value)}, 0", @"br i1 %[\w.]+, label %then",
+                @"load atomic i64, ptr %[\w.]+ seq_cst", @"icmp ne i64 %[\w.]+, 0", @"call i32 @PostQueuedCompletionStatus\(ptr %[\w.]+, i32 1, i64 %[\w.]+, ptr null\)");
+            Assert.Single(Regex.Matches(signal, "@PostQueuedCompletionStatus"));
+            Assert.Matches(@"store atomic i64 0, ptr %[\w.]+ seq_cst", body("EventDrain"));
+
+            var add = body("PollAdd");
+            InOrder(arch, "PollAdd", add, @"ret i64 -4099\b", @"call i64 @""?rt\.sys\.Port\b", @"store atomic i64 %[\w.]+, ptr %[\w.]+ seq_cst",
+                @"(%[\w.]+) = load atomic i64, ptr %[\w.]+ seq_cst", @"icmp ne i64 %[\w.]+, 0", @"call i32 @PostQueuedCompletionStatus\(ptr %[\w.]+, i32 1, i64 %[\w.]+, ptr null\)");
+            InOrder(arch, "Port", body("Port"), @"inttoptr i64 -1 to ptr", @"call ptr @CreateIoCompletionPort\(ptr %[\w.]+, ptr null, i64 0, i32 1\)");
+
+            var wait = body("PollWait");
+            InOrder(arch, "PollWait", wait, @"call i64 @""?rt\.sys\.Milliseconds\b", @"icmp sgt i64 %[\w.]+, 64",
+                @"call i32 @GetQueuedCompletionStatusEx\(ptr %[\w.]+, ptr %[\w.]+, i32 %[\w.]+, ptr %[\w.]+, i32 %[\w.]+, i32 0\)", @"icmp eq i32 %[\w.]+, 258", @"ret i64 0\b",
+                @"@llvm\.smul\.with\.overflow\.i64\(i64 %[\w.]+, i64 32\)", @"sext i32 24 to i64", @"load i32, ptr %");
+            InOrder(arch, "Milliseconds", body("Milliseconds"), @"sdiv i64 %[\w.]+, %[\w.]+", @"srem i64 %[\w.]+, %[\w.]+", @"icmp ne i64 %[\w.]+, 0",
+                @"@llvm\.sadd\.with\.overflow\.i64\(i64 %[\w.]+, i64 1\)", @"icmp sgt i64 %[\w.]+, 2147483647");
+        }
+    }
+
+    [Fact]
+    public void The_pool_of_blocking_calls_on_windows_runs_on_threads_of_2_mib_under_a_slim_lock_and_wakes_the_thread_that_handed_a_job()
+    {
+        // S10 (issue 661, as Tokio's blocking pool; section 6 for the mechanism, assumed there): a thread starts by `CreateThread` with
+        // 2 MiB reserved (`STACK_SIZE_PARAM_IS_A_RESERVATION`, 65536) where fewer than 512 run, an idle one woken where one waits; the
+        // queue stands under a slim reader/writer lock; an idle thread waits 10 seconds on the condition and ends at `ERROR_TIMEOUT`
+        // (1460); a job done goes to the box of the worker thread that handed it, a swap of its end, and that thread's event at 24 of
+        // the box is signalled, or among the jobs done, the pool's event at 160 signalled; a look at the jobs done clears the flag of the
+        // registration at 192 and drains the event before it takes them
+        foreach (var (arch, body) in WindowsBodies())
+        {
+            InOrder(arch, "Submit", body("Submit"), @"call void @AcquireSRWLockExclusive\(", @"call void @WakeConditionVariable\(", @"icmp slt i32 %[\w.]+, 512",
+                @"call void @ReleaseSRWLockExclusive\(");
+            Assert.Matches(@"call ptr @CreateThread\(ptr null, i64 2097152, ptr @""?rt\.sys\.PoolThread\b[^\n(]*, ptr %[\w.]+, i32 65536, ptr null\)", body("Started"));
+            var thread = body("PoolThread");
+            InOrder(arch, "PoolThread", thread, @"call void @""?rt\.sys\.JobRun\b", @"atomicrmw xchg ptr %[\w.]+, ptr %[\w.]+ acq_rel", @"sext i32 24 to i64",
+                @"call void @""?rt\.sys\.EventSignal\b", @"call void @AcquireSRWLockExclusive\(", @"sext i32 160 to i64", @"call void @""?rt\.sys\.EventSignal\b",
+                @"call i32 @SleepConditionVariableSRW\(ptr %[\w.]+, ptr %[\w.]+, i32 10000, i32 0\)", @"icmp eq i32 %[\w.]+, 1460", @"call void @ReleaseSRWLockExclusive\(");
+            InOrder(arch, "PoolDone", body("PoolDone"), @"sext i32 192 to i64", @"store i32 0, ptr %", @"call void @""?rt\.sys\.EventDrain\b",
+                @"call void @AcquireSRWLockExclusive\(");
+            Assert.Matches(@"store i64 -87, ptr %", body("JobRun"));
+        }
+    }
+
+    [Fact]
+    public void A_build_for_windows_with_a_spawn_reads_KURZ_THREADS_and_its_workers_count_the_processors_guard_their_stacks_and_spin_as_rust()
+    {
+        // U35, section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads", against one thread on Windows): a
+        // build for Windows with a `spawn` reads `KURZ_THREADS` through the runtime's `Variable` before the first statement and hands it to
+        // `ThreadsRead`, as a build for Linux does, and one with neither a `spawn` nor a block that splits work, the control, reads none;
+        // the cores are the 32-bit `dwNumberOfProcessors` at 32 of the struct `GetSystemInfo` fills, 1 where it gives 0; a worker's start
+        // sets the guarantee of its own stack to 0x5000 bytes, as the main thread's start does; the hint of a spin is `pause` on x64 and
+        // `isb sy` on Arm64, as Rust's `spin_loop` gives them, a naked function and no body of another beside it
+        const string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n";
+        foreach (var (arch, cpu, hint) in new[] { (Arch.X64, Cpu.Baseline, "pause"), (Arch.Arm64, Cpu.ArmBaseline, "isb sy") })
+        {
+            var runtime = Builder.CheckRuntime(Target.Windows, arch);
+            var spawns = Builder.Compile(SourceText.FromString("program.kz", text), [], runtime, true, cpu: () => cpu).Program;
+            var plain = Builder.Compile(SourceText.FromString("program.kz", "print(1)\n"), [], runtime, true, cpu: () => cpu).Program;
+            Assert.True(spawns is not null && plain is not null, $"{arch}: no program");
+            var ir = spawns.Ir.ReplaceLineEndings("\n");
+            string Body(string function)
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            }
+
+            InOrder(arch, "kz.main", Body(@"kz\.main"), @"call i32 @""?rt\.sys\.Variable\b", @"call void @""?rt\.common\.ThreadsRead\b");
+            Assert.DoesNotMatch(@"call void @""?rt\.common\.ThreadsRead\b", plain.Ir);
+            InOrder(arch, "Cores", Body(@"rt\.sys\.Cores"), @"call void @GetSystemInfo\(ptr %", @"sext i32 32 to i64", @"load i32, ptr %", @"ret i32 1\b");
+            InOrder(arch, "ThreadStart", Body(@"rt\.sys\.ThreadStart"), @"store i32 20480, ptr %", @"call i32 @SetThreadStackGuarantee\(ptr %");
+            Assert.Matches($@"module asm ""\\22rt\.sys\.SpinHint\b[^""\n]*\\22:""\n(?:module asm ""\.[^""\n]*""\n)*module asm ""{hint}""\nmodule asm ""ret""\n", ir);
+            Assert.DoesNotMatch(@"define [^\n]*@""?rt\.sys\.SpinHint\b", ir);
+        }
+    }
+
+    [Fact]
     public void A_directory_s_creation_reads_st_mode_at_the_byte_of_its_architecture_s_struct_stat()
     {
         // S8, section 2, round 20, "Dir per arch": `Directory.Create` takes a directory that is there by the type in `st_mode`, at byte

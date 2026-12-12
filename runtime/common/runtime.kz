@@ -4187,8 +4187,8 @@ static mut int workerCount = 0
 // Whether the count of threads the start read is 1 (`ThreadsRead`), `KURZ_THREADS` set to 1 or, where it is not set, a process that
 // may use one core, with which a run of `kurz test` takes its ready actors first in, first out under any seed, as a case marked
 // `// threads: 1` does (`RunTests`; Y11, U35; section 2, the owner, 2026-11-28, issue 39, comment 7236862019, Q5 of comment
-// 7228411861): only a build for Linux reads the count, so that in a build for Windows this stays false and the seed draws the order
-// whatever `KURZ_THREADS` holds (section 2, assumed there).
+// 7228411861), in a build for Linux and in one for Windows alike (section 6, the owner, 2026-12-12, issue 775, comment 7649853468,
+// Q6b, "Worker threads").
 static mut bool oneAsked = false
 
 // The count of worker threads the first `spawn`, or the first statement of a `parallel` block (Z1), starts (`WorkersStart`), the count

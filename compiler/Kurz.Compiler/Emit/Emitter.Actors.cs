@@ -1090,16 +1090,17 @@ public sealed partial class Emitter
     private string IrSize(string irType) => fn.Value($"ptrtoint ptr {fn.Value($"getelementptr {irType}, ptr null, i32 1")} to i64");
 
     /// <summary>
-    /// U35: in a program built for Linux with a <c>spawn</c> or a form that splits work in one of its files, <c>KURZ_THREADS</c> read before the first statement,
+    /// U35: in a program built for Linux or for Windows with a <c>spawn</c> or a form that splits work in one of its files, <c>KURZ_THREADS</c> read before the first statement,
     /// which the runtime's <c>ThreadsRead</c> takes as the count of worker threads or refuses, the cores the process may use where it is
     /// not set, and no worker thread starts unless that count is more than 1, a count of 1 running every actor on the main thread (the
     /// runtime's <c>WorkersStart</c>); a program with neither reads none, as a program with neither a log call nor a <c>spawn</c>
     /// reads no <c>KURZ_LOG</c> (P5). Section 6 reads the count where a <c>spawn</c> or a form that splits work stands, and the form of
-    /// the build that splits work is a <c>parallel</c> block of two or more statements (section 6, "Parallel work"; Z1).
+    /// the build that splits work is a <c>parallel</c> block of two or more statements (section 6, "Parallel work"; Z1). Windows starts its
+    /// worker threads as Linux does (section 6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads").
     /// </summary>
     private void EmitThreadsStart()
     {
-        if (target != Target.Linux || !units.Any(u => u.Model.Spawns || u.Model.Splits))
+        if (!units.Any(u => u.Model.Spawns || u.Model.Splits))
         {
             return;
         }
