@@ -28,7 +28,8 @@
   last step runs the reviewer and carries nothing but its name, env and run.
   A copy of review.yml on another branch can drop every one of these, and a dispatch on that branch
   runs the copy with this repository's token (HAZARD #11); the lint of that branch is its own copy;
-- compiler-windows.yml: the same events as gates.yml, no filter; exactly one job, `compiler-windows`,
+- compiler-windows.yml: the events of gates.yml but an edit of the title or the description, which the job does
+  not read, those four exactly (COMPILER_PR_TYPES), no filter; exactly one job, `compiler-windows`,
   with no `if`, on the versioned Windows label, with a timeout; a token that reads and nothing more;
   no secret; one checkout that keeps no credential, one SDK step from compiler/global.json; one cache
   of LLVM's archive for Windows and after it one step that installs it, running exactly the pinned
@@ -117,6 +118,9 @@ IMAGE_RUN = "\n".join([
     'docker image inspect --format \'{{index .RepoDigests 0}}\' "' + IMAGE + ':$SHA"',
 ])
 PR_TYPES = {"opened", "synchronize", "reopened", "ready_for_review", "edited"}
+# The jobs that build and test the compiler read neither the title nor the description: an edit of either starts
+# none of them (issue 787), and nothing else but these four starts a run of 45 minutes.
+COMPILER_PR_TYPES = PR_TYPES - {"edited"}
 REVIEW_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
 REVIEW_IF = ("(github.event_name == 'workflow_dispatch' && "
              "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || "
@@ -269,13 +273,17 @@ def sdk_step_errors(name, steps):
     return []
 
 
-def pr_push_errors(name, on):
-    """The events of a job that must run on every pull request event and every push to main, unfiltered."""
+def pr_push_errors(name, on, exactly=None):
+    """The events of a job that must run on every pull request event and every push to main, unfiltered. `exactly`, where
+    given, is the whole list of the job's pull_request types."""
     errors = []
     if set(on) != {"pull_request", "push"}:
         errors.append(f"{name}: triggers are {sorted(map(str, on))}, expected pull_request and push")
     pr, push = on.get("pull_request") or {}, on.get("push") or {}
-    if not PR_TYPES <= set(pr.get("types") or []):
+    got = set(pr.get("types") or [])
+    if exactly is not None and got != exactly:
+        errors.append(f"{name}: pull_request types must be exactly {sorted(exactly)}: the job reads neither the title nor the description")
+    elif exactly is None and not PR_TYPES <= got:
         errors.append(f"{name}: pull_request types must include {sorted(PR_TYPES)}")
     if push.get("branches") != ["main"]:
         errors.append(f"{name}: push must be limited to the branch main")
@@ -354,7 +362,7 @@ def compiler_facts(text, pin):
         data, on = parse(text)
     except (yaml.YAMLError, ValueError) as e:
         return unreadable(name, e)
-    errors = common(name, text, data, set(), runner="windows-2025") + pr_push_errors(name, on)
+    errors = common(name, text, data, set(), runner="windows-2025") + pr_push_errors(name, on, COMPILER_PR_TYPES)
     if data.get("permissions") != {"contents": "read"}:
         errors.append(f"{name}: permissions must be exactly contents: read")
     if list(data["jobs"]) != ["compiler-windows"]:
@@ -377,7 +385,7 @@ def arm_facts(text, pin):
         data, on = parse(text)
     except (yaml.YAMLError, ValueError) as e:
         return unreadable(name, e)
-    errors = common(name, text, data, set(), runner=ARM_RUNNER) + pr_push_errors(name, on)
+    errors = common(name, text, data, set(), runner=ARM_RUNNER) + pr_push_errors(name, on, COMPILER_PR_TYPES)
     if data.get("permissions") != dict(contents="read"):
         errors.append(f"{name}: permissions must be exactly contents: read")
     if list(data["jobs"]) != ["compiler-arm"]:
@@ -687,7 +695,7 @@ MUTATIONS = [
     ("ci/Dockerfile", "the LLVM key used unchecked", 'grep -qx "fpr:::::::::$LLVM_KEY:"', 'true', "ARG LLVM_KEY"),
     ("ci/Dockerfile", "a short hash of the SDK", "ARG DOTNET_SHA512=", "ARG DOTNET_SHA512=ab\nARG UNUSED=", "ARG DOTNET_SHA512"),
     ("ci/Dockerfile", "no major release of LLVM", "ARG LLVM_MAJOR=", "ARG LLVM_MAJOR=latest\nARG UNUSED=", "ARG LLVM_MAJOR must be a major release"),
-    ("compiler-arm.yml", "edits no longer re-run the Arm job", "ready_for_review, edited]", "ready_for_review]", "pull_request types"),
+    ("compiler-arm.yml", "an edit re-runs the Arm job", "ready_for_review]", "ready_for_review, edited]", "pull_request types"),
     ("compiler-arm.yml", "a floating runner image", "runs-on: ubuntu-24.04-arm", "runs-on: ubuntu-latest", "runner image"),
     ("compiler-arm.yml", "the job can be skipped", "  compiler-arm:\n    runs-on:", "  compiler-arm:\n    if: github.actor != 'x'\n    runs-on:",
      "may be skipped"),
@@ -701,7 +709,8 @@ MUTATIONS = [
     ("compiler-arm.yml", "a cache keyed by another release", "key: llvm-23.1.4-", "key: llvm-23.1.3-", "one cache of the archive"),
     ("compiler-arm.yml", "the gate runs without its Arm call", "run: python3 tools/compiler_gate.py --arm", "run: python3 tools/compiler_gate.py",
      "must be the compiler step"),
-    ("compiler-windows.yml", "edits no longer re-run the compiler job", "ready_for_review, edited]", "ready_for_review]", "pull_request types"),
+    ("compiler-windows.yml", "an edit re-runs the compiler job", "ready_for_review]", "ready_for_review, edited]", "pull_request types"),
+    ("compiler-windows.yml", "Ready no longer runs the compiler job", "reopened, ready_for_review]", "reopened]", "pull_request types"),
     ("compiler-windows.yml", "a path filter", "    branches: [main]\n", "    branches: [main]\n    paths: ['compiler/**']\n", "path filter"),
     ("compiler-windows.yml", "another trigger", "    branches: [main]\n", "    branches: [main]\n  workflow_dispatch:\n", "triggers are"),
     ("compiler-windows.yml", "pushes to another branch count as main", "    branches: [main]\n", "    branches: [main, next]\n", "push must be limited"),
