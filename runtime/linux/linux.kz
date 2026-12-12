@@ -3986,8 +3986,8 @@ long Behind(byte* job) {
             } else if (*Ptr<int>(first + 72) & 1) == 0 {
                 pthread_cond_wait(Ptr<void>(at + 256), Ptr<void>(at))
             } else {
-                long taken = *Ptr<long>(first + 80)
-                long left = *Ptr<long>(first + 16) - taken
+                long already = *Ptr<long>(first + 80)
+                long left = *Ptr<long>(first + 16) - already
                 if *Ptr<long>(job + 8) == 1 && *Ptr<long>(first + 8) == 1 && left > 0 {
                     mut long n = *Ptr<long>(job + 48)
                     if n > left {
@@ -3996,11 +3996,11 @@ long Behind(byte* job) {
 
                     mut long i = 0
                     while i < n {
-                        job[96 + i] = first[96 + taken + i]
+                        job[96 + i] = first[96 + already + i]
                         i = i + 1
                     }
 
-                    *Ptr<long>(first + 80) = taken + n
+                    *Ptr<long>(first + 80) = already + n
                     if n == left {
                         Unlisted(at, first)
                     }
