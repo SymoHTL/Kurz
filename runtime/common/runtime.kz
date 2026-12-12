@@ -8445,8 +8445,10 @@ extern "C" int SocketWaited(int fd, int events, long nanoseconds) {
 // (`Unwait`), so that no thread of the pool waits for a child, as Go's `os/exec` reads a child's pipes through its netpoller: the count
 // of descriptors whose event came, 0 where the deadline passed first, or the failure of the poller, each wait registered before it
 // taken out again where the poller refuses one. The deadline is the smaller of the bound and the deadline of the code that waits
-// (`WaitDeadline`), and where the code's came first with no event, the wait gives `sys.DeadlineCut()`, at which `Drive` kills the
-// child (issue 750, the owner, 2026-12-11, comment 7624109333, Q3, "Return; kill the child").
+// (`WaitDeadline`), and where the code's came first with no event, each descriptor is looked at first (`sys.ReadyNow`), one ready
+// then counted as one whose event came, as `SocketWaited` gives a ready descriptor to its call (issue 39, comment 7635109698, 38),
+// and where none is, the wait gives `sys.DeadlineCut()`, at which `Drive` kills the child (issue 750, the owner, 2026-12-11, comment
+// 7624109333, Q3, "Return; kill the child").
 extern "C" int ManyWaited(int* pollfds, int count, long nanoseconds, byte* dropped) {
     long now = PauseClock()
     mut long deadline = Never()
@@ -8548,7 +8550,20 @@ extern "C" int ManyWaited(int* pollfds, int count, long nanoseconds, byte* dropp
         }
 
         if result == 0 && cutting {
-            result = sys.DeadlineCut()
+            i = 0
+            while i < long(count) {
+                byte* block = each + i * 64
+                if *Ptr<long>(block + 40) == -3 && sys.ReadyNow(int(*Ptr<long>(block + 24)), int(*Ptr<long>(block + 56))) != 0 {
+                    *Ptr<short>(at + i * 8 + 6) = *Ptr<short>(at + i * 8 + 4)
+                    result = result + 1
+                }
+
+                i = i + 1
+            }
+
+            if result == 0 {
+                result = sys.DeadlineCut()
+            }
         }
 
         ManyUnwait(holder)
@@ -8668,7 +8683,10 @@ void PoolLost() {
 // The wait ends at the deadline of the code that waits (`WaitDeadline`), the block's at 16, where one stands: inside a message among the
 // timers, as a sleep parks (`Park`); the job then runs on in the pool's thread and is dropped, which the scheduler gives back once it is
 // done (`PoolDrain`), as a fall drops it, and the wait gives `sys.DeadlineCut()`, which the call gives on without its job (issue 750, the
-// owner, 2026-12-11, comment 7624109333, Q3, "Return; kill the child", as Rust's `spawn_blocking` runs on).
+// owner, 2026-12-11, comment 7624109333, Q3, "Return; kill the child", as Rust's `spawn_blocking` runs on). The job's link to the
+// block at 24, which the cut clears, is kept by this thread: the pool's thread hands the job done to this thread's box at 56, or on
+// one thread to the pool's list of jobs done, and reads no link, and the link is read by this thread's drain alone (`DoneDrain`,
+// `PoolDrain`), so that the clear and the read are made by one thread in turn.
 extern "C" long BlockingWaited(byte* job) {
     mut long result = 0
     sys.Entered()

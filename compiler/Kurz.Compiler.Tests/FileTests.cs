@@ -28,7 +28,8 @@ namespace Kurz.Compiler.Tests;
 /// <c>accept</c> waits without a bound, a setter sets the time as Rust's <c>set_timeout</c> sets it, read back by <c>getsockopt</c>, the
 /// first form of <c>Connect</c> waits the default bound, a connection to a name ends within one bound over its addresses, and <c>EAGAIN</c>
 /// is <c>TimedOut</c> on a stream's read and write and a listener's <c>Accept</c> alone (S9); a read a deadline cut leaves the socket
-/// to a read after it, which gets every byte (S9, U38);
+/// to a read after it, which gets every byte (S9, U38); a lookup of a name that outlasts a deadline ends at it, and a write after
+/// one a deadline cut lands after it (S9, S10, U38);
 /// a line is whole across the reads of the buffer, a <c>\r</c> in front of a <c>\n</c> in the next read is not part of it, a close gives
 /// up the bytes the buffer holds, and a loop over the lines holds its file (S16); the child of a <c>fork</c> reads a descriptor that took
 /// the number of the pool's <c>eventfd</c> as its data comes, and a fall over a job whose end the scheduler took gives the job back and
@@ -434,6 +435,98 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Assert.Equal(["tick true", "read x"], Toolchain.Lines(output));
             Assert.Equal((0, ""), (code, error));
         }
+    }
+
+    [Fact]
+    public void A_write_after_a_write_a_deadline_cut_lands_after_it()
+    {
+        // S10, U38 (issue 39, Q-a of comment 7635109698; the owner, 2026-12-12, comment 7638651835, "Wait for the cut call
+        // (Recommended)"): a write on the pool of threads for blocking calls that a deadline cut writes on, and a write on the same
+        // descriptor after it waits for its end, so that the two land in the order they were made. No program makes a call on a file
+        // after a cut call on it (the block of an `attempt` takes no file, U47, and a cut anywhere else ends its statement's code), so
+        // a runtime whose `print` writes through `WriteFile` makes the writes on standard output, a pipe whose reader waits a second:
+        // the top-level code fills it to 10 bytes short of its 64 KiB, the line of 4095 bytes printed in the block of an `attempt` under
+        // `within 50ms` waits on the pool for a slot of its own and is cut, and the top-level code's line of 9 bytes after it, which
+        // the pipe's last page holds at once, waits for the cut write's end. A write that did not wait would land first
+        if (Builder.HostTarget == Target.Windows)
+        {
+            return;
+        }
+
+        const string text = """
+            string Line(int count, int b) {
+                mut bytes = Bytes()
+                while bytes.Count < count {
+                    bytes.Add(byte(b))
+                }
+
+                text = string.FromUtf8(bytes) else {
+                    InvalidUtf8 => "?"
+                }
+
+                return text
+            }
+
+            print(Line(65525, 120))
+            v = attempt {
+                within 50ms {
+                    print(Line(4095, 65))
+                }
+
+                return 0
+            } else {
+                Crashed c => -1
+            }
+
+            print("BBBBB {v}")
+            """;
+        var through = ListTests.Edited(("runtime/common/runtime.kz", "written = sys.WriteOut(fd, buffer + done, total - done)", "written = sys.WriteFile(fd, buffer + done, total - done)"));
+        var compilation = Compile(text, through);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, "write-after-cut");
+        var (code, output, _) = Processes.Capture("/bin/sh", ["-c", "\"$0\" | { sleep 1; cat; }", executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
+        Assert.Equal(0, code);
+        Assert.Equal([new string('x', 65525), new string('A', 4095), "BBBBB -1"], Toolchain.Lines(output));
+    }
+
+    [Fact]
+    public void A_lookup_of_a_name_that_outlasts_the_deadline_ends_at_it()
+    {
+        // S9, S10, U38 (issue 750, the owner, 2026-12-11, comment 7624109333, Q3; issue 39, comment 7627752831): the lookup of a name
+        // runs on the pool of threads for blocking calls (`Lookup`), so that the deadline of a `within` block ends its wait. A runtime
+        // whose lookup sleeps 3 seconds first: `Connect` to a name under `within 100ms` raises `call-timeout` at its line once the
+        // deadline passed, the lookup running on in the pool's thread. A lookup made on the calling thread would hold the run to its 3
+        // seconds
+        if (Builder.HostTarget == Target.Windows)
+        {
+            return;
+        }
+
+        const string text = """
+            void | IoError Main() {
+                print("looking")
+                within 100ms {
+                    TcpStream.Connect("localhost:1")
+                    print("not reached")
+                }
+            }
+
+            Main() else {
+                IoError e => print(e)
+            }
+
+            """;
+        const string lookup = "int looked = getaddrinfo(text, null, Ptr<void>(held + 64), Ptr<void>(held + 112))";
+        var slow = ListTests.Edited(("runtime/linux/linux.kz", lookup, "poll(null, ulong(0), 3000)\n        " + lookup));
+        var compilation = Compile(text, slow);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, "lookup-within");
+        var clock = Stopwatch.StartNew();
+        var run = Toolchain.Run(executable);
+        clock.Stop();
+        Assert.Equal(["looking"], run.Output);
+        Assert.Equal((1, "error: call-timeout at program.kz:4\n"), (run.Code, run.Error));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"the run took {clock.Elapsed}");
     }
 
     private const string Rounds = """
@@ -2115,12 +2208,12 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // a lookup that fails with `EAI_SYSTEM` (-11) while `errno` holds 0: the error of the number 0, `Other`, as S9 gives such a
         // lookup the number in `errno` and S1 gives `Other` to a number of no kind, where the 0 was read as a descriptor, the bind's
         // check of it closing standard input and the connection made on it
-        var system = ListTests.Edited(("runtime/linux/linux.kz", lookup, "*__errno_location() = 0\n            int looked = -11"));
+        var system = ListTests.Edited(("runtime/linux/linux.kz", lookup, "*__errno_location() = 0\n        int looked = -11"));
         const string both = failed + "match TcpStream.Connect(\"name.invalid:80\") {\n    TcpStream => print(\"connected\")\n    IoError e => print(\"{e.Kind} {e.Code}\")\n}\n";
         Ran(both, "socket-lookup-system", ["Other 0", "Other 0"], runtimes: [system]);
 
         // with `errno` holding 13, `EACCES`: the error of that number, `PermissionDenied`, as S1 gives it after Rust's `decode_error_kind`
-        var denied = ListTests.Edited(("runtime/linux/linux.kz", lookup, "*__errno_location() = 13\n            int looked = -11"));
+        var denied = ListTests.Edited(("runtime/linux/linux.kz", lookup, "*__errno_location() = 13\n        int looked = -11"));
         Ran(both, "socket-lookup-errno", ["PermissionDenied 13", "PermissionDenied 13"], runtimes: [denied]);
     }
 
