@@ -3086,11 +3086,6 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(["1"], on.Output);
         var line = Assert.Single(Toolchain.Lines(on.Error));
         Assert.Matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z Error Shop\\{chain=[0-9a-f]{32}\\}: Kurz\\.Actor: Shop#1 crashed: thrown \"no \\\\\"stock\\\\\"\" at program\\.kz:3$", line);
-        if (!OperatingSystem.IsLinux())
-        {
-            return; // the filter is read on Linux alone (P4)
-        }
-
         var off = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_LOG"] = "Kurz.Actor=None", ["KURZ_THREADS"] = "1" });
         Assert.Equal((0, "1\n", ""), (off.Code, off.Output, off.Error));
     }
@@ -7739,7 +7734,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void The_words_of_a_tests_crash_stand_under_its_line_whatever_the_filter_of_the_log()
     {
         // Q3, F1, F3, P4: the crash of a test's own actor writes no log line, and its words stand under its `FAILED` line with the log of
-        // `Kurz.Actor` off too; the other test spawns, so that the program reads `KURZ_LOG` (P5), which it reads on Linux alone
+        // `Kurz.Actor` off too; the other test spawns, so that the program reads `KURZ_LOG` (P5)
         const string text = """
             actor Pinger {
                 pub int Ping() => 1
@@ -7760,11 +7755,6 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var executable = toolchain.Build(compilation.Program, "test-words-log-off");
         string[] lines = ["1", "test \"spawns\" ... ok", "test \"throws\" ... FAILED (seed 0)", "    thrown \"down\" at program.kz:11", "2 tests: 1 passed, 1 failed"];
         Ran(Toolchain.Run(executable, "0", "1"), 1, lines, "");
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         var off = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_LOG"] = "Kurz.Actor=None", ["KURZ_THREADS"] = "1" });
         Assert.Equal((1, string.Join("\n", lines) + "\n", ""), (off.Code, off.Output, off.Error));
     }

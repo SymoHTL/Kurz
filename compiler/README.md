@@ -1960,7 +1960,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   for Windows hands nothing (S11), and its runtime's pool takes Linux's shape, its threads started by `CreateThread` with 2 MiB of
   stack reserved, its queue under a slim reader/writer lock and a condition variable of the system, and every kind of job given
   -87, `ERROR_INVALID_PARAMETER` (`JobRun`); `EmitterTests` holds its calls of the system;
-- logging (P1 to P7 and P9), in a build for Linux: a program with a log call in one of its files reads
+- logging (P1 to P7 and P9), in a build for Linux and one for Windows: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
   `Variable` before its first statement, after `args`, and hands it to `LogFilter`,
   which keeps it, or ends the process with `error: log-filter (<entry>)`, and gives the lowest level
@@ -1984,7 +1984,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   the default, a site that is off and one that is on, reached twice, a generic function emitted for two
   types, the entries of `KURZ_LOG`, its refusals and a program with no log call, which reads none, and
   the lines dropped while standard error refused its writes, a line it took in part, the crash line
-  after a line, the refusal for Windows, and a case run with no `KURZ_LOG`;
+  after a line, the build for Windows, and a case run with no `KURZ_LOG`, on Windows too, but for the lines dropped, which need a
+  shell's limit of a file's size;
 - the hashes (H1 to H6), in a build for every target: each is a call of a `pub` function of `std/`, which takes the
   blocks of the lists of bytes it is given and gives a new block, null where the system refused one, which ends the
   process with `allocation-failed` as a list's refused block does (M9). A hasher is the block of a list of bytes that
@@ -2656,7 +2657,7 @@ implements the interface the value has, whose copies the emitter makes where it 
 O7, T19), `SizeOf<T>()` of a
 `data` type or a union (R14), a `mut` parameter given anything but a variable, a path of `data` fields from one or a `mut` field named alone in its method, a `mut` parameter given a path of fields from a `mut` field named alone in its method, a `mut` parameter given a path of `data` fields that holds or ends at a `weak` field (the owner, 2026-11-25, issue 646, "Data fields only"), a `mut` parameter given a `weak` field named alone in its method, which the checker types as the strong `T?` its read gives (R3), so that a callee of `mut T?` would write a strong reference into the field's weak place *(assumed, M7)*, each of these with a text that names its form, an item of a list and an entry of a map sharing one text that names both *(assumed, M7)*, and a `mut` parameter of a lambda
 (M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a file or a socket
-and a log call, in a build for Windows (S11, P6), a vector held in a list, a
+in a build for Windows (S11), a vector held in a list, a
 map, a field or a union and a lambda that reads a variable of a vector's type, whose places are not
 aligned to it, and on a 64-bit Arm machine a test of a class under `Arm`, whose intrinsics are not
 built (R18), and an `asm`, whose operands the checker reads for x86-64 alone (R11), where a `naked` function, whose

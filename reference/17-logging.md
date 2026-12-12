@@ -152,12 +152,12 @@ class's body (K14) and to a generic type (T19). The category of top-level code i
 message is the template with its holes filled as an interpolation fills them (L6). A line's time
 is UTC in the named form of RFC 3339 with milliseconds, and a line break inside a value, a line
 feed in the message or in a field (P7), is written as `\n`, so that no value forges a line. Logs
-build wherever `eprint` builds (A17; §12, the owner, 2026-11-04, Q16 (a)), but for Windows (below).
+build wherever `eprint` builds (A17; §12, the owner, 2026-11-04, Q16 (a)), Windows among them.
 The time, the line break, the category of a type's method and the category of top-level code are
-the owner's answers (§12, the owner, 2026-11-05, answers L3 and L8). A build for Windows says
-`not supported` at a log call, a limit of this build of the runtime of Windows (S11), which narrows
-Q16 (a); answer L2 (§12, the owner, 2026-11-05), which kept it so since the runtime of Windows gave
-no clock for a line's time, is reversed by the answer of 2026-12-12 (§12, comment 7649781445). Top-level code takes in a function at the top
+the owner's answers (§12, the owner, 2026-11-05, answers L3 and L8). A build for Windows writes a
+log call's line as a build for Linux does, its time read from the wall clock of S15 (§12, the owner,
+2026-12-12, issue 775, comment 7649781445), which reverses the owner's answer L2 of 2026-11-05, by which a build for
+Windows said `not supported` at a log call (S11). Top-level code takes in a function at the top
 level, its file's name is the name without its folder, and a call in a lambda takes the category
 of the code that holds the lambda. *(proposed)*
 
@@ -215,8 +215,8 @@ whether a message runs or not; a line that a function writes while a
 message runs carries that message's span, its category staying the function's (Q5, "Yes, the message's
 span (Recommended)"); `print` writes no span, the line of an actor's crash takes the span of the
 actor it names (U24), and the line of `Kurz.Log` that names dropped lines takes none (Q7, "print
-plain, crash gets span (Recommended)"). A build for Windows keeps the `not supported` of a log call
-(S11), the span is read after the level's test (P3), the fields are named `key`, `node` and `chain`, in that order,
+plain, crash gets span (Recommended)"). A build for Windows writes the span as a build for Linux does
+(§12, the owner, 2026-12-12, issue 775), the span is read after the level's test (P3), the fields are named `key`, `node` and `chain`, in that order,
 a name written under `key` as a key is, and a test's own actor of `kurz test`, which the program does
 not declare, writes no span, as the top-level code writes none, and the line of a crash that carries
 no chain, the `restart-limit` of a supervisor that runs no message, leaves out the field `chain` alone,

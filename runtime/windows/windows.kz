@@ -258,7 +258,7 @@ pub void Crashing() {
 }
 
 // The time of the system's clock in nanoseconds since 1970, put in `nanoseconds`, for `timestamp.Now`
-// (S15) and the log line of an actor's crash (U24): `GetSystemTimePreciseAsFileTime`, which counts 100 ns
+// (S15), the line of a log call (P6) and the log line of an actor's crash (U24): `GetSystemTimePreciseAsFileTime`, which counts 100 ns
 // from 1601, as Rust's `SystemTime::now` reads it on Windows; true.
 pub bool Now(mut long nanoseconds) {
     mut long time = 0
