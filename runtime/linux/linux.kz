@@ -5716,17 +5716,27 @@ long ChildWaited(int pid, long* reaped) {
     return waited
 }
 
-// The wait for the child whose number stands at 96 of the job `job` (`ChildWaited`), on a thread of the pool: its end waited for by
-// `waitid` on `P_PID` (1) with `WEXITED` (4) and `WNOWAIT` (16777216), its `siginfo_t` at 104, which leaves the child to be reaped
-// and its number held, then the reap claimed, 1 at 88, and made (`Reaped`), its status at 100: the status, or the failure; -10,
-// `ECHILD`, where the call whose wait a deadline cut claimed it first (`ChildCut`), which kills and reaps the child itself, so that
-// no kill reaches a number that a reap freed for another process (issue 39, comment 7635109698, 41 and 43).
+// The wait for the child whose number stands at 96 of the job `job` (`ChildWaited`), on a thread of the pool. Under the pool's
+// mutex the job marks its wait, 1 at 88, before its `waitid`, or finds the claim of the cut of the call's wait (`ChildCut`), 2, and
+// gives -10, `ECHILD`, with no wait, the cut killing and reaping the child itself; then the child's end waited for by `waitid` on
+// `P_PID` (1) with `WEXITED` (4) and `WNOWAIT` (16777216), its `siginfo_t` at 104, which leaves the child to be reaped and its number
+// held, and the reap made under the pool's mutex (`Reaped`), its status at 100, marked 3: the status, or the failure. A cut that
+// finds the mark kills the child under the same mutex, while its number is held, and leaves the reap to the job, so that no kill
+// reaches a number that a reap freed for another process and no `waitid` waits on a number the cut's reap freed (issue 39, comment
+// 7635109698, 41 and 43, and the reading of pull request 773, comment 7643843071, 106 and 121).
 long ChildReaped(byte* job) {
     mut long result = -10
     raw {
         int pid = *Ptr<int>(job + 96)
-        AtomicInt claim = AtomicInt.FromPtr(Ptr<int>(job + 88))
-        if claim.Load(MemoryOrder.Acquire) != 0 {
+        byte* at = pool
+        pthread_mutex_lock(Ptr<void>(at))
+        bool cut = *Ptr<int>(job + 88) != 0
+        if !cut {
+            *Ptr<int>(job + 88) = 1
+        }
+
+        pthread_mutex_unlock(Ptr<void>(at))
+        if cut {
             return result
         }
 
@@ -5735,36 +5745,41 @@ long ChildReaped(byte* job) {
             r = waitid(1, pid, Ptr<void>(job + 104), 16777220)
         }
 
-        match claim.CompareExchange(0, 1, MemoryOrder.AcqRel, MemoryOrder.Acquire) {
-            int stored => result = Reaped(pid, Ptr<int>(job + 100))
-            NotExchanged<int> missed => result = -10
-        }
+        pthread_mutex_lock(Ptr<void>(at))
+        result = Reaped(pid, Ptr<int>(job + 100))
+        *Ptr<int>(job + 88) = 3
+        pthread_mutex_unlock(Ptr<void>(at))
     }
 
     return result
 }
 
-// The cut of the wait of the job `job` for the child `pid` (`ChildWaited`): where this call claims the reap first, 2 at 88, the
-// child killed with `SIGKILL` (9) and reaped on this thread, the kill made while the child's number is held, since the job's
-// `waitid` leaves the child to be reaped; where the job claimed it first, the child having ended, the job's reap waited for under
-// the pool's mutex (`JobEnded`), a reap of a child that ended, which makes the wait short. What the reap gave, the status or the
-// failure, written to `reaped`, so that a `Wait()` after the cut gets the status (S20; issue 39, comment 7635109698, 40).
+// The cut of the wait of the job `job` for the child `pid` (`ChildWaited`), under the pool's mutex: where the job has not marked its
+// wait, the claim taken, 2 at 88, the child killed with `SIGKILL` (9) and, after the mutex, reaped on this thread, the job then
+// waiting for nothing (`ChildReaped`); where the job marked it, 1, the child killed under the mutex, its number held since the job
+// reaps only under that mutex, and where the job reaped it, 3, no kill; in both the job's end waited for on the pool's condition
+// (`JobEnded`), the reap of a child that ended or was killed, which makes the wait short. What the reap gave, the status or the
+// failure, written to `reaped`, which a `Wait()` after the cut gets, a wait no program of the suite reaches (S20; issue 39, comment
+// 7635109698, 40, and comment 7643843071, 106). The job's block is read while it is held: this call runs on the thread whose drain
+// alone gives the job back, with no turn of its loop between the cut (`Handed`) and this call, and the wait on the pool's condition
+// runs no drain *(assumed: the build's reading, from the reading of issue 39, comment 7643843071, 120)*.
 void ChildCut(byte* job, int pid, long* reaped) {
     raw {
-        mut bool claimed = false
-        match AtomicInt.FromPtr(Ptr<int>(job + 88)).CompareExchange(0, 2, MemoryOrder.AcqRel, MemoryOrder.Acquire) {
-            int stored => claimed = true
-            NotExchanged<int> missed => claimed = false
-        }
-
-        if claimed {
+        byte* at = pool
+        pthread_mutex_lock(Ptr<void>(at))
+        int claim = *Ptr<int>(job + 88)
+        if claim == 0 {
+            *Ptr<int>(job + 88) = 2
             kill(pid, 9)
+            pthread_mutex_unlock(Ptr<void>(at))
             *reaped = Reaped(pid, Ptr<int>(job + 100))
             return
         }
 
-        byte* at = pool
-        pthread_mutex_lock(Ptr<void>(at))
+        if claim == 1 {
+            kill(pid, 9)
+        }
+
         while (*Ptr<int>(job + 72) & 1) == 0 {
             pthread_cond_wait(Ptr<void>(at + 256), Ptr<void>(at))
         }
