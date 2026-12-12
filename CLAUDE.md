@@ -517,7 +517,7 @@ Gate: review rule "rules for sessions".
   wait (`Answer` in `runtime/common/runtime.kz`) read two words of a statement's message before it waited,
   with nothing that kept the message on one thread: where the first statement's child waited on its own
   `parallel` block, the second statement's child had ended during the wait on the first, and the job
-  `compiler-windows`, which runs every actor on the main thread, ended the case with the exit code 139 under
+  `compiler-windows`, which ran every actor on the main thread then, ended the case with the exit code 139 under
   the fenced allocator, found on 2026-12-04 (issue 734). On worker threads the thread's epoch, the lock of
   the process or the hold of the actor keeps such a block; on one thread a reply with no answer keeps its
   message, and `Answer` reads the chain only then

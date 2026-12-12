@@ -13,9 +13,9 @@ namespace Kurz.Compiler.Tests;
 /// The count of worker threads that the start of a program with a <c>spawn</c> reads from <c>KURZ_THREADS</c> (U35), which a corpus case
 /// sets only to 1, by its <c>// threads: 1</c> line, or takes away, where the runner sets no count of its own (<c>RunTests</c>), so that no
 /// case gives it a refused value: a value that is no whole number above 0 written in digits alone, or above the greatest
-/// <c>int</c>, or not UTF-8, ends the start with <c>threads-variable</c> and the exit code 1. Each program is built for Linux and run with
-/// <c>KURZ_THREADS</c> set or taken away; a build for Windows reads no <c>KURZ_THREADS</c>, its runtime giving no variable of the
-/// environment (S14), so the tests that run a program are skipped on Windows, where <c>Ran</c> gives null and they check nothing, while
+/// <c>int</c>, or not UTF-8, ends the start with <c>threads-variable</c> and the exit code 1. Each program is built for Linux and run by
+/// <c>/bin/sh</c> with <c>KURZ_THREADS</c> set or taken away, so the tests that run a program are skipped on Windows, where <c>Ran</c>
+/// gives null and they check nothing, while
 /// the test of the marks of the worker threads' forms, which emits a program for Linux on x86-64 and optimises its IR with clang, running
 /// no program, runs on every host. The waits of a message under the deadline of its chain run with <c>KURZ_THREADS</c> set to 1 and to 4.
 /// </summary>
@@ -1332,8 +1332,8 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// threads, a load and a branch, and no call (the owner, 2026-11-26, #519, comment
     /// 7204486070, Q1): the emitter marks the forms only the worker threads reach <c>noinline</c> and <c>cold</c>
     /// (<c>Emitter.WorkerForms</c>), and the helpers of that path that the worker threads call too <c>alwaysinline</c>
-    /// (<c>Emitter.InLine</c>). A program of sends and a call to an actor, built for Linux on x86-64 on every machine, since a build
-    /// for Windows starts no worker thread (<c>compiler/README.md</c>), its IR optimised as a release build optimises it, calls
+    /// (<c>Emitter.InLine</c>). A program of sends and a call to an actor, built for Linux on x86-64 on every machine,
+    /// its IR optimised as a release build optimises it, calls
     /// none of the helpers, which stayed calls without the mark, and still calls <c>RootSlept</c>, which its one caller took in
     /// without its mark (LLVM writes a name without its quotes where it needs none).
     /// </summary>
