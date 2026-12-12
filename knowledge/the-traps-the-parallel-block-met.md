@@ -26,7 +26,7 @@ Windows floor counted nine new cases, not ten. Retired with issue 775, which bui
 read of the command line, the environment and the clock for Windows and drops `ProcessCases`: "a new
 case that sleeps joins `ProcessCases`" holds no more. What stands is its shape: a new case that meets a
 refusal of the Windows build joins, in the same change, the list whose words that refusal gives
-(`FileCases`, `LogCases`, `StdinCases`, `CommandCases`).
+(`FileCases`, `StdinCases`, `CommandCases`).
 
 **A test that reads the runtime's text names where that text stands.** The block's queueing reads the
 block's one clock, so the queueing of a message moved out of `Enqueue` into `Queued`, which `Enqueue`
