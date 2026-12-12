@@ -34,7 +34,7 @@ namespace Kurz.Compiler.Tests;
 /// up the bytes the buffer holds, and a loop over the lines holds its file (S16); the child of a <c>fork</c> reads a descriptor that took
 /// the number of the pool's <c>eventfd</c> as its data comes, and a fall over a job whose end the scheduler took gives the job back and
 /// closes the descriptor its opening gave (S10); and a build for Windows says
-/// <c>not supported</c> at a call on a file or a socket, and at a loop over a file's lines (S11). Each program runs under
+/// <c>not supported</c> at a call on a socket (S11). Each program runs under
 /// the runtime of this machine and under the fenced allocator of <see cref="ListTests.Fenced"/>, where no other runtime is named; on
 /// Windows each is held to the build's refusal instead.
 /// </summary>

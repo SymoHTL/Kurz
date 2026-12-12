@@ -56,5 +56,5 @@ so neither runs a server beside the client.
   server's number of its connection, counted at each `Accept`.
 
 The gate is `compiler-tests`: the client's cases under `corpus/http/` run on Linux, and Windows says
-`not supported` to them at their first call on a socket (`FileCases` in `RunTests`). That a new case
+`not supported` to them at their first call on a socket (`SocketCases` in `RunTests`). That a new case
 follows this recipe is a `judgment step` for its author.
