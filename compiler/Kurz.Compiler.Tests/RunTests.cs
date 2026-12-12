@@ -401,6 +401,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "system/park-file-fork.kz", "system/park-file-close.kz", "system/park-file-missing.kz", "system/park-file-fork-done.kz",
         "system/park-command-pipes.kz", "system/read-within.kz", "system/park-file-fifo-within.kz",
         "tests/advance-read-bound.kz",
+        "parallel/deadline-attempt-in-statement.kz",
     ];
 
     /// <summary>The cases of the reads of the command line, the environment and the clock that expect a run, which a build for Windows says <c>not supported</c> to (S11), the cases of the deadlines that hold their thread by the clock among them (U36 to U45, U49), and the cases of <c>advance</c>, which moves the clock (Y10); a case of a deadline that reads no clock, a <c>within</c> that bounds a call with no such hold, is none of them, and a build for Windows runs it. A case of a keyword whose template reads the clock is one of them though its own text reads none: every case of <c>every</c>, whose job reads it (J15).</summary>
@@ -416,7 +417,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "actors/waitline-sleeper.kz", "actors/interface-within.kz", "parallel/fall-unhooks.kz", "parallel/deadline-wait.kz", "parallel/deadline-fork.kz", "parallel/deadline-fork-no-thread.kz",
         "parallel/deadline-called-actor.kz", "parallel/deadline-called-actor-one-thread.kz", "parallel/deadline-called-function.kz", "parallel/deadline-file-lines.kz", "parallel/deadline-longer-inside.kz",
         "parallel/deadline-not-stopped.kz", "parallel/deadline-through-attempt.kz", "parallel/deadline-two-statements.kz",
-        "parallel/deadline-socket.kz", "parallel/deadline-socket-one-thread.kz", "parallel/deadline-attempt-in-statement.kz",
+        "parallel/deadline-socket.kz", "parallel/deadline-socket-one-thread.kz",
         "tests/advance-sleep.kz", "tests/advance-call-timeout.kz", "tests/advance-clock.kz", "tests/advance-negative.kz", "tests/advance-overflow.kz",
         "tests/advance-within.kz",
         "keywords/retry-deadline.kz",

@@ -335,8 +335,9 @@ section 2)*. `CommandTests` holds each of these.
 test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
 Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
 "New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of four lines,
-which reaches the print of a number and of a text, the raise of an exception and the comparison of two strings, without the
-definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first four lines name the build,
+which reaches four functions of the runtime, `rt.common.Print.`, the print of a text that every print ends in,
+`rt.common.TextOfLong.`, the text of a number, `rt.common.Raise.`, the raise of an exception, and `rt.common.Same.`, the
+comparison of two strings, as `CommandTests` holds them, without the definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first four lines name the build,
 `; build: test` or `; build: release`, the path of the clang of the pinned major the command found, `; clang: <path>`, the
 options the command's own build gives that clang beside its input and its output, `; options: -O0 -g -lgcc_s -lm` for a test
 build on Linux, and the names every file sees, which a file's own function cannot take (V9, W1), `; names: Arm AtomicBool ...`,
