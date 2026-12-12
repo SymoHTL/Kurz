@@ -1370,10 +1370,10 @@ print(Rest(10, 0))
 A string is UTF-8 and immutable. It is indexed through `.Bytes` or `.Chars`; indexing the string
 itself is the compile error `string-index`. No flag changes the encoding: text is converted at
 the edges. A string holds at most as many bytes as the largest `int`, so that `s.Bytes.Count` is an
-`int` that holds every count; an operation that would make a longer string, an interpolation or
-`string.FromRaw(p, n)` (R15), a string having no `+` (T18), raises `allocation-failed` with the
+`int` that holds every count; an operation that would make a longer string, an interpolation,
+`string.FromRaw(p, n)` (R15) or `string.Join` (X6), raises `allocation-failed` with the
 count it asked for, as C#'s `new string('a', int.MaxValue)` throws `OutOfMemoryException` (§4, the owner,
-2026-10-23 and 2026-10-24). No case shows that sentence: a case would build a string of 2 GiB, and the error line
+2026-10-23 and 2026-10-24). A string has no `+` (T18). No case shows that sentence: a case would build a string of 2 GiB, and the error line
 of `allocation-failed` names no line a header could expect.
 
 `s.Bytes` is a `Bytes` (M9), a value of its own (M3): the bytes of a string made while the program
@@ -1706,8 +1706,8 @@ function's is (Q1), and the limit of its parameter is checked at every use that 
 its arguments, written or inferred, as a generic `data` type's is (Q16), `type-mismatch` with the text
 "`int` does not implement `Shape`, the limit of `T` of `Holder` (T19)", and for the limit `Crosses` `type-mismatch` too, with
 a text that starts "does not meet `Crosses`, the limit of `T` of `Cell`: it reaches" and names what the
-type reaches, but for a type that crosses only past a limit of the build, `Cell<File>`, which is `not supported`, as for a
-generic function's parameter *(assumed, §4: the build's reading)*. The build says
+type reaches, but for a type that crosses only past a limit of the build or reaches one, `Cell<File>` and a class that
+holds a `File`, which is `not supported`, as for a generic function's parameter *(assumed, §6: the build's reading)*. The build says
 `not supported` to a type parameter of a class that holds a constant, "a type parameter that holds a
 constant, of a class (T35, T19)", and to its default, "a default of a type parameter of a class (T35,
 T19)", to a constructor in the body of a generic class, "a constructor in the body of a generic class

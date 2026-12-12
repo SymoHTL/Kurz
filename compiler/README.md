@@ -759,7 +759,8 @@ as Rust's `futex_wake` does (Rust's operations as `library/std/src/sys/sync/fute
 block of a map, its growth and the hash of its keys (M9, below).
 
 The Linux file also gives the command line, the environment and the clocks (S13 to S15, S25), which the
-emitted code calls, and the Windows file gives them through the calls of Windows.
+emitted code calls, and the Windows file gives `Arguments`, `Variable`, `Now` and `MonotonicNow` through the
+calls of Windows, a build for Windows refusing `File.Modified` as a call on a file (S11).
 `Arguments` adds the arguments `Start` kept, from the one at its first parameter on, to a list,
 each a string `FromUtf8` makes of its bytes, and gives 0, or the number of the first that is not UTF-8;
 `Variable` reads `getenv` and gives 0 with the value, 1 for a name that is empty or holds `=` and for a
@@ -770,14 +771,15 @@ byte 88 of `struct stat`, -4096, `InvalidData`, for a time the 64 bits of a `tim
 (T24). `common/`'s `InvalidArgument` writes `error: invalid-argument` and ends the process with 1,
 with no place, as `random-failed` ends it. The Windows file's `Arguments` splits the command line
 `GetCommandLineW` gives by the rules of Microsoft's C runtime, as Rust's standard library splits it
-there, the first word by the rule of the program's name, an empty line giving the path
-`GetModuleFileNameW` names (section 12, the owner, 2026-12-12, pull request 776, comment 7651550433,
-Q1), each word's units in a list, whose growth the system refuses ends the process with
+there, the first word by the rule of the program's name (section 12, the owner, 2026-12-12, pull
+request 776, comment 7651550433, Q1, "C runtime's rules"), an empty line giving the path
+`GetModuleFileNameW` names *(assumed, section 12)*, each word's units in a list, whose growth the system refuses ends the process with
 `allocation-failed` as every such growth does (Q3), and puts each word's UTF-16 in UTF-8 (`Added`,
 `Utf8`), giving the number of the first word that holds a surrogate that is not one of a pair, as for
 a word that is not UTF-8 (Q2); its `Variable` reads the block `GetEnvironmentStringsW` gives,
-the name compared with case, as on Linux (section 12, the owner, 2026-12-12), and gives the first
-entry of that name; its `Now` reads `GetSystemTimePreciseAsFileTime`, and its `MonotonicNow`
+the name compared with case, as on Linux (section 12, the owner, 2026-12-12, issue 775, comment
+7649853468, Q2, "With case, as Linux"), and gives the first entry of that name, the entries that
+start with `=` named by no name *(assumed, section 12)*; its `Now` reads `GetSystemTimePreciseAsFileTime`, and its `MonotonicNow`
 `QueryPerformanceCounter` over `QueryPerformanceFrequency`, as Rust's `Instant` does there.
 
 The text of a `float` and of a `double` is computed in `common/` from the value's bits, which the
@@ -1835,7 +1837,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
 - the command line, the environment and the clocks (S13 to S15, S25), in a build for Linux and for Windows: `args` is a
   slot of `kz.main`, the list `Arguments` fills from the second argument on before the first
   statement of a top-level code that names `args`, and `Environment.Args()` the list from the first
-  on at its call; a number over 0 calls `InvalidArgument` for `args` and raises
+  on at its call; a number other than 0 calls `InvalidArgument` for `args` and raises
   `invalid-argument` at the call for `Environment.Args()`. `Environment.Variable` copies its name as
   `CPath` does, a name with a NUL byte giving `NotPresent` without a call, and makes the value or the
   `EnvError` of `Variable`'s answer, whose text is the words of its kind and its name (S14);
@@ -1931,8 +1933,12 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   cut one (issue 39, the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"); a close takes the
   descriptor's cut calls out of the list (`CutDropped`), and a job leaves the list or the scheduler's drop, whichever comes
   second, gives it back (`Unlisted`, `JobDropped`). A wait for a child on the pool, where the system refuses `pidfd_open`,
-  waits with `WNOWAIT` and claims the reap (`ChildReaped`), and a cut claims it first, kills the child and reaps it on the
-  caller's thread (`ChildCut`), so that no kill reaches a number a reap freed and a `Wait()` after it gets the status. The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
+  marks its wait under the pool's mutex before its `waitid` with `WNOWAIT` and reaps the child under that mutex
+  (`ChildReaped`); a cut takes the claim under the mutex: where the wait is not marked, it kills the child and reaps it on the
+  caller's thread, the job then waiting for nothing, and where it is, it kills the child under the mutex, where the job has not
+  reaped it, and waits for the job's end (`ChildCut`), so that no kill reaches a number a reap freed and no `waitid` waits on a
+  number the cut's reap freed, the race a claim read before the `waitid` left (issue 39, comment 7643843071, 106). A `Wait()`
+  after a cut gets the status the reap gave, a wait no program of the suite reaches. The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
   stack, and ends one that waited 10 seconds idle, Tokio's defaults, under a mutex and a condition of the C library; where the
   system refuses a thread and no thread of the pool runs, the process ends with `error: thread-refused (1)`. A child of a `fork`
   drops the pool (`Forked`), and the scheduler takes the event of the pool's `eventfd` only while that descriptor is the pool's

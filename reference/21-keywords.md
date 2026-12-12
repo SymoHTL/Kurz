@@ -83,7 +83,9 @@ word are `syntax` at the line of the pattern (E4) *(assumed: readings of the bui
 667)*. A type slot is named where the type of an expression slot names it, `<K x>` or `<List<K> keys>`, and
 the template need not write `K` (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q24, "Counts as
 named"), and one with no default that the type of no expression slot names is `syntax` at the line of the pattern
-too, since a use gives it no type (§9, the same comment, Q14, "`syntax` at the declaration, `cannot-infer` at the use"); a
+too, since a use gives it no type (§9, the same comment, Q14, "`syntax` at the declaration, `cannot-infer` at the use")
+*(assumed, §9: Q14 held to a type slot with no default, Q10 of the product pass of issue 39, comment 7631800525)*, and a
+default on a type slot is the parser's `syntax`, a limit of this build (J2); a
 use writes nothing for a type slot, so that two expression slots on its two sides follow each other with no
 fixed word between them, `syntax` at the line of the pattern as any two such slots are (§9, the build's
 error, stated, issue 39, comment 7406616704, Q3 of comment 7404855596, "The build's error, stated", and the
@@ -1708,7 +1710,9 @@ a keyword whose template ends in one of these endings is then `keyword-entry` at
 error at its line, for each of these endings (§9, the owner, 2026-12-02, issue 39, comment 7348389166,
 "Both, each at its line (Recommended)"), and a use as a statement reports nothing more (E1)
 *(assumed: the build's reading)*. A `loop` at the template's end is an expression J11 reads as a value
-and none of these endings. Where its breaks give values, the entry it makes is `keyword-entry-value` at
+and none of these endings. Where its breaks give values, a `break` with a value counting where it has no label and stands
+in no `loop`, `while` or `for` inside the template's `loop`, or where its label names that `loop` *(assumed, §9: the
+build's reading)*, the entry it makes is `keyword-entry-value` at
 its use, as the build computes no loop (§9, the owner, 2026-12-03, issue 39, comment 7372015498, B2,
 "Entry-value at use", against `keyword-place` at the declaration for such a `loop`). Where none of its
 breaks gives a value, the entry is `syntax` at the line of each use as a statement, and nothing where no use
@@ -1719,9 +1723,10 @@ gives the endings before it), since the template's value is the entry the use ad
 each such use is used, a `loop` with no value used as a value (C11, O10) *(assumed, §9: a reading of Q11,
 the build's, taken by the owner's instruction of 2026-12-09, issue 39, comment 7543506745, for Q-a of
 comment 7537849984)*. A use as an expression of a keyword whose `loop` gives values at its breaks is
-`keyword-entry` beside `keyword-entry-value`, each at its line, the use's two mistakes, as B2 gives the entry
-`keyword-entry-value` at each use and comment 7348389166 reports both mistakes (§9, the owner's instruction of
-2026-12-09, issue 39, comment 7543506745, for Q11 of the product pass of issue 39, comment 7631800525), and one
+`keyword-entry` beside `keyword-entry-value`, both at the line of the use, the use's two mistakes, as B2 gives the entry
+`keyword-entry-value` at each use and comment 7348389166 reports both mistakes *(assumed, §9: Q11 of the product pass of
+issue 39, comment 7631800525, taken at its default by the owner's instruction of 2026-12-09, issue 39, comment
+7543506745)*, and one
 whose `loop` gives no value at its breaks is `keyword-entry` at the use alone, and nothing more is reported for
 it (E1) *(assumed: the build's reading)*.
 
@@ -2782,26 +2787,27 @@ function's body reads, so that a top-level variable is
 declaration with no `for` is `syntax`, its text naming the time to live *(assumed, §9: C4)*; a declaration that is no
 statement of a file's top level, one in a function or in a block of the top-level code among them, is `syntax` at its line
 *(assumed, §9)*; and a declaration whose name a cache, a function, a type, an actor, state outside a function, a top-level
-variable, the program's `args` or a name of J17 takes already is `redeclared` at it, naming what takes the name, as a local or
-a parameter named as a cache is at its own line *(assumed, §9: C10)*. The key is refused as a `Map` key is (M9), and a value
+variable, the program's `args` or a name of J17 takes already is `redeclared` at it, naming what takes the name, as a local, a
+parameter, a loop variable or a lambda's parameter named as a cache is at its own line *(assumed, §9: C10)*. The key is refused as a `Map` key is (M9), and a value
 type that is or holds a value that no word makes cross between heaps, a function value or an interface's, or a pointer or a
 view (U12), by `cache-value-type`, its text naming the type and the reason *(assumed, §9: C6)*. A limit of this build: a value
 type that holds a value whose copy into another heap the build does not make, a handle of §12 or a class of `std/` among them,
-is `cache-value-type` too.
+is `cache-value-type` too, and a key type that is or reaches a `weak` reference is `not supported` at the declaration, where
+the rule gives `weak-key` (R3).
 
 Two misses of one key at once run the body once, the others waiting for its value, but for a call made after a `Remove` of
 the key while its fill runs (Q23), and a body that reads its own key is `deadlock` at the use (§9, issue 713, Q4); so is a fill
 that waits on another actor which waits on the same entry, found by the runtime's walk of the chain of waits at each fill
 that waits (§9, the owner, 2026-12-09, comment 7543506436, F4, "Runtime walks the chain"), the waiter whose wait closes the loop raising
 it at the line of its use, as U62 has it for a call *(assumed, §9: the build's reading of F4)*. Under a `within` block a read that
-waits for another reader's fill ends at the block's deadline with `call-timeout`, and the fill runs on and stores its value
-(§9, §6, the owner, 2026-12-11, issue 750, comment 7624109333, Q2, "Every within", which covers every wait under a `within`
-block, F5 (a) among them); in an actor's message such a read ends at its chain's deadline too (U37), `call-timeout` at the
-read, the fill running on, and a fill's waits take no deadline of a reader that waits for it (§9, §6, issue 39, comment
-7623210738, Q-c, and issue 750, comment 7624109333, Q5 as the product pass asked it, comment 7624069407, each taken at its
-lean by the instruction of comment 7543506745) *(assumed in §6: a fill's waits
-take the deadline of the code that runs the fill, as every wait of that code does, and never that of a reader that waits for
-it)*. A `Remove` of a key whose fill runs drops that fill when it lands: its waiters, which joined it
+waits for another reader's fill ends at the block's deadline with `call-timeout` (§9, §6, the owner, 2026-12-11, issue 750,
+comment 7624109333, Q2, "Every within", which covers every wait under a `within` block, F5 (a) among them), and the fill runs
+on and stores its value *(assumed, §9, §6: Q5 of that comment as the product pass asked it, comment 7624069407, taken at its
+lean by the instruction of issue 39, comment 7543506745)*; in an actor's message such a read ends at its chain's deadline too
+(U37), `call-timeout` at the read, the fill running on, and a fill's waits take no deadline of a reader that waits for it
+*(assumed, §9, §6: issue 39, comment 7623210738, Q-c, and that Q5, each taken at its lean by the instruction of comment
+7543506745)* *(assumed in §6: a fill's waits take the deadline of the code that runs the fill, as every wait of that code
+does)*. A `Remove` of a key whose fill runs drops that fill when it lands: its waiters, which joined it
 before the `Remove`, get its value, and nothing is stored (§9, issue 713, Q8); a call made after the `Remove` does not join
 the dropped fill but starts one of its own, by a generation number of the entry, so that for a moment two fills of the key
 run, and the new one's value alone is stored (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q23 of comment
@@ -2809,7 +2815,8 @@ run, and the new one's value alone is stored (§9, the owner, 2026-12-04, issue 
 key with none, a key whose fill runs among them; `Clear` returns nothing and drops every running fill as `Remove` drops one
 *(assumed, §9: C5 (b), C8 (a))*. A body that crashes or throws stores nothing: the crash or the throw reaches the use as the
 body's own would, and one of the waiters runs the body in turn (§9, issue 713, Q5; assumed: C9). A body that passes a case
-on (O3) stores nothing, as one that throws, the case leaving the use *(assumed, §9: C9)*.
+on (O3) stores nothing, as one that throws, the case leaving the use that ran the fill, and one of the waiters running the
+body in turn, as after a throw *(assumed, §9: C9)*.
 
 A `cached` use whose name names nothing is `unknown-name`, and one whose name names no cache `cached-not-a-cache`
 *(assumed, §9: C7)*; a key of another type is `type-mismatch` *(assumed, §9: C15)*; the body's last statement gives the
@@ -3081,7 +3088,8 @@ keyword cache <name n> from <int start> {
 
 ### J17 (decided, §9) A use that declares a name at the top level
 
-A use written as a statement at the outermost level of a file's top-level code whose template declares a name
+A use written as a statement (§9, the owner, 2026-12-09, issue 39, comment 7543506745, which takes Q-e (a) of comment
+7533279169) at the outermost level of a file's top-level code whose template declares a name
 slot at its own outermost level, a declaring template, declares the name it gives that slot at the top level of the program,
 a declaring use, as a Rust macro stands as an item, a name every function and actor reaches (§9, the owner, 2026-12-03, issue 713, comment
 7383735208, Q9, "Grow mechanism"). Only the name a name slot gives is declared there, and every other name
@@ -3099,7 +3107,8 @@ data, made once and copied into each reader as a call's result is (U12), as a `s
 `assign-immutable` and `mut users` at a call `mut-required`, and a type that is or holds a class, an
 interface's type, a function type or a type parameter is `static-state` at the use (§9, Q40). It is no
 top-level variable, so no read of it in a function or an actor is `unknown-name` at that read (F16), while a
-call of the code that makes a use's names that reaches such a read is refused at the use (§9, the owner, 2026-12-09,
+call of the code that makes a use's names that reaches a read of a name not made where the call runs, through calls the build
+follows, is refused at the use (§9, the owner, 2026-12-09,
 pull request 747, comment 7543424866, Q-b).
 
 Every declaring use is made before any top-level code runs, in the order of the files' paths and then of
@@ -3125,7 +3134,8 @@ that statement is `unknown-name` at the use (§9, the owner, 2026-12-09, issue 3
 takes Q-a (a) of comment 7533279169, as built). A function that code of a use calls, or one it reaches
 through the calls of that function, reads no name made by code that is not made where the call runs, the
 use's own before its code ended or one of a use after it, since a function reads the value the end of the use's code
-stores, where the use's statements read their own variable: the build follows those calls and refuses such a
+stores, where the use's statements read their own variable *(assumed, §9: the build's reading of Q-b)*: the build follows
+those calls and refuses such a
 read at the use, whether or not the call reaches it at run time (§9, the owner, 2026-12-09, pull request
 747, comment 7543424866, Q-b, "Build-time refusal", and issue 39, comment 7543506745), the cost the answer names; a call
 through a lambda's value or an interface's method is not followed, and such a read gives the zero of the

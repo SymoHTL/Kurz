@@ -1,6 +1,6 @@
 ---
 name: the-traps-the-parallel-block-met
-description: Pull request 682, which built the `parallel` block, met three traps in its first runs, each fixed before its merge and named in its description alone; a set that keeps the checker from reporting a node twice held a jump from the first of the readings the checker makes of one function's body when a second reading came to it, a case that sleeps stood outside the corpus runner's list of the cases that read the clock and failed the Windows job, where a build said not supported to the sleep, and tests that read the runtime's text named the queueing of a message where it stood before the change moved it
+description: Pull request 682, which built the `parallel` block, met three traps in its first runs, each fixed before its merge and named in its description alone; a set that keeps the checker from reporting a node twice held a jump from the first of the readings the checker makes of one function's body when a second reading came to it, a case that sleeps stood outside the corpus runner's list of the cases that read the clock and failed the Windows job, where a build said not supported to the sleep, a list gone since issue 775, the rule that stands being that a case that meets a refusal of the Windows build stands in the list of that refusal's words, and a case that calls a function of Linux's C library in `LinuxCCases`, and tests that read the runtime's text named the queueing of a message where it stood before the change moved it
 metadata:
   type: feedback
 ---
@@ -26,7 +26,9 @@ Windows floor counted nine new cases, not ten. Retired with issue 775, which bui
 read of the command line, the environment and the clock for Windows and drops `ProcessCases`: "a new
 case that sleeps joins `ProcessCases`" holds no more. What stands is its shape: a new case that meets a
 refusal of the Windows build joins, in the same change, the list whose words that refusal gives
-(`FileCases`, `LogCases`, `StdinCases`, `CommandCases`).
+(`FileCases`, `LogCases`, `StdinCases`, `CommandCases`), and a case that names a function of Linux's C
+library through `extern "C"`, which meets no refusal, since the build for Windows emits it and its link
+refuses the name, joins `LinuxCCases`, which keeps it off the Windows run (`NotBuiltHere`).
 
 **A test that reads the runtime's text names where that text stands.** The block's queueing reads the
 block's one clock, so the queueing of a message moved out of `Enqueue` into `Queued`, which `Enqueue`

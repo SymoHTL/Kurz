@@ -123,8 +123,11 @@ flowchart TD
         `per node` and `parallel` that its list `CrashPathCases` names again on four worker threads (U35), which on Windows, where no
         worker thread starts, is a run of one thread again, and every case again under an allocator that makes every
         freed block inaccessible, but for
-        the cases its list `NotFenced` names, each with why, which that run builds and does not run, red on
-        output, an exit code or an error line other than the header's, for `thrown`, `check-failed` and
+        the cases its list `NotFenced` names, each with why, which that run builds and does not run, the cases its list
+        `LinuxCCases` names, which call a function of Linux's C library through `extern "C"`, built and run on Linux
+        alone, an entry of that list that expects an error or whose file names no `extern "C"` function being red, red on
+        output, an exit code or an error line other than the header's, a case its list `OnTheSystem` names failing with
+        what of the system its output stands on, `/proc/self/timers`, for `thrown`, `check-failed` and
         `contract-failed` one that does not end in a colon with a line of text after it, what a case wrote on standard error read
         with the log line of each crash, found wherever it starts (`RunTests.CrashLine`), left out where its rules name a crash's,
         U19 to U34, an `attempt`'s, U46 to U50, the crash of a statement of a `parallel` block, Z7, or its stop at a

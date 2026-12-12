@@ -3,7 +3,9 @@
 ### F1 (decided, §8) Signatures
 
 A function is declared with its return type first, then its name and its parameters, each with
-its type first: `int Add(int a, int b)`.
+its type first: `int Add(int a, int b)`. A call writes the function's name and its arguments in
+parentheses, separated by commas, `Add(2, 3)`, as C# writes one *(assumed, §8: the reading of the
+section's signatures, which its cases call so)*.
 
 Case: [functions/expression-body.kz](../corpus/functions/expression-body.kz)
 ```kurz
@@ -1421,9 +1423,12 @@ stands for the rest of the function, so a read of its name in the body reports n
 parameter is the one error (E1). A name a use at the top level of a file declares (J17) is no top-level variable, by its
 kind: an immutable value every function reads, which nothing assigns, so no read of it in a function or an actor is `unknown-name` at that read, and a
 declaration of its name in a function is `redeclared`, as a top-level variable reserves its name (§9, the owner,
-2026-12-04, issue 713, comment 7406714338, Q40 and Q42); a use whose code calls a function that reads a name made by
-code not made where the call runs is `unknown-name` at the use (J17; §9, the owner, 2026-12-09, pull request 747, comment
-7543424866, Q-b, "Build-time refusal").
+2026-12-04, issue 713, comment 7406714338, Q40 and Q42); a use whose code calls a function that reads, itself or
+through the functions it calls, a name the use's code has not made when the call runs, the use's own before its code
+ended or one of a use after it, is `unknown-name` at the use (J17; §9, the owner, 2026-12-09, pull request 747, comment
+7543424866, Q-b, "Build-time refusal"), but for a call through a lambda's value or an interface's method, which the build
+does not follow, its function reading the zero of the name's type *(assumed, §9: the zero read through a call not
+followed, the build's)*.
 
 Case: [functions/top-level-function-reads-no-variable.kz](../corpus/functions/top-level-function-reads-no-variable.kz)
 ```kurz

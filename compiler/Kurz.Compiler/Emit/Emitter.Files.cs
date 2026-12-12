@@ -1770,9 +1770,11 @@ public sealed partial class Emitter
 
     /// <summary>
     /// S25: <c>instant.Now</c>, the monotonic clock in nanoseconds; where the runtime of Linux cannot map the page the system writes the
-    /// time into, or the system of Windows refuses <c>QueryPerformanceCounter</c>, which Microsoft documents as never from Windows XP on,
-    /// the process ends as an allocation the system refused does, with the bytes of the page (O11), as <see cref="EmitNow"/>, and
-    /// with the offset that <c>advance</c> added in the build of <c>kurz test</c> (<see cref="Ahead"/>; Y10).
+    /// time into, the process ends as an allocation the system refused does, with the bytes of the page (O11), as <see cref="EmitNow"/>,
+    /// and where the system of Windows refuses <c>QueryPerformanceCounter</c>, which Microsoft documents as never from Windows XP on, it
+    /// ends so too, its line naming the 4096 bytes of Linux's page, which Windows does not map (assumed: the build's reading of Q3 of
+    /// pull request 776, comment 7651550433, "allocation-failed", which answers a split of the command line that fails); with the offset
+    /// that <c>advance</c> added in the build of <c>kurz test</c> (<see cref="Ahead"/>; Y10).
     /// </summary>
     private string EmitMonotonicNow()
     {
