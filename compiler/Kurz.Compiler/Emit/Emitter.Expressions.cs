@@ -95,9 +95,9 @@ public sealed partial class Emitter
             case MemberAccess m when Model.IsChainMember(m, out var member):
                 return Temp(EmitChainMember(m, Sub(member), (UnionType)type), type);
             case MemberAccess m when Model.IsClockRead(m):
-                return EmitNow(m.Line);
+                return EmitNow();
             case MemberAccess m when Model.IsMonotonicRead(m):
-                return EmitMonotonicNow(m.Line);
+                return EmitMonotonicNow();
             case MemberAccess m:
                 return HeldCopy(m, EmitMember(m, type), type);
             case ChainValue v:

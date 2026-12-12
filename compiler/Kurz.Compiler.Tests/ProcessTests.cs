@@ -17,8 +17,9 @@ namespace Kurz.Compiler.Tests;
 /// Rust"); a variable gives its value, and one that is not set, whose value is not UTF-8, or whose name is empty or holds <c>=</c>
 /// or a NUL byte the <c>EnvError</c> of its kind (S14, "An outcome, as Rust"); <c>timestamp.Now</c> is the time of the wall clock
 /// and <c>File.Modified</c> a file's or a directory's time to the nanosecond, with the edges of the 64 bits of a <c>timestamp</c>
-/// (S15); and a build for Windows says <c>not supported</c> at each of the five, <c>File.Modified</c> as at every call on a file. Each
-/// program runs under the runtime of this machine; on Windows the tests hold the build's refusal instead.
+/// (S15); a build for Windows reads the first four through the calls of Windows (design record, section 12, the owner, 2026-12-12, issue
+/// 775) and lays out <c>File.Modified</c>, as every call on a file (S11). Each program runs under the runtime of
+/// this machine; a run the shell starts runs on Linux alone, and on Windows those tests hold the build instead.
 /// </summary>
 public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -27,16 +28,24 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// <summary>
     /// The program built for this machine and started by <c>/bin/sh</c> as <c>exec "$0" &lt;words&gt;</c> after the shell command
     /// <paramref name="setup"/>, with <c>KURZ_TRACE</c> set to <paramref name="trace"/>, or taken away where it is null; its exit code,
-    /// its lines and its error stream, with the executable's path. Null on Windows, where a <paramref name="refused"/> program, one the
-    /// build says <c>not supported</c> to (a read of the command line, the environment or the clock, S11), is held to no program built,
-    /// and any other to its build.
+    /// its lines and its error stream, with the executable's path. On Windows a <paramref name="refused"/> program, one the build says
+    /// <c>not supported</c> to (a call on a socket, S11), is held to no program built, and any other to its build; one with no setup and
+    /// no word runs there too, started with no shell, as the shell's <c>exec</c> starts it here; the others are null there.
     /// </summary>
-    private (int Code, IReadOnlyList<string> Output, string Error, string Executable)? Ran(string text, string name, string words, string setup = "", string? trace = "0", bool refused = true)
+    private (int Code, IReadOnlyList<string> Output, string Error, string Executable)? Ran(string text, string name, string words, string setup = "", string? trace = "0", bool refused = false)
     {
         if (Builder.HostTarget == Target.Windows)
         {
-            Assert.Equal(refused, Compile(text, toolchain.Runtime).Program is null);
-            return null;
+            var built = Compile(text, toolchain.Runtime);
+            Assert.Equal(refused, built.Program is null);
+            if (built.Program is null || setup != "" || words != "")
+            {
+                return null;
+            }
+
+            var program = toolchain.Build(built.Program, name);
+            var started = Processes.Capture(program, [], Path.GetDirectoryName(program), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = trace });
+            return (started.Code, Toolchain.Lines(started.Output), started.Error, program);
         }
 
         var compilation = Compile(text, toolchain.Runtime);
@@ -156,6 +165,188 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
     }
 
+    /// <summary>
+    /// The functions of the runtime of Windows, <c>runtime/windows/windows.kz</c>, whose first lines start with <paramref name="heads"/>, each
+    /// to the line that closes it, so that a program of this machine runs their code over the system's data laid out by the program in
+    /// place of the calls of Windows, which the program declares as functions of its own.
+    /// </summary>
+    private static string WindowsFunctions(params string[] heads)
+    {
+        var lines = File.ReadAllText(Path.Combine(CorpusTests.Root, "runtime", "windows", "windows.kz")).ReplaceLineEndings("\n").Split('\n');
+        return string.Concat(heads.Select(head =>
+        {
+            var first = Array.FindIndex(lines, l => l.StartsWith(head, StringComparison.Ordinal));
+            Assert.True(first >= 0, $"no `{head}` in the runtime of Windows");
+            var last = Array.IndexOf(lines, "}", first);
+            return string.Join('\n', lines[first..(last + 1)]) + "\n\n";
+        }));
+    }
+
+    /// <summary>The program <paramref name="text"/>, granted <c>allow raw</c>, built for this machine and run with no argument: its exit code, its lines and its error stream.</summary>
+    private (int Code, IReadOnlyList<string> Output, string Error) RanRaw(string text, string name)
+    {
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", text), ["raw"], toolchain.Runtime, testBuild: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, name);
+        var (code, output, error) = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
+        return (code, Toolchain.Lines(output), error);
+    }
+
+    [Fact]
+    public void On_windows_a_variable_is_found_in_the_environment_s_block_with_case_and_a_lone_surrogate_in_its_value_is_not_unicode()
+    {
+        // S14: the runtime of Windows's own `Variable`, run on this machine over a block laid out here in place of the one
+        // `GetEnvironmentStringsW` gives, which it frees once for each read that took it: a name compares with case, as on Linux (section
+        // 12, the owner, 2026-12-12, issue 775, Q2, "With case, as Linux"), so that neither `PATH` nor `path` finds `Path`, nor `ä` `Ä`;
+        // a name is no prefix of another, `KZ` beside `KZA`, the entries of the drives, `=C:=x`, are named by none, and a value runs to
+        // its entry's end, `=` among it; a value whose UTF-16 holds a surrogate that is not one of a pair is 2, `NotUnicode`, and a pair is
+        // the code point's UTF-8; an empty name and one that holds `=` are 1 before the block is taken, as on Linux
+        string[] entries = ["=C:=x", "Path=x;y", "KZA=1", "KZ=v", "E=", "BAD=a\uD800", "LOW=\uDC00x", "END=x\uD800", "PAIR=\uD83D\uDE00", "\u00C4=1", "\uD83D\uDE00=x", "A=B=C"];
+        var units = string.Concat(entries.Select(e => e + "\0")) + "\0";
+        string[] names = ["Path", "PATH", "path", "KZ", "KZA", "KZAB", "K", "E", "BAD", "LOW", "END", "PAIR", "\u00C4", "\u00E4", "\uD83D\uDE00", "A", "C:", "", "A=B"];
+        var text = WindowsFunctions("pub int Variable(", "long Named(", "bool Utf8(") + $$"""
+            static mut ushort* given = null
+            static mut int freed = 0
+
+            ushort* GetEnvironmentStringsW() {
+                raw {
+                    return given
+                }
+            }
+
+            int FreeEnvironmentStringsW(ushort* block) {
+                raw {
+                    freed = freed + 1
+                }
+
+                return 1
+            }
+
+            void Read(List<ushort> block, string name) {
+                mut string value = ""
+                mut int found = 0
+                string key = "{name}\0"
+                raw {
+                    given = block.Pointer
+                    found = Variable(key.Pointer, mut value)
+                }
+
+                print("{name}: {found} [{value}]")
+            }
+
+            List<ushort> laid = [{{string.Join(", ", units.Select(c => ((int)c).ToString(CultureInfo.InvariantCulture)))}}]
+            {{string.Concat(names.Select(n => $"Read(laid, \"{n}\")\n"))}}
+            raw {
+                print(freed)
+            }
+
+            """;
+        var (code, output, error) = RanRaw(text, "windows-variable");
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(
+            ["Path: 0 [x;y]", "PATH: 1 []", "path: 1 []", "KZ: 0 [v]", "KZA: 0 [1]", "KZAB: 1 []", "K: 1 []", "E: 0 []", "BAD: 2 []", "LOW: 2 []", "END: 2 []",
+                "PAIR: 0 [\uD83D\uDE00]", "\u00C4: 0 [1]", "\u00E4: 1 []", "\uD83D\uDE00: 0 [x]", "A: 0 [B=C]", "C:: 1 []", ": 1 []", "A=B: 1 []", "17"],
+            output);
+    }
+
+    [Fact]
+    public void On_windows_the_arguments_are_the_command_line_split_by_the_c_runtime_s_rules_and_a_lone_surrogate_is_an_invalid_argument()
+    {
+        // S13: the runtime of Windows's own `Arguments`, run on this machine over a command line laid out here in place of the one
+        // `GetCommandLineW` gives, split by the rules of Microsoft's C runtime (section 12, the owner, 2026-12-12, pull request 776,
+        // comment 7651550433, Q1): the first word, the program's name, takes a quote as a switch of the quotes and a backslash as itself,
+        // where a word after it takes a run of backslashes before a quote as half of them and, where they are odd, the quote as itself;
+        // inside quotes a doubled quote is one quote, a quote at the line's end keeps its word, empty or not, and an unclosed quote runs
+        // to the end; spaces and tabs part the words; an empty line, or none, is the program's file, which `GetModuleFileNameW` names,
+        // as Rust's split gives it. A word whose UTF-16 holds a surrogate that is not one of a pair gives its number, counted from 1,
+        // with the words before it added (Q2), and the program's name is read only where the read starts there, as on Linux. Two lines
+        // are those .NET writes for the words of `The_arguments_and_a_variable_reach_a_program_started_with_no_shell_as_the_system_gives_them`
+        // and of `CommandTests.Run_and_exec_give_the_program_the_words_after_the_first_dashes_as_they_were_given`, quoted by those rules
+        (string Line, int Skip, bool Given)[] reads =
+        [
+            ("prog a \"b c\" \"\" \u00E4\uD83D\uDE00", 1, true), ("prog a \"b c\" \"\" \u00E4\uD83D\uDE00", 0, true),
+            (@"""my dir\prog\""x y", 0, true), ("pro\"g a\"b\tc", 0, true),
+            (@"p a\\""b c"" d\\\""e f\\g i\\\\""j k"" l\""m h\", 1, true),
+            (@"p ""a""""b"" """" """""""" ""x""""", 0, true), ("p \"\"", 0, true), ("p \"a", 0, true), ("p a \"", 0, true),
+            ("p\t\t a\t \tb  ", 0, true), (" a b", 0, true),
+            ("", 0, true), ("", 1, true), ("", 0, false),
+            ("\"dir\\prog.exe\" a \"b c\" \"\" \"d\\\"e\" f\\ \"g\\\\\\\"h\" \u00E4\uD83D\uDE00", 1, true), ("\"dir\\place-0f\\program.exe\" a -- --release \"b c\"", 0, true),
+            ("p x y\uD800 z", 1, true), ("p \uDC00", 1, true), ("p \uD83D\uDE00 \uDE00\uD83D", 1, true), ("p\uD800 a", 1, true), ("p\uD800 a", 0, true),
+        ];
+        var text = WindowsFunctions("pub int Arguments(", "bool Added(", "bool Utf8(") + $$"""
+            static mut ushort* commandLine = null
+            static mut int fileNames = 0
+
+            ushort* GetCommandLineW() {
+                raw {
+                    return commandLine
+                }
+            }
+
+            uint GetModuleFileNameW(void* module, ushort* name, uint size) {
+                List<ushort> file = [{{string.Join(", ", @"dir\kz prog.exe".Select(c => ((int)c).ToString(CultureInfo.InvariantCulture)))}}]
+                raw {
+                    fileNames = fileNames + 1
+                    mut int i = 0
+                    while i < file.Count {
+                        name[long(i)] = file[i]
+                        i = i + 1
+                    }
+                }
+
+                return uint(file.Count)
+            }
+
+            void Read(List<ushort> laid, int skip, bool given) {
+                mut got = List<string>()
+                mut int result = 0
+                raw {
+                    commandLine = null
+                    if given {
+                        commandLine = laid.Pointer
+                    }
+
+                    result = Arguments(skip, mut got)
+                }
+
+                print("{result} {got}")
+            }
+
+            {{string.Concat(reads.Select(r => $"Read([{string.Join(", ", (r.Line + "\0").Select(c => ((int)c).ToString(CultureInfo.InvariantCulture)))}], {r.Skip}, {(r.Given ? "true" : "false")})\n"))}}
+            raw {
+                print(fileNames)
+            }
+
+            """;
+        var (code, output, error) = RanRaw(text, "windows-arguments");
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(
+            [
+                "0 [a, b c, , \u00E4\uD83D\uDE00]", "0 [prog, a, b c, , \u00E4\uD83D\uDE00]", @"0 [my dir\prog\x, y]", "0 [prog ab, c]",
+                @"0 [a\b c, d\""e, f\\g, i\\j k, l""m, h\]", @"0 [p, a""b, , "", x""]", "0 [p, ]", "0 [p, a]", "0 [p, a, ]", "0 [p, a, b]", "0 [, a, b]",
+                @"0 [dir\kz prog.exe]", "0 []", @"0 [dir\kz prog.exe]", "0 [a, b c, , d\"e, f\\, g\\\"h, \u00E4\uD83D\uDE00]",
+                @"0 [dir\place-0f\program.exe, a, --, --release, b c]", "3 [x]", "2 []", "3 [\uD83D\uDE00]", "0 [a]", "1 []", "3",
+            ],
+            output);
+    }
+
+    [Fact]
+    public void The_arguments_and_a_variable_reach_a_program_started_with_no_shell_as_the_system_gives_them()
+    {
+        // S13, S14 on the runtime of this machine, with no shell between: on Windows the runtime's split of the command line by the
+        // rules of Microsoft's C runtime gives back the words .NET quoted into it by those rules (section 12, the owner, 2026-12-12, pull
+        // request 776, comment 7651550433, Q1), each word's UTF-16 put in UTF-8, and a variable's name compares with case there too
+        // (issue 775, Q2): `KZ_CASE` is set and `kz_case` is not present
+        const string text = "print(args)\nprint(Environment.Variable(\"KZ_CASE\") else {\n    EnvError e => \"{e}\"\n})\nprint(Environment.Variable(\"kz_case\") else {\n    EnvError e => \"{e}\"\n})\n";
+        var compilation = Compile(text, toolchain.Runtime);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, "arguments-no-shell");
+        var (code, output, error) = Processes.Capture(executable, ["a", "b c", "", "d\"e", "f\\", "g\\\"h", "\u00E4\uD83D\uDE00"], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30),
+            new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KZ_CASE"] = "v" });
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(["[a, b c, , d\"e, f\\, g\\\"h, \u00E4\uD83D\uDE00]", "v", "not present: kz_case"], Toolchain.Lines(output));
+    }
+
     [Fact]
     public void The_clock_is_the_systems_wall_clock()
     {
@@ -176,8 +367,9 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void The_monotonic_clock_is_the_systems_CLOCK_MONOTONIC_and_shows_its_time_since_the_zero()
     {
         // S25 (section 12, the owner, 2026-11-04, the monotonic clock, Q4 (a) and Q5 (a)): .NET's `Stopwatch` reads
-        // `clock_gettime(CLOCK_MONOTONIC)` on Linux (minipal_hires_ticks), so a reading taken between two of its reads lies between
-        // them, and the reading's text is a duration's (A12), from `days` down with each unit at most once
+        // `clock_gettime(CLOCK_MONOTONIC)` on Linux (minipal_hires_ticks) and `QueryPerformanceCounter` on Windows, the clocks the
+        // runtime reads there (the owner, 2026-12-12, issue 775, Q3, "QPC, as Rust"), so a reading taken between two of its reads lies
+        // between them, and the reading's text is a duration's (A12), from `days` down with each unit at most once
         var before = Stopwatch.GetTimestamp();
         if (Ran("print(instant.Now)\n", "monotonic", "") is { } read)
         {
@@ -309,21 +501,40 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
-    [InlineData("print(1)\nprint(args)\n", 2)]
-    [InlineData("print(Environment.Args())\n", 1)]
-    [InlineData("print(Environment.Variable(\"HOME\") else {\n    EnvError e => \"{e}\"\n})\n", 1)]
-    [InlineData("print(1)\nprint(timestamp.Now)\n", 2)]
-    [InlineData("print(1)\nprint(instant.Now)\n", 2)]
-    [InlineData("instant? t = null\nprint(1)\nif t != null {\n    print(t.Elapsed)\n}\n", 4)]
-    [InlineData("print(1)\nEnvironment.Sleep(1ms)\n", 2)] // S28: a wait reads the clock
-    public void A_build_for_windows_says_not_supported_at_a_read_of_the_command_line_the_environment_or_the_clock(string text, int line)
+    [InlineData("print(1)\nprint(args)\n", "GetCommandLineW", true)]
+    [InlineData("print(Environment.Args())\n", "GetCommandLineW", true)]
+    [InlineData("print(Environment.Variable(\"HOME\") else {\n    EnvError e => \"{e}\"\n})\n", "GetEnvironmentStringsW", true)]
+    [InlineData("print(1)\nprint(timestamp.Now)\n", "GetSystemTimePreciseAsFileTime", false)]
+    [InlineData("print(1)\nprint(instant.Now)\n", "QueryPerformanceCounter", false)]
+    [InlineData("instant? t = null\nprint(1)\nif t != null {\n    print(t.Elapsed)\n}\n", "QueryPerformanceCounter", false)]
+    [InlineData("print(1)\nEnvironment.Sleep(1ms)\n", "QueryPerformanceCounter", false)] // S28: a wait reads the clock
+    public void A_build_for_windows_reads_the_command_line_the_environment_and_the_clock_through_the_calls_of_windows(string text, string call, bool own)
     {
-        var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
-        Assert.Null(refused.Program);
-        var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((line, Emitter.ProcessNotOnWindows), (diagnostic.Line, diagnostic.Message));
-        Assert.StartsWith($"program.kz:{line}: not supported: a read of the command line, the environment or the clock", diagnostic.At("program.kz"), StringComparison.Ordinal);
-        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+        // S13 to S15, S25, S28 (section 12, the owner, 2026-12-12, issue 775): the build emits the call of Windows the runtime reads
+        // through, and the command line is split by the runtime's own code, so that no build links `shell32`, where the system's split
+        // stands (pull request 776, comment 7651550433, Q1); the control is a program that reads none of them: it calls neither the
+        // command line nor the environment's block, and its runtime reads both clocks for its own ends (U23, U24)
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        Assert.Contains($"@{call}(", built.Program.Ir, StringComparison.Ordinal);
+        Assert.Contains("kernel32", built.Program.Libraries);
+        Assert.DoesNotContain("shell32", built.Program.Libraries);
+        var none = Compile("print(1)\n", Builder.CheckRuntime(Target.Windows));
+        Assert.True(none.Program is not null, string.Join("; ", none.Diagnostics.Sorted));
+        Assert.Equal(!own, none.Program.Ir.Contains($"@{call}(", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_build_for_windows_of_a_test_builds_advance_as_it_builds_the_clock_it_moves()
+    {
+        // Y10: `advance` moves the clocks a build of `kurz test` reads, so it builds where their reads are built, Windows among them
+        // (section 12, the owner, 2026-12-12, issue 775); the control: the build for Linux
+        const string text = "test \"moves\" {\n    start = instant.Now\n    advance 1s\n    print(start.Elapsed >= 1s)\n}\n";
+        foreach (var target in new[] { Target.Windows, Target.Linux })
+        {
+            var built = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(target), testBuild: true, tests: true);
+            Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        }
     }
 
     [Fact]
@@ -343,14 +554,14 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     // or from a function, with what was printed before it kept and nothing after it run; a `return` with an `int` among the top-level
     // statements ends it with that code, a narrower integer widened into it; Linux takes the low 8 bits of either, and Windows its 32 bits,
     // -1 as 4294967295, which .NET reads back as -1 (the owner, 2026-11-11, "Build it for Windows"). On Windows the program runs as the
-    // corpus runner starts one; a row that reads `args` stays `not supported` there (S11), its Windows code null.
+    // corpus runner starts one, with no argument.
     [Theory]
     [InlineData("print(\"a\")\nEnvironment.Exit(3)\nprint(\"b\")\n", "exit-top", 3, "a", 3)]
     [InlineData("int Stop(int code) {\n    print(\"stop\")\n    Environment.Exit(code)\n}\n\nprint(Stop(4))\n", "exit-function", 4, "stop", 4)]
     [InlineData("Environment.Exit(256)\n", "exit-256", 0, "", 256)]
     [InlineData("Environment.Exit(257)\n", "exit-257", 1, "", 257)]
     [InlineData("Environment.Exit(-1)\n", "exit-minus-one", 255, "", -1)]
-    [InlineData("print(\"a\")\nif args.Count == 0 {\n    return 5\n}\nprint(\"b\")\n", "return-five", 5, "a", null)]
+    [InlineData("print(\"a\")\nif args.Count == 0 {\n    return 5\n}\nprint(\"b\")\n", "return-five", 5, "a", 5)]
     [InlineData("return 300\n", "return-300", 44, "", 300)]
     [InlineData("byte b = 7\nreturn b\n", "return-byte", 7, "", 7)]
     [InlineData("print(\"a\")\nreturn\n", "return-bare", 0, "a", 0)]
@@ -419,10 +630,10 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_build_for_windows_takes_the_exit_code(string text)
     {
         // S23, F17: a build for Windows, made on any machine, emits both forms (the owner, 2026-11-11, "Build it for Windows"); the
-        // control is a read of the command line, which it still says `not supported` to, at its line (S11)
+        // control is a call on a socket, which it still says `not supported` to, at its line (S11)
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
-        var refused = Compile("print(args.Count)\n" + text, Builder.CheckRuntime(Target.Windows));
+        var refused = Compile("match TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(1)\n    IoError e => print(e)\n}\n" + text, Builder.CheckRuntime(Target.Windows));
         Assert.Null(refused.Program);
         var diagnostic = Assert.Single(refused.Diagnostics.Items);
         Assert.Equal((DiagnosticKind.NotSupported, 1), (diagnostic.Kind, diagnostic.Line));

@@ -9,7 +9,7 @@ namespace Kurz.Compiler;
 /// message is free. <see cref="DiagnosticKind.NotSupported"/> names a construct the reference
 /// states and this compiler does not implement: it carries no id, so it can never pass for an error
 /// a case expects. The checker gives it to a construct it does not read, and the emitter to one it does not lay out, a build for
-/// Windows to the calls on files and sockets and the reads of the command line, the environment and the clock among them (S11); a
+/// Windows to the calls on sockets among them (S11); a
 /// corpus case that gets one fails its theory unless the theory names the case or its rules lie outside the checker. A <see cref="DiagnosticKind.Warning"/>
 /// is a lint with its id, <c>md5-insecure</c> (H5), <c>vouch-unneeded</c> (U59), <c>move-copies</c> (U47, J14), <c>cache-copies</c> (J16) or <c>allow-unneeded</c> (E6), which builds the program (design record, section 12, "Warning, build goes on").
 /// </summary>

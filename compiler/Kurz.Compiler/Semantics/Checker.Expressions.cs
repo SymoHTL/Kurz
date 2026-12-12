@@ -524,11 +524,6 @@ public sealed partial class Checker
             model.RecordName(n, variable);
             SiblingRead(n, variable); // Z3
             UseOfMoved(n, variable, n.Line); // U12
-            if (ReferenceEquals(variable, model.Arguments))
-            {
-                model.RecordArgumentsRead(n.Line); // S13
-            }
-
             stateRead |= readingConstant && variable.Kind == VariableKind.Static;
             RequireRawForState(variable, n.Line);
             return Narrowed(n, new Typed(Types.Read(variable.Type))); // N3; R3: a `weak` place reads as a strong `T?`

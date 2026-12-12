@@ -1,6 +1,6 @@
 ---
 name: the-traps-the-parallel-block-met
-description: Pull request 682, which built the `parallel` block, met three traps in its first runs, each fixed before its merge and named in its description alone; a set that keeps the checker from reporting a node twice held a jump from the first of the readings the checker makes of one function's body when a second reading came to it, a case that sleeps stood outside the corpus runner's list of the cases that read the clock and failed the Windows job, where a build says not supported to the sleep, and tests that read the runtime's text named the queueing of a message where it stood before the change moved it
+description: Pull request 682, which built the `parallel` block, met three traps in its first runs, each fixed before its merge and named in its description alone; a set that keeps the checker from reporting a node twice held a jump from the first of the readings the checker makes of one function's body when a second reading came to it, a case that sleeps stood outside the corpus runner's list of the cases that read the clock and failed the Windows job, where a build said not supported to the sleep, and tests that read the runtime's text named the queueing of a message where it stood before the change moved it
 metadata:
   type: feedback
 ---
@@ -17,13 +17,16 @@ a second reading of that body came to it, and the first run of the checker's tes
 (`CheckParallel`). A set that reports once is emptied where a reading of the body starts, never kept
 across the readings of one body.
 
-**A case that sleeps is a case that reads the clock.** A build for Windows says `not supported` to
-`Environment.Sleep` (S11). The corpus runner leaves out of the Windows run the cases its list
-`ProcessCases` names (`RunTests`), the reads of the command line, the environment and the clock, and
-a case that sleeps and is not on that list is built there and refused. `compiler-windows` failed the
+**A case that sleeps was a case that reads the clock.** A build for Windows said `not supported` to
+`Environment.Sleep` (S11). The corpus runner left out of the Windows run the cases its list
+`ProcessCases` named (`RunTests`), the reads of the command line, the environment and the clock, and
+a case that slept and was not on that list was built there and refused. `compiler-windows` failed the
 two runs of `parallel/fall-unhooks.kz` so on the head `991d48bc` (2026-11-29, run 46254515988), which then joined the list, and the
-Windows floor counted nine new cases, not ten. A new case that sleeps, or that reads the clock in any
-other way, joins `ProcessCases` in the same change.
+Windows floor counted nine new cases, not ten. Retired with issue 775, which builds the sleep and every
+read of the command line, the environment and the clock for Windows and drops `ProcessCases`: "a new
+case that sleeps joins `ProcessCases`" holds no more. What stands is its shape: a new case that meets a
+refusal of the Windows build joins, in the same change, the list whose words that refusal gives
+(`SocketCases`, `LogCases`, `StdinCases`, `CommandCases`).
 
 **A test that reads the runtime's text names where that text stands.** The block's queueing reads the
 block's one clock, so the queueing of a message moved out of `Enqueue` into `Queued`, which `Enqueue`
