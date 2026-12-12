@@ -228,7 +228,8 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void The_time_of_a_file_or_a_directory_is_its_last_write_to_the_nanosecond_and_one_a_timestamp_does_not_hold_is_invalid_data()
     {
         // the edges of the 64 bits (T24) after 1970 on the build's file system and before it in the memory of /dev/shm, a tmpfs, whose
-        // times reach 1677 where ext4's stop at 1901
+        // times reach 1677 where ext4's stop at 1901; on Windows, whose `FILETIME` counts 100 nanoseconds (S15), the edges of the multiples
+        // of 100 nanoseconds the 64 bits hold, each time set through .NET beside the program, on a file system that keeps it whole
         var low = $"/dev/shm/kurz-{Guid.NewGuid():N}";
         const string text = """
             void Show(string path) {
@@ -246,6 +247,28 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Show("{low}-lower")
 
             """;
+        if (Builder.HostTarget == Target.Windows)
+        {
+            var built = Compile(text.Replace("{low}-lower", "lower.txt", StringComparison.Ordinal).Replace("{low}-low", "low.txt", StringComparison.Ordinal), toolchain.Runtime);
+            Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+            var executable = toolchain.Build(built.Program, "file-modified");
+            var directory = Path.GetDirectoryName(executable)!;
+            var epoch = DateTime.UnixEpoch.Ticks;
+            foreach (var (path, ticks) in new[] { ("top.txt", epoch + 92233720368547758), ("over.txt", epoch + 92233720368547759), ("before.txt", epoch - 15000000), ("low.txt", epoch - 92233720368547758), ("lower.txt", epoch - 92233720368547759) })
+            {
+                File.WriteAllBytes(Path.Combine(directory, path), []);
+                File.SetLastWriteTimeUtc(Path.Combine(directory, path), new DateTime(ticks, DateTimeKind.Utc));
+            }
+
+            Directory.SetLastWriteTimeUtc(Directory.CreateDirectory(Path.Combine(directory, "folder")).FullName, new DateTime(epoch + 17000000002500000, DateTimeKind.Utc));
+            var (code, output, error) = Toolchain.Run(executable);
+            Assert.Equal((0, ""), (code, error));
+            Assert.Equal(
+                ["2262-04-11T23:47:16.854775800Z", "invalid data: over.txt InvalidData", "1969-12-31T23:59:58.500Z", "2023-11-14T22:13:20.250Z", "1677-09-21T00:12:43.145224200Z", "invalid data: lower.txt InvalidData"],
+                output);
+            return;
+        }
+
         var setup = $"touch -d @9223372036.854775807 top.txt && touch -d @9223372036.854775808 over.txt && touch -d @-1.5 before.txt && mkdir -p folder && touch -d @1700000000.25 folder && touch -d @-9223372036.854775808 {low}-low && touch -d @-9223372036.854775809 {low}-lower && ";
         try
         {

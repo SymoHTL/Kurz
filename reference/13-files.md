@@ -3770,9 +3770,10 @@ a file's lines among them (S1 to S8, S15, S16, S24, S27, S29), build for Windows
 gives them (§12, the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language,
 everything needs to work on windows too"); a call on a socket stays `not supported` there, a limit of this
 build of the runtime of Windows. A case whose output names a number of Linux, the 9 of a closed handle
-and of a read of a file opened to write, or that calls the C library of Linux through `extern "C"`,
-`fork` among them, runs on Linux alone, its `// system:` line naming Linux (chapter 0), and a case of
-the closed handle runs on Windows alone with Windows's 6 (S5).
+and of a read of a file opened to write, or that reads a file of Linux's own, `/proc/self/io`, runs on
+Linux alone, its `// system:` line naming Linux (chapter 0); a case that calls a function of Linux's C
+library through `extern "C"`, `fork` among them, is neither built nor run for Windows, whose link
+refuses the name (R16); and a case of the closed handle runs on Windows alone with Windows's 6 (S5).
 Standard input, `Stdin`, builds for Windows too, and the runtime of Windows reads it, its cases
 running there as on Linux (S22; §12, the owner, 2026-12-12, issue 775, comment 7649781445).
 
@@ -3974,7 +3975,11 @@ print(Process(4).Environment)
 last written, `timestamp | IoError` (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#" and
 "`timestamp.Now`"). The clock goes back where the system's clock is set back; a directory gives its
 time; and a time the 64 bits of a `timestamp` do not hold is an `IoError` of the kind `InvalidData`.
-*(assumed, §12: the clock set back, the directory and the time out of range)* A timestamp of a
+*(assumed, §12: the clock set back, the directory and the time out of range)* In a build for Windows
+the system keeps the time of a file in units of 100 nanoseconds, its `FILETIME`, so that `File.Modified`
+gives a multiple of 100 nanoseconds there, from 1677-09-21T00:12:43.145224200Z to
+2262-04-11T23:47:16.854775800Z, the multiples the 64 bits hold, and `InvalidData` outside them (§12, the
+owner, 2026-12-12, issue 775, comment 7649781445). A timestamp of a
 program's own count is `timestamp.FromUnixSeconds(n)` or `timestamp.FromUnixMilliseconds(n)`, which
 read no clock (T38).
 
