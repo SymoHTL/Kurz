@@ -391,9 +391,9 @@ public sealed class CommandTests : IDisposable
     [InlineData(true)]
     public void Runtime_ir_writes_the_module_of_the_runtime_without_kz_main_after_the_lines_of_its_build_its_clang_its_options_and_the_names_every_file_sees(bool release)
     {
-        // section 2 (issue 763): the module a build emits, without the function the compiler written in Kurz writes, which `main` calls
-        // in this process, with a search of the test's own, so that the `; clang:` line is held to the path that search found and not
-        // to the path of a search the command also runs
+        // section 2 (issue 763): the module a build emits, without the function the compiler written in Kurz writes, which `main`
+        // calls. The test runs the command in this process with a search of clang of its own, so that the `; clang:` line is held to
+        // the path that search found and not to the path of a search the command also runs
         var path = Path.Combine(root, "rt.ll");
         var (find, clang) = Found();
         Assert.Equal((0, "", ""), release ? Run(find, "runtime-ir", "--release", "-o", path) : Run(find, "runtime-ir", "-o", path));
