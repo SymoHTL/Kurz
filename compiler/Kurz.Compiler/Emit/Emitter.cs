@@ -62,6 +62,9 @@ public sealed partial class Emitter
 
     /// <summary>Whether the ready actors of the build of <c>kurz test</c> run first in, first out under its seed, as the corpus runner builds a case marked <c>// threads: 1</c> (Y11, chapter 0).</summary>
     private readonly bool ordered;
+
+    /// <summary>Whether a program built for Windows asks the system for the finest period of its timer at its start, <c>kurz build --fine-timers</c> (section 6).</summary>
+    private readonly bool fineTimers;
     private readonly bool lines;
     private readonly IrModule module;
     private readonly Unit program;
@@ -109,11 +112,12 @@ public sealed partial class Emitter
     /// </summary>
     private sealed record Unit(string Prefix, string File, ProgramSyntax Tree, SemanticModel Model, bool Runtime);
 
-    private Emitter(Unit program, Unit common, Unit sys, Unit arch, Unit std, bool test, bool lines, Target target, Cpu cpu, bool runsTests, ulong seed, bool ordered)
+    private Emitter(Unit program, Unit common, Unit sys, Unit arch, Unit std, bool test, bool lines, Target target, Cpu cpu, bool runsTests, ulong seed, bool ordered, bool fineTimers)
     {
         this.runsTests = runsTests;
         this.seed = seed;
         this.ordered = ordered;
+        this.fineTimers = fineTimers;
         this.cpu = cpu;
         this.program = program;
         this.common = common;
@@ -143,9 +147,10 @@ public sealed partial class Emitter
     /// <paramref name="lines"/> keeps the line tables in a release build (<c>--lines</c>), which a test build carries in any case;
     /// <paramref name="cpu"/> is the CPU the build names (section 2), the target's baseline where it names none; <paramref name="tests"/>
     /// builds the program's tests in place of its top-level code, the build of <c>kurz test</c> (Y2), under the seed <paramref name="seed"/>,
-    /// its ready actors first in, first out where <paramref name="ordered"/> holds (Y11).
+    /// its ready actors first in, first out where <paramref name="ordered"/> holds (Y11); <paramref name="fineTimers"/> makes a program built
+    /// for Windows ask the system for the finest period of its timer at its start, and changes nothing for another target (section 6).
     /// </summary>
-    public static EmittedProgram? Emit(ProgramSyntax tree, Checker checker, CheckedRuntime runtime, string file, bool testBuild, DiagnosticBag diagnostics, bool lines = false, Cpu? cpu = null, bool tests = false, ulong seed = 0, bool ordered = false)
+    public static EmittedProgram? Emit(ProgramSyntax tree, Checker checker, CheckedRuntime runtime, string file, bool testBuild, DiagnosticBag diagnostics, bool lines = false, Cpu? cpu = null, bool tests = false, ulong seed = 0, bool ordered = false, bool fineTimers = false)
     {
         using var timed = Timings.In(Phase.Emit); // `kurz build --timings` (section 2)
         ArgumentNullException.ThrowIfNull(tree);
@@ -174,7 +179,8 @@ public sealed partial class Emitter
             cpu ?? Cpu.Baseline,
             tests,
             seed,
-            ordered);
+            ordered,
+            fineTimers);
         try
         {
             return emitter.Run();
@@ -263,6 +269,9 @@ public sealed partial class Emitter
         End();
         var start = RuntimeFunction("Start");
         var finish = RuntimeFunction("Finish");
+        // section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6a): the finer period of the timer, asked by a build for
+        // Windows alone, so that a build for another target is the build without the flag
+        var fine = fineTimers && target == Target.Windows ? SysFunction("FineTimers") : null;
         var prepared = 0;
         var preparedFaces = 0;
         var facets = new HashSet<string>(StringComparer.Ordinal);
@@ -330,6 +339,11 @@ public sealed partial class Emitter
         }
 
         main.Emit($"call void {start}(i32 %argc, ptr %argv)");
+        if (fine is not null)
+        {
+            main.Emit($"call void {fine}()"); // before the program's first statement
+        }
+
         main.Emit("call void @kz.main()");
         main.Emit($"call void {finish}()");
         main.Unreachable();

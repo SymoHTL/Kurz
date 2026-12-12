@@ -632,6 +632,29 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
+    public void Build_with_fine_timers_links_winmm_on_windows_and_calls_clang_as_without_it_elsewhere()
+    {
+        // section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6a, "but the option to enable the finer resolution from program
+        // start"; assumed there: a flag of `build`, where `--release` stands): the program built under the flag runs as it does without it;
+        // on Windows the link names `winmm`, whose `timeBeginPeriod` the program calls at its start, and the build without the flag, the
+        // control, names none; on another system the call of clang is the call of the build without the flag
+        var source = Path.Combine(root, "fine.kz");
+        File.WriteAllText(source, "print(\"fine\")\n");
+        var output = Path.Combine(root, OperatingSystem.IsWindows() ? "fine.exe" : "fine");
+        var calls = new List<List<string>>();
+        var find = Watched(a => calls.Add([.. a]));
+        Assert.Equal((0, "", ""), Run(find, "build", "--fine-timers", source, "-o", output));
+        Assert.Equal((0, "fine\n", ""), Processes.Capture(output, [], null, TimeSpan.FromSeconds(30)));
+        Assert.Equal((0, "", ""), Run(find, "build", source, "-o", output, "--fine-timers")); // after the file and its output
+        Assert.Equal((0, "", ""), Run(find, "build", source, "-o", output));
+        Assert.Equal(3, calls.Count);
+        Assert.Equal(OperatingSystem.IsWindows(), calls[0].Contains("-lwinmm"));
+        Assert.Equal(calls[0], calls[1]);
+        Assert.DoesNotContain("-lwinmm", calls[2]);
+        Assert.Equal(OperatingSystem.IsWindows(), !calls[0].SequenceEqual(calls[2]));
+    }
+
+    [Fact]
     public void A_write_of_the_times_that_fails_is_ignored_and_the_build_keeps_its_exit_code()
     {
         // section 2 (assumed there: the default of Q4 of the product pass of issue 760, comment 7624030244): the write was tried, the
@@ -721,6 +744,10 @@ public sealed class CommandTests : IDisposable
     [InlineData("exec", "--timings", "print(1)")]
     [InlineData("exec", "print(1)", "--timings")]
     [InlineData("test", "--timings", "a.kz")]
+    [InlineData("build", "--fine-timers", "--fine-timers", "a.kz")] // section 6: the flag once, and `build`'s alone
+    [InlineData("run", "--fine-timers", "a.kz")]
+    [InlineData("exec", "--fine-timers", "print(1)")]
+    [InlineData("test", "--fine-timers", "a.kz")]
     [InlineData("runtime-ir")] // the output by -o alone, once, and no file to read
     [InlineData("runtime-ir", "-o")]
     [InlineData("runtime-ir", "--release")]
@@ -730,7 +757,7 @@ public sealed class CommandTests : IDisposable
     [InlineData("runtime-ir", "--lines", "-o", "rt.ll")]
     public void A_command_line_the_command_cannot_read_gets_the_usage_and_exit_1(params string[] arguments) =>
         Assert.Equal(
-            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]\n"
+            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
                 + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
                 + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
                 + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"

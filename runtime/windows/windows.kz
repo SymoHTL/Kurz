@@ -25,6 +25,11 @@ extern "C" in "synchronization" {
     void WakeByAddressSingle(void* address)
 }
 
+// The period of the system's timer, which Windows gives in `winmm.lib` (`FineTimers`).
+extern "C" in "winmm" {
+    uint timeBeginPeriod(uint period)
+}
+
 // The start of the process: Windows raises no signal at a write to a closed pipe, whose `WriteFile`
 // returns the error itself. The main thread's stack takes a guarantee of 0x5000 bytes, the room the
 // system keeps on it for the handling of its overflow, as Rust's standard library sets it at its start
@@ -281,6 +286,18 @@ pub void Sleep(long nanoseconds) {
 
     raw {
         SleepEx(uint((nanoseconds + 999999) / 1000000), 0)
+    }
+}
+
+// The finer resolution of the system's timer from the program's start, which a build asks for with `kurz build --fine-timers`
+// (design record, section 6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6a): `timeBeginPeriod` with a period of 1 ms,
+// the finest the timer takes on the machines Microsoft documents (not checked at source), so that a sleep, a deadline and the wait of a
+// thread that has nothing to run end within about a millisecond of their time, where the system's default period of about 15.6 ms
+// ends them up to that much late. The period holds to the end of the process, which gives it back, with no `timeEndPeriod`; a period
+// the system refuses leaves the default, with nothing said (section 6, assumed there).
+pub void FineTimers() {
+    raw {
+        timeBeginPeriod(1)
     }
 }
 

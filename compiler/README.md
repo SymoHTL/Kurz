@@ -158,7 +158,7 @@ so a test cannot move that directory through a child's environment
 `--verbose` stands before or after `--version`, as rustc takes `-v` and `-V` in either order (the
 owner, 2026-10-23).
 
-`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] [--report] [--timings] file.kz [-o output]` builds the program for the machine that
+`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] [--report] [--timings] [--fine-timers] file.kz [-o output]` builds the program for the machine that
 builds, the test build unless `--release` says otherwise, a release build with the line tables a
 test build has where `--lines` says so (the owner, 2026-10-29, "build, run and exec"), into the
 executable beside the source, named
@@ -331,6 +331,14 @@ timed build is slower than one without the flag, and the sum of its `compile` an
 call. A build that fails writes its error and no time (Q3), and a write of the times that fails is ignored *(assumed:
 section 2)*. `CommandTests` holds each of these.
 
+With `--fine-timers`, a build for Windows makes a program whose start asks the system for a period of its timer of 1 ms, by
+`timeBeginPeriod` of `winmm`, after the runtime's start and before the first statement, so that its sleeps, its deadlines and
+the waits of its threads end within about a millisecond of their time, where the system's default period of about 15.6 ms ends
+them up to that much late; a build for another target is the build without the flag (design record, section 6: the owner,
+2026-12-12, issue 775, comment 7649853468, Q6a). `build` alone takes the flag, once, where it takes `--release`, and the period
+holds to the end of the process, a period the system refuses leaving the default *(assumed: section 6)*. `EmitterTests` holds
+the call and its place, `CommandTests` the flag and the link of `winmm`, which only a run on Windows shows.
+
 `kurz runtime-ir [--release] -o <file.ll>` writes to the file the IR of the runtime of the machine's target and of `std/` that a
 test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
 Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
@@ -350,7 +358,7 @@ failure exits with 1. `CommandTests` holds each of these.
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
-           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]
+           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
            kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>

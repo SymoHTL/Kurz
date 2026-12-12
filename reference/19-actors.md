@@ -7139,7 +7139,10 @@ result, as Tokio's `Timeout::poll` polls its future before its timer (not checke
 message that stands before its `after` (not checked at source) *(assumed in §6)*, so that in a case marked `// threads: 1`
 (U35), where a caller reads its deadline between messages alone, a callee that runs past the bound and answers with no call and
 no wait after the deadline gives the call its result; a crash or an end of the callee is held to the deadline at the time it
-was set (U43).
+was set (U43). On Windows a wait that a deadline ends ends at the resolution of the system's timer, its default of about 15.6
+ms, so that it can end up to about 15 ms past the deadline, or 1 ms in a program built with `kurz build --fine-timers` (§6, the
+owner, 2026-12-12, issue 775, comment 7649853468, Q6a, "System default (Recommended)", and its option of the finer resolution
+from the program's start) *(assumed, §6: the form of the option, its spelling and its period)*.
 
 Case: [actors/timeout-default.kz](../corpus/actors/timeout-default.kz)
 ```kurz

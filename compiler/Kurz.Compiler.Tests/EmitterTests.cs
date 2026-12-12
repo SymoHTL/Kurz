@@ -675,6 +675,41 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_build_with_fine_timers_asks_windows_for_a_period_of_1_ms_at_its_start_and_is_the_build_without_it_on_linux()
+    {
+        // section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6a, "but the option to enable the finer resolution from program
+        // start"; assumed there: the form, a flag of `kurz build`): on Windows `main` calls the runtime's `FineTimers` after the runtime's
+        // start and before the program's first statement, and `FineTimers` calls `timeBeginPeriod` of `winmm` with 1; the build without the
+        // flag, the control, has neither the call nor the library; a build for Linux emits the same module with the flag as without it
+        const string text = "print(1)\n";
+        foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
+        {
+            var runtime = Builder.CheckRuntime(Target.Windows, arch);
+            var fine = Builder.Compile(SourceText.FromString("program.kz", text), [], runtime, true, cpu: () => cpu, fineTimers: true).Program;
+            var plain = Builder.Compile(SourceText.FromString("program.kz", text), [], runtime, true, cpu: () => cpu).Program;
+            Assert.True(fine is not null && plain is not null, $"{arch}: no program");
+            var ir = fine.Ir.ReplaceLineEndings("\n");
+            var main = Regex.Match(ir, @"^define i32 @main\(i32 %argc, ptr %argv\)[^\n]*\n(.*?)\n\}", RegexOptions.Multiline | RegexOptions.Singleline);
+            Assert.True(main.Success, $"{arch}: no `main`");
+            Assert.Matches(@"call void @""?rt\.common\.Start\b[^\n]*\n\s*call void @""?rt\.sys\.FineTimers\b[^\n]*\n\s*call void @kz\.main\(\)", main.Groups[1].Value);
+            var body = Regex.Match(ir, @"^define [^\n]*@""?rt\.sys\.FineTimers\b[^\n]*\n(.*?)\n\}", RegexOptions.Multiline | RegexOptions.Singleline);
+            Assert.True(body.Success, $"{arch}: no `FineTimers` in the module");
+            Assert.Matches(@"call i32 @timeBeginPeriod\(i32 1\)", body.Groups[1].Value);
+            Assert.Contains("winmm", fine.Libraries);
+            Assert.DoesNotContain("timeBeginPeriod", plain.Ir, StringComparison.Ordinal);
+            Assert.DoesNotContain("FineTimers", plain.Ir, StringComparison.Ordinal);
+            Assert.DoesNotContain("winmm", plain.Libraries);
+        }
+
+        var linux = Builder.CheckRuntime(Target.Linux, Arch.X64);
+        var without = Builder.Compile(SourceText.FromString("program.kz", text), [], linux, true, cpu: () => Cpu.Baseline).Program;
+        var flagged = Builder.Compile(SourceText.FromString("program.kz", text), [], linux, true, cpu: () => Cpu.Baseline, fineTimers: true).Program;
+        Assert.True(without is not null && flagged is not null, "no program for Linux");
+        Assert.Equal(without.Ir, flagged.Ir);
+        Assert.Equal(without.Libraries, flagged.Libraries);
+    }
+
+    [Fact]
     public void A_directory_s_creation_reads_st_mode_at_the_byte_of_its_architecture_s_struct_stat()
     {
         // S8, section 2, round 20, "Dir per arch": `Directory.Create` takes a directory that is there by the type in `st_mode`, at byte
