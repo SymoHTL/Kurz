@@ -486,7 +486,8 @@ holds that refusal, its one line, and no case, its floor 0, and a stage 1 that b
 measured then *(assumed: the gate on Windows, where Q1's "Floor per system" meets a runtime with no command line)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
-construct they do not read in one form (Q2 (a)). Stage 2, stage 1 built by itself, is not built here (Q4).
+construct they do not read in one form (Q2 (a)). The comparison of the stages stands open on issue 763 and in section 14 of
+the design record (Q4, "Stage 1 gate only").
 
 ## The runtime
 
