@@ -9,12 +9,14 @@ namespace Kurz.Compiler.Tests;
 /// 7543506436, "Both core"): a declaration at a file's top level, a use whose value is the entry of its key, the body run to fill it where
 /// the cache holds none, a cache's <c>Remove</c> and <c>Clear</c>, the ends of an entry, the waits of two misses of one key and the
 /// deadlocks and deadlines of those waits, the refusals of the build and of the program's start, the build report's lines and the lint
-/// <c>cache-copies</c>. Each program is built as a test build, the tests' own under <c>tests</c>, and runs on one worker thread.
+/// <c>cache-copies</c>. Each program is built as a test build, the tests' own under <c>tests</c>, and runs on one worker thread; a build
+/// of the tests takes its ready actors first in, first out (Y11), as one thread takes them on Linux and as a build for Windows, which
+/// reads no <c>KURZ_THREADS</c> and draws their order from the seed in every other build of the tests, takes them from the build alone.
 /// </summary>
 public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
     private Compilation Compile(string program, bool tests = false, string[]? grants = null) =>
-        Builder.Compile(SourceText.FromString("program.kz", program), grants ?? [], toolchain.Runtime, testBuild: true, tests: tests);
+        Builder.Compile(SourceText.FromString("program.kz", program), grants ?? [], toolchain.Runtime, testBuild: true, tests: tests, ordered: tests);
 
     private (int Code, IReadOnlyList<string> Output, string Error) Run(string program, string name, bool tests = false, string[]? grants = null)
     {

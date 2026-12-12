@@ -3806,14 +3806,21 @@ without `--` is a command line the command cannot read (§2, the owner, 2026-10-
 cargo"). *(assumed, §12: the id, the place of the refusal of `args` and of `Environment.Args()`, what names
 `args`, the words `args` checks, the name, under `kurz run` and `kurz exec` too)*
 
-On Windows the arguments are the words of the command line the system keeps, `GetCommandLineW`,
-split by the system's own split, `CommandLineToArgvW`, by the rules of Microsoft's C runtime for
-spaces, quotes and backslashes, each word's UTF-16 put in UTF-8, so that a program that reads its
-arguments loads `shell32.dll`, where that split stands; a word whose UTF-16 holds a surrogate that is
-not one of a pair is an argument that is not UTF-8, and a line the system cannot split, which it
-fails only where it cannot allocate its result, ends the process with `allocation-failed` (O11) of
-the bytes of the line's UTF-16 and its end (§12, the owner, 2026-12-12, issue 775). *(assumed, §12:
-the system's split, the surrogate and the line the system cannot split)*
+On Windows the arguments are the words of the command line the system keeps, `GetCommandLineW` (§12,
+the owner, 2026-12-12, issue 775), split by the runtime by the rules of Microsoft's C runtime, as Rust's
+standard library and C#'s `Main` take them, each word's UTF-16 put in UTF-8: the first word, the
+program's name, runs to a space or a tab outside quotes, a quote turning the quotes on or off and a
+backslash standing for itself; in a word after it, a run of backslashes before a quote stands for half
+of them and, where they are odd, for the quote too, a doubled quote inside quotes for one quote, a
+quote at the line's end inside quotes keeps its word, empty or not, and spaces and tabs outside quotes
+part the words; an empty line gives the path of the program's file, as Rust's split gives it (§12, the
+owner, 2026-12-12, pull request 776, comment 7651550433, Q1, "C runtime's rules", which turned down
+the system's split, `CommandLineToArgvW`, which reads a doubled quote inside quotes and the first word
+by other rules). A word whose UTF-16 holds a surrogate that is not one of a pair is an argument that is
+not UTF-8, as Rust refuses it (Q2 of that comment, "An error, as Rust", which turned down a lossy read
+with U+FFFD), and an allocation of the split that the system refuses ends the process with
+`allocation-failed` (O11; Q3 of that comment, "allocation-failed", which turned down no arguments). *(assumed, §12: the path of the program's file, whole, for an empty line, where
+the C runtime splits that path as a line)*
 
 No case expects `invalid-argument`: a case gives its program no argument; `ProcessTests` runs a built
 program with an argument that is not UTF-8.
@@ -3905,7 +3912,8 @@ variable is read from the block of the environment the system gives, `GetEnviron
 value's UTF-16 put in UTF-8, one that holds a surrogate that is not one of a pair `NotUnicode`, and
 its name compares with case, as on Linux, so that a name Windows holds in another case, `Path` asked
 for as `PATH`, is `NotPresent` there (§12, the owner, 2026-12-12, issue 775, comment 7649853468, Q2,
-"With case, as Linux"). *(assumed, §12: the surrogate)*
+"With case, as Linux"; the surrogate: pull request 776, comment 7651550433, Q2, "An error, as Rust",
+which turned down a lossy read with U+FFFD).
 
 Case: [system/environment-missing.kz](../corpus/system/environment-missing.kz)
 ```kurz

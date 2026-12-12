@@ -365,8 +365,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// </summary>
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
-    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on files and sockets, the calls on processes, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 979 : 1125;
+    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls of Linux's C library (<see cref="LinuxCCases"/>), the calls on files and sockets, the calls on processes, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 978 : 1125;
 
     /// <summary>The cases of the calls on files and sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11).</summary>
     private static readonly string[] FileCases =
@@ -404,6 +404,15 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "parallel/deadline-attempt-in-statement.kz",
         "parallel/deadline-file-lines.kz", "parallel/deadline-fork-no-thread.kz", "parallel/deadline-socket.kz", "parallel/deadline-socket-one-thread.kz",
     ];
+
+    /// <summary>The cases that call a function of Linux's C library through <c>extern "C"</c> (R16), which no library of Windows holds: built and run on Linux alone, the link of a build for Windows refusing the name.</summary>
+    internal static readonly string[] LinuxCCases =
+    [
+        "parallel/deadline-fork.kz", // fork, waitpid
+    ];
+
+    /// <summary>Whether the case is one of <see cref="LinuxCCases"/> on Windows, which the runner neither builds nor runs there.</summary>
+    private static bool NotBuiltHere(string relativePath) => OperatingSystem.IsWindows() && LinuxCCases.Contains(relativePath);
 
     /// <summary>The cases of standard input that expect a run, which a build for Windows says <c>not supported</c> to (S11, S22).</summary>
     private static readonly string[] StdinCases = ["system/stdin-empty.kz", "system/stdin-lines.kz"];
@@ -615,6 +624,11 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
 
     private void RunCase(string relativePath, CheckedRuntime runtime, string suffix, bool buildOnly = false, string? threads = null)
     {
+        if (NotBuiltHere(relativePath))
+        {
+            return;
+        }
+
         var header = Header(relativePath);
         var (program, notSupported) = Emit(relativePath, header, runtime);
         if (program is null)
@@ -721,7 +735,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         foreach (var relativePath in CorpusTests.CaseFiles())
         {
             var header = Header(relativePath);
-            if (header.Expectation != Expectation.Error && !NotRun(header) && Emit(relativePath, header).Program is not null)
+            if (!NotBuiltHere(relativePath) && header.Expectation != Expectation.Error && !NotRun(header) && Emit(relativePath, header).Program is not null)
             {
                 run++;
             }
@@ -741,6 +755,15 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.NotEqual(Expectation.Error, header.Expectation);
             var (program, notSupported) = Emit(relativePath, header);
             Assert.True(program is null && notSupported == construct, $"{relativePath}: listed as `{construct}`, and the emitter {(program is null ? notSupported is null ? "is never asked: the checker does not read the case" : $"says `{notSupported}`" : "lays it out")}");
+        }
+
+        // a case listed as one of Linux's C library expects a run and names a function through `extern "C"`, so that the list excuses
+        // from Windows no case whose build links there
+        Assert.NotEmpty(LinuxCCases);
+        foreach (var relativePath in LinuxCCases)
+        {
+            Assert.NotEqual(Expectation.Error, Header(relativePath).Expectation);
+            Assert.True(File.ReadAllText(Path.Combine(CorpusTests.Root, "corpus", relativePath)).Contains("extern \"C\" {", StringComparison.Ordinal), $"{relativePath}: listed as a case of Linux's C library, and it names no `extern \"C\"` function");
         }
 
         // a case listed with a trace of its own is a `throws` case the run runs, but on a system whose build says

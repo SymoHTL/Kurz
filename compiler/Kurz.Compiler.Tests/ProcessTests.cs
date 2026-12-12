@@ -250,24 +250,32 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void On_windows_the_arguments_are_the_system_s_split_of_the_command_line_and_a_lone_surrogate_is_an_invalid_argument()
+    public void On_windows_the_arguments_are_the_command_line_split_by_the_c_runtime_s_rules_and_a_lone_surrogate_is_an_invalid_argument()
     {
-        // S13: the runtime of Windows's own `Arguments`, run on this machine over words laid out here in place of the ones
-        // `CommandLineToArgvW` gives, which it frees once for each read that took them: the words from the one at `skip` on, each word's
-        // UTF-16 put in UTF-8, a pair of surrogates as its code point; a word whose UTF-16 holds a surrogate that is not one of a pair
-        // gives its number, counted from 1, as an argument that is not UTF-8 does on Linux (S13, assumed), with the words before it
-        // added; and where the system does not split the line, the bytes of the line's UTF-16 and its end less than 0 (O11, assumed)
-        (string[] Words, int Skip, bool Splits)[] reads =
+        // S13: the runtime of Windows's own `Arguments`, run on this machine over a command line laid out here in place of the one
+        // `GetCommandLineW` gives, split by the rules of Microsoft's C runtime (section 12, the owner, 2026-12-12, pull request 776,
+        // comment 7651550433, Q1): the first word, the program's name, takes a quote as a switch of the quotes and a backslash as itself,
+        // where a word after it takes a run of backslashes before a quote as half of them and, where they are odd, the quote as itself;
+        // inside quotes a doubled quote is one quote, a quote at the line's end keeps its word, empty or not, and an unclosed quote runs
+        // to the end; spaces and tabs part the words; an empty line, or none, is the program's file, which `GetModuleFileNameW` names,
+        // as Rust's split gives it. A word whose UTF-16 holds a surrogate that is not one of a pair gives its number, counted from 1,
+        // with the words before it added (Q2), and the program's name is read only where the read starts there, as on Linux. Two lines
+        // are those .NET writes for the words of `The_arguments_and_a_variable_reach_a_program_started_with_no_shell_as_the_system_gives_them`
+        // and of `CommandTests.Run_and_exec_give_the_program_the_words_after_the_first_dashes_as_they_were_given`, quoted by those rules
+        (string Line, int Skip, bool Given)[] reads =
         [
-            (["prog", "a", "b c", "", "\u00E4\uD83D\uDE00"], 1, true), (["prog", "a", "b c", "", "\u00E4\uD83D\uDE00"], 0, true),
-            (["prog", "x", "y\uD800", "z"], 1, true), (["prog", "\uDC00"], 1, true), (["prog", "\uD83D\uDE00", "\uDE00\uD83D"], 1, true),
-            (["prog"], 1, true), (["ab c"], 1, false),
+            ("prog a \"b c\" \"\" \u00E4\uD83D\uDE00", 1, true), ("prog a \"b c\" \"\" \u00E4\uD83D\uDE00", 0, true),
+            (@"""my dir\prog\""x y", 0, true), ("pro\"g a\"b\tc", 0, true),
+            (@"p a\\""b c"" d\\\""e f\\g i\\\\""j k"" l\""m h\", 1, true),
+            (@"p ""a""""b"" """" """""""" ""x""""", 0, true), ("p \"\"", 0, true), ("p \"a", 0, true), ("p a \"", 0, true),
+            ("p\t\t a\t \tb  ", 0, true), (" a b", 0, true),
+            ("", 0, true), ("", 1, true), ("", 0, false),
+            ("\"dir\\prog.exe\" a \"b c\" \"\" \"d\\\"e\" f\\ \"g\\\\\\\"h\" \u00E4\uD83D\uDE00", 1, true), ("\"dir\\place-0f\\program.exe\" a -- --release \"b c\"", 0, true),
+            ("p x y\uD800 z", 1, true), ("p \uDC00", 1, true), ("p \uD83D\uDE00 \uDE00\uD83D", 1, true), ("p\uD800 a", 1, true), ("p\uD800 a", 0, true),
         ];
-        var text = WindowsFunctions("pub int Arguments(", "bool Utf8(") + $$"""
+        var text = WindowsFunctions("pub int Arguments(", "bool Added(", "bool Utf8(") + $$"""
             static mut ushort* commandLine = null
-            static mut ushort** splitWords = null
-            static mut int splitCount = 0
-            static mut int freedSplits = 0
+            static mut int fileNames = 0
 
             ushort* GetCommandLineW() {
                 raw {
@@ -275,43 +283,27 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 }
             }
 
-            ushort** CommandLineToArgvW(ushort* line, int* count) {
+            uint GetModuleFileNameW(void* module, ushort* name, uint size) {
+                List<ushort> file = [{{string.Join(", ", @"dir\kz prog.exe".Select(c => ((int)c).ToString(CultureInfo.InvariantCulture)))}}]
                 raw {
-                    *count = splitCount
-                    return splitWords
+                    fileNames = fileNames + 1
+                    mut int i = 0
+                    while i < file.Count {
+                        name[long(i)] = file[i]
+                        i = i + 1
+                    }
                 }
+
+                return uint(file.Count)
             }
 
-            void* LocalFree(ushort** memory) {
-                raw {
-                    freedSplits = freedSplits + 1
-                    return null
-                }
-            }
-
-            void Read(List<ushort> flat, int wordCount, int skip, bool splits) {
-                mut starts = List<long>()
+            void Read(List<ushort> laid, int skip, bool given) {
                 mut got = List<string>()
                 mut int result = 0
                 raw {
-                    ushort* first = flat.Pointer
-                    mut long place = 0
-                    mut int n = 0
-                    while n < wordCount {
-                        starts.Add(long(first + place))
-                        while first[place] != 0 {
-                            place = place + 1
-                        }
-
-                        place = place + 1
-                        n = n + 1
-                    }
-
-                    commandLine = first
-                    splitCount = wordCount
-                    splitWords = null
-                    if splits {
-                        splitWords = Ptr<ushort*>(starts.Pointer)
+                    commandLine = null
+                    if given {
+                        commandLine = laid.Pointer
                     }
 
                     result = Arguments(skip, mut got)
@@ -320,23 +312,31 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 print("{result} {got}")
             }
 
-            {{string.Concat(reads.Select(r => $"Read([{string.Join(", ", string.Concat(r.Words.Select(w => w + "\0")).Select(c => ((int)c).ToString(CultureInfo.InvariantCulture)))}], {r.Words.Length}, {r.Skip}, {(r.Splits ? "true" : "false")})\n"))}}
+            {{string.Concat(reads.Select(r => $"Read([{string.Join(", ", (r.Line + "\0").Select(c => ((int)c).ToString(CultureInfo.InvariantCulture)))}], {r.Skip}, {(r.Given ? "true" : "false")})\n"))}}
             raw {
-                print(freedSplits)
+                print(fileNames)
             }
 
             """;
         var (code, output, error) = RanRaw(text, "windows-arguments");
         Assert.Equal((0, ""), (code, error));
-        Assert.Equal(["0 [a, b c, , \u00E4\uD83D\uDE00]", "0 [prog, a, b c, , \u00E4\uD83D\uDE00]", "3 [x]", "2 []", "3 [\uD83D\uDE00]", "0 []", "-10 []", "6"], output);
+        Assert.Equal(
+            [
+                "0 [a, b c, , \u00E4\uD83D\uDE00]", "0 [prog, a, b c, , \u00E4\uD83D\uDE00]", @"0 [my dir\prog\x, y]", "0 [prog ab, c]",
+                @"0 [a\b c, d\""e, f\\g, i\\j k, l""m, h\]", @"0 [p, a""b, , "", x""]", "0 [p, ]", "0 [p, a]", "0 [p, a, ]", "0 [p, a, b]", "0 [, a, b]",
+                @"0 [dir\kz prog.exe]", "0 []", @"0 [dir\kz prog.exe]", "0 [a, b c, , d\"e, f\\, g\\\"h, \u00E4\uD83D\uDE00]",
+                @"0 [dir\place-0f\program.exe, a, --, --release, b c]", "3 [x]", "2 []", "3 [\uD83D\uDE00]", "0 [a]", "1 []", "3",
+            ],
+            output);
     }
 
     [Fact]
     public void The_arguments_and_a_variable_reach_a_program_started_with_no_shell_as_the_system_gives_them()
     {
-        // S13, S14 on the runtime of this machine, with no shell between: on Windows the system's split of the command line gives back
-        // the words .NET quoted into it, by the rules of Microsoft's C runtime, each word's UTF-16 put in UTF-8, and a variable's name
-        // compares with case there too (section 12, the owner, 2026-12-12, issue 775, Q2): `KZ_CASE` is set and `kz_case` is not present
+        // S13, S14 on the runtime of this machine, with no shell between: on Windows the runtime's split of the command line by the
+        // rules of Microsoft's C runtime gives back the words .NET quoted into it by those rules (section 12, the owner, 2026-12-12, pull
+        // request 776, comment 7651550433, Q1), each word's UTF-16 put in UTF-8, and a variable's name compares with case there too
+        // (issue 775, Q2): `KZ_CASE` is set and `kz_case` is not present
         const string text = "print(args)\nprint(Environment.Variable(\"KZ_CASE\") else {\n    EnvError e => \"{e}\"\n})\nprint(Environment.Variable(\"kz_case\") else {\n    EnvError e => \"{e}\"\n})\n";
         var compilation = Compile(text, toolchain.Runtime);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
@@ -478,8 +478,8 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
-    [InlineData("print(1)\nprint(args)\n", "CommandLineToArgvW", true)]
-    [InlineData("print(Environment.Args())\n", "CommandLineToArgvW", true)]
+    [InlineData("print(1)\nprint(args)\n", "GetCommandLineW", true)]
+    [InlineData("print(Environment.Args())\n", "GetCommandLineW", true)]
     [InlineData("print(Environment.Variable(\"HOME\") else {\n    EnvError e => \"{e}\"\n})\n", "GetEnvironmentStringsW", true)]
     [InlineData("print(1)\nprint(timestamp.Now)\n", "GetSystemTimePreciseAsFileTime", false)]
     [InlineData("print(1)\nprint(instant.Now)\n", "QueryPerformanceCounter", false)]
@@ -488,17 +488,17 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_build_for_windows_reads_the_command_line_the_environment_and_the_clock_through_the_calls_of_windows(string text, string call, bool own)
     {
         // S13 to S15, S25, S28 (section 12, the owner, 2026-12-12, issue 775): the build emits the call of Windows the runtime reads
-        // through, and links `shell32`, where `CommandLineToArgvW` stands, only where the program reads its arguments; the control is
-        // a program that reads none of them: it calls neither the split nor the environment's block, and its runtime reads both clocks
-        // for its own ends (U23, U24)
+        // through, and the command line is split by the runtime's own code, so that no build links `shell32`, where the system's split
+        // stands (pull request 776, comment 7651550433, Q1); the control is a program that reads none of them: it calls neither the
+        // command line nor the environment's block, and its runtime reads both clocks for its own ends (U23, U24)
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
         Assert.Contains($"@{call}(", built.Program.Ir, StringComparison.Ordinal);
-        Assert.Equal(call == "CommandLineToArgvW", built.Program.Libraries.Contains("shell32"));
+        Assert.Contains("kernel32", built.Program.Libraries);
+        Assert.DoesNotContain("shell32", built.Program.Libraries);
         var none = Compile("print(1)\n", Builder.CheckRuntime(Target.Windows));
         Assert.True(none.Program is not null, string.Join("; ", none.Diagnostics.Sorted));
         Assert.Equal(!own, none.Program.Ir.Contains($"@{call}(", StringComparison.Ordinal));
-        Assert.DoesNotContain("shell32", none.Program.Libraries);
     }
 
     [Fact]
@@ -512,21 +512,6 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
             var built = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(target), testBuild: true, tests: true);
             Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
         }
-    }
-
-    [Fact]
-    public void A_build_for_windows_ends_the_process_as_a_refused_allocation_where_the_system_does_not_split_the_command_line()
-    {
-        // S13, O11 (assumed: the end of a split the system refuses): the runtime of Windows gives the bytes of the command line's
-        // UTF-16 less than 0, which the build turns into the count `AllocationFailed` ends the process with, and a result over 0 into
-        // `invalid-argument`
-        var built = Compile("print(args)\n", Builder.CheckRuntime(Target.Windows));
-        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
-        var ir = built.Program.Ir.ReplaceLineEndings("\n");
-        var at = ir.IndexOf("args.unsplit", StringComparison.Ordinal);
-        Assert.True(at >= 0, "no split refused in the IR");
-        var shown = ir[Math.Max(0, at - 400)..Math.Min(ir.Length, at + 800)];
-        Assert.True(Regex.IsMatch(shown, @"(%[\w.]+) = icmp slt i32 (%[\w.]+), 0[^\n]*\n  br i1 \1, label %(args\.unsplit\.\d+), label %(args\.invalid\.\d+)[^\n]*\n(?:.*\n)*?\3:\n  (%[\w.]+) = sub i32 0, \2[^\n]*\n  (%[\w.]+) = sext i32 \5 to i64[^\n]*\n  call void @[^\n(]*AllocationFailed[^\n(]*\(i64 \6\)[^\n]*\n  unreachable"), shown);
     }
 
     [Fact]
