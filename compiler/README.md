@@ -1906,7 +1906,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   processes wait on gives either one's event to the other; with no poller `PollWait` sleeps the time it was asked for and
   gives no event, so that a child's scheduler waits on its timers. The offset of the event's data is the architecture's
   (`EpollDataAt`): 4 in x86-64's packed `struct epoll_event`, 8 in AArch64's. A thread whose page holds no waiter waits in
-  `poll` (`Blocked`); a build for Windows gives no call on a socket (S11), and its runtime's functions of the poller are stubs;
+  `poll` (`Blocked`); a build for Windows gives no call on a socket (S11), and its runtime's poller is a completion port per
+  thread (`Port`), which a thread waits on (`PollWait`) and another wakes by a packet (`EventSignal`), an event being an entry of a
+  table of the process with the port that registered it and a count, so that a signal posts one packet where the count was 0
+  and an arming posts one where the count stands (`PollAdd`); `EmitterTests` holds its calls of the system;
 - the pool of threads for blocking calls (S10; issue 661), in a build for Linux: an opening, a read and a write of a file or a
   pipe, a read of standard input among them, is handed to the pool as a job where the thread's page holds the waiter `Start`
   puts in at 208 (`BlockingWaiter`), the descriptor is no socket the runtime made (`Mark`, `Socketed`), and `BlockingOffloads`
@@ -1943,7 +1946,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   deadline of a `within` block or of the message's chain that comes first (`WaitDeadline`) ends the wait with -4103
   (`DeadlineCut`), where a look at each descriptor (`ReadyNow`) finds none ready, as a socket's wait looks: the child is killed and waited for, as at its bound, and the emitted code raises `call-timeout` at the
   call's line (`WaitCut`), the result of the run given to it through the call's last argument. A build
-  for Windows hands nothing (S11), and its runtime's functions of the pool are stubs;
+  for Windows hands nothing (S11), and its runtime's pool takes Linux's shape, its threads started by `CreateThread` with 2 MiB of
+  stack reserved, its queue under a slim reader/writer lock and a condition variable of the system, and every kind of job given
+  -87, `ERROR_INVALID_PARAMETER` (`JobRun`); `EmitterTests` holds its calls of the system;
 - logging (P1 to P7 and P9), in a build for Linux: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
   `Variable` before its first statement, after `args`, and hands it to `LogFilter`,

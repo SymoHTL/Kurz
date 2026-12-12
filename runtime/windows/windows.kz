@@ -16,6 +16,14 @@ extern "C" in "kernel32" {
     uint SleepEx(uint milliseconds, int alertable)
     void* CreateThread(void* attributes, ulong stack, extern "C" (byte*) => byte* entry, byte* argument, uint creation, uint* id)
     int CloseHandle(void* handle)
+    uint GetLastError()
+    void* CreateIoCompletionPort(void* file, void* existing, ulong key, uint threads)
+    int PostQueuedCompletionStatus(void* port, uint bytes, ulong key, void* overlapped)
+    int GetQueuedCompletionStatusEx(void* port, byte* entries, uint count, uint* removed, uint milliseconds, int alertable)
+    void AcquireSRWLockExclusive(void* lock)
+    void ReleaseSRWLockExclusive(void* lock)
+    int SleepConditionVariableSRW(void* condition, void* lock, uint milliseconds, uint mode)
+    void WakeConditionVariable(void* condition)
 }
 
 // The wait on a word and its wake, which Windows gives in `synchronization.lib`, as Rust's futex on Windows
@@ -40,6 +48,7 @@ pub void Start(int count, byte* values) {
     mut uint room = 20480
     raw {
         SetThreadStackGuarantee(&room)
+        sysWords = Memory(4096)
     }
 }
 
@@ -301,21 +310,171 @@ pub void FineTimers() {
     }
 }
 
-// The poller of `runtime/common/` on Windows, where a build makes no call on a socket (S11), so that no call waits in the
-// poller (issue 658): no waiter is kept, no registration is made, `ReadyNow` finds nothing ready, and the scheduler's wait
-// never reaches `PollWait`, since the count of registrations stays 0; the byte of an event's data is none.
-pub void Waiter(extern "C" (int, int, long) => int wait) {
+// ---- the poller and the wake of a thread (section 6; U35) ---------------------------------------------------------------------
+
+// The page of this thread's poller, made at its first use (`Held`), null before it or where the system refused it: at 0 the
+// thread's completion port (`Port`), at 8 the wait of a call on a socket (`Waiter`), at 16 and 24 the wait of a call handed to the
+// pool of threads for blocking calls and whether a call is handed (`BlockingWaiter`), at 40 the count of entries the last wait
+// took, and from 64 the 64 entries of 32 bytes that `GetQueuedCompletionStatusEx` fills (`PollWait`). A thread of the pool gives it
+// back where it ends (`PoolThread`); a thread of the scheduler holds it to the end of the process, as Linux's thread holds its page.
+thread static mut byte* held = null
+
+// The page of this thread's poller (`held`), made where it is not, readable, writable and zeroed: its address, or null where the
+// system refuses it.
+byte* Held() {
+    raw {
+        if held == null {
+            held = Memory(4096)
+        }
+
+        return held
+    }
 }
 
-pub long PollAdd(int fd, int events, long dataAt) => -4099
+// The completion port of this thread, made at its first use with one thread that may run its packets (`CreateIoCompletionPort`
+// with `INVALID_HANDLE_VALUE`, -1, and no port before it), and held to the end of the process: its handle, or 0 where the system
+// refuses it or the page (`Held`). The poller of Windows is a completion port per thread, as Linux's is an `epoll` per thread
+// (`runtime/linux/`'s `Poller`): a thread waits on its own port (`PollWait`), another thread wakes it by a packet on that port
+// (`EventSignal`), and a socket joins the poller of the thread that waits on it by a packet whose key is its descriptor and whose
+// count of bytes holds the events of `epoll` it gives, `EPOLLIN` (1), `EPOLLOUT` (4), `EPOLLERR` (8) or `EPOLLHUP` (16), so
+// that the scheduler reads it as it reads an event of `epoll_wait` (`runtime/common/`'s `Polled`) *(assumed in section 6: the
+// mechanism, which a program does not see, as Tokio's `mio` waits on a completion port on Windows, not checked at source)*.
+long Port() {
+    raw {
+        byte* page = Held()
+        if page == null {
+            return 0
+        }
 
+        if *Ptr<long>(page) == 0 {
+            *Ptr<long>(page) = long(CreateIoCompletionPort(Ptr<void>(-1), null, 0, 1))
+        }
+
+        return *Ptr<long>(page)
+    }
+}
+
+// The wait of a call on a socket that would block set to `wait`, which `runtime/common/` gives at the start of the process and of
+// each worker thread (U35), as `runtime/linux/`'s `Waiter` sets it: at 8 of this thread's page (`Held`), so that a thread of the
+// pool, whose page holds none, makes its jobs' calls itself.
+pub void Waiter(extern "C" (int, int, long) => int wait) {
+    raw {
+        byte* page = Held()
+        if page != null {
+            *Ptr<extern "C" (int, int, long) => int>(page + 8) = wait
+        }
+    }
+}
+
+// The registration of `fd` for `events` in this thread's poller (`Port`): for an event (`EventNew`), the event bound to this
+// thread's port, so that a signal after it posts its packet there, and a packet posted at once where the event was signalled since
+// its last drain, so that a wake no packet carried is not lost, as an `eventfd` left readable gives its event at the arming of
+// `EPOLLONESHOT`; the store of the port and the load of the count, as the signal's swap of the count and load of the port, are
+// sequentially consistent, so that of a signal and an arming that meet, one of them posts the packet. 0, the failure of the system
+// negated (`GetLastError`), or -4099 for a descriptor that is no event, since a build for Windows makes no call on a socket (S11).
+pub long PollAdd(int fd, int events, long dataAt) {
+    raw {
+        byte* event = EventAt(long(fd))
+        if event == null {
+            return -4099
+        }
+
+        long port = Port()
+        if port == 0 {
+            return -long(GetLastError())
+        }
+
+        AtomicLong.FromPtr(Ptr<long>(event)).Store(port, MemoryOrder.SeqCst)
+        if AtomicLong.FromPtr(Ptr<long>(event + 8)).Load(MemoryOrder.SeqCst) != 0 {
+            if PostQueuedCompletionStatus(Ptr<void>(port), 1, ulong(fd), null) == 0 {
+                return -long(GetLastError())
+            }
+        }
+    }
+
+    return 0
+}
+
+// Whether `fd` is ready for `events` now: 0, since the one registration of this build is an event's, whose packet the poller gives
+// (`PollWait`), and a build for Windows makes no call on a socket (S11).
 pub int ReadyNow(int fd, int events) => 0
 
+// The registration of `fd` taken out of the poller: nothing for an event, which holds its port to the end of the process, and a
+// build for Windows makes no call on a socket (S11).
 pub void PollRemove(int fd) {
 }
 
-pub long PollWait(long nanoseconds, byte* ready, long count, long dataAt) => 0
+// The wait of the scheduler that has nothing to run (section 6): `GetQueuedCompletionStatusEx` on this thread's port (`Port`) for
+// at most `nanoseconds`, in whole milliseconds, rounded up so that a deadline is not passed before it comes, and at most the
+// largest `int`, as `runtime/linux/`'s `PollWait` waits in `epoll_wait`, with no wait where `nanoseconds` is 0, the look of a busy
+// scheduler, and not alertable (0), so that no call of the system's queue ends it; each packet written to `ready` as two words, its
+// key, the descriptor whose packet it is, and its count of bytes, the events it gives (`Port`), at most `count` of them and at most
+// 64: their count, 0 where the time ran out (`WAIT_TIMEOUT`, 258), or any other failure of the system negated. With no port, before
+// the first registration of the thread, the time asked is slept and 0 given, as Linux's does with no poller. A wait of Windows ends
+// at the resolution of the system's timer, about 15.6 ms by default, or 1 ms where the program asked for it (`FineTimers`), and may
+// end before its time within one period, after which the scheduler reads its clock and waits again (section 6, the owner,
+// 2026-12-12, issue 775, comment 7649853468, Q6a).
+pub long PollWait(long nanoseconds, byte* ready, long count, long dataAt) {
+    mut long given = 0
+    long wait = Milliseconds(nanoseconds)
+    raw {
+        byte* page = held
+        if page == null || *Ptr<long>(page) == 0 {
+            if wait > 0 {
+                SleepEx(uint(wait), 0)
+            }
 
+            return 0
+        }
+
+        mut long most = count
+        if most > 64 {
+            most = 64
+        }
+
+        *Ptr<uint>(page + 40) = 0
+        if GetQueuedCompletionStatusEx(Ptr<void>(*Ptr<long>(page)), page + 64, uint(most), Ptr<uint>(page + 40), uint(wait), 0) == 0 {
+            uint failure = GetLastError()
+            if failure == 258 {
+                return 0
+            }
+
+            return -long(failure)
+        }
+
+        long got = long(*Ptr<uint>(page + 40))
+        while given < got {
+            byte* entry = page + 64 + given * 32
+            *Ptr<long>(ready + given * 16) = *Ptr<long>(entry)
+            *Ptr<long>(ready + given * 16 + 8) = long(*Ptr<uint>(entry + 24))
+            given = given + 1
+        }
+    }
+
+    return given
+}
+
+// `nanoseconds` in whole milliseconds, rounded up, 0 for none or less, and at most the largest `int`, the bound of a wait of
+// `PollWait`, which never reaches `INFINITE`, the largest `DWORD`.
+long Milliseconds(long nanoseconds) {
+    if nanoseconds <= 0 {
+        return 0
+    }
+
+    mut long wait = nanoseconds / 1000000
+    if nanoseconds % 1000000 != 0 {
+        wait = wait + 1
+    }
+
+    if wait > 2147483647 {
+        wait = 2147483647
+    }
+
+    return wait
+}
+
+// The place of the data in an event of `epoll`, which `runtime/common/` passes on to `PollAdd` and `PollWait`: none on Windows,
+// whose packet carries its key in a word of its own.
 pub long EpollDataAt() => 0
 
 // The cores the process may use of `runtime/common/` on Windows (U35), where a build reads no `KURZ_THREADS`, so that nothing
@@ -365,31 +524,418 @@ pub long TimerSetCall() => 0
 pub void StopChild() {
 }
 
-pub long EventNew() => -38
+// The words of the process this file shares between its threads, a page mapped at the start, while the main thread is the one
+// thread (`Start`), as `runtime/linux/`'s `sysWords` is, null where the system refused it: at 0 the address of the table of the
+// events (`EventNew`) and at 8 the address of the pool of threads for blocking calls (`PoolMade`), each 0 before it is made,
+// installed by a compare-exchange and loaded with acquire, since a `static` has no address an atomic view can take (R13).
+static mut byte* sysWords = null
 
+// The word of the process at `at` of `sysWords` (`Start`), viewed as an atomic `long`, or null where the start mapped no page.
+long* Word(long at) {
+    raw {
+        if sysWords == null {
+            return null
+        }
+
+        return Ptr<long>(sysWords + at)
+    }
+}
+
+// An event of the process, which a thread of the scheduler waits on in its poller and another thread wakes it by
+// (`EventSignal`; section 6, T88), made on any thread, its port the one of the thread that registers it: its descriptor,
+// 1073741824 and its index, a number greater than any a handle of the system takes, which `runtime/common/` keeps as a descriptor and
+// compares with the descriptors the poller gives (`Polled`); or the failure of the system negated, -4 (`ERROR_TOO_MANY_OPEN_FILES`)
+// past the 65535 events the table holds, as Linux's `eventfd` fails past the descriptors a process may hold, and -8
+// (`ERROR_NOT_ENOUGH_MEMORY`) where the start mapped no words of the process. The events stand in a table of 65536 entries of 16
+// bytes, 1 MiB, made at the first event, its address at 0 of `sysWords`: at 0 of the table the count of events made, then each
+// event at 16 times its index, from 1, at 0 the completion port of the thread that registered it (`PollAdd`), 0 before it, and at
+// 8 its count, 1 where it was signalled since its last drain (`EventSignal`, `EventDrain`). An event is never given back, as no
+// thread record is (U35).
+pub long EventNew() {
+    mut long made = 0
+    raw {
+        long* word = Word(0)
+        if word == null {
+            return -8
+        }
+
+        AtomicLong table = AtomicLong.FromPtr(word)
+        mut long at = table.Load(MemoryOrder.Acquire)
+        if at == 0 {
+            byte* mapped = Memory(1048576)
+            if mapped == null {
+                return -long(GetLastError())
+            }
+
+            match table.CompareExchange(0, long(mapped), MemoryOrder.AcqRel, MemoryOrder.Acquire) {
+                long stored => at = long(mapped)
+                NotExchanged<long> missed => at = missed.Value
+            }
+
+            if at != long(mapped) {
+                Release(mapped, 1048576)
+            }
+        }
+
+        long index = AtomicLong.FromPtr(Ptr<long>(at)).FetchAdd(1, MemoryOrder.Relaxed) + 1
+        if index >= 65536 {
+            return -4
+        }
+
+        made = 1073741824 + index
+    }
+
+    return made
+}
+
+// The entry of the event `fd` in the table of the events (`EventNew`): its address, or null where `fd` is no event's.
+byte* EventAt(long fd) {
+    raw {
+        long index = fd - 1073741824
+        long* word = Word(0)
+        if word == null || index <= 0 || index >= 65536 {
+            return null
+        }
+
+        long at = AtomicLong.FromPtr(word).Load(MemoryOrder.Acquire)
+        if at == 0 {
+            return null
+        }
+
+        return Ptr<byte>(at) + index * 16
+    }
+}
+
+// The thread that waits on the event `fd` in its poller woken: its count set to 1, and where it was 0 and a thread registered the
+// event (`PollAdd`), a packet posted on that thread's port with the event's descriptor as its key and `EPOLLIN` (1) as its count of
+// bytes (`PostQueuedCompletionStatus`), so that a count that stands already wakes it with the packet posted for it, as a second
+// write to an `eventfd` wakes nobody twice. A post the system refuses is lost, as the write Linux's `EventSignal` does not read.
 pub void EventSignal(long fd) {
+    raw {
+        byte* event = EventAt(fd)
+        if event == null {
+            return
+        }
+
+        if AtomicLong.FromPtr(Ptr<long>(event + 8)).Swap(1, MemoryOrder.SeqCst) == 0 {
+            long port = AtomicLong.FromPtr(Ptr<long>(event)).Load(MemoryOrder.SeqCst)
+            if port != 0 {
+                PostQueuedCompletionStatus(Ptr<void>(port), 1, ulong(fd), null)
+            }
+        }
+    }
 }
 
+// The count of the event `fd` set to 0, so that each packet it gives after this one comes from a wake after this drain.
 pub void EventDrain(long fd) {
+    raw {
+        byte* event = EventAt(fd)
+        if event != null {
+            AtomicLong.FromPtr(Ptr<long>(event + 8)).Store(0, MemoryOrder.SeqCst)
+        }
+    }
 }
 
-// The pool of threads for blocking calls of `runtime/common/` on Windows, where a build makes no call on a file (S11), so that no
-// call is handed to it (issue 661): no waiter is kept, no pool is made and no job is done.
+// ---- the pool of threads for blocking calls (S10) -----------------------------------------------------------------------------
+
+// The wait of a call handed to the pool of threads for blocking calls set to `wait`, and whether a call is handed set to
+// `offloads`, which `runtime/common/` gives at the start of the process and of each worker thread (U35), as `runtime/linux/`'s
+// `BlockingWaiter` sets them: at 16 and 24 of this thread's page (`Held`), so that a thread of the pool, whose page holds neither,
+// makes its jobs' calls itself.
 pub void BlockingWaiter(extern "C" (byte*) => long wait, extern "C" () => int offloads) {
+    raw {
+        byte* page = Held()
+        if page != null {
+            *Ptr<extern "C" (byte*) => long>(page + 16) = wait
+            *Ptr<extern "C" () => int>(page + 24) = offloads
+        }
+    }
 }
 
 pub void ManyWaiter(extern "C" (int*, int, long, byte*) => int wait) {
 }
 
-pub long PoolEvent() => -4099
+// The pool of threads for blocking calls of the process (issue 661; section 12, the owner, 2026-10-30, "Readiness I/O, as Tokio";
+// S10), as `runtime/linux/`'s `pool` keeps it, a page made at the first job (`PoolMade`), its address at 8 of `sysWords`: at 0 its
+// lock, a slim reader/writer lock, and at 64 its condition variable, each zeroed as the system's initializers are; at 128 and 136
+// the first and the last job queued; at 144 and 176 the first and the last job done; at 152 the count of idle threads, at 156 the
+// count of threads, at 160 the event that a job done signals (`EventNew`), at 168 the count of idle threads woken for a job that
+// have not taken one (Tokio's `num_notify`), and at 192 whether the event's registration in the poller is armed (`PoolFlag`). A job
+// whose word at 56 names the box of the jobs done of the worker thread that handed it (U35) goes to that box and wakes that thread
+// (`PoolThread`). A build for Windows makes no call on a file (S11), so that no call hands a job to it. Its page, or null before
+// the first job.
+byte* Pool() {
+    raw {
+        long* word = Word(8)
+        if word == null {
+            return null
+        }
 
-pub int* PoolFlag() => null
+        return Ptr<byte>(AtomicLong.FromPtr(word).Load(MemoryOrder.Acquire))
+    }
+}
 
-pub long Submit(byte* job) => -4099
+// The pool of threads for blocking calls made where it is not (`Pool`), on any thread, the page of a thread that lost the
+// compare-exchange given back: 0, or the failure of the memory or of the event (`EventNew`), the system's number negated.
+long PoolMade() {
+    raw {
+        long* word = Word(8)
+        if word == null {
+            return -8
+        }
 
-pub byte* PoolDone() => null
+        AtomicLong at = AtomicLong.FromPtr(word)
+        if at.Load(MemoryOrder.Acquire) != 0 {
+            return 0
+        }
 
-pub long PoolHeld() => -1
+        byte* made = Memory(4096)
+        if made == null {
+            return -long(GetLastError())
+        }
+
+        long event = EventNew()
+        if event < 0 {
+            Release(made, 4096)
+            return event
+        }
+
+        *Ptr<int>(made + 160) = int(event)
+        match at.CompareExchange(0, long(made), MemoryOrder.AcqRel, MemoryOrder.Acquire) {
+            long stored => {}
+            NotExchanged<long> missed => Release(made, 4096)
+        }
+    }
+
+    return 0
+}
+
+// The event of the pool of threads for blocking calls, which the scheduler registers in the poller and whose packet takes the jobs
+// done at (`PoolDone`), the pool made where it is not (`PoolMade`): its descriptor, or the failure.
+pub long PoolEvent() {
+    long made = PoolMade()
+    if made < 0 {
+        return made
+    }
+
+    raw {
+        return long(*Ptr<int>(Pool() + 160))
+    }
+}
+
+// The event of the pool of threads for blocking calls where the pool is made, with no pool made for it, -1 where none is.
+pub long PoolHeld() {
+    raw {
+        byte* at = Pool()
+        if at == null {
+            return -1
+        }
+
+        return long(*Ptr<int>(at + 160))
+    }
+}
+
+// The flag of the pool of threads for blocking calls at 192, 1 while the registration of its event in the poller is armed, which
+// the scheduler sets where it arms it and `PoolDone` clears at its packet: its address, after `PoolEvent` made the pool.
+pub int* PoolFlag() {
+    raw {
+        return Ptr<int>(Pool() + 192)
+    }
+}
+
+// The job `job` queued for the pool of threads for blocking calls, made where it is not (`PoolMade`), and an idle thread woken for
+// it, or a thread started where none is idle and fewer than 512 run, Tokio's default bound, as `runtime/linux/`'s `Submit` queues
+// it (issue 661, the product pass, comment 7182792402, Q1 and Q5, kept as built, comment 7189038013): 0, the failure of the pool,
+// or -4101, which no error number is, where the system refuses a thread and no thread of the pool runs (`Started`).
+pub long Submit(byte* job) {
+    long made = PoolMade()
+    if made < 0 {
+        return made
+    }
+
+    mut bool start = false
+    raw {
+        byte* at = Pool()
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        *Ptr<byte*>(job) = null
+        if *Ptr<byte*>(at + 128) == null {
+            *Ptr<byte*>(at + 128) = job
+        } else {
+            *Ptr<byte*>(*Ptr<byte*>(at + 136)) = job
+        }
+
+        *Ptr<byte*>(at + 136) = job
+        if *Ptr<int>(at + 152) > 0 {
+            *Ptr<int>(at + 152) = *Ptr<int>(at + 152) - 1
+            *Ptr<int>(at + 168) = *Ptr<int>(at + 168) + 1
+            WakeConditionVariable(Ptr<void>(at + 64))
+        } else if *Ptr<int>(at + 156) < 512 {
+            *Ptr<int>(at + 156) = *Ptr<int>(at + 156) + 1
+            start = true
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+    }
+
+    if start {
+        return Started(job)
+    }
+
+    return 0
+}
+
+// A thread of the pool started for the job `job` (`Submit`), by `CreateThread` with 2 MiB of stack reserved
+// (`STACK_SIZE_PARAM_IS_A_RESERVATION`, 65536), as Rust's `Thread::new` starts a thread of the size Tokio's pool asks for (issue
+// 661, the product pass, comment 7182792402, Q9 *(assumed)*), its handle closed at once, which lets the thread run on, as
+// `ThreadNew` starts one: 0. Where the system refuses the thread, the count of threads is lowered again: 0 where another thread of
+// the pool runs, which takes the job from the queue, else -4101 with the job taken out of the queue, where the scheduler ends the
+// process (the same comment's Q2, kept as built, comment 7189038013).
+long Started(byte* job) {
+    raw {
+        byte* at = Pool()
+        void* thread = CreateThread(null, 2097152, PoolThread, at, 65536, null)
+        if thread != null {
+            CloseHandle(thread)
+            return 0
+        }
+
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        *Ptr<int>(at + 156) = *Ptr<int>(at + 156) - 1
+        bool none = *Ptr<int>(at + 156) == 0
+        if none {
+            mut byte* previous = null
+            mut byte* each = *Ptr<byte*>(at + 128)
+            while each != null && each != job {
+                previous = each
+                each = *Ptr<byte*>(each)
+            }
+
+            if each == job {
+                if previous == null {
+                    *Ptr<byte*>(at + 128) = *Ptr<byte*>(job)
+                } else {
+                    *Ptr<byte*>(previous) = *Ptr<byte*>(job)
+                }
+
+                if *Ptr<byte*>(at + 136) == job {
+                    *Ptr<byte*>(at + 136) = previous
+                }
+            }
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+        if none {
+            return -4101
+        }
+    }
+
+    return 0
+}
+
+// A thread of the pool of threads for blocking calls (`Started`), the pool at `at`, as `runtime/linux/`'s `PoolThread` runs: it
+// takes the queue's jobs first in, first out, makes each call outside the pool's lock (`JobRun`), and puts the job in the box of
+// the worker thread that handed it and wakes that thread (U35), or among the jobs done and signals the pool's event; with none
+// queued it waits idle for 10 seconds, Tokio's default keep-alive (issue 661, the product pass, comment 7182792402, Q1, kept as
+// built, comment 7189038013), by `SleepConditionVariableSRW`, and ends where no job woke it within them (`ERROR_TIMEOUT`, 1460),
+// the page of its poller given back where a call made one (`held`).
+extern "C" byte* PoolThread(byte* at) {
+    raw {
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        mut bool running = true
+        while running {
+            while *Ptr<byte*>(at + 128) != null {
+                byte* job = *Ptr<byte*>(at + 128)
+                *Ptr<byte*>(at + 128) = *Ptr<byte*>(job)
+                if *Ptr<byte*>(at + 128) == null {
+                    *Ptr<byte*>(at + 136) = null
+                }
+
+                ReleaseSRWLockExclusive(Ptr<void>(at))
+                JobRun(job)
+                byte* box = *Ptr<byte*>(job + 56)
+                if box != null {
+                    // U35: the box of the jobs done of the worker thread that handed it, a queue of many producers and one
+                    // consumer as `runtime/common/`'s `Pushed` keeps one, at 0 its end and at 16 its stub, and at 24 that
+                    // thread's event, which wakes it (`runtime/common/`'s `DoneDrain`)
+                    AtomicPtr<byte>.FromPtr(Ptr<byte*>(job)).Store(null, MemoryOrder.Relaxed)
+                    byte* before = AtomicPtr<byte>.FromPtr(Ptr<byte*>(box)).Swap(job, MemoryOrder.AcqRel)
+                    AtomicPtr<byte>.FromPtr(Ptr<byte*>(before)).Store(job, MemoryOrder.Release)
+                    EventSignal(*Ptr<long>(box + 24))
+                    AcquireSRWLockExclusive(Ptr<void>(at))
+                    continue
+                }
+
+                AcquireSRWLockExclusive(Ptr<void>(at))
+                *Ptr<byte*>(job) = null
+                if *Ptr<byte*>(at + 144) == null {
+                    *Ptr<byte*>(at + 144) = job
+                } else {
+                    *Ptr<byte*>(*Ptr<byte*>(at + 176)) = job
+                }
+
+                *Ptr<byte*>(at + 176) = job
+                ReleaseSRWLockExclusive(Ptr<void>(at))
+                EventSignal(long(*Ptr<int>(at + 160)))
+                AcquireSRWLockExclusive(Ptr<void>(at))
+            }
+
+            *Ptr<int>(at + 152) = *Ptr<int>(at + 152) + 1
+            mut bool waiting = true
+            while waiting {
+                int woke = SleepConditionVariableSRW(Ptr<void>(at + 64), Ptr<void>(at), 10000, 0)
+                if *Ptr<int>(at + 168) > 0 {
+                    *Ptr<int>(at + 168) = *Ptr<int>(at + 168) - 1
+                    waiting = false
+                } else if woke == 0 && GetLastError() == 1460 {
+                    *Ptr<int>(at + 152) = *Ptr<int>(at + 152) - 1
+                    *Ptr<int>(at + 156) = *Ptr<int>(at + 156) - 1
+                    waiting = false
+                    running = false
+                }
+            }
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+        if held != null {
+            Release(held, 4096)
+            held = null
+        }
+    }
+
+    return null
+}
+
+// The call of the job `job` made on the thread of the pool that took it (`PoolThread`), its result put at 16: -87
+// (`ERROR_INVALID_PARAMETER`) for every kind, as `runtime/linux/`'s `JobRun` gives `EINVAL` for a kind it does not know, since a
+// build for Windows hands no call to the pool (S11).
+void JobRun(byte* job) {
+    raw {
+        *Ptr<long>(job + 16) = -87
+    }
+}
+
+// The jobs of the pool of threads for blocking calls done since the last look, in the order they were done, linked at 0, taken out
+// of the pool at the packet of its event, the flag of its registration cleared and the event drained first (`EventDrain`), so that
+// a job done after the look signals it again: null where none is done or the pool is not made.
+pub byte* PoolDone() {
+    mut byte* done = null
+    raw {
+        byte* at = Pool()
+        if at == null {
+            return null
+        }
+
+        *Ptr<int>(at + 192) = 0
+        EventDrain(long(*Ptr<int>(at + 160)))
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        done = *Ptr<byte*>(at + 144)
+        *Ptr<byte*>(at + 144) = null
+        *Ptr<byte*>(at + 176) = null
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+    }
+
+    return done
+}
 
 pub long JobUnmade() => -4102
 

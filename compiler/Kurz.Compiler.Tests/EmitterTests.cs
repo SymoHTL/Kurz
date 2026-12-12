@@ -709,6 +709,95 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(without.Libraries, flagged.Libraries);
     }
 
+    /// <summary>
+    /// The functions of the runtime of Windows, x64 and Arm64, that a program with a <c>spawn</c> emits, each body by its name, for the
+    /// tests of the poller and of the pool of blocking calls.
+    /// </summary>
+    private static IEnumerable<(Arch Arch, Func<string, string> Body)> WindowsBodies()
+    {
+        const string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n";
+        foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
+        {
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Windows, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
+            yield return (arch, function =>
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            });
+        }
+    }
+
+    /// <summary>The lines of <paramref name="body"/> that match <paramref name="lines"/> in their order, other lines between them.</summary>
+    private static void InOrder(Arch arch, string function, string body, params string[] lines) =>
+        Assert.True(Regex.IsMatch(body, string.Join(@"[^\n]*\n(?:[^\n]*\n)*?[^\n]*?", lines)), $"{arch}: `{function}` lacks, in this order, {string.Join(" / ", lines)}:\n{body}");
+
+    [Fact]
+    public void The_poller_of_windows_is_a_completion_port_per_thread_that_an_event_wakes_by_one_packet()
+    {
+        // section 6 (Q6b of issue 775, comment 7649853468, "Worker threads"; assumed there: the mechanism): the poller of a thread is a
+        // completion port of its own, made with one thread that runs its packets; an event is 1073741824 and its index in a table of
+        // 65536 the process installs once, by a compare-exchange; a signal swaps its count to 1 and posts one packet, its descriptor as
+        // the key and `EPOLLIN` as the count of bytes, only where the count was 0 and a port stands; an arming stores the thread's port
+        // and posts where the count stands, both sequentially consistent, so that of a signal and an arming that meet one posts; a drain
+        // sets the count to 0; the wait is `GetQueuedCompletionStatusEx`, not alertable, `WAIT_TIMEOUT` (258) giving 0, each entry's
+        // key at 0 and its count of bytes at 24 of its 32 bytes; the bound in milliseconds rounded up
+        foreach (var (arch, body) in WindowsBodies())
+        {
+            var made = body("EventNew");
+            InOrder(arch, "EventNew", made, @"cmpxchg ptr %[\w.]+, i64 0, i64 %[\w.]+ acq_rel acquire", @"atomicrmw add ptr %[\w.]+, i64 1 monotonic",
+                @"icmp sge i64 %[\w.]+, 65536", @"ret i64 -4\b", @"@llvm\.sadd\.with\.overflow\.i64\(i64 1073741824, i64 %");
+            InOrder(arch, "EventAt", body("EventAt"), @"@llvm\.ssub\.with\.overflow\.i64\(i64 %[\w.]+, i64 1073741824\)", @"icmp sge i64 %[\w.]+, 65536",
+                @"load atomic i64, ptr %[\w.]+ acquire", @"@llvm\.smul\.with\.overflow\.i64\(i64 %[\w.]+, i64 16\)");
+
+            var signal = body("EventSignal");
+            var swap = Regex.Match(signal, @"(%[\w.]+) = atomicrmw xchg ptr %[\w.]+, i64 1 seq_cst");
+            Assert.True(swap.Success, $"{arch}: `EventSignal` swaps no 1:\n{signal}");
+            InOrder(arch, "EventSignal", signal, $@"(%[\w.]+) = icmp eq i64 {Regex.Escape(swap.Groups[1].Value)}, 0", @"br i1 %[\w.]+, label %then",
+                @"load atomic i64, ptr %[\w.]+ seq_cst", @"icmp ne i64 %[\w.]+, 0", @"call i32 @PostQueuedCompletionStatus\(ptr %[\w.]+, i32 1, i64 %[\w.]+, ptr null\)");
+            Assert.Single(Regex.Matches(signal, "@PostQueuedCompletionStatus"));
+            Assert.Matches(@"store atomic i64 0, ptr %[\w.]+ seq_cst", body("EventDrain"));
+
+            var add = body("PollAdd");
+            InOrder(arch, "PollAdd", add, @"ret i64 -4099\b", @"call i64 @""?rt\.sys\.Port\b", @"store atomic i64 %[\w.]+, ptr %[\w.]+ seq_cst",
+                @"(%[\w.]+) = load atomic i64, ptr %[\w.]+ seq_cst", @"icmp ne i64 %[\w.]+, 0", @"call i32 @PostQueuedCompletionStatus\(ptr %[\w.]+, i32 1, i64 %[\w.]+, ptr null\)");
+            InOrder(arch, "Port", body("Port"), @"inttoptr i64 -1 to ptr", @"call ptr @CreateIoCompletionPort\(ptr %[\w.]+, ptr null, i64 0, i32 1\)");
+
+            var wait = body("PollWait");
+            InOrder(arch, "PollWait", wait, @"call i64 @""?rt\.sys\.Milliseconds\b", @"icmp sgt i64 %[\w.]+, 64",
+                @"call i32 @GetQueuedCompletionStatusEx\(ptr %[\w.]+, ptr %[\w.]+, i32 %[\w.]+, ptr %[\w.]+, i32 %[\w.]+, i32 0\)", @"icmp eq i32 %[\w.]+, 258", @"ret i64 0\b",
+                @"@llvm\.smul\.with\.overflow\.i64\(i64 %[\w.]+, i64 32\)", @"sext i32 24 to i64", @"load i32, ptr %");
+            InOrder(arch, "Milliseconds", body("Milliseconds"), @"sdiv i64 %[\w.]+, %[\w.]+", @"srem i64 %[\w.]+, %[\w.]+", @"icmp ne i64 %[\w.]+, 0",
+                @"@llvm\.sadd\.with\.overflow\.i64\(i64 %[\w.]+, i64 1\)", @"icmp sgt i64 %[\w.]+, 2147483647");
+        }
+    }
+
+    [Fact]
+    public void The_pool_of_blocking_calls_on_windows_runs_on_threads_of_2_mib_under_a_slim_lock_and_wakes_the_thread_that_handed_a_job()
+    {
+        // S10 (issue 661, as Tokio's blocking pool; section 6 for the mechanism, assumed there): a thread starts by `CreateThread` with
+        // 2 MiB reserved (`STACK_SIZE_PARAM_IS_A_RESERVATION`, 65536) where fewer than 512 run, an idle one woken where one waits; the
+        // queue stands under a slim reader/writer lock; an idle thread waits 10 seconds on the condition and ends at `ERROR_TIMEOUT`
+        // (1460); a job done goes to the box of the worker thread that handed it, a swap of its end, and that thread's event at 24 of
+        // the box is signalled, or among the jobs done, the pool's event at 160 signalled; a look at the jobs done clears the flag of the
+        // registration at 192 and drains the event before it takes them
+        foreach (var (arch, body) in WindowsBodies())
+        {
+            InOrder(arch, "Submit", body("Submit"), @"call void @AcquireSRWLockExclusive\(", @"call void @WakeConditionVariable\(", @"icmp slt i32 %[\w.]+, 512",
+                @"call void @ReleaseSRWLockExclusive\(");
+            Assert.Matches(@"call ptr @CreateThread\(ptr null, i64 2097152, ptr @""?rt\.sys\.PoolThread\b[^\n(]*, ptr %[\w.]+, i32 65536, ptr null\)", body("Started"));
+            var thread = body("PoolThread");
+            InOrder(arch, "PoolThread", thread, @"call void @""?rt\.sys\.JobRun\b", @"atomicrmw xchg ptr %[\w.]+, ptr %[\w.]+ acq_rel", @"sext i32 24 to i64",
+                @"call void @""?rt\.sys\.EventSignal\b", @"call void @AcquireSRWLockExclusive\(", @"sext i32 160 to i64", @"call void @""?rt\.sys\.EventSignal\b",
+                @"call i32 @SleepConditionVariableSRW\(ptr %[\w.]+, ptr %[\w.]+, i32 10000, i32 0\)", @"icmp eq i32 %[\w.]+, 1460", @"call void @ReleaseSRWLockExclusive\(");
+            InOrder(arch, "PoolDone", body("PoolDone"), @"sext i32 192 to i64", @"store i32 0, ptr %", @"call void @""?rt\.sys\.EventDrain\b",
+                @"call void @AcquireSRWLockExclusive\(");
+            Assert.Matches(@"store i64 -87, ptr %", body("JobRun"));
+        }
+    }
+
     [Fact]
     public void A_directory_s_creation_reads_st_mode_at_the_byte_of_its_architecture_s_struct_stat()
     {
