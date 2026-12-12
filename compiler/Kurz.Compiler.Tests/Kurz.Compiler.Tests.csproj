@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- xunit tests of the compiler. Every Kurz program a test reads is inline: the tree gate admits no
-       .kz file under compiler/, and the corpus under corpus/ is read where it lies. -->
+  <!-- xunit tests of the compiler. Every Kurz program a test reads is inline but the compiler written in
+       Kurz, which SelfHostTests reads from compiler/kz/: the tree gate admits no other .kz file under
+       compiler/, and the corpus under corpus/ is read where it lies. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>

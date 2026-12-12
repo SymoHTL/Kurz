@@ -72,7 +72,8 @@ FLOOR = 5
 # holds the runtime's Kurz, .kz files in its directories, which the build of the compiler embeds (design record,
 # section 2, round 20), and std/ the standard library's (the owner, 2026-10-24, "A std/ directory now"), .kz
 # files at any depth, as the build embeds std/**/*.kz, where the compiler says not supported to a place it does
-# not read.
+# not read. compiler/kz/ holds the compiler written in Kurz, .kz files in that one directory (the owner, 2026-12-03,
+# issue 763, SH1 "Under compiler/"); a .kz file anywhere else under compiler/ is refused.
 ALLOWED = [
     r"CLAUDE\.md", r"INDEX\.md", r"README\.md", r"LICENSE(?:\.md)?", r"kurz-design\.md",
     r"\.gitattributes", r"\.gitignore",
@@ -81,12 +82,14 @@ ALLOWED = [
     r"std/(?:[^/]+/)*[^/]+\.kz",
     r"tools/(?:[^/]+/)*[^/]+\.(?:py|json|txt)",
     r"compiler/(?:(?!(?i:bin|obj)/|\.)[^/]+/)*(?:[^/]+\.(?:cs|csproj|sln|props|targets|json|md)|\.editorconfig)",
+    r"compiler/kz/[^/]+\.kz",
     r"compiler/NuGet\.config", r"ci/Dockerfile",
     r"\.review/[^/]+\.yaml", r"\.github/workflows/[^/]+\.yml", r"\.githooks/pre-push",
     r"\.claude/settings\.json", r"\.claude/skills/[^/]+/SKILL\.md",
 ]
 HOLDS = ("this tree holds the design record, the reference, the corpus, the knowledge store, the quality tools, "
          "the compiler's source, project and text files under compiler/ (outside bin/, obj/ and dot-directories), "
+         "the compiler written in Kurz, .kz files in compiler/kz/, "
          "the runtime's .kz files in the directories of runtime/, the standard library's .kz files under std/, "
          "the CI image's ci/Dockerfile and the repository's own readme, licence, git, session and skill files; the list is ALLOWED in tools/tree_gate.py (CLAUDE.md)")
 
@@ -322,6 +325,11 @@ def cases_in(base):
     cases.append(("floor: four files are below the gate's own floor", any("floor" in e for e in scan(four)), scan(four)))
     expect("a source file outside compiler/ is refused", {**ok_files, "Program.cs": b"class P {}\n"}, "Program.cs: not allowed")
     expect("compiler source under compiler/ is allowed", {**ok_files, "compiler/Kurz.Compiler/Lexer.cs": b"class L {}\n"}, None)
+    expect("a Kurz file of the compiler in compiler/kz/ is allowed", {**ok_files, "compiler/kz/compiler.kz": b"x = 1\n"}, None)
+    expect("a Kurz file under compiler/ outside compiler/kz/ is refused",
+           {**ok_files, "compiler/Kurz.Compiler/lexer.kz": b"x = 1\n"}, "lexer.kz: not allowed")
+    expect("a Kurz file in a directory below compiler/kz/ is refused",
+           {**ok_files, "compiler/kz/parts/lexer.kz": b"x = 1\n"}, "lexer.kz: not allowed")
     expect("a build output under compiler/ is refused",
            {**ok_files, "compiler/Kurz.Compiler/bin/Debug/Kurz.dll": b"MZ\n"}, "Kurz.dll: not allowed")
     expect("a build output with an admitted extension under compiler/ is refused",

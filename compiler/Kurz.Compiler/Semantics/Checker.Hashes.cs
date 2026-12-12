@@ -7,7 +7,9 @@ public sealed partial class Checker
     // ---- hashes (chapter 14) -----------------------------------------------------------------------
 
     /// <summary>The names of the hashes' types and functions, which every file sees (H1 to H4).</summary>
-    private static bool IsHashName(string name) => name is "Sha256" or "Md5" or "Crc32" or "Hmac" or "Hex" or "FixedTime";
+    private static bool IsHashName(string name) => HashNames.Contains(name);
+
+    private static readonly string[] HashNames = ["Sha256", "Md5", "Crc32", "Hmac", "Hex", "FixedTime"];
 
     /// <summary>The hasher a type's name names (H3), or null.</summary>
     private static Hasher? HasherOf(string name) => name switch

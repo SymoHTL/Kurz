@@ -1,8 +1,8 @@
 name: compiler-arm
 
-# The tests of the actors' stacks and of `naked` functions on 64-bit Arm, run natively on the
-# forge's hosted Arm runner (design record, section 2), where the switch of a thread to an actor's
-# stack runs on the machine it is written for; the gates job runs every test on x86-64. Facts of
+# The tests of the actors' stacks, of `naked` functions and of the compiler written in Kurz
+# (SelfHostTests) on 64-bit Arm, run natively on the forge's hosted Arm runner (design record,
+# section 2), where the switch of a thread to an actor's stack runs on the machine it is written for; the gates job runs every test on x86-64. Facts of
 # this file are pinned by tools/lint_ci.py. The job is not a required check of the ruleset: a red
 # run here holds no merge (HAZARD #30, as for compiler-windows). No image serves this job, so it
 # installs the LLVM release the compiler pins on every run, from a cache of LLVM's archive for Linux
@@ -50,5 +50,5 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68  # v6.0.0
         with:
           global-json-file: compiler/global.json
-      - name: Build and test the actors and naked functions on Arm
+      - name: Build and test the actors, naked functions and the compiler written in Kurz on Arm
         run: python3 tools/compiler_gate.py --arm

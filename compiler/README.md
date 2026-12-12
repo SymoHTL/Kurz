@@ -21,9 +21,11 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
   makes the places `run` and `exec` build and run a program in, and is the command (the section
   "The command" below).
 - `Kurz/`: the command `kurz`, one line over `Build/Command.cs`.
+- `kz/`: the compiler written in Kurz, its stage 1 (the section "The compiler written in Kurz").
 - `Kurz.Compiler.Tests/`: xunit tests. Every program the lexer, parser and checker tests read
   stands inline in the test, and the corpus suite reads the cases where they lie, under `corpus/`:
-  the tree gate admits no `.kz` file under `compiler/`. That suite runs every corpus case through
+  the tree gate admits no `.kz` file under `compiler/` but the files of the compiler written in
+  Kurz, in `compiler/kz/` alone. That suite runs every corpus case through
   the front end, and every case the front end reads clean through the checker, and checks that
   the errors each reports are exactly the ones the case's header expects of it, the checker taking
   the grants of the case's `// allow:` line as a project file would give them (R7); a case that
@@ -44,7 +46,8 @@ corpus under `corpus/` is what it is measured against. This directory holds a .N
   them (`EmitterTests`), and an eighth those of data values and unions, with the width of a tag and
   the copy of a block before a write (`DataTests`); a ninth makes and removes the places of `run`
   and `exec` under a directory of its own (`PlaceTests`); a tenth runs the suites' probe, below, on
-  programs it writes (`ProbeTests`).
+  programs it writes (`ProbeTests`); an eleventh holds the compiler written in Kurz to this one (`SelfHostTests`, the section
+  "The compiler written in Kurz").
 
 ## Building and testing
 
@@ -325,6 +328,21 @@ The total is the sum of the rows as written. Under the flag clang is called twic
 place, which goes with it, then the link; without it the build makes its one call. A build that fails writes its error and
 no time, and a write of the times that fails is ignored. `CommandTests` holds each of these.
 
+`kurz runtime-ir [--release] -o <file.ll>` writes to the file the IR of the runtime of the machine's target and of `std/` that a
+test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
+Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
+"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of four lines,
+which reaches the print of a number and of a text, the raise of an exception and the comparison of two strings, without the
+definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first four lines name the build,
+`; build: test` or `; build: release`, the path of the clang of the pinned major the command found, `; clang: <path>`, the
+options the command's own build gives that clang beside its input and its output, `; options: -O0 -g -lgcc_s -lm` for a test
+build on Linux, and the names every file sees, which a file's own function cannot take (V9, W1), `; names: Arm AtomicBool ...`,
+so that stage 1 builds with that clang and those options and finds a function of one of those names `redeclared`. The runtime's functions keep their names, which carry
+the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
+where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
+a directory` where the output is a directory, and with `error: the IR cannot be written` where the file cannot be written; each
+failure exits with 1. `CommandTests` holds each of these.
+
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
@@ -332,6 +350,7 @@ Any other command line gets the usage on standard error and the exit code 1:
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
            kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
+           kurz runtime-ir [--release] -o <file.ll>
            run and exec pass the words after -- to the program
 
 ### Readings the record leaves open to the command
@@ -394,6 +413,76 @@ ask about it.
   each sequence that is not, where `cargo run` passes the bytes as they are; a program `build` made
   and started on its own gets them as they are, which `ProcessTests` holds (S13, S14). Held only by
   reading: .NET gives no way to pass bytes that are not a string.
+
+## The compiler written in Kurz
+
+`kz/compiler.kz` is stage 1 of the compiler written in Kurz, one file, since the checker reads no program of more than one
+file, which this compiler builds (design record, section 2: the owner, 2026-12-03 and 2026-12-11, issue 763):
+
+    kurz build compiler/kz/compiler.kz -o stage1
+    kurz runtime-ir -o runtime.ll
+    stage1 build hello.kz --runtime runtime.ll -o hello
+
+Any other command line gets the usage on standard error and the exit code 1:
+
+    usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>
+           stage1 check --runtime <runtime.ll> <file.kz>...
+
+`build` reads the file, checks it and writes its IR, joins that IR to the IR of `--runtime`, which `kurz runtime-ir` wrote for
+the same build, `--release` for a release build, and hands the whole to the clang that file's `; clang:` line names, on its
+standard input, with the options of its `; options:` line, as `kurz build` hands its IR to clang. It exits with 0 where it built
+the program; with 1 and one line on standard error, the first problem it met, where it refuses the program; and with 1 and the
+lines `error:`, `note:` and `help:` where the source or the runtime's IR cannot be read, where that IR is not in the form
+`kurz runtime-ir` writes or is of the other build, where the output is the source, where clang cannot be started and where clang
+refuses the program, with clang's lines under `note:`. `check` reads each file as `build` does and builds nothing
+*(assumed: the command)*: it writes the line of each file it stops at, and exits with 0 where it read every file clean, else 1.
+
+The line of a refusal is in the C# compiler's form: `file:line: id: message` for an error and `file:line: not supported: text`
+for a construct stage 1 does not read, the ids and the lines the C# compiler's and the words of the messages stage 1's own, with
+no `help:` line (the owner, 2026-12-11, Q2 (a)).
+
+It reads the print of an `int`, a `long`, a `bool` and a `string`; declarations, inferred, typed and `mut`, and assignments; `+`,
+`-`, `*`, `/`, `%` and a unary `-` on `int` and `long`, whose overflow a test build raises as `overflow` at the operator's line and
+a release build wraps, and whose division by zero raises `divide-by-zero`, as the C# compiler emits them; `==`, `!=`, `<`, `<=`,
+`>`, `>=`, `&&`, `||` and `!`, `==` and `!=` on a `bool` and a `string` too; `if` and `else`, `while`, `break`, `continue` and
+`for` over a range, `a..b` or `a..<b`, whose end before its start raises `reversed-range-at-run-time`; functions of `void`,
+`int`, `long`, `bool` and `string`, with parameters of those types and a block or `=>`, and their calls; the literals of those
+types, a string's escapes `\n`, `\t`, `\"` and `\\`, and comments. In that subset it finds `syntax`, `semicolon`,
+`braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch` and `break-outside-loop`, `redeclared` for a
+function named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9, W1). To every
+other construct and every other error, `unused-variable`, `constant-overflow`, `constant-divide-by-zero`, `missing-return` and
+`narrowing-conversion` among them, it says `not supported`, at the line where it stops, and never an error id the C# compiler
+does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
+past them.
+
+Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of
+their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
+the overflow intrinsics it calls where the IR declares none. Its own functions take the C# compiler's symbols, `f.`, the name and
+the line of the declaration, and a test build gives each instruction the line of its statement in the line tables, so that a
+stack overflow names the line the C# compiler's program names.
+
+`SelfHostTests`, in `compiler-tests`, builds stage 1 once, writes the runtime's IR of both builds with `kurz runtime-ir`, runs
+stage 1's own `test` blocks under `kurz test`, and reads every corpus case but those run as tests with stage 1's `check` and
+with this compiler's front end and checker. Where stage 1 reads a case, its verdict, an error's id and line or a program that
+builds, equals the C# compiler's and the header's: every case that expects an error so, and then, in the order of their paths,
+as many cases of a run as `SelfHostTests.Budget`, 60 seconds *(assumed: the value)*, lets stage 1 build and run (Q3), each in the
+build its header names, held to its header's output, exit code and error line with the trace of the calls off, to which
+`RunTests` holds the C# compiler's program in the same run, and in the other build, held to the C# compiler's program of that
+build, built from the same file, their output, exit code and error line equal (Q8, both builds compared). The budget goes to the
+build each header names, for every case, and then to the other build, the first case of each built whatever the clock says, so
+that where it runs short a case keeps the build its header names alone, the test build where its header names none *(assumed: the
+order, and so the reading of "the test build alone where Q3 needs it")*. A case that expects a `stack-overflow` keeps the build its
+header names alone, since a release build need not keep its recursion as calls (`stack-overflow` in `reference/12-errors.md`) and
+both compilers' programs of it can run to the limit of a run *(assumed)*. A difference is red with the case, both verdicts, the first line that differs and how many lines
+each has (Q5). The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the
+`gates` job runs in, and 64-bit Arm's that count too, since stage 1's check of a case reads no machine *(assumed)*, which the job
+`compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows
+this compiler refuses stage 1, whose command reads the command line, which the runtime of Windows does not give (S11): there the gate
+holds that refusal, its one line, and no case, its floor 0, and a stage 1 that builds on Windows fails it, so that Windows's floor is
+measured then *(assumed: the gate on Windows, where Q1's "Floor per system" meets a runtime with no command line)*. The constructs stage 1 does not
+read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
+clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
+construct they do not read in one form (Q2 (a)). Stage 2, stage 1 built by itself, is not built here (Q4).
 
 ## The runtime
 
