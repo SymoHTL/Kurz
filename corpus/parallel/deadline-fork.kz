@@ -5,6 +5,7 @@
 // | child at the fork CallTimeout
 // | parent at the fork ran on
 // allow: raw native
+// system: linux
 // threads: 1
 // rules: Z15
 

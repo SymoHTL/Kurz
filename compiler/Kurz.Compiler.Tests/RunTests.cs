@@ -365,8 +365,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// </summary>
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
-    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on files and sockets, the calls on processes, the log calls, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 978 : 1125;
+    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows' and a <c>fork</c>'s, nor build the calls on files and sockets, the calls on processes, the log calls, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 977 : 1125;
 
     /// <summary>The cases of the calls on files and sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11).</summary>
     private static readonly string[] FileCases =
@@ -445,6 +445,14 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
 
     /// <summary>Whether the case is built and not run on a machine whose system the <c>system:</c> line calls <paramref name="host"/>: on every system but the one it names, one the line has no name for, null, among them (chapter 0).</summary>
     private static bool NotRun(CaseHeader header, string? host) => header.RunsOn is { } system && system != host;
+
+    /// <summary>
+    /// Whether the case is linked on a machine whose system the <c>system:</c> line calls <paramref name="host"/>: where it runs there, and
+    /// where it does not, but for a case whose <c>allow:</c> line takes <c>native</c>, whose <c>extern "C"</c> functions are those of the C
+    /// library of the system it names, which the linker of another system does not find, as <c>fork</c> on Windows: such a case is laid out
+    /// there and not linked (chapter 0).
+    /// </summary>
+    private static bool Linked(CaseHeader header, string? host) => !NotRun(header, host) || !header.Grants.Contains("native");
 
     /// <summary>This machine's system as a <c>system:</c> line names it, null where the line has no name for it (chapter 0).</summary>
     private static string? Host => OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : null;
@@ -636,6 +644,11 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         {
             var refused = Assert.Throws<AsmRefusedException>(() => toolchain.Build(program, name)); // the build's error (CorpusTests.BuildIds)
             Assert.Equal([(header.ErrorId!, header.ErrorLine)], refused.Refused.Select(d => (d.Id, d.Line)).ToList());
+            return;
+        }
+
+        if (!Linked(header, Host))
+        {
             return;
         }
 
@@ -886,6 +899,13 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.True(NotRun(header with { RunsOn = there }));
             Assert.False(NotRun(header with { RunsOn = null }));
             Assert.True(NotRun(header, null)); // a machine of a system the line has no name for runs no case that names one
+            Assert.True(Linked(header, there));
         }
+
+        // a case of `native` whose line names Linux calls `fork` and `waitpid` of Linux's C library, which the linker of Windows does not
+        // find: laid out there and not linked, and linked and run on Linux
+        var fork = Header("parallel/deadline-fork.kz");
+        Assert.Equal(("linux", true), (fork.RunsOn, fork.Grants.Contains("native")));
+        Assert.Equal((true, false), (Linked(fork, "linux"), Linked(fork, "windows")));
     }
 }

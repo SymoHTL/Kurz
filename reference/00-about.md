@@ -90,7 +90,9 @@ input; its `// allow:` line gives it the grants a
 corpus takes no grant from it *(assumed: as §3 marks it)*. Its `// system:` line, after its `// allow:`
 line where it has one and before its `// rules:` line, names the one system it runs on, `linux` or
 `windows`: on every system but the one it names, the runner builds it and does not run it *(assumed, §3:
-the fix of T10 of the reading of issue 39, comment 6926929175)*.
+the fix of T10 of the reading of issue 39, comment 6926929175)*, and a case whose `allow:` line takes
+`native`, whose `extern "C"` functions are those of the C library of the system it names, it lays out
+there and does not link *(assumed, §3: the linker of another system does not find those functions)*.
 A case that runs its program's tests under `kurz test` in place of the program carries the line `// command: test`, after
 its `// build:` line where it has one and before its `// allow:` line, and takes no other command (Y2; §2, assumed there: the
 corpus line of issue 586, comment 6993110710); the runner runs it with the seed 0, so that its lines are the same on every run,

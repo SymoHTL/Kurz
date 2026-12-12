@@ -1675,9 +1675,7 @@ public sealed partial class Emitter
     /// <summary>
     /// S13: the program's arguments from the one at <paramref name="skip"/> on, a list the caller holds a count of. One that is not UTF-8,
     /// on Windows one whose UTF-16 holds a surrogate that is not one of a pair, raises <c>invalid-argument</c> at <paramref name="line"/>,
-    /// or, where the line is 0, before the first statement, ends the process with no place; where the runtime gives less than 0, the
-    /// runtime of Windows, whose system could not split the command line, the process ends as an allocation the system refused does,
-    /// with the bytes that result counts (O11).
+    /// or, where the line is 0, before the first statement, ends the process with no place.
     /// </summary>
     private string EmitArguments(int skip, int line)
     {
@@ -1688,13 +1686,6 @@ public sealed partial class Emitter
         var ok = fn.Label("args");
         fn.CondBranch(fn.Value($"icmp ne i32 {refused}, 0"), bad, ok);
         fn.Block(bad);
-        var unsplit = fn.Label("args.unsplit");
-        var invalid = fn.Label("args.invalid");
-        fn.CondBranch(fn.Value($"icmp slt i32 {refused}, 0"), unsplit, invalid);
-        fn.Block(unsplit);
-        fn.Emit($"call void {RuntimeFunction("AllocationFailed")}(i64 {fn.Value($"sext i32 {fn.Value($"sub i32 0, {refused}")} to i64")})");
-        fn.Unreachable();
-        fn.Block(invalid);
         if (line > 0)
         {
             Raise("invalid-argument", line);

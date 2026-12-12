@@ -769,12 +769,13 @@ variable that is not set, as Rust's `var_os` gives none for them, and 2 for a va
 byte 88 of `struct stat`, -4096, `InvalidData`, for a time the 64 bits of a `timestamp` do not hold
 (T24). `common/`'s `InvalidArgument` writes `error: invalid-argument` and ends the process with 1,
 with no place, as `random-failed` ends it. The Windows file's `Arguments` splits the command line
-`GetCommandLineW` gives by `CommandLineToArgvW`, the system's own split, which stands in `shell32`, so
-that a program that reads its arguments loads that library, and puts each word's UTF-16 in UTF-8
-(`Utf8`), giving the number of the first word that holds a surrogate that is not one of a pair, as for
-a word that is not UTF-8 *(assumed, S13)*, and, where the system does not split the line, the bytes of
-the line's UTF-16 and its end less than 0, which the emitted code ends the process with as
-`allocation-failed` *(assumed, O11)*; its `Variable` reads the block `GetEnvironmentStringsW` gives,
+`GetCommandLineW` gives by the rules of Microsoft's C runtime, as Rust's standard library splits it
+there, the first word by the rule of the program's name, an empty line giving the path
+`GetModuleFileNameW` names (section 12, the owner, 2026-12-12, pull request 776, comment 7651550433,
+Q1), each word's units in a list, whose growth the system refuses ends the process with
+`allocation-failed` as every such growth does (Q3), and puts each word's UTF-16 in UTF-8 (`Added`,
+`Utf8`), giving the number of the first word that holds a surrogate that is not one of a pair, as for
+a word that is not UTF-8 (Q2); its `Variable` reads the block `GetEnvironmentStringsW` gives,
 the name compared with case, as on Linux (section 12, the owner, 2026-12-12), and gives the first
 entry of that name; its `Now` reads `GetSystemTimePreciseAsFileTime`, and its `MonotonicNow`
 `QueryPerformanceCounter` over `QueryPerformanceFrequency`, as Rust's `Instant` does there.
@@ -1835,8 +1836,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   slot of `kz.main`, the list `Arguments` fills from the second argument on before the first
   statement of a top-level code that names `args`, and `Environment.Args()` the list from the first
   on at its call; a number over 0 calls `InvalidArgument` for `args` and raises
-  `invalid-argument` at the call for `Environment.Args()`, and one under 0 calls `AllocationFailed`
-  with its bytes. `Environment.Variable` copies its name as
+  `invalid-argument` at the call for `Environment.Args()`. `Environment.Variable` copies its name as
   `CPath` does, a name with a NUL byte giving `NotPresent` without a call, and makes the value or the
   `EnvError` of `Variable`'s answer, whose text is the words of its kind and its name (S14);
   `timestamp.Now` calls `Now` and ends the program with `allocation-failed` of the page's 4096 bytes
@@ -2668,7 +2668,9 @@ checker says `not supported` to are held by the checker's theory and not built. 
 stack overflow is built on Linux and not on Windows, where a stack overflow
 ends the program as the system ends it and not with its error line (section 6), so there
 `outcomes/stack-overflow.kz` and `actors/crash-overflow-restarts.kz`, whose `system:` line names Linux,
-are built and not run (chapter 0). On Windows the
+are built and not run (chapter 0). `parallel/deadline-fork.kz`, whose `system:` line names Linux too and
+whose `allow:` line takes `native`, calls `fork` and `waitpid` of Linux's C library, which the linker of
+Windows does not find, so that there it is laid out and not linked (`RunTests.Linked`). On Windows the
 runtime's `Start` sets the guarantee of the main thread's stack, the room the system keeps on it for
 the handling of its overflow, to 0x5000 bytes, 20 KiB of the 1 MiB the linker reserves for it, as
 Rust's standard library does at its start, and a program whose request the system refuses carries on
