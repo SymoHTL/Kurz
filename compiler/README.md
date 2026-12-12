@@ -766,9 +766,9 @@ as Rust's `futex_wake` does (Rust's operations as `library/std/src/sys/sync/fute
 `BytesReserve`, `BytesPiece`, `BytesEnd` and `BytesAdded`, and `ListClear` (S3, S6, M9), and the
 block of a map, its growth and the hash of its keys (M9, below).
 
-The Windows file gives the calls on files and directories by the same names, over kernel32, each made on the thread that calls
-it, handing none to a pool of threads for blocking calls (S10, S11), but for the read and the write of a descriptor, which it
-gives as `ReadHandle` and `WriteHandle`, since it imports kernel32's `ReadFile` and `WriteFile` and no function of its own may take
+The Windows file gives the calls on files and directories over kernel32, each made on the thread that calls it, handing none
+to a pool of threads for blocking calls (S10, S11). It gives them by the same names as the Linux file, but for the read and the
+write of a descriptor, which it gives as `ReadHandle` and `WriteHandle`, since it imports kernel32's `ReadFile` and `WriteFile` and no function of its own may take
 a name a C declaration of its package has (R16): the emitter's `SysFunction` reaches them by Linux's names, `WindowsNames` the one
 map of the two. A descriptor is the low 32 bits of the file's `HANDLE`, read back sign-extended, and 0, 1 and 2 are standard
 input's, output's and error's (`HandleOf`, `GetStdHandle`). A path goes to the system as Rust 1.82's `maybe_verbatim` gives it,
