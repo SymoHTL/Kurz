@@ -83,9 +83,8 @@ public sealed class HttpRequestTests(Toolchain toolchain) : IClassFixture<Toolch
         var compilation = Compile(text, WithStatus.Value);
         if (Builder.HostTarget == Target.Windows)
         {
-            // the program's own call on a socket, line 2
-            Assert.Null(compilation.Program);
-            Assert.Equal((2, Emitter.NotOnWindows), (Assert.Single(compilation.Diagnostics.Items).Line, Assert.Single(compilation.Diagnostics.Items).Message));
+            // S11: the program's calls on a socket, which a build for Windows lays out (comment 7659105967); its run is Linux's
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
             return;
         }
 
@@ -96,10 +95,10 @@ public sealed class HttpRequestTests(Toolchain toolchain) : IClassFixture<Toolch
     }
 
     [Fact]
-    public void A_build_for_windows_says_not_supported_at_the_line_of_the_program_whose_call_reaches_a_socket_through_std()
+    public void A_build_for_windows_lays_out_a_program_whose_call_reaches_a_socket_through_std()
     {
-        // S11 with W5: `HttpRequest.Read` is std/'s, and its read of the socket lies calls deep in std/; the refusal names the line of
-        // the program that called it, not a line of std/, and not none
+        // S11 with W5 (the owner, 2026-12-12, issue 775, comment 7659105967): `HttpRequest.Read` is std/'s, and its read of the socket
+        // lies calls deep in std/, which a build for Windows lays out through the calls of Winsock
         const string text = """
             print(1)
             void | IoError | HttpError Show(TcpStream s) {
@@ -115,12 +114,10 @@ public sealed class HttpRequestTests(Toolchain toolchain) : IClassFixture<Toolch
                 }
             }
             """;
-        var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
-        Assert.Null(refused.Program);
-        var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((3, Emitter.NotOnWindows), (diagnostic.Line, diagnostic.Message));
-        Assert.StartsWith("program.kz:3: not supported: a call on a socket", diagnostic.At("program.kz"), StringComparison.Ordinal);
-        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+        var windows = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
+        Assert.Contains("@WSARecv(", windows.Program.Ir, StringComparison.Ordinal);
+        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program);
     }
 
     [Fact]

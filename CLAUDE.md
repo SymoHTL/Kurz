@@ -508,7 +508,7 @@ Gate: review rule "rules for sessions".
   on: the mutation that kept the line before the lambda passed twice where that line was the lambda's own
   ([knowledge/a-queued-function-carries-the-line-that-queued-it.md](knowledge/a-queued-function-carries-the-line-that-queued-it.md)).
   Gate: `compiler-tests`
-  (`HttpResponseTests.A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_reaches_a_socket`)
+  (`HttpResponseTests.A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_reaches_standard_input`)
   for the three queues; another queue: review rule "compiler"; the line a test's target stands on alone: `judgment step`.
 
 - **A read of a block an actor's end frees names what keeps it, on one thread too.** The runtime frees the

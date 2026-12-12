@@ -17,14 +17,11 @@ namespace Kurz.Compiler.Emit;
 /// <c>Drop</c> of a <c>File</c> ignores it, lets go of the path, frees the buffer and the block (S5; the owner, 2026-10-29, "At the last count, as Rust
 /// Drop"). A call on a file calls the runtime of its target, whose result is a number of 0 or more or a failure below 0, which the runtime's
 /// <c>ErrorKind</c> and <c>ErrorCode</c> read into an <c>IoError</c> with the path the call was about (S1); the runtime of Windows gives the
-/// same functions for files and directories, its failure the code of Windows below 0 (the owner, 2026-12-12, issue 775, comment 7649853468,
-/// Q5, "Same kinds, Windows code"), and none for a socket, at whose call a build for Windows says <c>not supported</c> (S11).
+/// same functions for files, directories and sockets, its failure the code of Windows below 0 (the owner, 2026-12-12, issue 775, comment
+/// 7649853468, Q5, "Same kinds, Windows code"; for sockets comment 7659105967).
 /// </summary>
 public sealed partial class Emitter
 {
-    /// <summary>What a build for Windows says <c>not supported</c> with at a call on a socket (S11).</summary>
-    internal const string NotOnWindows = "a call on a socket, which the runtime of Windows does not give (S11)";
-
     /// <summary>What a build for Windows says <c>not supported</c> with at a call on <c>Stdin</c> (S11, S22).</summary>
     internal const string StdinNotOnWindows = "standard input, `Stdin`, which the runtime of Windows does not give (S11, S22)";
 
@@ -142,27 +139,12 @@ public sealed partial class Emitter
     /// </summary>
     private static readonly Dictionary<string, string> WindowsNames = new(StringComparer.Ordinal) { ["ReadFile"] = "ReadHandle", ["WriteFile"] = "WriteHandle" };
 
-    /// <summary>
-    /// S9, S11: whether the call is one on a socket, which a build for Windows says <c>not supported</c> to: a listener's or a stream's
-    /// own call, or a read, a fill, a consume, a seek, a write or a close of a listener or a stream.
-    /// </summary>
-    private bool OnSocket(CallExpression c, CallInfo info) =>
-        info.Kind is CallKind.TcpBind or CallKind.TcpConnect or CallKind.TcpAccept or CallKind.TcpSetReadTimeout or CallKind.TcpSetWriteTimeout
-            or CallKind.TcpSetAcceptTimeout or CallKind.TcpShutdownWrite or CallKind.TcpSetNoDelay or CallKind.TcpWriteWithin
-        || (info.Kind is CallKind.FileRead or CallKind.FileFill or CallKind.FileConsume or CallKind.FileSeek or CallKind.FileWrite or CallKind.FileClose
-            && TypeOf(((MemberAccess)Unwrap(c.Callee)).Target) is HandleType { Kind: Handle.TcpStream or Handle.TcpListener });
-
     /// <summary>Whether the data type is <c>IoError</c>, which no file can declare beside the one every file sees (S1, V9).</summary>
     private static bool IsIoError(KurzType type) => type is DataType { Symbol.Name: "IoError" };
 
     /// <summary>S2 to S9: a call on a path, an address, a file or a socket, whose result is its success or the case <c>IoError</c>.</summary>
     private string EmitFileCall(CallExpression c, CallInfo info)
     {
-        if (target == Target.Windows && OnSocket(c, info))
-        {
-            throw Unsupported(c.Line, NotOnWindows);
-        }
-
         var union = (UnionType)Sub(info.Result);
         var outcome = new FileOutcome(union, (DataType)union.Cases.Single(IsIoError), fn.Alloca(Ir(union), "io"), fn.Label("io.done"), CutSlot());
         if (info.Kind is CallKind.FileRead or CallKind.FileFill or CallKind.FileConsume or CallKind.FileSeek or CallKind.FileWrite or CallKind.FileClose or CallKind.TcpAccept or CallKind.TcpSetReadTimeout or CallKind.TcpSetWriteTimeout or CallKind.TcpSetAcceptTimeout
