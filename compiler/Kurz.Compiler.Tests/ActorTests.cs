@@ -34,8 +34,8 @@ namespace Kurz.Compiler.Tests;
 /// an actor, its order among the supervisor's messages, the state it reads, its three decisions, a throw in it, the type's block, the
 /// thrown value's copy, the variables it takes after the spawn's arguments, a thrown <c>null</c>, the runtime's error, an overflow, the
 /// blocks dropped, and memory over 10,000 crashes it restarts. Each program runs with <c>KURZ_THREADS</c> set to 1, which runs that one
-/// thread (U35), since a program built for Linux where it is not set runs on as many worker threads as the cores (section 6, Q4 of
-/// comment 6946532526), a build for Windows running every actor on the main thread (U35),
+/// thread (U35), since a program built for Linux or for Windows where it is not set runs on as many worker threads as the cores
+/// (section 6, Q4 of comment 6946532526; for Windows, Q6b of issue 775, comment 7649853468),
 /// whose order and heaps these expectations do not follow, as a corpus case marked <c>// threads: 1</c> runs on one thread. The class
 /// departs from the owner's answer that a test sets it only where it follows one thread's order or counts heaps (2026-11-27, #519,
 /// comment 7215317481, Q1 of comment 7207859311) and sets it on every program, since issue 673 holds the run of the class on the cores,
@@ -3086,11 +3086,6 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(["1"], on.Output);
         var line = Assert.Single(Toolchain.Lines(on.Error));
         Assert.Matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z Error Shop\\{chain=[0-9a-f]{32}\\}: Kurz\\.Actor: Shop#1 crashed: thrown \"no \\\\\"stock\\\\\"\" at program\\.kz:3$", line);
-        if (!OperatingSystem.IsLinux())
-        {
-            return; // the filter is read on Linux alone (P4)
-        }
-
         var off = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_LOG"] = "Kurz.Actor=None", ["KURZ_THREADS"] = "1" });
         Assert.Equal((0, "1\n", ""), (off.Code, off.Output, off.Error));
     }
@@ -7739,7 +7734,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void The_words_of_a_tests_crash_stand_under_its_line_whatever_the_filter_of_the_log()
     {
         // Q3, F1, F3, P4: the crash of a test's own actor writes no log line, and its words stand under its `FAILED` line with the log of
-        // `Kurz.Actor` off too; the other test spawns, so that the program reads `KURZ_LOG` (P5), which it reads on Linux alone
+        // `Kurz.Actor` off too; the other test spawns, so that the program reads `KURZ_LOG` (P5)
         const string text = """
             actor Pinger {
                 pub int Ping() => 1
@@ -7760,11 +7755,6 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var executable = toolchain.Build(compilation.Program, "test-words-log-off");
         string[] lines = ["1", "test \"spawns\" ... ok", "test \"throws\" ... FAILED (seed 0)", "    thrown \"down\" at program.kz:11", "2 tests: 1 passed, 1 failed"];
         Ran(Toolchain.Run(executable, "0", "1"), 1, lines, "");
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         var off = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_LOG"] = "Kurz.Actor=None", ["KURZ_THREADS"] = "1" });
         Assert.Equal((1, string.Join("\n", lines) + "\n", ""), (off.Code, off.Output, off.Error));
     }

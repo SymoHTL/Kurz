@@ -3738,8 +3738,9 @@ it for Windows"), the command line, the environment and both clocks, `args`, `En
 `Environment.Variable`, `timestamp.Now`, `instant.Now` and `t.Elapsed` (S13 to S15, S25; §12, the
 owner, 2026-12-12, comment 7649781445), and `Environment.Sleep` (S28). In a build for Windows a call on
 a file or a socket, `File.Modified` among them, is `not supported`, and the runtime of Windows gives
-none of these calls (§12), and so are a `Command`'s calls and `Stdin` (S17 to S22; §12, assumed), and
-a log call (P6; §12): a limit of this build of the runtime of Windows. A build for any other target whose runtime lacks them says `not supported` at the
+none of these calls (§12), and so are a `Command`'s calls and `Stdin` (S17 to S22; §12, assumed): a
+limit of this build of the runtime of Windows. A build for Windows writes a log call's line as a build
+for Linux does (P6; §12, the owner, 2026-12-12, comment 7649781445). A build for any other target whose runtime lacks them says `not supported` at the
 call as well, as the record says of a call of the program that reaches a function a target's runtime
 lacks (§2, §12, the owner, 2026-10-30).
 
@@ -5062,12 +5063,14 @@ whole time.)* A sleep under a `within` block or a message's chain deadline ends 
 comes first and raises `call-timeout` at its line, which stops a statement of a `parallel` block as Z15
 says (§6, §12, the owner, 2026-12-11, issue 750, comment 7624109333, Q1, "call-timeout, stopped", and Q2,
 "Every within"; U38), the one raise of the call. A build for Windows builds it, as it builds `instant.Now` (S11, S25; §12,
-the owner, 2026-12-12, issue 775, comment 7649781445): its runtime sleeps by `SleepEx`, which takes whole milliseconds, so
-that a wait there ends at the system's resolution, about 15.6 ms by default (§12, the owner, 2026-12-12, issue 775, comment
-7649853468, Q6a, "System default (Recommended)"); the option that answer adds, the finer resolution from the program's
-start, is a limit of this build, which does not build it *(assumed, §12: the time put in whole milliseconds rounded up, and
-a wait longer than 4294967294 milliseconds, the most one call of `SleepEx` waits short of its value of no end, made of
-several calls; the build's reading)*.
+the owner, 2026-12-12, issue 775, comment 7649781445): its runtime sleeps by `SleepEx`, which takes whole milliseconds
+*(assumed, §12: the time put in whole milliseconds rounded up, and a wait longer than 4294967294 milliseconds, the most one
+call of `SleepEx` waits short of its value of no end, made of several calls; the build's reading)*.
+On Windows the wait ends at the resolution of the system's timer, its default of about 15.6 ms, so that
+it can end up to about 15 ms past `d`, and a program built with `kurz build --fine-timers` asks the
+system for a period of 1 ms at its start (§6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6a,
+"System default (Recommended)", and its option of the finer resolution from the program's start)
+*(assumed, §6: the form of the option, its spelling and its period)*.
 
 Case: [system/sleep.kz](../corpus/system/sleep.kz)
 ```kurz

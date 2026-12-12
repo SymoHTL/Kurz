@@ -90,3 +90,11 @@ pub void Enter(byte* side, byte* top, extern "C" () => void entry) {
         *Ptr<long>(side + 16) = 0
     }
 }
+
+// The hint of a spin's wait to the core, `pause`, as Rust's `core::hint::spin_loop` gives it on x86-64 (not checked at source), for
+// a worker thread's spin before its park (`Spun` in `runtime/common/`), as `runtime/linux/x86-64/x86-64.kz` gives it.
+pub naked void SpinHint() {
+    asm(
+        "pause",
+        "ret")
+}
