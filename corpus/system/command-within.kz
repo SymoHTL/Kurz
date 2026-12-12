@@ -1,0 +1,19 @@
+// expect: throws call-timeout at 11
+// | running
+// rules: S20
+
+// a run of a child with no bound of its own, in sequential code under a `within` block, ends at the block's deadline: the child is
+// killed, as at a bound of its own, and the call raises `call-timeout` at its line, which ends the process, and gives no `IoError`,
+// where the run would last the child's 10 seconds
+void | IoError | ExitError Main() {
+    print("running")
+    within 20ms {
+        Command.New("sleep").Arg("10").Status()
+        print("not reached")
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

@@ -1586,6 +1586,15 @@ its own *(assumed, §12: the timer's resolution, as Tokio's timer keeps it, and 
 bound the poller's timer ends gives `TimedOut` with 11, which the runtime gives as it gives a read's, as
 Linux's `accept` under `SO_RCVTIMEO` gives `EAGAIN`, which Rust's standard library passes on (§12, the owner,
 2026-11-13, #519, comment 6855469829, "11, as a read (Recommended)", against 0, as `Connect`'s own bound gives).
+The poller's wait of a read, a write, an `Accept` and a `Connect` under a `within` block or a message's
+chain deadline (U37, U38) ends at that deadline where it comes before the socket's bound, a socket with
+no bound among them: the call raises `call-timeout` at its line and gives no `IoError`, a `Connect` tries
+no address after it, and a read makes no call of the system after the wait, so that it stores nothing in
+the buffer and its bytes stay in the socket for a read after it (§6, §12, the owner, 2026-12-11, issue 750,
+comment 7615190478, "Ends at deadline (Recommended)", and comment 7624109333, Q1, "call-timeout, stopped",
+Q2, "Every within", and Q4, "Stay in the socket", as a `CancellationToken` ends a pending read in C# and
+Rust's cancel-safe read leaves the bytes) *(assumed in §6: a descriptor ready when the deadline passes is
+the call's, as at the socket's own bound)*.
 
 `s.ShutdownWrite()` ends a stream's writes and keeps its reads, as Rust's
 `TcpStream::shutdown(Shutdown::Write)` ends them: the peer's read then gives 0, the end of its stream
@@ -1900,6 +1909,30 @@ Case: [system/read-buffer-close-stream.kz](../corpus/system/read-buffer-close-st
 
 Case: [system/fill-timeout.kz](../corpus/system/fill-timeout.kz)
 
+Case: [system/read-within.kz](../corpus/system/read-within.kz)
+```kurz
+// a read of a socket with no bound of its own, in sequential code under a `within` block, ends at the block's deadline with
+// `call-timeout` at its line, which ends the process, where it would wait without end, since no byte comes
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(null)
+    print("waiting")
+    within 20ms {
+        mut buffer = Bytes()
+        n = server.Read(mut buffer, 1)
+        print(n)
+    }
+
+    client.Close()
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
 ### S10 (assumed, §6, §12) A call parks its actor
 
 A call on a file or a socket parks the actor that makes it, the root actor in a program that
@@ -1935,7 +1968,13 @@ the system's table of processes to the end of the program (§12, assumed there).
 on the pool end at the child's first look at the poller or at its first call handed to the pool,
 whichever comes first, each with its job's result where a thread of the parent's pool ended the call
 before the `fork`, its result stored, and otherwise, a job still running or not taken by a thread among them, with `Other` and the number 125, `ECANCELED`, and the child's first
-call handed after them makes a pool of its own (§12, assumed there).
+call handed after them makes a pool of its own (§12, assumed there). A wait on the pool of threads under a `within`
+block or a message's chain deadline (U37, U38) ends at that deadline where the call has not ended, a call with no bound of
+its own among them: the code returns, raising `call-timeout` at the call's line, while the pool's thread runs the call on
+and its result is dropped, the descriptor an opening gave closed, as a crash of the actor drops it (§6, the owner,
+2026-12-11, issue 750, comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within", and Q3, "Return; kill the
+child", as Rust's `spawn_blocking` runs on); the top-level code under such a block hands its calls to the pool, as an actor
+does, so that its wait can end at the deadline (§6, the owner, 2026-12-11, issue 762, comment 7628822743, "Hop under within").
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
 ```kurz
@@ -3643,6 +3682,30 @@ Case: [system/park-file-close.kz](../corpus/system/park-file-close.kz)
 
 Case: [system/park-file-missing.kz](../corpus/system/park-file-missing.kz)
 
+Case: [system/park-file-fifo-within.kz](../corpus/system/park-file-fifo-within.kz)
+```kurz
+// the opening of a FIFO that no writer opens waits on the pool of threads for blocking calls with no bound of its own; in sequential
+// code under a `within` block it ends at the block's deadline with `call-timeout` at its line, which ends the process, the opening
+// running on in the pool's thread with its result dropped, where the wait would last without end
+void | IoError | ExitError Main() {
+    if File.Exists("park-file-fifo-within") {
+        File.Delete("park-file-fifo-within")
+    }
+
+    Command.New("mkfifo").Arg("park-file-fifo-within").Status()
+    print("opening")
+    within 20ms {
+        f = File.Open("park-file-fifo-within")
+        f.Close()
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
 ### S11 (decided, §12) Not on Windows
 
 In a build for Windows, a call of this chapter is `not supported`, and the runtime of Windows gives
@@ -4663,7 +4726,13 @@ before it. Where the system refuses
 `pidfd_open`, through which a call waits for the child's end, a call whose command has a bound fails: `Output()` and
 `Status()` kill the child, wait for its end and give the system's error at once, with the program as its path (S1 gives its
 kind and number). A wait on a spawned child under a bound kills no child: it gives that error at once and leaves the child to a later `Wait()` or `Kill()`, as a read that failed leaves it. *(assumed, §12: the bound under `Spawn()`, the bound after a failed
-read or write, no kill at the bound after a `WaitWithOutput()` whose read failed, and a refused `pidfd_open`)*
+read or write, no kill at the bound after a `WaitWithOutput()` whose read failed, and a refused `pidfd_open`)* A wait for a
+child under a `within` block or a message's chain deadline (U37, U38) ends at that deadline where it comes before the bound,
+a run with no bound among them: under `Output()`, `Status()`, `Wait()` and `WaitWithOutput()` the child is killed and waited
+for, as at the bound, and the call raises `call-timeout` at its line, never an `IoError`, so that nothing the code started
+outlives it (§6, the owner, 2026-12-11, issue 750, comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within",
+and Q3, "Return; kill the child", as Go's `exec.CommandContext` kills it) *(assumed in §6: the killed child's status kept
+for a `Wait()` of a spawned child after the kill)*.
 
 Case: [system/command-timeout.kz](../corpus/system/command-timeout.kz)
 ```kurz
@@ -4677,6 +4746,25 @@ Run() else {
         print(e)
         print(e.Kind)
     }
+    ExitError e => print(e)
+}
+```
+
+Case: [system/command-within.kz](../corpus/system/command-within.kz)
+```kurz
+// a run of a child with no bound of its own, in sequential code under a `within` block, ends at the block's deadline: the child is
+// killed, as at a bound of its own, and the call raises `call-timeout` at its line, which ends the process, and gives no `IoError`,
+// where the run would last the child's 10 seconds
+void | IoError | ExitError Main() {
+    print("running")
+    within 20ms {
+        Command.New("sleep").Arg("10").Status()
+        print("not reached")
+    }
+}
+
+Main() else {
+    IoError e => print(e)
     ExitError e => print(e)
 }
 ```
@@ -4895,7 +4983,10 @@ top-level call that waits while an actor's activation sleeps is no `deadlock`, s
 set the reply once it wakes, as Go reports no deadlock while a goroutine sleeps on a timer, at the cost
 that a reply nothing sets waits as long as an unrelated actor sleeps; and a `duration` whose end lies
 past the clock's range sleeps without end, as Rust's `thread::sleep` sleeps in pieces whose sum is the
-whole time.)*
+whole time.)* A sleep under a `within` block or a message's chain deadline ends at that deadline where it
+comes first and raises `call-timeout` at its line, which stops a statement of a `parallel` block as Z15
+says (§6, §12, the owner, 2026-12-11, issue 750, comment 7624109333, Q1, "call-timeout, stopped", and Q2,
+"Every within"; U38), the one raise of the call.
 
 Case: [system/sleep.kz](../corpus/system/sleep.kz)
 ```kurz
@@ -4969,7 +5060,7 @@ print("after")
 
 Case: [actors/sleep-within.kz](../corpus/actors/sleep-within.kz)
 ```kurz
-// a call's bound counts the time its callee sleeps
+// a call's bound counts the time its callee sleeps, and ends that sleep, the deadline of its chain, the crash of the callee
 actor Napper {
     pub int Nap(duration d) {
         Environment.Sleep(d)

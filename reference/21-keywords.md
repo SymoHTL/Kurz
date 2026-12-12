@@ -2785,7 +2785,11 @@ the key while its fill runs (Q23), and a body that reads its own key is `deadloc
 that waits on another actor which waits on the same entry, found by the runtime's walk of the chain of waits at each fill
 that waits (§9, the owner, 2026-12-09, comment 7543506436, F4, "Runtime walks the chain"). Under a `within` block a read that
 waits for another reader's fill ends at the block's deadline with `call-timeout`, and the fill runs on and stores its value
-*(assumed, §9: F5 (a))*. A `Remove` of a key whose fill runs drops that fill when it lands: its waiters, which joined it
+*(assumed, §9: F5 (a))*; in an actor's message such a read ends at its chain's deadline too (U37), `call-timeout` at the
+read, the fill running on, and a fill's own waits keep their own bounds (§9, §6, issue 39, comment 7623210738, Q-c, and issue
+750, comment 7624109333, Q5, each taken at its lean by the instruction of comment 7543506745) *(assumed in §6: a fill's waits
+take the deadline of the code that runs the fill, as every wait of that code does, and never that of a reader that waits for
+it)*. A `Remove` of a key whose fill runs drops that fill when it lands: its waiters, which joined it
 before the `Remove`, get its value, and nothing is stored (§9, issue 713, Q8); a call made after the `Remove` does not join
 the dropped fill but starts one of its own, by a generation number of the entry, so that for a moment two fills of the key
 run, and the new one's value alone is stored (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q23 of comment
