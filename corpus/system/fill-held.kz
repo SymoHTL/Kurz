@@ -1,6 +1,7 @@
 // expect: output
 // | 6 true
 // | 0 true
+// system: linux
 // rules: S24
 
 // the read system calls of the process so far, the line `syscr` of the system's `/proc/self/io`, and -1 where it has none

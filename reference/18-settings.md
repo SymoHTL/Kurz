@@ -27,8 +27,9 @@ method of every file sees `settings`, where the top-level statements alone see `
 one program is `redeclared` at the second, as a second declaration of a name is (V9). The modifier
 stands on a `data` type alone, and on another type or on a generic `data` type is a compile error
 (§12, the owner, 2026-11-12, details 1 and 9), its refusal decided and its id open, §14 naming no option for it yet. The type's constraints check the value the layers
-give (B2), and a program with a settings type is `not supported` in a build for Windows, as one that
-reads a file is (§12, the owner, 2026-10-30, "Not supported, as files"). *(assumed, §12: the name
+give (B2), and a program with a settings type builds for Windows as for Linux (§12, the owner,
+2026-12-12, issue 775, comment 7649781445, which retired the answer of 2026-10-30, "Not supported, as
+files", under which such a program was `not supported` there, as one that read a file was). *(assumed, §12: the name
 stands in a program that declares a settings type, where a declaration of the program's own named
 `settings` is `redeclared`, as one named `Log` is (P1), and is an ordinary name in a program that
 declares none)*

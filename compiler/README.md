@@ -2672,7 +2672,10 @@ never given back. The `not supported` of an instance of a class such a value hol
 one reason, and it is lifted on 2026-11-01, since the end of a block lets go of every counted field it
 holds *(assumed: a decision of the compiler, which no answer of the owner names)*. The corpus runner
 lists every case the checker reads in full and the emitter does not emit, 3 of the 299 cases that expect a run, and on Windows the cases of sockets besides, with the words the emitter says, and refuses a stale entry; the 37 the
-checker says `not supported` to are held by the checker's theory and not built. The handler of a
+checker says `not supported` to are held by the checker's theory and not built. On Windows it neither builds nor
+runs the cases of `LinuxCCases`, which call a function of Linux's C library through `extern "C"`, whose name the link
+of a build for Windows refuses (R16), each a case that expects a run, declares such a function and is laid out for
+Windows, or the list refuses it as stale. The handler of a
 stack overflow is built on Linux and not on Windows, where a stack overflow
 ends the program as the system ends it and not with its error line (section 6), so there
 `outcomes/stack-overflow.kz` and `actors/crash-overflow-restarts.kz`, whose `system:` line names Linux,

@@ -92,7 +92,7 @@ Before a design change, name the finding it meets (knowledge/diagram-design-chan
 
 - Evidence: Mix release (https://mix.hexdocs.pm/Mix.Tasks.Release.html), on build-time configuration: "it is evaluated whenever you compile your code or whenever you assemble the release." Application (https://elixir.hexdocs.pm/Application.html): "In any case, compile-time environments should be avoided." and "Whenever possible, reading the application environment at runtime should be the first choice."
 - Since: `config/runtime.exs` runs at start, and `Application.compile_env` makes a compile-time read explicit; the Application page says Mix tools "compare the compilation values with the runtime values whenever your system starts", "raising an error in case they differ".
-- Kurz: answered: "Typed settings data", section 12 of the record; a program with settings does not build for Windows ("Not supported, as files", section 12). Before the answers: OPEN.
+- Kurz: answered: "Typed settings data", section 12 of the record; a program with settings builds for Windows as for Linux (the owner, 2026-12-12, section 12, which retired "Not supported, as files"). Before the answers: OPEN.
 
 ## 13. Macros: code nobody sees, large expansions, compile-time dependencies
 
