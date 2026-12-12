@@ -10,7 +10,7 @@ name: compiler-arm
 # record, section 2); zstd unpacks the archive with --long=31 first, as the Windows job's.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
