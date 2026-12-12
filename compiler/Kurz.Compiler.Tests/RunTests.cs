@@ -579,7 +579,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         var bytes = File.ReadAllBytes(Path.Combine(CorpusTests.Root, "corpus", relativePath));
         var source = SourceText.FromBytes(relativePath, bytes, out _)!;
         // Y11, chapter 0: a case that runs its tests runs with the seed 0, and one marked `// threads: 1` with its ready actors first in,
-        // first out, which a build for Windows, which reads no `KURZ_THREADS`, gets from the build alone
+        // first out, which the build gives, on Linux and on Windows alike
         var compilation = Builder.Compile(source, header.Grants, runtime ?? toolchain.Runtime, testBuild: header.Build != BuildKind.Release, tests: header.Tests, ordered: header.OneThread);
         Assert.False(compilation.Diagnostics.HasErrors, $"{relativePath}: the compiler refuses a case that expects a run: {string.Join("; ", compilation.Diagnostics.Sorted)}");
         if (compilation.Program is { } program)
@@ -616,8 +616,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// runtime's <c>HeldAlone</c>, <c>Signaled</c>), and held to their headers as on one thread; no case marked <c>// threads: 1</c> stands
     /// among them, since its header asks for one thread (chapter 0), so that <c>actors/restart-reentrant.kz</c>, whose loop the
     /// <c>deadlock</c> names, runs on one thread alone. The <c>deadlock</c> of the top-level code and of a loop on worker threads is <see cref="ThreadsTests"/>'s. A
-    /// build for Windows reads no <c>KURZ_THREADS</c> and starts no worker thread (U35), so that on Windows this run is one of one thread
-    /// again, and Linux alone runs these cases on four threads.
+    /// build for Windows runs them on four worker threads as a build for Linux does (U35; section 6, the owner, 2026-12-12, issue 775,
+    /// comment 7649853468, Q6b).
     /// </summary>
     public static TheoryData<string> CrashPathCases => new(
         "actors/crash-log-line.kz", "actors/crash-restarts-fresh.kz", "actors/crash-restart-limit.kz",

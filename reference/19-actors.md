@@ -6986,7 +6986,7 @@ its whole cores, rounded down and at least 1, as Rust's `available_parallelism` 
 (<the value>)` on standard error and the exit code 1, as a bad `KURZ_LOG` ends it with `log-filter`
 (P5) *(assumed in §6)*. A program built for Linux reads `KURZ_THREADS` only where it has a `spawn` or a form that
 splits its work, the forms that start the worker threads, as it reads `KURZ_LOG` (P5) *(assumed in
-§6: the form that splits its work)*, a build for Windows reading it nowhere, so that no value of it ends a start there (§2, assumed there), and a value that is not UTF-8 ends its start with `error: threads-variable (not
+§6: the form that splits its work)*, a build for Windows reading it so too (§6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads (Recommended)"), and a value that is not UTF-8 ends its start with `error: threads-variable (not
 unicode)` (§6, the owner, 2026-11-26, #519, comment 7189038384). A worker thread that the system refuses at its start ends the program with an
 error line and an id of its own and the exit code 1, as tokio's `Builder::build` returns an
 `io::Error` (§6, the owner, 2026-11-17, #572, comment 6961064484, Q2, "Error line + exit 1
@@ -6999,11 +6999,10 @@ work, the threads that did start ending with the process, and its line is `error
 pool of blocking calls that the system refuses while no thread of that pool runs, with no place and no trace,
 where another thread of that pool runs the refusal raising nothing and that thread taking the job from the queue
 *(assumed in §6)*. The main thread runs the top-level code alone, and
-sleeps while it waits (U18; §6, Q3), except in a case marked `// threads: 1`, in a program whose count is 1,
-in the tests of `kurz test` and in a program built for Windows, where its wait runs the ready actors and
+sleeps while it waits (U18; §6, Q3), except in a case marked `// threads: 1`, in a program whose count is 1
+and in the tests of `kurz test`, where its wait runs the ready actors and
 no worker thread runs (§6, the owner, 2026-11-17, #570, comment 6961064167, Q1; for a count of 1, Q5 of
-comment 7207859311; the tests of `kurz test`, the owner, 2026-11-27, issue 657, comment 7215317771, Q5; the build for
-Windows, §2 and §6, assumed in both). A message parked in a wait goes on on the thread that parked it,
+comment 7207859311; the tests of `kurz test`, the owner, 2026-11-27, issue 657, comment 7215317771, Q5). A message parked in a wait goes on on the thread that parked it,
 and an actor between messages moves to any thread (§6, the owner, 2026-11-17, #519, comment
 6946657505, Q2, "Stays on its thread (Recommended)"). A message that runs on another thread when the
 top-level code ends is cut at the end of the process, its lines after that moment never running (U13; §6, the
@@ -7013,22 +7012,21 @@ actors that are ready first in, first out, the top-level code's wait running the
 2026-11-17, #570, comment 6961064167, Q1, "FIFO, as the build (Recommended)"), under any seed of
 the runner's build of it (Y11; §2, the owner, 2026-11-27, issue 657, comment 7215317771, Q4), the mark being the
 corpus runner's, as `// expect:` is, so that the same file run with `kurz test` by hand takes the order
-its seed draws where its count of threads is more than 1 or the build is for Windows (Y11; §2, the owner, 2026-11-28, issue 39,
-comment 7236862019, Q1 of comment 7228411861, the build for Windows assumed there). A program built for
-Linux and run with `KURZ_THREADS` set to 1 runs so too, every actor on the main thread (§6, the owner,
+its seed draws where its count of threads is more than 1 (Y11; §2, the owner, 2026-11-28, issue 39,
+comment 7236862019, Q1 of comment 7228411861). A program built for
+Linux or for Windows (§6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b) and run with `KURZ_THREADS` set to 1 runs so too, every actor on the main thread (§6, the owner,
 2026-11-27, #519, comment 7215317481, Q5 of comment 7207859311) and first in, first out, as the one thread runs them (§6, the owner,
 2026-11-17, #570, comment 6961064167, Q1), and so does one whose count is 1 because, where `KURZ_THREADS` is
 not set, the process may use one core (§2, the owner, 2026-11-28, issue 39, comment 7236862019, Q5 of
-comment 7228411861), and so does a build of `kurz test` for Linux whose count is
+comment 7228411861), and so does a build of `kurz test` for Linux or for Windows whose count is
 1, `KURZ_THREADS` set to 1 or, where it is not set, a process that may use one core, under any seed (Y11;
-§2, the owner, 2026-11-28, issue 39, comment 7236862019, Q5 of comment 7228411861), a build for Windows
-reading no `KURZ_THREADS`; the tests of `kurz test` run every actor on one thread, with a count of more
+§2, the owner, 2026-11-28, issue 39, comment 7236862019, Q5 of comment 7228411861); the tests of `kurz test` run every actor on one thread, with a count of more
 than 1 too (§6, the owner, 2026-11-27, issue 657, comment 7215317771, Q5), the actors ready at a turn in
-the order their seed draws where the count is more than 1 or the build is for Windows (Y11; §2, the
-build for Windows assumed there). Each worker
+the order their seed draws where the count is more than 1 (Y11). Each worker
 thread has a poller and timers of its own, and a wake of an actor on another thread is a push to that
 thread's queue and one write of its `eventfd`, the wake of a thread on Linux (§6, the owner, 2026-11-26, #519, comment
-7189038384, T88), the one system the build starts worker threads on (§6, assumed there). A worker whose `eventfd` or record the system refuses ends the start with `thread-refused` too
+7189038384, T88), and on Windows one packet posted on that thread's completion port, its poller there (§6, the mechanism assumed
+there). A worker whose `eventfd` or record the system refuses ends the start with `thread-refused` too
 *(assumed in §6)*, and so does one whose page of the clock the system refuses at its start, where each worker maps it (§6, the owner,
 2026-11-28, issue 673, comment 7236862307, Q2), the main thread ending with `allocation-failed (4096 bytes)` at its first
 read of the clock where its page is refused *(assumed in §6)*. A message to an actor on another thread is built in a heap of its own and copied
@@ -7049,11 +7047,11 @@ activation asleep counting, and no poller holds a registration, a job handed to 
 blocking calls among them, so that a pending job of that pool keeps the `deadlock` from being raised, as
 Go's `checkdead` *(assumed in §6)*, a wait of the top-level code takes and makes those frees, looks
 again where a list held one, and raises `deadlock` at the line of its call only where the lists held
-none (§6, the mechanism assumed there). The build starts worker threads on Linux alone, where the count is more
-than 1, and takes the count from `KURZ_THREADS` and the cores alone, since it reads no `project.kz` and
-so no line `threads = N`; a build for Windows runs every actor on the main thread and reads no
-`KURZ_THREADS`, so that no value of it ends a start there (§6 for the start on Linux alone and its count,
-§2 for the build for Windows, assumed in both); a count of 1, which `KURZ_THREADS` sets or a process that may use one core
+none (§6, the mechanism assumed there). The build starts worker threads on Linux and on Windows alike, where the count
+is more than 1 (§6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads (Recommended)", for Windows), and takes the count from
+`KURZ_THREADS` and the cores alone, since it reads no `project.kz` and so no line `threads = N`, the cores
+of a process on Windows being the processors the system counts for its group, as Rust's
+`available_parallelism` counts them there *(assumed in §6: the count from these alone, and the cores on Windows)*; a count of 1, which `KURZ_THREADS` sets or a process that may use one core
 gives, runs every actor on the main thread, as a case marked `// threads: 1` runs, with nothing said (§6,
 the owner, 2026-11-27, #519, comment 7215317481, Q5 of comment 7207859311, "Main thread, quietly
 (Recommended)"). A worker thread with nothing to run spins a short while before it parks, so that a wake

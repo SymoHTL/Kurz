@@ -301,9 +301,9 @@ or a new one that the command draws from the system's randomness with .NET's `Ra
 before the build, and a failed test's line names it; a value that is no `ulong` gets `error: seed (<the
 value>)` and the exit code 1, before the build, and a `--seed` that is the last word gets the usage (Y11).
 A draw the generator refuses gets `error: seed (the system gave no random number)` and the exit code 1,
-before the build (Y11). On Linux a count of threads of 1, `KURZ_THREADS` set to 1 or a process that may
-use one core where it is not set, runs the tests' ready actors first in, first out under any seed (Y11,
-U35); a build for Windows reads no count and takes the seed's order. `CommandTests` holds each of these.
+before the build (Y11). A count of threads of 1, `KURZ_THREADS` set to 1 or a process that may use one
+core where it is not set, runs the tests' ready actors first in, first out under any seed, on Linux and on
+Windows alike (Y11, U35). `CommandTests` holds each of these.
 
 With `--warnings-as-errors`, which `build`, `run`, `exec` and `test` take once among their options, before the file
 or the text, a lint no mark silences fails the build as an error does: its line is written as an error's,
@@ -2678,7 +2678,7 @@ with the system's own room, as Rust's released library does (section 2);
 `TraceTests.A_program_on_Windows_starts_with_the_guarantee_of_its_main_threads_stack_set_to_0x5000_bytes`
 reads the guarantee in force on Windows and on Linux compiles the program alone.
 
-The worker threads of section 6 (U35) run on Linux, as many as `KURZ_THREADS` sets or, where it is not set, as the cores the
+The worker threads of section 6 (U35) run on Linux and on Windows, as many as `KURZ_THREADS` sets or, where it is not set, as the cores the
 process may use (section 6, Q4 of comment 6946532526), where that count is more than 1. A program that ran every actor on
 the main thread sees three things change, and `KURZ_THREADS=1` runs it so again (the owner, 2026-11-27, issue 519,
 comment 7216530837): the actors that are ready no longer run first in, first out, a message still running on a worker thread
@@ -2755,7 +2755,10 @@ an activation that moved meanwhile from a call's wait to a sleep or a wait in th
 block (`Onward`); and a main thread whose code
 calls nothing of the runtime takes no end a worker handed it. The process ends with every actor's heap held, freeing none, and the end
 of the process gives the memory back (section 6, comment 7194874125, 2: `EndActors`). A build for
-Windows starts no worker thread: its `Cores` gives 1 and its runtime reads no `KURZ_THREADS`. The `compiler-arm` job runs the
+Windows starts them as a build for Linux does, its `Cores` the processors `GetSystemInfo` counts, each worker waiting on its
+completion port (the poller of Windows) and its stack given the guarantee of 0x5000 bytes at its start (`ThreadStart`), and
+`EmitterTests` holds those calls; the `compiler-windows` job runs the corpus there on the cores of its runner, and the cases of
+`CrashPathCases` on four worker threads. The `compiler-arm` job runs the
 suites of the actors' stacks on AArch64, and none of its tests checks the orders of the atomic operations of the worker
 threads; no ThreadSanitizer job checks them, and no run under a CPU quota of a control group checks their count.
 
@@ -2766,17 +2769,16 @@ runtime runs, each message on a stack of its own ("The runtime"), its state word
 each reply of its calls by a swap, changed by atomic operations that hold on any number of threads ("What the
 emitter emits"), while the lifetimes of the message a crash's swap reads and of the record of the waiter's actor,
 which the owner of a reply reads after its store, hold where no worker thread runs, in a program on one thread with no line `threads`
-(U35): the start of a program built for Linux with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
+(U35): the start of a program built for Linux or for Windows with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
 `KURZ_THREADS` and ends with `threads-variable`
 where U35 refuses its value, `0` among them, and otherwise keeps the count it gives, or the cores the process may use
 where it is not set, counted as Rust 1.90.0's `available_parallelism` counts them, its affinity and the CPU quota of its
-control group (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
+control group on Linux and the processors `GetSystemInfo` counts on Windows (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
 block where that count is more
 than 1 (`workersAsked`, `WorkersStart`; the paragraph of the worker threads), a program run with `KURZ_THREADS` set to 1 or in a
 process that may use one core, and every test of `kurz test`, running every actor on the main thread, as a case marked
 `// threads: 1` runs; `ActorTests`, whose programs hold the actors of that one thread, runs each with `KURZ_THREADS` set to 1,
-and so does the fenced program of `ListTests` whose expectation follows that thread's order; and a build for Windows reads
-no `KURZ_THREADS`, its runtime giving no variable of the environment (S14); the compiler reads no `project.kz`, so no line
+and so does the fenced program of `ListTests` whose expectation follows that thread's order; the compiler reads no `project.kz`, so no line
 of one reaches it, and in a program on one thread the top-level code's wait runs the scheduler in place on the
 main thread's stack, as U35 has it for a count of 1, where U18 has the main thread sleep beside the worker threads, and messages run only while the top-level
 code waits for a call's result, one message of each actor in turn, so that a `send` made after the
@@ -2808,8 +2810,7 @@ of the function that runs it and the one that copies it into a new heap. Chapter
 corpus runner's reading of a header (`CaseHeader`), each refusing another count, and the runner runs such a case
 with `KURZ_THREADS` set to 1, and builds one that runs its tests ordered (Y11), so that the build runs every actor
 on its one thread, the ready actors first in, first out, the top-level code's wait running them, which is U35's
-order for such a case, under the seed 0 that the runner gives every case of `kurz test`, and on Windows too, whose
-build reads no `KURZ_THREADS`. A message any of whose
+order for such a case, under the seed 0 that the runner gives every case of `kurz test`, and on Windows too. A message any of whose
 arguments can wait, one that runs a call anywhere in it, is built in a
 heap of its own (`MessageHeapNew`) and at its queueing copied by that copy into the heap its actor has
 then, its own heap freed, as Erlang builds a message in the sender's heap and copies it into the

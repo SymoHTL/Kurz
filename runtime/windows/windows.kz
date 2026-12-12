@@ -24,6 +24,7 @@ extern "C" in "kernel32" {
     void ReleaseSRWLockExclusive(void* lock)
     int SleepConditionVariableSRW(void* condition, void* lock, uint milliseconds, uint mode)
     void WakeConditionVariable(void* condition)
+    void GetSystemInfo(void* info)
     ushort* GetEnvironmentStringsW()
     int FreeEnvironmentStringsW(ushort* block)
 }
@@ -652,20 +653,38 @@ long Milliseconds(long nanoseconds) {
 // whose packet carries its key in a word of its own.
 pub long EpollDataAt() => 0
 
-// The cores the process may use of `runtime/common/` on Windows (U35), where a build reads no `KURZ_THREADS`, so that nothing
-// asks for them (`ThreadsRead`): 1.
-pub int Cores() => 1
+// The cores the process may use (U35), as Rust's `available_parallelism` counts them on Windows (not checked at source): the
+// processors `GetSystemInfo` gives, the 32-bit `dwNumberOfProcessors` at 32 of the 48 bytes of its `SYSTEM_INFO`, the processors of
+// the process's group, with no quota of a job read *(assumed in section 6)*; where it gives 0, or the page it is read into is
+// refused, the count is 1, as tokio takes at least 1 core.
+pub int Cores() {
+    mut long count = 0
+    raw {
+        byte* info = Memory(4096)
+        if info != null {
+            GetSystemInfo(Ptr<void>(info))
+            count = long(*Ptr<uint>(info + 32))
+            Release(info, 4096)
+        }
+    }
 
-// The hint of a spin's wait of `runtime/common/` on Windows, where no worker thread spins, since none starts (U35): nothing.
-pub void SpinHint() {
+    if count == 0 {
+        return 1
+    }
+
+    if count > 2147483647 {
+        count = 2147483647
+    }
+
+    return int(count)
 }
 
-// The worker threads of `runtime/common/` on Windows, where a build reads no `KURZ_THREADS` and every actor runs on the main thread
-// (U35, `compiler/README.md`), so that nothing starts one: no `eventfd` is made and no thread woken. The one thread a build starts is
-// the timer's, which sets the flags of the statements a deadline bounds (`StopTimer` in `runtime/common/`; Z15): `CreateThread` at
-// `entry` with `argument`, with the stack the system gives a thread by default, and its handle closed at once, which lets the thread
-// run on, as Rust's `Thread::new` starts one and its drop closes the handle (not checked at source): 0, or -1 where the system
-// refuses it. The entry's result is read as the `DWORD` the system asks of it, the low half of the null it gives.
+// A worker thread of the scheduler (section 6; U35), or the timer's thread, which sets the flags of the statements a deadline bounds
+// (`StopTimer` in `runtime/common/`; Z15), started at `entry` with `argument` (the owner, 2026-12-12, issue 775, comment 7649853468,
+// Q6b, "Worker threads"): `CreateThread`, with the stack the system gives a thread by default, since an actor's messages run on
+// stacks of their own, and its handle closed at once, which lets the thread run on, as Rust's `Thread::new` starts one and its drop
+// closes the handle (not checked at source): 0, or -1 where the system refuses it. The entry's result is read as the `DWORD` the
+// system asks of it, the low half of the null it gives.
 pub long ThreadNew(extern "C" (byte*) => byte* entry, byte* argument) {
     raw {
         void* thread = CreateThread(null, 0, entry, argument, 0, null)
@@ -679,7 +698,14 @@ pub long ThreadNew(extern "C" (byte*) => byte* entry, byte* argument) {
     return 0
 }
 
+// The start of a worker thread (U35): the guarantee of 0x5000 bytes on the thread's own stack, the room the system keeps on it for
+// the handling of its overflow, as `Start` sets it for the main thread and Rust's standard library for every thread it starts
+// (design record, section 2); where the system refuses it the thread runs with the system's own room, as the main thread does.
 pub void ThreadStart() {
+    mut uint room = 20480
+    raw {
+        SetThreadStackGuarantee(&room)
+    }
 }
 
 // The functions for a `fork` of `runtime/common/` on Windows (`StopNew`), which has no `fork`, so that none is kept and none runs: 0.

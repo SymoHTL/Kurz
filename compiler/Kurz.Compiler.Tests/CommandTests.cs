@@ -896,7 +896,8 @@ public sealed class CommandTests : IDisposable
     public void A_seed_orders_the_actors_ready_at_a_turn_the_same_on_every_run_and_KURZ_THREADS_1_keeps_their_queue()
     {
         // Y11, Q1 b: the four actors woken at one turn print in an order their seed draws, every one once, the same for a seed on each run,
-        // and more than one order across the seeds; on Linux `KURZ_THREADS` set to 1 runs them first in, first out under any seed (U35)
+        // and more than one order across the seeds; on Linux and on Windows `KURZ_THREADS` set to 1 runs them first in, first out under any
+        // seed (U35; on Windows, section 6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b)
         var source = Path.Combine(root, "orders.kz");
         File.WriteAllText(source, Speakers + "test \"speaks\" {\n" + Spawned + "}\n");
         var orders = new List<string>();
@@ -912,21 +913,19 @@ public sealed class CommandTests : IDisposable
 
         Assert.True(orders.Distinct().Count() > 1, string.Join(" ", orders));
         Assert.Equal(orders[2], string.Concat(KurzWithPlaces("test", "--seed", "3", source).Output.Split('\n')[..4]));
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         var drawn = orders.FindIndex(o => o != "abcd") + 1;
         var one = Processes.Capture(Host, [Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
             new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = "1" });
         Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), one);
 
         // Y11, U35, Q5 (b) of comment 7228411861: a process that may use one core and no `KURZ_THREADS` is a count of 1 too, first in, first
-        // out under the same seed
-        var core = Processes.Capture("taskset", ["-c", "0", Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
-            new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
-        Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), core);
+        // out under the same seed, on Linux, where `taskset` gives the process one core
+        if (OperatingSystem.IsLinux())
+        {
+            var core = Processes.Capture("taskset", ["-c", "0", Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
+                new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
+            Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), core);
+        }
 
         // U35, Q5 (c) of comment 7205593463: `KURZ_THREADS` set to more than 1 leaves a test's actors on one thread, so the seed's order
         // holds there too

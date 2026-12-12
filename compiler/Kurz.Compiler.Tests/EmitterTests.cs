@@ -799,6 +799,39 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_build_for_windows_with_a_spawn_reads_KURZ_THREADS_and_its_workers_count_the_processors_guard_their_stacks_and_spin_as_rust()
+    {
+        // U35, section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads", against one thread on Windows): a
+        // build for Windows with a `spawn` reads `KURZ_THREADS` through the runtime's `Variable` before the first statement and hands it to
+        // `ThreadsRead`, as a build for Linux does, and one with neither a `spawn` nor a block that splits work, the control, reads none;
+        // the cores are the 32-bit `dwNumberOfProcessors` at 32 of the struct `GetSystemInfo` fills, 1 where it gives 0; a worker's start
+        // sets the guarantee of its own stack to 0x5000 bytes, as the main thread's start does; the hint of a spin is `pause` on x64 and
+        // `isb sy` on Arm64, as Rust's `spin_loop` gives them, a naked function and no body of another beside it
+        const string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n";
+        foreach (var (arch, cpu, hint) in new[] { (Arch.X64, Cpu.Baseline, "pause"), (Arch.Arm64, Cpu.ArmBaseline, "isb sy") })
+        {
+            var runtime = Builder.CheckRuntime(Target.Windows, arch);
+            var spawns = Builder.Compile(SourceText.FromString("program.kz", text), [], runtime, true, cpu: () => cpu).Program;
+            var plain = Builder.Compile(SourceText.FromString("program.kz", "print(1)\n"), [], runtime, true, cpu: () => cpu).Program;
+            Assert.True(spawns is not null && plain is not null, $"{arch}: no program");
+            var ir = spawns.Ir.ReplaceLineEndings("\n");
+            string Body(string function)
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            }
+
+            InOrder(arch, "kz.main", Body(@"kz\.main"), @"call i32 @""?rt\.sys\.Variable\b", @"call void @""?rt\.common\.ThreadsRead\b");
+            Assert.DoesNotMatch(@"call void @""?rt\.common\.ThreadsRead\b", plain.Ir);
+            InOrder(arch, "Cores", Body(@"rt\.sys\.Cores"), @"call void @GetSystemInfo\(ptr %", @"sext i32 32 to i64", @"load i32, ptr %", @"ret i32 1\b");
+            InOrder(arch, "ThreadStart", Body(@"rt\.sys\.ThreadStart"), @"store i32 20480, ptr %", @"call i32 @SetThreadStackGuarantee\(ptr %");
+            Assert.Matches($@"module asm ""\\22rt\.sys\.SpinHint\b[^""\n]*\\22:""\n(?:module asm ""\.[^""\n]*""\n)*module asm ""{hint}""\nmodule asm ""ret""\n", ir);
+            Assert.DoesNotMatch(@"define [^\n]*@""?rt\.sys\.SpinHint\b", ir);
+        }
+    }
+
+    [Fact]
     public void A_directory_s_creation_reads_st_mode_at_the_byte_of_its_architecture_s_struct_stat()
     {
         // S8, section 2, round 20, "Dir per arch": `Directory.Create` takes a directory that is there by the type in `st_mode`, at byte
