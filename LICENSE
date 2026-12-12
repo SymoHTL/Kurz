@@ -239,6 +239,10 @@ follow the list.
   and by Eisel-Lemire, and compiler/Kurz.Compiler/Emit/Emitter.Lists.cs, the
   table of powers of five that parse takes, as the core library of Rust
   writes them: the MIT License, one of the two licenses that project offers.
+- compiler/Kurz.Compiler/Emit/Emitter.Lists.cs, the same table of powers of
+  five, in the form of fast_float's table, from whose generator the
+  generator of Rust's table is adapted: the Boost Software License 1.0, one
+  of the three licenses fast_float offers.
 
 
 ---- Unicode License v3 (the Unicode Character Database) ----
@@ -284,9 +288,11 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 
----- Boost Software License 1.0 (Ryu, and the ryu crate's port of it) ----
+---- Boost Software License 1.0 (Ryu, the ryu crate's port of it, and fast_float) ----
 
 Copyright 2018 Ulf Adams
+
+Copyright (c) 2021 The fast_float authors
 
 Boost Software License - Version 1.0 - August 17th, 2003
 

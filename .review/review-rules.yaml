@@ -238,7 +238,7 @@ sections:
       - A section whose file patterns no longer cover what its rules talk about.
 
   - name: license
-    files: ["LICENSE"]
+    files: ["LICENSE", "compiler/Kurz.Compiler/Emit/CaseTables.cs", "compiler/Kurz.Compiler/Emit/Emitter.Lists.cs", "runtime/common/runtime.kz", "std/std.kz"]
     rules:
       - >-
         A change to the license's text anywhere but in its first lines, which name the repository: the
@@ -247,5 +247,11 @@ sections:
       - >-
         After the LLVM exceptions, the section "Software from third parties included in Kurz" (the
         owner, 2026-11-11, pull request 447, comment 6790379240, "LICENSE section"): a part listed
-        there without its file, the project it follows or that project's license and notice, or a
-        notice that is not the text the project publishes.
+        there without its file, the project it follows or that project's license, or a license named
+        by a part whose notice, a heading that names the project and the license's text, does not
+        stand in the section.
+      - >-
+        In a file that section lists: data or code this batch adds that a comment says follows another
+        project, or that the batch's text shows ported from one, with no part in that section naming
+        the project; and a change that moves or renames such a file while the section names its old
+        path.
