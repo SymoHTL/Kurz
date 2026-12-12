@@ -3468,8 +3468,9 @@ static mut bool forkHeld = false
 // The poller dropped in the child of a `fork`, which shares its parent's (`pthread_atfork`): one `epoll` that two processes wait
 // on gives an event to the wait of either, with a block of the other's memory, so that the child's next registration makes a
 // poller of its own (`Poller`), as libuv's `uv_loop_fork` and libevent's `event_reinit` make the loop again in a child. The pool of
-// threads for blocking calls is dropped too (`pool`), whose threads the child has none of and whose mutex a thread of the parent
-// may have held at the `fork`, so that the child's first job makes a pool of its own (`PoolMade`).
+// threads for blocking calls is dropped too (`pool`, and its word at 8 of `sysWords`), whose threads the child has none of and
+// whose mutex a thread of the parent may have held at the `fork`, so that the child's first job makes a pool of its own
+// (`PoolMade`).
 extern "C" void Forked() {
     raw {
         if poller >= 0 {
@@ -3480,6 +3481,10 @@ extern "C" void Forked() {
         if pool != null {
             close(*Ptr<int>(pool + 160))
             pool = null
+        }
+
+        if sysWords != null {
+            *Ptr<long>(sysWords + 8) = 0
         }
     }
 }
@@ -3643,11 +3648,27 @@ pub void StopChild() {
 // thread (`PoolThread`), which neither the pool's list of jobs done nor its `eventfd` hears of.
 static mut byte* pool = null
 
-// The pool of threads for blocking calls made where it is not (`pool`): 0, or the failure of the memory, of `eventfd`, made with
-// `EFD_CLOEXEC | EFD_NONBLOCK` (526336), or of `pthread_atfork`, which drops the pool in the child of a `fork` (`Forked`).
+// The pool of threads for blocking calls made where it is not (`pool`), on any thread (U35): published by a compare-exchange on
+// the word at 8 of `sysWords`, since a `static` has no address an atomic view can take (R13), as the runtime of Windows publishes
+// its pool, so that of two threads whose first jobs make a pool at once, one pool stands and the thread that lost gives back its
+// page and closes its `eventfd`, each thread then setting `pool` to the page the word holds (issue 780). 0, or the failure of the
+// memory, of `eventfd`, made with `EFD_CLOEXEC | EFD_NONBLOCK` (526336), or of `pthread_atfork`, which drops the pool in the child
+// of a `fork` (`Forked`), -12 where the start mapped no `sysWords`. Two threads that meet before `forkHeld` is set each register
+// `Forked`, which then runs twice in a child and finds no pool the second time.
 long PoolMade() {
     raw {
         if pool != null {
+            return 0
+        }
+
+        if sysWords == null {
+            return -12
+        }
+
+        AtomicLong word = AtomicLong.FromPtr(Ptr<long>(sysWords + 8))
+        long standing = word.Load(MemoryOrder.Acquire)
+        if standing != 0 {
+            pool = Ptr<byte>(standing)
             return 0
         }
 
@@ -3675,7 +3696,14 @@ long PoolMade() {
         }
 
         *Ptr<int>(made + 160) = event
-        pool = made
+        match word.CompareExchange(0, long(made), MemoryOrder.AcqRel, MemoryOrder.Acquire) {
+            long stored => pool = made
+            NotExchanged<long> missed => {
+                close(event)
+                Release(made, 4096)
+                pool = Ptr<byte>(missed.Value)
+            }
+        }
     }
 
     return 0
@@ -4379,7 +4407,8 @@ pub void ChildDropped(byte* record) {
 
 // The words of the process this file shares between its threads, a page mapped at the start, while the main thread is the one
 // thread (`Start`), null where the system refused it: at 0 the table of the sockets the runtime made (`Mark`), stored with release
-// and loaded with acquire, and at 64 the mutex its changes hold, zeroed as the C library's initializer is.
+// and loaded with acquire, at 8 the address of the pool of threads for blocking calls, 0 before it is made, installed by a
+// compare-exchange (`PoolMade`), and at 64 the mutex the table's changes hold, zeroed as the C library's initializer is.
 static mut byte* sysWords = null
 
 // The sockets the runtime made, a table at 0 of `sysWords`: its count of slots at 0, then an `int` for each descriptor, 1 for a
