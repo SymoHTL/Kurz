@@ -383,7 +383,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // before its byte, and `print` writes on the thread that runs every actor. A runtime that made the read on that thread would
         // answer the call of `Tick` only after the byte came, past the bound of 500 milliseconds the program reads on its clock. No
         // case can give a program an input that comes late, so a test of the suite runs it behind the shell's pipe. A build for
-        // Windows says `not supported` at the first call the runtime of Windows does not give, the program's read of the clock (S11)
+        // Windows says `not supported` at the first call the runtime of Windows does not give, the read of standard input (S11)
         const string text = """
             string Text(Bytes bytes) {
                 text = string.FromUtf8(bytes) else {
@@ -422,7 +422,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         {
             var refused = Compile(text, toolchain.Runtime);
             Assert.Null(refused.Program);
-            Assert.Equal(Emitter.ProcessNotOnWindows, Assert.Single(refused.Diagnostics.Items).Message);
+            Assert.Equal(Emitter.StdinNotOnWindows, Assert.Single(refused.Diagnostics.Items).Message);
             return;
         }
 

@@ -18,6 +18,13 @@ extern "C" in "kernel32" {
     int CloseHandle(void* handle)
     ushort* GetEnvironmentStringsW()
     int FreeEnvironmentStringsW(ushort* block)
+    ushort* GetCommandLineW()
+    void* LocalFree(ushort** memory)
+}
+
+// The split of the command line into its words, which Windows gives in `shell32.lib`.
+extern "C" in "shell32" {
+    ushort** CommandLineToArgvW(ushort* line, int* count)
 }
 
 // The wait on a word and its wake, which Windows gives in `synchronization.lib`, as Rust's futex on Windows
@@ -31,8 +38,8 @@ extern "C" in "synchronization" {
 // returns the error itself. The main thread's stack takes a guarantee of 0x5000 bytes, the room the
 // system keeps on it for the handling of its overflow, as Rust's standard library sets it at its start
 // (design record, section 2); where the system refuses it the program carries on with the system's own
-// room, as Rust's released library does. The arguments are not kept: the runtime of Windows gives no
-// call that reads them (S11).
+// room, as Rust's released library does. The arguments are not kept: `Arguments` reads them from the
+// command line the system keeps (S13).
 pub void Start(int count, byte* values) {
     mut uint room = 20480
     raw {
@@ -240,9 +247,9 @@ pub void Trace() {
 pub void Crashing() {
 }
 
-// The time of the system's clock in nanoseconds since 1970, put in `nanoseconds`, for the log line of an
-// actor's crash (U24): `GetSystemTimePreciseAsFileTime`, which counts 100 ns from 1601, as Rust's
-// `SystemTime::now` reads it on Windows; true.
+// The time of the system's clock in nanoseconds since 1970, put in `nanoseconds`, for `timestamp.Now`
+// (S15) and the log line of an actor's crash (U24): `GetSystemTimePreciseAsFileTime`, which counts 100 ns
+// from 1601, as Rust's `SystemTime::now` reads it on Windows; true.
 pub bool Now(mut long nanoseconds) {
     mut long time = 0
     raw {
@@ -257,9 +264,10 @@ pub bool Now(mut long nanoseconds) {
 // since Windows reads its clocks into no page of the thread (`MonotonicNow`).
 pub bool StatusMapped() => true
 
-// The monotonic clock in nanoseconds, put in `nanoseconds`, which a restart's pause reads (U23):
-// `QueryPerformanceCounter` over `QueryPerformanceFrequency`, as Rust's `Instant::now` reads it on
-// Windows; false where the system refuses either.
+// The monotonic clock in nanoseconds, put in `nanoseconds`, for `instant.Now` and `t.Elapsed` (S25) and a
+// restart's pause (U23): `QueryPerformanceCounter` over `QueryPerformanceFrequency`, as Rust's
+// `Instant::now` reads it on Windows, which counts a time the machine was suspended (section 12, the
+// owner, 2026-12-12, issue 775, Q3, "QPC, as Rust"); false where the system refuses either.
 pub bool MonotonicNow(mut long nanoseconds) {
     mut long count = 0
     mut long frequency = 0
@@ -275,7 +283,7 @@ pub bool MonotonicNow(mut long nanoseconds) {
 }
 
 // `nanoseconds` slept, by `SleepEx`, in milliseconds rounded up (the top-level code's wait for the end of a
-// restart's pause, U23).
+// restart's pause, U23, and of a sleep, S28).
 pub void Sleep(long nanoseconds) {
     if nanoseconds <= 0 {
         return
@@ -284,6 +292,51 @@ pub void Sleep(long nanoseconds) {
     raw {
         SleepEx(uint((nanoseconds + 999999) / 1000000), 0)
     }
+}
+
+// The arguments of the process from the one at `skip` on, added to `list` in their order (S13): the command line `GetCommandLineW`
+// gives, split by `CommandLineToArgvW`, the system's own split, by the rules of Microsoft's C runtime for spaces, quotes and
+// backslashes (section 12, the owner, 2026-12-12, issue 775), and each word's UTF-16 put in UTF-8 (`Utf8`): 0, or the number of
+// the first whose UTF-16 holds a surrogate that is not one of a pair, counted from 1, which no UTF-8 holds, as an argument that is
+// not UTF-8 is on Linux (S13, assumed); or, where the system does not split the line, which it does only where it cannot allocate
+// its result, the bytes of the line's UTF-16 and its end less than 0, the least that result holds, which the caller ends the process
+// with as an allocation the system refused (O11, assumed). The result is given back to the system by `LocalFree`.
+pub int Arguments(int skip, mut List<string> list) {
+    mut int count = 0
+    raw {
+        ushort* line = GetCommandLineW()
+        ushort** words = CommandLineToArgvW(line, &count)
+        if words == null {
+            mut long length = 0
+            while line[length] != 0 {
+                length = length + 1
+            }
+
+            return 0 - int(2 * length + 2)
+        }
+
+        mut int at = skip
+        while at < count {
+            ushort* word = words[long(at)]
+            mut long units = 0
+            while word[units] != 0 {
+                units = units + 1
+            }
+
+            mut string text = ""
+            if !Utf8(word, units, mut text) {
+                LocalFree(words)
+                return at + 1
+            }
+
+            list.Add(text)
+            at = at + 1
+        }
+
+        LocalFree(words)
+    }
+
+    return 0
 }
 
 // The value of the environment's variable `key`, a NUL-ended name in UTF-8, put in `value` (S14): 0, 1 where the variable is not

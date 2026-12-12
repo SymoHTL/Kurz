@@ -365,8 +365,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// </summary>
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
-    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on files and sockets, the reads of the command line, the environment and the clock, the calls on processes, the log calls, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 918 : 1125;
+    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on files and sockets, the calls on processes, the log calls, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 978 : 1125;
 
     /// <summary>The cases of the calls on files and sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11).</summary>
     private static readonly string[] FileCases =
@@ -402,28 +402,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "system/park-command-pipes.kz", "system/read-within.kz", "system/park-file-fifo-within.kz",
         "tests/advance-read-bound.kz",
         "parallel/deadline-attempt-in-statement.kz",
-    ];
-
-    /// <summary>The cases of the reads of the command line, the environment and the clock that expect a run, which a build for Windows says <c>not supported</c> to (S11), the cases of the deadlines that hold their thread by the clock among them (U36 to U45, U49), and the cases of <c>advance</c>, which moves the clock (Y10); a case of a deadline that reads no clock, a <c>within</c> that bounds a call with no such hold, is none of them, and a build for Windows runs it. A case of a keyword whose template reads the clock is one of them though its own text reads none: every case of <c>every</c>, whose job reads it (J15).</summary>
-    private static readonly string[] ProcessCases =
-    [
-        "system/arguments.kz", "system/args-parameter.kz", "system/args-in-lambda.kz", "system/args-new-list.kz", "system/clock.kz", "system/environment-missing.kz",
-        "system/monotonic-clock.kz", "system/elapsed-order.kz", "functions/top-level-return.kz", "functions/top-level-return-end.kz",
-        "actors/timeout-block.kz", "actors/timeout-callee-crash.kz", "actors/timeout-capped.kz", "actors/timeout-carried.kz", "actors/timeout-crashed.kz",
-        "actors/timeout-crashed-early.kz", "actors/timeout-default.kz", "actors/timeout-send.kz", "actors/within-clauses.kz",
-        "actors/attempt-deadline.kz", "actors/attempt-dropped.kz", "actors/attempt-dropped-queued.kz",
-        "actors/timeout-chain-nested.kz", "actors/timeout-chain-left.kz", "actors/timeout-gone-queued.kz",
-        "system/sleep.kz", "actors/sleep-parks.kz", "actors/sleep-top-level-runs.kz", "actors/sleep-within.kz", "actors/sleep-chain-crash.kz",
-        "actors/waitline-sleeper.kz", "actors/interface-within.kz", "parallel/fall-unhooks.kz", "parallel/deadline-wait.kz", "parallel/deadline-fork.kz", "parallel/deadline-fork-no-thread.kz",
-        "parallel/deadline-called-actor.kz", "parallel/deadline-called-actor-one-thread.kz", "parallel/deadline-called-function.kz", "parallel/deadline-file-lines.kz", "parallel/deadline-longer-inside.kz",
-        "parallel/deadline-not-stopped.kz", "parallel/deadline-through-attempt.kz", "parallel/deadline-two-statements.kz",
-        "parallel/deadline-socket.kz", "parallel/deadline-socket-one-thread.kz",
-        "tests/advance-sleep.kz", "tests/advance-call-timeout.kz", "tests/advance-clock.kz", "tests/advance-negative.kz", "tests/advance-overflow.kz",
-        "tests/advance-within.kz",
-        "keywords/retry-deadline.kz",
-        "keywords/cached-within.kz",
-        "keywords/every-ticks.kz", "keywords/every-crash.kz", "keywords/every-interval.kz", "keywords/every-ends.kz", "keywords/every-skips.kz",
-        "keywords/every-per-node.kz", "keywords/every-late.kz", "keywords/every-attempt.kz", "keywords/every-parallel.kz", "keywords/every-template.kz",
+        "parallel/deadline-file-lines.kz", "parallel/deadline-fork-no-thread.kz", "parallel/deadline-socket.kz", "parallel/deadline-socket-one-thread.kz",
     ];
 
     /// <summary>The cases of log calls that expect a run, which a build for Windows says <c>not supported</c> to (S11, P6).</summary>
@@ -452,7 +431,6 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         ["values/text-more.kz"] = "`s.Chars` as a list (T15)",
         ["outcomes/throw-in-text-of-instantiation.kz"] = "a generic data type in a relation of inheritance, `Sub<Loud>` (D6, T19)",
     }.Concat(OperatingSystem.IsWindows() ? FileCases.Select(c => KeyValuePair.Create(c, Emitter.NotOnWindows)) : [])
-        .Concat(OperatingSystem.IsWindows() ? ProcessCases.Select(c => KeyValuePair.Create(c, Emitter.ProcessNotOnWindows)) : [])
         .Concat(OperatingSystem.IsWindows() ? LogCases.Select(c => KeyValuePair.Create(c, Emitter.LogNotOnWindows)) : [])
         .Concat(OperatingSystem.IsWindows() ? StdinCases.Select(c => KeyValuePair.Create(c, Emitter.StdinNotOnWindows)) : [])
         .Concat(OperatingSystem.IsWindows() ? CommandCases.Select(c => KeyValuePair.Create(c, Emitter.CommandNotOnWindows)) : []).ToDictionary(StringComparer.Ordinal);

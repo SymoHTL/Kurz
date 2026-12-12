@@ -139,7 +139,7 @@ public sealed partial class Emitter
                 : piece);
         }
 
-        var now = EmitNow(c.Line);
+        var now = EmitNow();
         fn.Emit($"call void {RuntimeFunction("LogLine")}(i32 {Number(site.Level)}, %kz.str {category}, %kz.str {LogText(message)}, %kz.str {LogText(fields)}, i64 {now})");
     }
 

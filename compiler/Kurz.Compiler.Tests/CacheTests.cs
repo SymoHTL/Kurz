@@ -9,8 +9,7 @@ namespace Kurz.Compiler.Tests;
 /// 7543506436, "Both core"): a declaration at a file's top level, a use whose value is the entry of its key, the body run to fill it where
 /// the cache holds none, a cache's <c>Remove</c> and <c>Clear</c>, the ends of an entry, the waits of two misses of one key and the
 /// deadlocks and deadlines of those waits, the refusals of the build and of the program's start, the build report's lines and the lint
-/// <c>cache-copies</c>. Each program is built as a test build, the tests' own under <c>tests</c>, and runs on one worker thread; a build for
-/// Windows says <c>not supported</c> to the reads of the clock (S11), so the tests whose programs sleep or <c>advance</c> check nothing there.
+/// <c>cache-copies</c>. Each program is built as a test build, the tests' own under <c>tests</c>, and runs on one worker thread.
 /// </summary>
 public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -134,11 +133,6 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void Two_misses_of_one_key_run_the_body_once_and_the_other_waits_for_its_value()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // a build for Windows says `not supported` to `Environment.Sleep` and `advance`, which read the clock (S11)
-        }
-
         // Q4: a read that misses a key whose fill runs waits for that fill and gets its value, with no run of its own body; the clock is
         // the runtime's (Y10), so the fill's sleep of an hour ends at the `advance`. The read after the fill is a hit
         const string program = Actors + """
@@ -161,11 +155,6 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void The_top_level_code_waits_for_the_fill_of_a_cache_that_an_actor_runs()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // a build for Windows says `not supported` to `Environment.Sleep` and `advance`, which read the clock (S11)
-        }
-
         // Q4: the top-level code, which is no actor, joins the fill an actor runs and runs the actors while it waits
         const string program = Actors + """
             a = spawn Reader()
@@ -232,11 +221,6 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_read_under_within_that_waits_for_another_reader_s_fill_ends_at_the_deadline_and_the_fill_stores_its_value()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // a build for Windows says `not supported` to `Environment.Sleep` and `advance`, which read the clock (S11)
-        }
-
         // F5 (a) (assumed): the reader waits for the loader's fill under `within 50ms`, which ends with `call-timeout` at its read, the
         // crash of the reader; the fill runs on, and the top-level code's read after it is a hit. Without `within`, the positive control,
         // the reader waits for the value
@@ -279,11 +263,6 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_read_in_a_message_whose_chain_s_deadline_passes_while_it_waits_for_another_reader_s_fill_ends_there_and_the_fill_stores_its_value()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // a build for Windows says `not supported` to `Environment.Sleep`, which reads the clock (S11)
-        }
-
         // F5, Q-c (issue 39, comment 7623210738, taken at its lean by the instruction of comment 7543506745): `Asker` calls `Reader` under
         // `within BOUND`, and `Reader`'s read, with no `within` of its own, waits for `Loader`'s fill under the deadline of its chain (U37);
         // under 50 ms the deadline ends the wait with `call-timeout` at the read, the crash of the reader, and the call raises it in
@@ -336,11 +315,6 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_remove_while_a_fill_runs_drops_that_fill_and_a_read_after_it_fills_on_its_own()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // a build for Windows says `not supported` to `Environment.Sleep` and `advance`, which read the clock (S11)
-        }
-
         // Q8, Q23: the fill of `a` runs when the key is removed; `b`, which joined it before, gets its value, 1, the fill stores nothing,
         // and `x`, which reads after the remove, runs a fill of its own, whose value, 3, `y` waits for after the first fill landed and the
         // table holds from there on; a remove of a key whose fill runs gives false (C5 (b), assumed)
@@ -377,11 +351,6 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_clear_drops_the_entries_and_the_fills_that_run()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // a build for Windows says `not supported` to `Environment.Sleep` and `advance`, which read the clock (S11)
-        }
-
         // C8 (a) (assumed): `Clear` drops every entry, and a fill that runs as `Remove` drops one: its waiter gets its value, it stores
         // nothing, and a read after the clear fills on its own
         const string program = Actors + """
@@ -413,11 +382,6 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_body_that_throws_stores_nothing_and_one_waiter_runs_the_body_in_turn()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // a build for Windows says `not supported` to `Environment.Sleep` and `advance`, which read the clock (S11)
-        }
-
         // Q5: the fill of `a` throws, which is the crash of `a` alone; `b`, the first that waits, runs its own body, whose value `x`, which
         // waits too, and the table get; a fill that throws with no waiter leaves no entry
         const string program = Actors + """
@@ -485,11 +449,6 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void An_entry_ends_by_its_time_to_live_its_idle_time_and_the_bound_and_every_test_starts_empty()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // a build for Windows says `not supported` to `Environment.Sleep` and `advance`, which read the clock (S11)
-        }
-
         // Q3, Q7, Y10: the time to live counts from the fill and the idle time from the last hit, by the runtime's clock, which `advance`
         // moves; past the bound the entry used least recently goes at the fill that passes it (K4, "At the fill"); a remove of an entry
         // that held a value gives true, of none and of one that ended false; the test after the one that left the key 1 filled fills it

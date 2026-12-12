@@ -127,7 +127,7 @@ public sealed partial class Emitter
 
     /// <summary>S25: <c>t.Elapsed</c>, <c>instant.Now - t</c>, the reading taken first and the clock read after it.</summary>
     private string Elapsed(string reading, int line) =>
-        TimeArithmetic(TokenKind.Minus, EmitMonotonicNow(line), Types.Instant, reading, Types.Instant, Types.Duration, line);
+        TimeArithmetic(TokenKind.Minus, EmitMonotonicNow(), Types.Instant, reading, Types.Instant, Types.Duration, line);
 
     /// <summary>The order of two time values, the narrow one widened beside a wide one (T29).</summary>
     private string TimeComparison(TokenKind op, string left, KurzType leftType, string right, KurzType rightType)

@@ -3724,12 +3724,16 @@ Main() else {
 
 ### S11 (decided, §12) Not on Windows
 
-In a build for Windows, a call of this chapter is `not supported`, and the runtime of Windows gives
-none of these calls, but for `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build it for
-Windows"), and so are `args`, `Environment.Args()`, `Environment.Variable`, `timestamp.Now`
-and `File.Modified` (S13 to S15; §12, assumed), `instant.Now` and `t.Elapsed` (S25; §12, the owner,
-2026-11-04, the monotonic clock, Q6 (a)), and a `Command`'s calls and `Stdin` (S17 to S22; §12,
-assumed), and a log call (P6; §12, the owner, 2026-11-05, L2). A build for any other target whose runtime lacks them says `not supported` at the
+Windows gets the whole language: every feature that runs on Linux runs on Windows (§12, the owner,
+2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language, everything needs to
+work on windows too"). This build of the runtime of Windows gives `Environment.Exit` (S23; §12, the
+owner, 2026-11-11, "Build it for Windows"), the command line, the environment and both clocks, `args`,
+`Environment.Args()`, `Environment.Variable`, `timestamp.Now`, `instant.Now` and `t.Elapsed`
+(S13 to S15, S25; §12, the owner, 2026-12-12), and `Environment.Sleep` (S28). In a build for Windows a
+call on a file or a socket, `File.Modified` among them, is `not supported`, and the runtime of Windows
+gives none of these calls (§12), and so are a `Command`'s calls and `Stdin` (S17 to S22; §12,
+assumed), and a log call (P6; §12, the owner, 2026-11-05, L2): a limit of this build of the runtime of
+Windows (§12, the owner, 2026-12-12). A build for any other target whose runtime lacks them says `not supported` at the
 call as well, as the record says of a call of the program that reaches a function a target's runtime
 lacks (§2, §12, the owner, 2026-10-30).
 
@@ -3801,6 +3805,15 @@ path in `target`. `kurz run app.kz -- a b` gives the program the words after the
 without `--` is a command line the command cannot read (§2, the owner, 2026-10-30, "After `--`, as
 cargo"). *(assumed, §12: the id, the place of the refusal of `args` and of `Environment.Args()`, what names
 `args`, the words `args` checks, the name, under `kurz run` and `kurz exec` too)*
+
+On Windows the arguments are the words of the command line the system keeps, `GetCommandLineW`,
+split by the system's own split, `CommandLineToArgvW`, by the rules of Microsoft's C runtime for
+spaces, quotes and backslashes, each word's UTF-16 put in UTF-8, so that a program that reads its
+arguments loads `shell32.dll`, where that split stands; a word whose UTF-16 holds a surrogate that is
+not one of a pair is an argument that is not UTF-8, and a line the system cannot split, which it
+fails only where it cannot allocate its result, ends the process with `allocation-failed` (O11) of
+the bytes of the line's UTF-16 and its end (§12, the owner, 2026-12-12, issue 775). *(assumed, §12:
+the system's split, the surrogate and the line the system cannot split)*
 
 No case expects `invalid-argument`: a case gives its program no argument; `ProcessTests` runs a built
 program with an argument that is not UTF-8.
@@ -3887,7 +3900,12 @@ text of an `EnvError` (A3) is the words of its kind in lower case, a colon and t
 declaration of `EnvError`, `EnvKind` or `Environment`, a type, a function, a variable or a parameter at
 any level, is `redeclared` (V9), while a field takes the name, as H1 says of the names of hashing. A package that
 reads a variable needs `allow env` (S12). *(assumed, §12: the name `Variable`, the type, its text and
-the names that are `NotPresent`, a file's own `EnvError`, `EnvKind` and `Environment`)*
+the names that are `NotPresent`, a file's own `EnvError`, `EnvKind` and `Environment`)* On Windows a
+variable is read from the block of the environment the system gives, `GetEnvironmentStringsW`, its
+value's UTF-16 put in UTF-8, one that holds a surrogate that is not one of a pair `NotUnicode`, and
+its name compares with case, as on Linux, so that a name Windows holds in another case, `Path` asked
+for as `PATH`, is `NotPresent` there (§12, the owner, 2026-12-12, issue 775, comment 7649853468, Q2,
+"With case, as Linux"). *(assumed, §12: the surrogate)*
 
 Case: [system/environment-missing.kz](../corpus/system/environment-missing.kz)
 ```kurz
@@ -3927,7 +3945,8 @@ print(Process(4).Environment)
 ### S15 (decided, §12) The clock and the time of a file
 
 `timestamp.Now` is the time of the wall clock, a `timestamp` (T24), read from
-`clock_gettime(CLOCK_REALTIME)` on Linux, and `File.Modified(path)` is the time the file at `path` was
+`clock_gettime(CLOCK_REALTIME)` on Linux and from `GetSystemTimePreciseAsFileTime` on Windows, whose
+100 ns from 1601 become nanoseconds from 1970 (§12, the owner, 2026-12-12, issue 775), and `File.Modified(path)` is the time the file at `path` was
 last written, `timestamp | IoError` (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#" and
 "`timestamp.Now`"). The clock goes back where the system's clock is set back; a directory gives its
 time; and a time the 64 bits of a `timestamp` do not hold is an `IoError` of the kind `InvalidData`.
@@ -3974,9 +3993,12 @@ monotonic clock, Q1 (a) and Q5 (a)). In a test, `instant.Now` reads the runtime'
 a reading in a test is the real one plus what `advance` added *(assumed, §11: the round's default,
 not objected to)*; the reference has no rule for `advance` or for a test, so no case reads that
 clock. A reading's text is its time since the clock's zero in the text of a duration (A12), and a
-`data` value that holds one shows it so (§12, the same answer, Q4 (a)). `instant.Now` is
-`not supported` in a build for Windows, as `timestamp.Now` is, and so is `t.Elapsed`, which reads
-the clock (S11; §12, the same answer, Q6 (a)). *(assumed, §12: the defaults of that round, not
+`data` value that holds one shows it so (§12, the same answer, Q4 (a)). On Windows `instant.Now` and
+`t.Elapsed` read `QueryPerformanceCounter`, as Rust's `Instant::now()` and .NET's `Stopwatch` read it
+there, which counts a time the machine was suspended, where Linux's clock counts none (§12, the owner,
+2026-12-12, issue 775, comment 7649853468, Q3, "QPC, as Rust"), which reverses the answer of
+2026-11-04, Q6 (a), by which both were `not supported` in a build for Windows, as `timestamp.Now` was
+(§12, the same answer of 2026-11-04). *(assumed, §12: the defaults of that round, not
 objected to: `t.Elapsed` is `instant.Now - t`; two readings may be equal, since the clock need not
 move between two reads; the zero is one the record does not name, on Linux the boot; and
 `instant.Now` reads the runtime's one monotonic clock, which the bounds of `Connect` read too.)*
@@ -4998,7 +5020,7 @@ activation that waits for a call (U17); a `within` bound and the wait of a reply
 sleeps, so that `a.Nap(200ms) within 20ms` is `call-timeout` (U39); a call in a `test` block waits in
 real time; a `longduration` is `narrowing-conversion` (T29) and a number `type-mismatch`; no call wakes
 or cancels a sleep, and a crash of the actor ends its sleeping activation with the rest of its chain
-(U20); the call never raises; a build for Windows says `not supported`, as for `instant.Now`
+(U20); the call never raises; a build for Windows builds it, as it builds `instant.Now`
 (S11, S25). And a reading of the build that nobody was asked: the top-level code's sleep runs the
 messages its wait on a call runs, to the end of the time, since every actor runs on its thread (U35); a
 top-level call that waits while an actor's activation sleeps is no `deadlock`, since that actor can still

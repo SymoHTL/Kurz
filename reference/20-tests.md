@@ -666,8 +666,8 @@ the wait that parks it again, and timers of one deadline fire in the order they 
 that would move the wall clock or the monotonic clock past the greatest `long` less a year of 365 days,
 31536000000000000 nanoseconds, landing on that point allowed, is `overflow` at the statement, the offset
 left as it was and nothing parked, while a negative `advance` is `advance-negative` on its own, so that
-no lower end is kept (§11, assumed there). The build of `advance` is Linux's, `not supported` elsewhere,
-as `instant.Now` is (§11, assumed there).
+no lower end is kept (§11, assumed there). `advance` builds where the clock's reads are built, on Linux
+and on Windows, as `instant.Now` does (§11, assumed there; §12, the owner, 2026-12-12, issue 775).
 
 Case: [tests/advance-sleep.kz](../corpus/tests/advance-sleep.kz)
 ```kurz
