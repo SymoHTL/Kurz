@@ -2668,9 +2668,9 @@ checker says `not supported` to are held by the checker's theory and not built. 
 stack overflow is built on Linux and not on Windows, where a stack overflow
 ends the program as the system ends it and not with its error line (section 6), so there
 `outcomes/stack-overflow.kz` and `actors/crash-overflow-restarts.kz`, whose `system:` line names Linux,
-are built and not run (chapter 0). `parallel/deadline-fork.kz`, whose `system:` line names Linux too and
-whose `allow:` line takes `native`, calls `fork` and `waitpid` of Linux's C library, which the linker of
-Windows does not find, so that there it is laid out and not linked (`RunTests.Linked`). On Windows the
+are built and not run (chapter 0). The cases of `RunTests.LinuxCCases` call a function of Linux's C
+library through `extern "C"` that no library of Windows holds, `parallel/deadline-fork.kz` `fork` and
+`waitpid`: the runner builds and runs them on Linux alone. On Windows the
 runtime's `Start` sets the guarantee of the main thread's stack, the room the system keeps on it for
 the handling of its overflow, to 0x5000 bytes, 20 KiB of the 1 MiB the linker reserves for it, as
 Rust's standard library does at its start, and a program whose request the system refuses carries on
