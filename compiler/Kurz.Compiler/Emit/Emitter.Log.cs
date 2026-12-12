@@ -1,4 +1,3 @@
-using Kurz.Compiler.Build;
 using Kurz.Compiler.Semantics;
 using Kurz.Compiler.Syntax;
 
@@ -8,9 +7,6 @@ public sealed partial class Emitter
 {
     // ---- logging (chapter 17) ----------------------------------------------------------------------
 
-    /// <summary>What a build for Windows says <c>not supported</c> with at a log call, a limit of this build of the runtime of Windows (S11, P6).</summary>
-    internal const string LogNotOnWindows = "a log call, which this build of the runtime of Windows does not give (S11, P6)";
-
     /// <summary>The global of the lowest level a call site may be on at, which the start sets from <c>KURZ_LOG</c>, <c>None</c> until then (P3, P4).</summary>
     private const string LogLowest = "@kz.log.lowest";
 
@@ -18,13 +14,13 @@ public sealed partial class Emitter
     private readonly Dictionary<CallExpression, string> logStates = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
-    /// P4, P5: in a program built for Linux with a log call or a <c>spawn</c> in one of its files, <c>KURZ_LOG</c> read before the first
+    /// P4, P5: in a program with a log call or a <c>spawn</c> in one of its files, <c>KURZ_LOG</c> read before the first
     /// statement, which the runtime's <c>LogFilter</c> keeps or refuses, and the lowest level a call site may be on at, so that the filter
     /// holds for the log line of an actor's crash too (U24); a program with neither reads none.
     /// </summary>
     private void EmitLogStart()
     {
-        if (target != Target.Linux || !units.Any(u => u.Model.HasLogSites || u.Model.Spawns))
+        if (!units.Any(u => u.Model.HasLogSites || u.Model.Spawns))
         {
             return;
         }
@@ -55,15 +51,11 @@ public sealed partial class Emitter
     /// site's global says it is off, a load and a branch, as Rust's <c>tracing</c> reads its level and its call site's interest; the first
     /// time a site is reached past the first test, the runtime's <c>LogEnabled</c> reads its category and level against the filter and the
     /// site keeps what it said. Only a site that is on runs the holes of its template and writes its line (<see cref="EmitLogLine"/>), in a
-    /// region of its own; a build for Windows says <c>not supported</c>, a limit of this build of the runtime of Windows (S11).
+    /// region of its own, in a build for every target, the line's time read from the wall clock of the target's runtime (P6; section 12,
+    /// the owner, 2026-12-12, issue 775).
     /// </summary>
     private string? EmitLog(CallExpression c)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(c.Line, LogNotOnWindows);
-        }
-
         var site = Model.LogSiteOf(c);
         if (!logStates.TryGetValue(c, out var state))
         {
