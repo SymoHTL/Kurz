@@ -5044,6 +5044,11 @@ whole time.)* A sleep under a `within` block or a message's chain deadline ends 
 comes first and raises `call-timeout` at its line, which stops a statement of a `parallel` block as Z15
 says (§6, §12, the owner, 2026-12-11, issue 750, comment 7624109333, Q1, "call-timeout, stopped", and Q2,
 "Every within"; U38), the one raise of the call.
+On Windows the wait ends at the resolution of the system's timer, its default of about 15.6 ms, so that
+it can end up to about 15 ms past `d`, and a program built with `kurz build --fine-timers` asks the
+system for a period of 1 ms at its start (§6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6a,
+"System default (Recommended)", and its option of the finer resolution from the program's start)
+*(assumed, §6: the form of the option, its spelling and its period)*.
 
 Case: [system/sleep.kz](../corpus/system/sleep.kz)
 ```kurz
