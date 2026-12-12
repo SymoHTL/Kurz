@@ -3138,8 +3138,9 @@ stores, where the use's statements read their own variable *(assumed, §9: the b
 those calls and refuses such a
 read at the use, whether or not the call reaches it at run time (§9, the owner, 2026-12-09, pull request
 747, comment 7543424866, Q-b, "Build-time refusal", and issue 39, comment 7543506745), the cost the answer names; a call
-through a lambda's value or an interface's method is not followed, and such a read gives the zero of the
-name's type *(assumed, §9: the id, `unknown-name`, the line, the use's, and the zero, the build's)*. `move` of a declared name is `move-reachable` with a text of
+through a lambda's value or an interface's method is not followed, and such a read ends the code that reads it with
+`unknown-name` at the read's line, at run time *(assumed, §9: the id, `unknown-name`, and the line, the use's, the
+build's; the read through a call not followed, Q1 of the reading of pull request 792's round, at its default; the owner's answer is open)*. `move` of a declared name is `move-reachable` with a text of
 J17's own that names the declaring use and its line (§9, Q62).
 
 A name that a function, a type, a top-level variable, an actor or another use takes, whichever line

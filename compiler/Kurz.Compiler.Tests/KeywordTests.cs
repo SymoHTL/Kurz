@@ -2078,26 +2078,38 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J17, Q-b of pull request 747 ("Build-time refusal", comment 7543424866): the build follows the calls of the making code, and a
         // function it reaches reads a name made by code before the use and a name a constant gives, which a use after it declares; a call
-        // of an interface's method is not followed, and the method it reaches reads the zero of a name not made so far, the cost the answer
-        // names
+        // of an interface's method is not followed, the cost the answer names, and the method it reaches, which reads a name not made so
+        // far, ends the making code with `unknown-name` at that read's line (assumed: Q1 of the reading of pull request 792's round, at
+        // its default; the owner's answer is open)
         var program = "int Compute() => 5\n\nint Early() => first\n\nint Fixed() => four\n\ninterface Shape {\n    int Area()\n}\n\n"
             + "class Sq : Shape {\n    pub int Area() => last\n}\n\nint Measure(Shape s) => s.Area()\n\n" + Table
             + "table first from Compute()\ntable second from Early() + Fixed()\ntable four from 4\ntable through from Measure(Sq())\ntable last from Compute()\n\n"
             + "print(\"{first} {second} {four} {through} {last}\")\n";
-        Assert.Equal(["5 9 4 0 5"], Printed(program, "keyword-declares-calls"));
+        var followed = program.Replace("table through from Measure(Sq())\n", "", StringComparison.Ordinal).Replace(" {through}", "", StringComparison.Ordinal);
+        Assert.Equal(["5 9 4 5"], Printed(followed, "keyword-declares-calls"));
+        Assert.Equal((1, "", "error: unknown-name at program.kz:12\n"), Failed(program, "keyword-declares-calls-unmade"));
     }
 
     [Fact]
-    public void A_call_not_followed_reads_the_zero_of_an_enum_that_numbers_no_value_0()
+    public void A_call_not_followed_that_reads_a_name_of_an_enum_not_made_so_far_ends_with_unknown_name_at_the_read()
     {
-        // J17, Q-b of pull request 747 (comment 7543424866): a call of an interface's method is not followed, and the method reads a
-        // name of an enum before the code of its use made it, the zero of its type, for an enum that numbers no value 0 the value
-        // numbered 0, which names no case, its text its number (A4; the owner, 2026-12-12, issue 791, comment 7659754588, "Its number,
-        // as C# (Recommended)")
+        // J17, Q-b of pull request 747 (comment 7543424866): a call of an interface's method is not followed, and the method's read of a
+        // name of an enum before the code of its use made it, which would give the zero of its type, for an enum that numbers no value 0
+        // a value no case names, ends the making code with `unknown-name` at that read's line, before any line is printed (assumed:
+        // Q1 of the reading of pull request 792's round, at its default; the owner's answer is open)
         const string program = "enum Mode {\n    A = 1,\n    B = 2\n}\n\nkeyword modename <name n> from <Mode start> {\n    Mode n = start\n}\n\n"
             + "interface Shape {\n    int Area()\n}\n\nclass Sq : Shape {\n    pub int Area() {\n        print(chosen.Number)\n        print(\"{chosen}\")\n        return 1\n    }\n}\n\n"
             + "int Measure(Shape s) => s.Area()\n\nMode Pick() => Mode.B\n\n" + Table + "table early from Measure(Sq())\nmodename chosen from Pick()\n\nprint(early)\nprint(chosen)\n";
-        Assert.Equal(["0", "0", "1", "B"], Printed(program, "keyword-declares-zero-enum"));
+        Assert.Equal((1, "", "error: unknown-name at program.kz:16\n"), Failed(program, "keyword-declares-zero-enum"));
+    }
+
+    /// <summary>A program that builds and fails at run time: its exit code, what it printed and its error.</summary>
+    private (int Code, string Output, string Error) Failed(string program, string name)
+    {
+        var compilation = Compile(program);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var run = Toolchain.Run(toolchain.Build(compilation.Program, name), "0", "1");
+        return (run.Code, string.Join("\n", run.Output), run.Error);
     }
 
     [Fact]

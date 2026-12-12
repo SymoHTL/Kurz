@@ -733,9 +733,10 @@ public sealed partial class Emitter
                 fn.Return($"%kz.str {StringValue(values[i])}");
             }
 
-            // a value no case names: `From` makes none (D18), while a name read before the code that makes it holds its type's zero
-            // (J17), and its text is its number, as C#'s `((Mode)0).ToString()` gives "0" (section 4, the owner, 2026-12-12, issue 791,
-            // comment 7659754588, "Its number, as C# (Recommended)")
+            // a value no case names: `From` makes none (D18), and a name read before the code that makes it ends that read with
+            // `unknown-name` (J17; assumed: Q1 of the reading of pull request 792's round, at its default; the owner's answer is
+            // open), so that no program of this build reaches it, and its text is its number, as C#'s `((Mode)0).ToString()` gives
+            // "0" (section 4, the owner, 2026-12-12, issue 791, comment 7659754588, "Its number, as C# (Recommended)")
             fn.Block(other);
             fn.Return($"%kz.str {TextOf(EnumNumber("%a0", type), Types.Int, 0)}");
         });

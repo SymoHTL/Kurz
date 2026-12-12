@@ -58,8 +58,20 @@ public sealed partial class Emitter
         if (Model.IsDeclaredName(e, out var declaredName))
         {
             // J17: a name a use at the top level declares holds a constant, which each read gives, or the value the code that made it put
-            // in its global before the top-level code (Q60)
-            return declaredName.Value is { } held ? Constant(held, type, e.Line) : fn.Value($"load {Ir(type)}, ptr {declaredGlobals[declaredName]}");
+            // in its global before the top-level code (Q60), a read in a function or an actor before that code put it ending with
+            // `unknown-name` at its line (assumed: Q1 of the reading of pull request 792's round, at its default; the owner's answer is
+            // open)
+            if (declaredName.Value is { } held)
+            {
+                return Constant(held, type, e.Line);
+            }
+
+            if (fn != topLevel)
+            {
+                MadeOrRaise(declaredName, e.Line);
+            }
+
+            return fn.Value($"load {Ir(type)}, ptr {declaredGlobals[declaredName]}");
         }
 
         switch (e)
