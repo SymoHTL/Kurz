@@ -953,7 +953,7 @@ long* Word(long at) {
 // bytes, 1 MiB, made at the first event, its address at 0 of `sysWords`: at 0 of the table the count of events made, then each
 // event at 16 times its index, from 1, at 0 the completion port of the thread that registered it (`PollAdd`), 0 before it, and at
 // 8 its count, 1 where it was signalled since its last drain (`EventSignal`, `EventDrain`). An event is never given back, as no
-// thread record is (U35).
+// thread record is (U35), but for the event of a pool of blocking calls that lost its publication (`EventBack`).
 pub long EventNew() {
     mut long made = 0
     raw {
@@ -989,6 +989,31 @@ pub long EventNew() {
     }
 
     return made
+}
+
+// The event `fd`, which no thread registered and none signalled, given back to the table of the events (`EventNew`), as the event of a
+// pool of blocking calls that lost its publication is (`PoolMade`): where it is the last event the table made, the count of the
+// table goes back from its index to the one before by a compare-exchange, so that the event the table makes then takes its index;
+// where an event was made after it, its entry stays unused, since the table gives an index to one event at a time *(assumed: no list of free
+// entries, which `EventNew` keeps none of)*.
+void EventBack(long fd) {
+    raw {
+        long index = fd - 1073741824
+        long* word = Word(0)
+        if word == null || index <= 0 || index >= 65536 {
+            return
+        }
+
+        long at = AtomicLong.FromPtr(word).Load(MemoryOrder.Acquire)
+        if at == 0 {
+            return
+        }
+
+        match AtomicLong.FromPtr(Ptr<long>(at)).CompareExchange(index, index - 1, MemoryOrder.Relaxed, MemoryOrder.Relaxed) {
+            long stored => {}
+            NotExchanged<long> missed => {}
+        }
+    }
 }
 
 // The entry of the event `fd` in the table of the events (`EventNew`): its address, or null where `fd` is no event's.
@@ -1078,8 +1103,8 @@ byte* Pool() {
     }
 }
 
-// The pool of threads for blocking calls made where it is not (`Pool`), on any thread, the page of a thread that lost the
-// compare-exchange given back: 0, or the failure of the memory or of the event (`EventNew`), the system's number negated.
+// The pool of threads for blocking calls made where it is not (`Pool`), on any thread, the page and the event of a thread that lost the
+// compare-exchange given back (`EventBack`): 0, or the failure of the memory or of the event (`EventNew`), the system's number negated.
 long PoolMade() {
     raw {
         long* word = Word(8)
@@ -1106,7 +1131,10 @@ long PoolMade() {
         *Ptr<int>(made + 160) = int(event)
         match at.CompareExchange(0, long(made), MemoryOrder.AcqRel, MemoryOrder.Acquire) {
             long stored => {}
-            NotExchanged<long> missed => Release(made, 4096)
+            NotExchanged<long> missed => {
+                EventBack(event)
+                Release(made, 4096)
+            }
         }
     }
 

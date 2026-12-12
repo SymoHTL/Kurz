@@ -799,6 +799,22 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_pool_of_windows_that_loses_its_publication_gives_back_its_event_and_its_page()
+    {
+        // S10, U35 (section 6, the mechanism assumed there): the pool is published by a compare-exchange on the word at 8 of the
+        // process's words, and a thread that lost it gives back the event it made for its pool (`EventBack`) and then the pool's page,
+        // so that no entry of the table of events stays taken for a pool nobody uses; the event goes back where it is the last the table
+        // made, the table's count lowered from its index to the one before by a compare-exchange (assumed: no list of free entries)
+        foreach (var (arch, body) in WindowsBodies())
+        {
+            InOrder(arch, "PoolMade", body("PoolMade"), @"call i64 @""?rt\.sys\.EventNew\b", @"cmpxchg ptr %[\w.]+, i64 0, i64 %[\w.]+ acq_rel acquire",
+                @"call void @""?rt\.sys\.EventBack\b[^\n(]*\(i64 %", @"call void @""?rt\.sys\.Release\b");
+            InOrder(arch, "EventBack", body("EventBack"), @"i64 1073741824\)", @"load atomic i64, ptr %[\w.]+ acquire",
+                @"cmpxchg ptr %[\w.]+, i64 %[\w.]+, i64 %[\w.]+ monotonic monotonic");
+        }
+    }
+
+    [Fact]
     public void A_build_for_windows_with_a_spawn_reads_KURZ_THREADS_and_its_workers_count_the_processors_guard_their_stacks_and_spin_as_rust()
     {
         // U35, section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads", against one thread on Windows): a
