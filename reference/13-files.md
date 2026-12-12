@@ -1987,7 +1987,8 @@ gets the bytes the cut read took, and a write lands after the cut write, so that
 (§6, the owner, 2026-12-12, issue 39, comment 7638651835, "Wait for the cut call (Recommended)", against "Keep as built,
 document it", as Tokio's `File` keeps its operation in flight, not checked at source), the wait behind a cut call being a
 wait the deadline of the code that waits cuts (U38); the cost is a word for each cut call, a check at each call on the pool,
-and a cut read with no writer holding the call after it to that call's own deadline, while a cut open holds its thread of
+and a cut read with no writer holding the call after it, to that call's own deadline or, for a call under none, with no end
+while no writer comes, while a cut open holds its thread of
 the pool *(assumed in §6: the cut calls in one list of the pool, a call the scheduler makes on its own thread handed to the
 pool where a cut call on its descriptor stands, a read taking as many of the cut read's bytes as it asks for, the bytes a
 cut read took and no read after it took serving the reads after it in turn, before any byte of the descriptor, a read
@@ -3821,14 +3822,14 @@ backslash standing for itself, so that a line that starts with a space or a tab 
 a word after it, a run of backslashes before a quote stands for half of them and, where they are odd,
 for the quote too, a doubled quote inside quotes stands for one quote and the quotes stay on, so that
 `"a""b c"` is one word, `a"b c`, a word whose quotes are open at the line's end runs to it and is kept,
-empty or not, a quote that opens there among them, and spaces and tabs outside quotes part the words; an empty line gives the path of the program's file, as Rust's split gives it (§12, the
+empty or not, a quote that opens there among them, and spaces and tabs outside quotes part the words (§12, the
 owner, 2026-12-12, pull request 776, comment 7651550433, Q1, "C runtime's rules", which turned down
 the system's split, `CommandLineToArgvW`, which reads a doubled quote inside quotes and the first word
-by other rules). A word whose UTF-16 holds a surrogate that is not one of a pair is an argument that is
+by other rules); an empty line gives the path of the program's file whole, as Rust's split gives it, where the C
+runtime splits that path as a line *(assumed, §12)*. A word whose UTF-16 holds a surrogate that is not one of a pair is an argument that is
 not UTF-8, as Rust refuses it (Q2 of that comment, "An error, as Rust", which turned down a lossy read
 with U+FFFD), and an allocation of the split that the system refuses ends the process with
-`allocation-failed` (O11; Q3 of that comment, "allocation-failed", which turned down no arguments). *(assumed, §12: the path of the program's file, whole, for an empty line, where
-the C runtime splits that path as a line)*
+`allocation-failed` (O11; Q3 of that comment, "allocation-failed", which turned down no arguments).
 
 No case expects `invalid-argument`: a case gives its program no argument; `ProcessTests` runs a built
 program with an argument that is not UTF-8.
@@ -3964,8 +3965,9 @@ print(Process(4).Environment)
 ### S15 (decided, §12) The clock and the time of a file
 
 `timestamp.Now` is the time of the wall clock, a `timestamp` (T24), read from
-`clock_gettime(CLOCK_REALTIME)` on Linux and from `GetSystemTimePreciseAsFileTime` on Windows, whose
-100 ns from 1601 become nanoseconds from 1970 (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#"),
+`clock_gettime(CLOCK_REALTIME)` on Linux (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#") and from
+`GetSystemTimePreciseAsFileTime` on Windows, whose 100 ns from 1601 become nanoseconds from 1970 *(assumed, §12: the
+build's reading, as Rust's `SystemTime::now` reads it; the cost is that a program needs Windows 8 at least)*,
 a build for Windows building it since the owner's answer of 2026-12-12 (§12, issue 775, comment
 7649781445), and `File.Modified(path)` is the time the file at `path` was
 last written, `timestamp | IoError` (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#" and
@@ -5053,7 +5055,7 @@ activation that waits for a call (U17); a `within` bound and the wait of a reply
 sleeps, so that `a.Nap(200ms) within 20ms` is `call-timeout` (U39); a call in a `test` block waits in
 real time; a `longduration` is `narrowing-conversion` (T29) and a number `type-mismatch`; no call wakes
 or cancels a sleep, and a crash of the actor ends its sleeping activation with the rest of its chain
-(U20); the call never raises. And a reading of the build that nobody was asked: the top-level code's sleep runs the
+(U20); outside a `within` block and a message's chain deadline the call never raises. And a reading of the build that nobody was asked: the top-level code's sleep runs the
 messages its wait on a call runs, to the end of the time, since every actor runs on its thread (U35); a
 top-level call that waits while an actor's activation sleeps is no `deadlock`, since that actor can still
 set the reply once it wakes, as Go reports no deadlock while a goroutine sleeps on a timer, at the cost

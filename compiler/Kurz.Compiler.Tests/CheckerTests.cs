@@ -10318,6 +10318,7 @@ public sealed class CheckerTests
             ("class Holder(mut Cart Item)", "Holder(Cart(2))", "Grow", held),
             ("class Holder(Cart Item, mut int Count)", "Holder(Cart(2), 1)", "Grow", held),
             ("class Holder(mut List<int> Item)", "Holder([1, 2])", "Take", "`holder` is a variable of the code around the lambda"),
+            ("class Holder(List<int> Item)", "Holder([1, 2])", "Take", "`holder` is a variable of the code around the lambda"),
         ];
         foreach (var (holder, made, call, why) in forms)
         {

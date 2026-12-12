@@ -2092,11 +2092,12 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J17, Q-b of pull request 747 (comment 7543424866): a call of an interface's method is not followed, and the method reads a
         // name of an enum before the code of its use made it, the zero of its type, for an enum that numbers no value 0 the value
-        // numbered 0, which names no case, its text that of a case, `B` (assumed: the build's reading)
+        // numbered 0, which names no case, its text its number (A4; the owner, 2026-12-12, issue 791, comment 7659754588, "Its number,
+        // as C# (Recommended)")
         const string program = "enum Mode {\n    A = 1,\n    B = 2\n}\n\nkeyword modename <name n> from <Mode start> {\n    Mode n = start\n}\n\n"
             + "interface Shape {\n    int Area()\n}\n\nclass Sq : Shape {\n    pub int Area() {\n        print(chosen.Number)\n        print(\"{chosen}\")\n        return 1\n    }\n}\n\n"
             + "int Measure(Shape s) => s.Area()\n\nMode Pick() => Mode.B\n\n" + Table + "table early from Measure(Sq())\nmodename chosen from Pick()\n\nprint(early)\nprint(chosen)\n";
-        Assert.Equal(["0", "B", "1", "B"], Printed(program, "keyword-declares-zero-enum"));
+        Assert.Equal(["0", "0", "1", "B"], Printed(program, "keyword-declares-zero-enum"));
     }
 
     [Fact]

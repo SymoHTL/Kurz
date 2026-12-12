@@ -1428,7 +1428,9 @@ through the functions it calls, a name the use's code has not made when the call
 ended or one of a use after it, is `unknown-name` at the use (J17; §9, the owner, 2026-12-09, pull request 747, comment
 7543424866, Q-b, "Build-time refusal"), but for a call through a lambda's value or an interface's method, which the build
 does not follow, its function reading the zero of the name's type *(assumed, §9: the zero read through a call not
-followed, the build's)*.
+followed, the build's)*. Such a name holds, in this build, a number, a `bool`, a `char`, a time or a value of an enum,
+or a `string` from a constant alone, which a function reads wherever the use stands; a name of a class's instance is
+`static-state` at the use and one of another type `not supported` there (J17, K18).
 
 Case: [functions/top-level-function-reads-no-variable.kz](../corpus/functions/top-level-function-reads-no-variable.kz)
 ```kurz
