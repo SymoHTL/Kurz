@@ -1,0 +1,504 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using Kurz.Compiler.Build;
+using Kurz.Compiler.Corpus;
+using Kurz.Compiler.Semantics;
+using Kurz.Compiler.Text;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Kurz.Compiler.Tests;
+
+/// <summary>
+/// Stage 1, the compiler written in Kurz (<c>compiler/kz/compiler.kz</c>; compiler/README.md, "The compiler written in Kurz"), built
+/// once with this compiler as a test build, and the IR of the runtime and of <c>std/</c> that <c>kurz runtime-ir</c> writes for a test
+/// build and for a release build, which stage 1 joins its own IR to. A machine without the clang of the pinned major fails every test
+/// that needs it with the command's lines on the search (<see cref="Toolchain"/>, the owner, 2026-12-11, issue 763, Q9).
+/// </summary>
+public sealed class Stage1 : IDisposable
+{
+    public Stage1()
+    {
+        Toolchain = new Toolchain();
+        var compilation = Builder.Compile(Source(), [], Toolchain.Runtime, testBuild: true);
+        if (compilation.Program is not { } program)
+        {
+            var refusal = string.Join("; ", compilation.Diagnostics.Sorted);
+            Refusal = OperatingSystem.IsWindows() ? refusal : throw new InvalidOperationException($"the compiler refuses stage 1: {refusal}");
+            return;
+        }
+
+        Executable = Toolchain.Build(program, "stage1");
+        TestIr = RuntimeIr(release: false);
+        ReleaseIr = RuntimeIr(release: true);
+    }
+
+    /// <summary>Stage 1's file, relative to the repository's root: the name a build of it gives its lines.</summary>
+    internal const string SourcePath = "compiler/kz/compiler.kz";
+
+    internal static SourceText Source() =>
+        SourceText.FromBytes(SourcePath, File.ReadAllBytes(Path.Combine(CorpusTests.Root, SourcePath)), out var invalid)
+            ?? throw new InvalidOperationException($"{SourcePath}: {invalid}");
+
+    public Toolchain Toolchain { get; }
+
+    /// <summary>
+    /// On Windows, this compiler's refusal of stage 1, whose command reads the command line, which the runtime of Windows does not give (S11),
+    /// so that no stage 1 is built there (<see cref="SelfHostTests.RefusedOnWindows"/>); null where stage 1 was built.
+    /// </summary>
+    public string? Refusal { get; }
+
+    /// <summary>The executable of stage 1.</summary>
+    public string Executable { get; } = "";
+
+    /// <summary>The file <c>kurz runtime-ir</c> wrote for a test build.</summary>
+    public string TestIr { get; } = "";
+
+    /// <summary>The file <c>kurz runtime-ir --release</c> wrote.</summary>
+    public string ReleaseIr { get; } = "";
+
+    private string RuntimeIr(bool release)
+    {
+        var file = Path.Combine(Toolchain.Directory, release ? "runtime-release.ll" : "runtime-test.ll");
+        using var error = new StringWriter();
+        string[] arguments = release ? ["runtime-ir", "--release", "-o", file] : ["runtime-ir", "-o", file];
+        return Command.Run(arguments, TextWriter.Null, error) == 0 ? file : throw new InvalidOperationException(error.ToString());
+    }
+
+    public void Dispose() => Toolchain.Dispose();
+}
+
+/// <summary>
+/// The gate of stage 1 (the owner, 2026-12-11, issue 763, Q1 to Q10): every corpus case goes through stage 1's <c>check</c> and through
+/// this compiler's front end and checker. Where stage 1 reads a case, its verdict, an error's id and line or a program that builds, equals
+/// this compiler's and the header's; every case of an error is held so, and then, in the order of their paths, as many cases of a run as
+/// <see cref="Budget"/> lets stage 1 build and run, each in the build its header names held to its header's output, exit code and error
+/// line, which <see cref="RunTests"/> holds this compiler's program to in the same suite, and in the other build held to this compiler's
+/// program of that build, built from the same file, their output, exit code and error line equal (Q8, <see cref="BothBuilds"/>). The count
+/// of the cases stage 1 reads has a floor per system, which only rises; the constructs it does not read go to the test's log by name, with
+/// their counts.
+/// </summary>
+public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : IClassFixture<Stage1>
+{
+    /// <summary>
+    /// Q1: the floor of the cases stage 1 reads, per system, as <c>RunFloor</c> is <see cref="RunTests"/>'. Linux's is the count measured in
+    /// the image the <c>gates</c> job runs in, and 64-bit Arm's is that count too, which the job <c>compiler-arm</c> holds, since stage 1's check
+    /// of a case reads no machine (assumed); Windows's is 0, where this compiler refuses stage 1 (<see cref="RefusedOnWindows"/>).
+    /// </summary>
+    private static readonly int Floor = OperatingSystem.IsWindows() ? 0 : 55;
+
+    /// <summary>
+    /// The line of this compiler's refusal of stage 1 on Windows: the read of the command line, which the runtime of Windows does not give (S11).
+    /// </summary>
+    internal const string WindowsRefusal =
+        "^[1-9][0-9]*: not supported: a read of the command line, the environment or the clock, which the runtime of Windows does not give \\(S11\\)$";
+
+    /// <summary>
+    /// Windows: this compiler refuses stage 1, whose command reads the command line, which the runtime of Windows does not give (S11), so that
+    /// the gate holds that refusal there, its one line, and no case (assumed: the gate on Windows, where the owner's Q1, "Floor per system",
+    /// meets a runtime with no command line); a stage 1 that builds on Windows fails each test that needs it, so that Windows's floor is
+    /// measured then. False on every other system.
+    /// </summary>
+    internal bool RefusedOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        Assert.True(stage1.Refusal is not null, "stage 1 builds on Windows: measure Windows's floor and hold its cases there as on Linux");
+        Assert.Matches(WindowsRefusal, stage1.Refusal);
+        return true;
+    }
+
+    /// <summary>
+    /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
+    /// case of an error is held whatever the time; the first case of a run is built and run whatever the clock says, in the build its
+    /// header names and in the other build, so that no branch of the run is ever left untried, and each further one starts only while
+    /// the time is not spent (<see cref="BothBuilds"/>).
+    /// </summary>
+    internal static readonly TimeSpan Budget = TimeSpan.FromSeconds(60);
+
+    /// <summary>How many paths one <c>stage1 check</c> gets, so that its command line stays short on every system.</summary>
+    private const int Chunk = 100;
+
+    private static readonly TimeSpan CheckLimit = TimeSpan.FromMinutes(2);
+
+    private static readonly TimeSpan BuildLimit = TimeSpan.FromMinutes(2);
+
+    private static string CorpusDirectory => Path.Combine(CorpusTests.Root, "corpus");
+
+    /// <summary>Q2 (a): the form of a line for a construct a compiler does not read, stage 1's and this compiler's alike.</summary>
+    internal const string NotSupportedForm = "^(?<file>[^:\n]+):(?<line>[1-9][0-9]*): not supported: (?<text>[^\n]+)$";
+
+    /// <summary>The form of a line of an error of stage 1, this compiler's <c>file:line: id: message</c>.</summary>
+    private const string ErrorForm = "^(?<file>[^:\n]+):(?<line>[1-9][0-9]*): (?<id>[a-z][a-z0-9-]*): (?<text>[^\n]+)$";
+
+    /// <summary>What stage 1's <c>check</c> says of a case: an error's id and line, a construct it does not read, or neither.</summary>
+    private sealed record Checked(string? Id, int Line, string? Construct);
+
+    [Fact]
+    public void Every_case_stage_1_reads_gets_the_verdict_of_this_compiler_and_of_its_header()
+    {
+        if (RefusedOnWindows())
+        {
+            return;
+        }
+
+        var cases = CorpusTests.CaseFiles();
+        var headers = cases.ToDictionary(c => c, c => CorpusTests.ReadCase(c).Header, StringComparer.Ordinal);
+        var asTests = cases.Where(c => headers[c].Tests).ToList(); // Y2: run as tests, which stage 1 does not build
+        var failures = new List<string?>();
+        var verdicts = Check(cases.Where(c => !headers[c].Tests).ToList(), failures);
+        var handled = verdicts.Where(v => v.Value.Construct is null).Select(v => v.Key).Order(StringComparer.Ordinal).ToList();
+        foreach (var relativePath in handled)
+        {
+            var own = Of(verdicts[relativePath]);
+            failures.Add(Mismatch(relativePath, "this compiler", own, CSharpVerdict(relativePath)));
+            failures.Add(Mismatch(relativePath, "the header", own, HeaderVerdict(headers[relativePath])));
+        }
+
+        var runs = handled.Where(c => verdicts[c].Id is null && headers[c].Expectation != Expectation.Error && !RunTests.NotRun(headers[c])).ToList();
+        // Q8: a case that expects a stack-overflow keeps the build its header names alone, since a release build need not keep its recursion
+        // as calls (reference/12-errors.md, the row of `stack-overflow`), and both compilers' programs of it can run to the limit of a run (assumed)
+        var others = runs.Where(c => headers[c].ErrorId != "stack-overflow").ToList();
+        bool Release(string c) => headers[c].Build == BuildKind.Release;
+        var clock = Stopwatch.StartNew();
+        var (ran, other) = BothBuilds(runs, others, Budget, () => clock.Elapsed,
+            c => failures.Add(Mismatch(c, "the header", Run(c, Release(c)), RunVerdict(c, headers[c]))),
+            c => failures.Add(Mismatch($"{c}, a {(Release(c) ? "test" : "release")} build", "this compiler", Run(c, !Release(c)),
+                ThisCompilersRun(c, headers[c], !Release(c)))));
+        clock.Stop();
+
+        var unread = verdicts.Values.Where(v => v.Construct is not null).GroupBy(v => v.Construct!, StringComparer.Ordinal)
+            .Select(g => (Construct: g.Key, Count: g.Count())).OrderByDescending(g => g.Count).ThenBy(g => g.Construct, StringComparer.Ordinal).ToList();
+        output.WriteLine($"{cases.Count} corpus cases, {asTests.Count} of them run as tests, which stage 1 does not read; stage 1 reads {handled.Count}, "
+            + $"{handled.Count - runs.Count} of them held by their check alone, and says not supported to {verdicts.Count - handled.Count}; "
+            + $"{ran} of the {runs.Count} cases of a run it reads built and run in the build their header names, and {other} of the {others.Count} of them "
+            + $"that expect no stack-overflow in the other build too, held to this compiler's program of that build, in {clock.Elapsed.TotalSeconds:F1} s "
+            + $"of a budget of {Budget.TotalSeconds:F0} s");
+        output.WriteLine("the constructs stage 1 does not read, by the count of the cases that stop at them:");
+        foreach (var (construct, count) in unread)
+        {
+            output.WriteLine($"{count,6}  {construct}");
+        }
+
+        var found = failures.OfType<string>().ToList();
+        Assert.True(found.Count == 0, $"{found.Count} verdicts of stage 1 differ:\n{string.Join("\n", found.Take(30))}");
+        if (BelowFloor(handled.Count, Floor, cases.Count) is { } low)
+        {
+            Assert.Fail(low);
+        }
+
+        Assert.True(ran >= 1 && other >= 1, $"of the {runs.Count} cases of a run that stage 1 reads, {ran} were built and run in the build their "
+            + $"header names and {other} in the other build: a build no case ran in is untried");
+    }
+
+    [Fact]
+    public void Stage_1_and_this_compiler_write_a_construct_they_do_not_read_in_one_form()
+    {
+        if (RefusedOnWindows())
+        {
+            return;
+        }
+
+        // Q2 (a): a case this compiler's checker says not supported to (CorpusTests.UnsupportedByConstruct), which stage 1 does not read either
+        const string relativePath = "classes/static-reads-first-read.kz";
+        var (header, tree, frontEnd) = CorpusTests.ReadCase(relativePath);
+        Assert.False(frontEnd.HasErrors);
+        var diagnostics = new DiagnosticBag();
+        Checker.Check(tree, diagnostics, header.Grants, CorpusTests.StdChecker.Value);
+        var theirs = diagnostics.Sorted.First(d => d.Kind == DiagnosticKind.NotSupported).At(relativePath);
+        var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--runtime", stage1.TestIr, relativePath], CorpusDirectory, CheckLimit);
+        Assert.Equal((1, ""), (code, written));
+        var own = Assert.Single(Toolchain.Lines(error));
+        foreach (var line in new[] { theirs, own })
+        {
+            var match = Regex.Match(line, NotSupportedForm);
+            Assert.True(match.Success, $"`{line}` is not in the form `file:line: not supported: text`");
+            Assert.Equal(relativePath, match.Groups["file"].Value);
+        }
+    }
+
+    [Fact]
+    public void Stage_1_s_own_tests_pass_under_kurz_test()
+    {
+        if (RefusedOnWindows())
+        {
+            return;
+        }
+
+        var (code, written, error) = CommandTests.Kurz("test", Path.Combine(CorpusTests.Root, Stage1.SourcePath));
+        var lines = Toolchain.Lines(written);
+        Assert.Equal("", error);
+        Assert.NotEmpty(lines);
+        Assert.Matches("^([1-9][0-9]*) tests: \\1 passed, 0 failed$", lines[^1]);
+        Assert.Equal(0, code);
+    }
+
+    [Fact]
+    public void This_compiler_refuses_stage_1_for_windows_with_the_one_line_the_gate_holds_there()
+    {
+        // the refusal RefusedOnWindows holds on Windows, read on every system from the runtime of Windows (S11); the control: stage 1 was
+        // built here, on every system but Windows
+        var refused = Builder.Compile(Stage1.Source(), [], Builder.CheckRuntime(Target.Windows), testBuild: true);
+        Assert.Null(refused.Program);
+        Assert.Matches(WindowsRefusal, string.Join("; ", refused.Diagnostics.Sorted));
+        Assert.Equal(OperatingSystem.IsWindows(), stage1.Refusal is not null);
+    }
+
+    [Fact]
+    public void A_verdict_that_differs_is_named_with_its_case_both_verdicts_the_first_line_that_differs_and_their_counts()
+    {
+        Assert.Null(Mismatch("a/b.kz", "the header", ["exit 0", "out: 1"], ["exit 0", "out: 1"]));
+        Assert.Equal(
+            "a/b.kz: stage 1 says [exit 0 | out: 1 | out: 2] and the header says [exit 0 | out: 1 | out: 3]; the first line that differs is the 3rd, "
+            + "`out: 2` against `out: 3`; 3 lines against 3",
+            Mismatch("a/b.kz", "the header", ["exit 0", "out: 1", "out: 2"], ["exit 0", "out: 1", "out: 3"]));
+        Assert.Equal(
+            "a/b.kz: stage 1 says [exit 0] and this compiler says [exit 0 | out: 1]; the first line that differs is the 2nd, no line against `out: 1`; "
+            + "1 lines against 2",
+            Mismatch("a/b.kz", "this compiler", ["exit 0"], ["exit 0", "out: 1"]));
+    }
+
+    [Fact]
+    public void A_count_under_the_floor_is_named_with_the_count_the_floor_and_the_cases()
+    {
+        Assert.Null(BelowFloor(10, 10, 50));
+        Assert.Equal("stage 1 reads 9 of the 50 corpus cases, under its floor of 10", BelowFloor(9, 10, 50));
+    }
+
+    [Fact]
+    public void The_cases_of_a_run_go_in_their_order_while_the_budget_lasts_and_the_first_whatever_the_clock_says()
+    {
+        var now = TimeSpan.Zero;
+        var ran = new List<string>();
+        Assert.Equal(3, WithinBudget(["a", "b", "c", "d"], TimeSpan.FromSeconds(30), () => now, c =>
+        {
+            ran.Add(c);
+            now += TimeSpan.FromSeconds(10);
+        }));
+        Assert.Equal(["a", "b", "c"], ran);
+        var first = new List<string>();
+        Assert.Equal(1, WithinBudget(["a", "b"], TimeSpan.Zero, () => TimeSpan.FromSeconds(5), first.Add));
+        Assert.Equal(["a"], first);
+    }
+
+    [Fact]
+    public void The_build_each_header_names_goes_first_for_every_case_and_the_other_build_after_them_while_the_budget_lasts()
+    {
+        var now = TimeSpan.Zero;
+        var ran = new List<string>();
+        Action<string> Step(string build) => c =>
+        {
+            ran.Add($"{build} {c}");
+            now += TimeSpan.FromSeconds(10);
+        };
+        Assert.Equal((3, 2), BothBuilds(["a", "b", "c"], ["a", "c"], TimeSpan.FromSeconds(45), () => now, Step("header"), Step("other")));
+        Assert.Equal(["header a", "header b", "header c", "other a", "other c"], ran);
+        ran.Clear();
+        Assert.Equal((1, 1), BothBuilds(["a", "b"], ["a", "b"], TimeSpan.Zero, () => TimeSpan.FromSeconds(5), c => ran.Add("header " + c), c => ran.Add("other " + c)));
+        Assert.Equal(["header a", "other a"], ran);
+    }
+
+    /// <summary>
+    /// Q5: null where the two verdicts are one; else the case, both verdicts, the first line in which they differ and how many lines each
+    /// has.
+    /// </summary>
+    internal static string? Mismatch(string relativePath, string side, IReadOnlyList<string> own, IReadOnlyList<string> other)
+    {
+        var at = 0;
+        while (at < own.Count && at < other.Count && own[at] == other[at])
+        {
+            at++;
+        }
+
+        if (at == own.Count && at == other.Count)
+        {
+            return null;
+        }
+
+        string Line(IReadOnlyList<string> lines) => at < lines.Count ? $"`{lines[at]}`" : "no line";
+        return $"{relativePath}: stage 1 says [{string.Join(" | ", own)}] and {side} says [{string.Join(" | ", other)}]; the first line that differs "
+            + $"is the {Ordinal(at + 1)}, {Line(own)} against {Line(other)}; {own.Count} lines against {other.Count}";
+    }
+
+    private static string Ordinal(int n) => n % 100 is 11 or 12 or 13 ? $"{n}th" : (n % 10) switch
+    {
+        1 => $"{n}st",
+        2 => $"{n}nd",
+        3 => $"{n}rd",
+        _ => $"{n}th",
+    };
+
+    /// <summary>Q1, Q5: null where stage 1 reads at least the floor of cases; else the count, the cases and the floor.</summary>
+    internal static string? BelowFloor(int handled, int floor, int cases) =>
+        handled >= floor ? null : $"stage 1 reads {handled} of the {cases} corpus cases, under its floor of {floor}";
+
+    /// <summary>
+    /// Q3: runs the cases in the order given, the first whatever <paramref name="elapsed"/> says and each further one while it says less than
+    /// the budget; how many ran.
+    /// </summary>
+    internal static int WithinBudget(IReadOnlyList<string> cases, TimeSpan budget, Func<TimeSpan> elapsed, Action<string> run)
+    {
+        var ran = 0;
+        foreach (var relativePath in cases)
+        {
+            if (ran > 0 && elapsed() >= budget)
+            {
+                break;
+            }
+
+            run(relativePath);
+            ran++;
+        }
+
+        return ran;
+    }
+
+    /// <summary>
+    /// Q3, Q8: the cases in the build each one's header names, in their order, and then <paramref name="others"/>, those of them the other
+    /// build holds, in the other build, in the same order, each pass through <see cref="WithinBudget"/> on the one clock, so that where the
+    /// budget runs short a case keeps the build its header names alone, the test build where its header names none (assumed: the order, and
+    /// so the reading of "the test build alone where Q3 needs it"); how many cases each build ran.
+    /// </summary>
+    internal static (int Header, int Other) BothBuilds(IReadOnlyList<string> cases, IReadOnlyList<string> others, TimeSpan budget, Func<TimeSpan> elapsed, Action<string> headerBuild, Action<string> otherBuild)
+    {
+        var first = WithinBudget(cases, budget, elapsed, headerBuild);
+        return (first, WithinBudget(others, budget, elapsed, otherBuild));
+    }
+
+    /// <summary>
+    /// Stage 1's <c>check</c> of the cases, a chunk of paths at a time, in the corpus directory, so that its lines name a case by its path
+    /// there; a case it writes no line for reads clean. A check that ends otherwise than with 0 and no line or 1 and a line for each case it
+    /// stopped at, a line in neither form and a line of a case it was not given are failures, and the chunk's cases get no verdict.
+    /// </summary>
+    private Dictionary<string, Checked> Check(IReadOnlyList<string> cases, List<string?> failures)
+    {
+        var verdicts = new Dictionary<string, Checked>(StringComparer.Ordinal);
+        foreach (var chunk in cases.Chunk(Chunk))
+        {
+            var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--runtime", stage1.TestIr, .. chunk], CorpusDirectory, CheckLimit);
+            var lines = Toolchain.Lines(error);
+            var found = new Dictionary<string, Checked>(StringComparer.Ordinal);
+            var sound = code is 0 or 1 && (code == 0) == (lines.Count == 0) && written.Length == 0;
+            foreach (var line in sound ? lines : [])
+            {
+                var notSupported = Regex.Match(line, NotSupportedForm);
+                var match = notSupported.Success ? notSupported : Regex.Match(line, ErrorForm);
+                var file = match.Groups["file"].Value;
+                if (!match.Success || !chunk.Contains(file, StringComparer.Ordinal) || found.ContainsKey(file))
+                {
+                    sound = false;
+                    break;
+                }
+
+                var number = int.Parse(match.Groups["line"].Value, System.Globalization.CultureInfo.InvariantCulture);
+                found[file] = notSupported.Success ? new Checked(null, number, match.Groups["text"].Value) : new Checked(match.Groups["id"].Value, number, null);
+            }
+
+            if (!sound)
+            {
+                failures.Add($"stage 1's check of the {chunk.Length} cases from {chunk[0]} to {chunk[^1]} ended with the exit code {code}, "
+                    + $"its lines out of their form:\n{error}{written}");
+                continue;
+            }
+
+            foreach (var relativePath in chunk)
+            {
+                verdicts[relativePath] = found.TryGetValue(relativePath, out var verdict) ? verdict : new Checked(null, 0, null);
+            }
+        }
+
+        return verdicts;
+    }
+
+    private static List<string> Of(Checked verdict) => verdict.Id is { } id ? [$"error {id} at {verdict.Line}"] : ["builds"];
+
+    /// <summary>This compiler's verdict on a case, read as a build reads it (W1): its front end's errors, or else its checker's.</summary>
+    private static List<string> CSharpVerdict(string relativePath)
+    {
+        var (header, tree, frontEnd) = CorpusTests.ReadCase(relativePath);
+        var diagnostics = frontEnd;
+        if (!frontEnd.HasErrors)
+        {
+            diagnostics = new DiagnosticBag();
+            Checker.Check(tree, diagnostics, header.Grants, CorpusTests.StdChecker.Value);
+        }
+
+        var said = diagnostics.Sorted.Where(d => d.Kind != DiagnosticKind.Warning)
+            .Select(d => d.IsError ? $"error {d.Id} at {d.Line}" : $"not supported at {d.Line}").ToList();
+        return said.Count > 0 ? said : ["builds"];
+    }
+
+    private static List<string> HeaderVerdict(CaseHeader header) =>
+        header.Expectation == Expectation.Error && !CorpusTests.BuildIds.Contains(header.ErrorId!) ? [$"error {header.ErrorId} at {header.ErrorLine}"] : ["builds"];
+
+    /// <summary>What the header says a case's run gives: its exit code, its lines of output and, for an exception, its error line.</summary>
+    private static List<string> RunVerdict(string relativePath, CaseHeader header) =>
+    [
+        $"exit {(header.Expectation == Expectation.Throws ? 1 : 0)}",
+        .. header.OutputLines.Select(l => "out: " + l),
+        .. header.Expectation == Expectation.Throws ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}"] : Array.Empty<string>(),
+    ];
+
+    /// <summary>
+    /// Stage 1's build of a case, a release where <paramref name="release"/> says so, and the run of the program with the trace of the calls
+    /// off (<see cref="Toolchain.Run(string)"/>): its exit code and the lines of both its streams, or stage 1's failure to build it.
+    /// </summary>
+    private List<string> Run(string relativePath, bool release)
+    {
+        var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-" + Name(relativePath));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var executable = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
+            string[] arguments = ["build", .. release ? ["--release"] : Array.Empty<string>(), relativePath, "--runtime", release ? stage1.ReleaseIr : stage1.TestIr, "-o", executable];
+            var (built, _, refused) = Processes.Capture(stage1.Executable, arguments, CorpusDirectory, BuildLimit);
+            if (built != 0)
+            {
+                return [$"stage 1 did not build it: exit {built}", .. Toolchain.Lines(refused)];
+            }
+
+            return Ran(Toolchain.Run(executable));
+        }
+        finally
+        {
+            Toolchain.Remove([directory]);
+        }
+    }
+
+    /// <summary>
+    /// Q8: this compiler's program of a case in a test build, or a release where <paramref name="release"/> says so, built from the file
+    /// stage 1 builds, and its run as <see cref="Run"/> runs stage 1's: its exit code and the lines of both its streams, or the lines of a
+    /// build this compiler refuses.
+    /// </summary>
+    private List<string> ThisCompilersRun(string relativePath, CaseHeader header, bool release)
+    {
+        var source = SourceText.FromBytes(relativePath, File.ReadAllBytes(Path.Combine(CorpusDirectory, relativePath)), out var invalid)
+            ?? throw new InvalidOperationException($"{relativePath}: {invalid}");
+        var compilation = Builder.Compile(source, header.Grants, stage1.Toolchain.Runtime, testBuild: !release);
+        if (compilation.Program is not { } program)
+        {
+            return ["this compiler did not build it", .. compilation.Diagnostics.Sorted.Select(d => d.ToString())];
+        }
+
+        var executable = stage1.Toolchain.Build(program, "kurz-" + Name(relativePath));
+        try
+        {
+            return Ran(Toolchain.Run(executable));
+        }
+        finally
+        {
+            Toolchain.Remove([Path.GetDirectoryName(executable)!]);
+        }
+    }
+
+    /// <summary>The name of a case's directory among the builds: its path, with no separator and no extension.</summary>
+    private static string Name(string relativePath) => relativePath.Replace('/', '_').Replace(".kz", "", StringComparison.Ordinal);
+
+    /// <summary>A program's run as the gate compares it: its exit code and the lines of its output and of its error stream.</summary>
+    private static List<string> Ran((int Code, IReadOnlyList<string> Output, string Error) run) =>
+        [$"exit {run.Code}", .. run.Output.Select(l => "out: " + l), .. Toolchain.Lines(run.Error).Select(l => "err: " + l)];
+}

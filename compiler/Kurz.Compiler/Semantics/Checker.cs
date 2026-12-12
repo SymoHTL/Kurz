@@ -697,7 +697,9 @@ public sealed partial class Checker
     /// <summary>S17 to S21: the names of processes, which every file sees (section 12, the owner, 2026-11-01), so that a file's own
     /// declaration of one is <c>redeclared</c> (V9); <c>ProcessOutput</c>, <c>ExitStatus</c>, <c>ExitError</c> and <c>Stdio</c> are
     /// types of <see cref="BuiltInTypes"/>.</summary>
-    private static bool IsProcessName(string name) => name is "Command" or "ChildProcess";
+    private static bool IsProcessName(string name) => ProcessNames.Contains(name);
+
+    private static readonly string[] ProcessNames = ["Command", "ChildProcess"];
 
     /// <summary>S19: <c>ChildProcess</c> where a value stands, a type with no functions and no value, whose child a command's <c>Spawn()</c> starts.</summary>
     private bool ProcessNameAsValue(string name, int line)
@@ -3673,8 +3675,17 @@ public sealed partial class Checker
     /// <c>Environment</c> (R18, the owner, 2026-11-01), <c>Hint</c> (F18), <c>Log</c> (P1), and the atomic types and <c>Fence</c> (R19).
     /// </summary>
     private static bool IsBuiltInName(string name) =>
-        name is "print" or "eprint" || Types.ByName.ContainsKey(name) || name is "List" or "Map" or "Bytes" or "File" or "Directory" or "TcpListener" or "TcpStream" or "Environment" or "Stdin" or "Log" || IsHashName(name)
-        || name is "X86" or "Arm" or "Vector128" or "Vector256" or "Hint" || IsAtomicBuiltIn(name);
+        BuiltInNames.Contains(name) || Types.ByName.ContainsKey(name) || IsHashName(name) || IsAtomicBuiltIn(name);
+
+    private static readonly string[] BuiltInNames = ["print", "eprint", "List", "Map", "Bytes", "File", "Directory", "TcpListener", "TcpStream", "Environment", "Stdin", "Log", "X86", "Arm", "Vector128", "Vector256", "Hint"];
+
+    /// <summary>
+    /// V9, W1: the names every file sees before it declares anything, which a file's own function or type cannot take: the built-in names
+    /// (<see cref="IsBuiltInName"/>), the processes' (<see cref="IsProcessName"/>), the types of <see cref="BuiltInTypes"/> and the types of
+    /// the prelude; <c>kurz runtime-ir</c> writes them for the compiler written in Kurz, which reads no checker of its own for them.
+    /// </summary>
+    public static IEnumerable<string> NamesEveryFileSees =>
+        [.. BuiltInNames, .. Types.ByName.Keys, .. HashNames, .. AtomicBuiltIns, .. ProcessNames, .. BuiltInTypeRules.Keys, .. Prelude];
 
     /// <summary>
     /// V9: the text of a type's or a function's declaration whose name is declared already; where a type every file sees has the name,

@@ -17,7 +17,8 @@ flowchart TD
         W1["write-time hook, tree_gate.py --hook:
         denies a Write or Edit to a path the allowlist does not hold (under compiler/, since pull request 29 retired the
         design-phase rule: .cs, .csproj, .sln, .props, .targets, .json, .md and .editorconfig files outside bin/, obj/
-        and dot-directories; under runtime/, .kz files in its directories; under std/, .kz files at any depth), and every call
+        and dot-directories, and .kz files in compiler/kz/; under runtime/, .kz files in its directories; under std/, .kz
+        files at any depth), and every call
         the gate could not judge; inside or outside the repository is decided by the file system's
         identity of directories, so a path spelled in another case is inside where case is ignored.
         It denies by exit 2 and prints no JSON. The command falls back to python3 without the py launcher.
@@ -140,7 +141,9 @@ flowchart TD
         since adds, so that a case that stops being built there can leave it green until the next count
         (knowledge/the-run-floor-is-measured-not-merged.md), and on Linux on a crash whose trace is empty, holds a line that
         is not a frame, does not end at main or at the cut after a hundred frames, or, in a test build, does not start
-        at the error line's place; TraceTests, red on a trace
+        at the error line's place; SelfHostTests, red where stage 1 of the compiler written in Kurz (compiler/kz/)
+        gives a corpus case it reads another verdict than this compiler's or the header's, reads fewer cases than its
+        floor per system or fails its own test blocks; TraceTests, red on a trace
         other than the one each Linux program pins: its frames, names and lines, the cut and its count, the
         switch KURZ_TRACE=0, the release build with and without --lines, an executable stripped of its symbols
         or of its line tables, and a stack overflow's error line, cut trace and exit code in a test build and a
@@ -288,7 +291,8 @@ flowchart TD
     subgraph A["CI: workflow compiler-arm, on pull requests and pushes to main"]
         A1["job compiler-arm: the compiler gate's Arm call on the versioned Arm runner label: the tests of the
         actors' stacks, the runtime's check for every target and architecture, the naked function and the switch
-        of every pair, and the actors' corpus cases, held to their own floor; a skipped test is red as in G10.
+        of every pair, and the actors' corpus cases, held to their own floor, beside SelfHostTests with its
+        floor for Arm; a skipped test is red as in G10.
         Not a required check of the ruleset: a red run holds no merge. HAZARD issue 30"]
     end
     subgraph R["CI: workflow review, pull_request_target and dispatch"]

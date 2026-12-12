@@ -14,7 +14,9 @@ namespace Kurz.Compiler.Semantics;
 public sealed partial class Checker
 {
     /// <summary>The names of the atomic types, which no declaration of a file takes (<c>redeclared</c>, <see cref="IsBuiltInName"/>).</summary>
-    private static bool IsAtomicBuiltIn(string name) => name is "AtomicBool" or "AtomicInt" or "AtomicLong" or "AtomicPtr" or "Fence";
+    private static bool IsAtomicBuiltIn(string name) => AtomicBuiltIns.Contains(name);
+
+    private static readonly string[] AtomicBuiltIns = ["AtomicBool", "AtomicInt", "AtomicLong", "AtomicPtr", "Fence"];
 
     /// <summary>R19: a name of an atomic type where no variable refused so gives it, whose reads report nothing more (E1).</summary>
     private bool IsAtomicName(string name) =>

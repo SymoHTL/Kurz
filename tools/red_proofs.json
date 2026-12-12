@@ -1153,6 +1153,7 @@
   {"tool": "tools/compiler_gate.py", "anchor": "ARM_FLOOR = 537  #", "replacement": "ARM_FLOOR = 0  #", "expect": "the Arm floor is at least 537 tests"},
   {"tool": "tools/compiler_gate.py", "anchor": "judge(code, output, ARM_FLOOR if arm else FLOOR)", "replacement": "judge(code, output, FLOOR)", "expect": "the Arm run asks the Arm command and holds it to the Arm floor, not the gate's"},
   {"tool": "tools/compiler_gate.py", "anchor": "command=ARM_COMMAND if arm else COMMAND", "replacement": "command=COMMAND", "expect": "the Arm run asks the Arm command and holds it to the Arm floor, not the gate's"},
+  {"tool": "tools/compiler_gate.py", "anchor": "\"|FullyQualifiedName~SelfHostTests\"", "replacement": "\"\"", "expect": "the Arm run holds SelfHostTests, the gate of stage 1, as an alternative of its filter"},
   {"tool": "tools/lint_ci.py", "anchor": "    if not re.fullmatch(r\"[0-9a-f]{64}\", str(env.get(\"LLVM_SHA256\", \"\"))):", "replacement": "    if not re.fullmatch(r\"[0-9a-f]{63,64}\", str(env.get(\"LLVM_SHA256\", \"\"))):", "expect": "compiler-windows.yml: a hash that is no SHA-256"},
   {"tool": "tools/lint_ci.py", "anchor": "    if set(env) != LLVM_ENV:", "replacement": "    if not LLVM_ENV <= set(env):", "expect": "compiler-windows.yml: a third variable in the install's env"},
   {"tool": "tools/lint_ci.py", "anchor": "    if pin is None or args.get(\"LLVM_MAJOR\") != str(pin):", "replacement": "    if pin is None:", "expect": "ci/Dockerfile: an LLVM major other than the compiler's"},
@@ -1369,5 +1370,8 @@
   {"tool": "tools/lint_reference.py", "anchor": "        errors += pointers(chapter, text)\n", "replacement": "", "expect": "a pointer by position in a chapter is refused"},
   {"tool": "tools/lint_reference.py", "anchor": "    errors += pointers(\"kurz-design.md\", record) if record is not None else []\n", "replacement": "", "expect": "a pointer by position in the record is refused"},
   {"tool": "tools/lint_reference.py", "anchor": "(?:clause|reading|sentence|statement)\\s+(?:before|after)\\s+this\\s+one", "replacement": "(?:clause|reading|sentence|statement) (?:before|after) this one", "expect": "a pointer by position that a line break splits is refused whole"},
-  {"tool": "tools/lint_reference.py", "anchor": "        elif fence:\n            lines[n] = \"\"\n", "replacement": "        elif fence:\n            pass\n", "expect": "a pointer by position inside a code block is content"}
+  {"tool": "tools/lint_reference.py", "anchor": "        elif fence:\n            lines[n] = \"\"\n", "replacement": "        elif fence:\n            pass\n", "expect": "a pointer by position inside a code block is content"},
+  {"tool": "tools/tree_gate.py", "anchor": "    r\"compiler/kz/[^/]+\\.kz\",\n", "replacement": "    r\"compiler/never-kz\",\n", "expect": "a Kurz file of the compiler in compiler/kz/ is allowed"},
+  {"tool": "tools/tree_gate.py", "anchor": "    r\"compiler/kz/[^/]+\\.kz\",\n", "replacement": "    r\"compiler/(?:[^/]+/)+[^/]+\\.kz\",\n", "expect": "a Kurz file under compiler/ outside compiler/kz/ is refused"},
+  {"tool": "tools/tree_gate.py", "anchor": "    r\"compiler/kz/[^/]+\\.kz\",\n", "replacement": "    r\"compiler/kz/(?:[^/]+/)*[^/]+\\.kz\",\n", "expect": "a Kurz file in a directory below compiler/kz/ is refused"}
 ]

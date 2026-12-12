@@ -1,0 +1,2502 @@
+// The compiler written in Kurz, stage 1 (compiler/README.md, "The compiler written in Kurz"). It reads one file of a subset of
+// Kurz: `print` of an `int`, a `long`, a `bool` and a `string`; declarations, inferred, typed and `mut`; `+`, `-`, `*`, `/` and
+// `%` with their overflow, which a test build raises and a release build wraps; comparisons and logic; `if`, `while` and `for`
+// over a range; functions and their calls. In that subset it finds the errors `syntax`, `semicolon`, `braces-required`,
+// `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch` and `break-outside-loop` at the line the C# compiler names,
+// and it says `not supported`, in the C# compiler's form, to every other construct and to every other error. `stage1 build`
+// joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the clang and the
+// options that IR names; `stage1 check` reads files and builds nothing.
+
+return Main(args)
+
+// ---- the command ----------------------------------------------------------------------------------------------------------
+
+int Main(List<string> words) {
+    if words.Count == 0 || (words[0] != "build" && words[0] != "check") {
+        return Usage()
+    }
+
+    building = words[0] == "build"
+    mut release = false
+    mut files = List<string>()
+    mut runtimePath = ""
+    mut output = ""
+    mut at = 1
+    while at < words.Count {
+        word = words[at]
+        if word == "--release" && building && !release {
+            release = true
+        } else if word == "--runtime" && runtimePath == "" && at + 1 < words.Count {
+            at = at + 1
+            runtimePath = words[at]
+        } else if word == "-o" && building && output == "" && at + 1 < words.Count {
+            at = at + 1
+            output = words[at]
+        } else if word != "" && !word.StartsWith("-") && (!building || files.Count == 0) {
+            files.Add(word)
+        } else {
+            return Usage()
+        }
+
+        at = at + 1
+    }
+
+    if files.Count == 0 || runtimePath == "" || (building && output == "") {
+        return Usage()
+    }
+
+    if building && output == files[0] {
+        Failure("the executable would be written over its source", "both are {output}", "name another output with -o")
+        return 1
+    }
+
+    mut runtime = Unbuilt()
+    mut loaded = false
+    match LoadRuntime(runtimePath) {
+        Runtime r => {
+            runtime = r
+            loaded = true
+        }
+        Fail => loaded = false
+    }
+
+    if !loaded {
+        return 1
+    }
+
+    if !building {
+        mut failed = 0
+        for file in files {
+            if !CheckFile(file, runtime) {
+                failed = failed + 1
+            }
+        }
+
+        if failed > 0 {
+            return 1
+        }
+
+        return 0
+    }
+
+    mut want = "test"
+    if release {
+        want = "release"
+    }
+
+    if runtime.Build != want {
+        Failure("the runtime's IR is of another build", "it is of a {runtime.Build} build, and this is a {want} build", "write it with kurz runtime-ir, with --release for a release build")
+        return 1
+    }
+
+    return Build(files[0], runtime, output, release)
+}
+
+int Usage() {
+    eprint("usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>\n       stage1 check --runtime <runtime.ll> <file.kz>...")
+    return 1
+}
+
+// The lines of a failure the command writes, as the C# compiler writes its own: `error:`, then `note:` and `help:` indented.
+void Failure(string what, string note, string help) {
+    eprint("error: {what}\n  note: {note}\n  help: {help}")
+}
+
+// The runtime's IR the file holds, or its failure, written.
+Runtime | Fail LoadRuntime(string path) {
+    mut text = Bytes()
+    mut read = true
+    match File.ReadAll(path) {
+        Bytes bytes => text = bytes
+        IoError x => {
+            Failure("the runtime's IR cannot be read", "{x}", "write it with kurz runtime-ir")
+            read = false
+        }
+    }
+
+    if !read {
+        return Fail(0, "", "")
+    }
+
+    mut runtime = Unbuilt()
+    match ReadRuntime(text) {
+        Runtime r => runtime = r
+        Fail f => {
+            Failure("the runtime's IR is not what kurz runtime-ir writes", f.Text, "write it with kurz runtime-ir")
+            read = false
+        }
+    }
+
+    if !read {
+        return Fail(0, "", "")
+    }
+
+    return runtime
+}
+
+bool CheckFile(string file, Runtime runtime) {
+    mut ok = false
+    match File.ReadAll(file) {
+        Bytes source => ok = Checked(file, source, runtime)
+        IoError x => Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
+    }
+
+    return ok
+}
+
+bool Checked(string file, Bytes source, Runtime runtime) {
+    mut ok = false
+    match Compile(file, source, false, runtime) {
+        Bytes ir => ok = ir.Count > 0
+        Fail f => Report(file, f)
+    }
+
+    return ok
+}
+
+void Report(string file, Fail f) {
+    if f.Id == "" {
+        eprint("{file}:{f.Line}: not supported: {f.Text}")
+    } else {
+        eprint("{file}:{f.Line}: {f.Id}: {f.Text}")
+    }
+}
+
+int Build(string file, Runtime runtime, string output, bool release) {
+    mut source = Bytes()
+    mut read = true
+    match File.ReadAll(file) {
+        Bytes bytes => source = bytes
+        IoError x => {
+            Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
+            read = false
+        }
+    }
+
+    if !read {
+        return 1
+    }
+
+    mut code = 1
+    match Compile(file, source, release, runtime) {
+        Bytes ir => {
+            mut whole = Bytes()
+            whole.AddRange(runtime.Ir)
+            whole.Add(byte(10))
+            whole.AddRange(ir)
+            code = Clang(runtime, whole, output)
+        }
+        Fail f => Report(file, f)
+    }
+
+    return code
+}
+
+// Hands the whole IR to the clang the runtime's IR names, on its standard input, with the options it names after the output, as
+// the C# compiler's build hands its IR to clang.
+int Clang(Runtime runtime, Bytes ir, string output) {
+    mut words = List<string>()
+    words.Add("-x")
+    words.Add("ir")
+    words.Add("-")
+    words.Add("-o")
+    words.Add(output)
+    for option in Words(runtime.Options) {
+        words.Add(option)
+    }
+
+    mut code = 1
+    match Command.New(runtime.Clang).Args(words).Input(ir).Output() {
+        ProcessOutput done => code = done.Status.Code
+        IoError x => Failure("clang cannot be started", "{x}", "write the runtime's IR again with kurz runtime-ir, which names the clang it finds")
+        ExitError x => Failure("clang did not build the program", Indented(string.FromUtf8Lossy(x.Output.Stderr)), "check that the clang found runs; the compiler accepted the program, so a clang that runs and fails on it is the compiler's defect")
+    }
+
+    return code
+}
+
+// The words of a line, split at its spaces.
+List<string> Words(string text) {
+    mut words = List<string>()
+    mut word = Bytes()
+    for b in text.Bytes {
+        if b == 32 {
+            if word.Count > 0 {
+                words.Add(string.FromUtf8Lossy(word))
+                word = Bytes()
+            }
+        } else {
+            word.Add(b)
+        }
+    }
+
+    if word.Count > 0 {
+        words.Add(string.FromUtf8Lossy(word))
+    }
+
+    return words
+}
+
+string Indented(string text) {
+    mut out = Bytes()
+    for b in text.Bytes {
+        out.Add(b)
+        if b == 10 {
+            out.AddRange("    ".Bytes)
+        }
+    }
+
+    return string.FromUtf8Lossy(out)
+}
+
+// ---- the runtime's IR -----------------------------------------------------------------------------------------------------
+
+// What the runtime's IR names: its build, the clang and the options it is built with, the names every file sees, the runtime's
+// functions a program of the subset calls, by their names in the IR, which carry the line of their declaration, the functions it
+// declares, the number of its compile unit, -1 where it has no line tables, the first number of metadata it leaves free, and its
+// text.
+data Runtime(
+    string Build,
+    string Clang,
+    string Options,
+    List<string> Names,
+    string Print,
+    string Text,
+    string Raise,
+    string Same,
+    string Release,
+    List<string> Declared,
+    int Unit,
+    int Free,
+    Bytes Ir)
+
+// The runtime of the tests of stage 1, whose programs are read and not built: it names no function the IR defines.
+Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "@print", "@text", "@raise", "@same", "@release", List<string>(), -1, 0, Bytes())
+
+Runtime | Fail ReadRuntime(Bytes text) {
+    n = text.Count
+    mut head = List<string>()
+    mut at = 0
+    mut start = 0
+    while head.Count < 4 && at < n {
+        if text[at] == 10 {
+            mut end = at
+            if end > start && text[end - 1] == 13 {
+                end = end - 1
+            }
+
+            head.Add(string.FromUtf8Lossy(text[start..<end]))
+            start = at + 1
+        }
+
+        at = at + 1
+    }
+
+    if head.Count < 4 || !head[0].StartsWith("; build: ") || !head[1].StartsWith("; clang: ") || !head[2].StartsWith("; options: ") || !head[3].StartsWith("; names: ") {
+        return Fail(1, "", "its first lines are not `; build:`, `; clang:`, `; options:` and `; names:`")
+    }
+
+    define = "define internal ".Bytes
+    declare = "declare ".Bytes
+    mut printer = ""
+    mut number = ""
+    mut raise = ""
+    mut same = ""
+    mut release = ""
+    mut declared = List<string>()
+    mut unit = -1
+    mut free = 0
+    unitLine = "!llvm.dbg.cu = !\{!".Bytes
+    mut line = start
+    while line < n {
+        mut end = line
+        while end < n && text[end] != 10 {
+            end = end + 1
+        }
+
+        if Starts(text, line, define) {
+            name = NameIn(text, line, end)
+            if printer == "" && name.StartsWith("rt.common.Print.") {
+                printer = "@\"{name}\""
+            } else if number == "" && name.StartsWith("rt.common.TextOfLong.") {
+                number = "@\"{name}\""
+            } else if raise == "" && name.StartsWith("rt.common.Raise.") {
+                raise = "@\"{name}\""
+            } else if same == "" && name.StartsWith("rt.common.Same.") {
+                same = "@\"{name}\""
+            } else if release == "" && name == "release.string" {
+                release = "@\"{name}\""
+            }
+        } else if Starts(text, line, declare) {
+            declared.Add(NameIn(text, line, end))
+        } else if Starts(text, line, unitLine) {
+            unit = int(NumberAt(text, line + unitLine.Count))
+        } else if line + 1 < n && text[line] == 33 && IsDigit(text[line + 1]) {
+            id = int(NumberAt(text, line + 1))
+            if id >= free {
+                free = id + 1
+            }
+        }
+
+        line = end + 1
+    }
+
+    if printer == "" || number == "" || raise == "" || same == "" || release == "" {
+        return Fail(1, "", "it defines no rt.common.Print, rt.common.TextOfLong, rt.common.Raise, rt.common.Same or release.string")
+    }
+
+    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), printer, number, raise, same, release, declared, unit, free, text)
+}
+
+// The decimal number whose first digit stands at `at`.
+long NumberAt(Bytes text, int at) {
+    mut long value = 0
+    mut i = at
+    while i < text.Count && IsDigit(text[i]) && value < 100000000 {
+        value = value * 10 + long(text[i]) - 48
+        i = i + 1
+    }
+
+    return value
+}
+
+string After(string text, int from) => text.Substring(from, text.Bytes.Count - from)
+
+bool Starts(Bytes text, int at, Bytes prefix) {
+    if at + prefix.Count > text.Count {
+        return false
+    }
+
+    for i in 0..<prefix.Count {
+        if text[at + i] != prefix[i] {
+            return false
+        }
+    }
+
+    return true
+}
+
+// The name after the line's first `@`, in quotes or up to its `(`.
+string NameIn(Bytes text, int line, int end) {
+    mut at = line
+    while at < end && text[at] != 64 {
+        at = at + 1
+    }
+
+    at = at + 1
+    if at < end && text[at] == 34 {
+        at = at + 1
+        mut close = at
+        while close < end && text[close] != 34 {
+            close = close + 1
+        }
+
+        return string.FromUtf8Lossy(text[at..<close])
+    }
+
+    mut close = at
+    while close < end && text[close] != 40 && text[close] != 32 {
+        close = close + 1
+    }
+
+    return string.FromUtf8Lossy(text[at..<close])
+}
+
+// ---- the failures ---------------------------------------------------------------------------------------------------------
+
+// An error of the subset, at its line with its id, or, with no id, a construct this compiler does not read.
+data Fail(int Line, string Id, string Text)
+
+Fail Unsupported(int line, string text) => Fail(line, "", text)
+
+// ---- the tokens -----------------------------------------------------------------------------------------------------------
+
+enum Tk { Word, Number, Text, Sign, Newline, End }
+
+data Token(Tk Kind, string Text, int Line)
+
+bool IsDigit(byte b) => b >= 48 && b <= 57
+
+bool IsLetter(byte b) => (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+
+bool IsLower(byte b) => b >= 97 && b <= 122
+
+// The words of the subset that are no names.
+bool IsKeyword(string word) => match word {
+    "if" => true
+    "else" => true
+    "for" => true
+    "in" => true
+    "while" => true
+    "break" => true
+    "continue" => true
+    "return" => true
+    "mut" => true
+    "true" => true
+    "false" => true
+    "void" => true
+    "int" => true
+    "long" => true
+    "bool" => true
+    "string" => true
+    "print" => true
+    else => false
+}
+
+bool IsType(string word) => word == "int" || word == "long" || word == "bool" || word == "string"
+
+// The words this compiler does not read: the core words outside the subset (L18, L19), the words of forms (L18), the words of the
+// keywords of std/ (J9), and the names of the top-level code and of the built-in functions outside the subset.
+bool IsRefused(string word) => match word {
+    "data" => true
+    "class" => true
+    "interface" => true
+    "enum" => true
+    "flags" => true
+    "with" => true
+    "equal" => true
+    "by" => true
+    "pub" => true
+    "prot" => true
+    "static" => true
+    "this" => true
+    "virtual" => true
+    "override" => true
+    "weak" => true
+    "raw" => true
+    "use" => true
+    "match" => true
+    "throw" => true
+    "null" => true
+    "sbyte" => true
+    "byte" => true
+    "short" => true
+    "ushort" => true
+    "uint" => true
+    "ulong" => true
+    "float" => true
+    "double" => true
+    "decimal" => true
+    "char" => true
+    "duration" => true
+    "timestamp" => true
+    "longduration" => true
+    "longtimestamp" => true
+    "instant" => true
+    "asm" => true
+    "naked" => true
+    "extern" => true
+    "internal" => true
+    "actor" => true
+    "spawn" => true
+    "send" => true
+    "impl" => true
+    "Ptr" => true
+    "SizeOf" => true
+    "thread" => true
+    "closed" => true
+    "union" => true
+    "const" => true
+    "assert" => true
+    "test" => true
+    "check" => true
+    "mock" => true
+    "advance" => true
+    "base" => true
+    "as" => true
+    "vouch" => true
+    "retry" => true
+    "every" => true
+    "cache" => true
+    "cached" => true
+    "keyword" => true
+    "args" => true
+    "eprint" => true
+    else => false
+}
+
+string Cut(Bytes source, int from, int to) => string.FromUtf8Lossy(source[from..<to])
+
+List<Token> | Fail Lex(Bytes source) {
+    n = source.Count
+    mut tokens = List<Token>()
+    mut at = 0
+    mut line = 1
+    while at < n {
+        c = source[at]
+        if c == 10 {
+            tokens.Add(Token(Tk.Newline, "", line))
+            line = line + 1
+            at = at + 1
+        } else if c == 32 {
+            at = at + 1
+        } else if c == 47 && at + 1 < n && source[at + 1] == 47 {
+            while at < n && source[at] != 10 {
+                at = at + 1
+            }
+        } else if IsDigit(c) {
+            start = at
+            while at < n && IsDigit(source[at]) {
+                at = at + 1
+            }
+
+            if at < n && IsLetter(source[at]) {
+                return Unsupported(line, "a number literal with a suffix or a prefix")
+            }
+
+            if at + 1 < n && source[at] == 46 && IsDigit(source[at + 1]) {
+                return Unsupported(line, "a number literal with a fraction")
+            }
+
+            if at - start > 18 || (at - start > 1 && c == 48) {
+                return Unsupported(line, "a number literal of more than 18 digits or with a leading zero")
+            }
+
+            tokens.Add(Token(Tk.Number, Cut(source, start, at), line))
+        } else if IsLetter(c) {
+            start = at
+            while at < n && (IsLetter(source[at]) || IsDigit(source[at])) {
+                at = at + 1
+            }
+
+            word = Cut(source, start, at)
+            if c == 95 {
+                return Unsupported(line, "a name that starts with `_`")
+            }
+
+            if IsRefused(word) {
+                return Unsupported(line, "the word `{word}`")
+            }
+
+            tokens.Add(Token(Tk.Word, word, line))
+        } else if c == 34 {
+            text = LexString(source, at, line)
+            tokens.Add(Token(Tk.Text, string.FromUtf8Lossy(text), line))
+            at = at + 2 + Escaped(source, at)
+        } else {
+            sign = LexSign(source, at, line)
+            tokens.Add(Token(Tk.Sign, sign, line))
+            at = at + sign.Bytes.Count
+        }
+    }
+
+    tokens.Add(Token(Tk.End, "", line))
+    return tokens
+}
+
+// The bytes of the string literal whose `"` stands at `at`: the escapes of L7 but `\{`, read; a string over several lines, an
+// interpolation, a brace, another escape and a byte of control are not read.
+Bytes | Fail LexString(Bytes source, int at, int line) {
+    n = source.Count
+    if at + 2 < n && source[at + 1] == 34 && source[at + 2] == 34 {
+        return Unsupported(line, "a string over several lines")
+    }
+
+    mut text = Bytes()
+    mut i = at + 1
+    while i < n && source[i] != 34 {
+        d = source[i]
+        if d == 92 && i + 1 < n {
+            e = source[i + 1]
+            if e == 110 {
+                text.Add(byte(10))
+            } else if e == 116 {
+                text.Add(byte(9))
+            } else if e == 34 || e == 92 {
+                text.Add(e)
+            } else {
+                return Unsupported(line, "this escape in a string")
+            }
+
+            i = i + 2
+        } else if d == 123 || d == 125 {
+            return Unsupported(line, "an interpolation or a brace in a string")
+        } else if d < 32 || d == 127 || d == 92 {
+            return Unsupported(line, "a string that does not end on its line")
+        } else {
+            text.Add(d)
+            i = i + 1
+        }
+    }
+
+    if i >= n {
+        return Unsupported(line, "a string that does not end on its line")
+    }
+
+    return text
+}
+
+// How many bytes the string literal whose `"` stands at `at` holds between its quotes, read as LexString reads them.
+int Escaped(Bytes source, int at) {
+    mut i = at + 1
+    while source[i] != 34 {
+        if source[i] == 92 {
+            i = i + 2
+        } else {
+            i = i + 1
+        }
+    }
+
+    return i - at - 1
+}
+
+string | Fail LexSign(Bytes source, int at, int line) {
+    n = source.Count
+    c = source[at]
+    mut d = byte(0)
+    if at + 1 < n {
+        d = source[at + 1]
+    }
+
+    if c == 40 || c == 41 || c == 123 || c == 125 || c == 44 || c == 59 {
+        return Cut(source, at, at + 1)
+    }
+
+    if c == 43 || c == 45 || c == 42 || c == 47 || c == 37 {
+        if d == 37 || d == 61 || d == c || d == 62 || (c == 42 && d == 47) || (c == 47 && d == 42) {
+            return Unsupported(line, "the operator `{Cut(source, at, at + 2)}`")
+        }
+
+        return Cut(source, at, at + 1)
+    }
+
+    if c == 61 {
+        if d == 61 || d == 62 {
+            return Cut(source, at, at + 2)
+        }
+
+        return "="
+    }
+
+    if c == 33 || c == 60 || c == 62 {
+        if d == 61 {
+            return Cut(source, at, at + 2)
+        }
+
+        if (c == 60 && d == 60) || (c == 62 && d == 62) {
+            return Unsupported(line, "a shift")
+        }
+
+        return Cut(source, at, at + 1)
+    }
+
+    if (c == 38 && d == 38) || (c == 124 && d == 124) {
+        return Cut(source, at, at + 2)
+    }
+
+    if c == 46 && d == 46 {
+        if at + 2 < n && source[at + 2] == 60 {
+            return "..<"
+        }
+
+        if at + 2 < n && source[at + 2] == 46 {
+            return Unsupported(line, "the text `...`")
+        }
+
+        return ".."
+    }
+
+    if c < 32 || c > 126 {
+        return Unsupported(line, "a byte outside the printable ASCII outside a string and a comment")
+    }
+
+    return Unsupported(line, "the sign `{Cut(source, at, at + 1)}`")
+}
+
+// ---- the tree -------------------------------------------------------------------------------------------------------------
+
+data Num(int Line, long Value)
+data Str(int Line, string Value)
+data Truth(int Line, bool Value)
+data Name(int Line, string Id)
+data Call(int Line, string Callee, List<Expr> Args)
+data Unary(int Line, string Op, Expr Operand)
+data Binary(int Line, string Op, Expr Left, Expr Right)
+union Expr(Num, Str, Truth, Name, Call, Unary, Binary)
+
+data Print(int Line, Expr Value)
+data Run(int Line, Call Target)
+data Assign(int Line, string Id, Expr Value)
+data Declare(int Line, bool Mut, string Type, string Id, Expr Value)
+data If(int Line, Expr Condition, Block Then, Block Else)
+data While(int Line, Expr Condition, Block Body)
+data For(int Line, string Id, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body)
+data Break(int Line)
+data Continue(int Line)
+data Return(int Line, bool Valued, Expr Value)
+data Block(List<Stmt> Items)
+union Stmt(Print, Run, Assign, Declare, If, While, For, Break, Continue, Return)
+
+data Param(int Line, string Type, string Id)
+data Function(int Line, string Type, string Id, List<Param> Params, Block Body)
+data Program(List<Function> Functions, Block Main)
+
+int LineOf(Expr x) {
+    mut line = 0
+    match x {
+        Num a => line = a.Line
+        Str a => line = a.Line
+        Truth a => line = a.Line
+        Name a => line = a.Line
+        Call a => line = a.Line
+        Unary a => line = a.Line
+        Binary a => line = a.Line
+    }
+
+    return line
+}
+
+int StatementLine(Stmt s) {
+    mut line = 0
+    match s {
+        Print a => line = a.Line
+        Run a => line = a.Line
+        Assign a => line = a.Line
+        Declare a => line = a.Line
+        If a => line = a.Line
+        While a => line = a.Line
+        For a => line = a.Line
+        Break a => line = a.Line
+        Continue a => line = a.Line
+        Return a => line = a.Line
+    }
+
+    return line
+}
+
+// ---- the parser -----------------------------------------------------------------------------------------------------------
+
+class Cursor(List<Token> Tokens, mut int Pos, mut int Last)
+
+Token Peek(Cursor c) => c.Tokens[c.Pos]
+
+Token PeekAt(Cursor c, int ahead) {
+    mut at = c.Pos + ahead
+    if at >= c.Tokens.Count {
+        at = c.Tokens.Count - 1
+    }
+
+    return c.Tokens[at]
+}
+
+Token Take(Cursor c) {
+    t = c.Tokens[c.Pos]
+    if t.Kind != Tk.End {
+        c.Pos = c.Pos + 1
+    }
+
+    c.Last = t.Line
+    return t
+}
+
+bool IsSign(Token t, string sign) => t.Kind == Tk.Sign && t.Text == sign
+
+bool IsWord(Token t, string word) => t.Kind == Tk.Word && t.Text == word
+
+bool IsName(Token t) => t.Kind == Tk.Word && !IsKeyword(t.Text)
+
+bool Ends(Token t) => t.Kind == Tk.Newline || t.Kind == Tk.End
+
+void SkipNewlines(Cursor c) {
+    while Peek(c).Kind == Tk.Newline {
+        c.Pos = c.Pos + 1
+    }
+}
+
+// A token where this parser reads nothing of the subset: L5's `;` is `syntax` there; any other text is not read.
+Fail Unexpected(Token t) {
+    if IsSign(t, ";") {
+        return Fail(t.Line, "syntax", "a `;` where a value or a `)` stands (L5)")
+    }
+
+    return Unsupported(t.Line, "{Describe(t)} here")
+}
+
+// What a token is, in the words of a construct, with no name of the program in them.
+string Describe(Token t) {
+    if t.Kind == Tk.Sign {
+        return "the sign `{t.Text}`"
+    }
+
+    if t.Kind == Tk.Number {
+        return "a number"
+    }
+
+    if t.Kind == Tk.Text {
+        return "a string"
+    }
+
+    if t.Kind == Tk.Word && IsName(t) {
+        return "a name"
+    }
+
+    if t.Kind == Tk.Word {
+        return "the word `{t.Text}`"
+    }
+
+    return "the end of a line"
+}
+
+Program | Fail ParseProgram(Cursor c) {
+    mut functions = List<Function>()
+    mut items = List<Stmt>()
+    SkipNewlines(c)
+    while Peek(c).Kind != Tk.End {
+        t = Peek(c)
+        if (IsType(t.Text) || IsWord(t, "void")) && t.Kind == Tk.Word && PeekAt(c, 1).Kind == Tk.Word && IsSign(PeekAt(c, 2), "(") {
+            f = ParseFunction(c)
+            functions.Add(f)
+        } else {
+            s = ParseStatement(c)
+            items.Add(s)
+        }
+
+        EndStatement(c)
+        SkipNewlines(c)
+    }
+
+    return Program(functions, Block(items))
+}
+
+// L2, L5: a statement ends its line; a `;` after it is `semicolon`.
+void | Fail EndStatement(Cursor c) {
+    t = Peek(c)
+    if Ends(t) {
+        Take(c)
+        return
+    }
+
+    if IsSign(t, ";") {
+        return Fail(t.Line, "semicolon", "a `;` ends the statement (L5)")
+    }
+
+    return Unsupported(t.Line, "{Describe(t)} after a statement on its line")
+}
+
+Function | Fail ParseFunction(Cursor c) {
+    typeToken = Take(c)
+    name = Take(c)
+    if !IsName(name) {
+        return Unsupported(name.Line, "the word `{name.Text}` as the name of a function")
+    }
+
+    Take(c)
+    mut parameters = List<Param>()
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        Take(c)
+    } else {
+        mut open = true
+        while open {
+            SkipNewlines(c)
+            kind = Take(c)
+            if !(kind.Kind == Tk.Word && IsType(kind.Text)) {
+                return Unexpected(kind)
+            }
+
+            id = Take(c)
+            if !IsName(id) {
+                return Unexpected(id)
+            }
+
+            parameters.Add(Param(id.Line, kind.Text, id.Text))
+            SkipNewlines(c)
+            separator = Take(c)
+            if IsSign(separator, ")") {
+                open = false
+            } else if !IsSign(separator, ",") {
+                return Unexpected(separator)
+            }
+        }
+    }
+
+    t = Peek(c)
+    mut items = List<Stmt>()
+    if IsSign(t, "\{") {
+        Take(c)
+        body = ParseBlockBody(c)
+        return Function(typeToken.Line, typeToken.Text, name.Text, parameters, body)
+    }
+
+    if IsSign(t, "=>") {
+        Take(c)
+        SkipNewlines(c)
+        value = ParseExpr(c)
+        if typeToken.Text != "void" {
+            items.Add(Return(t.Line, true, value))
+        } else {
+            match value {
+                Call call => items.Add(CallStatement(call))
+                else => return Unsupported(t.Line, "a `void` function whose body after `=>` is no call")
+            }
+        }
+
+        return Function(typeToken.Line, typeToken.Text, name.Text, parameters, Block(items))
+    }
+
+    if Ends(t) {
+        return Fail(typeToken.Line, "braces-required", "the body of a function opens on the line of its signature (C1)")
+    }
+
+    return Unsupported(t.Line, "{Describe(t)} after the parameters of a function")
+}
+
+// A call that stands as a statement: `print` or a function's.
+Stmt CallStatement(Call call) {
+    if call.Callee == "print" && call.Args.Count == 1 {
+        return Print(call.Line, call.Args[0])
+    }
+
+    return Run(call.Line, call)
+}
+
+Stmt | Fail ParseStatement(Cursor c) {
+    t = Peek(c)
+    if IsSign(t, ";") {
+        return Fail(t.Line, "semicolon", "a `;` starts a statement (L5)")
+    }
+
+    if t.Kind != Tk.Word {
+        return Unexpected(t)
+    }
+
+    word = t.Text
+    if word == "if" {
+        return ParseIf(c)
+    }
+
+    if word == "while" {
+        Take(c)
+        condition = ParseExpr(c)
+        body = ParseBlockAfter(c, c.Last)
+        return While(t.Line, condition, body)
+    }
+
+    if word == "for" {
+        return ParseFor(c)
+    }
+
+    if word == "break" {
+        Take(c)
+        return Break(t.Line)
+    }
+
+    if word == "continue" {
+        Take(c)
+        return Continue(t.Line)
+    }
+
+    if word == "return" {
+        Take(c)
+        if Ends(Peek(c)) || IsSign(Peek(c), "}") || IsSign(Peek(c), ";") {
+            return Return(t.Line, false, Num(t.Line, 0))
+        }
+
+        value = ParseExpr(c)
+        return Return(t.Line, true, value)
+    }
+
+    if word == "mut" || IsType(word) {
+        return ParseDeclare(c)
+    }
+
+    if word == "print" {
+        Take(c)
+        if !IsSign(Peek(c), "(") {
+            return Unsupported(t.Line, "`print` as a value")
+        }
+
+        arguments = ParseArguments(c)
+        if arguments.Count != 1 {
+            return Unsupported(t.Line, "`print` with other than one argument")
+        }
+
+        return Print(t.Line, arguments[0])
+    }
+
+    if !IsName(t) {
+        return Unexpected(t)
+    }
+
+    after = PeekAt(c, 1)
+    if IsSign(after, "=") {
+        Take(c)
+        Take(c)
+        SkipNewlines(c)
+        value = ParseExpr(c)
+        return Assign(t.Line, word, value)
+    }
+
+    if IsSign(after, "(") {
+        Take(c)
+        arguments = ParseArguments(c)
+        return Run(t.Line, Call(t.Line, word, arguments))
+    }
+
+    return Unexpected(after)
+}
+
+Stmt | Fail ParseDeclare(Cursor c) {
+    first = Take(c)
+    mut isMut = false
+    mut kind = ""
+    if first.Text == "mut" {
+        isMut = true
+        if Peek(c).Kind == Tk.Word && IsType(Peek(c).Text) {
+            kind = Take(c).Text
+        }
+    } else {
+        kind = first.Text
+    }
+
+    name = Take(c)
+    if !IsName(name) {
+        return Unexpected(name)
+    }
+
+    equals = Take(c)
+    if !IsSign(equals, "=") {
+        return Unexpected(equals)
+    }
+
+    SkipNewlines(c)
+    value = ParseExpr(c)
+    return Declare(first.Line, isMut, kind, name.Text, value)
+}
+
+Stmt | Fail ParseIf(Cursor c) {
+    word = Take(c)
+    condition = ParseExpr(c)
+    then = ParseBlockAfter(c, c.Last)
+    mut other = Block(List<Stmt>())
+    if IsWord(Peek(c), "else") {
+        elseWord = Take(c)
+        if IsWord(Peek(c), "if") {
+            inner = ParseIf(c)
+            mut items = List<Stmt>()
+            items.Add(inner)
+            other = Block(items)
+        } else {
+            other = ParseBlockAfter(c, elseWord.Line)
+        }
+    }
+
+    return If(word.Line, condition, then, other)
+}
+
+Stmt | Fail ParseFor(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    if !IsName(name) {
+        return Unexpected(name)
+    }
+
+    within = Take(c)
+    if !IsWord(within, "in") {
+        return Unexpected(within)
+    }
+
+    from = ParseAdditive(c)
+    range = Peek(c)
+    if !IsSign(range, "..") && !IsSign(range, "..<") {
+        return Unsupported(range.Line, "a `for` over another value than a range")
+    }
+
+    Take(c)
+    SkipNewlines(c)
+    to = ParseAdditive(c)
+    body = ParseBlockAfter(c, c.Last)
+    return For(word.Line, name.Text, from, to, range.Text == "..", range.Line, body)
+}
+
+// C1: the block a construct takes opens with `{` on the line where its header ends; a block on the line after it, and a
+// statement in its place, are `braces-required` at that line.
+Block | Fail ParseBlockAfter(Cursor c, int header) {
+    t = Peek(c)
+    if IsSign(t, "\{") {
+        Take(c)
+        return ParseBlockBody(c)
+    }
+
+    if Ends(t) || IsWord(t, "print") || IsWord(t, "return") || IsWord(t, "break") || IsWord(t, "continue") {
+        return Fail(header, "braces-required", "a block opens with `\{` on the line where its header ends (C1)")
+    }
+
+    return Unexpected(t)
+}
+
+Block | Fail ParseBlockBody(Cursor c) {
+    mut items = List<Stmt>()
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            open = false
+        } else if t.Kind == Tk.End {
+            return Unsupported(t.Line, "a block that does not end")
+        } else {
+            s = ParseStatement(c)
+            items.Add(s)
+            u = Peek(c)
+            if IsSign(u, ";") {
+                return Fail(u.Line, "semicolon", "a `;` ends the statement (L5)")
+            }
+
+            if !Ends(u) && !IsSign(u, "}") {
+                return Unsupported(u.Line, "{Describe(u)} after a statement on its line")
+            }
+        }
+    }
+
+    return Block(items)
+}
+
+List<Expr> | Fail ParseArguments(Cursor c) {
+    Take(c)
+    mut arguments = List<Expr>()
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        Take(c)
+        return arguments
+    }
+
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        value = ParseExpr(c)
+        arguments.Add(value)
+        SkipNewlines(c)
+        t = Take(c)
+        if IsSign(t, ")") {
+            open = false
+        } else if !IsSign(t, ",") {
+            return Unexpected(t)
+        }
+    }
+
+    return arguments
+}
+
+Expr | Fail ParseExpr(Cursor c) => ParseOr(c)
+
+// The levels of T18 as C# binds them, lowest first: `||`, `&&`, `==` and `!=`, the comparisons, `+` and `-`, then `*`, `/` and
+// `%`; a line that ends in an operator goes on (L4).
+Expr | Fail ParseOr(Cursor c) {
+    mut left = ParseAnd(c)
+    while IsSign(Peek(c), "||") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseAnd(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseAnd(Cursor c) {
+    mut left = ParseEquality(c)
+    while IsSign(Peek(c), "&&") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseEquality(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseEquality(Cursor c) {
+    mut left = ParseComparison(c)
+    while IsSign(Peek(c), "==") || IsSign(Peek(c), "!=") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseComparison(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseComparison(Cursor c) {
+    mut left = ParseAdditive(c)
+    while IsSign(Peek(c), "<") || IsSign(Peek(c), "<=") || IsSign(Peek(c), ">") || IsSign(Peek(c), ">=") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseAdditive(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseAdditive(Cursor c) {
+    mut left = ParseMultiplicative(c)
+    while IsSign(Peek(c), "+") || IsSign(Peek(c), "-") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseMultiplicative(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseMultiplicative(Cursor c) {
+    mut left = ParseUnary(c)
+    while IsSign(Peek(c), "*") || IsSign(Peek(c), "/") || IsSign(Peek(c), "%") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseUnary(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseUnary(Cursor c) {
+    t = Peek(c)
+    if IsSign(t, "-") || IsSign(t, "!") {
+        Take(c)
+        operand = ParseUnary(c)
+        return Unary(t.Line, t.Text, operand)
+    }
+
+    return ParsePrimary(c)
+}
+
+Expr | Fail ParsePrimary(Cursor c) {
+    t = Take(c)
+    if t.Kind == Tk.Number {
+        return Num(t.Line, Digits(t.Text))
+    }
+
+    if t.Kind == Tk.Text {
+        return Str(t.Line, t.Text)
+    }
+
+    if IsWord(t, "true") || IsWord(t, "false") {
+        return Truth(t.Line, t.Text == "true")
+    }
+
+    if IsSign(t, "(") {
+        SkipNewlines(c)
+        inner = ParseExpr(c)
+        SkipNewlines(c)
+        close = Take(c)
+        if !IsSign(close, ")") {
+            return Unexpected(close)
+        }
+
+        return inner
+    }
+
+    if t.Kind == Tk.Word && (IsName(t) || t.Text == "print") {
+        if IsSign(Peek(c), "(") {
+            arguments = ParseArguments(c)
+            if IsSign(Peek(c), "(") {
+                return Unsupported(t.Line, "a call of what a call gives")
+            }
+
+            return Call(t.Line, t.Text, arguments)
+        }
+
+        return Name(t.Line, t.Text)
+    }
+
+    return Unexpected(t)
+}
+
+long Digits(string text) {
+    mut long value = 0
+    for b in text.Bytes {
+        value = value * 10 + long(b) - 48
+    }
+
+    return value
+}
+
+// ---- the checker and the emitter ------------------------------------------------------------------------------------------
+
+// A variable: a local (0), a parameter (1) or a loop's variable (2), at the depth of its scope, in the slot of its function.
+class Var(string Id, string Type, bool Mut, int Kind, int Line, int Depth, string Slot, mut bool Read, mut bool Live)
+
+// A value of the subset: its type, `int`, `long`, `bool`, `string` or `void`, and its IR, a constant where Fixed holds.
+data Value(string Type, string Ir, bool Fixed)
+
+class Emit(
+    string File,
+    bool Release,
+    Runtime Rt,
+    List<Function> Functions,
+    mut Bytes Globals,
+    mut Bytes Code,
+    mut Bytes Allocas,
+    mut Bytes Body,
+    mut List<string> Used,
+    mut List<string> Declarations,
+    mut List<Var> Vars,
+    mut List<string> TopNames,
+    mut int Depth,
+    mut int Temps,
+    mut int Labels,
+    mut int Slots,
+    mut int Strings,
+    mut bool InFunction,
+    mut string Returns,
+    mut string FileText,
+    mut string TrueText,
+    mut string FalseText,
+    mut Bytes Metadata,
+    mut int Meta,
+    mut int Scope,
+    mut int Here,
+    mut int Located,
+    mut int FileMeta,
+    mut int TypeMeta)
+
+Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
+    mut utf8 = false
+    match string.FromUtf8(source) {
+        string text => utf8 = text.Bytes.Count >= 0
+        InvalidUtf8 => utf8 = false
+    }
+
+    if !utf8 {
+        return Unsupported(1, "a file that is no UTF-8")
+    }
+
+    tokens = Lex(source)
+    program = ParseProgram(Cursor(tokens, 0, 1))
+    return Generate(file, release, rt, program)
+}
+
+Bytes | Fail Generate(string file, bool release, Runtime rt, Program program) {
+    e = Emit(file, release, rt, program.Functions, Bytes(), Bytes(), Bytes(), Bytes(), List<string>(), List<string>(), List<Var>(), List<string>(), 0, 0, 0, 0, 0, false, "void", "", "", "", Bytes(), rt.Free, -1, 0, -1, -1, -1)
+    if rt.Unit >= 0 {
+        e.FileMeta = Metadata(e, "!DIFile(filename: \"{Escaped(file)}\", directory: \".\")")
+        e.TypeMeta = Metadata(e, "!DISubroutineType(types: !\{})")
+    }
+
+    e.FileText = Constant(e, file)
+    e.TrueText = Constant(e, "true")
+    e.FalseText = Constant(e, "false")
+    for i in 0..<program.Functions.Count {
+        f = program.Functions[i]
+        for j in 0..<i {
+            if program.Functions[j].Id == f.Id {
+                return Unsupported(f.Line, "a second function of one name")
+            }
+        }
+
+        if f.Id == "print" || f.Id == "main" {
+            return Unsupported(f.Line, "a function named `{f.Id}`")
+        }
+
+        if Has(rt.Names, f.Id) {
+            return Fail(f.Line, "redeclared", "`{f.Id}` is a name every file sees (V9, W1)")
+        }
+    }
+
+    main = Subprogram(e, "main", "kz.main", 1)
+    Push(e)
+    EmitBlock(e, program.Main, "", "")
+    Pop(e)
+    Line(e, "  ret void")
+    Close(e, "define internal void @kz.main() uwtable \"probe-stack\"=\"inline-asm\"{main} \{")
+    for f in program.Functions {
+        EmitFunction(e, f)
+    }
+
+    mut out = Bytes()
+    out.AddRange(e.Globals)
+    for i in 0..<e.Used.Count {
+        if !Has(rt.Declared, e.Used[i]) {
+            out.AddRange(e.Declarations[i].Bytes)
+            out.Add(byte(10))
+        }
+    }
+
+    out.AddRange(e.Code)
+    out.AddRange(e.Metadata)
+    return out
+}
+
+bool Has(List<string> items, string item) {
+    for x in items {
+        if x == item {
+            return true
+        }
+    }
+
+    return false
+}
+
+string Ir(string type) => match type {
+    "int" => "i32"
+    "long" => "i64"
+    "bool" => "i1"
+    "string" => "%kz.str"
+    else => "void"
+}
+
+// A line of a function's body; an instruction of a test build carries the place of the statement it belongs to (`!dbg`), as the C#
+// compiler's do, so that the line tables name the line of a frame.
+void Line(Emit e, string text) {
+    e.Body.AddRange(text.Bytes)
+    if e.Scope >= 0 && text.StartsWith("  ") {
+        if e.Located < 0 {
+            e.Located = Metadata(e, "!DILocation(line: {e.Here}, column: 0, scope: !{e.Scope})")
+        }
+
+        e.Body.AddRange(", !dbg !{e.Located}".Bytes)
+    }
+
+    e.Body.Add(byte(10))
+}
+
+// The line the instructions that follow belong to.
+void At(Emit e, int line) {
+    if line != e.Here {
+        e.Here = line
+        e.Located = -1
+    }
+}
+
+// A node of metadata after the runtime's: its number.
+int Metadata(Emit e, string node) {
+    id = e.Meta
+    e.Meta = e.Meta + 1
+    e.Metadata.AddRange("!{id} = {node}\n".Bytes)
+    return id
+}
+
+// In a test build, the function's node of the line tables, which the instructions of its body name: ` !dbg !N` for its
+// header; else nothing.
+string Subprogram(Emit e, string name, string symbol, int line) {
+    if e.FileMeta < 0 {
+        return ""
+    }
+
+    e.Scope = Metadata(e, "distinct !DISubprogram(name: \"{name}\", linkageName: \"{symbol}\", scope: !{e.FileMeta}, file: !{e.FileMeta}, line: {line}, type: !{e.TypeMeta}, scopeLine: {line}, spFlags: DISPFlagDefinition, unit: !{e.Rt.Unit})")
+    e.Here = line
+    e.Located = -1
+    return " !dbg !{e.Scope}"
+}
+
+string Temp(Emit e) {
+    e.Temps = e.Temps + 1
+    return "%t{e.Temps}"
+}
+
+string Label(Emit e) {
+    e.Labels = e.Labels + 1
+    return "L{e.Labels}"
+}
+
+void Open(Emit e, string label) {
+    Line(e, "{label}:")
+}
+
+// After a terminator, a block that nothing reaches, so that what the emitter writes after it stands in a block.
+void Ended(Emit e) {
+    Open(e, Label(e))
+}
+
+// The function whose body the emitter wrote, with its allocas first, into the module's code.
+void Close(Emit e, string header) {
+    e.Code.AddRange(header.Bytes)
+    e.Code.AddRange("\nentry:\n".Bytes)
+    e.Code.AddRange(e.Allocas)
+    e.Code.AddRange(e.Body)
+    e.Code.AddRange("}\n\n".Bytes)
+    e.Allocas = Bytes()
+    e.Body = Bytes()
+}
+
+// The text of a string of the IR, a constant's or a name of the metadata's: a byte of printable ASCII but `"` and `\` as it is,
+// every other byte as `\` and its two hexadecimal digits.
+string Escaped(string text) {
+    mut out = Bytes()
+    for b in text.Bytes {
+        if b >= 32 && b <= 126 && b != 34 && b != 92 {
+            out.Add(b)
+        } else {
+            out.AddRange("\\{b:X2}".Bytes)
+        }
+    }
+
+    return string.FromUtf8Lossy(out)
+}
+
+// A constant string of the module: the operand of a `%kz.str` with a static length, which nothing releases.
+string Constant(Emit e, string text) {
+    e.Strings = e.Strings + 1
+    bytes = text.Bytes
+    e.Globals.AddRange("@\"stage1.s.{e.Strings}\" = private unnamed_addr constant [{bytes.Count} x i8] c\"{Escaped(text)}\", align 1\n".Bytes)
+    return "\{ ptr @\"stage1.s.{e.Strings}\", i64 {bytes.Count} }"
+}
+
+void Use(Emit e, string name, string declaration) {
+    if !Has(e.Used, name) {
+        e.Used.Add(name)
+        e.Declarations.Add(declaration)
+    }
+}
+
+void Push(Emit e) {
+    e.Depth = e.Depth + 1
+}
+
+// V5, V13: a local that nothing read is `unused-variable`, which this compiler does not name.
+void | Fail Pop(Emit e) {
+    for v in e.Vars {
+        if v.Live && v.Depth == e.Depth {
+            if v.Kind == 0 && !v.Read {
+                return Unsupported(v.Line, "a variable that nothing reads, which is unused-variable")
+            }
+
+            v.Live = false
+        }
+    }
+
+    e.Depth = e.Depth - 1
+}
+
+int Find(Emit e, string id) {
+    mut i = e.Vars.Count - 1
+    while i >= 0 {
+        v = e.Vars[i]
+        if v.Live && v.Id == id {
+            return i
+        }
+
+        i = i - 1
+    }
+
+    return -1
+}
+
+int FindFunction(Emit e, string id) {
+    for i in 0..<e.Functions.Count {
+        if e.Functions[i].Id == id {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// A name this compiler declares a variable by: not a function's, and not one that starts with a capital, which may name a type.
+void | Fail NameAllowed(Emit e, string id, int line) {
+    if FindFunction(e, id) >= 0 {
+        return Unsupported(line, "a variable named as a function")
+    }
+
+    if !IsLower(id.Bytes[0]) {
+        return Unsupported(line, "a variable whose name starts with a capital")
+    }
+}
+
+// V9, F16, C6: a declaration of a name that a variable in sight holds, or, in a function, that a variable of the outermost level
+// of the top-level code holds, is `redeclared`.
+void | Fail Fresh(Emit e, string id, int line) {
+    if Find(e, id) >= 0 {
+        return Fail(line, "redeclared", "`{id}` is declared already (V9)")
+    }
+
+    if e.InFunction && Has(e.TopNames, id) {
+        return Fail(line, "redeclared", "`{id}` is a top-level variable, whose name a top-level function cannot declare (F16)")
+    }
+
+    NameAllowed(e, id, line)
+}
+
+string Declared(Emit e, string id, string type, bool isMut, int kind, int line) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    e.Allocas.AddRange("  {slot} = alloca {Ir(type)}\n".Bytes)
+    e.Vars.Add(Var(id, type, isMut, kind, line, e.Depth, slot, false, true))
+    if !e.InFunction && e.Depth == 1 {
+        e.TopNames.Add(id)
+    }
+
+    return slot
+}
+
+// The symbol of a function of the file, as the C# compiler names it, `f.` with its name and the line of its declaration, which a
+// trace shows by its name.
+string Symbol(Function f) => "@\"f.{f.Id}.{f.Line}\""
+
+void | Fail EmitFunction(Emit e, Function f) {
+    debug = Subprogram(e, f.Id, "f.{f.Id}.{f.Line}", f.Line)
+    e.InFunction = true
+    e.Returns = f.Type
+    e.Vars = List<Var>()
+    e.Depth = 0
+    Push(e)
+    mut parameters = List<string>()
+    for k in 0..<f.Params.Count {
+        p = f.Params[k]
+        for j in 0..<k {
+            if f.Params[j].Id == p.Id {
+                return Unsupported(p.Line, "two parameters of one name")
+            }
+        }
+
+        Fresh(e, p.Id, p.Line)
+        slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
+        Line(e, "  store {Ir(p.Type)} %p{k}, ptr {slot}")
+        parameters.Add("{Ir(p.Type)} %p{k}")
+    }
+
+    EmitBlock(e, f.Body, "", "")
+    Pop(e)
+    if f.Type == "void" {
+        Line(e, "  ret void")
+    } else {
+        if !Returns(f.Body) {
+            return Unsupported(f.Line, "a function whose end a `return` may not stand before, which missing-return may refuse")
+        }
+
+        Line(e, "  unreachable")
+    }
+
+    Close(e, "define internal {Ir(f.Type)} {Symbol(f)}({string.Join(", ", parameters)}) uwtable \"probe-stack\"=\"inline-asm\"{debug} \{")
+}
+
+// F3: a block whose last statement is a `return`, or an `if` whose branches both end so.
+bool Returns(Block b) {
+    if b.Items.Count == 0 {
+        return false
+    }
+
+    mut ends = false
+    match b.Items[b.Items.Count - 1] {
+        Return r => ends = r.Line > 0
+        If x => ends = Returns(x.Then) && Returns(x.Else)
+        else => ends = false
+    }
+
+    return ends
+}
+
+void | Fail EmitBlock(Emit e, Block b, string exit, string again) {
+    mut ended = false
+    for s in b.Items {
+        if ended {
+            return Unsupported(StatementLine(s), "a statement after `return`, `break` or `continue` in its block")
+        }
+
+        EmitStatement(e, s, exit, again)
+        match s {
+            Return r => ended = r.Line > 0
+            Break r => ended = r.Line > 0
+            Continue r => ended = r.Line > 0
+            else => ended = false
+        }
+    }
+}
+
+void | Fail Scoped(Emit e, Block b, string exit, string again) {
+    Push(e)
+    EmitBlock(e, b, exit, again)
+    Pop(e)
+}
+
+void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
+    At(e, StatementLine(s))
+    match s {
+        Print p => EmitPrint(e, p)
+        Run r => {
+            v = EmitCall(e, r.Target)
+            if v.Type == "" {
+                return Unsupported(r.Line, "a call with no type")
+            }
+        }
+        Assign a => EmitAssign(e, a)
+        Declare d => EmitDeclare(e, d)
+        If x => {
+            condition = Condition(e, x.Condition)
+            then = Label(e)
+            other = Label(e)
+            done = Label(e)
+            Line(e, "  br i1 {condition.Ir}, label %{then}, label %{other}")
+            Open(e, then)
+            Scoped(e, x.Then, exit, again)
+            Line(e, "  br label %{done}")
+            Open(e, other)
+            Scoped(e, x.Else, exit, again)
+            Line(e, "  br label %{done}")
+            Open(e, done)
+        }
+        While w => {
+            head = Label(e)
+            body = Label(e)
+            done = Label(e)
+            Line(e, "  br label %{head}")
+            Open(e, head)
+            condition = Condition(e, w.Condition)
+            Line(e, "  br i1 {condition.Ir}, label %{body}, label %{done}")
+            Open(e, body)
+            Scoped(e, w.Body, done, head)
+            Line(e, "  br label %{head}")
+            Open(e, done)
+        }
+        For f => EmitFor(e, f)
+        Break b => {
+            if exit == "" {
+                return Fail(b.Line, "break-outside-loop", "`break` stands outside every loop (C7)")
+            }
+
+            Line(e, "  br label %{exit}")
+            Ended(e)
+        }
+        Continue k => {
+            if again == "" {
+                return Fail(k.Line, "break-outside-loop", "`continue` stands outside every loop (C7)")
+            }
+
+            Line(e, "  br label %{again}")
+            Ended(e)
+        }
+        Return r => EmitReturn(e, r)
+    }
+}
+
+void | Fail EmitPrint(Emit e, Print p) {
+    v = Evaluate(e, p.Value, "")
+    if v.Type == "int" || v.Type == "long" {
+        wide = Widen(e, v, "long")
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {e.Rt.Text}(i64 {wide.Ir})")
+        Line(e, "  call void {e.Rt.Print}(i32 1, %kz.str {text}, %kz.str {e.FileText}, i32 {p.Line})")
+        Line(e, "  call void {e.Rt.Release}(%kz.str {text})")
+    } else if v.Type == "bool" {
+        text = Temp(e)
+        Line(e, "  {text} = select i1 {v.Ir}, %kz.str {e.TrueText}, %kz.str {e.FalseText}")
+        Line(e, "  call void {e.Rt.Print}(i32 1, %kz.str {text}, %kz.str {e.FileText}, i32 {p.Line})")
+    } else if v.Type == "string" {
+        Line(e, "  call void {e.Rt.Print}(i32 1, %kz.str {v.Ir}, %kz.str {e.FileText}, i32 {p.Line})")
+    } else {
+        return Unsupported(p.Line, "the print of a call with no value")
+    }
+}
+
+void | Fail EmitAssign(Emit e, Assign a) {
+    at = Find(e, a.Id)
+    if at < 0 {
+        // V8: `x = e` declares where no variable of the name is in sight
+        if e.InFunction && Has(e.TopNames, a.Id) {
+            return Fail(a.Line, "redeclared", "`{a.Id}` is a top-level variable, whose name a top-level function cannot declare (F16)")
+        }
+
+        NameAllowed(e, a.Id, a.Line)
+        value = Evaluate(e, a.Value, "")
+        if value.Type == "void" {
+            return Unsupported(a.Line, "a variable of a call with no value")
+        }
+
+        slot = Declared(e, a.Id, value.Type, false, 0, a.Line)
+        Line(e, "  store {Ir(value.Type)} {value.Ir}, ptr {slot}")
+        return
+    }
+
+    v = e.Vars[at]
+    if v.Kind != 0 || !v.Mut {
+        return Fail(a.Line, "assign-immutable", "`{a.Id}` is not `mut` (V7)")
+    }
+
+    value = Evaluate(e, a.Value, v.Type)
+    given = Coerce(e, value, v.Type, a.Line)
+    Line(e, "  store {Ir(v.Type)} {given.Ir}, ptr {v.Slot}")
+}
+
+void | Fail EmitDeclare(Emit e, Declare d) {
+    Fresh(e, d.Id, d.Line)
+    value = Evaluate(e, d.Value, d.Type)
+    mut given = value
+    if d.Type != "" {
+        given = Coerce(e, value, d.Type, d.Line)
+    } else if value.Type == "void" {
+        return Unsupported(d.Line, "a variable of a call with no value")
+    }
+
+    slot = Declared(e, d.Id, given.Type, d.Mut, 0, d.Line)
+    Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {slot}")
+}
+
+void | Fail EmitReturn(Emit e, Return r) {
+    if !e.InFunction {
+        return Unsupported(r.Line, "a `return` in the top-level code")
+    }
+
+    if e.Returns == "void" {
+        if r.Valued {
+            return Unsupported(r.Line, "a `return` with a value in a `void` function")
+        }
+
+        Line(e, "  ret void")
+    } else {
+        if !r.Valued {
+            return Unsupported(r.Line, "a `return` without a value in a function with a type")
+        }
+
+        value = Evaluate(e, r.Value, e.Returns)
+        given = Coerce(e, value, e.Returns, r.Line)
+        Line(e, "  ret {Ir(e.Returns)} {given.Ir}")
+    }
+
+    Ended(e)
+}
+
+// C8: the range's ends, start first, in their common type, the end before the start `reversed-range-at-run-time` before the
+// first round, and the loop's variable, immutable, in a scope with the block.
+void | Fail EmitFor(Emit e, For f) {
+    mut from = Value("int", "0", true)
+    mut to = Value("int", "0", true)
+    if Literal(f.From) && Literal(f.To) {
+        start = Fold(f.From, "int")
+        end = Fold(f.To, "int")
+        if end < start {
+            return Unsupported(f.RangeLine, "a range of literals whose end lies before its start, which is reversed-range")
+        }
+
+        from = Value("int", "{start}", true)
+        to = Value("int", "{end}", true)
+    } else if Literal(f.From) {
+        to = Number(e, f.To, f.RangeLine)
+        start = Fold(f.From, to.Type)
+        from = Value(to.Type, "{start}", true)
+    } else {
+        from = Number(e, f.From, f.RangeLine)
+        if Literal(f.To) {
+            end = Fold(f.To, from.Type)
+            to = Value(from.Type, "{end}", true)
+        } else {
+            to = Number(e, f.To, f.RangeLine)
+        }
+    }
+
+    mut type = "int"
+    if from.Type == "long" || to.Type == "long" {
+        type = "long"
+    }
+
+    first = Widen(e, from, type)
+    last = Widen(e, to, type)
+    Fresh(e, f.Id, f.Line)
+    t = Ir(type)
+    reversed = Temp(e)
+    raise = Label(e)
+    ranged = Label(e)
+    Line(e, "  {reversed} = icmp slt {t} {last.Ir}, {first.Ir}")
+    Line(e, "  br i1 {reversed}, label %{raise}, label %{ranged}")
+    Open(e, raise)
+    Raise(e, "reversed-range-at-run-time", f.RangeLine)
+    Open(e, ranged)
+    e.Slots = e.Slots + 1
+    counter = "%v{e.Slots}"
+    e.Allocas.AddRange("  {counter} = alloca {t}\n".Bytes)
+    Line(e, "  store {t} {first.Ir}, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    again = Label(e)
+    count = Label(e)
+    done = Label(e)
+    if f.Inclusive {
+        Line(e, "  br label %{body}")
+    } else {
+        Line(e, "  br label %{check}")
+        Open(e, check)
+        now = Temp(e)
+        inside = Temp(e)
+        Line(e, "  {now} = load {t}, ptr {counter}")
+        Line(e, "  {inside} = icmp slt {t} {now}, {last.Ir}")
+        Line(e, "  br i1 {inside}, label %{body}, label %{done}")
+    }
+
+    Open(e, body)
+    Push(e)
+    slot = Declared(e, f.Id, type, false, 2, f.Line)
+    current = Temp(e)
+    Line(e, "  {current} = load {t}, ptr {counter}")
+    Line(e, "  store {t} {current}, ptr {slot}")
+    EmitBlock(e, f.Body, done, again)
+    Pop(e)
+    Line(e, "  br label %{again}")
+    Open(e, again)
+    reached = Temp(e)
+    Line(e, "  {reached} = load {t}, ptr {counter}")
+    if f.Inclusive {
+        isLast = Temp(e)
+        Line(e, "  {isLast} = icmp eq {t} {reached}, {last.Ir}")
+        Line(e, "  br i1 {isLast}, label %{done}, label %{count}")
+    } else {
+        Line(e, "  br label %{count}")
+    }
+
+    Open(e, count)
+    stepped = Temp(e)
+    Line(e, "  {stepped} = add {t} {reached}, 1")
+    Line(e, "  store {t} {stepped}, ptr {counter}")
+    if f.Inclusive {
+        Line(e, "  br label %{body}")
+    } else {
+        Line(e, "  br label %{check}")
+    }
+
+    Open(e, done)
+}
+
+// An end of a range: `int` or `long`, else `type-mismatch` (C8).
+Value | Fail Number(Emit e, Expr x, int line) {
+    v = Evaluate(e, x, "")
+    if v.Type != "int" && v.Type != "long" {
+        return Fail(line, "type-mismatch", "an end of a range is an integer (C8)")
+    }
+
+    return v
+}
+
+// C3: a condition is a `bool`.
+Value | Fail Condition(Emit e, Expr x) {
+    v = Evaluate(e, x, "")
+    if v.Type != "bool" {
+        return Fail(LineOf(x), "type-mismatch", "a condition is a `bool` (C3)")
+    }
+
+    return v
+}
+
+void Raise(Emit e, string id, int line) {
+    Line(e, "  call void {e.Rt.Raise}(%kz.str {Constant(e, id)}, %kz.str {e.FileText}, i32 {line})")
+    Line(e, "  unreachable")
+}
+
+// An `int` given where a `long` is: its value widened (T8); a `long` where an `int` is, narrowing-conversion (T7), is not named.
+Value | Fail Coerce(Emit e, Value v, string type, int line) {
+    if v.Type == type {
+        return v
+    }
+
+    if v.Type == "int" && type == "long" {
+        return Widen(e, v, type)
+    }
+
+    if v.Type == "long" && type == "int" {
+        return Unsupported(line, "a `long` where an `int` stands, which is narrowing-conversion")
+    }
+
+    if v.Type == "void" {
+        return Unsupported(line, "a call with no value where a value stands")
+    }
+
+    return Fail(line, "type-mismatch", "{Article(v.Type)} where {Article(type)} stands (T1)")
+}
+
+string Article(string type) => match type {
+    "int" => "an `int`"
+    else => "a `{type}`"
+}
+
+Value Widen(Emit e, Value v, string type) {
+    if v.Type == type || v.Type != "int" {
+        return v
+    }
+
+    if v.Fixed {
+        return Value(type, v.Ir, true)
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = sext i32 {v.Ir} to i64")
+    return Value(type, t, false)
+}
+
+// L17: an expression of literals alone and the operators of T18, folded in the type it takes.
+bool Literal(Expr x) {
+    mut only = false
+    match x {
+        Num n => only = n.Line > 0
+        Unary u => only = u.Op == "-" && Literal(u.Operand)
+        Binary b => only = (b.Op == "+" || b.Op == "-" || b.Op == "*" || b.Op == "/" || b.Op == "%") && Literal(b.Left) && Literal(b.Right)
+        else => only = false
+    }
+
+    return only
+}
+
+// The bounds this compiler folds a `long` in, so that its own arithmetic stays inside a `long`.
+long Bound() => 2305843009213693952
+
+bool Fits(long value, string type) {
+    if type == "long" {
+        return value >= 0 - Bound() && value <= Bound()
+    }
+
+    return value >= -2147483648 && value <= 2147483647
+}
+
+long Magnitude(long value) {
+    if value < 0 {
+        return 0 - value
+    }
+
+    return value
+}
+
+long | Fail Fold(Expr x, string type) {
+    mut long value = 0
+    match x {
+        Num n => value = n.Value
+        Unary u => {
+            operand = Fold(u.Operand, type)
+            value = 0 - operand
+        }
+        Binary b => {
+            left = Fold(b.Left, type)
+            right = Fold(b.Right, type)
+            if (b.Op == "/" || b.Op == "%") && right == 0 {
+                return Unsupported(b.Line, "a division of constants by zero, which is constant-divide-by-zero")
+            }
+
+            if b.Op == "+" {
+                value = left + right
+            } else if b.Op == "-" {
+                value = left - right
+            } else if b.Op == "*" {
+                if Magnitude(left) > 2147483648 || Magnitude(right) > 2147483648 {
+                    return Unsupported(b.Line, "a product of constants this compiler does not fold")
+                }
+
+                value = left * right
+            } else if b.Op == "/" {
+                value = left / right
+            } else {
+                value = left % right
+            }
+        }
+        else => return Unsupported(LineOf(x), "a constant of another form")
+    }
+
+    if !Fits(value, type) {
+        return Unsupported(LineOf(x), "a constant that does not fit `{type}`, which is constant-overflow")
+    }
+
+    return value
+}
+
+Value | Fail Evaluate(Emit e, Expr x, string want) {
+    if Literal(x) {
+        mut type = "int"
+        if want == "long" {
+            type = "long"
+        }
+
+        n = Fold(x, type)
+        return Value(type, "{n}", true)
+    }
+
+    mut v = Value("", "", false)
+    match x {
+        Num n => v = Value("int", "{n.Value}", true)
+        Str s => v = Value("string", Constant(e, s.Value), true)
+        Truth t => v = Value("bool", "{t.Value}", true)
+        Name n => v = Load(e, n)
+        Call c => v = EmitCall(e, c)
+        Unary u => v = EmitUnary(e, u)
+        Binary b => v = EmitBinary(e, b)
+    }
+
+    return v
+}
+
+Value | Fail Load(Emit e, Name n) {
+    at = Find(e, n.Id)
+    if at < 0 {
+        if e.InFunction && Has(e.TopNames, n.Id) {
+            return Fail(n.Line, "unknown-name", "`{n.Id}` is a top-level variable, which a top-level function does not read (F16, V10)")
+        }
+
+        if FindFunction(e, n.Id) >= 0 || !IsLower(n.Id.Bytes[0]) {
+            return Unsupported(n.Line, "the name of a function, or a name that starts with a capital, as a value")
+        }
+
+        return Fail(n.Line, "unknown-name", "no variable `{n.Id}` is in sight (V10)")
+    }
+
+    v = e.Vars[at]
+    v.Read = true
+    t = Temp(e)
+    Line(e, "  {t} = load {Ir(v.Type)}, ptr {v.Slot}")
+    return Value(v.Type, t, false)
+}
+
+Value | Fail EmitCall(Emit e, Call c) {
+    if c.Callee == "print" {
+        return Unsupported(c.Line, "`print` as a value")
+    }
+
+    at = FindFunction(e, c.Callee)
+    if at < 0 {
+        return Unsupported(c.Line, "a call of a name that is no function of the file")
+    }
+
+    f = e.Functions[at]
+    if c.Args.Count != f.Params.Count {
+        return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+    }
+
+    mut parts = List<string>()
+    for k in 0..<c.Args.Count {
+        p = f.Params[k]
+        value = Evaluate(e, c.Args[k], p.Type)
+        if value.Type != p.Type && !(value.Type == "int" && p.Type == "long") {
+            return Unsupported(c.Line, "an argument of another type than its parameter's")
+        }
+
+        given = Widen(e, value, p.Type)
+        parts.Add("{Ir(p.Type)} {given.Ir}")
+    }
+
+    arguments = string.Join(", ", parts)
+    At(e, c.Line)
+    if f.Type == "void" {
+        Line(e, "  call void {Symbol(f)}({arguments})")
+        return Value("void", "", false)
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = call {Ir(f.Type)} {Symbol(f)}({arguments})")
+    return Value(f.Type, t, false)
+}
+
+Value | Fail EmitUnary(Emit e, Unary u) {
+    v = Evaluate(e, u.Operand, "")
+    if u.Op == "!" {
+        if v.Type != "bool" {
+            return Fail(u.Line, "type-mismatch", "`!` takes a `bool` (T18)")
+        }
+
+        t = Temp(e)
+        Line(e, "  {t} = xor i1 {v.Ir}, true")
+        return Value("bool", t, false)
+    }
+
+    if v.Type != "int" && v.Type != "long" {
+        return Fail(u.Line, "type-mismatch", "`-` takes a number (T18)")
+    }
+
+    return Arithmetic(e, "sub", Value(v.Type, "0", true), v, v.Type, u.Line)
+}
+
+bool IsNumber(string type) => type == "int" || type == "long"
+
+Value | Fail EmitBinary(Emit e, Binary b) {
+    op = b.Op
+    if op == "&&" || op == "||" {
+        return EmitLogic(e, b)
+    }
+
+    // L17: a literal operand takes the other operand's type, and two literal operands of a comparison take `int`
+    mut left = Value("int", "0", true)
+    mut right = Value("int", "0", true)
+    if Literal(b.Left) && Literal(b.Right) {
+        l = Fold(b.Left, "int")
+        r = Fold(b.Right, "int")
+        left = Value("int", "{l}", true)
+        right = Value("int", "{r}", true)
+    } else if Literal(b.Left) {
+        right = Evaluate(e, b.Right, "")
+        mut type = "int"
+        if right.Type == "long" {
+            type = "long"
+        }
+
+        l = Fold(b.Left, type)
+        left = Value(type, "{l}", true)
+    } else {
+        left = Evaluate(e, b.Left, "")
+        if Literal(b.Right) {
+            mut type = "int"
+            if left.Type == "long" {
+                type = "long"
+            }
+
+            r = Fold(b.Right, type)
+            right = Value(type, "{r}", true)
+        } else {
+            right = Evaluate(e, b.Right, "")
+        }
+    }
+
+    if left.Type == "void" || right.Type == "void" {
+        return Unsupported(b.Line, "an operand that is a call with no value")
+    }
+
+    if IsNumber(left.Type) && IsNumber(right.Type) {
+        mut type = "int"
+        if left.Type == "long" || right.Type == "long" {
+            type = "long"
+        }
+
+        l = Widen(e, left, type)
+        r = Widen(e, right, type)
+        if op == "+" {
+            return Arithmetic(e, "add", l, r, type, b.Line)
+        }
+
+        if op == "-" {
+            return Arithmetic(e, "sub", l, r, type, b.Line)
+        }
+
+        if op == "*" {
+            return Arithmetic(e, "mul", l, r, type, b.Line)
+        }
+
+        if (op == "/" || op == "%") && r.Fixed && r.Ir == "0" {
+            return Unsupported(b.Line, "a division by a constant zero, which is constant-divide-by-zero")
+        }
+
+        if op == "/" || op == "%" {
+            return Divide(e, op == "/", l, r, type, b.Line)
+        }
+
+        return Compare(e, op, l, r, type)
+    }
+
+    if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
+        return Fail(b.Line, "type-mismatch", "`{op}` takes no {left.Type} and {right.Type} (T18, T13)")
+    }
+
+    if left.Type != right.Type {
+        return Fail(b.Line, "type-mismatch", "`{op}` compares no {left.Type} and {right.Type} (T18)")
+    }
+
+    if op != "==" && op != "!=" {
+        return Unsupported(b.Line, "`{op}` on {Article(left.Type)}")
+    }
+
+    if left.Type == "bool" {
+        return Compare(e, op, left, right, "bool")
+    }
+
+    same = Temp(e)
+    Line(e, "  {same} = call i1 {e.Rt.Same}(%kz.str {left.Ir}, %kz.str {right.Ir})")
+    if op == "==" {
+        return Value("bool", same, false)
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = xor i1 {same}, true")
+    return Value("bool", t, false)
+}
+
+Value Compare(Emit e, string op, Value l, Value r, string type) {
+    condition = match op {
+        "==" => "eq"
+        "!=" => "ne"
+        "<" => "slt"
+        "<=" => "sle"
+        ">" => "sgt"
+        else => "sge"
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = icmp {condition} {Ir(type)} {l.Ir}, {r.Ir}")
+    return Value("bool", t, false)
+}
+
+// T18: the right side runs only where the left leaves the answer open.
+Value | Fail EmitLogic(Emit e, Binary b) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    e.Allocas.AddRange("  {slot} = alloca i1\n".Bytes)
+    left = Evaluate(e, b.Left, "")
+    if left.Type != "bool" {
+        return Fail(b.Line, "type-mismatch", "`{b.Op}` takes a `bool` (T18)")
+    }
+
+    Line(e, "  store i1 {left.Ir}, ptr {slot}")
+    right = Label(e)
+    done = Label(e)
+    if b.Op == "&&" {
+        Line(e, "  br i1 {left.Ir}, label %{right}, label %{done}")
+    } else {
+        Line(e, "  br i1 {left.Ir}, label %{done}, label %{right}")
+    }
+
+    Open(e, right)
+    value = Evaluate(e, b.Right, "")
+    if value.Type != "bool" {
+        return Fail(b.Line, "type-mismatch", "`{b.Op}` takes a `bool` (T18)")
+    }
+
+    Line(e, "  store i1 {value.Ir}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    t = Temp(e)
+    Line(e, "  {t} = load i1, ptr {slot}")
+    return Value("bool", t, false)
+}
+
+// T4, T5: `add`, `sub` or `mul`, whose overflow a test build raises as `overflow` and a release build wraps.
+Value Arithmetic(Emit e, string instruction, Value l, Value r, string type, int line) {
+    t = Ir(type)
+    if e.Release {
+        result = Temp(e)
+        Line(e, "  {result} = {instruction} {t} {l.Ir}, {r.Ir}")
+        return Value(type, result, false)
+    }
+
+    intrinsic = "llvm.s{instruction}.with.overflow.{t}"
+    Use(e, intrinsic, "declare \{ {t}, i1 } @{intrinsic}({t}, {t})")
+    pair = Temp(e)
+    overflow = Temp(e)
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  {pair} = call \{ {t}, i1 } @{intrinsic}({t} {l.Ir}, {t} {r.Ir})")
+    Line(e, "  {overflow} = extractvalue \{ {t}, i1 } {pair}, 1")
+    Line(e, "  br i1 {overflow}, label %{fail}, label %{ok}")
+    Open(e, fail)
+    Raise(e, "overflow", line)
+    Open(e, ok)
+    result = Temp(e)
+    Line(e, "  {result} = extractvalue \{ {t}, i1 } {pair}, 0")
+    return Value(type, result, false)
+}
+
+// T14, T25: toward zero; by zero `divide-by-zero`; the smallest value by -1 raises `overflow` for `/` in a test build and gives
+// what wrapping gives otherwise, the divisor taken as 1, since the machine traps on it.
+Value Divide(Emit e, bool quotient, Value l, Value r, string type, int line) {
+    t = Ir(type)
+    zero = Temp(e)
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  {zero} = icmp eq {t} {r.Ir}, 0")
+    Line(e, "  br i1 {zero}, label %{fail}, label %{ok}")
+    Open(e, fail)
+    Raise(e, "divide-by-zero", line)
+    Open(e, ok)
+    mut least = "-2147483648"
+    if type == "long" {
+        least = "-9223372036854775808"
+    }
+
+    isLeast = Temp(e)
+    isMinusOne = Temp(e)
+    edge = Temp(e)
+    Line(e, "  {isLeast} = icmp eq {t} {l.Ir}, {least}")
+    Line(e, "  {isMinusOne} = icmp eq {t} {r.Ir}, -1")
+    Line(e, "  {edge} = and i1 {isLeast}, {isMinusOne}")
+    if quotient && !e.Release {
+        over = Label(e)
+        fine = Label(e)
+        Line(e, "  br i1 {edge}, label %{over}, label %{fine}")
+        Open(e, over)
+        Raise(e, "overflow", line)
+        Open(e, fine)
+    }
+
+    divisor = Temp(e)
+    result = Temp(e)
+    Line(e, "  {divisor} = select i1 {edge}, {t} 1, {t} {r.Ir}")
+    if quotient {
+        Line(e, "  {result} = sdiv {t} {l.Ir}, {divisor}")
+    } else {
+        Line(e, "  {result} = srem {t} {l.Ir}, {divisor}")
+    }
+
+    return Value(type, result, false)
+}
+
+// ---- its own tests --------------------------------------------------------------------------------------------------------
+
+// What `stage1 check` says of a program: `ok`, or the line and the id of its failure, `not supported` for a construct it does
+// not read.
+string Verdict(string text) {
+    mut verdict = "ok"
+    match Compile("t.kz", text.Bytes, false, Unbuilt()) {
+        Bytes ir => verdict = "ok {ir.Count > 0}"
+        Fail f => {
+            if f.Id == "" {
+                verdict = "{f.Line} not supported"
+            } else {
+                verdict = "{f.Line} {f.Id}"
+            }
+        }
+    }
+
+    return verdict
+}
+
+test "a program of the subset is read" {
+    check(Verdict("x = 1\nmut long y = 2\ny = y * x\nprint(y)\nprint(Twice(3) == 6 && true)\nint Twice(int n) => n * 2\n") == "ok true")
+}
+
+test "an assignment to an immutable variable is assign-immutable at its line" {
+    check(Verdict("x = 1\nx = 2\nprint(x)\n") == "2 assign-immutable")
+}
+
+test "a declaration of a name in sight is redeclared" {
+    check(Verdict("x = 1\nmut x = 2\nprint(x)\n") == "2 redeclared")
+}
+
+test "a function reads no top-level variable and declares none of their names" {
+    check(Verdict("n = 1\nprint(n)\nint F() => n\n") == "3 unknown-name")
+    check(Verdict("n = 1\nprint(n)\nint F(int n) => 1\n") == "3 redeclared")
+}
+
+test "a name nothing declared is unknown-name" {
+    check(Verdict("print(y)\n") == "1 unknown-name")
+}
+
+test "a function named as a name every file sees is redeclared" {
+    text = "; build: test\n; clang: clang\n; options: -O0\n; names: List HttpError\ndefine internal void @\"rt.common.Print.7\"() \{\ndefine internal void @\"release.string\"() \{\ndefine internal void @\"rt.common.TextOfLong.9\"() \{\ndefine internal void @\"rt.common.Raise.3\"() \{\ndefine internal void @\"rt.common.Same.4\"() \{\n"
+    match ReadRuntime(text.Bytes) {
+        Runtime r => match Compile("t.kz", "print(1)\nint HttpError(int n) => n\n".Bytes, false, r) {
+            Bytes => check(false)
+            Fail f => check(f.Line == 2 && f.Id == "redeclared")
+        }
+        Fail f => check(f.Text == "")
+    }
+}
+
+test "a block opens on the line of its header" {
+    check(Verdict("if true\n\{\n    print(1)\n}\n") == "1 braces-required")
+}
+
+test "a semicolon after a statement is semicolon, one inside parentheses syntax" {
+    check(Verdict("print(1);\n") == "1 semicolon")
+    check(Verdict("print(1; 2)\n") == "1 syntax")
+}
+
+test "break outside a loop is break-outside-loop" {
+    check(Verdict("print(1)\nbreak\n") == "2 break-outside-loop")
+}
+
+test "a condition of another type than bool is type-mismatch" {
+    check(Verdict("if 1 \{\n    print(1)\n}\n") == "1 type-mismatch")
+}
+
+test "constructs outside the subset are not supported" {
+    check(Verdict("x = [1]\nprint(x)\n") == "1 not supported")
+    check(Verdict("x = 1\n") == "1 not supported")
+    check(Verdict("print(2147483647 + 1)\n") == "1 not supported")
+    check(Verdict("x = 5\nprint(x / 0)\n") == "2 not supported")
+    check(Verdict("print(\"a\{1}\")\n") == "1 not supported")
+}
+
+test "the names of the runtime are read from its IR" {
+    text = "; build: test\n; clang: clang\n; options: -O0 -lm\n; names: List HttpError\ndefine internal void @\"rt.common.Print.7\"(i32 %p0) \{\ndefine internal void @\"release.string\"(%kz.str %a0) \{\ndefine internal %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0) \{\ndefine internal void @\"rt.common.Raise.3\"() \{\ndefine internal i1 @\"rt.common.Same.4\"() \{\ndeclare i64 @write(i32, ptr, i64)\n!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!12 = !\{}\n"
+    match ReadRuntime(text.Bytes) {
+        Runtime r => {
+            check(r.Print == "@\"rt.common.Print.7\"" && r.Text == "@\"rt.common.TextOfLong.9\"" && r.Release == "@\"release.string\"")
+            check(r.Build == "test" && r.Clang == "clang" && r.Options == "-O0 -lm" && Has(r.Declared, "write"))
+            check(r.Names.Count == 2 && Has(r.Names, "HttpError") && r.Unit == 0 && r.Free == 13)
+        }
+        Fail f => check(f.Text == "")
+    }
+}

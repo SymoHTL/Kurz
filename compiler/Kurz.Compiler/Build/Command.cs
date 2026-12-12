@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using Kurz.Compiler.Emit;
+using Kurz.Compiler.Semantics;
 using Kurz.Compiler.Text;
 
 namespace Kurz.Compiler.Build;
@@ -40,7 +41,9 @@ namespace Kurz.Compiler.Build;
 /// start; the program takes the words after <c>--</c> and the command's streams (<see cref="Processes.Run"/>), and the command ends with the
 /// program's exit code. <c>kurz test [--release] [--lines] [--cpu name] [--seed N] file.kz</c> builds the file's tests in place of its
 /// top-level code and runs them as <c>run</c> runs a program, with no words for it, under the seed <c>N</c> or a new one (Y11), and ends
-/// with the exit code of the run (chapter 20, Y2 to Y5, Y11). A
+/// with the exit code of the run (chapter 20, Y2 to Y5, Y11). <c>kurz runtime-ir [--release] -o file.ll</c> writes the IR of the runtime of
+/// the machine's target and of <c>std/</c>, as a test build or a release build emits them, for the compiler written in Kurz, which joins its
+/// own IR to them (<see cref="RuntimeIr"/>). A
 /// command line it cannot read gets the usage on standard error and the exit code 1.
 /// </summary>
 public static class Command
@@ -50,6 +53,7 @@ public static class Command
         + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
         + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
         + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
+        + "       kurz runtime-ir [--release] -o <file.ll>\n"
         + "       run and exec pass the words after -- to the program\n";
 
     private const string OnThePath = " on the path";
@@ -93,6 +97,8 @@ public static class Command
                 return Exec(arguments.Skip(1).ToList(), error, find, host, places);
             case ["test", ..]:
                 return TestFile(arguments.Skip(1).ToList(), error, find, host, places, draw);
+            case ["runtime-ir", ..]:
+                return RuntimeIr(arguments.Skip(1).ToList(), error, find, host);
         }
 
         bool verbose;
@@ -606,6 +612,96 @@ public static class Command
             return null;
         }
     };
+
+    /// <summary>
+    /// The program whose module, without its function <c>kz.main</c>, is the IR <c>kurz runtime-ir</c> writes: it reaches every function of
+    /// the runtime a program of the compiler written in Kurz calls, the print of a text and of a number, the raise of an exception and the
+    /// comparison of two strings, so that the emitter writes them into the module.
+    /// </summary>
+    internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\n";
+
+    /// <summary>
+    /// <c>kurz runtime-ir [--release] -o file.ll</c>: writes to the file the IR of the runtime of the machine's target and of <c>std/</c>, as
+    /// a test build, or a release build where <c>--release</c> says so, emits them, for a compiler that joins its own IR to them and hands
+    /// the whole to clang, the compiler written in Kurz (<c>compiler/kz/</c>; design record, section 2, the owner, 2026-12-11, issue 763,
+    /// "New kurz flag"; assumed there: the command's spelling). The text is the module the emitter writes for <see cref="RuntimeHarness"/>,
+    /// with the definition of <c>kz.main</c> taken out, which that compiler writes, and four lines before it: <c>; build: test</c> or
+    /// <c>; build: release</c>; <c>; clang:</c> and the path of the clang of the pinned major this command finds; and <c>; options:</c> with
+    /// the options this command's build gives that clang beside the input and the output (<see cref="Clang.Options"/>), so that the joined
+    /// IR is built by the clang and with the options a build of this command takes; and <c>; names:</c> with the names every file sees,
+    /// which a file's own function cannot take (<see cref="Checker.NamesEveryFileSees"/>). The names of the runtime's
+    /// functions carry the line of their declaration, and the other compiler reads them from the text. Exit code 0; 1 with the failure
+    /// written where no clang of the pinned major is found, where the output is a directory or cannot be written, or where the runtime has
+    /// no directory for the machine.
+    /// </summary>
+    private static int RuntimeIr(List<string> arguments, TextWriter error, Func<ClangSearch> find, Target? host)
+    {
+        var release = false;
+        string? outputPath = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            switch (arguments[i])
+            {
+                case "--release" when !release:
+                    release = true;
+                    break;
+                case "-o" when outputPath is null && i + 1 < arguments.Count:
+                    outputPath = arguments[++i];
+                    break;
+                default:
+                    return Usage1(error);
+            }
+        }
+
+        if (outputPath is null)
+        {
+            return Usage1(error);
+        }
+
+        if (Directory.Exists(outputPath))
+        {
+            error.Write($"error: the output is a directory\n  note: {outputPath} is a directory\n  help: name a file with -o\n");
+            return 1;
+        }
+
+        if (host is not { } target)
+        {
+            error.Write(NoRuntime);
+            return 1;
+        }
+
+        var search = find();
+        if (search.Found is not { } clang)
+        {
+            error.Write(Failure(search));
+            return 1;
+        }
+
+        var program = Builder.Compile(SourceText.FromString("runtime-ir", RuntimeHarness), [], Builder.CheckRuntime(target), testBuild: !release).Program
+            ?? throw new InvalidOperationException("the compiler refused the program of runtime-ir");
+        var ir = program.Ir;
+        var newline = ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n"; // the IR ends its lines in CRLF on Windows
+        var start = ir.IndexOf("\ndefine internal void @kz.main(", StringComparison.Ordinal) + 1;
+        var close = newline + "}" + newline;
+        var end = start > 0 ? ir.IndexOf(close, start, StringComparison.Ordinal) : -1;
+        if (end < 0)
+        {
+            throw new InvalidOperationException("the module of runtime-ir holds no definition of kz.main");
+        }
+
+        var head = $"; build: {(release ? "release" : "test")}{newline}; clang: {clang.Path}{newline}; options: {string.Join(' ', clang.Options(program.Libraries, release, program.Lines))}{newline}"
+            + $"; names: {string.Join(' ', Checker.NamesEveryFileSees.Distinct().Order(StringComparer.Ordinal))}{newline}";
+        try
+        {
+            File.WriteAllText(outputPath, head + ir[..start] + ir[(end + close.Length)..]);
+            return 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            error.Write($"error: the IR cannot be written\n  note: {e.Message}\n  help: name a file that can be written with -o\n");
+            return 1;
+        }
+    }
 
     private static int Usage1(TextWriter error)
     {

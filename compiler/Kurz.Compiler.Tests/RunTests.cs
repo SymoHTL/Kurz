@@ -462,7 +462,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// (design record, section 6), which the runtime installs on Linux alone, an actor's overflow ending the process on Windows (U19,
     /// compiler/README.md).
     /// </summary>
-    private static bool NotRun(CaseHeader header) => NotRun(header, Host);
+    internal static bool NotRun(CaseHeader header) => NotRun(header, Host);
 
     /// <summary>Whether the case is built and not run on a machine whose system the <c>system:</c> line calls <paramref name="host"/>: on every system but the one it names, one the line has no name for, null, among them (chapter 0).</summary>
     private static bool NotRun(CaseHeader header, string? host) => header.RunsOn is { } system && system != host;
