@@ -44,7 +44,7 @@ public sealed class Stage1 : IDisposable
     public Toolchain Toolchain { get; }
 
     /// <summary>
-    /// On Windows, this compiler's refusal of stage 1, whose command reads the command line, which the runtime of Windows does not give (S11),
+    /// On Windows, this compiler's refusal of stage 1, whose command reads a file, which the runtime of Windows does not give (S11),
     /// so that no stage 1 is built there (<see cref="SelfHostTests.RefusedOnWindows"/>); null where stage 1 was built.
     /// </summary>
     public string? Refusal { get; }
@@ -89,15 +89,15 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     private static readonly int Floor = OperatingSystem.IsWindows() ? 0 : 57;
 
     /// <summary>
-    /// The line of this compiler's refusal of stage 1 on Windows: the read of the command line, which the runtime of Windows does not give (S11).
+    /// The line of this compiler's refusal of stage 1 on Windows: the first call on a file, which the runtime of Windows does not give (S11).
     /// </summary>
     internal const string WindowsRefusal =
-        "^[1-9][0-9]*: not supported: a read of the command line, the environment or the clock, which the runtime of Windows does not give \\(S11\\)$";
+        "^[1-9][0-9]*: not supported: a call on a file or a socket, which the runtime of Windows does not give \\(S11\\)$";
 
     /// <summary>
-    /// Windows: this compiler refuses stage 1, whose command reads the command line, which the runtime of Windows does not give (S11), so that
+    /// Windows: this compiler refuses stage 1, whose command reads a file, which the runtime of Windows does not give (S11), so that
     /// the gate holds that refusal there, its one line, and no case (assumed: the gate on Windows, where the owner's Q1, "Floor per system",
-    /// meets a runtime with no command line); a stage 1 that builds on Windows fails each test that needs it, so that Windows's floor is
+    /// meets a runtime with no files); a stage 1 that builds on Windows fails each test that needs it, so that Windows's floor is
     /// measured then. False on every other system.
     /// </summary>
     internal bool RefusedOnWindows()

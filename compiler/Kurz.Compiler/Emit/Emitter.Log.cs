@@ -8,8 +8,8 @@ public sealed partial class Emitter
 {
     // ---- logging (chapter 17) ----------------------------------------------------------------------
 
-    /// <summary>What a build for Windows says <c>not supported</c> with at a log call, whose line holds the time of the clock (S11, P6).</summary>
-    internal const string LogNotOnWindows = "a log call, whose line holds the time of the clock, which the runtime of Windows does not give (S11, P6)";
+    /// <summary>What a build for Windows says <c>not supported</c> with at a log call, a limit of this build of the runtime of Windows (S11, P6).</summary>
+    internal const string LogNotOnWindows = "a log call, which this build of the runtime of Windows does not give (S11, P6)";
 
     /// <summary>The global of the lowest level a call site may be on at, which the start sets from <c>KURZ_LOG</c>, <c>None</c> until then (P3, P4).</summary>
     private const string LogLowest = "@kz.log.lowest";
@@ -55,7 +55,7 @@ public sealed partial class Emitter
     /// site's global says it is off, a load and a branch, as Rust's <c>tracing</c> reads its level and its call site's interest; the first
     /// time a site is reached past the first test, the runtime's <c>LogEnabled</c> reads its category and level against the filter and the
     /// site keeps what it said. Only a site that is on runs the holes of its template and writes its line (<see cref="EmitLogLine"/>), in a
-    /// region of its own; a build for Windows says <c>not supported</c>, its runtime giving no clock for the line's time (S11).
+    /// region of its own; a build for Windows says <c>not supported</c>, a limit of this build of the runtime of Windows (S11).
     /// </summary>
     private string? EmitLog(CallExpression c)
     {
@@ -139,7 +139,7 @@ public sealed partial class Emitter
                 : piece);
         }
 
-        var now = EmitNow(c.Line);
+        var now = EmitNow();
         fn.Emit($"call void {RuntimeFunction("LogLine")}(i32 {Number(site.Level)}, %kz.str {category}, %kz.str {LogText(message)}, %kz.str {LogText(fields)}, i64 {now})");
     }
 

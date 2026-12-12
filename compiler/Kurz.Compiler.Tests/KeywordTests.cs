@@ -809,8 +809,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // the build's reading)
         Assert.Equal(("not supported", line), Error(program));
 
-        // the positive controls: a use in a block of the top-level code, an `if`'s and a `parallel` block's, built for Linux, since a
-        // build for Windows says `not supported` to the reads of the clock the job makes (S11); such a use builds (the owner, 2026-12-03,
+        // the positive controls: a use in a block of the top-level code, an `if`'s and a `parallel` block's, built for Linux; such a use
+        // builds (the owner, 2026-12-03,
         // issue 39, comment 7372015498, F1, "Builds", for the `if`'s; assumed for the `parallel` block's, which the question of F1,
         // comment 7359728864, did not name); a use in `retry`'s fallback, the arm of the `else` of the template's `attempt`,
         // which runs in the code around the use, as an arm of a postfix `else` does, and not in the `attempt`'s block (assumed: the
@@ -838,8 +838,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // J15, U12: a capture of the body that reaches an instance of a class with a `mut` field is no change of a copy but
         // `send-needs-word` at the line where the use starts, once for each use, two such captures among them, and where a keyword's
         // template holds the use, at the line where the keyword's use starts, as such an argument of a message is (record section 10;
-        // assumed: the build's reading), and a capture of a value crosses; all built for Linux, since a build for Windows says `not
-        // supported` to the reads of the clock (S11)
+        // assumed: the build's reading), and a capture of a value crosses; all built for Linux
         static List<(string, int)> Errors(string program) =>
             [.. Builder.Compile(SourceText.FromString("program.kz", program), Granted, Builder.CheckRuntime(Target.Linux), testBuild: true)
                 .Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line))];
@@ -870,18 +869,11 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void An_interval_of_every_of_zero_or_less_is_every_interval_at_the_use(string program, int line)
     {
         // J15: an interval of zero or less, a literal among them, is `every-interval` at the use's file and line, before the job starts,
-        // as `retry-count` is raised (assumed: E5 of issue 667, comment 7350230053); a build for Windows says `not supported` to the reads
-        // of the clock the job makes, at the use (S11), so the program runs where the build is Linux's
+        // as `retry-count` is raised (assumed: E5 of issue 667, comment 7350230053); a build for Windows builds the reads of the clock the
+        // job makes as Linux's does (S25), so the program runs on either
         var text = "print(\"before\")\n" + program;
         var windows = Builder.Compile(SourceText.FromString("program.kz", text), Granted, Builder.CheckRuntime(Target.Windows), testBuild: true);
-        Assert.Null(windows.Program);
-        var refused = Assert.Single(windows.Diagnostics.Items, d => d.IsError || d.IsNotSupported);
-        Assert.Equal((DiagnosticKind.NotSupported, line), (refused.Kind, refused.Line));
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
+        Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
         var compilation = Compile(text);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var run = Toolchain.Run(toolchain.Build(compilation.Program, $"keyword-every-interval-{line}"), "0", "1");
@@ -897,12 +889,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // of intervals after its start past the run's end, so that a sleep that ends before its tick runs no tick twice. The job of `std/`
         // is copied into the program, its sleep cut to 1 ms, its own queue of the tick after it taken out and a read of its tick put in,
         // and three runs that end at once, at under 60 s, leave the tick at 240 s, where a tick read from the run's end alone stays at
-        // 60 s. A build for Windows says `not supported` to the reads of the clock (S11).
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
+        // 60 s.
         static string Swap(string text, string old, string @new)
         {
             Assert.Contains(old, text, StringComparison.Ordinal);

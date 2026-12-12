@@ -154,9 +154,10 @@ is UTC in the named form of RFC 3339 with milliseconds, and a line break inside 
 feed in the message or in a field (P7), is written as `\n`, so that no value forges a line. Logs
 build wherever `eprint` builds (A17; §12, the owner, 2026-11-04, Q16 (a)), but for Windows (below).
 The time, the line break, the category of a type's method and the category of top-level code are
-the owner's answers (§12, the owner, 2026-11-05, answers L3 and L8). A build for Windows, whose
-runtime gives no clock for a line's time, says `not supported` at a log call (S11), which narrows
-Q16 (a) (§12, the owner, 2026-11-05, answer L2). Top-level code takes in a function at the top
+the owner's answers (§12, the owner, 2026-11-05, answers L3 and L8). A build for Windows says
+`not supported` at a log call, a limit of this build of the runtime of Windows (S11), which narrows
+Q16 (a); answer L2 (§12, the owner, 2026-11-05), which kept it so since the runtime of Windows gave
+no clock for a line's time, is reversed by the answer of 2026-12-12 (§12, comment 7649781445). Top-level code takes in a function at the top
 level, its file's name is the name without its folder, and a call in a lambda takes the category
 of the code that holds the lambda. *(proposed)*
 
