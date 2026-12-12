@@ -136,8 +136,8 @@ public sealed class Toolchain : IDisposable
     /// <summary>
     /// The directories of the programs the test that runs on this flow built, which <see cref="ProgramsEndWithTheirTestAttribute"/>
     /// gives each test and removes when it ends; null outside a test, in a fixture's or a class's constructor, where a program's
-    /// directory stays to the fixture's end. A build kept across tests is so made outside a test, in a fixture's constructor or a
-    /// static member, since xunit runs a class's constructor for each test: one that a test makes, the first build of a cache that
+    /// directory stays to the fixture's end. A build kept across tests is so made outside a test, in a fixture's constructor, since
+    /// xunit runs a class's constructor for each test: one that a test makes, the first build of a cache that
     /// the first test to ask for it makes among them, goes when that test ends.
     /// </summary>
     internal static readonly AsyncLocal<ConcurrentQueue<string>?> Built = new();
@@ -411,6 +411,15 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "parallel/deadline-fork.kz", // fork, waitpid
     ];
 
+    /// <summary>
+    /// The cases whose output stands on what the system gives beside the language, each with what that is, which a failure of the case
+    /// names: a system that does not give it turns the case red (the reading of issue 39, comment 7643843071, 114).
+    /// </summary>
+    private static readonly Dictionary<string, string> OnTheSystem = new(StringComparer.Ordinal)
+    {
+        ["parallel/deadline-fork-no-thread.kz"] = "`/proc/self/timers`, which a kernel built without `CONFIG_CHECKPOINT_RESTORE` does not write",
+    };
+
     /// <summary>Whether the case is one of <see cref="LinuxCCases"/> on Windows, which the runner neither builds nor runs there.</summary>
     private static bool NotBuiltHere(string relativePath) => OperatingSystem.IsWindows() && LinuxCCases.Contains(relativePath);
 
@@ -669,7 +678,9 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         var all = LeftOut(written, header.Rules, CutCallees.Contains(relativePath));
         // U63, U64: in a case that names its loop, a chain's ID, which a thread draws at random (U17), stands in the header as `<chain>`,
         // where the words under a test's `FAILED` line list the loop's waits (Y5; chapter 0)
-        Assert.Equal(header.OutputLines, NamesALoop(header) ? output.Select(l => Chains(l)).ToList() : output);
+        var printed = NamesALoop(header) ? output.Select(l => Chains(l)).ToList() : output;
+        Assert.True(!OnTheSystem.TryGetValue(relativePath, out var given) || header.OutputLines.SequenceEqual(printed), $"{relativePath} stands on {given}, and printed: {string.Join(" | ", printed)}");
+        Assert.Equal(header.OutputLines, printed);
         if (header.Tests)
         {
             // Y3, E3: what `kurz test` writes is its standard output, which the header's lines hold, and nothing on standard error but the
@@ -793,6 +804,14 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         {
             var header = Header(relativePath);
             Assert.True(header.Expectation != Expectation.Error && relativePath.StartsWith("actors/", StringComparison.Ordinal) && LeftOut(crashed, header.Rules) == crashed, $"{relativePath}: listed as a case whose callee a cut crashes, and it is no run case of actors, or its rules leave the crash lines out already");
+        }
+
+        // a case listed as one that stands on the system expects an output and reads the file its entry names
+        Assert.NotEmpty(OnTheSystem);
+        foreach (var (relativePath, given) in OnTheSystem)
+        {
+            var read = given[1..given.IndexOf('`', 1)];
+            Assert.True(Header(relativePath).Expectation == Expectation.Output && File.ReadAllText(Path.Combine(CorpusTests.Root, "corpus", relativePath)).Contains(read, StringComparison.Ordinal), $"{relativePath}: listed as a case that stands on {given}, and it expects no output or reads no `{read}`");
         }
 
         // a case listed with calls kept out is a `throws` case of `deadlock` the run runs

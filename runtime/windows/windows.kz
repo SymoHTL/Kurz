@@ -277,15 +277,30 @@ pub bool MonotonicNow(mut long nanoseconds) {
     return true
 }
 
-// `nanoseconds` slept, by `SleepEx`, in milliseconds rounded up (the top-level code's wait for the end of a
-// restart's pause, U23, and of a sleep, S28).
+// `nanoseconds` slept, by `SleepEx`, in whole milliseconds rounded up (the top-level code's wait for the end of a
+// restart's pause, U23, and of a sleep, S28): at most 4294967294 at a call, since 4294967295 is `INFINITE`, a wait
+// that never ends, and the calls after it sleep the rest.
 pub void Sleep(long nanoseconds) {
     if nanoseconds <= 0 {
         return
     }
 
-    raw {
-        SleepEx(uint((nanoseconds + 999999) / 1000000), 0)
+    mut long left = nanoseconds / 1000000
+    if nanoseconds % 1000000 != 0 {
+        left = left + 1
+    }
+
+    while left > 0 {
+        mut long part = left
+        if part > 4294967294 {
+            part = 4294967294
+        }
+
+        raw {
+            SleepEx(uint(part), 0)
+        }
+
+        left = left - part
     }
 }
 

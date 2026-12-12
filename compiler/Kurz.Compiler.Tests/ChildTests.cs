@@ -622,6 +622,62 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
     }
 
+    [Theory]
+    [InlineData(true, "child-cut-marked-no-pidfd")]
+    [InlineData(false, "child-cut-first-no-pidfd")]
+    public void A_cut_and_the_pools_wait_for_a_child_claim_it_under_the_pools_mutex_so_that_no_wait_reaches_a_reaped_child(bool held, string name)
+    {
+        // S10, S20 (issue 39, the reading of pull request 773, comment 7643843071, 106): where the system refuses `pidfd_open`, the job of
+        // the pool marks its wait for the child under the pool's mutex before its `waitid`, and a cut that finds the mark kills the child
+        // and leaves the reap to the job, while a cut that claims the child first keeps the job from waiting. A runtime whose job holds
+        // 600 milliseconds, between its mark and its `waitid` (`held`) or before its mark, and ends the process with the exit code 7
+        // where its `waitid` comes after the cut's claim, runs a wait the deadline of 200 milliseconds cuts in the block of an
+        // `attempt`, which takes the `call-timeout`, and lives on past the hold: the run ends with its last line in both. A job that
+        // read the claim and then waited, with nothing that kept the cut from claiming and reaping between the two, waited on a child
+        // the cut had reaped, whose number another process can take
+        const string text = """
+            void | IoError | ExitError Timed() {
+                child = Command.New("sleep").Arg("20").Spawn()
+                within 200ms {
+                    child.Wait()
+                }
+            }
+
+            print("running")
+            cut = attempt {
+                Timed() else {
+                    IoError e => print(e)
+                    ExitError e => print(e)
+                }
+
+                return "waited"
+            } else {
+                Crashed c => "{c.Reason.Kind}"
+            }
+
+            print(cut)
+            Environment.Sleep(1s)
+            print("after")
+
+            """;
+        const string hold = "\n        *Ptr<long>(job + 3000) = 0\n        *Ptr<long>(job + 3008) = 600000000\n        nanosleep(Ptr<void>(job + 3000), null)\n";
+        const string wait = "mut int r = waitid(1, pid, Ptr<void>(job + 104), 16777220)";
+        const string start = "int pid = *Ptr<int>(job + 96)";
+        var refused = ListTests.Edited(
+            ("runtime/linux/linux.kz", "process = int(syscall(434, long(state[0]), long(0)))", "process = int(syscall(-1, long(state[0]), long(0)))"),
+            ("runtime/linux/linux.kz", "process = int(syscall(434, long(pid), long(0)))", "process = int(syscall(-1, long(pid), long(0)))"),
+            ("runtime/linux/linux.kz", wait, (held ? hold : "") + "        if *Ptr<int>(job + 88) == 2 {\n            _exit(7)\n        }\n\n        " + wait),
+            ("runtime/linux/linux.kz", start, start + (held ? "" : hold)));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        if (Ran(text, name, runtime: refused) is { } ran)
+        {
+            clock.Stop();
+            Assert.Equal(0, ran.Code);
+            Assert.Equal(["running", "CallTimeout", "after"], ran.Output);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15), $"the build and the run took {clock.Elapsed}");
+        }
+    }
+
     [Fact]
     public void A_wait_for_a_childs_output_whose_descriptors_are_ready_when_the_deadline_passed_gives_the_output()
     {

@@ -775,6 +775,7 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var refused = Compile(program.Replace("VALUE", "() => int", StringComparison.Ordinal)).Diagnostics.Sorted.Single(d => d.IsError);
         Assert.Equal(("cache-value-type", 5), (refused.Id, refused.Line));
         Assert.Contains("`() => int`", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("which holds a function value", refused.Message, StringComparison.Ordinal);
         Assert.Equal([("cache-value-type", 5)], Errors(program.Replace("VALUE", "Shape", StringComparison.Ordinal)));
         Assert.Equal([("type-mismatch", 5)], Errors(program.Replace("int, VALUE", "Map<int, int>, int", StringComparison.Ordinal)));
         Assert.Equal([("redeclared", 5)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("users", "Twice", StringComparison.Ordinal)));

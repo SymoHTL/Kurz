@@ -968,8 +968,8 @@ Stmt CallStatement(Call call) {
 
 // A statement of a block (F3) or of the top-level code (F5): `if` (ParseIf); `while`, its condition and its block (C5); `for`
 // (ParseFor); `break` and `continue` (C7); `return`, bare or with a value (F3, F4); a declaration (ParseDeclare); `print` with
-// one argument (A1); `name = value`; and a call of a function of the file, which may stand before its declaration (F6). No
-// rule states the form of a call, `name(arguments)`, which F1's case and F6's write.
+// one argument (A1); `name = value`; and a call of a function of the file, `name(arguments)` (F1), which may stand before its
+// declaration (F6).
 Stmt | Fail ParseStatement(Cursor c) {
     t = Peek(c)
     if IsSign(t, ";") {
@@ -1283,8 +1283,8 @@ Expr | Fail ParseMultiplicative(Cursor c) {
     return left
 }
 
-// The unary `!` (T18) and `-`; no rule states the unary `-` on its own: T18 gives `-` the meaning it has in C#, and T28 names a
-// unary `-` for the types narrower than `int`.
+// The unary `!` and `-`, with the meanings they have in C# (T18), the unary `-` for the types narrower than `int` among them
+// (T28).
 Expr | Fail ParseUnary(Cursor c) {
     t = Peek(c)
     if IsSign(t, "-") || IsSign(t, "!") {
