@@ -792,4 +792,14 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal([("argument-mismatch", 9)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("print(Twice(2))", "users.Clear(1)", StringComparison.Ordinal)));
         Assert.Equal([("type-mismatch", 9)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("print(Twice(2))", "users.Remove(\"1\")", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public void A_weak_reference_as_a_key_is_not_supported_as_a_maps_key_is_citing_R3()
+    {
+        // C6 (assumed), R3: a key of a cache that is a `weak` reference is `not supported` with the text of a map's key, which cites R3,
+        // by which a `weak` reference compares by its target, which can go, and not the key's reading under J16 and M9
+        var refused = Compile("class Owner(string Name)\n\ncache seen<weak Owner?, int> for 5min\nprint(1)\n").Diagnostics.Sorted.Single();
+        Assert.Equal((DiagnosticKind.NotSupported, 3), (refused.Kind, refused.Line));
+        Assert.Equal("a `weak` reference as a key of a cache, read as a map's key is (R3)", refused.Message);
+    }
 }
