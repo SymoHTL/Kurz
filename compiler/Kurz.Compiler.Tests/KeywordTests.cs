@@ -1788,8 +1788,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // an expression of a keyword with `into` whose template ends in a `loop` whose breaks give values is `keyword-entry` beside
         // `keyword-entry-value`, each at its line (B2, comment 7372015498, "Entry-value at use", and comment 7348389166, "Both, each at its
         // line", by the instruction of comment 7543506745 for Q11 of the product pass of comment 7631800525), and one whose `loop` gives no
-        // value at its breaks, a `loop` inside it whose breaks give values among them, is `keyword-entry` alone (E1; assumed: the build's
-        // reading)
+        // value at its breaks, a `loop` inside it whose breaks give values among them, is `keyword-entry` beside `syntax`, each at the line
+        // of the use, the use's two mistakes, as comment 7348389166 reports both (assumed: Q2 of the reading of pull request 792's round,
+        // at its default; the owner's answer is open)
         const string spin = "keyword spin <int n> {\n    loop {\n        print(n)\n        break\n    }\n}\n\n";
         Assert.Equal([("syntax", 8), ("syntax", 9)], Errors(spin + "x = spin 3\ny = spin 4\nprint(x)\nprint(y)\n"));
         Assert.Empty(Errors(spin + "spin 3\n"));
@@ -1801,10 +1802,10 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         const string into = "keyword spin <int n> into nums {\n    loop {\n        print(n)\n        break\n    }\n}\n\nList<int> nums\n\n";
         Assert.Equal([("syntax", 10)], Errors(into + "spin 3\n\nprint(nums.Count)\n"));
-        Assert.Equal([("keyword-entry", 10)], Errors(into + "x = spin 3\n\nprint(nums.Count)\n"));
+        Assert.Equal([("keyword-entry", 10), ("syntax", 10)], Errors(into + "x = spin 3\n\nprint(nums.Count)\n"));
         Assert.Empty(Errors(into + "print(nums.Count)\n"));
         Assert.Equal([("keyword-entry", 9), ("keyword-entry-value", 9)], Errors("keyword spin <int n> into nums {\n    loop {\n        break n\n    }\n}\n\nList<int> nums\n\nx = spin 3\n\nprint(nums.Count)\n"));
-        Assert.Equal([("keyword-entry", 13)], Errors("keyword spin <int n> into nums {\n    loop {\n        y = loop {\n            break n\n        }\n        print(y)\n        break\n    }\n}\n\nList<int> nums\n\nx = spin 3\n\nprint(nums.Count)\n"));
+        Assert.Equal([("keyword-entry", 13), ("syntax", 13)], Errors("keyword spin <int n> into nums {\n    loop {\n        y = loop {\n            break n\n        }\n        print(y)\n        break\n    }\n}\n\nList<int> nums\n\nx = spin 3\n\nprint(nums.Count)\n"));
 
         List<(string, int)> Errors(string program) =>
             [.. Compile(program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line))];

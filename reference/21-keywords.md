@@ -1727,8 +1727,8 @@ comment 7537849984)*. A use as an expression of a keyword whose `loop` gives val
 `keyword-entry-value` at each use and comment 7348389166 reports both mistakes *(assumed, §9: Q11 of the product pass of
 issue 39, comment 7631800525, taken at its default by the owner's instruction of 2026-12-09, issue 39, comment
 7543506745)*, and one
-whose `loop` gives no value at its breaks is `keyword-entry` at the use alone, and nothing more is reported for
-it (E1) *(assumed: the build's reading)*.
+whose `loop` gives no value at its breaks is `keyword-entry` beside `syntax`, each at the line of the use, the
+use's two mistakes, as comment 7348389166 reports both *(assumed, §9: Q2 of the reading of pull request 792's round, at its default; the owner's answer is open)*.
 
 Case: [keywords/into-list.kz](../corpus/keywords/into-list.kz)
 ```kurz
