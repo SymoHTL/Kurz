@@ -1,0 +1,10 @@
+// expect: error braces-required at 4
+// rules: C1
+
+int Add(int a,
+    int b)
+{
+    return a + b
+}
+print(Add(1, 2))
+// the parameters run over two lines and the body opens on the line after them: the error stands at the first line of the signature (C1)

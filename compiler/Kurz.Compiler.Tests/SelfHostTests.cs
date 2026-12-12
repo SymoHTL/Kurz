@@ -86,7 +86,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// the image the <c>gates</c> job runs in, and 64-bit Arm's is that count too, which the job <c>compiler-arm</c> holds, since stage 1's check
     /// of a case reads no machine (assumed); Windows's is 0, where this compiler refuses stage 1 (<see cref="RefusedOnWindows"/>).
     /// </summary>
-    private static readonly int Floor = OperatingSystem.IsWindows() ? 0 : 55;
+    private static readonly int Floor = OperatingSystem.IsWindows() ? 0 : 57;
 
     /// <summary>
     /// The line of this compiler's refusal of stage 1 on Windows: the read of the command line, which the runtime of Windows does not give (S11).
