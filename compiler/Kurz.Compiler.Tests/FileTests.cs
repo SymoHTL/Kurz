@@ -105,8 +105,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // that connection, which starts before the parent's byte, since the parent writes it 0.2 seconds after the child's `w`, ends as
         // the byte comes, and not at the read's bound of 5 seconds, where the scheduler gave the event of that number to the pool's
         // drain. The case `park-file-fork` shows what the run prints, and the clock holds the run alone, built first, which the bound
-        // would make 5.2 seconds at least, against a window of 4. A build for Windows makes no call on a file (S11), and the case stands
-        // among those it leaves out
+        // would make 5.2 seconds at least, against a window of 4. The case calls `fork` of Linux's C library and accepts a connection, a
+        // call on a socket, which a build for Windows does not build (S11), and stands among the cases it leaves out
         if (Builder.HostTarget == Target.Windows)
         {
             return;
@@ -341,7 +341,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // `park-spawn-wait` print as their headers say, on one thread, the wait for the child a job on the pool of threads for blocking
         // calls while that thread runs `Ticker` and the top-level code writes the FIFO; a wait in `waitpid` on that thread would wait
         // without end and meet the limit of a run. On one whose descriptor fails with `EMFILE` (24), a wait with no bound ends with
-        // that failure, `Status()`'s and `Wait()`'s, as one with a bound does (S20). A build for Windows makes no call on a file (S11),
+        // that failure, `Status()`'s and `Wait()`'s, as one with a bound does (S20). A build for Windows makes no `Command`'s calls (S11),
         // and the cases stand among those it leaves out
         if (Builder.HostTarget == Target.Windows)
         {
