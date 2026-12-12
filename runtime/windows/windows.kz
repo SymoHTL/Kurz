@@ -786,7 +786,7 @@ pub long LockWake(int* word) {
 
 // The calls on files and directories of a program built for Windows (chapter 13 of the reference, S1 to S8 and S15's `File.Modified`;
 // the owner, 2026-12-12, issue 775, comment 7649781445: "windows now gets the whole language"), which the emitted code calls as it calls
-// those of Linux, each made on the thread that calls it, since no pool of threads for blocking calls is made here (`BlockingWaiter`).
+// those of Linux, each made on the thread that calls it, none handed to a pool of threads for blocking calls (`BlockingWaiter`).
 // A descriptor is the low 32 bits of the file's `HANDLE`, the bits of a handle of the kernel that count on 64-bit Windows, as Microsoft
 // documents them, read back sign-extended (`HandleOf`). Each call takes a path as the address of its UTF-8 bytes ended by a NUL byte,
 // which it gives the system as Rust's standard library gives a path on Windows (`WidePath`), and returns a number of 0 or more, or a

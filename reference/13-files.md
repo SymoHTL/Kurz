@@ -1979,8 +1979,8 @@ top-level code as the root actor under the scheduler from its first line (§6, t
 2026-11-13, #519, comment 6847932993, Q7, "both not") *(assumed, §6, §12: the reading of that answer
 said back on 2026-11-13, under which §12's "Block the thread" of 2026-10-29 describes the language as it stood
 without actors)*. In a build for Windows a call on a file is made on the thread that calls it,
-which it holds to the call's end, since the runtime of Windows makes no pool of threads for blocking
-calls, a limit of this build of that runtime (§12). A program without actors serves one connection at a time (§12, the owner,
+which it holds to the call's end, the runtime of Windows handing no call on a file to a pool of threads
+for blocking calls, a limit of this build of that runtime (§12). A program without actors serves one connection at a time (§12, the owner,
 2026-10-30, "One at a time"). A wait for a child, `Command`'s run to its end (S18) and a spawned
 child's wait (S19), parks the actor in the same way, the child's pipes and the descriptor of its
 process waiting under `epoll`, with a bound (S20) or without one, with no thread of the pool for each
