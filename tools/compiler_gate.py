@@ -47,7 +47,7 @@ CWD = "compiler"  # the working directory of the command: the dotnet host reads 
 SOLUTION = "Kurz.sln"  # relative to CWD
 CONFIG = "compiler/NuGet.config"
 FLOOR = 1000  # below the tests the suites hold, above what is left without either corpus theory (over 300 cases each): a run that lost a project or a corpus theory cannot pass
-TIMEOUT = 2700  # seconds for restore, build and tests together: the Windows job's step took up to 1916 s in a run that passed, with this budget, and met 1800 twice on 2026-12-02 (runs 46976241813; 46937105718 and 46966783186), after up to 1178 s and 1200 met three times on 2026-11-24 (runs 45473510913; 45465952795, 45471979520 and 45472163974), and up to 864 s and 900 met twice on 2026-11-17 (runs 43985873704 and 43999911148)
+TIMEOUT = 3600  # seconds for restore, build and tests together: the gate's part of the Windows job took up to 2263 s in a run that passed, against 2700, on 2026-12-12 (pull requests 777, 779 and 776: 2263, 1918 and 1639 s, runs 48974506816, 48983192994 and 48981435686), after up to 1916 s, with a budget of 2700, and 1800 met twice on 2026-12-02 (runs 46976241813; 46937105718 and 46966783186), after up to 1178 s and 1200 met three times on 2026-11-24 (runs 45473510913; 45465952795, 45471979520 and 45472163974), and up to 864 s and 900 met twice on 2026-11-17 (runs 43985873704 and 43999911148)
 # the workflows whose job runs this gate, each with the seconds that job spends outside it: compiler-windows and compiler-arm run it
 # alone, after the checkout, the cache of LLVM's archive and the SDK (about 100 s on 2026-11-17); gates runs it among every other
 # gate, in its container, and the slowest run seen spent 681 s outside it, 641 s of them in the replay of the red proofs (run

@@ -43,6 +43,17 @@ too:
 - The limit went to 2700 seconds, and the jobs' limits to 50 minutes for `compiler-windows` and
   `compiler-arm` and 65 for `gates`, so that the budget with each job's share again ends before its
   job's limit.
+- On 2026-12-12 the gate's part of the Windows job took 1639 to 2263 s in runs that passed, on the
+  heads of pull requests 776, 779 and 777: 1639 s on 776 (run 48981435686), 1918 s on 779 (run
+  48983192994) and 2263 s on 777 (run 48974506816), against the budget of 2700. Each of those changes
+  builds more of the language for Windows and runs tests there that were refused before (issue 775),
+  and they stack on one another in `main`, so their sum meets the budget.
+- The limit went to 3600 seconds, and the jobs' limits to 65 minutes for `compiler-windows` and
+  `compiler-arm` and 80 for `gates` (3600 + 120 + 120 = 3840 s of 3900, and 3600 + 120 + 900 = 4620 s
+  of 4800). The gate has one budget, `TIMEOUT`, for every job that runs it, and the self-test case of
+  the budget holds it within each job's limit, so a rise for the Windows job takes the limits of the
+  other two with it. The cost: a run that hangs in the required `gates` job ends at 80 minutes in
+  place of 65, and one in `compiler-arm` at 65 in place of 50.
 
 Each change that adds tests moves every job that runs the gate closer to its limit, and each that
 adds red proofs moves the `gates` job, the one that replays them; so the failure comes back more
