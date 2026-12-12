@@ -481,9 +481,9 @@ both compilers' programs of it can run to the limit of a run *(assumed)*. A diff
 each has (Q5). The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the
 `gates` job runs in, and 64-bit Arm's that count too, since stage 1's check of a case reads no machine *(assumed)*, which the job
 `compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows
-this compiler refuses stage 1, whose command reads the command line, which the runtime of Windows does not give (S11): there the gate
+this compiler refuses stage 1, whose command reads a file, which the runtime of Windows does not give (S11): there the gate
 holds that refusal, its one line, and no case, its floor 0, and a stage 1 that builds on Windows fails it, so that Windows's floor is
-measured then *(assumed: the gate on Windows, where Q1's "Floor per system" meets a runtime with no command line)*. The constructs stage 1 does not
+measured then *(assumed: the gate on Windows, where Q1's "Floor per system" meets a runtime with no files)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
 construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only").
@@ -759,8 +759,8 @@ as Rust's `futex_wake` does (Rust's operations as `library/std/src/sys/sync/fute
 block of a map, its growth and the hash of its keys (M9, below).
 
 The Linux file also gives the command line, the environment and the clocks (S13 to S15, S25), which the
-emitted code calls and nothing of `common/` or `std/` does, so that the Windows file gives none of them
-(S11). `Arguments` adds the arguments `Start` kept, from the one at its first parameter on, to a list,
+emitted code calls, and the Windows file gives them through the calls of Windows.
+`Arguments` adds the arguments `Start` kept, from the one at its first parameter on, to a list,
 each a string `FromUtf8` makes of its bytes, and gives 0, or the number of the first that is not UTF-8;
 `Variable` reads `getenv` and gives 0 with the value, 1 for a name that is empty or holds `=` and for a
 variable that is not set, as Rust's `var_os` gives none for them, and 2 for a value that is not UTF-8;
@@ -768,7 +768,17 @@ variable that is not set, as Rust's `var_os` gives none for them, and 2 for a va
 1970-01-01, and gives false where the page cannot be mapped; `MonotonicNow` reads `CLOCK_MONOTONIC` so (S25); and `FileModified` reads `st_mtim` at
 byte 88 of `struct stat`, -4096, `InvalidData`, for a time the 64 bits of a `timestamp` do not hold
 (T24). `common/`'s `InvalidArgument` writes `error: invalid-argument` and ends the process with 1,
-with no place, as `random-failed` ends it.
+with no place, as `random-failed` ends it. The Windows file's `Arguments` splits the command line
+`GetCommandLineW` gives by the rules of Microsoft's C runtime, as Rust's standard library splits it
+there, the first word by the rule of the program's name, an empty line giving the path
+`GetModuleFileNameW` names (section 12, the owner, 2026-12-12, pull request 776, comment 7651550433,
+Q1), each word's units in a list, whose growth the system refuses ends the process with
+`allocation-failed` as every such growth does (Q3), and puts each word's UTF-16 in UTF-8 (`Added`,
+`Utf8`), giving the number of the first word that holds a surrogate that is not one of a pair, as for
+a word that is not UTF-8 (Q2); its `Variable` reads the block `GetEnvironmentStringsW` gives,
+the name compared with case, as on Linux (section 12, the owner, 2026-12-12), and gives the first
+entry of that name; its `Now` reads `GetSystemTimePreciseAsFileTime`, and its `MonotonicNow`
+`QueryPerformanceCounter` over `QueryPerformanceFrequency`, as Rust's `Instant` does there.
 
 The text of a `float` and of a `double` is computed in `common/` from the value's bits, which the
 emitted code passes as a `uint` and a `ulong`: the fewest digits that read back as the same value,
@@ -1822,10 +1832,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   bound under the wait, a child let go of whose pipe the program still reads, a copy of a child and a command spawned again, and
   a write through a pipe whose child ended or that the program closed; the refusal for Windows; and a use of a command or a
   child outside its members and a declaration of one of its names;
-- the command line, the environment and the clocks (S13 to S15, S25), in a build for Linux: `args` is a
+- the command line, the environment and the clocks (S13 to S15, S25), in a build for Linux and for Windows: `args` is a
   slot of `kz.main`, the list `Arguments` fills from the second argument on before the first
   statement of a top-level code that names `args`, and `Environment.Args()` the list from the first
-  on at its call; a number other than 0 calls `InvalidArgument` for `args` and raises
+  on at its call; a number over 0 calls `InvalidArgument` for `args` and raises
   `invalid-argument` at the call for `Environment.Args()`. `Environment.Variable` copies its name as
   `CPath` does, a name with a NUL byte giving `NotPresent` without a call, and makes the value or the
   `EnvError` of `Variable`'s answer, whose text is the words of its kind and its name (S14);
@@ -1836,7 +1846,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   and named by `args` only in a lambda's body or a branch that never runs,
   a variable set, empty, not set, not UTF-8 and of a name that is empty or holds `=` or a NUL byte,
   the clock against the test's, the time of a file and of a directory at both edges of a
-  `timestamp`, and the refusal for Windows;
+  `timestamp`, the Windows file's `Arguments` and `Variable` run here over data laid out in place of
+  the system's, the calls of Windows a build for Windows emits, and the refusal of `File.Modified` for
+  Windows;
 - the exit code (S23, F17), in a build for Linux and for Windows: `Environment.Exit(code)` and a `return` with an `int` among
   the top-level statements call the target's `Exit` with the code, on Linux the C library's `_exit`, which runs none of its
   handlers, on Windows `ExitProcess`, which takes the code's 32 bits, read through a pointer so that no conversion checks a
@@ -1846,15 +1858,15 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   from the top level and from a function, the low 8 bits of 256, 257 and -1 and on Windows their 32 bits, a narrower integer
   widened, a bare `return`, the lines printed before the end and none after it, the refusals, and a build for Windows of either
   form, made on any machine;
-- a wait for a time (S28), in a build for Linux: `Environment.Sleep(d)` calls the runtime's `Slept` with the nanoseconds,
+- a wait for a time (S28), in a build for Linux and for Windows: `Environment.Sleep(d)` calls the runtime's `Slept` with the nanoseconds,
   which returns at once for zero or less; inside a message the activation parks on a block of its heap shaped as a reply
   that is never set, among the thread's timers, which its header names with no message, so that a fall takes it off the
   timers and waits for no answer, and the calls of its chain run above it; the top-level code runs the loop of its wait
   on a call to the deadline (`RootLoop`), which, with nothing left to run, sleeps to the first timer or the deadline, and
   so does that wait where an actor sleeps among the timers (`Sleeping`), where it raised `deadlock` before; under a `within`
   block or the deadline of a message's chain that comes first (`WaitDeadline`; U37, U38) the sleep parks to that deadline and
-  raises `call-timeout` at its line (`TimedOut`); a build for Windows says `not supported`, as for `instant.Now`;
-- `advance d` in a test (Y10), in a build for Linux: the emitted code reads the duration, raises `advance-negative` at the
+  raises `call-timeout` at its line (`TimedOut`);
+- `advance d` in a test (Y10), in a build for Linux and for Windows: the emitted code reads the duration, raises `advance-negative` at the
   statement for one of less than zero, and calls the runtime's `Advance`, which adds it to the clock's offset `ahead`,
   refuses a sum that would move the wall clock or the monotonic clock past the range of a `long`, which the emitted code
   raises as `overflow` at the statement, and parks the test's activation among the timers to the moved clock (`Park`, which
@@ -1868,8 +1880,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `advance` passes; a child process's wait waits in the poller where the scheduler hands calls (`ManyWaited`), each turn
   of it under a deadline among the timers, which `advance` passes, and `Drive` reads the bound of the child's run (S20)
   from the system's monotonic clock after each turn, so that `advance` ends a turn of the wait and does not shorten that
-  bound, and elsewhere in `poll`, whose timeout `advance` does not reach; a build for Windows says `not supported`,
-  as for `instant.Now`;
+  bound, and elsewhere in `poll`, whose timeout `advance` does not reach;
 - a call on a socket that would block (S10), in a build for Linux: every socket is opened with `SOCK_NONBLOCK` and stays so,
   a read, a write, an `Accept` and a connect in progress are tried first, and one that fails with `EAGAIN` on a socket, which
   `getsockopt` tells from a file or a pipe that keeps its `EAGAIN` (`Ready`), waits through the
@@ -2631,8 +2642,8 @@ a value of an interface, and the text of a thrown value of an interface, where a
 implements the interface the value has, whose copies the emitter makes where it first needs them (C4,
 O7, T19), `SizeOf<T>()` of a
 `data` type or a union (R14), a `mut` parameter given anything but a variable, a path of `data` fields from one or a `mut` field named alone in its method, a `mut` parameter given a path of fields from a `mut` field named alone in its method, a `mut` parameter given a path of `data` fields that holds or ends at a `weak` field (the owner, 2026-11-25, issue 646, "Data fields only"), a `mut` parameter given a `weak` field named alone in its method, which the checker types as the strong `T?` its read gives (R3), so that a callee of `mut T?` would write a strong reference into the field's weak place *(assumed, M7)*, each of these with a text that names its form, an item of a list and an entry of a map sharing one text that names both *(assumed, M7)*, and a `mut` parameter of a lambda
-(M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a file or a socket, a read of the
-command line, the environment or the clock, and a log call, in a build for Windows (S11, P6), a vector held in a list, a
+(M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a file or a socket
+and a log call, in a build for Windows (S11, P6), a vector held in a list, a
 map, a field or a union and a lambda that reads a variable of a vector's type, whose places are not
 aligned to it, and on a 64-bit Arm machine a test of a class under `Arm`, whose intrinsics are not
 built (R18), and an `asm`, whose operands the checker reads for x86-64 alone (R11), where a `naked` function, whose
@@ -2657,7 +2668,9 @@ checker says `not supported` to are held by the checker's theory and not built. 
 stack overflow is built on Linux and not on Windows, where a stack overflow
 ends the program as the system ends it and not with its error line (section 6), so there
 `outcomes/stack-overflow.kz` and `actors/crash-overflow-restarts.kz`, whose `system:` line names Linux,
-are built and not run (chapter 0). On Windows the
+are built and not run (chapter 0). The cases of `RunTests.LinuxCCases` call a function of Linux's C
+library through `extern "C"` that no library of Windows holds, `parallel/deadline-fork.kz` `fork` and
+`waitpid`: the runner builds and runs them on Linux alone. On Windows the
 runtime's `Start` sets the guarantee of the main thread's stack, the room the system keeps on it for
 the handling of its overflow, to 0x5000 bytes, 20 KiB of the 1 MiB the linker reserves for it, as
 Rust's standard library does at its start, and a program whose request the system refuses carries on
