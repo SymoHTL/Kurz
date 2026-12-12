@@ -156,6 +156,90 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
     }
 
+    /// <summary>
+    /// The functions of the runtime of Windows, <c>runtime/windows/windows.kz</c>, whose first lines start with <paramref name="heads"/>, each
+    /// to the line that closes it, so that a program of this machine runs their code over the system's data laid out by the program in
+    /// place of the calls of Windows, which the program declares as functions of its own.
+    /// </summary>
+    private static string WindowsFunctions(params string[] heads)
+    {
+        var lines = File.ReadAllText(Path.Combine(CorpusTests.Root, "runtime", "windows", "windows.kz")).ReplaceLineEndings("\n").Split('\n');
+        return string.Concat(heads.Select(head =>
+        {
+            var first = Array.FindIndex(lines, l => l.StartsWith(head, StringComparison.Ordinal));
+            Assert.True(first >= 0, $"no `{head}` in the runtime of Windows");
+            var last = Array.IndexOf(lines, "}", first);
+            return string.Join('\n', lines[first..(last + 1)]) + "\n\n";
+        }));
+    }
+
+    /// <summary>The program <paramref name="text"/>, granted <c>allow raw</c>, built for this machine and run with no argument: its exit code, its lines and its error stream.</summary>
+    private (int Code, IReadOnlyList<string> Output, string Error) RanRaw(string text, string name)
+    {
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", text), ["raw"], toolchain.Runtime, testBuild: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, name);
+        var (code, output, error) = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
+        return (code, Toolchain.Lines(output), error);
+    }
+
+    [Fact]
+    public void On_windows_a_variable_is_found_in_the_environment_s_block_with_case_and_a_lone_surrogate_in_its_value_is_not_unicode()
+    {
+        // S14: the runtime of Windows's own `Variable`, run on this machine over a block laid out here in place of the one
+        // `GetEnvironmentStringsW` gives, which it frees once for each read that took it: a name compares with case, as on Linux (section
+        // 12, the owner, 2026-12-12, issue 775, Q2, "With case, as Linux"), so that neither `PATH` nor `path` finds `Path`, nor `ä` `Ä`;
+        // a name is no prefix of another, `KZ` beside `KZA`, the entries of the drives, `=C:=x`, are named by none, and a value runs to
+        // its entry's end, `=` among it; a value whose UTF-16 holds a surrogate that is not one of a pair is 2, `NotUnicode`, and a pair is
+        // the code point's UTF-8; an empty name and one that holds `=` are 1 before the block is taken, as on Linux
+        string[] entries = ["=C:=x", "Path=x;y", "KZA=1", "KZ=v", "E=", "BAD=a\uD800", "LOW=\uDC00x", "END=x\uD800", "PAIR=\uD83D\uDE00", "\u00C4=1", "\uD83D\uDE00=x", "A=B=C"];
+        var units = string.Concat(entries.Select(e => e + "\0")) + "\0";
+        string[] names = ["Path", "PATH", "path", "KZ", "KZA", "KZAB", "K", "E", "BAD", "LOW", "END", "PAIR", "\u00C4", "\u00E4", "\uD83D\uDE00", "A", "C:", "", "A=B"];
+        var text = WindowsFunctions("pub int Variable(", "long Named(", "bool Utf8(") + $$"""
+            static mut ushort* given = null
+            static mut int freed = 0
+
+            ushort* GetEnvironmentStringsW() {
+                raw {
+                    return given
+                }
+            }
+
+            int FreeEnvironmentStringsW(ushort* block) {
+                raw {
+                    freed = freed + 1
+                }
+
+                return 1
+            }
+
+            void Read(List<ushort> block, string name) {
+                mut string value = ""
+                mut int found = 0
+                string key = "{name}\0"
+                raw {
+                    given = block.Pointer
+                    found = Variable(key.Pointer, mut value)
+                }
+
+                print("{name}: {found} [{value}]")
+            }
+
+            List<ushort> laid = [{{string.Join(", ", units.Select(c => ((int)c).ToString(CultureInfo.InvariantCulture)))}}]
+            {{string.Concat(names.Select(n => $"Read(laid, \"{n}\")\n"))}}
+            raw {
+                print(freed)
+            }
+
+            """;
+        var (code, output, error) = RanRaw(text, "windows-variable");
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(
+            ["Path: 0 [x;y]", "PATH: 1 []", "path: 1 []", "KZ: 0 [v]", "KZA: 0 [1]", "KZAB: 1 []", "K: 1 []", "E: 0 []", "BAD: 2 []", "LOW: 2 []", "END: 2 []",
+                "PAIR: 0 [\uD83D\uDE00]", "\u00C4: 0 [1]", "\u00E4: 1 []", "\uD83D\uDE00: 0 [x]", "A: 0 [B=C]", "C:: 1 []", ": 1 []", "A=B: 1 []", "17"],
+            output);
+    }
+
     [Fact]
     public void The_clock_is_the_systems_wall_clock()
     {

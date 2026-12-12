@@ -16,6 +16,8 @@ extern "C" in "kernel32" {
     uint SleepEx(uint milliseconds, int alertable)
     void* CreateThread(void* attributes, ulong stack, extern "C" (byte*) => byte* entry, byte* argument, uint creation, uint* id)
     int CloseHandle(void* handle)
+    ushort* GetEnvironmentStringsW()
+    int FreeEnvironmentStringsW(ushort* block)
 }
 
 // The wait on a word and its wake, which Windows gives in `synchronization.lib`, as Rust's futex on Windows
@@ -282,6 +284,179 @@ pub void Sleep(long nanoseconds) {
     raw {
         SleepEx(uint((nanoseconds + 999999) / 1000000), 0)
     }
+}
+
+// The value of the environment's variable `key`, a NUL-ended name in UTF-8, put in `value` (S14): 0, 1 where the variable is not
+// set or the name is empty or holds `=`, as on Linux, or 2 where its value's UTF-16 holds a surrogate that is not one of a pair,
+// which no UTF-8 holds (`Utf8`). The name is looked for in the block `GetEnvironmentStringsW` gives, with case, as Linux compares
+// it (section 12, the owner, 2026-12-12, issue 775, Q2, "With case, as Linux"), where `GetEnvironmentVariableW` compares without
+// case, so that a variable the block holds in another case, `Path` where `PATH` is asked for, is not set; the first entry of that
+// name is read. A block the system does not give is no variable set, as Rust's `env::var` reads a failed read on Windows (S14,
+// assumed). The name holds no NUL byte: the caller gives such a name 1 itself.
+pub int Variable(byte* key, mut string value) {
+    raw {
+        mut long count = 0
+        while key[count] != 0 {
+            if key[count] == 61 {
+                return 1
+            }
+
+            count = count + 1
+        }
+
+        if count == 0 {
+            return 1
+        }
+
+        ushort* block = GetEnvironmentStringsW()
+        if block == null {
+            return 1
+        }
+
+        mut int result = 1
+        mut ushort* entry = block
+        while entry[0] != 0 && result == 1 {
+            mut long length = 0
+            while entry[length] != 0 {
+                length = length + 1
+            }
+
+            long at = Named(entry, key, count)
+            if at >= 0 {
+                result = 2
+                if Utf8(entry + at + 1, length - at - 1, mut value) {
+                    result = 0
+                }
+            }
+
+            entry = entry + length + 1
+        }
+
+        FreeEnvironmentStringsW(block)
+        return result
+    }
+}
+
+// Where the entry `name=value` of the environment's block at `entry` is named by the `count` bytes of UTF-8 at `key`: the place of
+// the `=` after its name, where that name's units are the UTF-16 of the key's code points, unit for unit, and so with case (S14);
+// else -1. The key is a string's bytes, and so UTF-8 (T15); a unit that differs stops the walk before the entry's end, whose 0 no
+// code point of the key is.
+long Named(ushort* entry, byte* key, long count) {
+    raw {
+        mut long i = 0
+        mut long at = 0
+        while i < count {
+            long first = long(key[i])
+            mut long point = first
+            mut long size = 1
+            if first >= 240 {
+                point = first & 7
+                size = 4
+            } else if first >= 224 {
+                point = first & 15
+                size = 3
+            } else if first >= 192 {
+                point = first & 31
+                size = 2
+            }
+
+            mut long k = 1
+            while k < size {
+                point = (point << 6) | (long(key[i + k]) & 63)
+                k = k + 1
+            }
+
+            i = i + size
+            if point >= 65536 {
+                if long(entry[at]) != 55296 + ((point - 65536) >> 10) || long(entry[at + 1]) != 56320 + ((point - 65536) & 1023) {
+                    return -1
+                }
+
+                at = at + 2
+            } else {
+                if long(entry[at]) != point {
+                    return -1
+                }
+
+                at = at + 1
+            }
+        }
+
+        if long(entry[at]) != 61 {
+            return -1
+        }
+
+        return at
+    }
+}
+
+// The `count` units of UTF-16 at `units` in UTF-8, put in `text` (S13, S14): true, or false where one is a surrogate that is not one
+// of a pair, which no UTF-8 holds, as Rust's `OsString::into_string` refuses such a text on Windows.
+bool Utf8(ushort* units, long count, mut string text) {
+    raw {
+        mut long size = 0
+        mut long i = 0
+        while i < count {
+            long unit = long(units[i])
+            if unit >= 55296 && unit < 57344 {
+                if unit >= 56320 || i + 1 >= count || long(units[i + 1]) < 56320 || long(units[i + 1]) >= 57344 {
+                    return false
+                }
+
+                size = size + 4
+                i = i + 2
+            } else {
+                size = size + 1
+                if unit >= 128 {
+                    size = size + 1
+                }
+
+                if unit >= 2048 {
+                    size = size + 1
+                }
+
+                i = i + 1
+            }
+        }
+
+        byte* p = string.Allocate(size)
+        mut long j = 0
+        i = 0
+        while i < count {
+            mut long point = long(units[i])
+            i = i + 1
+            if point >= 55296 {
+                if point < 56320 {
+                    point = 65536 + ((point - 55296) << 10) + (long(units[i]) - 56320)
+                    i = i + 1
+                }
+            }
+
+            if point < 128 {
+                p[j] = byte(point)
+                j = j + 1
+            } else if point < 2048 {
+                p[j] = byte(192 | (point >> 6))
+                p[j + 1] = byte(128 | (point & 63))
+                j = j + 2
+            } else if point < 65536 {
+                p[j] = byte(224 | (point >> 12))
+                p[j + 1] = byte(128 | ((point >> 6) & 63))
+                p[j + 2] = byte(128 | (point & 63))
+                j = j + 3
+            } else {
+                p[j] = byte(240 | (point >> 18))
+                p[j + 1] = byte(128 | ((point >> 12) & 63))
+                p[j + 2] = byte(128 | ((point >> 6) & 63))
+                p[j + 3] = byte(128 | (point & 63))
+                j = j + 4
+            }
+        }
+
+        text = string.FromRaw(p, size)
+    }
+
+    return true
 }
 
 // The poller of `runtime/common/` on Windows, where a build makes no call on a socket (S11), so that no call waits in the
