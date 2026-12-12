@@ -804,8 +804,15 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // U35, section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads", against one thread on Windows): a
         // build for Windows with a `spawn` reads `KURZ_THREADS` through the runtime's `Variable` before the first statement and hands it to
         // `ThreadsRead`, as a build for Linux does, and one with neither a `spawn` nor a block that splits work, the control, reads none;
-        // the cores are the 32-bit `dwNumberOfProcessors` at 32 of the struct `GetSystemInfo` fills, 1 where it gives 0; a worker's start
-        // sets the guarantee of its own stack to 0x5000 bytes, as the main thread's start does; the hint of a spin is `pause` on x64 and
+        // the cores are the processors of the process's affinity, capped by its job's CPU limit rounded up, as .NET's
+        // `Environment.ProcessorCount` counts them (section 6, the owner, 2026-12-12, issue 39, comment 7657533495, "Allowed cores + CPU
+        // limit (Recommended)", against the processors of the group that `GetSystemInfo` counts): the count starts at the 32-bit
+        // `dwNumberOfProcessors` at 32 of the struct `GetSystemInfo` fills; a process over more than one group, `GetProcessGroupAffinity`
+        // failing with `ERROR_INSUFFICIENT_BUFFER` (122) for more than one, counts the active processors of every group, and any other the
+        // bits of `GetProcessAffinityMask`; then `QueryInformationJobObject` of the process's job, `JobObjectCpuRateControlInformation` (15)
+        // in 8 bytes, caps it by the rate in hundredths of a percent of those processors, rounded up, as .NET's `GetCurrentProcessCpuCount`
+        // does (assumed there: the groups and a failed call); 1 where it gives 0; a worker's start sets the guarantee of its own stack to
+        // 0x5000 bytes, as the main thread's start does; the hint of a spin is `pause` on x64 and
         // `isb sy` on Arm64, as Rust's `spin_loop` gives them, a naked function and no body of another beside it
         const string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n";
         foreach (var (arch, cpu, hint) in new[] { (Arch.X64, Cpu.Baseline, "pause"), (Arch.Arm64, Cpu.ArmBaseline, "isb sy") })
@@ -824,7 +831,11 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             InOrder(arch, "kz.main", Body(@"kz\.main"), @"call i32 @""?rt\.sys\.Variable\b", @"call void @""?rt\.common\.ThreadsRead\b");
             Assert.DoesNotMatch(@"call void @""?rt\.common\.ThreadsRead\b", plain.Ir);
-            InOrder(arch, "Cores", Body(@"rt\.sys\.Cores"), @"call void @GetSystemInfo\(ptr %", @"sext i32 32 to i64", @"load i32, ptr %", @"ret i32 1\b");
+            InOrder(arch, "Cores", Body(@"rt\.sys\.Cores"), @"call void @GetSystemInfo\(ptr %", @"sext i32 32 to i64", @"load i32, ptr %",
+                @"call ptr @GetCurrentProcess\(\)", @"call i32 @GetProcessGroupAffinity\(ptr %[\w.]+, ptr %[\w.]+, ptr null\)", @"call i32 @GetLastError\(\)",
+                @"icmp eq i32 %[\w.]+, 122\b", @"call i32 @GetActiveProcessorCount\(i16 -1\)", @"call ptr @GetCurrentProcess\(\)",
+                @"call i32 @GetProcessAffinityMask\(ptr %[\w.]+, ptr %[\w.]+, ptr %[\w.]+\)",
+                @"call i32 @QueryInformationJobObject\(ptr null, i32 15, ptr %[\w.]+, i32 8, ptr null\)", @"\b9999\b", @"\b10000\b", @"ret i32 1\b");
             InOrder(arch, "ThreadStart", Body(@"rt\.sys\.ThreadStart"), @"store i32 20480, ptr %", @"call i32 @SetThreadStackGuarantee\(ptr %");
             Assert.Matches($@"module asm ""\\22rt\.sys\.SpinHint\b[^""\n]*\\22:""\n(?:module asm ""\.[^""\n]*""\n)*module asm ""{hint}""\nmodule asm ""ret""\n", ir);
             Assert.DoesNotMatch(@"define [^\n]*@""?rt\.sys\.SpinHint\b", ir);
