@@ -1200,8 +1200,12 @@ public sealed partial class Emitter
     /// <summary>The text of a value as <see cref="TextOf"/> makes it, a temporary of the region where it made one.</summary>
     private string Text(string value, KurzType type, int line) => MakesText(type) ? Temp(TextOf(value, type, line), Types.String) : TextOf(value, type, line);
 
-    /// <summary>Whether <see cref="TextOf"/> makes a text for a value of the type, which holds a count its caller lets go of: for every type but a string, which is its own text, and a <c>bool</c>, an enum, <c>null</c> and a hasher, whose texts are literals.</summary>
-    private static bool MakesText(KurzType type) => type is not (PrimitiveType { Kind: Primitive.String or Primitive.Bool } or EnumType or NullType or HasherType);
+    /// <summary>
+    /// Whether <see cref="TextOf"/> makes a text for a value of the type, which holds a count its caller lets go of: for every type but a
+    /// string, which is its own text, and a <c>bool</c>, <c>null</c> and a hasher, whose texts are literals; an enum's text is a
+    /// literal but for a value no case names, whose number is made (A4), and the count let go of a literal changes nothing.
+    /// </summary>
+    private static bool MakesText(KurzType type) => type is not (PrimitiveType { Kind: Primitive.String or Primitive.Bool } or NullType or HasherType);
 
     /// <summary>
     /// The text of a value as `print` and an interpolation show it (A1, L6), as a <c>%kz.str</c>, made by the runtime: a string as it

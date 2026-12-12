@@ -1,0 +1,46 @@
+// expect: output
+// | 0
+// | 0
+// | 0
+// | 1
+// | B
+// allow: keywords
+// rules: A4
+
+enum Mode {
+    A = 1,
+    B = 2
+}
+
+keyword modename <name n> from <Mode start> {
+    Mode n = start
+}
+
+keyword table <name n> from <int start> {
+    int n = start
+}
+
+interface Shape {
+    int Area()
+}
+
+// the method reads `chosen` before the code of its use made it: the zero of `Mode`, which numbers no case 0, a value no case names,
+// whose text is its number
+class Sq : Shape {
+    pub int Area() {
+        print(chosen.Number)
+        print(chosen)
+        print("{chosen}")
+        return 1
+    }
+}
+
+int Measure(Shape s) => s.Area()
+
+Mode Pick() => Mode.B
+
+table early from Measure(Sq())
+modename chosen from Pick()
+
+print(early)
+print(chosen)

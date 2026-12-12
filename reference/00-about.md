@@ -236,7 +236,10 @@ print("after")
 
 The other values have a text that is derived from their type, as a `data` value has (A3). A list
 shows its items between `[` and `]`, each as its own text and with `, ` between them; a list
-without items shows `[]`. An `enum` value shows its name without the name of its type. A `data`
+without items shows `[]`. An `enum` value shows its name without the name of its type, and a value
+that no case names, the zero of an enum that numbers no case 0, which a name read before the code that
+gives it its value holds (J17), shows its number, as C#'s `((Mode)0).ToString()` gives "0" (§4, the
+owner, 2026-12-12, issue 791, comment 7659754588, "Its number, as C# (Recommended)"). A `data`
 value without fields (D8) shows the name of its type. Null shows `null`. A `double` shows the
 shortest digits that read back as the same number: `0.5`, and `0.30000000000000004` for
 `0.1 + 0.2`.
@@ -289,6 +292,47 @@ print(Box(Plan.Pro))
 print("plan {xs[1]}")
 Plan | Invalid none = Plan.From(9)
 print(none)
+```
+
+Case: [keywords/declares-zero-enum-text.kz](../corpus/keywords/declares-zero-enum-text.kz)
+```kurz
+enum Mode {
+    A = 1,
+    B = 2
+}
+
+keyword modename <name n> from <Mode start> {
+    Mode n = start
+}
+
+keyword table <name n> from <int start> {
+    int n = start
+}
+
+interface Shape {
+    int Area()
+}
+
+// the method reads `chosen` before the code of its use made it: the zero of `Mode`, which numbers no case 0, a value no case names,
+// whose text is its number
+class Sq : Shape {
+    pub int Area() {
+        print(chosen.Number)
+        print(chosen)
+        print("{chosen}")
+        return 1
+    }
+}
+
+int Measure(Shape s) => s.Area()
+
+Mode Pick() => Mode.B
+
+table early from Measure(Sq())
+modename chosen from Pick()
+
+print(early)
+print(chosen)
 ```
 
 Case: [classes/print-without-text.kz](../corpus/classes/print-without-text.kz)

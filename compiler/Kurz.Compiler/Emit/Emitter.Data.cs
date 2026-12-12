@@ -715,7 +715,10 @@ public sealed partial class Emitter
         return fn.Value($"call %kz.str {name}({Ir(type)} {value})");
     }
 
-    /// <summary>A4: the name of an enum's value without the name of its type, a literal, chosen by the value's number or place.</summary>
+    /// <summary>
+    /// A4: the name of an enum's value without the name of its type, a literal, chosen by the value's number or place; a value no case
+    /// names, the zero of an enum that numbers no value 0 among them, has its number as its text, a text the caller holds a count of.
+    /// </summary>
     private string EnumText(string value, EnumType type)
     {
         var name = Helper($"text.{Lower.Mangle(type)}", "%kz.str", [Ir(type)], () =>
@@ -730,8 +733,11 @@ public sealed partial class Emitter
                 fn.Return($"%kz.str {StringValue(values[i])}");
             }
 
+            // a value no case names: `From` makes none (D18), while a name read before the code that makes it holds its type's zero
+            // (J17), and its text is its number, as C#'s `((Mode)0).ToString()` gives "0" (section 4, the owner, 2026-12-12, issue 791,
+            // comment 7659754588, "Its number, as C# (Recommended)")
             fn.Block(other);
-            fn.Unreachable(); // a value of the enum is one of its values: `From` makes no other (D18)
+            fn.Return($"%kz.str {TextOf(EnumNumber("%a0", type), Types.Int, 0)}");
         });
         return fn.Value($"call %kz.str {name}({Ir(type)} {value})");
     }
