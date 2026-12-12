@@ -691,8 +691,8 @@ of the architectures, and `EmitterTests.The_switch_of_every_target_and_architect
 that clang assembles each switch for its machine.
 
 The Linux file also gives the calls on files and sockets of chapter 13 (section 12), which the emitted
-code of a program and of `std/`'s reader of requests (W5) calls and nothing of `common/` does, so that the Windows file gives none of
-them (S11). Each takes
+code of a program and of `std/`'s reader of requests (W5) calls and nothing of `common/` does, so that the Windows file gives those
+of files and directories alone and none of a socket (S11). Each takes
 a path as the address of its bytes ended by a NUL byte, which `common/`'s `CPath` copies from a string,
 null where the string holds a NUL, and `FreePath` gives back; each returns a number of 0 or more, or a
 failure below 0, the system's error number negated, -4096 for the name of a directory's entry that
@@ -757,6 +757,24 @@ as Rust's `futex_wake` does (Rust's operations as `library/std/src/sys/sync/fute
 `WaitOnAddress` and wakes by `WakeByAddressSingle`, as Rust's futex does there. `std/` gives the room a read makes in a list of bytes before it,
 `BytesReserve`, `BytesPiece`, `BytesEnd` and `BytesAdded`, and `ListClear` (S3, S6, M9), and the
 block of a map, its growth and the hash of its keys (M9, below).
+
+The Windows file gives the calls on files and directories by the same names, over kernel32, each made on the thread that calls
+it, since it makes no pool of threads for blocking calls (S10, S11), but for the read and the write of a descriptor, which it
+gives as `ReadHandle` and `WriteHandle`, since it imports kernel32's `ReadFile` and `WriteFile` and no function of its own may take
+a name a C declaration of its package has (R16): the emitter's `SysFunction` reaches them by Linux's names, `WindowsNames` the one
+map of the two. A descriptor is the low 32 bits of the file's `HANDLE`, read back sign-extended, and 0, 1 and 2 are standard
+input's, output's and error's (`HandleOf`, `GetStdHandle`). A path goes to the system as Rust 1.82's `maybe_verbatim` gives it,
+the UTF-16 of its UTF-8, made absolute by `GetFullPathNameW` and given the prefix `\\?\` unless it is a drive's or a share's
+and shorter than 248 units (`WidePath`). `OpenFile` opens as Rust's `File::open` and `File::create` do, sharing reads, writes and
+deletes and emptying a file that was there by `SetFileInformationByHandle`; `ReadHandle` gives 0 where the writer of a pipe ended
+(`ERROR_BROKEN_PIPE`, `ERROR_NO_DATA`), as Rust's read of a handle does; `WriteHandle` writes the rest again; `FileSize`,
+`FileModified` and `CreateDirectories` read `GetFileInformationByHandle` of a handle opened with `FILE_FLAG_BACKUP_SEMANTICS`, the
+time of the last write moved from 1601 to 1970; `FileExists` answers as Rust 1.82's `fs::exists` does, a locked file and a link
+the system cannot follow existing; `ListDirectory` reads `FindFirstFileW` and `FindNextFileW` and gives -4096 for a name whose
+UTF-16 is no UTF-8. A failure is Windows's code negated (`GetLastError`), -4099 where it gives none, which `ErrorKind` reads by
+the table of Rust 1.82's `decode_error_kind` for Windows and `ErrorCode` gives as it is (S1; the owner, 2026-12-12, issue 775,
+comment 7649853468, Q5); a call on a handle a `Close` marked gives 6, `ERROR_INVALID_HANDLE` (S5). `ShutdownSocket` gives 0,
+since no build for Windows makes a socket.
 
 The Linux file also gives the command line, the environment and the clocks (S13 to S15, S25), which the
 emitted code calls and nothing of `common/` or `std/` does, so that the Windows file gives none of them
@@ -1709,8 +1727,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   created again and one under a file; the text of an error without a path; a `\r\n` split by the end of the buffer's read, a line
   longer than two reads and a last `\r` with no `\n`; a pull and a read after a close; a close in the block of a loop over its lines, which releases the
   descriptor at once, as `F_GETFD` shows, and the pull after it, the system's error 9; an assignment to the file in the block of a
-  loop over its lines; and the refusal for Windows, at a call and at such a loop;
-- standard input (S22), in a build for Linux: `Stdin` is a handle of the layout above that the module holds, made with the program
+  loop over its lines; and, in a build for Windows, the calls of kernel32 that a call on a file and a directory reaches, the
+  closed handle's 6, the close at the last count, the table of the codes of Windows, and the refusal at a call on a socket;
+- standard input (S22), in a build for Linux and for Windows: `Stdin` is a handle of the layout above that the module holds, made with the program
   and never freed or closed, its descriptor 0, its path `<stdin>`, which its `IoError` names, and the one reader that every read of
   the process goes through: `Stdin.Read` reads as a file's `Read` does, `for line in Stdin.Lines()` pulls as a loop over a file's
   lines does, and `Stdin.ReadLine()` pulls one line through the same helper, `null` where none is left, so that each goes on where
@@ -1720,12 +1739,19 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   descriptor 0 the caller closed is `/dev/null` from the start (`Standard`), which reads as empty. Where the
   read of `ReadAll` fails otherwise, the bytes it took go back to the reader's buffer from its start (`KeepRest`), made again with
   room for them where it has less, and the handle keeps that room after a handle's fields, so that the next one frees it with its
-  size. The module declares the handle where a file of the program calls a member of `Stdin`, and a build for Windows says
-  `not supported` to each such call and loop. `StdinTests` pins what no case can: lines given on standard input and read across a
+  size. The module declares the handle where a file of the program calls a member of `Stdin`. In a build for Windows the read of
+  descriptor 0 is the runtime's `ReadHandle`, on the handle `GetStdHandle` gives, which ends a pipe whose writer closed it with 0,
+  and which reads a console, one `GetConsoleMode` reads a mode of, by `ConsoleRead`: `ReadConsoleW` woken at Ctrl-Z, a Ctrl-Z that
+  ends the units dropped, a read Ctrl-C ended with no unit made again, and the units put in UTF-8 by `WideCharToMultiByte`, a
+  surrogate that is not one of a pair `InvalidData`, as Rust's `Stdin` reads a console there; the end of the input there is
+  Windows's 6, `ERROR_INVALID_HANDLE`, a missing standard input's among them (`EndAtClosedStdin`), and no `NUL` is opened in its
+  place. `StdinTests` pins what no case can: lines given on standard input and read across a
   loop, `ReadLine`, `Read` and `ReadAll`; a line that is not UTF-8; a descriptor 0 open for writing alone, and a directory, whose read fails; a
   `ReadAll` whose stream is reset after a line and more, which `python3` puts on descriptor 0, the `python3` of the image the
   `gates` job runs in, which no file pins (HAZARD #15); a closed descriptor 0, 1 or 2, which a file the program opens does not
-  take; a `print` and an `eprint` whose write fails with error 9; and the refusal for Windows. The suite runs every program with an empty pipe
+  take; a `print` and an `eprint` whose write fails with error 9; the build for Windows of each call, its end at 6 alone and its
+  read of a console; and, run on Windows alone, the lines given as text, a missing standard input, a closed one and one without
+  read access, which the program sets by kernel32's calls. The suite runs every program with an empty pipe
   whose writing end is closed as its standard input (`Processes.Capture`), as chapter 0 runs a case;
 - running a program (S17 to S21), in a build for Linux: a `Command` is the block of a list of strings, the program and then
   three strings for each member in the order of its calls, its tag and its two values, which `CommandAdd` of `runtime/common/`
@@ -2631,7 +2657,7 @@ a value of an interface, and the text of a thrown value of an interface, where a
 implements the interface the value has, whose copies the emitter makes where it first needs them (C4,
 O7, T19), `SizeOf<T>()` of a
 `data` type or a union (R14), a `mut` parameter given anything but a variable, a path of `data` fields from one or a `mut` field named alone in its method, a `mut` parameter given a path of fields from a `mut` field named alone in its method, a `mut` parameter given a path of `data` fields that holds or ends at a `weak` field (the owner, 2026-11-25, issue 646, "Data fields only"), a `mut` parameter given a `weak` field named alone in its method, which the checker types as the strong `T?` its read gives (R3), so that a callee of `mut T?` would write a strong reference into the field's weak place *(assumed, M7)*, each of these with a text that names its form, an item of a list and an entry of a map sharing one text that names both *(assumed, M7)*, and a `mut` parameter of a lambda
-(M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a file or a socket, a read of the
+(M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a socket, a read of the
 command line, the environment or the clock, and a log call, in a build for Windows (S11, P6), a vector held in a list, a
 map, a field or a union and a lambda that reads a variable of a vector's type, whose places are not
 aligned to it, and on a 64-bit Arm machine a test of a class under `Arm`, whose intrinsics are not
@@ -2641,7 +2667,7 @@ function holds no slot of the `loop` its caller runs (C11), a `break` or a `cont
 guarded block to a loop around the loop the block stands in, which its function does not hold (C12), and a construct of the other chapters the
 checker does not read. The line
 is the one where code first needs the construct or the type, in the words of the part the emitter
-does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a call on a socket or a file that a
+does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a call on a socket that a
 function of `std/` makes is refused at the line of the program's statement whose call reached that function, which the queue of
 functions to emit carries with each function, so that `HttpRequest.Read(s)`, `response.Write(s)` and `HttpServer.ServeConnection(s, handler)` in a build for Windows are
 `not supported` where the program calls them (W5, W8, W9, S11).
@@ -2652,8 +2678,11 @@ the answer of 2026-10-23 ("Accept, documented"), under which the memory of a val
 never given back. The `not supported` of an instance of a class such a value holds gave that as its
 one reason, and it is lifted on 2026-11-01, since the end of a block lets go of every counted field it
 holds *(assumed: a decision of the compiler, which no answer of the owner names)*. The corpus runner
-lists every case the checker reads in full and the emitter does not emit, 3 of the 299 cases that expect a run, and on Windows the 13 of files besides, with the words the emitter says, and refuses a stale entry; the 37 the
-checker says `not supported` to are held by the checker's theory and not built. The handler of a
+lists every case the checker reads in full and the emitter does not emit, 3 of the 299 cases that expect a run, and on Windows the cases of sockets besides, with the words the emitter says, and refuses a stale entry; the 37 the
+checker says `not supported` to are held by the checker's theory and not built. On Windows it neither builds nor
+runs the cases of `LinuxCCases`, which call a function of Linux's C library through `extern "C"`, whose name the link
+of a build for Windows refuses (R16), each a case that expects a run, declares such a function and is laid out for
+Windows, or the list refuses it as stale. The handler of a
 stack overflow is built on Linux and not on Windows, where a stack overflow
 ends the program as the system ends it and not with its error line (section 6), so there
 `outcomes/stack-overflow.kz` and `actors/crash-overflow-restarts.kz`, whose `system:` line names Linux,

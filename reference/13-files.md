@@ -19,7 +19,10 @@ abbreviation written out: `NotFound`, `PermissionDenied`, `AlreadyExists`, `NotA
 `Unsupported`, `TimedOut`, `BrokenPipe`, `AddressInUse`, `AddressNotAvailable`, `NetworkDown`,
 `NetworkUnreachable`, `HostUnreachable`, `ConnectionRefused`, `ConnectionReset`,
 `ConnectionAborted` and `NotConnected`; beside them `WriteZero` and `InvalidData`, which no number gives,
-and `Other` for a number none of them has, which Rust gives `Uncategorized`. A path that holds a NUL byte is `InvalidInput` and a write
+and `Other` for a number none of them has, which Rust gives `Uncategorized`. In a build for Windows a
+failure's kind is the one Rust 1.82's `ErrorKind` gives the error code of Windows, `Code` is that code, and
+the text is the same, `other (os error 6): probe.txt` (§12, the owner, 2026-12-12, issue 775, comment
+7649853468, Q5, "Same kinds, Windows code", against the numbers of Linux on Windows). A path that holds a NUL byte is `InvalidInput` and a write
 of which the system takes no byte `WriteZero`, each with the number 0, which every error that is not the system's has, but for a socket's own read, write
 or `Accept` whose bound (S9) the poller's timer ends, which gives 11 outside the HTTP client's call (§12, the owner, 2026-11-13, #519, comment 6851105334, "Keep 11
 (Recommended)", and comment 6855469829, "11, as a read (Recommended)"), while the end of the HTTP client's call time gives 0, and a
@@ -79,7 +82,14 @@ relative to the working directory of the process where it does not start with `/
 `File.Create` makes takes the permissions 0666 less the process's `umask`. A descriptor is opened
 close-on-exec. A read of a file opened by `File.Create`, or a write of one opened by `File.Open`, is
 the error the system gives, `Other` with the number 9. *(assumed, §12: the path a `string`, the
-working directory, close-on-exec and the error of the wrong direction)*
+working directory, close-on-exec and the error of the wrong direction)* In a build for Windows a path
+takes `/` and `\` alike as a separator, is relative where it starts with neither a drive nor a
+separator, and reaches the system as Rust 1.82 gives it: made absolute and given the prefix `\\?\`
+of a verbatim path unless it is absolute and shorter than 248 units, so that a path past the 260
+units of `MAX_PATH` is taken whole; a file takes the security its directory gives it, a handle is
+one no child takes, each file is opened so that a read, a write and a delete beside it are let
+through, as Rust opens it, and the error of the wrong direction is the one Windows gives. *(assumed,
+§12: the form of a path on Windows, its prefix and the sharing, as Rust 1.82)*
 
 Case: [system/write-read.kz](../corpus/system/write-read.kz)
 ```kurz
@@ -843,7 +853,7 @@ it, as C# and Rust allow it; a file `File.Create` made seeking too, since a writ
 with no buffer of its own (S4); the seek a call in flight on the handle (S5) that takes the buffer's
 lock, so that a fill through another holder puts no bytes of the old position after it; a failed
 seek keeping the buffer, as `BufReader::seek` keeps it where the inner seek fails; and in a build for
-Windows `not supported`, as every call of this chapter, a stream's too, S11)* An `offset` below 0 stops the program with
+Windows `not supported` on a stream, as every call on a socket, S11)* An `offset` below 0 stops the program with
 `index-out-of-range` before the call enters the handle, as a `Read`'s `max` below 0 does (§12, the
 owner, 2026-11-09, #110, comment 6735258248, G5 Q3, "index-out-of-range", against the system's
 `EINVAL` as an `IoError` of the kind `InvalidInput`).
@@ -1034,7 +1044,9 @@ A `File` is a handle: a copy is a second holder of the one file, as a list's cop
 ignoring an error of that close. `f.Close()` closes it before that and returns `void | IoError`; a
 `Close` through one holder ends the handle for every holder at once: it marks the handle closed, its
 mark, so that every later call through any holder, `Close` among them, returns the error the system
-gives a descriptor that is not open, `Other` with the number 9, with the path the file was opened
+gives a descriptor that is not open, `Other` with the number 9, in a build for Windows the code of a handle
+that is not open, `ERROR_INVALID_HANDLE`, 6 (§12, the owner, 2026-12-12, issue 775, comment
+7649853468, Q5, "Same kinds, Windows code"), with the path the file was opened
 with (§12, the owner, 2026-11-02, issue 110, comment 6573974441, and the error the answer of comment
 6574625739 names, "the one error every call on a closed handle gets"), and the descriptor itself is
 released only when the last call in flight on the handle returns, as Rust's `Arc<File>` closes the
@@ -1075,6 +1087,25 @@ Case: [system/close-twice.kz](../corpus/system/close-twice.kz)
 void | IoError Twice() {
     f = File.Create("twice.txt")
     File.Delete("twice.txt")
+    f.Close()
+    f.Close() else {
+        IoError e => {
+            print(e)
+            print(e.Code)
+        }
+    }
+}
+
+Twice() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/close-twice-windows.kz](../corpus/system/close-twice-windows.kz)
+```kurz
+void | IoError Twice() {
+    f = File.Create("twice-windows.txt")
+    File.Delete("twice-windows.txt")
     f.Close()
     f.Close() else {
         IoError e => {
@@ -1405,7 +1436,8 @@ Move() else {
 ### S8 (decided, §12) Directories
 
 `Directory.Create(path)` creates the directory at `path` and every directory above it that is
-missing, with the permissions 0777 less the `umask`, `void | IoError`, and succeeds where the
+missing, with the permissions 0777 less the `umask`, on Windows the security the directory above gives
+it, `void | IoError`, and succeeds where the
 directory exists; `Directory.List(path)` is the names of the directory's entries, without `.` and
 `..`, in the order the system gives them, or an `IoError`: each name that is UTF-8 as a string, and
 each that is not as a case that carries its bytes, so that one such name hides no other entry (§12,
@@ -1946,7 +1978,9 @@ calls (§12, the owner, 2026-10-30, "Readiness I/O, as Tokio"), since every prog
 top-level code as the root actor under the scheduler from its first line (§6, the owner,
 2026-11-13, #519, comment 6847932993, Q7, "both not") *(assumed, §6, §12: the reading of that answer
 said back on 2026-11-13, under which §12's "Block the thread" of 2026-10-29 describes the language as it stood
-without actors)*. A program without actors serves one connection at a time (§12, the owner,
+without actors)*. In a build for Windows a call on a file is made on the thread that calls it,
+which it holds to the call's end, since the runtime of Windows makes no pool of threads for blocking
+calls, a limit of this build of that runtime (§12). A program without actors serves one connection at a time (§12, the owner,
 2026-10-30, "One at a time"). A wait for a child, `Command`'s run to its end (S18) and a spawned
 child's wait (S19), parks the actor in the same way, the child's pipes and the descriptor of its
 process waiting under `epoll`, with a bound (S20) or without one, with no thread of the pool for each
@@ -3725,13 +3759,23 @@ Main() else {
 ### S11 (decided, §12) Not on Windows
 
 In a build for Windows, a call of this chapter is `not supported`, and the runtime of Windows gives
-none of these calls, but for `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build it for
+none of these calls, but for the calls on a file and a directory (§12, the owner, 2026-12-12, issue 775, comment 7649781445) and for `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build it for
 Windows"), and so are `args`, `Environment.Args()`, `Environment.Variable`, `timestamp.Now`
-and `File.Modified` (S13 to S15; §12, assumed), `instant.Now` and `t.Elapsed` (S25; §12, the owner,
-2026-11-04, the monotonic clock, Q6 (a)), and a `Command`'s calls and `Stdin` (S17 to S22; §12,
+(S13 to S15; §12, assumed), `instant.Now` and `t.Elapsed` (S25; §12, the owner,
+2026-11-04, the monotonic clock, Q6 (a)), and a `Command`'s calls (S17 to S21; §12,
 assumed), and a log call (P6; §12, the owner, 2026-11-05, L2). A build for any other target whose runtime lacks them says `not supported` at the
 call as well, as the record says of a call of the program that reaches a function a target's runtime
-lacks (§2, §12, the owner, 2026-10-30).
+lacks (§2, §12, the owner, 2026-10-30). The calls on a file and a directory, `File.Modified` and a loop over
+a file's lines among them (S1 to S8, S15, S16, S24, S27, S29), build for Windows, and the runtime of Windows
+gives them (§12, the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language,
+everything needs to work on windows too"); a call on a socket stays `not supported` there, a limit of this
+build of the runtime of Windows. A case whose output names a number of Linux, the 9 of a closed handle
+and of a read of a file opened to write, or that reads a file of Linux's own, `/proc/self/io`, runs on
+Linux alone, its `// system:` line naming Linux (chapter 0); a case that calls a function of Linux's C
+library through `extern "C"`, `fork` among them, is neither built nor run for Windows, whose link
+refuses the name (R16); and a case of the closed handle runs on Windows alone with Windows's 6 (S5).
+Standard input, `Stdin`, builds for Windows too, and the runtime of Windows reads it, its cases
+running there as on Linux (S22; §12, the owner, 2026-12-12, issue 775, comment 7649781445).
 
 No case: a case does not name its target (record, section 14).
 
@@ -3931,7 +3975,11 @@ print(Process(4).Environment)
 last written, `timestamp | IoError` (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#" and
 "`timestamp.Now`"). The clock goes back where the system's clock is set back; a directory gives its
 time; and a time the 64 bits of a `timestamp` do not hold is an `IoError` of the kind `InvalidData`.
-*(assumed, §12: the clock set back, the directory and the time out of range)* A timestamp of a
+*(assumed, §12: the clock set back, the directory and the time out of range)* In a build for Windows
+the system keeps the time of a file in units of 100 nanoseconds, its `FILETIME`, so that `File.Modified`
+gives a multiple of 100 nanoseconds there, from 1677-09-21T00:12:43.145224200Z to
+2262-04-11T23:47:16.854775800Z, the multiples the 64 bits hold, and `InvalidData` outside them (§12, the
+owner, 2026-12-12, issue 775, comment 7649781445). A timestamp of a
 program's own count is `timestamp.FromUnixSeconds(n)` or `timestamp.FromUnixMilliseconds(n)`, which
 read no clock (T38).
 
@@ -4254,7 +4302,8 @@ Show(bad)
 ```
 
 On a file `File.Create` opened, and on a closed file, the first pull gives the error the system gives a
-descriptor that is not open to read, `Other` with the number 9 (S5) *(assumed, §12)*.
+descriptor that is not open to read, `Other` with the number 9 (S5) *(assumed, §12)*, and in a build for
+Windows the error Windows gives (S2, S5).
 
 Case: [system/lines-not-open-to-read.kz](../corpus/system/lines-not-open-to-read.kz)
 ```kurz
@@ -4897,9 +4946,9 @@ break, a line that is not UTF-8 ends the read with `InvalidUtf8` (T15), `Stdin.L
 `for` loop's collection alone, a failure leaves the loop as a call's case leaves it, and the next read
 goes on where the loop stopped. A read waits until the other end writes or closes, with no bound, and
 runs as a call on a file does (S10). `Stdin` has no `Close`; its `IoError` names the path `<stdin>`; a read
-needs no grant (S12); a file's own declaration of `Stdin` is `redeclared` (V9); and a build for Windows
-says `not supported` to it (S11). *(assumed, §12: the reading of the lines as a file's, `ReadAll`'s
-result, the wait of a read, no `Close`, the path, the grant, the name and Windows)* A read of
+needs no grant (S12); and a file's own declaration of `Stdin` is `redeclared` (V9). *(assumed, §12:
+the reading of the lines as a file's, `ReadAll`'s result, the wait of a read, no `Close`, the path,
+the grant and the name)* A read of
 standard input that the system fails with its error 9 (`EBADF`), a descriptor 0 open for writing
 alone among them, is the end of the input: `ReadLine` gives `null`, `ReadAll` an empty `Bytes`,
 `Read` 0, and a loop runs no round, as Rust's `handle_ebadf` reads it *(decided, §12: the owner,
@@ -4909,6 +4958,23 @@ and a read of it is the end, as of an empty input *(decided, §12: the owner, 20
 Rust"; assumed there: Linux alone, the check, and the end of the process where `/dev/null` cannot be
 opened)*. A `ReadAll` whose read fails gives its `IoError` and consumes nothing: the bytes it took
 are the next read's *(decided, §12: the owner, 2026-11-11, "Keep for next read")*.
+
+A build for Windows reads standard input through the runtime of Windows, as it reads a file (S10,
+S11; §12, the owner, 2026-12-12, issue 775, comment 7649781445). A pipe or a file is read as bytes
+there, as on Linux, and a console by `ReadConsoleW`, its UTF-16 put in UTF-8, so that typed text
+reaches `Stdin` as UTF-8 whatever the console's code page; a Ctrl-Z ends what a read gives, so that
+one typed alone ends the input, as Rust reads a console *(decided, §12: the owner, 2026-12-12,
+comment 7650080158, "UTF-8, as Rust")*. Typed text that holds a surrogate that is not one of a pair
+is an `IoError` `InvalidData` with the number 0, and a read the console ends at Ctrl-C with no text
+is made again, as Rust's *(assumed, §12)*. The end of a pipe whose writer closed it,
+`ERROR_BROKEN_PIPE` (109) and `ERROR_NO_DATA` (232), and a handle that is not open,
+`ERROR_INVALID_HANDLE` (6), which Rust's `handle_ebadf` reads as the end there, are the end of the
+input, as error 9 is on Linux, and a console's line mode is not specified *(decided, §12: the owner,
+2026-12-12, comment 7649853468, Q6 at its default)*. A program started with no standard input reads
+its missing handle as the end, and the runtime of Windows opens no `NUL` in its place *(decided, §12:
+the owner, 2026-12-12, comment 7650080158, "Leave it missing")*. A standard input open without read
+access is an `IoError` `PermissionDenied` with Windows's 5, not the end *(decided, §12: the owner,
+2026-12-12, comment 7650080158, "PermissionDenied, as Rust")*.
 
 Both cases read the standard input a case is given, which holds nothing (chapter 0).
 

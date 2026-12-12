@@ -15,17 +15,15 @@ namespace Kurz.Compiler.Emit;
 /// flight on it and of the mark a <c>Close</c> leaves, 4 bytes (S5, <see cref="InFlightAt"/>); 56 bytes. A stream a listener's
 /// <c>Accept</c> gives holds the listener's address (S9). The last value that lets go of it closes the descriptor no <c>Close</c> marked, ignoring an error of the close, as Rust's
 /// <c>Drop</c> of a <c>File</c> ignores it, lets go of the path, frees the buffer and the block (S5; the owner, 2026-10-29, "At the last count, as Rust
-/// Drop"). A call on a file calls the runtime of Linux, whose result is a number of 0 or more or a failure below 0, which the runtime's
-/// <c>ErrorKind</c> and <c>ErrorCode</c> read into an <c>IoError</c> with the path the call was about (S1); the runtime of Windows gives none of
-/// these functions, and a build for Windows says <c>not supported</c> at the call (S11; the owner, 2026-10-29, "Not supported on Windows").
+/// Drop"). A call on a file calls the runtime of its target, whose result is a number of 0 or more or a failure below 0, which the runtime's
+/// <c>ErrorKind</c> and <c>ErrorCode</c> read into an <c>IoError</c> with the path the call was about (S1); the runtime of Windows gives the
+/// same functions for files and directories, its failure the code of Windows below 0 (the owner, 2026-12-12, issue 775, comment 7649853468,
+/// Q5, "Same kinds, Windows code"), and none for a socket, at whose call a build for Windows says <c>not supported</c> (S11).
 /// </summary>
 public sealed partial class Emitter
 {
-    /// <summary>What a build for Windows says <c>not supported</c> with at a call on a file or a socket (S11).</summary>
-    internal const string NotOnWindows = "a call on a file or a socket, which the runtime of Windows does not give (S11)";
-
-    /// <summary>What a build for Windows says <c>not supported</c> with at a call on <c>Stdin</c> (S11, S22).</summary>
-    internal const string StdinNotOnWindows = "standard input, `Stdin`, which the runtime of Windows does not give (S11, S22)";
+    /// <summary>What a build for Windows says <c>not supported</c> with at a call on a socket (S11).</summary>
+    internal const string NotOnWindows = "a call on a socket, which the runtime of Windows does not give (S11)";
 
     /// <summary>
     /// S22: the handle of the program's standard input, a block of a handle's layout (<see cref="HandleSize"/>) that the module holds:
@@ -71,8 +69,11 @@ public sealed partial class Emitter
     /// </summary>
     private const int InFlightAt = 52;
 
-    /// <summary>S5: the result a call on a handle a <c>Close</c> marked gives, the system's error of a descriptor that is not open, <c>EBADF</c>.</summary>
-    private const string ClosedResult = "-9";
+    /// <summary>
+    /// S5: the result a call on a handle a <c>Close</c> marked gives, the system's error of a descriptor that is not open, Linux's <c>EBADF</c>
+    /// (9), and on Windows the code of a handle that is not open, <c>ERROR_INVALID_HANDLE</c> (6) (Q5 of comment 7649853468).
+    /// </summary>
+    private string ClosedResult => target == Target.Windows ? "-6" : "-9";
 
     /// <summary>S9: the runtime's function of the kinds of a failure of a stream's read and write and of a listener's <c>Accept</c>, the calls on a socket that block.</summary>
     private const string SocketKinds = "SocketErrorKind";
@@ -117,6 +118,8 @@ public sealed partial class Emitter
     /// </summary>
     private string SysFunction(string name)
     {
+        // the runtime of Windows imports kernel32's `ReadFile` and `WriteFile`, whose names no function of its own can take (R16)
+        name = target == Target.Windows && WindowsNames.TryGetValue(name, out var windows) ? windows : name;
         var found = new[] { sys, arch }.SelectMany(u => u.Tree.Statements.OfType<FunctionDeclaration>()
             .Where(d => d.Name == name && (d.Modifiers & Modifiers.Pub) != 0)
             .Select(d => (Unit: u, Declaration: d)))
@@ -129,13 +132,30 @@ public sealed partial class Emitter
         };
     }
 
+    /// <summary>
+    /// The name of the function of the runtime of Windows that a call into the runtime's <c>sys</c> by the name of Linux's reaches, where
+    /// the two differ: the read and the write of a descriptor, whose names of Linux the runtime of Windows gives to kernel32's
+    /// <c>ReadFile</c> and <c>WriteFile</c>, a C declaration of which no function of the runtime's own may share (R16).
+    /// </summary>
+    private static readonly Dictionary<string, string> WindowsNames = new(StringComparer.Ordinal) { ["ReadFile"] = "ReadHandle", ["WriteFile"] = "WriteHandle" };
+
+    /// <summary>
+    /// S9, S11: whether the call is one on a socket, which a build for Windows says <c>not supported</c> to: a listener's or a stream's
+    /// own call, or a read, a fill, a consume, a seek, a write or a close of a listener or a stream.
+    /// </summary>
+    private bool OnSocket(CallExpression c, CallInfo info) =>
+        info.Kind is CallKind.TcpBind or CallKind.TcpConnect or CallKind.TcpAccept or CallKind.TcpSetReadTimeout or CallKind.TcpSetWriteTimeout
+            or CallKind.TcpSetAcceptTimeout or CallKind.TcpShutdownWrite or CallKind.TcpSetNoDelay or CallKind.TcpWriteWithin
+        || (info.Kind is CallKind.FileRead or CallKind.FileFill or CallKind.FileConsume or CallKind.FileSeek or CallKind.FileWrite or CallKind.FileClose
+            && TypeOf(((MemberAccess)Unwrap(c.Callee)).Target) is HandleType { Kind: Handle.TcpStream or Handle.TcpListener });
+
     /// <summary>Whether the data type is <c>IoError</c>, which no file can declare beside the one every file sees (S1, V9).</summary>
     private static bool IsIoError(KurzType type) => type is DataType { Symbol.Name: "IoError" };
 
     /// <summary>S2 to S9: a call on a path, an address, a file or a socket, whose result is its success or the case <c>IoError</c>.</summary>
     private string EmitFileCall(CallExpression c, CallInfo info)
     {
-        if (target != Target.Linux)
+        if (target == Target.Windows && OnSocket(c, info))
         {
             throw Unsupported(c.Line, NotOnWindows);
         }
@@ -301,8 +321,8 @@ public sealed partial class Emitter
             case CallKind.DirectoryCreate:
                 {
                     var count = fn.Value($"and i64 {fn.Value($"extractvalue %kz.str {path}, 1")}, 9223372036854775807"); // without the mark of a block
-                    // the byte of `st_mode` in the architecture's `struct stat`, which its file gives; emitted for Linux alone, since
-                    // `EmitFileCall`, the one caller of `EmitPathCall`, says `not supported` for every other target first (S11)
+                    // the byte of `st_mode` in the architecture's `struct stat`, which its file gives on Linux; the runtime of Windows
+                    // gives 0, which its creation does not read
                     var modeAt = SysCall("StatModeAt", "");
                     var r = SysCall("CreateDirectories", $"ptr {c}, i64 {count}, i64 {modeAt}");
                     FreePath(c, path);
@@ -354,16 +374,10 @@ public sealed partial class Emitter
 
     /// <summary>
     /// S29: <c>File.ReadAllLines(path)</c>, the standard library's <c>FileReadAllLines</c>, given the path, borrowed for the call, whose
-    /// result is the call's, <c>List&lt;string&gt; | IoError | InvalidUtf8</c>; a build for Windows says <c>not supported</c> at the
-    /// call, as at every call on a file (S11).
+    /// result is the call's, <c>List&lt;string&gt; | IoError | InvalidUtf8</c>.
     /// </summary>
     private string EmitReadAllLines(CallExpression c, CallInfo info)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(c.Line, NotOnWindows);
-        }
-
         var path = Arguments(c, info, _ => Types.String, _ => false, _ => null, cConvention: false, owned: false).Single();
         var result = Sub(info.Result);
         return fn.Value($"call {Ir(result)} {StdFunction("FileReadAllLines")}({path})");
@@ -715,7 +729,7 @@ public sealed partial class Emitter
 
     // ---- the pieces of a call ------------------------------------------------------------------------
 
-    /// <summary>A call of the runtime of Linux that gives an <c>i64</c>.</summary>
+    /// <summary>A call of the runtime of the target that gives an <c>i64</c>.</summary>
     private string SysCall(string function, string arguments) => fn.Value($"call i64 {SysFunction(function)}({arguments})");
 
     /// <summary>
@@ -870,12 +884,13 @@ public sealed partial class Emitter
     // ---- standard input --------------------------------------------------------------------------------
 
     /// <summary>
-    /// S22: the handle of standard input (<see cref="StdinHandle"/>), declared once, at the start of a program built for Linux in one of
-    /// whose files the checker read a call on <c>Stdin</c>, its value made in the module, so that no code runs to make it.
+    /// S22: the handle of standard input (<see cref="StdinHandle"/>), declared once, at the start of a program, for Linux or for Windows
+    /// (S11; the owner, 2026-12-12, issue 775, comment 7649781445), in one of whose files the checker read a call on <c>Stdin</c>, its
+    /// value made in the module, so that no code runs to make it.
     /// </summary>
     private void DeclareStdin()
     {
-        if (target != Target.Linux || !units.Any(u => u.Model.ReadsStdin))
+        if (!units.Any(u => u.Model.ReadsStdin))
         {
             return;
         }
@@ -887,11 +902,6 @@ public sealed partial class Emitter
     /// <summary>S22: <c>Stdin.Read(mut into, max)</c>, <c>Stdin.ReadLine()</c> and <c>Stdin.ReadAll()</c>, each a call in flight on the handle of standard input (<see cref="StdinHandle"/>), as a call on a file's is (S5).</summary>
     private string EmitStdinCall(CallExpression c, CallInfo info)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(c.Line, StdinNotOnWindows);
-        }
-
         var union = (UnionType)Sub(info.Result);
         var outcome = new FileOutcome(union, (DataType)union.Cases.Single(IsIoError), fn.Alloca(Ir(union), "stdin"), fn.Label("stdin.done"), CutSlot());
         switch (info.Kind)
@@ -1036,8 +1046,11 @@ public sealed partial class Emitter
     /// <summary>
     /// S22: the result of a read of standard input, where the system's error of a descriptor that is not open, <c>EBADF</c>, is the end of
     /// the input, 0, as Rust's <c>handle_ebadf</c> reads a descriptor 0 the program's caller closed (section 12, the owner, 2026-11-11,
-    /// "End of input"); the result of a read of any other handle as it is. <c>Stdin</c> has no <c>Close</c>, so no mark of one gives
-    /// standard input that error (S5).
+    /// "End of input"), and on Windows the code of a handle that is not open, <c>ERROR_INVALID_HANDLE</c> (6), a missing standard input's
+    /// among them, as <c>handle_ebadf</c> reads that code there (the owner, 2026-12-12, issue 775, comment 7649853468, Q6 at its default,
+    /// and comment 7650080158, "Leave it missing"), while a standard input without read access, Windows's 5, stays an <c>IoError</c>
+    /// (comment 7650080158, "PermissionDenied, as Rust"); the result of a read of any other handle as it is. <c>Stdin</c> has no
+    /// <c>Close</c>, so no mark of one gives standard input that error (S5).
     /// </summary>
     private string EndAtClosedStdin(string handle, string result) =>
         handle != StdinHandle ? result : fn.Value($"select i1 {fn.Value($"icmp eq i64 {result}, {ClosedResult}")}, i64 0, i64 {result}");
@@ -1067,11 +1080,6 @@ public sealed partial class Emitter
     /// <summary>S22: <c>for line in Stdin.Lines() { } else { ... }</c>, the loop of a file's lines (<see cref="EmitLinesLoop"/>) over the handle of standard input (<see cref="StdinHandle"/>), whose reader the reads after the loop go on from.</summary>
     private void EmitForInStdinLines(ForInStatement f, CallExpression call)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(call.Line, StdinNotOnWindows);
-        }
-
         EmitLinesLoop(f, (UnionType)Sub(Model.CallOf(call).Result), StdinHandle, HandleField(StdinHandle, 8), HandleField(StdinHandle, ReaderAt), HandlePath(StdinHandle));
     }
 
@@ -1083,11 +1091,6 @@ public sealed partial class Emitter
     /// </summary>
     private void EmitForInLines(ForInStatement f, CallExpression call)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(call.Line, NotOnWindows);
-        }
-
         var source = ((MemberAccess)Unwrap(call.Callee)).Target;
         var handle = Owned(source);
         regions[^1].Add((handle, TypeOf(source))); // the statement's end, a `return` or a `break` lets go of it
@@ -1535,34 +1538,26 @@ public sealed partial class Emitter
         var held = fn.Label("held");
         fn.CondBranch(fn.Value($"icmp eq i64 {count}, 0"), last, held);
         fn.Block(last);
-        if (target != Target.Linux)
-        {
-            fn.Unreachable(); // no file exists in a build for Windows: every call that makes one is `not supported` there (S11)
-        }
-        else
-        {
-            var word = fn.Value($"load i32, ptr {HandleField("%a0", InFlightAt)}");
-            var open = fn.Label("open");
-            var closed = fn.Label("closed");
-            fn.CondBranch(fn.Value($"icmp eq i32 {fn.Value($"and i32 {word}, 1")}, 0"), open, closed);
-            fn.Block(open);
-            SysCall("CloseFile", $"i32 {HandleDescriptor("%a0")}");
-            fn.Branch(closed);
-            fn.Block(closed);
-            Release(HandlePath("%a0"), Types.String);
-            var buffer = fn.Value($"load ptr, ptr {ReaderField(HandleField("%a0", ReaderAt), ReaderBuffer)}");
-            var buffered = fn.Label("buffered");
-            var unbuffered = fn.Label("unbuffered");
-            fn.CondBranch(fn.Value($"icmp ne ptr {buffer}, null"), buffered, unbuffered);
-            fn.Block(buffered);
-            var room = fn.Value($"load i64, ptr {HandleField("%a0", ReaderRoom)}");
-            fn.Emit($"call void {StdFunction("Free")}(ptr {buffer}, i64 {fn.Value($"select i1 {fn.Value($"icmp eq i64 {room}, 0")}, i64 {LineBuffer}, i64 {room}")})");
-            fn.Branch(unbuffered);
-            fn.Block(unbuffered);
-            fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {HandleSize})");
-            fn.Return(null);
-        }
-
+        var word = fn.Value($"load i32, ptr {HandleField("%a0", InFlightAt)}");
+        var open = fn.Label("open");
+        var closed = fn.Label("closed");
+        fn.CondBranch(fn.Value($"icmp eq i32 {fn.Value($"and i32 {word}, 1")}, 0"), open, closed);
+        fn.Block(open);
+        SysCall("CloseFile", $"i32 {HandleDescriptor("%a0")}");
+        fn.Branch(closed);
+        fn.Block(closed);
+        Release(HandlePath("%a0"), Types.String);
+        var buffer = fn.Value($"load ptr, ptr {ReaderField(HandleField("%a0", ReaderAt), ReaderBuffer)}");
+        var buffered = fn.Label("buffered");
+        var unbuffered = fn.Label("unbuffered");
+        fn.CondBranch(fn.Value($"icmp ne ptr {buffer}, null"), buffered, unbuffered);
+        fn.Block(buffered);
+        var room = fn.Value($"load i64, ptr {HandleField("%a0", ReaderRoom)}");
+        fn.Emit($"call void {StdFunction("Free")}(ptr {buffer}, i64 {fn.Value($"select i1 {fn.Value($"icmp eq i64 {room}, 0")}, i64 {LineBuffer}, i64 {room}")})");
+        fn.Branch(unbuffered);
+        fn.Block(unbuffered);
+        fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {HandleSize})");
+        fn.Return(null);
         fn.Block(held);
         fn.Return(null);
     });

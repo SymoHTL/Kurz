@@ -45,15 +45,15 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// <summary>
     /// The program built for this machine and run with each runtime of <paramref name="runtimes"/>, or with this machine's and the fenced
     /// one, after the shell command <paramref name="setup"/> where that is given, prints <paramref name="lines"/> and exits with
-    /// <paramref name="code"/> and <paramref name="error"/> on its error stream: the executables. On Windows the build says
-    /// <c>not supported</c> at a call on a file, and there are none. A program built with <paramref name="grants"/> is given them.
+    /// <paramref name="code"/> and <paramref name="error"/> on its error stream: the executables. On Windows the program is held to what
+    /// the build says (<see cref="HeldOnWindows"/>), and there are none. A program built with <paramref name="grants"/> is given them.
     /// </summary>
     private List<string> Ran(string text, string name, string[] lines, string? setup = null, int code = 0, string error = "", CheckedRuntime[]? runtimes = null, IReadOnlyCollection<string>? grants = null)
     {
         var executables = new List<string>();
         if (Builder.HostTarget == Target.Windows)
         {
-            RefusedOnWindows(Compile(text, toolchain.Runtime, grants));
+            HeldOnWindows(Compile(text, toolchain.Runtime, grants));
             return executables;
         }
 
@@ -83,6 +83,19 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         Assert.Null(compilation.Program);
         Assert.Equal(Emitter.NotOnWindows, Assert.Single(compilation.Diagnostics.Items).Message);
+    }
+
+    /// <summary>
+    /// What a build for Windows says to a program of this class, whose runs hold decisions of the runtime of Linux, its descriptors, its
+    /// <c>umask</c>, its numbers and its pool, and are not made on Windows: <c>not supported</c> at a call on a socket (S11), or the program
+    /// laid out, which a call on a file or a directory alone leaves it, the corpus's cases of such calls running there (<see cref="RunTests"/>).
+    /// </summary>
+    private static void HeldOnWindows(Compilation compilation)
+    {
+        if (compilation.Program is null)
+        {
+            RefusedOnWindows(compilation);
+        }
     }
 
     [Fact]
@@ -284,8 +297,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // opens the FIFO a second in, after the fall, ends with 71, so that the edit stands in the branch of a job still running. The runs
         // rest on a margin of time that no rule fixes, so that the program is no case of the corpus: the opening ends and the scheduler
         // takes its end within the 0.3 seconds between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in, and a
-        // loaded machine that misses it ends the run on the edited runtime with 71. A build for Windows makes no call on a file (S11)
-        RefusedOnWindows(Compile(Drained, Builder.CheckRuntime(Target.Windows)));
+        // loaded machine that misses it ends the run on the edited runtime with 71. The pool is Linux's: the runtime of Windows makes
+        // each call on a file on the thread that calls it (`OpenFile` there)
         if (Builder.HostTarget == Target.Windows)
         {
             return;
@@ -729,7 +742,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // reverse of it closed them before
         if (Builder.HostTarget == Target.Windows)
         {
-            RefusedOnWindows(Compile(Entries, toolchain.Runtime));
+            HeldOnWindows(Compile(Entries, toolchain.Runtime));
             return;
         }
 
@@ -784,7 +797,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         if (Builder.HostTarget == Target.Windows)
         {
-            RefusedOnWindows(Compile(text, toolchain.Runtime, grants));
+            HeldOnWindows(Compile(text, toolchain.Runtime, grants));
             return;
         }
 
@@ -2031,7 +2044,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         {
             if (Builder.HostTarget == Target.Windows)
             {
-                RefusedOnWindows(Compile(flags, toolchain.Runtime));
+                HeldOnWindows(Compile(flags, toolchain.Runtime));
                 return null;
             }
 
@@ -2123,7 +2136,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         {
             if (Builder.HostTarget == Target.Windows)
             {
-                RefusedOnWindows(Compile(flags, toolchain.Runtime));
+                HeldOnWindows(Compile(flags, toolchain.Runtime));
                 return null;
             }
 
@@ -2761,17 +2774,178 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(Held.Replace("        f = File.Open(\"lines-other.txt\")\n", "", StringComparison.Ordinal), "lines-held-kept", ["one", "two", "three"]);
     }
 
-    [Fact]
-    public void A_build_for_windows_says_not_supported_at_a_call_on_a_file_and_one_for_linux_builds_it()
-    {
-        const string text = "File.Delete(\"gone.txt\") else {\n    IoError e => print(e)\n}\n";
-        RefusedOnWindows(Compile(text, Builder.CheckRuntime(Target.Windows)));
-        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+    /// <summary>A program that makes every call on a file and a directory, and a loop over a file's lines (S2 to S8, S15, S16, S24, S27, S29).</summary>
+    private const string EveryFileCall = """
+        void | IoError | InvalidUtf8 All() {
+            File.WriteAll("all.txt", "one\n".Bytes)
+            mut f = File.Open("all.txt")
+            mut into = Bytes()
+            f.Read(mut into, 2)
+            f.Fill(mut into)
+            f.Consume(1)
+            f.Seek(0)
+            for line in f.Lines() {
+                print(line)
+            }
 
-        // S16: and at a loop over a file's lines
-        const string lines = "void | IoError Pull(File f) {\n    for line in f.Lines() {\n        print(line)\n    } else {\n        InvalidUtf8 => print(0)\n    }\n}\n\nPull(File.Open(\"lines.txt\") else {\n    IoError => throw\n}) else {\n    IoError e => print(e)\n}\n";
-        RefusedOnWindows(Compile(lines, Builder.CheckRuntime(Target.Windows)));
-        Assert.NotNull(Compile(lines, Builder.CheckRuntime(Target.Linux)).Program);
+            f.Close()
+            g = File.Create("other.txt")
+            g.Write(into)
+            g.Close()
+            print(File.ReadAll("all.txt"))
+            print(File.ReadAllLines("all.txt"))
+            print(File.Size("all.txt"))
+            print(File.Exists("all.txt"))
+            print(File.Modified("all.txt"))
+            File.Rename("other.txt", "moved.txt")
+            File.Delete("moved.txt")
+            Directory.Create("tree/inner")
+            print(Directory.List("tree"))
+            Directory.Delete("tree/inner")
+        }
+
+        All() else {
+            IoError e => print(e)
+            InvalidUtf8 u => print(u)
+        }
+
+        """;
+
+    [Fact]
+    public void A_build_for_windows_lays_out_each_call_on_a_file_through_the_calls_of_windows_and_says_not_supported_at_a_call_on_a_socket()
+    {
+        // S11 (the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language"): every call on a file or a
+        // directory and a loop over a file's lines are laid out for Windows, and reach the calls of kernel32 through the runtime of
+        // Windows, its read and its write by names of their own (`Emitter.WindowsNames`, R16); the build for Linux reaches none of them
+        var windows = Compile(EveryFileCall, Builder.CheckRuntime(Target.Windows));
+        Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
+        var linux = Compile(EveryFileCall, Builder.CheckRuntime(Target.Linux));
+        Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
+        string[] calls = ["@CreateFileW(", "@ReadFile(", "@WriteFile(", "@SetFilePointerEx(", "@CloseHandle(", "@GetFileSizeEx(", "@GetFileInformationByHandle(",
+            "@DeleteFileW(", "@MoveFileExW(", "@CreateDirectoryW(", "@RemoveDirectoryW(", "@FindFirstFileW(", "@FindNextFileW(", "@GetFullPathNameW(", "@MultiByteToWideChar(", "@WideCharToMultiByte("];
+        foreach (var call in calls)
+        {
+            Assert.Contains(call, windows.Program.Ir, StringComparison.Ordinal);
+            Assert.DoesNotContain(call, linux.Program.Ir, StringComparison.Ordinal);
+        }
+
+        // a call on a socket, a stream's read and a listener's close among them, stays `not supported` there, at its line, and the build
+        // for Linux takes each
+        string[] sockets = [
+            "print(1)\nmatch TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(\"bound\")\n    IoError e => print(e)\n}\n",
+            "void | IoError Take(TcpStream? s) {\n    if s != null {\n        mut into = Bytes()\n        s.Read(mut into, 1)\n    }\n}\n\nTake(null) else {\n    IoError e => print(e)\n}\n",
+            "void | IoError Shut(TcpListener? l) {\n    if l != null {\n        l.Close()\n    }\n}\n\nShut(null) else {\n    IoError e => print(e)\n}\n",
+        ];
+        foreach (var (text, line) in sockets.Zip([2, 4, 3]))
+        {
+            var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
+            RefusedOnWindows(refused);
+            Assert.Equal(line, Assert.Single(refused.Diagnostics.Items).Line);
+            Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+        }
+    }
+
+    [Fact]
+    public void A_call_on_a_closed_handle_gives_the_code_of_a_handle_that_is_not_open_on_each_system()
+    {
+        // S5 with S1 and Q5 of comment 7649853468 ("Same kinds, Windows code"): the result a call on a handle a `Close` marked gives is
+        // Linux's `EBADF`, 9, in a build for Linux and Windows's `ERROR_INVALID_HANDLE`, 6, in a build for Windows, which the closed
+        // handle's helper returns and its `IoError` reads; and the last value that lets go of a file closes it on each system
+        const string text = "void | IoError Twice() {\n    f = File.Create(\"twice.txt\")\n    f.Close()\n    f.Close()\n}\n\nTwice() else {\n    IoError e => print(e)\n}\n";
+        foreach (var (target, code, other) in new[] { (Target.Linux, "-9", "-6"), (Target.Windows, "-6", "-9") })
+        {
+            var ir = Compile(text, Builder.CheckRuntime(target)).Program!.Ir.ReplaceLineEndings("\n");
+            var helper = Body(ir, "@\"close.handle\"(ptr %a0, i1 %a1)");
+            Assert.Contains($"ret i64 {code}\n", helper, StringComparison.Ordinal);
+            Assert.DoesNotContain($"ret i64 {other}\n", helper, StringComparison.Ordinal);
+            var release = Body(ir, "@\"release.File\"(ptr %a0)");
+            Assert.Contains("CloseFile", release, StringComparison.Ordinal);
+            Assert.DoesNotContain("unreachable", release, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>The body of the function of the IR whose head ends with <paramref name="head"/>, to its closing brace.</summary>
+    private static string Body(string ir, string head)
+    {
+        var start = ir.IndexOf(head, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"no {head} in the IR");
+        return ir[start..ir.IndexOf("\n}", start, StringComparison.Ordinal)] + "\n";
+    }
+
+    [Fact]
+    public void A_build_for_windows_says_not_supported_to_the_cases_of_sockets_and_lays_out_those_of_files()
+    {
+        // S11 (comment 7649781445): read on every system from the runtime of Windows, the cases of the corpus that a build for Windows says
+        // `not supported` to at a call on a socket are the run's list of them, and no other, so that the list the run on Windows holds
+        // (`RunTests.SocketCases`) is the build's; and the cases whose program reaches a call on a file there are at least the 30 of
+        // files and directories that run there and the 9 that print a number of Linux and run on Linux alone (their `system:` line)
+        var windows = Builder.CheckRuntime(Target.Windows);
+        var refused = new List<string>();
+        var files = 0;
+        foreach (var relativePath in CorpusTests.CaseFiles())
+        {
+            var header = CorpusTests.ReadCase(relativePath).Header;
+            if (header.Expectation == Kurz.Compiler.Corpus.Expectation.Error)
+            {
+                continue;
+            }
+
+            var source = SourceText.FromBytes(relativePath, File.ReadAllBytes(Path.Combine(CorpusTests.Root, "corpus", relativePath)), out _)!;
+            var compilation = Builder.Compile(source, header.Grants, windows, testBuild: header.Build != Kurz.Compiler.Corpus.BuildKind.Release, tests: header.Tests, ordered: header.OneThread);
+            if (compilation.Program is null && compilation.Diagnostics.Items.Any(d => d.Message == Emitter.NotOnWindows))
+            {
+                refused.Add(relativePath);
+            }
+            else if (compilation.Program?.Ir.Contains("@CreateFileW(", StringComparison.Ordinal) == true)
+            {
+                files++;
+            }
+        }
+
+        Assert.Equal(RunTests.SocketCases.Order(StringComparer.Ordinal), refused.Order(StringComparer.Ordinal));
+        Assert.True(files >= 39, $"only {files} cases reach a call on a file in a build for Windows");
+    }
+
+    [Fact]
+    public void The_runtime_of_windows_gives_a_code_of_windows_the_kind_rust_gives_it()
+    {
+        // S1 with Q5 of comment 7649853468 ("Same kinds, Windows code"): `ErrorKind` of the runtime of Windows is the table of Rust 1.82's
+        // `decode_error_kind` for Windows (`library/std/src/sys/pal/windows/mod.rs`), each code of `winerror.h` and `winsock2.h` by its
+        // name, each kind's abbreviation written out, `InvalidData` for -4096, which no code of Windows is, and every other number `Other`
+        Dictionary<int, string> rust = new()
+        {
+            [5] = "PermissionDenied", // ERROR_ACCESS_DENIED
+            [183] = "AlreadyExists", [80] = "AlreadyExists", // ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS
+            [109] = "BrokenPipe", [232] = "BrokenPipe", // ERROR_BROKEN_PIPE, ERROR_NO_DATA
+            [2] = "NotFound", [3] = "NotFound", [15] = "NotFound", [53] = "NotFound", [67] = "NotFound", // FILE_ and PATH_NOT_FOUND, INVALID_DRIVE, BAD_NETPATH, BAD_NET_NAME
+            [123] = "InvalidFilename", [161] = "InvalidFilename", [206] = "InvalidFilename", // INVALID_NAME, BAD_PATHNAME, FILENAME_EXCED_RANGE
+            [87] = "InvalidInput", // ERROR_INVALID_PARAMETER
+            [8] = "OutOfMemory", [14] = "OutOfMemory", // NOT_ENOUGH_MEMORY, OUTOFMEMORY
+            // SEM_TIMEOUT, WAIT_TIMEOUT, DRIVER_CANCEL_TIMEOUT, OPERATION_ABORTED, SERVICE_REQUEST_TIMEOUT, COUNTER_TIMEOUT, TIMEOUT,
+            // RESOURCE_CALL_TIMED_OUT, CTX_MODEM_RESPONSE_TIMEOUT, CTX_CLIENT_QUERY_TIMEOUT, FRS_ERR_SYSVOL_POPULATE_TIMEOUT,
+            // DS_TIMELIMIT_EXCEEDED, DNS_ERROR_RECORD_TIMED_OUT, IPSEC_IKE_TIMED_OUT, RUNLEVEL_SWITCH_TIMEOUT, RUNLEVEL_SWITCH_AGENT_TIMEOUT
+            [121] = "TimedOut", [258] = "TimedOut", [594] = "TimedOut", [995] = "TimedOut", [1053] = "TimedOut", [1121] = "TimedOut", [1460] = "TimedOut",
+            [5910] = "TimedOut", [7012] = "TimedOut", [7040] = "TimedOut", [8014] = "TimedOut", [8226] = "TimedOut", [9705] = "TimedOut", [13805] = "TimedOut",
+            [15402] = "TimedOut", [15403] = "TimedOut",
+            [120] = "Unsupported", // ERROR_CALL_NOT_IMPLEMENTED
+            [1232] = "HostUnreachable", [1231] = "NetworkUnreachable",
+            [267] = "NotADirectory", [336] = "IsADirectory", [145] = "DirectoryNotEmpty", // DIRECTORY, DIRECTORY_NOT_SUPPORTED, DIR_NOT_EMPTY
+            [19] = "ReadOnlyFilesystem", [112] = "StorageFull", [39] = "StorageFull", // WRITE_PROTECT, DISK_FULL, HANDLE_DISK_FULL
+            [132] = "NotSeekable", [1295] = "FilesystemQuotaExceeded", [223] = "FileTooLarge", [170] = "ResourceBusy", // SEEK_ON_DEVICE, DISK_QUOTA_EXCEEDED, FILE_TOO_LARGE, BUSY
+            [1131] = "Deadlock", [17] = "CrossesDevices", [1142] = "TooManyLinks", // POSSIBLE_DEADLOCK, NOT_SAME_DEVICE, TOO_MANY_LINKS
+            [10013] = "PermissionDenied", [10048] = "AddressInUse", [10049] = "AddressNotAvailable", [10053] = "ConnectionAborted", // WSAEACCES, WSAEADDRINUSE, WSAEADDRNOTAVAIL, WSAECONNABORTED
+            [10061] = "ConnectionRefused", [10054] = "ConnectionReset", [10022] = "InvalidInput", [10057] = "NotConnected", // WSAECONNREFUSED, WSAECONNRESET, WSAEINVAL, WSAENOTCONN
+            [10035] = "WouldBlock", [10060] = "TimedOut", [10065] = "HostUnreachable", [10050] = "NetworkDown", [10051] = "NetworkUnreachable", // WSAEWOULDBLOCK, WSAETIMEDOUT, WSAEHOSTUNREACH, WSAENETDOWN, WSAENETUNREACH
+            [4096] = "InvalidData",
+        };
+        var text = File.ReadAllText(Path.Combine(CorpusTests.Root, "runtime", "windows", "windows.kz")).ReplaceLineEndings("\n");
+        var start = text.IndexOf("pub IoKind ErrorKind(long failure) => match -failure {\n", StringComparison.Ordinal);
+        Assert.True(start >= 0, "no `ErrorKind` in the runtime of Windows");
+        var arms = text[start..text.IndexOf("\n}\n", start, StringComparison.Ordinal)].Split('\n').Skip(1).ToList();
+        Assert.Equal("    else => IoKind.Other", arms[^1]);
+        var table = arms[..^1].Select(a => System.Text.RegularExpressions.Regex.Match(a, "^    ([0-9]+) => IoKind\\.([A-Za-z]+)$")).ToList();
+        Assert.All(table, m => Assert.True(m.Success, m.Value));
+        Assert.Equal(rust.OrderBy(p => p.Key), table.Select(m => KeyValuePair.Create(int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), m.Groups[2].Value)).OrderBy(p => p.Key));
     }
 
     [Fact]

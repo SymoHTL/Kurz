@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Emit;
 using Kurz.Compiler.Text;
@@ -16,9 +17,11 @@ namespace Kurz.Compiler.Tests;
 /// system fails with error 9 is the end of the input, as Rust's <c>handle_ebadf</c> reads it, and another failed read an
 /// <c>IoError</c> naming <c>&lt;stdin&gt;</c>, after which the bytes a <c>ReadAll</c> took are the next read's; a closed descriptor 0,
 /// 1 or 2 is <c>/dev/null</c> from the start, so that no file the program opens takes its number, and a <c>print</c> or an
-/// <c>eprint</c> the system fails with error 9 counts as written; and a build for Windows says <c>not supported</c> at each of the
-/// four. Each program runs under the runtime of this machine, through <c>/bin/sh</c>, which gives it its input; on
-/// Windows the tests hold the build's refusal instead.
+/// <c>eprint</c> the system fails with error 9 counts as written; and a build for Windows lays out each of the four through the
+/// runtime of Windows, which ends the input at a handle that is not open, a missing one's among them, fails a read without read access
+/// with <c>PermissionDenied</c> and reads a console as UTF-8 (the owner, 2026-12-12, issue 775, comment 7650080158). Each program
+/// runs under the runtime of this machine, through <c>/bin/sh</c>, which gives it its input, and on Windows, which has no
+/// <c>/bin/sh</c>, by itself, with its input as text where the test gives one (<see cref="Ran"/>).
 /// </summary>
 public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -27,24 +30,26 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// <summary>
     /// The program built for this machine and started by <c>/bin/sh</c> as <c>exec "$0"</c> after <paramref name="input"/>, a shell
     /// command whose output is piped into it, or with the redirections <paramref name="redirect"/> given; its exit code, its lines and
-    /// its error stream. Null on Windows, where the build is held to its refusal: <c>not supported</c>, on lines that call on
-    /// <c>Stdin</c> or <c>File</c> and at none other (S11, S22), by the id and the line, never the message (section 8).
+    /// its error stream. On Windows, which has no <c>/bin/sh</c>, the program is started by itself with <paramref name="given"/>, the
+    /// input's bytes as text, on its standard input, an empty pipe where the test gives no input (S11, S22); null there, once the build
+    /// is held, where the test gives its input as a command alone or a redirection, which only the shell of Linux makes.
     /// </summary>
-    private (int Code, IReadOnlyList<string> Output, string Error)? Ran(string text, string name, string input, string redirect = "")
+    private (int Code, IReadOnlyList<string> Output, string Error)? Ran(string text, string name, string input, string redirect = "", string? given = null)
     {
-        if (Builder.HostTarget == Target.Windows)
+        var compilation = Compile(text, toolchain.Runtime);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        if (Builder.HostTarget == Target.Windows && given is null && (input.Length > 0 || redirect.Length > 0))
         {
-            var refused = Compile(text, toolchain.Runtime);
-            Assert.Null(refused.Program);
-            var lines = text.Split('\n').Select((line, i) => (line, i + 1)).Where(l => l.line.Contains("Stdin.", StringComparison.Ordinal) || l.line.Contains("File.", StringComparison.Ordinal)).Select(l => l.Item2).ToHashSet();
-            Assert.NotEmpty(refused.Diagnostics.Items);
-            Assert.All(refused.Diagnostics.Items, d => Assert.True(d.Kind == DiagnosticKind.NotSupported && lines.Contains(d.Line), $"{d.Id} at line {d.Line}"));
             return null;
         }
 
-        var compilation = Compile(text, toolchain.Runtime);
-        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, name);
+        if (Builder.HostTarget == Target.Windows)
+        {
+            var (exit, printed, written) = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" }, given);
+            return (exit, Toolchain.Lines(printed), written);
+        }
+
         var command = input.Length == 0 ? $"exec \"$0\" {redirect}" : $"{input} | {{ exec \"$0\" {redirect}; }}";
         var (code, output, error) = Processes.Capture("/bin/sh", ["-c", command, executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
         return (code, Toolchain.Lines(output), error);
@@ -93,8 +98,8 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // S22: `\r\n` and `\n` end a line; the loop that broke left `c` in the one buffer, which `ReadLine` gives, `Read` takes two bytes
         // of what follows, `ReadAll` the rest with the last line that has no line break, and after it `ReadLine` gives `null` and
-        // `ReadAll` no byte
-        if (Ran(Across, "stdin-across", "printf 'a\\r\\nb\\nc\\nxyz\\nlast'") is { } run)
+        // `ReadAll` no byte; on Windows the same bytes come through a pipe of their own
+        if (Ran(Across, "stdin-across", "printf 'a\\r\\nb\\nc\\nxyz\\nlast'", given: "a\r\nb\nc\nxyz\nlast") is { } run)
         {
             Assert.True((0, "") == (run.Code, run.Error), $"exit {run.Code}: {run.Error}");
             Assert.Equal(["line a", "line b", "next c", "2", "xy", "6", "z", "last", "end", "0"], run.Output);
@@ -123,7 +128,7 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 InvalidUtf8 e => print(e)
             }
             """;
-        if (Ran(text, "stdin-read", "printf 'xyz\\nw'") is { } run)
+        if (Ran(text, "stdin-read", "printf 'xyz\\nw'", given: "xyz\nw") is { } run)
         {
             Assert.Equal(["0", "3", "abxyz", "0", "2"], run.Output);
             Assert.Equal(1, run.Code);
@@ -135,7 +140,8 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_line_that_is_not_utf8_is_taken_and_the_next_read_gives_the_line_after_it()
     {
         // S22 with T15: a loop ends at such a line with `InvalidUtf8`, whose `At` is the position in the line, and so does a
-        // `ReadLine`; each takes the line, so that the read after it goes on with the next one
+        // `ReadLine`; each takes the line, so that the read after it goes on with the next one. On Windows the build alone: the text
+        // `Processes.Capture` gives a program carries no byte that is not UTF-8
         const string text = """
             void | IoError Run() {
                 for line in Stdin.Lines() {
@@ -178,7 +184,9 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // S22: a read of descriptor 0 open for writing alone gives the system's error 9, which is the end of the input, as Rust's
         // `handle_ebadf` reads it (the owner, 2026-11-11, "End of input" and "End of input, as Rust"): the program prints what it
         // prints with an empty input. A descriptor 0 the caller closed is `/dev/null` from the start, which reads as empty too. The
-        // control is a read that fails otherwise, of a directory, 21, whose `IoError` names the path `<stdin>` at each of the three
+        // control is a read that fails otherwise, of a directory, 21, whose `IoError` names the path `<stdin>` at each of the three. On
+        // Windows the redirections of Linux's shell hold the build alone and the empty input runs; the forms of Windows are
+        // `On_windows_a_missing_or_closed_standard_input_is_the_end_and_one_without_read_access_is_permission_denied`
         const string text = """
             match Stdin.ReadLine() {
                 string l => print(l)
@@ -245,7 +253,9 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // the owner, 2026-11-11, "0, 1, 2 as Rust"), so the file the program opens next takes another number: a read of `Stdin` is the
         // end, and the line of a `print` or an `eprint` goes to `/dev/null`, not into the file, which stays empty. Without the step
         // the file took the closed number, and the read gave the file's line (issue 174, comment 6792523201) or the line went into the
-        // file. The control is each program with its descriptors open
+        // file. The control is each program with its descriptors open. On Windows, whose runtime opens no `NUL` in the place of a
+        // missing standard input (the owner, 2026-12-12, issue 775, comment 7650080158, "Leave it missing"), the build alone and the
+        // control
         var text = fd switch
         {
             0 => $$"""
@@ -282,6 +292,20 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 }
                 """,
         };
+        if (Builder.HostTarget == Target.Windows && fd != 0)
+        {
+            // A1, A17 on Windows: nothing opens a standard handle again, and a file the program opens takes a handle of its own, never
+            // standard output's or error's, so the line goes where its stream goes and the file stays empty; a standard handle the caller
+            // closes is a redirection of the shell of Linux, and the run with it is Linux's alone
+            var built = Compile(text, toolchain.Runtime);
+            Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+            var (code, output, error) = Toolchain.Run(toolchain.Build(built.Program, name + "-control"));
+            Assert.Equal(0, code);
+            Assert.Equal(fd == 1 ? ["a line"] : ["0"], output);
+            Assert.Equal(fd == 1 ? "0\n" : "a line\n", error);
+            return;
+        }
+
         if (Ran(text, name, "", redirect) is { } closed)
         {
             switch (fd)
@@ -361,7 +385,8 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         if (Builder.HostTarget == Target.Windows)
         {
-            Assert.Null(Ran(text, "stdin-kept", ""));
+            // the stream `python3` puts on descriptor 0 by `execv`, of Linux: the build alone
+            Assert.NotNull(Compile(text, toolchain.Runtime).Program);
             return;
         }
 
@@ -415,7 +440,7 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // pool of threads for blocking calls and is cut while the pipe's writer waits a second before its five bytes; the read after
         // it, in the top-level code, waits for the cut read's end and gets the five bytes it took, and the read after that one gets the
         // end of the input. A read that did not wait for the cut one would read the pipe itself, whose bytes the cut read took, and
-        // give 0
+        // give 0. On Windows, whose runtime makes no pool of threads for blocking calls (S10), the build alone
         const string text = """
             string Read(int count) {
                 mut bytes = Bytes()
@@ -523,18 +548,136 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Theory]
-    [InlineData("void | IoError | InvalidUtf8 Echo() {\n    for line in Stdin.Lines() {\n        print(line)\n    }\n}\n\nEcho() else {\n    IoError e => print(e)\n    InvalidUtf8 e => print(e)\n}\n", 2)]
-    [InlineData("print(1)\nmatch Stdin.ReadLine() {\n    string l => print(l)\n    null => print(0)\n    IoError e => print(e)\n    InvalidUtf8 e => print(e)\n}\n", 2)]
-    [InlineData("void | IoError Rest() {\n    print(Stdin.ReadAll().Count)\n}\n\nRest() else {\n    IoError e => print(e)\n}\n", 2)]
-    [InlineData("void | IoError Some() {\n    mut into = Bytes()\n    print(Stdin.Read(mut into, 4))\n}\n\nSome() else {\n    IoError e => print(e)\n}\n", 3)]
-    public void A_build_for_windows_says_not_supported_at_standard_input(string text, int line)
+    [InlineData("void | IoError | InvalidUtf8 Echo() {\n    for line in Stdin.Lines() {\n        print(line)\n    }\n}\n\nEcho() else {\n    IoError e => print(e)\n    InvalidUtf8 e => print(e)\n}\n")]
+    [InlineData("print(1)\nmatch Stdin.ReadLine() {\n    string l => print(l)\n    null => print(0)\n    IoError e => print(e)\n    InvalidUtf8 e => print(e)\n}\n")]
+    [InlineData("void | IoError Rest() {\n    print(Stdin.ReadAll().Count)\n}\n\nRest() else {\n    IoError e => print(e)\n}\n")]
+    [InlineData("void | IoError Some() {\n    mut into = Bytes()\n    print(Stdin.Read(mut into, 4))\n}\n\nSome() else {\n    IoError e => print(e)\n}\n")]
+    [InlineData("void | IoError Some() {\n    mut into = Bytes()\n    print(Stdin.Read(mut into, 8192))\n}\n\nSome() else {\n    IoError e => print(e)\n}\n")]
+    public void A_build_for_windows_reads_standard_input_and_ends_it_at_a_handle_that_is_not_open_alone(string text)
     {
-        // S22 with S11: as `Environment.Variable` is, each call on `Stdin` and each loop over its lines
-        var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
-        Assert.Null(refused.Program);
-        var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((DiagnosticKind.NotSupported, line), (diagnostic.Kind, diagnostic.Line)); // section 8: the id and the line of an error, never its message
-        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+        // S22 with S11 (the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language"): each call on `Stdin`,
+        // a read that fills the buffer and one that goes straight among them, and each loop over its lines builds for Windows, on the
+        // handle of standard input the module holds, as for Linux; the result a read gives is the end of the input, 0, where it is the
+        // code of a handle that is not open, Windows's 6, a missing standard input's among them, as Rust's `handle_ebadf` reads it there
+        // (comment 7649853468, Q6 at its default; comment 7650080158, "Leave it missing"), and Linux's 9, and at no other code: a standard
+        // input without read access, Windows's 5, stays `PermissionDenied` (comment 7650080158, "PermissionDenied, as Rust")
+        foreach (var (target, end) in new[] { (Target.Windows, "-6"), (Target.Linux, "-9") })
+        {
+            var built = Compile(text, Builder.CheckRuntime(target));
+            Assert.True(built.Program is not null, $"{target}: {string.Join("; ", built.Diagnostics.Sorted)}");
+            var ir = built.Program.Ir.ReplaceLineEndings("\n");
+            Assert.Contains("@kz.stdin = internal global", ir, StringComparison.Ordinal);
+            var ends = Regex.Matches(ir, @"(%[\w.]+) = icmp eq i64 %[\w.]+, (-?[0-9]+)(?:, !dbg ![0-9]+)?\n\s*%[\w.]+ = select i1 \1, i64 0, i64 %[\w.]+").Select(m => m.Groups[2].Value).ToList();
+            Assert.NotEmpty(ends);
+            Assert.All(ends, e => Assert.Equal(end, e));
+        }
+    }
+
+    [Fact]
+    public void The_runtime_of_windows_reads_a_console_that_is_standard_input_as_utf8_up_to_ctrl_z()
+    {
+        // S22 (the owner, 2026-12-12, issue 775, comment 7650080158, "UTF-8, as Rust"): the runtime of Windows reads descriptor 0 by
+        // `ConsoleRead` where `GetConsoleMode` tells a console, and by `ReadFile` otherwise; `ConsoleRead` reads by `ReadConsoleW`, which
+        // the control after the units wakes at Ctrl-Z (1 << 26), makes a read the console ended at Ctrl-C with no unit
+        // (`ERROR_OPERATION_ABORTED`, 995) again, drops a Ctrl-Z (26) that ends the units, and puts them in UTF-8 by `WideCharToMultiByte`
+        // (`CP_UTF8`, 65001) with `WC_ERR_INVALID_CHARS` (128), so that a surrogate that is not one of a pair fails, as Rust 1.82's
+        // `Stdin::read` reads a console there. No job gives a program a console: the build is what a run on Linux holds. The build for
+        // Linux reaches none of it
+        const string text = "void | IoError Some() {\n    mut into = Bytes()\n    print(Stdin.Read(mut into, 4))\n}\n\nSome() else {\n    IoError e => print(e)\n}\n";
+        var windows = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
+        var ir = windows.Program.Ir.ReplaceLineEndings("\n");
+        var read = Function(ir, "ReadHandle");
+        Assert.Matches(@"@""?rt\.sys\.Console\b", read);
+        Assert.Matches(@"@""?rt\.sys\.ConsoleRead\b", read);
+        Assert.Contains("@ReadFile(", read, StringComparison.Ordinal);
+        Assert.Contains("@GetConsoleMode(", Function(ir, "Console"), StringComparison.Ordinal);
+        var console = Function(ir, "ConsoleRead");
+        Assert.Contains("@ReadConsoleW(", console, StringComparison.Ordinal);
+        Assert.Matches(@"store i32 67108864, ptr %", console);
+        Assert.Matches(@"icmp ne i32 %[\w.]+, 995\b", console);
+        Assert.Matches(@"icmp eq i32 %[\w.]+, 26\b", console);
+        Assert.Matches(@"@WideCharToMultiByte\(i32 65001, i32 128, ", console);
+        var linux = Compile(text, Builder.CheckRuntime(Target.Linux));
+        Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
+        Assert.DoesNotContain("@ReadConsoleW(", linux.Program.Ir, StringComparison.Ordinal);
+        Assert.DoesNotContain("@GetConsoleMode(", linux.Program.Ir, StringComparison.Ordinal);
+    }
+
+    /// <summary>The body of the function of the runtime's <c>sys</c> named <paramref name="name"/> in the IR <paramref name="ir"/>.</summary>
+    private static string Function(string ir, string name)
+    {
+        var body = Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{name}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+        Assert.True(body.Success, $"no `{name}` in the module");
+        return body.Groups[1].Value + "\n";
+    }
+
+    [Theory]
+    [InlineData("missing", "SetStdHandle(uint(4294967286), null)", "end|0|0|no line")]
+    [InlineData("closed", "CloseHandle(GetStdHandle(uint(4294967286)))", "end|0|0|no line")]
+    [InlineData("write-only", "SetStdHandle(uint(4294967286), GetStdHandle(uint(4294967285)))", "PermissionDenied 5 <stdin>|PermissionDenied 5 <stdin>|PermissionDenied 5 <stdin>")]
+    public void On_windows_a_missing_or_closed_standard_input_is_the_end_and_one_without_read_access_is_permission_denied(string name, string statement, string expected)
+    {
+        // S22 (the owner, 2026-12-12, issue 775, comment 7650080158): a program whose standard input is missing, its handle null, in whose
+        // place the runtime of Windows opens no `NUL` ("Leave it missing"), and one whose handle is not open, `ERROR_INVALID_HANDLE` (6),
+        // read the end of the input, as Rust's `handle_ebadf` reads 6 there (comment 7649853468, Q6 at its default); one whose handle has no
+        // read access, the writing end of the pipe of its standard output, fails each read with `PermissionDenied` and Windows's 5
+        // ("PermissionDenied, as Rust"), where Linux reads its 9 as the end. The program sets its own standard input by kernel32's calls,
+        // which a run on Windows alone makes: on Linux each program is held to its build for Windows
+        var text = $$"""
+            extern "C" in "kernel32" {
+                void* GetStdHandle(uint which)
+                int SetStdHandle(uint which, void* handle)
+                int CloseHandle(void* handle)
+            }
+
+            raw {
+                {{statement}}
+            }
+
+            match Stdin.ReadLine() {
+                string l => print(l)
+                null => print("end")
+                IoError e => print("{e.Kind} {e.Code} {e.Path}")
+                InvalidUtf8 e => print(e)
+            }
+
+            void | IoError Rest() {
+                print(Stdin.ReadAll().Count)
+                mut into = Bytes()
+                print(Stdin.Read(mut into, 4))
+            }
+
+            Rest() else {
+                IoError e => print("{e.Kind} {e.Code} {e.Path}")
+            }
+
+            void | IoError | InvalidUtf8 Lines() {
+                for line in Stdin.Lines() {
+                    print(line)
+                }
+
+                print("no line")
+            }
+
+            Lines() else {
+                IoError e => print("{e.Kind} {e.Code} {e.Path}")
+                InvalidUtf8 e => print(e)
+            }
+
+            """;
+        var windows = Builder.HostTarget == Target.Windows ? toolchain.Runtime : Builder.CheckRuntime(Target.Windows);
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", text), ["raw", "native"], windows, testBuild: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        if (Builder.HostTarget != Target.Windows)
+        {
+            return;
+        }
+
+        var executable = toolchain.Build(compilation.Program, "stdin-windows-" + name);
+        var (code, output, error) = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
+        Assert.True((0, "") == (code, error), $"exit {code}: {error}");
+        Assert.Equal(expected.Split('|'), Toolchain.Lines(output));
     }
 
     [Theory]
