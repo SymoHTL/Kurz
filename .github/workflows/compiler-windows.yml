@@ -9,7 +9,7 @@ name: compiler-windows
 # ("Frame requires too much memory for decoding"), so zstd unpacks it with --long=31 first.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 

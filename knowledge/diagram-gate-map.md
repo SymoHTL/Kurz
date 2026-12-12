@@ -231,7 +231,9 @@ flowchart TD
         review.yml: an if, a checkout ref, a concurrency group or permissions other than the pinned ones,
         no start-time step first, the budget anywhere but on the review step,
         a CLI that is not at an exact version.
-        compiler-windows.yml: another label than the versioned Windows one, an if, a wider token, a second job,
+        compiler-windows.yml: pull_request types other than opened, synchronize, reopened and ready_for_review
+        (an edit of the title or the description, which the job does not read, starts no run: issue 787),
+        another label than the versioned Windows one, an if, a wider token, a second job,
         a checkout that keeps the credential, no SDK step, a second one or one with a version typed in the workflow,
         an env on the compiler step, an LLVM install that is not the pinned script (the archive checked by its
         SHA-256 before it is unpacked), an LLVM_VERSION of another major than the compiler's Clang.PinnedMajor,
@@ -276,7 +278,7 @@ flowchart TD
         The gates job reads that list with issues: read, the one grant of its token beyond the tree and the
         pull request (ci-config pins the grant); a refused read fails the gate closed.
         compiler-arm.yml: another label than the versioned Arm one, a push trigger for any branch but main,
-        a pull_request without its pinned types, an if, a token wider than contents read, a second job,
+        a pull_request with other types than the Windows job's, an if, a token wider than contents read, a second job,
         a checkout that keeps the credential, no SDK step or one with a version typed in the workflow, an LLVM
         install that is not the pinned script for Linux on Arm
         (the archive checked by its SHA-256 before it is unpacked into /usr/local), an LLVM_VERSION of another
@@ -284,11 +286,11 @@ flowchart TD
         install or one keyed by another release, and a deciding step that is not the compiler gate's Arm call.
         The gate's verdict is the one of the moment the job ran: resolving a thread starts no run"]
     end
-    subgraph C["CI: workflow compiler-windows, on the same events as the job gates"]
+    subgraph C["CI: workflow compiler-windows, on the events of the job gates but an edit of the title or the description"]
         C1["job compiler-windows: the gate compiler-tests (G10) on the versioned Windows runner label.
         Not a required check of the ruleset: a red run holds no merge. HAZARD issue 30"]
     end
-    subgraph A["CI: workflow compiler-arm, on pull requests and pushes to main"]
+    subgraph A["CI: workflow compiler-arm, on pull requests but an edit of the title or the description, and pushes to main"]
         A1["job compiler-arm: the compiler gate's Arm call on the versioned Arm runner label: the tests of the
         actors' stacks, the runtime's check for every target and architecture, the naked function and the switch
         of every pair, and the actors' corpus cases, held to their own floor, beside SelfHostTests with its

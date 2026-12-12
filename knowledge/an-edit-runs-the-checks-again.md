@@ -1,6 +1,6 @@
 ---
 name: an-edit-runs-the-checks-again
-description: Trap of 2026-12-02 and 2026-12-03 - an edit of a pull request's title or description starts gates, compiler-windows and compiler-arm again on the same head, since the pull_request types of each hold edited; a cancel of such a set, the latest on its head, left cancelled runs of gates and compiler-windows on a head whose first runs of both had passed, and the merge read them red, while for two sets that an edit and a Ready start in one second no record shows which the merge reads as the latest (on 716 their run numbers and their check runs' ids ordered them in opposite ways). Let the set an edit starts run where no later second's set follows it, and cancel none of two sets of one second
+description: Trap of 2026-12-02 and 2026-12-03 - an edit of a pull request's title or description starts gates, compiler-windows and compiler-arm again on the same head, since the pull_request types of each hold edited (gates alone since issue 787 of 2026-12-12, which took edited off the two compiler jobs); a cancel of such a set, the latest on its head, left cancelled runs of gates and compiler-windows on a head whose first runs of both had passed, and the merge read them red, while for two sets that an edit and a Ready start in one second no record shows which the merge reads as the latest (on 716 their run numbers and their check runs' ids ordered them in opposite ways). Let the set an edit starts run where no later second's set follows it, and cancel none of two sets of one second
 metadata:
   type: feedback
 ---
@@ -63,6 +63,14 @@ and `compiler-arm.yml` lists the types `opened`, `synchronize`, `reopened`, `rea
 The ruleset requires `gates` and `review` (`tools/ruleset.json`, and the live ruleset read through
 the forge's API on 2026-12-03); `compiler-windows` is no required check, but a merge over red at the
 review cap needs it green (`CLAUDE.md`, the rule on merging over red), and the dry run of 711 read it.
+
+On 2026-12-12 the types of `compiler-windows.yml` and `compiler-arm.yml` lost `edited` (issue 787):
+neither job reads the title or the description, and an edit of pull request 786's description that day
+started a Windows run and an Arm run (48999668241 and 48999668344) on head 87873365b, which both jobs
+had passed, the Windows job's build and tests in 1541 s. An edit starts `gates` alone since, which reads both texts (`pr-title`,
+`pr-breadth`), and the bullets below hold for its run; `ci-config` holds the two compiler jobs to the four
+other types. A change of the base, the same event, starts neither compiler job either: their runs of the
+head stand, and a push, a Ready or a reopen starts new ones.
 
 **How to apply:**
 
