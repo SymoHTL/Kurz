@@ -97,10 +97,12 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(cached others[7] { Fill(72) })
             mut first = cached lists["l"] { Names() }
             first.Add("y")
-            second = cached lists["l"] { Names() }
-            print("{first.Count} {second.Count} {second[0]}")
+            mut second = cached lists["l"] { Names() }
+            second.Add("z")
+            third = cached lists["l"] { Names() }
+            print("{first.Count} {second.Count} {third.Count} {third[0]}")
             """;
-        Ran(Run(program, "cache-fill"), 0, ["fill 70", "70", "70", "fill 80", "80", "fill 72", "72", "2 1 x"], "");
+        Ran(Run(program, "cache-fill"), 0, ["fill 70", "70", "70", "fill 80", "80", "fill 72", "72", "2 2 1 x"], "");
     }
 
     [Fact]
@@ -622,14 +624,16 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J16 (the owner, 2026-12-11, issue 713, comment 7618904107, "Refuse such a keyword"): a file's keyword never meets the forms, so a
         // keyword declared with either word is `keyword-redefined` at its word, the id J9 gives the word of another form, its text naming
-        // the form; a keyword of another word, the positive control, builds
+        // the form, which the test holds by its piece (Q-B1 (a) of issue 39, comment 7543506745); a keyword of another word, the positive
+        // control, builds
         string[] grants = ["keywords"];
         const string program = "print(1)\n\nkeyword WORD <block body> {\n    body\n}\n";
         Assert.Empty(Errors(program.Replace("WORD", "caches", StringComparison.Ordinal), grants));
         foreach (var (word, form) in new[] { ("cache", "a cache's declaration"), ("cached", "a cache's use") })
         {
             var refused = Assert.Single(Compile(program.Replace("WORD", word, StringComparison.Ordinal), grants: grants).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
-            Assert.Equal(("keyword-redefined", 3, $"`{word}` is the word of a form of the language, {form}, and no keyword can be declared as it (J16, J9)"), (refused.Id, refused.Line, refused.Message));
+            Assert.Equal(("keyword-redefined", 3), (refused.Id, refused.Line));
+            Assert.Contains($"`{word}` is the word of a form of the language, {form}", refused.Message, StringComparison.Ordinal);
         }
     }
 
@@ -719,6 +723,9 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(cached names[1] { ["a"] }.Count)
             """;
         Assert.Equal([("cache-copies", 10), ("cache-copies", 11)], Warnings(program));
+
+        // a data type read again with other type arguments: the second field's `Pair<List<int>, int>` holds a list
+        Assert.Equal([("cache-copies", 7)], Warnings("data Pair<A, B>(A First, B Second)\n\ndata Two(Pair<int, int> Left, Pair<List<int>, int> Right)\n\ncache twos<int, Two> for 1h\n\nprint(cached twos[1] { Two(Pair<int, int>(1, 2), Pair<List<int>, int>([3], 4)) }.Left.First)\n"));
         Assert.Empty(Warnings(program.Replace("print(cached pages", "allow cache-copies print(cached pages", StringComparison.Ordinal).Replace("print(cached names", "allow cache-copies print(cached names", StringComparison.Ordinal)));
         Assert.Equal([("allow-unneeded", 9), ("cache-copies", 10), ("cache-copies", 11)], Warnings(program.Replace("print(cached users", "allow cache-copies print(cached users", StringComparison.Ordinal)));
         Assert.Equal(
@@ -733,7 +740,13 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
             File.WriteAllText(source, program.Replace("print(cached pages", "allow cache-copies print(cached pages", StringComparison.Ordinal).Replace("print(cached names", "allow cache-copies print(cached names", StringComparison.Ordinal));
             var output = Path.Combine(root, "report");
             Assert.Equal((0, "", ""), CommandTests.Kurz("build", source, "-o", output));
-            Assert.Equal((0, string.Concat(Compile(program).Report.Select(l => l + "\n")), ""), CommandTests.Kurz("build", "--report", source, "-o", output));
+            Assert.Equal(
+                (0,
+                 "cache users (line 5): key int, value string, bound 5000 entries; a hit copies the value\n"
+                 + "cache pages (line 6): key string, value Page, bound 10000 entries; a hit copies the value\n"
+                 + "cache names (line 7): key int, value List<string>, bound computed at start; a hit copies the value\n",
+                 ""),
+                CommandTests.Kurz("build", "--report", source, "-o", output));
         }
         finally
         {
@@ -783,7 +796,8 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_declaration_refuses_a_value_type_no_copy_takes_a_key_no_map_takes_a_name_taken_and_a_place_off_the_top_level()
     {
         // C6 (assumed): the value by `cache-value-type`, naming the type and the reason, the key as a map's key; C10 (assumed): a name a
-        // function, a variable or another cache takes, and a variable or a parameter named as a cache, `redeclared`; C4 (assumed): no
+        // function, a variable, an actor, the program's `args` or another cache takes, and a variable or a parameter named as a cache,
+        // `redeclared`, and `Remove` with a key of another type `type-mismatch`, as a use's (C15); C4 (assumed): no
         // `for`; a declaration inside a block, and a cache's name where a value stands, `syntax`; the positive control builds
         const string program = """
             interface Shape {
@@ -799,7 +813,7 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Empty(Errors(program.Replace("VALUE", "List<string>", StringComparison.Ordinal)));
         var refused = Compile(program.Replace("VALUE", "() => int", StringComparison.Ordinal)).Diagnostics.Sorted.Single(d => d.IsError);
         Assert.Equal(("cache-value-type", 5), (refused.Id, refused.Line));
-        Assert.StartsWith("the values of the cache `users` are `() => int`, which holds a function value", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("`() => int`", refused.Message, StringComparison.Ordinal);
         Assert.Equal([("cache-value-type", 5)], Errors(program.Replace("VALUE", "Shape", StringComparison.Ordinal)));
         Assert.Equal([("type-mismatch", 5)], Errors(program.Replace("int, VALUE", "Map<int, int>, int", StringComparison.Ordinal)));
         Assert.Equal([("redeclared", 5)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("users", "Twice", StringComparison.Ordinal)));
@@ -807,10 +821,13 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal([("redeclared", 8)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("int Twice(int n) => n * 2", "int Twice(int n) {\n    users = n\n    return users\n}", StringComparison.Ordinal)));
         Assert.Equal([("redeclared", 6)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("for 60s\n", "for 60s\ncache users<int, int> for 1s\n", StringComparison.Ordinal)));
         Assert.Equal([("redeclared", 7)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("int Twice(int n) => n * 2", "int Twice(int users) => users * 2", StringComparison.Ordinal)));
+        Assert.Equal([("redeclared", 5)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal) + "\n\nactor users {\n    pub int Get() => 1\n}\n"));
+        Assert.Equal([("redeclared", 5)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("users", "args", StringComparison.Ordinal)));
         Assert.Equal([("syntax", 5)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace(" for 60s", " max 10", StringComparison.Ordinal)));
         Assert.Equal([("syntax", 6)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("cache users<int, int> for 60s\n", "if true {\n    cache users<int, int> for 60s\n}\n", StringComparison.Ordinal)));
         Assert.Equal([("syntax", 9)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("print(Twice(2))", "all = users", StringComparison.Ordinal)));
         Assert.Equal([("unknown-name", 9)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("print(Twice(2))", "users.Count()", StringComparison.Ordinal)));
         Assert.Equal([("argument-mismatch", 9)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("print(Twice(2))", "users.Clear(1)", StringComparison.Ordinal)));
+        Assert.Equal([("type-mismatch", 9)], Errors(program.Replace("VALUE", "int", StringComparison.Ordinal).Replace("print(Twice(2))", "users.Remove(\"1\")", StringComparison.Ordinal)));
     }
 }

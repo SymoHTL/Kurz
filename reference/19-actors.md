@@ -534,7 +534,9 @@ print(Use(c, 0))
 
 Case: [actors/interface-within.kz](../corpus/actors/interface-within.kz)
 ```kurz
-// the bound a method declares holds a call through the interface too, and ends the callee's sleep, the deadline of its chain
+// the bound a method declares holds a call through the interface too: the call raises `call-timeout` in the caller at the end of
+// the method's 100 ms, long before the callee's 1 s sleep; the deadline of the callee's chain ends that sleep and crashes the
+// callee, whose crash line the runner leaves out (E3), so that this case does not show that end
 interface Napping {
     int Nap(duration d)
 }
@@ -7209,8 +7211,8 @@ against an explicit token as a parameter, as C#'s `CancellationToken`). The root
 and the message of each call carries the smaller of the call's own bound and the time its chain has left (U44) *(assumed: T8 of
 comment 6967625156)*. A `send` of the chain carries the chain's deadline and waits in the inbox behind the message it was sent
 from (U17) (§6, the owner, 2026-11-14, #519, comment 6880404917, Q13). A message whose chain's deadline passes while it runs
-goes on, nothing interrupting it: its first call or wait past the deadline
-raises `call-timeout` in it, a wait in progress ending at the deadline as U38 says for a `within` block (§6, the owner,
+goes on, its computation running on with nothing interrupting it: a wait in progress at the deadline ends at it, and the
+first call or wait that starts past it raises `call-timeout` in it, as U38 says for a `within` block (§6, the owner,
 2026-12-11, issue 750, comment 7624109333, Q2, "Every within"; a `cached` read's wait, J16), the crash of its actor, which its supervisor handles (U22) *(assumed: T1 of comment 6967147952)*,
 and a message that makes neither runs to its end, its result the call's where it was set before the caller reads its deadline
 (U36, assumed in §6), and going nowhere where the caller already raised `call-timeout`, as the call of a caller that crashed runs
@@ -7226,22 +7228,8 @@ Case: [actors/timeout-send.kz](../corpus/actors/timeout-send.kz)
 
 Case: [actors/timeout-chain-left.kz](../corpus/actors/timeout-chain-left.kz)
 
-Case: [actors/sleep-within.kz](../corpus/actors/sleep-within.kz)
-```kurz
-// a call's bound counts the time its callee sleeps, and ends that sleep, the deadline of its chain, the crash of the callee
-actor Napper {
-    pub int Nap(duration d) {
-        Environment.Sleep(d)
-        return 1
-    }
-}
-
-a = spawn Napper()
-print(a.Nap(5ms) within 1s)
-print(a.Nap(200ms) within 20ms)
-```
-
-Case: [actors/interface-within.kz](../corpus/actors/interface-within.kz)
+No case shows the crash of a callee whose wait the deadline of its chain ends: the crash line it writes comes at the moment of the
+caller's own `call-timeout`, and the runner leaves it out of the cases that show the caller's (E3); `ThreadsTests` holds that end.
 
 ### U38 (decided, §6) The block `within`
 
@@ -7255,10 +7243,12 @@ message of such a call carries the call's own deadline (U44), which caps the cal
 (U36, U39) *(assumed in §6: T8 of comment 6967625156)*. A `send` in the block carries the chain's own deadline (U37), and a message of
 another chain or a policy's block that runs in the top-level code's wait is not bound by it (U44, U45). The waits it binds are
 every wait of the runtime the code makes: a call's, a socket's in the poller (S9), a sleep (S28), one on the pool of threads
-for blocking calls (S10), one for a child process (S19, S20) and a `cached` read's (J16), each taking the smaller of its own
+for blocking calls (S10), a name's lookup among them (S9), one for a child process (S19, S20) and a `cached` read's (J16), each taking the smaller of its own
 bound and the deadline, in sequential code, in the top-level code and in an actor's method, so that a wait with no bound of its
 own ends at the deadline too; the wait the deadline cuts raises `call-timeout` at the call's line, never an `IoError` that an
-`else` takes, the code returns while the pool's call for it runs on and its result is dropped, a child it waits for is killed,
+`else` takes, the code returns while the pool's call for it runs on and its result is dropped, a call on the same descriptor
+after it waiting for its end, so that a read gets the bytes the cut read took and a write lands after the cut write (§6, the
+owner, 2026-12-12, issue 39, comment 7638651835, "Wait for the cut call (Recommended)"; S10), a child it waits for is killed,
 and a cut read stores nothing in the buffer, its bytes staying in the socket (§6, the owner, 2026-12-11, issue 750, comment
 7615190478, "Ends at deadline (Recommended)", and comment 7624109333, Q1 to Q4, which closed T5 of comment 6967147952)
 *(assumed in §6: a descriptor ready when the deadline passes is the call's; a cut call of `std/` raises at its line there)*; the
@@ -7272,7 +7262,7 @@ its first wait or turn of a loop written in the statement after the deadline, a 
 2026-12-08, comment 7519822150, "As built", for the loops). Where one thread runs the caller and the called actor, a method that
 holds the thread past the deadline and then waits, on a `parallel` block of its own among its waits, gives the caller
 `call-timeout` at its wait, since the caller reads its deadline at the turn that wait lets run and a result set after that
-reading is not the call's (U36) *(assumed: the build's reading of how the caller meets its deadline on one thread)*, and the actor's own statements run as they do on worker threads: no statement of a `parallel` block in that method is dropped by the caller's deadline (Z15; §6, the owner,
+reading is not the call's (U36) *(assumed, §6: the build's reading of how the caller meets its deadline on one thread)*, and the actor's own statements run as they do on worker threads: no statement of a `parallel` block in that method is dropped by the caller's deadline (Z15; §6, the owner,
 2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)", against "Keep as built", which dropped such a
 statement and crashed the actor).
 
@@ -8030,11 +8020,11 @@ build's report of copies *(assumed: the reading of the owner's answer on copies 
 7406725057, AM5, the warning standing for issue 736)*. Apart from the rule stand the limits of this build: it copies
 such an instance with no warning. As for a statement of a `parallel` block, it says `not supported` to `move` of the
 variable of a `for` loop around the block. In the body of a `retry`, and in a block inside such a body, it takes a copy
-of such a loop's variable for each run. A `move` of a variable declared before a loop whose body holds the block, with
+of such a loop's variable for each run *(assumed, §6: the build's reading of the owner's answer of 2026-12-04, issue 519,
+comment 7408462055, Q3, "Copy per run, chain inward")*. A `move` of a variable declared before a loop whose body holds the block, with
 no `retry` around the `move`, is `used-after-move` at the `move` in a round after the first (U12). And
 it deep-copies what `move` takes into the child's heap and lets go of the caller's instance, the variable ended as the
-rule says, as Z5's build does outside the top-level code *(assumed, §6: limits of this build; the copy of a `for` loop's variable for each
-run is the build's reading of the owner's answer of 2026-12-04, issue 519, comment 7408462055, Q3, "Copy per run, chain inward")*.
+rule says, as Z5's build does outside the top-level code *(assumed, §6: limits of this build)*.
 
 Case: [actors/attempt-capture-needs-word.kz](../corpus/actors/attempt-capture-needs-word.kz)
 ```kurz

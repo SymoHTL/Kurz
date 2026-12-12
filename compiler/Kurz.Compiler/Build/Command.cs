@@ -615,8 +615,10 @@ public static class Command
 
     /// <summary>
     /// The program whose module, without its function <c>kz.main</c>, is the IR <c>kurz runtime-ir</c> writes: it reaches every function of
-    /// the runtime a program of the compiler written in Kurz calls, the print of a text and of a number, the raise of an exception and the
-    /// comparison of two strings, so that the emitter writes them into the module.
+    /// the runtime a program of the compiler written in Kurz calls, four of them, <c>rt.common.Print.</c>, the print of a text that every
+    /// print ends in, <c>rt.common.TextOfLong.</c>, the text of a number, <c>rt.common.Raise.</c>, the raise of an exception, and
+    /// <c>rt.common.Same.</c>, the comparison of two strings, as <c>CommandTests</c> holds them, so that the emitter writes them into the
+    /// module.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\n";
 

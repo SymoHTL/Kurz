@@ -82,8 +82,8 @@ slot, whether the slot stands in an optional part or not, and an optional part t
 word are `syntax` at the line of the pattern (E4) *(assumed: readings of the build, said back on issue
 667)*. A type slot is named where the type of an expression slot names it, `<K x>` or `<List<K> keys>`, and
 the template need not write `K` (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q24, "Counts as
-named"), and one that the type of no expression slot names is `syntax` at the line of the pattern too, since a
-use gives it no type (§9, the same comment, Q14, "`syntax` at the declaration, `cannot-infer` at the use"); a
+named"), and one with no default that the type of no expression slot names is `syntax` at the line of the pattern
+too, since a use gives it no type (§9, the same comment, Q14, "`syntax` at the declaration, `cannot-infer` at the use"); a
 use writes nothing for a type slot, so that two expression slots on its two sides follow each other with no
 fixed word between them, `syntax` at the line of the pattern as any two such slots are (§9, the build's
 error, stated, issue 39, comment 7406616704, Q3 of comment 7404855596, "The build's error, stated", and the
@@ -690,7 +690,7 @@ so is a use that leaves out the optional part whose expression slot alone gives 
 the declaration builds (§9, issue 713, comment 7406714338, Q26, "Builds, `cannot-infer`"). A list that holds
 `null` beside values, `[null, 1]`, gives the slot the list's own type, the type of its values made nullable,
 `List<int?>`, so that `K` is `int?` for `<List<K> keys>` and `int` for `<List<K?> keys>`, as C# infers `int?`
-for `new[] { null, (int?)1 }` (§9, the owner, 2026-12-09, issue 39, comment 7543506745, "lets do the
+for `new[] { null, (int?)1 }`, where C# needs the cast, CS0826 without it (§9, the owner, 2026-12-09, issue 39, comment 7543506745, "lets do the
 recommended for all questions", which takes Q-A3 (a) of comment 7533471023, against `not supported`, as the
 build gave).
 
@@ -880,7 +880,7 @@ line in the template (§9, the same comment, Q34, "No, `syntax` at the declarati
 to an item or to a field through such a slot, `c[0] = 1` or `c.f = 1`, and such a slot handed to a `mut`
 parameter, each at its line in the template (§9, the owner, 2026-12-08, issue 39, comment 7521864534, "No
 change at all"). A call of a method that changes the value it is called on (M5) through such a slot, `c.Add(1)`, is `syntax` at the template too: the parser holds no types at the declaration, so the checker reports it at the first use whose expansion shows the change, once for the template whatever the count of its uses, and a template stays unreported while no use shows it (§9, the owner, 2026-12-09, issue 39, comment 7543506745, Q-A2, "Checker, at first use (Recommended)").
-The error stands at the line of the declaration where the template's own text does not write the call, and a method of a class that assigns the `mut` fields of its instance, which carries no `mut` (K7), is not refused, through an interface either (§9, the owner, 2026-12-09, issue 39, comment 7544707088, "Template's declaration (Recommended)" and "Keep, as built (Recommended)"). Where the template's text writes the call, the error stands at the call's line; a changing method is one that carries `mut`, called on the use's variable or on a value that a path of fields from it reaches; and the value and the block a use gives are the use's own code, which changes the use's variable as any code does
+The error stands at the line of the declaration where the template's own text does not write the call, and a method of a class that assigns the `mut` fields of its instance, which carries no `mut` (K7), is not refused, through an interface either, the reach the cost of the question's option (b) named, "through an interface every implementation" (comment 7544526254) (§9, the owner, 2026-12-09, issue 39, comment 7544707088, "Template's declaration (Recommended)" and "Keep, as built (Recommended)"). Where the template's text writes the call, the error stands at the call's line; a changing method is one that carries `mut`, called on the use's variable or on a value that a path of fields from it reaches; and the value and the block a use gives are the use's own code, which changes the use's variable as any code does
 *(assumed, §9: the call's line, the reading of a changing method, and the code around the use)*. A name slot of an
 optional part that the template reads and does not declare reads the use's name where the use writes the
 part, inside a group of that part, and a read of it outside such a group is `unknown-name` at its line in
@@ -1718,9 +1718,12 @@ which the owner's answer of 2026-11-28, issue 667, comment 7240123573, Q20 (a), 
 gives the endings before it), since the template's value is the entry the use adds, so that the value of
 each such use is used, a `loop` with no value used as a value (C11, O10) *(assumed, §9: a reading of Q11,
 the build's, taken by the owner's instruction of 2026-12-09, issue 39, comment 7543506745, for Q-a of
-comment 7537849984)*. For either `loop`, a use
-as an expression is `keyword-entry` at the use alone, and nothing more is reported for it (E1)
-*(assumed: the build's reading)*.
+comment 7537849984)*. A use as an expression of a keyword whose `loop` gives values at its breaks is
+`keyword-entry` beside `keyword-entry-value`, each at its line, the use's two mistakes, as B2 gives the entry
+`keyword-entry-value` at each use and comment 7348389166 reports both mistakes (§9, the owner's instruction of
+2026-12-09, issue 39, comment 7543506745, for Q11 of the product pass of issue 39, comment 7631800525), and one
+whose `loop` gives no value at its breaks is `keyword-entry` at the use alone, and nothing more is reported for
+it (E1) *(assumed: the build's reading)*.
 
 Case: [keywords/into-list.kz](../corpus/keywords/into-list.kz)
 ```kurz
@@ -1979,8 +1982,8 @@ instance the block took, and the block of an `attempt` or a statement of a `para
 takes that run's copy with `move`, the warning at that `move` (§6, the owner, 2026-12-04, issue 519,
 comment 7408462055, Q2, "Copy per run from the block", and Q3, "Copy per run, chain inward", each against
 the refusal the build gave). A read of the variable in such a block after the `retry` whose body moved it
-is `used-after-move` at the read, since the block took the variable where it starts, so that the variable
-ends for the code after the `retry` though each run moved a copy of it (U47) (§6, the owner, 2026-12-08, issue 39, comment
+is `used-after-move` at the read, since the block took the variable where it starts, so that a read with no
+word ends for the code after the `retry` though each run moved a copy of it (U47) (§6, the owner, 2026-12-08, issue 39, comment
 7523432942, Q-b, "used-after-move at both"). The read so refused is a read with no word, and a `copy` or a `move` of the variable in that block after such a `retry`, or a second such `retry`, builds (§6, the owner, 2026-12-09, issue 39, comment 7543506745, "lets do the recommended for all questions", which takes Q-A1 (a) of comment 7532479003). A `move` in the body is the one site at which the build warns `move-copies`
 *(assumed: §6, the build's reading of AM4's answer with issue 736's option)*.
 
@@ -2746,7 +2749,7 @@ the cache holds none; `users.Remove(id)` drops the entry of a key and `users.Cle
 of either needs no grant *(assumed, §9: comment 7544154434)*. The emitter lowers both to calls of the runtime's table of the caches,
 and `std/` gains no function for them *(assumed, §9: the build's reading, against comment 7544154434's "the table's functions in
 `std/`")*. Neither word is reserved: `cache` is the form only where a
-statement at a file's top level starts with `cache`, a name and `<`, and `cached` only before a name and `[`, so that a
+statement starts with `cache`, a name and `<`, and `cached` only before a name and `[`, so that a
 variable, a field or a function named `cache` or `cached` builds (§9, the owner, 2026-12-09, issue 713, comment 7544168498,
 K2, "Contextual"). A keyword declared with the name `cache` or `cached` is `keyword-redefined` at its word, as one declared as
 the word of another form is (J9), so that a file's keyword and the forms never meet (§9, the owner, 2026-12-11, issue 713,
@@ -2756,15 +2759,18 @@ it is the form again *(assumed, §9: a reading of U28)*.
 
 The entries live in one table for each machine, outside every actor's heap: a fill copies the value in, and a hit copies it
 into the reader's heap (§9, issue 713, Q2). An entry ends at its time to live from its fill, which the declaration writes after
-`for` and must write; at its idle time, the time since its last hit, written after `idle`, none where the declaration writes
-no `idle`; and when the count of entries passes the bound written after `max`, 10000 where it writes none, the entry used
-least recently first (§9, issue 713, Q3, Q7), the eviction running at the fill that passes the bound, so that the count never
+`for` and must write; at its idle time, written after `idle`, none where the declaration writes no `idle`, counted from its
+fill or its last hit, whichever came last, as C#'s `SlidingExpiration` and moka's `time_to_idle` count it (§9, the owner,
+2026-12-11, issue 39, comment 7631804714, Q1 of the product pass of comment 7631800525, "Fill or last hit (Recommended)");
+and when the count of entries passes the bound written after `max`, 10000 where it writes none, the entry used
+least recently first (§9, issue 713, Q3, Q7), a fill counting as a use *(assumed, §9: the build's reading of Q3)*, the
+eviction running at the fill that passes the bound, so that the count never
 stays past it (§9, the owner, 2026-12-09, comment 7544168498, K4, "At the fill"). An `idle` longer than the time to live is
 accepted, the earlier end winning *(assumed, §9: C3 (a))*. `for` and `idle` take any expression of the type `duration`, and
 `max` any of the type `int` (§9, the owner, 2026-12-09, comment 7544168498, K1, "Any expression"): a literal, a `const` or a value
 folded from them of zero or less is refused by the build, `cache-duration` for a duration and `cache-bound` for the bound
-*(assumed, §9: C2 (a))*, a `const` being a name that a use at the top level declares from a constant (J17, Q59) *(assumed, §9:
-the build's reading of K1)*,
+*(assumed, §9: C2 (a))*, a `const` being a name of J17 that a constant gives, the template's value folded (J17, Q59)
+*(assumed, §9: the build's reading of K1)*,
 and a computed value of zero or less at the program's start, before any top-level code and before the first test of a test
 build, by the run-time error `invalid-input` at the line of the declaration *(assumed, §9: the id a computed bound of
 `within` takes, U40, U41)*. The start computes and checks the values after the names of J17 are made, the declarations in
@@ -2774,20 +2780,26 @@ request 758's round, taken at its lean by the instruction of issue 39, comment 7
 function's body reads, so that a top-level variable is
 `unknown-name` there *(assumed, §9)*. A duration written as a bare number is `type-mismatch` *(assumed, §9: C15)*; a
 declaration with no `for` is `syntax`, its text naming the time to live *(assumed, §9: C4)*; a declaration that is no
-statement of a file's top level is `syntax` *(assumed, §9)*; and a declaration whose name a cache, a function, a type, state
-outside a function, a top-level variable or a name of J17 takes already is `redeclared` at it, naming what takes the name, as
-a variable or a parameter named as a cache is *(assumed, §9: C10)*. The key is refused as a `Map` key is (M9), and a value
-type that is or holds a value that no word makes cross between heaps, or a limit of the build's crossing (U12), by
-`cache-value-type`, its text naming the type and the reason *(assumed, §9: C6)*.
+statement of a file's top level, one in a function or in a block of the top-level code among them, is `syntax` at its line
+*(assumed, §9)*; and a declaration whose name a cache, a function, a type, an actor, state outside a function, a top-level
+variable, the program's `args` or a name of J17 takes already is `redeclared` at it, naming what takes the name, as a local or
+a parameter named as a cache is at its own line *(assumed, §9: C10)*. The key is refused as a `Map` key is (M9), and a value
+type that is or holds a value that no word makes cross between heaps, a function value or an interface's, or a pointer or a
+view (U12), by `cache-value-type`, its text naming the type and the reason *(assumed, §9: C6)*. A limit of this build: a value
+type that holds a value whose copy into another heap the build does not make, a handle of §12 or a class of `std/` among them,
+is `cache-value-type` too.
 
 Two misses of one key at once run the body once, the others waiting for its value, but for a call made after a `Remove` of
 the key while its fill runs (Q23), and a body that reads its own key is `deadlock` at the use (§9, issue 713, Q4); so is a fill
 that waits on another actor which waits on the same entry, found by the runtime's walk of the chain of waits at each fill
-that waits (§9, the owner, 2026-12-09, comment 7543506436, F4, "Runtime walks the chain"). Under a `within` block a read that
+that waits (§9, the owner, 2026-12-09, comment 7543506436, F4, "Runtime walks the chain"), the waiter whose wait closes the loop raising
+it at the line of its use, as U62 has it for a call *(assumed, §9: the build's reading of F4)*. Under a `within` block a read that
 waits for another reader's fill ends at the block's deadline with `call-timeout`, and the fill runs on and stores its value
-*(assumed, §9: F5 (a))*; in an actor's message such a read ends at its chain's deadline too (U37), `call-timeout` at the
-read, the fill running on, and a fill's own waits keep their own bounds (§9, §6, issue 39, comment 7623210738, Q-c, and issue
-750, comment 7624109333, Q5, each taken at its lean by the instruction of comment 7543506745) *(assumed in §6: a fill's waits
+(§9, §6, the owner, 2026-12-11, issue 750, comment 7624109333, Q2, "Every within", which covers every wait under a `within`
+block, F5 (a) among them); in an actor's message such a read ends at its chain's deadline too (U37), `call-timeout` at the
+read, the fill running on, and a fill's waits take no deadline of a reader that waits for it (§9, §6, issue 39, comment
+7623210738, Q-c, and issue 750, comment 7624109333, Q5 as the product pass asked it, comment 7624069407, each taken at its
+lean by the instruction of comment 7543506745) *(assumed in §6: a fill's waits
 take the deadline of the code that runs the fill, as every wait of that code does, and never that of a reader that waits for
 it)*. A `Remove` of a key whose fill runs drops that fill when it lands: its waiters, which joined it
 before the `Remove`, get its value, and nothing is stored (§9, issue 713, Q8); a call made after the `Remove` does not join
@@ -2796,20 +2808,22 @@ run, and the new one's value alone is stored (§9, the owner, 2026-12-04, issue 
 7397531478, "A fill of its own"). `Remove` returns a `bool`, true where it dropped an entry that held a value and false for a
 key with none, a key whose fill runs among them; `Clear` returns nothing and drops every running fill as `Remove` drops one
 *(assumed, §9: C5 (b), C8 (a))*. A body that crashes or throws stores nothing: the crash or the throw reaches the use as the
-body's own would, and one of the waiters runs the body in turn (§9, issue 713, Q5; assumed: C9).
+body's own would, and one of the waiters runs the body in turn (§9, issue 713, Q5; assumed: C9). A body that passes a case
+on (O3) stores nothing, as one that throws, the case leaving the use *(assumed, §9: C9)*.
 
 A `cached` use whose name names nothing is `unknown-name`, and one whose name names no cache `cached-not-a-cache`
 *(assumed, §9: C7)*; a key of another type is `type-mismatch` *(assumed, §9: C15)*; the body's last statement gives the
 value, and a body whose last statement gives none is `syntax` *(assumed, §9)*; a `return`, `break` or `continue` that leaves
 the body is `cached-jump` (§9, issue 713, Q6, under an id of the form's own, assumed there). A cache's name stands after
 `cached` and before `.Remove(key)` and `.Clear()` alone: where a value stands it is `syntax`, and another member after it
-`unknown-name` *(assumed, §9)*; `Remove` with other arguments than the key, `Clear` with any, and an argument written with a
-name or a word are `argument-mismatch` *(assumed, §9)*. `kurz build --report` writes on standard output, after a build that succeeded, a line for each
+`unknown-name` *(assumed, §9)*; `Remove` with another count of arguments than one, `Clear` with any, and an argument written
+with a name or a word are `argument-mismatch`, and `Remove` with a key of another type is `type-mismatch`, as a `cached`
+use's is *(assumed, §9)*. `kurz build --report` writes on standard output, after a build that succeeded, a line for each
 declaration, `cache users (line 3): key int, value User, bound 5000 entries; a hit copies the value`, `bound computed at
-start` for a computed bound, and nothing more: the build writes none of the report's other contents; and the lint
-`cache-copies` warns at a `cached` use whose value type is or holds a list or a map, which `allow` silences (E5) (§9, the
-owner, 2026-12-09, comment 7544168498, K3, "Report line + warning"; assumed there: the lint's id, `cache-copies`, the flag, standard output
-and the line's form). The clock is the runtime's, so that `advance` in a test (Y10) ends an entry with no wait; every test starts with every
+start` for a computed bound; and the lint `cache-copies` warns at a `cached` use whose value type is or holds a list or a
+map, which `allow` silences (E5) (§9, the owner, 2026-12-09, comment 7544168498, K3, "Report line + warning"; assumed there:
+the lint's id, `cache-copies`, the flag, standard output and the line's form). A limit of this build: it writes none of the
+report's other contents. The clock is the runtime's, so that `advance` in a test (Y10) ends an entry with no wait; every test starts with every
 cache empty, and a declaration at the top level opens its cache in a test build before the first test *(assumed, §9: C13
 (a), F3 (a))*. A cache of the cluster is `not supported` *(assumed, §9: C11)*.
 
@@ -2989,7 +3003,8 @@ print(Name(1))
 
 Case: [keywords/cached-within.kz](../corpus/keywords/cached-within.kz)
 ```kurz
-// a read that waits under `within` for another reader's fill ends at the deadline, and the fill runs on
+// a read that waits under `within` for another reader's fill ends at the deadline, and the fill runs on; on one thread the top-level
+// code's wait runs the ready actors first in, first out (U35), so that `Load` starts its fill before `Ping` answers
 cache users<int, string> for 5min
 
 string Slow(int id) {
@@ -3025,6 +3040,15 @@ cache counts<Tag, int> for 5min
 print(cached counts[Tag("a")] { 1 })
 ```
 
+Case: [keywords/cache-weak-key.kz](../corpus/keywords/cache-weak-key.kz)
+```kurz
+// the key is refused as a map's key is: a `weak` reference compares by its target, which can go (R3)
+class Owner(string Name)
+
+cache seen<weak Owner?, int> for 5min
+print(1)
+```
+
 Case: [keywords/cache-remove-arguments.kz](../corpus/keywords/cache-remove-arguments.kz)
 ```kurz
 // `Remove` takes the key alone
@@ -3057,8 +3081,8 @@ keyword cache <name n> from <int start> {
 
 ### J17 (decided, §9) A use that declares a name at the top level
 
-A use at the outermost level of a file's top-level code whose template declares a name slot at its own
-outermost level, a declaring template, declares the name it gives that slot at the top level of the program,
+A use written as a statement at the outermost level of a file's top-level code whose template declares a name
+slot at its own outermost level, a declaring template, declares the name it gives that slot at the top level of the program,
 a declaring use, as a Rust macro stands as an item, a name every function and actor reaches (§9, the owner, 2026-12-03, issue 713, comment
 7383735208, Q9, "Grow mechanism"). Only the name a name slot gives is declared there, and every other name
 of the template stays its own (J7) (§9, the owner, 2026-12-04, issue 713, comment 7406714338, Q39). Every
@@ -3074,7 +3098,9 @@ data, made once and copied into each reader as a call's result is (U12), as a `s
 (K18): a function and an actor read it, pass it and call its methods, nothing assigns it, `users = 1` being
 `assign-immutable` and `mut users` at a call `mut-required`, and a type that is or holds a class, an
 interface's type, a function type or a type parameter is `static-state` at the use (§9, Q40). It is no
-top-level variable, so no read of it in a function or an actor is `unknown-name` (F16).
+top-level variable, so no read of it in a function or an actor is `unknown-name` at that read (F16), while a
+call of the code that makes a use's names that reaches such a read is refused at the use (§9, the owner, 2026-12-09,
+pull request 747, comment 7543424866, Q-b).
 
 Every declaring use is made before any top-level code runs, in the order of the files' paths and then of
 their lines (two paths compared by their bytes, as the package writes them, with `/` between their parts
@@ -3086,8 +3112,8 @@ program before the first line of the top-level code, with the exit and the text 
 top-level code, at the declaring use's line (§9, Q63); a case no arm lists is `unlisted-case` at its line in the
 template, which J2 checks as code at its declaration, and never reaches the run *(assumed, §9: the build's
 reading of Q63)*. A parameter's default, a `static` field's
-value and state outside a function read a declared name, which is made before them (§9, Q59), a name made by code as this rule's assumed reading
-of Q59 reads it. A
+value and state outside a function read a declared name, which is made before them (§9, Q59), a name made by code too *(assumed, §9: the build's
+reading of Q59)*. A
 declared slot of a template with no block slot written `mut` is `syntax` at the declaration (§9, Q56), and
 so is one of an optional part or one declared in the code of a group (§9, Q57), each at a line of the
 declaration: the `mut` slot at the statement that writes it, the slot of an optional part or of a group at
@@ -3098,9 +3124,10 @@ declares it ran, by the statements after it and a block slot's statements among 
 that statement is `unknown-name` at the use (§9, the owner, 2026-12-09, issue 39, comment 7543506745, which
 takes Q-a (a) of comment 7533279169, as built). A function that code of a use calls, or one it reaches
 through the calls of that function, reads no name made by code that is not made where the call runs, the
-use's own before its code ended or one of a use after it: the build follows those calls and refuses such a
-read at the use, whether or not the call reaches it at run time (§9, the owner, 2026-12-09, issue 39,
-comment 7543424866, Q-b, "Build-time refusal", and comment 7543506745), the cost the answer names; a call
+use's own before its code ended or one of a use after it, since a function reads the value the end of the use's code
+stores, where the use's statements read their own variable: the build follows those calls and refuses such a
+read at the use, whether or not the call reaches it at run time (§9, the owner, 2026-12-09, pull request
+747, comment 7543424866, Q-b, "Build-time refusal", and issue 39, comment 7543506745), the cost the answer names; a call
 through a lambda's value or an interface's method is not followed, and such a read gives the zero of the
 name's type *(assumed, §9: the id, `unknown-name`, the line, the use's, and the zero, the build's)*. `move` of a declared name is `move-reachable` with a text of
 J17's own that names the declaring use and its line (§9, Q62).

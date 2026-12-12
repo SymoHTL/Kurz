@@ -126,8 +126,10 @@ flowchart TD
         the cases its list `NotFenced` names, each with why, which that run builds and does not run, red on
         output, an exit code or an error line other than the header's, for `thrown`, `check-failed` and
         `contract-failed` one that does not end in a colon with a line of text after it, what a case wrote on standard error read
-        with the log line of each crash left out where its rules name a crash's, U19 to U34, an `attempt`'s, U46 to
-        U50, or the crash of a statement of a `parallel` block, Z7, and whole for every other case
+        with the log line of each crash, found wherever it starts (`RunTests.CrashLine`), left out where its rules name a crash's,
+        U19 to U34, an `attempt`'s, U46 to U50, the crash of a statement of a `parallel` block, Z7, or its stop at a
+        `within` block's deadline, Z15, and in a case its list `CutCallees` names, whose callee the deadline of its chain
+        crashes (U37), and whole for every other case
         (`RunTests.LeftOut`) (a warning builds the case and passes, as it
         passes the corpus theory where it is md5-insecure on a line that calls Md5 or move-copies on a line that writes move), on a case that expects an id
         the build raises (CorpusTests.BuildIds, which names asm-refused), which the corpus theory holds to no error of the

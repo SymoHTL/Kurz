@@ -1210,7 +1210,9 @@ deadline too and a socket's own bound holds no block past it, and the cut wait s
 block raising `call-timeout` at its line, never an `IoError` that an `else` in the statement takes (§6, the
 owner, 2026-12-11, issue 750, comment 7615190478, "Ends at deadline (Recommended)", against the wait's own
 bound ending it, and comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within", and Q3,
-"Return; kill the child"; U38). A turn learns of the deadline by a flag
+"Return; kill the child"; U38). A wait cut in the block of an `attempt` in a statement, or in a function that block calls,
+raises `call-timeout` at the call's line to that `attempt` (U46, U49), which takes it as a crash, and the statement goes on *(assumed in §6: as built, taken at its lean by
+the instruction of comment 7543506745 through the reading of issue 39, comment 7635109698, 34)*. A turn learns of the deadline by a flag
 that a timer sets when the deadline passes, a load and a branch at the turn, so that a statement stops as
 much after the deadline as the timer is late (§6, the owner, 2026-12-08, issue 39, comment 7519822150,
 "Flag set by a timer", against a read of the clock at each turn and at every 1024th turn). The child of a
@@ -1230,17 +1232,26 @@ an `attempt` inside the `within` block takes on the deadline as one in a called 
 called actor stay outside it, the `within` block bounding that call and its wait (U38) and none of the turns of those blocks'
 loops (§6, the owner, 2026-12-08, issue 39, comment 7524666027, Q-b, "Through attempt, not actors"). On one
 thread too no statement of such a block is dropped by the caller's deadline, and the caller gets `call-timeout` at its wait (U38;
-§6, the owner, 2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)").
+§6, the owner, 2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)"), where the reply has no answer
+when the caller reads its deadline, a reply that has its answer then keeping it (U36) *(assumed in §6: the turn at which the
+caller reads its deadline, the build's)*.
 In the child of a `fork` the signal of the kernel's timer is 40, a real-time signal, a flag's block of 64
 bytes is one layout in the parent and in the child, which keeps the child's timer with the flag, and the
-timer runs by the system's clock, which `advance` does not move (§6, the owner, 2026-12-11, issue 749,
-comment 7615190813, "One 64-byte layout (Recommended)" and "Both as built (Recommended)").
+timer runs by the system's monotonic clock, `CLOCK_MONOTONIC`, which `advance` does not move (§6, the owner,
+2026-12-11, issue 749, comment 7615190813, "One 64-byte layout (Recommended)" and "Both as built (Recommended)").
+The cost of that signal: in such a child a program's own wait through C (R16) that the kernel does not start again
+after a handler, `poll`, `select`, `clock_nanosleep`, `epoll_pwait` or a call on a socket with a timeout among them,
+can end with `EINTR` while a statement of a `parallel` block under a `within` block runs, as under any handler of a
+signal in C, and the runtime does not change for it (§6, the owner, 2026-12-11, issue 39, comment 7631804714, Q12 of
+the product pass of comment 7631800525, "State the cost (Recommended)").
 *(assumed in §6: the deadline is the
 block's, the smaller of it and the time the running message's chain has left, read once where the
 `parallel` block starts, and a `parallel` block in a statement takes on its statement's; the timer is a
 thread of its own beside the threads that run actors, on one thread too, at most 1 ms late beside what
 the system adds to a sleep, where the system refuses that thread each turn reads the clock; in the child
-of a `fork` the signal of the kernel's timer is taken at the child's first flag, a timer the system
+of a `fork` the signal of the kernel's timer is taken at the child's first flag, a handler the program
+installed for it through C replaced there and one it installs after that replacing the runtime's, so that
+the flags of that child are set by nothing and its statements stop at no turn of a loop, a timer the system
 refuses makes each turn read the clock, and a wait of the runtime that the signal ends is made again; the block
 of an `attempt` and a guarded block in a statement are not the statement itself, and their loops test no
 flag; its waits are
@@ -1255,7 +1266,9 @@ not end, the one written first is raised (Z7), whether the deadline stopped it o
 that ends on the `call-timeout` of a `parallel` block inside it counts as stopped, and the block around it
 raises `call-timeout` at its own line, not at the inner block's (§6, the owner, 2026-12-09, issue 39,
 comment 7543506745, "lets do the recommended for all questions", which takes question 25 (a) of comment
-7529862319, as built). In the top-level code the block's `call-timeout` ends the process,
+7529862319, as built), but for an inner block under a `within` of its own whose deadline stopped it, whose
+`call-timeout` stands at the inner block's line, as built *(assumed in §6: the sentence narrowed to the build,
+Q13 of the product pass of issue 39, comment 7631800525)*. In the top-level code the block's `call-timeout` ends the process,
 an instance a statement took with `move` with it; in the code of an actor, where this build copies such
 an instance into the statement's heap, the copy goes with that heap *(assumed in §6)*.
 
@@ -1469,8 +1482,8 @@ Case: [parallel/deadline-fork-no-thread.kz](../corpus/parallel/deadline-fork-no-
 // the handler of the signal of a timer of the kernel, and the parent keeps the thread of its timer (Z15). After a block that its
 // deadline stopped, each process prints what it holds: whether it has a thread beside its first, read from the count the system
 // gives in `/proc/self/status`; whether a handler stands for the signal 40, which the build takes for those timers, read by
-// `sigaction`; and whether the process has a timer of the kernel, read by `timer_getoverrun` of the timer 0, the first a process
-// makes, which fails where the process made none. The parent, which never arms such a timer, has the thread, no handler and no
+// `sigaction`; and whether the process has a timer of the kernel that sends that signal, read from the timers the kernel lists for
+// the process in `/proc/self/timers`. The parent, which never arms such a timer, has the thread, no handler and no
 // timer, after its block and at its end; the child has no thread, the handler and the timer, and its loop stopped at a turn, where
 // a loop whose flag nothing set would end by the clock after 3 seconds, a bound of this case and not of the language, and its line
 // would read `ran on`. The child's last block holds a statement that waits on a read of a socket no byte comes on, whose own bound is
@@ -1487,7 +1500,6 @@ extern "C" {
     long read(int fd, byte* bytes, long count)
     int close(int fd)
     int sigaction(int number, void* action, void* old)
-    int timer_getoverrun(void* timer)
 }
 
 // Whether the process has a thread beside its first: the count after `Threads:` in `/proc/self/status` is not 1. A file that
@@ -1534,13 +1546,28 @@ bool Handled() {
     return handled
 }
 
-// Whether the process has the timer 0 of the kernel, whose count of missed runs `timer_getoverrun` gives, or -1 where the process
-// has no such timer.
+// Whether the process has a timer of the kernel that sends the signal 40: a line `signal: 40/` among the lines the kernel writes for
+// each timer of the process in `/proc/self/timers`. A kernel that writes no such file, one built without `CONFIG_CHECKPOINT_RESTORE`,
+// gives `false` for the child, whose line then differs from the expected one.
 bool Timed() {
-    long first = 0
+    path = "/proc/self/timers\0"
     mut bool timed = false
     raw {
-        timed = timer_getoverrun(Ptr<void>(first)) >= 0
+        b = List<byte>.Allocate(8192)
+        fd = open(path.Pointer, 0)
+        if fd >= 0 {
+            got = read(fd, b, 8192)
+            close(fd)
+            mut long i = 0
+            while i + 10 < got {
+                // `signal: 40/`
+                if b[i] == 115 && b[i + 1] == 105 && b[i + 2] == 103 && b[i + 3] == 110 && b[i + 4] == 97 && b[i + 5] == 108 && b[i + 6] == 58 && b[i + 7] == 32 && b[i + 8] == 52 && b[i + 9] == 48 && b[i + 10] == 47 {
+                    timed = true
+                }
+
+                i = i + 1
+            }
+        }
     }
 
     return timed
@@ -1703,6 +1730,9 @@ v = attempt {
 print(v)
 print(since.Elapsed < 2s)
 ```
+
+The case `parallel/deadline-called-actor-one-thread.kz` runs on one thread by the line `// threads: 1` of its header,
+which a sample does not show.
 
 Case: [parallel/deadline-called-actor-one-thread.kz](../corpus/parallel/deadline-called-actor-one-thread.kz)
 ```kurz
@@ -1992,4 +2022,45 @@ v = attempt {
 
 print(v)
 print(start.Elapsed >= 20ms)
+```
+
+Case: [parallel/deadline-attempt-in-statement.kz](../corpus/parallel/deadline-attempt-in-statement.kz)
+```kurz
+// a read with no bound of its own, in the block of an `attempt` that is a statement of a `parallel` block under `within 50ms`,
+// ends at the deadline: the cut raises `call-timeout` at the read's line to that `attempt`, which takes it as a crash, so that its
+// `else` gives 1 and the statement goes on; the block gives its statements' values and raises nothing, and the code after the
+// `within` block runs. A read the deadline did not cut would wait without end
+void | IoError Waiting() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(null)
+    mut buffer = Bytes()
+    n = server.Read(mut buffer, 1)
+    print("read {n}")
+    client.Write("x".Bytes)
+}
+
+within 50ms {
+    parallel {
+        a = attempt {
+            Waiting() else {
+                IoError e => print("read: {e.Kind}")
+            }
+
+            return 0
+        } else {
+            Crashed c => {
+                print("inner {c.Reason.Kind} {c.Place.Line}")
+                1
+            }
+        }
+
+        b = 2
+    }
+
+    print(a + b)
+}
+
+print("after")
 ```

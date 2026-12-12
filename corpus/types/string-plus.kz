@@ -1,0 +1,5 @@
+// expect: error type-mismatch at 5
+// rules: T18
+
+// a string has no `+`: strings join by interpolation or `string.Join`
+print("a" + "b")

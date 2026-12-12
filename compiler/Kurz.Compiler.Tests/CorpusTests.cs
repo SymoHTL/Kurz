@@ -76,6 +76,7 @@ public sealed class CorpusTests
     private static readonly Dictionary<string, string> UnsupportedByConstruct = new(StringComparer.Ordinal)
     {
         ["classes/static-reads-first-read.kz"] = "a `static` field whose initial value is no constant (K18)",
+        ["keywords/cache-weak-key.kz"] = "a `weak` reference as a key, a cache's as a map's (R3)",
     };
 
     private static bool IsNotSupported(Diagnostic d) => d.Kind == DiagnosticKind.NotSupported;

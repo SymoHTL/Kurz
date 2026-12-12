@@ -303,13 +303,18 @@ public sealed partial class Checker
         PopScope();
     }
 
-    /// <summary>J16, K3: whether a value of the type is or holds a list or a map, read through nullable types, unions, data values, classes and weak references.</summary>
+    /// <summary>
+    /// J16, K3: whether a value of the type is or holds a list or a map, read through nullable types, unions, data values, classes and weak
+    /// references; a data type met again is read through its type arguments alone (<see cref="HeldArguments"/>), so that a second field of
+    /// one generic data type with other arguments, <c>Pair&lt;List&lt;int&gt;, int&gt;</c> beside <c>Pair&lt;int, int&gt;</c>, is read.
+    /// </summary>
     private static bool HoldsCollection(KurzType type, HashSet<object> seen) => type switch
     {
         ListType or MapType => true,
         WeakRefType w => HoldsCollection(w.Target, seen),
         UnionType u => u.Cases.Any(c => HoldsCollection(c, seen)),
-        DataType d => seen.Add(d.Symbol) && d.Symbol.Fields.Any(f => HoldsCollection(SubstituteData(d, f.Type), seen)),
+        DataType d when seen.Add(d.Symbol) => d.Symbol.Fields.Any(f => HoldsCollection(SubstituteData(d, f.Type), seen)),
+        DataType d => HeldArguments(d).Any(a => HoldsCollection(a, seen)),
         ClassType c => seen.Add(c.Symbol) && c.Symbol.Fields.Any(f => HoldsCollection(f.Type, seen)),
         _ => false,
     };

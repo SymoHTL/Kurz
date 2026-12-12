@@ -183,6 +183,8 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// run and park on other threads, and sleeps before its call, which lets <c>Middle</c>'s walk under the lock of the process end
     /// (<c>LoopHeld</c>); the fill sleeps, since a fill that spins holds that lock off. An <c>Along</c> that read the word a second time
     /// and its word at 432 with no test for null (finding 35 of the round of pull request 758) ended this program with the exit code 139.
+    /// <c>Middle</c>'s block gives 8 and <c>Back</c>'s fill 7, so that a 7 from <c>Front</c> shows that <c>Middle</c> waited on
+    /// <c>Back</c>'s fill and did not fill the key itself.
     /// </summary>
     [Fact]
     public void The_walk_of_a_wait_line_on_worker_threads_meets_an_actor_whose_top_activation_ends_after_the_line_went_on_from_it()
@@ -209,7 +211,7 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 mut int got = 0
 
                 pub void Read() {
-                    got = cached numbers[1] { 7 }
+                    got = cached numbers[1] { 8 }
                 }
 
                 pub int Got() => got

@@ -310,10 +310,11 @@ or the text, a lint no mark silences fails the build as an error does: its line 
 `hello.kz:3: md5-insecure: <text>`, no program is built, and the command exits with 1 (E8; design record, section
 12, the owner, 2026-12-04, issue 736, comment 7407329705). `CommandTests` holds it on each command.
 
-With `--timings`, which `build` alone takes, once, where it takes `--release`, a build that succeeded writes on standard
-output, after the lines of `--report`, the wall time of each of its seven phases, a line each, then their total, in
-milliseconds with one decimal, the runtime and the standard library in the rows of the program (design record, section 2,
-the owner, 2026-12-03 and 2026-12-11, issue 760, comment 7624032298):
+With `--timings`, a build that succeeded writes on standard output, after the lines of `--report`, the wall time of each
+of its seven phases, a line each, then their total (design record, section 2: the owner, 2026-12-03, the flag and its
+seven phases, and 2026-12-11, issue 760, comment 7624032298, Q1 to Q3); `build` alone takes the flag, once, where it takes
+`--release`, and a line is a phase's word, its time in milliseconds with one decimal and `ms`, the runtime and the standard
+library counting in the rows of the program *(assumed: the defaults of that issue's product pass, which section 2 marks so)*:
 
     read 0.4 ms
     lex 3.1 ms
@@ -325,15 +326,18 @@ the owner, 2026-12-03 and 2026-12-11, issue 760, comment 7624032298):
     total 289.6 ms
 
 The total is the sum of the rows as written. Under the flag clang is called twice, the IR to an object in the build's own
-place, which goes with it, then the link; without it the build makes its one call. A build that fails writes its error and
-no time, and a write of the times that fails is ignored. `CommandTests` holds each of these.
+place, which goes with it, then the link; without it the build makes its one call (Q2, "Split only under --timings"). So a
+timed build is slower than one without the flag, and the sum of its `compile` and `link` rows is not the time of that one
+call. A build that fails writes its error and no time (Q3), and a write of the times that fails is ignored *(assumed:
+section 2)*. `CommandTests` holds each of these.
 
 `kurz runtime-ir [--release] -o <file.ll>` writes to the file the IR of the runtime of the machine's target and of `std/` that a
 test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
 Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
 "New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of four lines,
-which reaches the print of a number and of a text, the raise of an exception and the comparison of two strings, without the
-definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first four lines name the build,
+which reaches four functions of the runtime, `rt.common.Print.`, the print of a text that every print ends in,
+`rt.common.TextOfLong.`, the text of a number, `rt.common.Raise.`, the raise of an exception, and `rt.common.Same.`, the
+comparison of two strings, as `CommandTests` holds them, without the definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first four lines name the build,
 `; build: test` or `; build: release`, the path of the clang of the pinned major the command found, `; clang: <path>`, the
 options the command's own build gives that clang beside its input and its output, `; options: -O0 -g -lgcc_s -lm` for a test
 build on Linux, and the names every file sees, which a file's own function cannot take (V9, W1), `; names: Arm AtomicBool ...`,
@@ -390,7 +394,7 @@ ask about it.
   `flock`, called directly: .NET's own open of a file takes a `flock` of its own that does not
   wait, under which the maker the record lets wait would fail
   ([a .NET open takes a lock that does not wait](../knowledge/a-dotnet-open-takes-a-lock-that-does-not-wait.md)).
-  A removal on Linux walks the place by descriptors, `openat` with `O_NOFOLLOW`, `fdopendir` and
+  A removal on Linux, on x86-64 and 64-bit Arm, the Linux hosts the compiler builds for, walks the place by descriptors, `openat` with `O_NOFOLLOW`, `fdopendir` and
   `unlinkat`, so that a directory a program swaps for a link while the removal runs is not followed,
   and leaves a path of 4096 bytes or more, as a call on a whole path does.
   Pinned by `PlaceTests`.
@@ -482,7 +486,7 @@ holds that refusal, its one line, and no case, its floor 0, and a stage 1 that b
 measured then *(assumed: the gate on Windows, where Q1's "Floor per system" meets a runtime with no command line)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
-construct they do not read in one form (Q2 (a)). Stage 2, stage 1 built by itself, is not built here (Q4).
+construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only").
 
 ## The runtime
 
@@ -721,7 +725,8 @@ the program sets no other time, `DefaultBound` being the one definition of the 5
 item of a call on a socket that would block), until a deadline of the monotonic clock, after which the
 call fails with -4100, `TimedOut` with the number 0, as Rust's gives no error of the system. The deadline is set
 once the addresses are known, after the lookup of a name, which it does not bound, as Rust's `connect` leaves
-`getaddrinfo`, and holds over every address tried, one bound over the addresses of a name, whose cost is that a
+`getaddrinfo`, while the deadline of a `within` block or of a chain ends the lookup's wait, the lookup made on the pool of
+threads for blocking calls (`Lookup`, S10), and holds over every address tried, one bound over the addresses of a name, whose cost is that a
 first address that never answers spends the whole bound, and the later addresses are not tried (section 12). A stream `Connect`
 made and one `Accept` gave get `SO_RCVTIMEO` and `SO_SNDTIMEO` of 5 seconds, two calls of `setsockopt` for each
 stream; a listener gets neither, so that `Accept` waits without a bound until `SetAcceptTimeout` sets its `SO_RCVTIMEO`,
@@ -1899,7 +1904,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   puts in at 208 (`BlockingWaiter`), the descriptor is no socket the runtime made (`Mark`, `Socketed`), and `BlockingOffloads`
   says so: always inside a message, and for the top-level code where something else is left to run (a queued actor, a
   timer, a wait in the poller or on the pool, a restart's pause or a child's block), since otherwise nothing could run while it
-  waits, or where a `within` block stands, so that its deadline can end the wait. The job (`Handing`) is mapped with the call's bytes or its path at 64, the bytes copied in before a write and out after
+  waits, or where a `within` block stands, so that its deadline can end the wait, or where a cut call on the descriptor still
+  runs (`CutBefore`). The lookup of a name a `Connect` or a `Bind` makes is such a job too (`Lookup`, kind 5), whose list of
+  addresses a dropped job gives back. The job (`Handing`) is mapped with the call's bytes or its path at 96, the bytes copied in before a write and out after
   a read, so that a crash of the actor frees nothing a thread of the pool writes. The scheduler's side (`BlockingWaited`) arms
   the pool's `eventfd` in the poller, queues the job (`Submit`) and parks as a socket's wait does, its block holding -1 at 40 and
   the job at 48, counted in `polled`; a thread of the pool (`PoolThread`) makes the call with the code a thread with no waiter
@@ -1907,7 +1914,14 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `PoolDrain`): each job's wait ends with 1, or the job is given back where its actor fell (`Fall`, `JobDropped`, which closes
   the descriptor an opening gave). The wait parks to the deadline of a `within` block or of the message's chain
   (`WaitDeadline`), and a wait that deadline ends unhooks the job from its block, so that the pool's call runs on and its end
-  is dropped as a fall's is, and gives -4103 (`DeadlineCut`), which the emitted code raises as `call-timeout` (`WaitCut`). The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
+  is dropped as a fall's is, and gives -4103 (`DeadlineCut`), which the emitted code raises as `call-timeout` (`WaitCut`). A cut
+  read or write stands in the pool's list of cut calls (`CutListed`), and a call on its descriptor after it waits in its thread
+  of the pool for its end (`Behind`, `JobEnded`), a read taking the bytes the cut read took, so that a write lands after the
+  cut one (issue 39, the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"); a close takes the
+  descriptor's cut calls out of the list (`CutDropped`), and a job leaves the list or the scheduler's drop, whichever comes
+  second, gives it back (`Unlisted`, `JobDropped`). A wait for a child on the pool, where the system refuses `pidfd_open`,
+  waits with `WNOWAIT` and claims the reap (`ChildReaped`), and a cut claims it first, kills the child and reaps it on the
+  caller's thread (`ChildCut`), so that no kill reaches a number a reap freed and a `Wait()` after it gets the status. The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
   stack, and ends one that waited 10 seconds idle, Tokio's defaults, under a mutex and a condition of the C library; where the
   system refuses a thread and no thread of the pool runs, the process ends with `error: thread-refused (1)`. A child of a `fork`
   drops the pool (`Forked`), and the scheduler takes the event of the pool's `eventfd` only while that descriptor is the pool's
@@ -1919,7 +1933,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   until the first event or the bound, and the waits whose event did not come taken out again (`ManyUnwait`), at a fall too;
   the output is read on the actor's thread into its heap, and the last look of a bound is a `poll` of 0 milliseconds. The
   deadline of a `within` block or of the message's chain that comes first (`WaitDeadline`) ends the wait with -4103
-  (`DeadlineCut`): the child is killed and waited for, as at its bound, and the emitted code raises `call-timeout` at the
+  (`DeadlineCut`), where a look at each descriptor (`ReadyNow`) finds none ready, as a socket's wait looks: the child is killed and waited for, as at its bound, and the emitted code raises `call-timeout` at the
   call's line (`WaitCut`), the result of the run given to it through the call's last argument. A build
   for Windows hands nothing (S11), and its runtime's functions of the pool are stubs;
 - logging (P1 to P7 and P9), in a build for Linux: a program with a log call in one of its files reads
@@ -2538,7 +2552,7 @@ xor over 1e9 turns 46 ms (116 ms in a build with no deadline, 186 ms with the co
 1e8 turns of either take 22 ms, about 0.2 ns a turn (1082 ms with a read of the clock at each turn, about
 11 ns a turn). A call's wait, a call queued past
 its deadline, a sleep (`Slept`, which a statement's deadline cuts short) and every other wait the deadline cuts (`WaitCut`:
-a socket's, one on the pool, one for a child) raise through `TimedOut`, which
+a socket's, one on the pool, a name's lookup among them, one for a child) raise through `TimedOut`, which
 marks the statement's child stopped where the deadline that passed is the statement's own; the crash of
 that child carries the mark into the reply beside the crash (`StopMarked`, in `Fell` and `FallAnswering`),
 and the code around the block, where the statement written first that did not end has the mark, or was
@@ -2717,7 +2731,9 @@ of a record or at its end. `RunTests` runs the cases of a crash, its log line, i
 `ThreadsTests` the end of a crashed supervisor's children, a crash whose restart a long message of another worker does
 not hold back, an escalation and a `restart-limit` that reach the supervisor as signals, a loop that two actors close
 at once, which raises one `deadlock`, and a walk that meets an actor whose top activation ended after the line went on from
-it, which reads that activation once and tests it for null (`Along`). What is not built on worker threads, each a reading of the code that no run checks
+it, which reads that activation once and tests it for null (`Along`), the header it names staying mapped under the walking
+thread's epoch (`WorkerTurn`), a stack the pool takes back keeping its header mapped (`Give`) and one past the pool freed
+once every thread passed a turn (`Deferred`). What is not built on worker threads, each a reading of the code that no run checks
 (inferred): a timeout of a call while its callee copies the result leaks that result's heap; the reference that a `per
 node` lookup of the top-level code gives is read after its pin (`PerFind`); the offset that a test's `advance` adds to the
 clock (`ahead`) is a plain word that `Advance` writes while another worker reads it with no order; the walk with no lock reads

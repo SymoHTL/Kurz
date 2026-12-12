@@ -26,10 +26,10 @@ holding a file named by the one byte `0xFF` (`touch "$dir/$(printf '\377')"`; `l
 
 - Code that removes a tree it did not write itself, such as a place a program wrote into, removes it
   by the bytes of each name: `Place.Remove` reads a directory with `readdir` and removes with `unlink`
-  and `rmdir` on 64-bit Linux (since 2026-12-08), by descriptors since 2026-12-11, each directory
+  and `rmdir` on Linux on x86-64 and 64-bit Arm, the Linux hosts the compiler builds for (since 2026-12-08), by descriptors since 2026-12-11, each directory
   opened in its parent's with `O_NOFOLLOW` and each name removed with `unlinkat`, so that a directory a
   program swaps for a link meanwhile is not followed, on x86-64 and on 64-bit Arm, whose flags it
-  holds. Before that it passed over the failure silently (the
+  holds, read for Arm from the kernel's headers and run on no Arm host, since the job `compiler-arm` runs other tests. Before that it passed over the failure silently (the
   owner, 2026-10-29, "Silent"), and the place stayed for good, since no start could remove the name
   either.
 - A removal that still fails is passed over silently as before. A test on Linux that needs one to

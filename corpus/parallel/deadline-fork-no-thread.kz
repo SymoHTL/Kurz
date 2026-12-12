@@ -11,8 +11,8 @@
 // the handler of the signal of a timer of the kernel, and the parent keeps the thread of its timer (Z15). After a block that its
 // deadline stopped, each process prints what it holds: whether it has a thread beside its first, read from the count the system
 // gives in `/proc/self/status`; whether a handler stands for the signal 40, which the build takes for those timers, read by
-// `sigaction`; and whether the process has a timer of the kernel, read by `timer_getoverrun` of the timer 0, the first a process
-// makes, which fails where the process made none. The parent, which never arms such a timer, has the thread, no handler and no
+// `sigaction`; and whether the process has a timer of the kernel that sends that signal, read from the timers the kernel lists for
+// the process in `/proc/self/timers`. The parent, which never arms such a timer, has the thread, no handler and no
 // timer, after its block and at its end; the child has no thread, the handler and the timer, and its loop stopped at a turn, where
 // a loop whose flag nothing set would end by the clock after 3 seconds, a bound of this case and not of the language, and its line
 // would read `ran on`. The child's last block holds a statement that waits on a read of a socket no byte comes on, whose own bound is
@@ -29,7 +29,6 @@ extern "C" {
     long read(int fd, byte* bytes, long count)
     int close(int fd)
     int sigaction(int number, void* action, void* old)
-    int timer_getoverrun(void* timer)
 }
 
 // Whether the process has a thread beside its first: the count after `Threads:` in `/proc/self/status` is not 1. A file that
@@ -76,13 +75,28 @@ bool Handled() {
     return handled
 }
 
-// Whether the process has the timer 0 of the kernel, whose count of missed runs `timer_getoverrun` gives, or -1 where the process
-// has no such timer.
+// Whether the process has a timer of the kernel that sends the signal 40: a line `signal: 40/` among the lines the kernel writes for
+// each timer of the process in `/proc/self/timers`. A kernel that writes no such file, one built without `CONFIG_CHECKPOINT_RESTORE`,
+// gives `false` for the child, whose line then differs from the expected one.
 bool Timed() {
-    long first = 0
+    path = "/proc/self/timers\0"
     mut bool timed = false
     raw {
-        timed = timer_getoverrun(Ptr<void>(first)) >= 0
+        b = List<byte>.Allocate(8192)
+        fd = open(path.Pointer, 0)
+        if fd >= 0 {
+            got = read(fd, b, 8192)
+            close(fd)
+            mut long i = 0
+            while i + 10 < got {
+                // `signal: 40/`
+                if b[i] == 115 && b[i + 1] == 105 && b[i + 2] == 103 && b[i + 3] == 110 && b[i + 4] == 97 && b[i + 5] == 108 && b[i + 6] == 58 && b[i + 7] == 32 && b[i + 8] == 52 && b[i + 9] == 48 && b[i + 10] == 47 {
+                    timed = true
+                }
+
+                i = i + 1
+            }
+        }
     }
 
     return timed

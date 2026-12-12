@@ -59,6 +59,16 @@ while i < 3
 print(i)
 // the block of a `while` opens on the next line: the error stands at the line where the header ends (C1)
 ```
+Case: [control/brace-next-line-function.kz](../corpus/control/brace-next-line-function.kz)
+```kurz
+int Add(int a,
+    int b)
+{
+    return a + b
+}
+print(Add(1, 2))
+// the parameters run over two lines and the body opens on the line after them: the error stands at the first line of the signature (C1)
+```
 
 Case: [control/if.kz](../corpus/control/if.kz)
 ```kurz

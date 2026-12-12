@@ -69,7 +69,7 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
 - A run of the suite keeps on the disk only the programs of the tests that run at one moment. A build hands its
   IR to clang on its standard input and writes no `.ll` file (`Builder.Build`); a program's directory goes when the
   test that built it ends (`ProgramsEndWithTheirTestAttribute`), so a build kept across tests is made outside a test,
-  in a fixture's or a class's constructor; each class's `Toolchain` builds into a place of its own under `kurz-tests`
+  in a fixture's constructor or a static member, since xunit runs a class's constructor for each test; each class's `Toolchain` builds into a place of its own under `kurz-tests`
   in the temp path, on Linux `kurz-tests-` with the account's number and refused where another account owns it
   (`Place`), which `SIGTERM`, `SIGINT` and `SIGQUIT` remove, once the builds under way ended, before they end the
   run, and a new `Toolchain` removes the place a run killed outright left. On 2026-12-04 a full run kept every program to its
@@ -313,7 +313,8 @@ defines, which the `gates` job runs in. `compiler/` is the compiler's
 directory, the one directory the tree gate's allowlist was widened by for it: there it admits
 `.cs`, `.csproj`, `.sln`, `.props`, `.targets`, `.json`, `.md` and `.editorconfig` files outside
 `bin/`, `obj/` and dot-directories, plus `compiler/NuGet.config` by name and the `.kz` files of the
-compiler written in Kurz in `compiler/kz/` (the owner, 2026-12-03, issue 763), and C# sources and
+compiler written in Kurz under `compiler/` (the owner, 2026-12-03, issue 763, "Under compiler/"), in
+`compiler/kz/` *(assumed: the directory)*, and C# sources and
 project files nowhere else (since pull
 request 29 retired the design-phase rule, after the owner said build on 2026-10-09). It holds the
 library `Kurz.Compiler` (`Text/` reads a source file, `Syntax/` lexes and parses it, `Semantics/`

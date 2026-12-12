@@ -1419,9 +1419,11 @@ function, since a function's signature is checked from its text in every case (T
 function, as C# and Rust let it; the cost is that a generic function cannot reuse a top-level name). The parameter
 stands for the rest of the function, so a read of its name in the body reports nothing more, and `redeclared` at the
 parameter is the one error (E1). A name a use at the top level of a file declares (J17) is no top-level variable, by its
-kind: an immutable value every function reads, which nothing assigns, so no read of it in a function or an actor is `unknown-name`, and a
+kind: an immutable value every function reads, which nothing assigns, so no read of it in a function or an actor is `unknown-name` at that read, and a
 declaration of its name in a function is `redeclared`, as a top-level variable reserves its name (§9, the owner,
-2026-12-04, issue 713, comment 7406714338, Q40 and Q42).
+2026-12-04, issue 713, comment 7406714338, Q40 and Q42); a use whose code calls a function that reads a name made by
+code not made where the call runs is `unknown-name` at the use (J17; §9, the owner, 2026-12-09, pull request 747, comment
+7543424866, Q-b, "Build-time refusal").
 
 Case: [functions/top-level-function-reads-no-variable.kz](../corpus/functions/top-level-function-reads-no-variable.kz)
 ```kurz

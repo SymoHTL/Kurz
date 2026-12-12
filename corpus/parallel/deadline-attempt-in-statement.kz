@@ -1,0 +1,43 @@
+// expect: output
+// | inner CallTimeout 17
+// | 3
+// | after
+// rules: Z15
+
+// a read with no bound of its own, in the block of an `attempt` that is a statement of a `parallel` block under `within 50ms`,
+// ends at the deadline: the cut raises `call-timeout` at the read's line to that `attempt`, which takes it as a crash, so that its
+// `else` gives 1 and the statement goes on; the block gives its statements' values and raises nothing, and the code after the
+// `within` block runs. A read the deadline did not cut would wait without end
+void | IoError Waiting() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(null)
+    mut buffer = Bytes()
+    n = server.Read(mut buffer, 1)
+    print("read {n}")
+    client.Write("x".Bytes)
+}
+
+within 50ms {
+    parallel {
+        a = attempt {
+            Waiting() else {
+                IoError e => print("read: {e.Kind}")
+            }
+
+            return 0
+        } else {
+            Crashed c => {
+                print("inner {c.Reason.Kind} {c.Place.Line}")
+                1
+            }
+        }
+
+        b = 2
+    }
+
+    print(a + b)
+}
+
+print("after")

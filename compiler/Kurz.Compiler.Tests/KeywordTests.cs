@@ -1549,7 +1549,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         const string Push = "keyword push <name c> {\n    print(c.Count)\n    c.Add(1)\n}\n\n";
         var error = Assert.Single(Compile(Push + "mut xs = [7]\npush xs\nmut ys = [8]\npush ys\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal(("syntax", 3), (error.Id, error.Line));
-        Assert.Equal("the template of `push` changes `c`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: `Add` changes the list it is called on, as the use of `push` at line 7 shows (J7, M5)", error.Message);
+        Assert.Contains("`Add` changes the list it is called on, as the use of `push` at line 7 shows", error.Message, StringComparison.Ordinal);
 
         // the cost the answer names: a template no use of which shows the call stays unreported
         Assert.DoesNotContain(Compile(Push + "mut xs = [7]\nprint(xs)\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
@@ -1798,8 +1798,11 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // the owner, 2026-12-04, issue 39, comment 7406616704, Q11 of the product pass, comment 7394845821, "`syntax` at each use whose
         // value is used"); a use written in another keyword's template, at its line there, once, at that template's declaration, whether
         // or not the file uses that keyword, and a `loop` with no `break` at all among such loops (assumed: the build's reading); a use as
-        // an expression of a keyword with `into` whose template ends in a `loop`, with breaks that give values or none, is `keyword-entry`
-        // at the use and reports nothing more (E1; assumed: the build's reading)
+        // an expression of a keyword with `into` whose template ends in a `loop` whose breaks give values is `keyword-entry` beside
+        // `keyword-entry-value`, each at its line (B2, comment 7372015498, "Entry-value at use", and comment 7348389166, "Both, each at its
+        // line", by the instruction of comment 7543506745 for Q11 of the product pass of comment 7631800525), and one whose `loop` gives no
+        // value at its breaks, a `loop` inside it whose breaks give values among them, is `keyword-entry` alone (E1; assumed: the build's
+        // reading)
         const string spin = "keyword spin <int n> {\n    loop {\n        print(n)\n        break\n    }\n}\n\n";
         Assert.Equal([("syntax", 8), ("syntax", 9)], Errors(spin + "x = spin 3\ny = spin 4\nprint(x)\nprint(y)\n"));
         Assert.Empty(Errors(spin + "spin 3\n"));
@@ -1813,7 +1816,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal([("syntax", 10)], Errors(into + "spin 3\n\nprint(nums.Count)\n"));
         Assert.Equal([("keyword-entry", 10)], Errors(into + "x = spin 3\n\nprint(nums.Count)\n"));
         Assert.Empty(Errors(into + "print(nums.Count)\n"));
-        Assert.Equal([("keyword-entry", 9)], Errors("keyword spin <int n> into nums {\n    loop {\n        break n\n    }\n}\n\nList<int> nums\n\nx = spin 3\n\nprint(nums.Count)\n"));
+        Assert.Equal([("keyword-entry", 9), ("keyword-entry-value", 9)], Errors("keyword spin <int n> into nums {\n    loop {\n        break n\n    }\n}\n\nList<int> nums\n\nx = spin 3\n\nprint(nums.Count)\n"));
+        Assert.Equal([("keyword-entry", 13)], Errors("keyword spin <int n> into nums {\n    loop {\n        y = loop {\n            break n\n        }\n        print(y)\n        break\n    }\n}\n\nList<int> nums\n\nx = spin 3\n\nprint(nums.Count)\n"));
 
         List<(string, int)> Errors(string program) =>
             [.. Compile(program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line))];
@@ -2032,6 +2036,8 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword many <name n> {\n    n = [1, 2]\n}\n\nmany users\nprint(users.Count)\n", "not supported", 5, "a name a use of `many` declares at the top level, `users`, of type `List<int>`: the checker reads one of a number, a `bool`, a `char`, a `string`, a time or a value of an enum, which a constant gives (J17, K18)")]
     [InlineData(Table + "x = 3\ntable users from x\nprint(users)\nprint(x)\n", "unknown-name", 6, "a use of `table` whose code reads `x`, a variable of the top-level code, which holds no value where the build makes the names a use declares, before any top-level code runs (J17, Q41)")]
     [InlineData("keyword table <name n> <block body> {\n    n = 1\n    body\n}\n\nx = 3\ntable users {\n    print(x)\n}\nprint(users)\nprint(x)\n", "unknown-name", 7, "a use of `table` whose code reads `x`, a variable of the top-level code, which holds no value where the build makes the names a use declares, before any top-level code runs (J17, Q41)")]
+    [InlineData("keyword table <name n> <block body> {\n    n = 1\n    body\n}\n\nx = 3\ntable users {\n    c = 1\n    if c > 0 {\n        x = 2\n        print(x)\n    } else {\n        print(x)\n    }\n}\nprint(users)\nprint(x)\n", "unknown-name", 7, "a use of `table` whose code reads `x`, a variable of the top-level code, which holds no value where the build makes the names a use declares, before any top-level code runs (J17, Q41)")]
+    [InlineData("keyword table <name n> <block body> {\n    n = 1\n    body\n}\n\nx = 3\ntable users {\n    for x in [1] {\n        print(x)\n    }\n    print(x)\n}\nprint(users)\nprint(x)\n", "unknown-name", 7, "a use of `table` whose code reads `x`, a variable of the top-level code, which holds no value where the build makes the names a use declares, before any top-level code runs (J17, Q41)")]
     [InlineData(Table + "table users from admins\ntable admins from 1\nprint(users)\n", "unknown-name", 5, "a use of `table` whose code reads `admins`, which the use of `table` at line 6 declares, before the build makes it (J17, Q41)")]
     [InlineData("keyword table <name n> from <int start> {\n    mut int n = start\n}\n\ntable users from 1\nprint(users)\n", "syntax", 2, "the template of `table` declares the name slot `n` with `mut`, and the name a use at the top level declares by it is immutable: declare it without `mut` (J17, Q40)")]
     [InlineData("keyword table <int start> [named <name n>] {\n    int n = start\n}\n\ntable 1 named users\nprint(users)\n", "syntax", 1, "the template of `table` declares `n`, a name slot of an optional part, and a use that leaves the part out would declare no name: take the slot out of the optional part (J17)")]
@@ -2058,15 +2064,17 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // the owner's answers of 2026-12-04 (issue 713, comment 7406714338): the place (Q44), a clash (Q42; assumed: Q45 of comment
         // 7399823155), an assignment, a declaration and a `mut` argument of the name (Q40, Q42), a call of its value (F11), a type a declared
         // name does not hold (Q40), code of the use that reads a variable of the top-level code, in a slot's value or in its block, or a name
-        // made after it, `unknown-name` (Q58; assumed: the ids of Q56 to Q58), a template that declares its slot with `mut`, in an optional
-        // part or in a group, `syntax` (Q56, Q57), and `move` of the name, a text of its own (Q62); and what this build says `not supported`
+        // made after it, `unknown-name` (Q58; assumed: the ids of Q56 to Q58), a template with no block slot (Q-d (a)) that declares its
+        // slot with `mut`, in an optional part or in a group, `syntax` (Q56, Q57), and `move` of the name, a text of its own (Q62); and what this build says `not supported`
         // to: a `string` that needs code at run time and a type it does not hold, limits of this build, and a template with `into` that
         // declares a name slot, a limit of this build; a name a template uses and does not declare reads a function or a type alone (J7,
         // Q26 (a), and Q61). The last rows: a name of the template that no name slot gives, which a function does not read (Q39); a name of
         // an interface's type, refused by its type whichever class the value is, and one no class stands behind (Q40); a type slot given a
         // class, which a declaring template reads as every template reads its type slots (the owner's instruction, issue 39, comment
         // 7543506745, for Q1 (a) of comment 7531555680); a use whose code reads the name it declares before the statement that declares it
-        // (Q58); a parameter's default and a `static` field's value that read a name made by code, each with the id a value that is no
+        // (Q58), and one whose code reads a variable of the top-level code beside a declaration of its name in a sibling scope, the other
+        // branch of an `if` or a `for` loop's body, which is no scope of the read (Q58); a parameter's default and a `static` field's
+        // value that read a name made by code, each with the id a value that is no
         // constant has there (assumed: the build's reading of Q59); a case no arm lists in the making code, at its line in the template
         // (assumed: the build's reading of Q63); a call of the making code that reads a name not made where it runs, through a second
         // function and from a block slot too (the owner, 2026-12-09, comment 7543424866 of pull request 747, Q-b, "Build-time refusal";

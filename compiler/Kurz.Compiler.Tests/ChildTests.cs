@@ -586,6 +586,73 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
     }
 
+    [Theory]
+    [InlineData("child = Command.New(\"sleep\").Arg(\"20\").Spawn()\n    within 20ms {\n        child.Wait()\n    }", 5, "child-cut-wait-no-pidfd")]
+    [InlineData("within 20ms {\n        Command.New(\"sleep\").Arg(\"20\").Status()\n    }", 4, "child-cut-status-no-pidfd")]
+    public void A_wait_on_the_pool_that_a_deadline_cuts_kills_and_reaps_its_child_on_the_calling_thread(string body, int line, string name)
+    {
+        // S10, S20 (issue 39, comment 7635109698, 40, 41 and 43): where the system refuses `pidfd_open`, a wait for a child with no bound
+        // of its own goes to the pool of threads for blocking calls, a `Wait()` and a `Status()` alike, and the deadline of a `within`
+        // block cuts it; the call that waited claims the reap before the pool's job (`ChildCut`), kills the child and reaps it on its
+        // own thread, while the job's `waitid` leaves the child unreaped, so that no kill reaches a number a reap freed. The run ends at
+        // the deadline with `call-timeout` at the call's line, well before the child's 20 seconds, the build counted in: a cut that left
+        // the child running would hold the run to them, since the reap the call makes waits for the child's end
+        var text = $$"""
+            void | IoError | ExitError Main() {
+                print("running")
+                {{body}}
+            }
+
+            Main() else {
+                IoError e => print(e)
+                ExitError e => print(e)
+            }
+
+            """;
+        var refused = ListTests.Edited(
+            ("runtime/linux/linux.kz", "process = int(syscall(434, long(state[0]), long(0)))", "process = int(syscall(-1, long(state[0]), long(0)))"),
+            ("runtime/linux/linux.kz", "process = int(syscall(434, long(pid), long(0)))", "process = int(syscall(-1, long(pid), long(0)))"));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        if (Ran(text, name, runtime: refused) is { } ran)
+        {
+            clock.Stop();
+            Assert.Equal((1, $"error: call-timeout at program.kz:{line}\n"), (ran.Code, ran.Error));
+            Assert.Equal(["running"], ran.Output);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15), $"the build and the run took {clock.Elapsed}");
+        }
+    }
+
+    [Fact]
+    public void A_wait_for_a_childs_output_whose_descriptors_are_ready_when_the_deadline_passed_gives_the_output()
+    {
+        // S20, U38 (issue 39, comment 7635109698, 38): `ManyWaited`, the wait of `Drive` on a child's pipes, looks at each descriptor
+        // before it gives the cut, as `SocketWaited` does, so that a descriptor ready when the deadline passed is the call's (the
+        // assumed clause of U38). A runtime that sleeps 300 milliseconds at the start of each such wait lets the deadline of 100
+        // milliseconds pass while the child's output and its end are ready: the call gives the output. A wait that gave the cut with
+        // no look would kill the child and raise `call-timeout`
+        const string text = """
+            void | IoError | ExitError | InvalidUtf8 Main() {
+                within 100ms {
+                    out = Command.New("sh").Args(["-c", "printf done"]).Output()
+                    print(string.FromUtf8(out.Stdout))
+                }
+            }
+
+            Main() else {
+                IoError e => print(e)
+                ExitError e => print(e)
+                InvalidUtf8 e => print(e)
+            }
+
+            """;
+        var late = ListTests.Edited(("runtime/common/runtime.kz", "    long cut = WaitDeadline()\n    bool cutting = cut < deadline", "    sys.Sleep(300000000)\n    long cut = WaitDeadline()\n    bool cutting = cut < deadline"));
+        if (Ran(text, "child-output-ready-at-cut", runtime: late) is { } ran)
+        {
+            Assert.Equal((0, ""), (ran.Code, ran.Error));
+            Assert.Equal(["done"], ran.Output);
+        }
+    }
+
     /// <summary>A line of a program that fills <c>big</c>, a <c>mut</c> variable of <c>Bytes</c>, with a MiB of <c>x</c>, more than a pipe holds.</summary>
     private const string Big = """
                 mut big = Bytes()

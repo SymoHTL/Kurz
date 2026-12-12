@@ -42,7 +42,7 @@ written, and a file removed before the kernel writes it out, which the process's
   directory is `kurz-tests-` with the number of the account, which a toolchain makes readable by the
   account alone and refuses where another account owns it or a link stands in its name (since
   2026-12-11).
-- `Place` removes a place on 64-bit Linux by the bytes of each name, walking by descriptors since
+- `Place` removes a place on Linux on x86-64 and 64-bit Arm, the Linux hosts the compiler builds for, by the bytes of each name, walking by descriptors since
   2026-12-11, and takes the lock file only
   once it read the place and found nothing else in it. A test of the calls on processes gives a
   link a name that is no UTF-8, which .NET's own removal cannot take
@@ -91,7 +91,8 @@ not measured.
 
 - A test builds a program through `Toolchain.Build`, so that its directory goes with the test; a
   file it writes beside it goes into the build's directory. A build kept across tests is made outside
-  a test, in a fixture's or a class's constructor: one a test makes, the first build of a cache that
+  a test, in a fixture's constructor or a static member, since xunit makes an instance of a test class for
+  each test and so runs a class's constructor before each: one a test makes, the first build of a cache that
   the first test to ask for it makes among them, goes when that test ends. A file a test writes into
   `Toolchain.Directory` itself stays to its class's end, as the IR texts do that `EmitterTests`,
   `ListTests` and `ThreadsTests` write for their own reads.
@@ -104,4 +105,6 @@ The gate is `compiler-tests`: `ToolchainTests` holds a build's directory free of
 directory gone at its test's end, a left place removed by a new toolchain and a living one kept, the
 directory of the places the account's own, and a removal that waits for a build under way, and
 `PlaceTests` holds the removal of a name that is no UTF-8 and of a directory swapped for a link
-meanwhile. No test sends a signal to a run: the table under "Stopped runs" is what shows the handler.
+meanwhile. No test sends a signal to a run: the table under "Stopped runs", of runs at d75f14a and 9b6019f, before the
+handler waited for builds under way and before the place took the account's number, shows how the signals end a
+run, and the wait for a build under way is held by `ToolchainTests` calling `Stop`.

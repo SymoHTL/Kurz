@@ -1592,9 +1592,14 @@ no bound among them: the call raises `call-timeout` at its line and gives no `Io
 no address after it, and a read makes no call of the system after the wait, so that it stores nothing in
 the buffer and its bytes stay in the socket for a read after it (§6, §12, the owner, 2026-12-11, issue 750,
 comment 7615190478, "Ends at deadline (Recommended)", and comment 7624109333, Q1, "call-timeout, stopped",
-Q2, "Every within", and Q4, "Stay in the socket", as a `CancellationToken` ends a pending read in C# and
-Rust's cancel-safe read leaves the bytes) *(assumed in §6: a descriptor ready when the deadline passes is
-the call's, as at the socket's own bound)*.
+Q2, "Every within", and Q4, "Stay in the socket", as a `CancellationToken` ends a pending
+`Socket.ReceiveAsync` in C# on .NET 5 and since, and Rust's cancel-safe read leaves the bytes) *(assumed in
+§6: a descriptor ready when the deadline passes is the call's, as at the socket's own bound)*. A write the
+deadline cuts gives no count, the bytes it wrote before its wait sent, and a `Connect` the deadline cuts
+closes its socket *(assumed in §12: as built, taken at its lean by the instruction of comment 7543506745
+through the reading of issue 39, comment 7635109698, 16)*. The lookup of a name that a `Connect` or a
+`Bind` makes runs on the pool of threads for blocking calls (S10), so that the deadline ends its wait too,
+the lookup running on (§6, §12, Q2 and Q3 of comment 7624109333).
 
 `s.ShutdownWrite()` ends a stream's writes and keeps its reads, as Rust's
 `TcpStream::shutdown(Shutdown::Write)` ends them: the peer's read then gives 0, the end of its stream
@@ -1970,10 +1975,21 @@ whichever comes first, each with its job's result where a thread of the parent's
 before the `fork`, its result stored, and otherwise, a job still running or not taken by a thread among them, with `Other` and the number 125, `ECANCELED`, and the child's first
 call handed after them makes a pool of its own (§12, assumed there). A wait on the pool of threads under a `within`
 block or a message's chain deadline (U37, U38) ends at that deadline where the call has not ended, a call with no bound of
-its own among them: the code returns, raising `call-timeout` at the call's line, while the pool's thread runs the call on
-and its result is dropped, the descriptor an opening gave closed, as a crash of the actor drops it (§6, the owner,
+its own among them, a name's lookup (S9) too: the code returns, raising `call-timeout` at the call's line, while the
+pool's thread runs the call on and its result is dropped (§6, the owner,
 2026-12-11, issue 750, comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within", and Q3, "Return; kill the
-child", as Rust's `spawn_blocking` runs on); the top-level code under such a block hands its calls to the pool, as an actor
+child", as Rust's `spawn_blocking` runs on), the descriptor an opening gave closed, as a crash of the actor drops it
+*(assumed in §12: the rule issue 661 took for a job whose actor fell, comment 7182792402, Q3, kept as built, comment
+7189038013)*. A cut call holds its thread of the pool to the call's end, the pool starting a thread while fewer than 512 run
+and queueing a job past them, and a cut wait for a child costs a kill and a reap (§6). A call on a descriptor the pool
+serves, made while a call on the same descriptor that a deadline cut runs on in the pool, waits for that call's end: a read
+gets the bytes the cut read took, and a write lands after the cut write, so that the result dropped is the cut call's alone
+(§6, the owner, 2026-12-12, issue 39, comment 7638651835, "Wait for the cut call (Recommended)", against "Keep as built,
+document it", as Tokio's `File` keeps its operation in flight, not checked at source); the cost is a word for each cut call,
+a check at each call on the pool, and a cut call that never ends, a FIFO's open or read with no writer, holding the call
+after it *(assumed in §6: the cut calls in one list of the pool, a call the scheduler makes on its own thread handed to the
+pool where a cut call on its descriptor stands, a read taking as many of the cut read's bytes as it asks for, and a close
+taking the descriptor's cut calls out of the list)*; the top-level code under such a block hands its calls to the pool, as an actor
 does, so that its wait can end at the deadline (§6, the owner, 2026-12-11, issue 762, comment 7628822743, "Hop under within").
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
@@ -4729,10 +4745,16 @@ kind and number). A wait on a spawned child under a bound kills no child: it giv
 read or write, no kill at the bound after a `WaitWithOutput()` whose read failed, and a refused `pidfd_open`)* A wait for a
 child under a `within` block or a message's chain deadline (U37, U38) ends at that deadline where it comes before the bound,
 a run with no bound among them: under `Output()`, `Status()`, `Wait()` and `WaitWithOutput()` the child is killed and waited
-for, as at the bound, and the call raises `call-timeout` at its line, never an `IoError`, so that nothing the code started
-outlives it (§6, the owner, 2026-12-11, issue 750, comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within",
-and Q3, "Return; kill the child", as Go's `exec.CommandContext` kills it) *(assumed in §6: the killed child's status kept
-for a `Wait()` of a spawned child after the kill)*.
+for, as at the bound, and the call raises `call-timeout` at its line, never an `IoError` (§6, the owner, 2026-12-11, issue
+750, comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within", and Q3, "Return; kill the child", as Go's
+`exec.CommandContext` kills it), the kill reaching the child the cut wait was for alone, so that a child the code did not
+wait for and the processes a killed child started outlive the cut *(assumed in §6: the killed child's status kept for a
+`Wait()` of a spawned child after the kill)*. Where the system refuses `pidfd_open` to a wait with no bound of its own, which
+then waits on the pool of threads for blocking calls (S10), the deadline cuts that wait too: the call that waited kills the
+child and reaps it on its own thread, the pool's wait leaving the child unreaped and the reap made by whichever of the
+call and the pool claims it first, so that no kill reaches a number a reap freed for another process, and the status the reap gives is the child's for a
+`Wait()` after it, as where `pidfd_open` serves *(assumed in §6: as built, taken at its lean by the instruction of comment
+7543506745 through the reading of issue 39, comment 7635109698, 22, 40, 41 and 43)*.
 
 Case: [system/command-timeout.kz](../corpus/system/command-timeout.kz)
 ```kurz
@@ -5060,7 +5082,9 @@ print("after")
 
 Case: [actors/sleep-within.kz](../corpus/actors/sleep-within.kz)
 ```kurz
-// a call's bound counts the time its callee sleeps, and ends that sleep, the deadline of its chain, the crash of the callee
+// a call's bound counts the time its callee sleeps: the second call raises `call-timeout` in the caller at the end of its 20 ms,
+// long before the callee's 200 ms sleep; the deadline of the callee's chain ends that sleep and crashes the callee, whose crash
+// line the runner leaves out (E3), so that this case does not show that end
 actor Napper {
     pub int Nap(duration d) {
         Environment.Sleep(d)

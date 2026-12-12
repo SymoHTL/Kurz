@@ -517,6 +517,11 @@ bool IsRefused(string word) => match word {
 
 string Cut(Bytes source, int from, int to) => string.FromUtf8Lossy(source[from..<to])
 
+// The tokens of the file: the line's end, which ends a statement (L2); a comment, `//` to the end of its line, skipped (L3); a
+// number literal in decimal digits (L11), whose suffix, prefix and fraction are `not supported`, as is a literal of more than 18
+// digits or with a leading zero, a limit of this compiler's own; a name of ASCII letters, digits and `_` (L9), one that starts
+// with `_` not read; a word of the subset or one this compiler refuses (IsKeyword, IsRefused); a string literal (LexString); and
+// a sign (LexSign).
 List<Token> | Fail Lex(Bytes source) {
     n = source.Count
     mut tokens = List<Token>()
@@ -640,6 +645,10 @@ int Escaped(Bytes source, int at) {
     return i - at - 1
 }
 
+// The sign at `at`: `;`, which ends no statement (L5); the parentheses and the comma of a call and of parameters (F1); the braces
+// of a block (C1); the operators `+ - * / %`, `== != < <= > >=` and `&& || !` (T18); the `=` of a declaration or an assignment
+// (V1, V8); the `=>` of a function's body (F2); and the ranges `..` and `..<` (C8). The wrapping operators (T12), the shifts
+// (T22), a compound assignment and every other sign are `not supported`.
 string | Fail LexSign(Bytes source, int at, int line) {
     n = source.Count
     c = source[at]
@@ -873,6 +882,13 @@ void | Fail EndStatement(Cursor c) {
     return Unsupported(t.Line, "{Describe(t)} after a statement on its line")
 }
 
+// A function's declaration: its result type, `void` among them (F4), its name and its parameters, each with its type first
+// (F1), inside whose parentheses a line's end ends nothing (L4); then its body, a block (F3), or `=>` and an expression (F2),
+// for a `void` function a call. A body that does not open on the line where the parameters end is `braces-required` at the
+// first line of the signature, the line of its result type, as C1 states for a function outside a type body and as the C#
+// checker gives it (probed: for `int F(int a,` and `int b)` on the line after it, with the `{` on the line after that, both
+// compilers give line 1), unlike the line where the header ends, which ParseBlockAfter gives the other constructs; the case
+// `control/brace-next-line-function.kz` holds it.
 Function | Fail ParseFunction(Cursor c) {
     typeToken = Take(c)
     name = Take(c)
@@ -950,6 +966,10 @@ Stmt CallStatement(Call call) {
     return Run(call.Line, call)
 }
 
+// A statement of a block (F3) or of the top-level code (F5): `if` (ParseIf); `while`, its condition and its block (C5); `for`
+// (ParseFor); `break` and `continue` (C7); `return`, bare or with a value (F3, F4); a declaration (ParseDeclare); `print` with
+// one argument (A1); `name = value`; and a call of a function of the file, which may stand before its declaration (F6). No
+// rule states the form of a call, `name(arguments)`, which F1's case and F6's write.
 Stmt | Fail ParseStatement(Cursor c) {
     t = Peek(c)
     if IsSign(t, ";") {
@@ -1020,6 +1040,8 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     after = PeekAt(c, 1)
     if IsSign(after, "=") {
+        // V1, V7, V8: `name = value` assigns a variable of the name in sight and declares one where none is; the value may stand
+        // on the line after the `=`, which L4 counts as a binary operator, a reading the record marks assumed
         Take(c)
         Take(c)
         SkipNewlines(c)
@@ -1036,6 +1058,8 @@ Stmt | Fail ParseStatement(Cursor c) {
     return Unexpected(after)
 }
 
+// A declaration with `mut` (V2), a written type (V3) or both, `mut` first (V4), each of which declares (V9), and `=` with its
+// value (V11), which may stand on the line after the `=` (L4).
 Stmt | Fail ParseDeclare(Cursor c) {
     first = Take(c)
     mut isMut = false
@@ -1064,6 +1088,7 @@ Stmt | Fail ParseDeclare(Cursor c) {
     return Declare(first.Line, isMut, kind, name.Text, value)
 }
 
+// `if`, its condition and its block (C1), and `else` or `else if` after the closing brace on its line (C2).
 Stmt | Fail ParseIf(Cursor c) {
     word = Take(c)
     condition = ParseExpr(c)
@@ -1084,6 +1109,8 @@ Stmt | Fail ParseIf(Cursor c) {
     return If(word.Line, condition, then, other)
 }
 
+// `for name in` over a range, `a..b` or `a..<b` (C6, C8), whose end may stand on the line after the `..` or `..<` (L4), and its
+// block; a `for` over another value is `not supported`.
 Stmt | Fail ParseFor(Cursor c) {
     word = Take(c)
     name = Take(c)
@@ -1153,6 +1180,7 @@ Block | Fail ParseBlockBody(Cursor c) {
     return Block(items)
 }
 
+// The arguments of a call, between its parentheses, inside which a line's end ends nothing (L4).
 List<Expr> | Fail ParseArguments(Cursor c) {
     Take(c)
     mut arguments = List<Expr>()
@@ -1255,6 +1283,8 @@ Expr | Fail ParseMultiplicative(Cursor c) {
     return left
 }
 
+// The unary `!` (T18) and `-`; no rule states the unary `-` on its own: T18 gives `-` the meaning it has in C#, and T28 names a
+// unary `-` for the types narrower than `int`.
 Expr | Fail ParseUnary(Cursor c) {
     t = Peek(c)
     if IsSign(t, "-") || IsSign(t, "!") {
@@ -1266,6 +1296,9 @@ Expr | Fail ParseUnary(Cursor c) {
     return ParsePrimary(c)
 }
 
+// A number literal (L11), a string literal (L7), `true` or `false` (L8); an expression in parentheses, which is an expression
+// like any other (C1), with the precedence of C# (T18), and inside which a line's end ends nothing (L4); a name of a variable
+// in sight (L9, V10); and a call of a function, which may stand before its declaration (F6).
 Expr | Fail ParsePrimary(Cursor c) {
     t = Take(c)
     if t.Kind == Tk.Number {
@@ -1308,6 +1341,10 @@ Expr | Fail ParsePrimary(Cursor c) {
     return Unexpected(t)
 }
 
+// The value of a number literal's text, read digit by digit with no check of a bound or of a byte: it rests on the lexer's
+// guards (Lex), which say `not supported` to a literal of more than 18 digits, to one with a leading zero, and to one with a
+// suffix, a prefix or a fraction before this reads the token, so that the text is 1 to 18 decimal digits, whose value a `long`
+// holds.
 long Digits(string text) {
     mut long value = 0
     for b in text.Bytes {
@@ -1588,7 +1625,10 @@ int FindFunction(Emit e, string id) {
     return -1
 }
 
-// A name this compiler declares a variable by: not a function's, and not one that starts with a capital, which may name a type.
+// A name this compiler declares a variable, a parameter or a loop's variable by: not a function's, not one that starts with a
+// capital, which may name a type, and not one of the names every file sees, which the runtime's IR names (`rt.Names`; V9, W1),
+// where the C# compiler gives an error of its own: a lowercase name of that line, which no word of IsRefused holds, is `not
+// supported` here too.
 void | Fail NameAllowed(Emit e, string id, int line) {
     if FindFunction(e, id) >= 0 {
         return Unsupported(line, "a variable named as a function")
@@ -1596,6 +1636,10 @@ void | Fail NameAllowed(Emit e, string id, int line) {
 
     if !IsLower(id.Bytes[0]) {
         return Unsupported(line, "a variable whose name starts with a capital")
+    }
+
+    if Has(e.Rt.Names, id) {
+        return Unsupported(line, "a variable named as a name every file sees")
     }
 }
 
@@ -2416,9 +2460,12 @@ Value Divide(Emit e, bool quotient, Value l, Value r, string type, int line) {
 
 // What `stage1 check` says of a program: `ok`, or the line and the id of its failure, `not supported` for a construct it does
 // not read.
-string Verdict(string text) {
+string Verdict(string text) => VerdictOn(text, Unbuilt())
+
+// What `stage1 check` says of a program on the runtime given.
+string VerdictOn(string text, Runtime rt) {
     mut verdict = "ok"
-    match Compile("t.kz", text.Bytes, false, Unbuilt()) {
+    match Compile("t.kz", text.Bytes, false, rt) {
         Bytes ir => verdict = "ok {ir.Count > 0}"
         Fail f => {
             if f.Id == "" {
@@ -2462,6 +2509,17 @@ test "a function named as a name every file sees is redeclared" {
         }
         Fail f => check(f.Text == "")
     }
+}
+
+test "a variable, a parameter and a loop's variable named as a name every file sees are not supported" {
+    mut names = List<string>()
+    names.Add("gauge")
+    rt = Runtime("check", "", "", names, "@print", "@text", "@raise", "@same", "@release", List<string>(), -1, 0, Bytes())
+    check(VerdictOn("gauge = 1\nprint(gauge)\n", rt) == "1 not supported")
+    check(VerdictOn("mut gauge = 1\ngauge = 2\nprint(gauge)\n", rt) == "1 not supported")
+    check(VerdictOn("print(F(1))\nint F(int gauge) => gauge\n", rt) == "2 not supported")
+    check(VerdictOn("for gauge in 0..<2 \{\n    print(gauge)\n}\n", rt) == "1 not supported")
+    check(VerdictOn("gauges = 1\nprint(gauges)\n", rt) == "ok true")
 }
 
 test "a block opens on the line of its header" {

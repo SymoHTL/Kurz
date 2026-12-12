@@ -392,12 +392,14 @@ public sealed class CommandTests : IDisposable
     public void Runtime_ir_writes_the_module_of_the_runtime_without_kz_main_after_the_lines_of_its_build_its_clang_its_options_and_the_names_every_file_sees(bool release)
     {
         // section 2 (issue 763): the module a build emits, without the function the compiler written in Kurz writes, which `main` calls
+        // in this process, with a search of the test's own, so that the `; clang:` line is held to the path that search found and not
+        // to the path of a search the command also runs
         var path = Path.Combine(root, "rt.ll");
-        Assert.Equal((0, "", ""), release ? Kurz("runtime-ir", "--release", "-o", path) : Kurz("runtime-ir", "-o", path));
+        var (find, clang) = Found();
+        Assert.Equal((0, "", ""), release ? Run(find, "runtime-ir", "--release", "-o", path) : Run(find, "runtime-ir", "-o", path));
         var lines = File.ReadAllLines(path);
         Assert.Equal(release ? "; build: release" : "; build: test", lines[0]);
-        Assert.StartsWith("; clang: ", lines[1], StringComparison.Ordinal);
-        Assert.Equal(Clang.Find().Found?.Path, lines[1]["; clang: ".Length..]);
+        Assert.Equal($"; clang: {clang}", lines[1]);
         Assert.StartsWith(release ? "; options: -O2 -mllvm -align-all-functions=6 -falign-loops=64" : "; options: -O0 -g", lines[2], StringComparison.Ordinal);
         Assert.Equal(OperatingSystem.IsLinux(), lines[2].EndsWith(" -lm", StringComparison.Ordinal));
         // V9, W1: the names every file sees, a type of the prelude, a built-in name and a built-in type among them, each of which the
@@ -507,10 +509,9 @@ public sealed class CommandTests : IDisposable
     }
 
     /// <summary>
-    /// Holds what <c>--timings</c> wrote to the bounds its rule fixes (section 2): a line for each of the seven phases in their order and a
-    /// line of the total, each a time in milliseconds with one decimal and no sign, so at least 0, the total the sum of the seven as
-    /// written. No upper bound of the wall's time: no rule fixes one
-    /// (knowledge/an-upper-bound-of-wall-clock-time-belongs-in-a-test.md).
+    /// Holds what <c>--timings</c> wrote (section 2): a line for each of the seven phases in their order and a line of the total, each a
+    /// time in milliseconds with one decimal and no sign, so at least 0, the total the sum of the seven as written: the shape, the minimum
+    /// and the sum. No rule fixes the time of a phase, so the test names no window of it.
     /// </summary>
     private static void HoldTimes(string written)
     {

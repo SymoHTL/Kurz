@@ -408,6 +408,56 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_read_after_a_read_a_deadline_cut_gets_the_bytes_the_cut_read_took()
+    {
+        // S10, U38 (issue 39, Q-a of comment 7635109698; the owner, 2026-12-12, comment 7638651835, "Wait for the cut call
+        // (Recommended)"): a read of 8 KiB, which the buffer passes by, made in the block of an `attempt` under `within 50ms`, runs on the
+        // pool of threads for blocking calls and is cut while the pipe's writer waits a second before its five bytes; the read after
+        // it, in the top-level code, waits for the cut read's end and gets the five bytes it took, and the read after that one gets the
+        // end of the input. A read that did not wait for the cut one would read the pipe itself, whose bytes the cut read took, and
+        // give 0
+        const string text = """
+            string Read(int count) {
+                mut bytes = Bytes()
+                n = Stdin.Read(mut bytes, count) else {
+                    IoError e => return "{e.Kind}"
+                }
+
+                text = string.FromUtf8(bytes) else {
+                    InvalidUtf8 => return "?"
+                }
+
+                return "{n} {text}"
+            }
+
+            v = attempt {
+                within 50ms {
+                    print("not cut {Read(8192)}")
+                }
+
+                return 0
+            } else {
+                Crashed c => {
+                    print(c.Reason.Kind)
+                    -1
+                }
+            }
+
+            print(v)
+            print("after {Read(8192)}")
+            print("then {Read(8192)}")
+            """;
+        if (Ran(text, "stdin-cut-read", "(sleep 1; printf abcde; sleep 0.5)") is not { } run)
+        {
+            return;
+        }
+
+        Assert.Equal(["CallTimeout", "-1", "after 5 abcde", "then 0 "], run.Output);
+        Assert.Equal(0, run.Code);
+        Assert.Contains("crashed: call-timeout at program.kz:3", run.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_captured_program_runs_with_nothing_on_its_standard_input()
     {
         // chapter 0 with S22: `Processes.Capture`, which runs every case, gives the program an empty pipe whose writing end is closed, not the caller's
