@@ -62,7 +62,7 @@ and no ThreadSanitizer job runs (section 6, assumed there).
 ## One thread
 
 One thread keeps no block across a wait either. On 2026-12-04 the job `compiler-windows`, which
-runs every actor on the main thread, ended a case of pull request 732 with the exit code 139 under the
+ran every actor on the main thread then, ended a case of pull request 732 with the exit code 139 under the
 fenced allocator: a `parallel` block in a statement beside another statement. The top-level code's
 wait (`Answer`) read two words of the chain of a statement's message before it waited, on one thread
 with no keeper, as if a message stood until its wait. It stands in the heap of the statement's child,
