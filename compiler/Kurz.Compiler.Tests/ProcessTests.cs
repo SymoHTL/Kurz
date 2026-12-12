@@ -18,7 +18,7 @@ namespace Kurz.Compiler.Tests;
 /// or a NUL byte the <c>EnvError</c> of its kind (S14, "An outcome, as Rust"); <c>timestamp.Now</c> is the time of the wall clock
 /// and <c>File.Modified</c> a file's or a directory's time to the nanosecond, with the edges of the 64 bits of a <c>timestamp</c>
 /// (S15); a build for Windows reads the first four through the calls of Windows (design record, section 12, the owner, 2026-12-12, issue
-/// 775) and says <c>not supported</c> at <c>File.Modified</c>, as at every call on a file (S11). Each program runs under the runtime of
+/// 775) and lays out <c>File.Modified</c>, as every call on a file (S11). Each program runs under the runtime of
 /// this machine; a run the shell starts runs on Linux alone, and on Windows those tests hold the build instead.
 /// </summary>
 public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
@@ -29,7 +29,7 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// The program built for this machine and started by <c>/bin/sh</c> as <c>exec "$0" &lt;words&gt;</c> after the shell command
     /// <paramref name="setup"/>, with <c>KURZ_TRACE</c> set to <paramref name="trace"/>, or taken away where it is null; its exit code,
     /// its lines and its error stream, with the executable's path. On Windows a <paramref name="refused"/> program, one the build says
-    /// <c>not supported</c> to (a call on a file, S11), is held to no program built, and any other to its build; one with no setup and
+    /// <c>not supported</c> to (a call on a socket, S11), is held to no program built, and any other to its build; one with no setup and
     /// no word runs there too, started with no shell, as the shell's <c>exec</c> starts it here; the others are null there.
     /// </summary>
     private (int Code, IReadOnlyList<string> Output, string Error, string Executable)? Ran(string text, string name, string words, string setup = "", string? trace = "0", bool refused = false)
@@ -409,7 +409,7 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             """;
-        if (Ran(text, "clock-order", "", refused: true) is { } read)
+        if (Ran(text, "clock-order", "") is { } read)
         {
             Assert.Equal((0, ""), (read.Code, read.Error));
             Assert.Equal(["true", "true", "true"], read.Output);
@@ -420,7 +420,8 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void The_time_of_a_file_or_a_directory_is_its_last_write_to_the_nanosecond_and_one_a_timestamp_does_not_hold_is_invalid_data()
     {
         // the edges of the 64 bits (T24) after 1970 on the build's file system and before it in the memory of /dev/shm, a tmpfs, whose
-        // times reach 1677 where ext4's stop at 1901
+        // times reach 1677 where ext4's stop at 1901; on Windows, whose `FILETIME` counts 100 nanoseconds (S15), the edges of the multiples
+        // of 100 nanoseconds the 64 bits hold, each time set through .NET beside the program, on a file system that keeps it whole
         var low = $"/dev/shm/kurz-{Guid.NewGuid():N}";
         const string text = """
             void Show(string path) {
@@ -438,10 +439,32 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Show("{low}-lower")
 
             """;
+        if (Builder.HostTarget == Target.Windows)
+        {
+            var built = Compile(text.Replace("{low}-lower", "lower.txt", StringComparison.Ordinal).Replace("{low}-low", "low.txt", StringComparison.Ordinal), toolchain.Runtime);
+            Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+            var executable = toolchain.Build(built.Program, "file-modified");
+            var directory = Path.GetDirectoryName(executable)!;
+            var epoch = DateTime.UnixEpoch.Ticks;
+            foreach (var (path, ticks) in new[] { ("top.txt", epoch + 92233720368547758), ("over.txt", epoch + 92233720368547759), ("before.txt", epoch - 15000000), ("low.txt", epoch - 92233720368547758), ("lower.txt", epoch - 92233720368547759) })
+            {
+                File.WriteAllBytes(Path.Combine(directory, path), []);
+                File.SetLastWriteTimeUtc(Path.Combine(directory, path), new DateTime(ticks, DateTimeKind.Utc));
+            }
+
+            Directory.SetLastWriteTimeUtc(Directory.CreateDirectory(Path.Combine(directory, "folder")).FullName, new DateTime(epoch + 17000000002500000, DateTimeKind.Utc));
+            var (code, output, error) = Toolchain.Run(executable);
+            Assert.Equal((0, ""), (code, error));
+            Assert.Equal(
+                ["2262-04-11T23:47:16.854775800Z", "invalid data: over.txt InvalidData", "1969-12-31T23:59:58.500Z", "2023-11-14T22:13:20.250Z", "1677-09-21T00:12:43.145224200Z", "invalid data: lower.txt InvalidData"],
+                output);
+            return;
+        }
+
         var setup = $"touch -d @9223372036.854775807 top.txt && touch -d @9223372036.854775808 over.txt && touch -d @-1.5 before.txt && mkdir -p folder && touch -d @1700000000.25 folder && touch -d @-9223372036.854775808 {low}-low && touch -d @-9223372036.854775809 {low}-lower && ";
         try
         {
-            if (Ran(text.Replace("{low}", low, StringComparison.Ordinal), "file-modified", "", setup, refused: true) is { } read)
+            if (Ran(text.Replace("{low}", low, StringComparison.Ordinal), "file-modified", "", setup) is { } read)
             {
                 Assert.Equal((0, ""), (read.Code, read.Error));
                 Assert.Equal(
@@ -515,15 +538,15 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void A_build_for_windows_says_not_supported_at_the_time_of_a_file_as_at_every_call_on_a_file()
+    public void A_build_for_windows_takes_the_time_of_a_file_as_every_call_on_a_file()
     {
+        // S15, S11: `File.Modified` is a call on a file, which a build for Windows lays out (the owner, 2026-12-12, issue 775, comment
+        // 7649781445), reading the time of the file's last write through `GetFileInformationByHandle`
         const string text = "print(1)\nmatch File.Modified(\"a.txt\") {\n    timestamp t => print(t)\n    IoError e => print(e)\n}\n";
-        var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
-        Assert.Null(refused.Program);
-        var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((2, Emitter.NotOnWindows), (diagnostic.Line, diagnostic.Message));
-        Assert.StartsWith("program.kz:2: not supported: a call on a file", diagnostic.At("program.kz"), StringComparison.Ordinal);
-        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        Assert.Contains("@GetFileInformationByHandle(", built.Program.Ir, StringComparison.Ordinal);
+        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program);
     }
 
     // S23 and F17: the exit code, which no corpus case pins, since a case that expects output ends with 0 (section 12, the owner,
@@ -607,10 +630,10 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_build_for_windows_takes_the_exit_code(string text)
     {
         // S23, F17: a build for Windows, made on any machine, emits both forms (the owner, 2026-11-11, "Build it for Windows"); the
-        // control is a call on a file, which it still says `not supported` to, at its line (S11)
+        // control is a call on a socket, which it still says `not supported` to, at its line (S11)
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
-        var refused = Compile("match File.Modified(\"a.txt\") {\n    timestamp t => print(t)\n    IoError e => print(e)\n}\n" + text, Builder.CheckRuntime(Target.Windows));
+        var refused = Compile("match TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(1)\n    IoError e => print(e)\n}\n" + text, Builder.CheckRuntime(Target.Windows));
         Assert.Null(refused.Program);
         var diagnostic = Assert.Single(refused.Diagnostics.Items);
         Assert.Equal((DiagnosticKind.NotSupported, 1), (diagnostic.Kind, diagnostic.Line));

@@ -119,7 +119,7 @@ public sealed class HttpRequestTests(Toolchain toolchain) : IClassFixture<Toolch
         Assert.Null(refused.Program);
         var diagnostic = Assert.Single(refused.Diagnostics.Items);
         Assert.Equal((3, Emitter.NotOnWindows), (diagnostic.Line, diagnostic.Message));
-        Assert.StartsWith("program.kz:3: not supported: a call on a file or a socket", diagnostic.At("program.kz"), StringComparison.Ordinal);
+        Assert.StartsWith("program.kz:3: not supported: a call on a socket", diagnostic.At("program.kz"), StringComparison.Ordinal);
         Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
     }
 
