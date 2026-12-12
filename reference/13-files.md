@@ -3768,8 +3768,9 @@ it for Windows"), the command line, the environment and both clocks, `args`, `En
 `Environment.Variable`, `timestamp.Now`, `instant.Now` and `t.Elapsed` (S13 to S15, S25; §12, the
 owner, 2026-12-12, comment 7649781445), and `Environment.Sleep` (S28). In a build for Windows a call on
 a socket is `not supported`, and the runtime of Windows gives
-none of these calls (§12), and so are a `Command`'s calls and `Stdin` (S17 to S22; §12, assumed), and
-a log call (P6; §12): a limit of this build of the runtime of Windows. A build for any other target whose runtime lacks them says `not supported` at the
+none of these calls (§12), and so are a `Command`'s calls and `Stdin` (S17 to S22; §12, assumed): a
+limit of this build of the runtime of Windows. A build for Windows writes a log call's line as a build
+for Linux does (P6; §12, the owner, 2026-12-12, comment 7649781445). A build for any other target whose runtime lacks them says `not supported` at the
 call as well, as the record says of a call of the program that reaches a function a target's runtime
 lacks (§2, §12, the owner, 2026-10-30). The calls on a file and a directory, `File.Modified` and a loop over
 a file's lines among them (S1 to S8, S15, S16, S24, S27, S29), build for Windows, and the runtime of Windows
