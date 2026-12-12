@@ -3762,7 +3762,7 @@ In a build for Windows, a call of this chapter is `not supported`, and the runti
 none of these calls, but for the calls on a file and a directory (§12, the owner, 2026-12-12, issue 775, comment 7649781445) and for `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build it for
 Windows"), and so are `args`, `Environment.Args()`, `Environment.Variable`, `timestamp.Now`
 (S13 to S15; §12, assumed), `instant.Now` and `t.Elapsed` (S25; §12, the owner,
-2026-11-04, the monotonic clock, Q6 (a)), and a `Command`'s calls and `Stdin` (S17 to S22; §12,
+2026-11-04, the monotonic clock, Q6 (a)), and a `Command`'s calls (S17 to S21; §12,
 assumed), and a log call (P6; §12, the owner, 2026-11-05, L2). A build for any other target whose runtime lacks them says `not supported` at the
 call as well, as the record says of a call of the program that reaches a function a target's runtime
 lacks (§2, §12, the owner, 2026-10-30). The calls on a file and a directory, `File.Modified` and a loop over
@@ -3773,6 +3773,8 @@ build of the runtime of Windows. A case whose output names a number of Linux, th
 and of a read of a file opened to write, or that calls the C library of Linux through `extern "C"`,
 `fork` among them, runs on Linux alone, its `// system:` line naming Linux (chapter 0), and a case of
 the closed handle runs on Windows alone with Windows's 6 (S5).
+Standard input, `Stdin`, builds for Windows too, and the runtime of Windows reads it, its cases
+running there as on Linux (S22; §12, the owner, 2026-12-12, issue 775, comment 7649781445).
 
 No case: a case does not name its target (record, section 14).
 
@@ -4939,9 +4941,9 @@ break, a line that is not UTF-8 ends the read with `InvalidUtf8` (T15), `Stdin.L
 `for` loop's collection alone, a failure leaves the loop as a call's case leaves it, and the next read
 goes on where the loop stopped. A read waits until the other end writes or closes, with no bound, and
 runs as a call on a file does (S10). `Stdin` has no `Close`; its `IoError` names the path `<stdin>`; a read
-needs no grant (S12); a file's own declaration of `Stdin` is `redeclared` (V9); and a build for Windows
-says `not supported` to it (S11). *(assumed, §12: the reading of the lines as a file's, `ReadAll`'s
-result, the wait of a read, no `Close`, the path, the grant, the name and Windows)* A read of
+needs no grant (S12); and a file's own declaration of `Stdin` is `redeclared` (V9). *(assumed, §12:
+the reading of the lines as a file's, `ReadAll`'s result, the wait of a read, no `Close`, the path,
+the grant and the name)* A read of
 standard input that the system fails with its error 9 (`EBADF`), a descriptor 0 open for writing
 alone among them, is the end of the input: `ReadLine` gives `null`, `ReadAll` an empty `Bytes`,
 `Read` 0, and a loop runs no round, as Rust's `handle_ebadf` reads it *(decided, §12: the owner,
@@ -4951,6 +4953,23 @@ and a read of it is the end, as of an empty input *(decided, §12: the owner, 20
 Rust"; assumed there: Linux alone, the check, and the end of the process where `/dev/null` cannot be
 opened)*. A `ReadAll` whose read fails gives its `IoError` and consumes nothing: the bytes it took
 are the next read's *(decided, §12: the owner, 2026-11-11, "Keep for next read")*.
+
+A build for Windows reads standard input through the runtime of Windows, as it reads a file (S10,
+S11; §12, the owner, 2026-12-12, issue 775, comment 7649781445). A pipe or a file is read as bytes
+there, as on Linux, and a console by `ReadConsoleW`, its UTF-16 put in UTF-8, so that typed text
+reaches `Stdin` as UTF-8 whatever the console's code page; a Ctrl-Z ends what a read gives, so that
+one typed alone ends the input, as Rust reads a console *(decided, §12: the owner, 2026-12-12,
+comment 7650080158, "UTF-8, as Rust")*. Typed text that holds a surrogate that is not one of a pair
+is an `IoError` `InvalidData` with the number 0, and a read the console ends at Ctrl-C with no text
+is made again, as Rust's *(assumed, §12)*. The end of a pipe whose writer closed it,
+`ERROR_BROKEN_PIPE` (109) and `ERROR_NO_DATA` (232), and a handle that is not open,
+`ERROR_INVALID_HANDLE` (6), which Rust's `handle_ebadf` reads as the end there, are the end of the
+input, as error 9 is on Linux, and a console's line mode is not specified *(decided, §12: the owner,
+2026-12-12, comment 7649853468, Q6 at its default)*. A program started with no standard input reads
+its missing handle as the end, and the runtime of Windows opens no `NUL` in its place *(decided, §12:
+the owner, 2026-12-12, comment 7650080158, "Leave it missing")*. A standard input open without read
+access is an `IoError` `PermissionDenied` with Windows's 5, not the end *(decided, §12: the owner,
+2026-12-12, comment 7650080158, "PermissionDenied, as Rust")*.
 
 Both cases read the standard input a case is given, which holds nothing (chapter 0).
 

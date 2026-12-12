@@ -33,6 +33,9 @@ extern "C" in "kernel32" {
     uint GetFullPathNameW(byte* name, uint units, byte* buffer, void* part)
     int MultiByteToWideChar(uint page, uint options, byte* text, int count, byte* wide, int units)
     int WideCharToMultiByte(uint page, uint options, byte* wide, int units, byte* text, int count, void* fallback, void* used)
+    int GetConsoleMode(void* console, uint* mode)
+    int ReadConsoleW(void* console, byte* units, uint count, uint* read, byte* control)
+    void SetLastError(uint code)
 }
 
 // The wait on a word and its wake, which Windows gives in `synchronization.lib`, as Rust's futex on Windows
@@ -706,7 +709,9 @@ pub long OpenFile(byte* path, bool create) {
 
 // Up to `count` bytes of the file `fd` read to `bytes` by one `ReadFile`, which takes at most the 4294967295 bytes a `uint` counts:
 // their count, 0 at the end of the file, and 0 where the writer of a pipe ended, an error of the kind `BrokenPipe` (`ERROR_BROKEN_PIPE`,
-// 109, `ERROR_NO_DATA`, 232), as Rust's `read` of a handle on Windows reads it as the end. Descriptor 0 is standard input (`HandleOf`).
+// 109, `ERROR_NO_DATA`, 232), as Rust's `read` of a handle on Windows reads it as the end. Descriptor 0 is standard input (`HandleOf`),
+// read by `ConsoleRead` where it is a console (S22); a missing one, whose handle the system gives as null, fails as a handle that is not
+// open, 6, which the read of `Stdin` takes as the end (the owner, 2026-12-12, issue 775, comment 7650080158, "Leave it missing").
 pub long ReadHandle(int fd, byte* bytes, long count) {
     mut long chunk = count
     if chunk > 4294967295 {
@@ -716,7 +721,12 @@ pub long ReadHandle(int fd, byte* bytes, long count) {
     mut uint read = 0
     mut int done = 0
     raw {
-        done = ReadFile(HandleOf(fd), bytes, uint(chunk), &read, null)
+        void* file = HandleOf(fd)
+        if fd == 0 && Console(file) {
+            return ConsoleRead(file, bytes, count)
+        }
+
+        done = ReadFile(file, bytes, uint(chunk), &read, null)
     }
 
     if done == 0 {
@@ -729,6 +739,94 @@ pub long ReadHandle(int fd, byte* bytes, long count) {
     }
 
     return long(read)
+}
+
+// Whether `handle` is a console, which `GetConsoleMode` reads a mode of, as Rust 1.82's `is_console` tells one on Windows
+// (`library/std/src/sys/pal/windows/stdio.rs`).
+bool Console(void* handle) {
+    mut uint mode = 0
+    mut int done = 0
+    raw {
+        done = GetConsoleMode(handle, &mode)
+    }
+
+    return done != 0
+}
+
+// Up to `count` bytes of the console `console`, standard input, read to `bytes` as UTF-8, as Rust 1.82's `Stdin::read` reads a console
+// on Windows (`library/std/src/sys/pal/windows/stdio.rs`; S22, the owner, 2026-12-12, issue 775, comment 7650080158, "UTF-8, as Rust"),
+// in the mode the console has: `ReadConsoleW` reads at most a third of `count` less one, and at most 4095, units of UTF-16 into memory
+// of its own (`Memory`), so that their UTF-8 fits in `count` bytes with the low surrogate one more read takes where the units it read
+// to its bound end in a high one; the console wakes the read at Ctrl-Z (26), whose bit the control after the units sets, as at a
+// line's end, and a Ctrl-Z that ends the units is dropped, so that one typed alone gives 0, the end of the input; a read the console
+// ends with no unit and `ERROR_OPERATION_ABORTED` (995), at Ctrl-C or Ctrl-Break, is made again; and `WideCharToMultiByte` puts the
+// units in UTF-8 (`CP_UTF8`, 65001) with `WC_ERR_INVALID_CHARS` (128), under which a surrogate that is not one of a pair fails, -4096,
+// `InvalidData` with the number 0, as Rust's read gives `InvalidData` there. 0 for a `count` of 0, with no read; -87,
+// `ERROR_INVALID_PARAMETER`, for one of 1 to 3, which holds no unit with the room its UTF-8 may need, and which no read of `Stdin`
+// asks for, each read into its reader's buffer of 8 KiB or straight with 8 KiB or more (S3); -8, `ERROR_NOT_ENOUGH_MEMORY`, where the
+// system refuses the memory; or the failure of the read.
+long ConsoleRead(void* console, byte* bytes, long count) {
+    if count == 0 {
+        return 0
+    }
+
+    mut long room = (count - 1) / 3
+    if room > 4095 {
+        room = 4095
+    }
+
+    if room == 0 {
+        return -87
+    }
+
+    byte* units = Memory(8208)
+    if units == null {
+        return -8
+    }
+
+    mut long result = 0
+    raw {
+        // the `CONSOLE_READCONSOLE_CONTROL` after the units: its size, 16, no unit of the line kept, and the wake at Ctrl-Z, 1 << 26
+        byte* control = units + 8192
+        *Ptr<uint>(control) = 16
+        *Ptr<uint>(control + 8) = 67108864
+        mut uint read = 0
+        mut bool again = true
+        while again {
+            SetLastError(0)
+            if ReadConsoleW(console, units, uint(room), &read, control) == 0 {
+                result = Failed()
+                again = false
+            } else if read != 0 || GetLastError() != 995 {
+                again = false
+            }
+        }
+
+        if result == 0 && long(read) == room && int(*Ptr<ushort>(units + 2 * (room - 1))) >= 55296 && int(*Ptr<ushort>(units + 2 * (room - 1))) <= 56319 {
+            mut uint more = 0
+            if ReadConsoleW(console, units + 2 * room, 1, &more, control) == 0 {
+                result = Failed()
+            } else {
+                read = read + more
+            }
+        }
+
+        if result == 0 && read != 0 && int(*Ptr<ushort>(units + 2 * (long(read) - 1))) == 26 {
+            read = read - 1
+        }
+
+        if result == 0 && read != 0 {
+            int made = WideCharToMultiByte(65001, 128, units, int(read), bytes, int(3 * room + 1), null, null)
+            if made == 0 {
+                result = -4096
+            } else {
+                result = long(made)
+            }
+        }
+    }
+
+    Release(units, 8208)
+    return result
 }
 
 // The position of the file `fd` moved to `offset` bytes from its start, by `SetFilePointerEx` with `FILE_BEGIN` (0), as Rust's

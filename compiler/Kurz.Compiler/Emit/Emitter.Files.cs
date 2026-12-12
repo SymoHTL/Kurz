@@ -25,9 +25,6 @@ public sealed partial class Emitter
     /// <summary>What a build for Windows says <c>not supported</c> with at a call on a socket (S11).</summary>
     internal const string NotOnWindows = "a call on a socket, which the runtime of Windows does not give (S11)";
 
-    /// <summary>What a build for Windows says <c>not supported</c> with at a call on <c>Stdin</c> (S11, S22).</summary>
-    internal const string StdinNotOnWindows = "standard input, `Stdin`, which the runtime of Windows does not give (S11, S22)";
-
     /// <summary>
     /// S22: the handle of the program's standard input, a block of a handle's layout (<see cref="HandleSize"/>) that the module holds:
     /// descriptor 0, the path <c>&lt;stdin&gt;</c> its <c>IoError</c> names, and the one reader's state (<see cref="ReaderAt"/>) that every
@@ -887,12 +884,13 @@ public sealed partial class Emitter
     // ---- standard input --------------------------------------------------------------------------------
 
     /// <summary>
-    /// S22: the handle of standard input (<see cref="StdinHandle"/>), declared once, at the start of a program built for Linux in one of
-    /// whose files the checker read a call on <c>Stdin</c>, its value made in the module, so that no code runs to make it.
+    /// S22: the handle of standard input (<see cref="StdinHandle"/>), declared once, at the start of a program, for Linux or for Windows
+    /// (S11; the owner, 2026-12-12, issue 775, comment 7649781445), in one of whose files the checker read a call on <c>Stdin</c>, its
+    /// value made in the module, so that no code runs to make it.
     /// </summary>
     private void DeclareStdin()
     {
-        if (target != Target.Linux || !units.Any(u => u.Model.ReadsStdin))
+        if (!units.Any(u => u.Model.ReadsStdin))
         {
             return;
         }
@@ -904,11 +902,6 @@ public sealed partial class Emitter
     /// <summary>S22: <c>Stdin.Read(mut into, max)</c>, <c>Stdin.ReadLine()</c> and <c>Stdin.ReadAll()</c>, each a call in flight on the handle of standard input (<see cref="StdinHandle"/>), as a call on a file's is (S5).</summary>
     private string EmitStdinCall(CallExpression c, CallInfo info)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(c.Line, StdinNotOnWindows);
-        }
-
         var union = (UnionType)Sub(info.Result);
         var outcome = new FileOutcome(union, (DataType)union.Cases.Single(IsIoError), fn.Alloca(Ir(union), "stdin"), fn.Label("stdin.done"), CutSlot());
         switch (info.Kind)
@@ -1053,8 +1046,11 @@ public sealed partial class Emitter
     /// <summary>
     /// S22: the result of a read of standard input, where the system's error of a descriptor that is not open, <c>EBADF</c>, is the end of
     /// the input, 0, as Rust's <c>handle_ebadf</c> reads a descriptor 0 the program's caller closed (section 12, the owner, 2026-11-11,
-    /// "End of input"); the result of a read of any other handle as it is. <c>Stdin</c> has no <c>Close</c>, so no mark of one gives
-    /// standard input that error (S5).
+    /// "End of input"), and on Windows the code of a handle that is not open, <c>ERROR_INVALID_HANDLE</c> (6), a missing standard input's
+    /// among them, as <c>handle_ebadf</c> reads that code there (the owner, 2026-12-12, issue 775, comment 7649853468, Q6 at its default,
+    /// and comment 7650080158, "Leave it missing"), while a standard input without read access, Windows's 5, stays an <c>IoError</c>
+    /// (comment 7650080158, "PermissionDenied, as Rust"); the result of a read of any other handle as it is. <c>Stdin</c> has no
+    /// <c>Close</c>, so no mark of one gives standard input that error (S5).
     /// </summary>
     private string EndAtClosedStdin(string handle, string result) =>
         handle != StdinHandle ? result : fn.Value($"select i1 {fn.Value($"icmp eq i64 {result}, {ClosedResult}")}, i64 0, i64 {result}");
@@ -1084,11 +1080,6 @@ public sealed partial class Emitter
     /// <summary>S22: <c>for line in Stdin.Lines() { } else { ... }</c>, the loop of a file's lines (<see cref="EmitLinesLoop"/>) over the handle of standard input (<see cref="StdinHandle"/>), whose reader the reads after the loop go on from.</summary>
     private void EmitForInStdinLines(ForInStatement f, CallExpression call)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(call.Line, StdinNotOnWindows);
-        }
-
         EmitLinesLoop(f, (UnionType)Sub(Model.CallOf(call).Result), StdinHandle, HandleField(StdinHandle, 8), HandleField(StdinHandle, ReaderAt), HandlePath(StdinHandle));
     }
 

@@ -1638,7 +1638,7 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("print(1)\nmatch Command.New(\"cat\").Spawn() {\n    ChildProcess c => print(c.Id)\n    IoError e => print(e)\n}\n", 2)]
     public void A_build_for_windows_says_not_supported_at_the_first_call_on_a_command(string text, int line)
     {
-        // S17 to S21 with S11: as `Stdin` is, the first call on `Command` or on a command, where the build stops
+        // S17 to S21 with S11: the first call on `Command` or on a command, where the build stops
         var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.Null(refused.Program);
         var diagnostic = Assert.Single(refused.Diagnostics.Items);

@@ -1729,7 +1729,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   descriptor at once, as `F_GETFD` shows, and the pull after it, the system's error 9; an assignment to the file in the block of a
   loop over its lines; and, in a build for Windows, the calls of kernel32 that a call on a file and a directory reaches, the
   closed handle's 6, the close at the last count, the table of the codes of Windows, and the refusal at a call on a socket;
-- standard input (S22), in a build for Linux: `Stdin` is a handle of the layout above that the module holds, made with the program
+- standard input (S22), in a build for Linux and for Windows: `Stdin` is a handle of the layout above that the module holds, made with the program
   and never freed or closed, its descriptor 0, its path `<stdin>`, which its `IoError` names, and the one reader that every read of
   the process goes through: `Stdin.Read` reads as a file's `Read` does, `for line in Stdin.Lines()` pulls as a loop over a file's
   lines does, and `Stdin.ReadLine()` pulls one line through the same helper, `null` where none is left, so that each goes on where
@@ -1739,12 +1739,19 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   descriptor 0 the caller closed is `/dev/null` from the start (`Standard`), which reads as empty. Where the
   read of `ReadAll` fails otherwise, the bytes it took go back to the reader's buffer from its start (`KeepRest`), made again with
   room for them where it has less, and the handle keeps that room after a handle's fields, so that the next one frees it with its
-  size. The module declares the handle where a file of the program calls a member of `Stdin`, and a build for Windows says
-  `not supported` to each such call and loop. `StdinTests` pins what no case can: lines given on standard input and read across a
+  size. The module declares the handle where a file of the program calls a member of `Stdin`. In a build for Windows the read of
+  descriptor 0 is the runtime's `ReadHandle`, on the handle `GetStdHandle` gives, which ends a pipe whose writer closed it with 0,
+  and which reads a console, one `GetConsoleMode` reads a mode of, by `ConsoleRead`: `ReadConsoleW` woken at Ctrl-Z, a Ctrl-Z that
+  ends the units dropped, a read Ctrl-C ended with no unit made again, and the units put in UTF-8 by `WideCharToMultiByte`, a
+  surrogate that is not one of a pair `InvalidData`, as Rust's `Stdin` reads a console there; the end of the input there is
+  Windows's 6, `ERROR_INVALID_HANDLE`, a missing standard input's among them (`EndAtClosedStdin`), and no `NUL` is opened in its
+  place. `StdinTests` pins what no case can: lines given on standard input and read across a
   loop, `ReadLine`, `Read` and `ReadAll`; a line that is not UTF-8; a descriptor 0 open for writing alone, and a directory, whose read fails; a
   `ReadAll` whose stream is reset after a line and more, which `python3` puts on descriptor 0, the `python3` of the image the
   `gates` job runs in, which no file pins (HAZARD #15); a closed descriptor 0, 1 or 2, which a file the program opens does not
-  take; a `print` and an `eprint` whose write fails with error 9; and the refusal for Windows. The suite runs every program with an empty pipe
+  take; a `print` and an `eprint` whose write fails with error 9; the build for Windows of each call, its end at 6 alone and its
+  read of a console; and, run on Windows alone, the lines given as text, a missing standard input, a closed one and one without
+  read access, which the program sets by kernel32's calls. The suite runs every program with an empty pipe
   whose writing end is closed as its standard input (`Processes.Capture`), as chapter 0 runs a case;
 - running a program (S17 to S21), in a build for Linux: a `Command` is the block of a list of strings, the program and then
   three strings for each member in the order of its calls, its tag and its two values, which `CommandAdd` of `runtime/common/`
