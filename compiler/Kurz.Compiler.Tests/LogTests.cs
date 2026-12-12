@@ -9,8 +9,9 @@ namespace Kurz.Compiler.Tests;
 /// <summary>
 /// The lines of a log call on standard error (chapter 17), which no corpus case can hold, its header holding standard output alone: the
 /// layout of a line, its category, the levels and the default, a call site that is off, <c>KURZ_LOG</c>'s entries and its refusals, and
-/// a write the system refuses, and the error line of a crash after a line. Each program is built for Linux and started by <c>/bin/sh</c>
-/// after a shell command that sets its environment or its standard error; on Windows each test holds the build's refusal of a log call.
+/// a write the system refuses, and the error line of a crash after a line. Each program is built for this machine, Linux or Windows
+/// (section 12, the owner, 2026-12-12, issue 775), and started with <c>KURZ_LOG</c> as its test sets it; a program whose standard error a
+/// shell command sets up, so that its writes fail, is started by <c>/bin/sh</c> after it, on Linux alone.
 /// </summary>
 public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -18,22 +19,24 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     private static partial Regex Stamped();
 
     /// <summary>
-    /// The program built and run by <c>/bin/sh</c> as <c>exec "$0"</c> after <paramref name="setup"/>, with <c>KURZ_LOG</c> taken away
-    /// and <c>KURZ_TRACE=0</c>: its exit code, its lines and its error stream; null on Windows, where the build is held to its refusal
-    /// of a log call, and a program with none builds and is not run.
+    /// The program built for this machine and run with <c>KURZ_TRACE=0</c> and <c>KURZ_LOG</c> set to <paramref name="filter"/>, or taken
+    /// away where it is null: its exit code, its lines and its error stream. With a <paramref name="setup"/>, a shell command that sets up
+    /// its standard error, <c>/bin/sh</c> starts it as <c>exec "$0"</c> after it, and the run is null on Windows, which has no such shell.
     /// </summary>
-    private (int Code, IReadOnlyList<string> Output, string Error)? Ran(string text, string name, string setup = "")
+    private (int Code, IReadOnlyList<string> Output, string Error)? Ran(string text, string name, string? filter = null, string setup = "")
     {
-        var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true);
-        if (Builder.HostTarget == Target.Windows)
+        if (setup != "" && Builder.HostTarget == Target.Windows)
         {
-            Assert.Equal(text.Contains("Log.", StringComparison.Ordinal), compilation.Program is null);
             return null;
         }
 
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, name);
-        var (code, output, error) = Processes.Capture("/bin/sh", ["-c", $"{setup}exec \"$0\"", executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_LOG"] = null });
+        var environment = new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_LOG"] = filter };
+        var (code, output, error) = setup == ""
+            ? Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), environment)
+            : Processes.Capture("/bin/sh", ["-c", $"{setup}exec \"$0\"", executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), environment);
         return (code, Toolchain.Lines(output), error);
     }
 
@@ -54,10 +57,10 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     }
 
     /// <summary>The lines of a run's error stream, as <see cref="Unstamped"/> cuts them, with its exit code and its output.</summary>
-    private (int Code, IReadOnlyList<string> Output, List<string> Lines)? Logged(string text, string name, string setup = "")
+    private (int Code, IReadOnlyList<string> Output, List<string> Lines)? Logged(string text, string name, string? filter = null)
     {
         var before = DateTime.UtcNow;
-        if (Ran(text, name, setup) is not { } run)
+        if (Ran(text, name, filter) is not { } run)
         {
             return null;
         }
@@ -216,7 +219,7 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.Equal(["Information program: i", "Warning program: w", "Error program: e", "Critical program: c"], run.Lines);
         }
 
-        if (Logged(text, "log-levels-trace", "export KURZ_LOG=Trace; ") is { } all)
+        if (Logged(text, "log-levels-trace", "Trace") is { } all)
         {
             Assert.Equal(["Trace program: t", "Debug program: d", "Information program: i", "Warning program: w", "Error program: e", "Critical program: c"], all.Lines);
         }
@@ -233,14 +236,14 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.Equal(["Information program: information 1 0 Counted()=1 i=0", "Information program: information 1 1 Counted()=1 i=1"], run.Lines);
         }
 
-        if (Logged(text, "log-off-warning", "export KURZ_LOG=Warning; ") is { } off)
+        if (Logged(text, "log-off-warning", "Warning") is { } off)
         {
             Assert.Equal(0, off.Code);
             Assert.Empty(off.Output);
             Assert.Empty(off.Lines);
         }
 
-        if (Logged(text, "log-off-debug", "export KURZ_LOG=Debug; ") is { } on)
+        if (Logged(text, "log-off-debug", "Debug") is { } on)
         {
             Assert.Equal(4, on.Output.Count);
             Assert.Equal(["Debug program: debug 1 Counted()=1", "Information program: information 1 0 Counted()=1 i=0", "Debug program: debug 1 Counted()=1", "Information program: information 1 1 Counted()=1 i=1"], on.Lines);
@@ -271,7 +274,7 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     [InlineData("Debug,Error", "items error")] // the last bare level
     public void KURZ_LOG_sets_the_level_of_a_category_by_its_longest_prefix_else_by_its_bare_level(string filter, string expected)
     {
-        if (Logged(Shop, $"log-filter-{Math.Abs(filter.GetHashCode(StringComparison.Ordinal))}", $"export KURZ_LOG='{filter}'; ") is { } run)
+        if (Logged(Shop, $"log-filter-{Math.Abs(filter.GetHashCode(StringComparison.Ordinal))}", filter) is { } run)
         {
             Assert.Equal(0, run.Code);
             Assert.Equal(expected.Split('|'), run.Lines.Select(l => l[(l.IndexOf(": ", StringComparison.Ordinal) + 2)..]));
@@ -279,38 +282,49 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     }
 
     [Theory]
-    [InlineData("export KURZ_LOG=Verbose; ", "error: log-filter (Verbose)\n")]
-    [InlineData("export KURZ_LOG='Warning, Shop=Loud ,Debug'; ", "error: log-filter (Shop=Loud)\n")]
-    [InlineData("export KURZ_LOG='=Debug'; ", "error: log-filter (=Debug)\n")]
-    [InlineData("export KURZ_LOG='Shop = Debug'; ", "error: log-filter (Shop = Debug)\n")]
-    public void A_KURZ_LOG_with_an_entry_that_is_no_level_ends_the_start_with_log_filter_naming_the_entry(string setup, string error) =>
-        Refused(setup, error);
+    [InlineData("Verbose", "error: log-filter (Verbose)\n")]
+    [InlineData("Warning, Shop=Loud ,Debug", "error: log-filter (Shop=Loud)\n")]
+    [InlineData("=Debug", "error: log-filter (=Debug)\n")]
+    [InlineData("Shop = Debug", "error: log-filter (Shop = Debug)\n")]
+    public void A_KURZ_LOG_with_an_entry_that_is_no_level_ends_the_start_with_log_filter_naming_the_entry(string filter, string error) =>
+        Refused(filter, "", error);
 
     [Fact]
-    public void A_KURZ_LOG_that_is_not_UTF_8_ends_the_start_with_log_filter_not_unicode() =>
-        Refused("export KURZ_LOG=\"$(printf 'Debug\\377')\"; ", "error: log-filter (not unicode)\n");
+    public void A_KURZ_LOG_that_is_not_UTF_8_ends_the_start_with_log_filter_not_unicode()
+    {
+        // on Linux the byte 0xFF, which a shell sets; on Windows a value whose UTF-16 holds a surrogate that is not one of a pair, which the
+        // runtime of Windows reads as a value that is not UTF-8 (section 12, assumed there), set with no shell
+        if (Builder.HostTarget == Target.Windows)
+        {
+            Refused("Debug\uD800", "", "error: log-filter (not unicode)\n");
+            return;
+        }
+
+        Refused(null, "export KURZ_LOG=\"$(printf 'Debug\\377')\"; ", "error: log-filter (not unicode)\n");
+    }
 
     /// <summary>
-    /// A program with a log call, started after <paramref name="setup"/>, ends with the exit code 1 and <paramref name="error"/> alone, while
-    /// the same program under a filter of levels and a program with no log call under <paramref name="setup"/> run.
+    /// A program with a log call, started with <c>KURZ_LOG</c> set to <paramref name="filter"/>, after <paramref name="setup"/> where it is
+    /// one, ends with the exit code 1 and <paramref name="error"/> alone, while the same program under a filter of levels and a program with
+    /// no log call under <paramref name="filter"/> and <paramref name="setup"/> run.
     /// </summary>
-    private void Refused(string setup, string error)
+    private void Refused(string? filter, string setup, string error)
     {
         const string text = "print(\"start\")\nLog.Information(\"x\")\n";
-        if (Ran(text, $"log-refused-{Math.Abs(setup.GetHashCode(StringComparison.Ordinal))}", setup) is { } run)
+        if (Ran(text, $"log-refused-{Math.Abs((filter + setup).GetHashCode(StringComparison.Ordinal))}", filter, setup) is { } run)
         {
             Assert.Equal((1, error), (run.Code, run.Error));
             Assert.Empty(run.Output);
         }
 
         // the positive controls: the same program with a filter of levels, and a program with no log call, which reads no `KURZ_LOG`
-        if (Ran(text, "log-refused-control", "export KURZ_LOG=' Warning ,Shop=Debug'; ") is { } control)
+        if (Ran(text, "log-refused-control", " Warning ,Shop=Debug") is { } control)
         {
             Assert.Equal((0, ""), (control.Code, control.Error));
             Assert.Equal(["start"], control.Output);
         }
 
-        if (Ran("print(\"start\")\n", "log-refused-none", setup) is { } none)
+        if (Ran("print(\"start\")\n", "log-refused-none", filter, setup) is { } none)
         {
             Assert.Equal((0, ""), (none.Code, none.Error));
             Assert.Equal(["start"], none.Output);
@@ -333,22 +347,29 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
         }
     }
 
-    [Fact]
-    public void A_build_for_windows_says_not_supported_at_a_log_call()
+    [Theory]
+    [InlineData("print(1)\nLog.Information(\"x\")\n", true, true)]
+    [InlineData("actor A {\n    pub void Go() {\n        Log.Information(\"x\")\n    }\n}\n\na = spawn A()\na.Go()\n", true, true)]
+    [InlineData("actor A {\n    pub void Go() {\n        throw \"down\"\n    }\n}\n\na = spawn A()\nsend a.Go()\n", false, true)]
+    [InlineData("print(1)\n", false, false)]
+    public void A_build_for_windows_writes_a_log_call_s_line_and_reads_KURZ_LOG_at_the_start_as_a_build_for_linux_does(string text, bool logs, bool reads)
     {
-        const string text = "print(1)\nLog.Information(\"x\")\n";
-        var refused = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Windows), testBuild: true);
-        Assert.Null(refused.Program);
-        var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((DiagnosticKind.NotSupported, 2), (diagnostic.Kind, diagnostic.Line)); // E2: the id and the line, not the wording
-        Assert.NotNull(Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Linux), testBuild: true).Program); // the positive control
-
-        // P8: a log call inside an actor's method, which a build for Linux takes, keeps that `not supported` at its line (S11)
-        const string inActor = "actor A {\n    pub void Go() {\n        Log.Information(\"x\")\n    }\n}\n\na = spawn A()\na.Go()\n";
-        var inside = Builder.Compile(SourceText.FromString("program.kz", inActor), [], Builder.CheckRuntime(Target.Windows), testBuild: true);
-        Assert.Null(inside.Program);
-        Assert.Contains(inside.Diagnostics.Items, d => (d.Kind, d.Line) == (DiagnosticKind.NotSupported, 3));
-        Assert.NotNull(Builder.Compile(SourceText.FromString("program.kz", inActor), [], Builder.CheckRuntime(Target.Linux), testBuild: true).Program);
+        // P4 to P6, P8, U24 (section 12, the owner, 2026-12-12, issue 775): a build for Windows emits a log call as a build for Linux
+        // does, in an actor's method too, the runtime's `LogLine` writing its line with the time the target's `Now` read before it in the
+        // same function, the wall clock (S15); and it reads `KURZ_LOG` before the first statement of a program with a log call or a
+        // `spawn`, whose crash writes a line, through the target's `Variable`, on Windows the block `GetEnvironmentStringsW` gives, and the
+        // runtime's `LogFilter`; a program with neither reads none. The control is the build for Linux; the runs are the other tests
+        foreach (var target in new[] { Target.Windows, Target.Linux })
+        {
+            var built = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(target), testBuild: true);
+            Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+            var ir = built.Program.Ir.ReplaceLineEndings("\n");
+            Assert.Equal(logs, Regex.IsMatch(ir, @"call void @[^\n(]*LogLine[^\n(]*\(i32 2, "));
+            Assert.Equal(logs, Regex.IsMatch(ir, @"call i1 @[^\n(]*\bNow\b[^\n(]*\(ptr [^\n]*\n(?:(?!define )[^\n]*\n)*?[^\n]*call void @[^\n(]*LogLine[^\n(]*\(i32 2, "));
+            Assert.Equal(reads, ir.Contains("c\"KURZ_LOG\"", StringComparison.Ordinal));
+            Assert.Equal(reads, Regex.IsMatch(ir, @"call i32 @[^\n(]*LogFilter[^\n(]*\("));
+            Assert.Equal(reads && target == Target.Windows, ir.Contains("@GetEnvironmentStringsW(", StringComparison.Ordinal));
+        }
     }
 
     [Theory]
@@ -362,7 +383,7 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
         var text = "void | IoError Empty() {\n    File.WriteAll(\"log.txt\", \"\".Bytes)\n}\n\n" + dropped + "Empty() else {\n    IoError e => print(e)\n}\n\nLog.Information(\"c\")\nLog.Information(\"d\")\nprint(\"done\")\n";
         var name = $"log-dropped-{dropped.Length}-{filter.Length}";
         var before = DateTime.UtcNow;
-        if (Ran(text, name, $"export KURZ_LOG='{filter}'; printf '%0600d' 0 > log.txt; trap '' XFSZ; ulimit -f 1; exec 2>>log.txt; ") is { } run)
+        if (Ran(text, name, filter, "printf '%0600d' 0 > log.txt; trap '' XFSZ; ulimit -f 1; exec 2>>log.txt; ") is { } run)
         {
             Assert.Equal((0, ""), (run.Code, run.Error));
             Assert.Equal(["done"], run.Output);
@@ -379,7 +400,7 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
         const string text = "void | IoError Empty() {\n    File.WriteAll(\"log.txt\", \"\".Bytes)\n}\n\nactor Keeper {\n    pub int Add(int n) {\n        print(\"adding\")\n        Log.Information(\"added {n}\")\n        return n\n    }\n}\n\nLog.Information(\"a\")\nEmpty() else {\n    IoError e => print(e)\n}\n\nk = spawn Keeper()\nprint(k.Add(2))\n";
         const string name = "log-dropped-actor";
         var before = DateTime.UtcNow;
-        if (Ran(text, name, "printf '%0600d' 0 > log.txt; trap '' XFSZ; ulimit -f 1; exec 2>>log.txt; ") is { } run)
+        if (Ran(text, name, setup: "printf '%0600d' 0 > log.txt; trap '' XFSZ; ulimit -f 1; exec 2>>log.txt; ") is { } run)
         {
             Assert.Equal((0, ""), (run.Code, run.Error));
             Assert.Equal(["adding", "2"], run.Output);
@@ -395,7 +416,7 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
         // as in the theory above, `a` is refused and the program empties the file, where a line after it would be written; the program
         // ends with no line after it, and nothing is written at its exit
         const string text = "void | IoError Empty() {\n    File.WriteAll(\"log.txt\", \"\".Bytes)\n}\n\nLog.Information(\"a\")\nEmpty() else {\n    IoError e => print(e)\n}\n\nprint(\"done\")\n";
-        if (Ran(text, "log-dropped-last", "printf '%0600d' 0 > log.txt; trap '' XFSZ; ulimit -f 1; exec 2>>log.txt; ") is { } run)
+        if (Ran(text, "log-dropped-last", setup: "printf '%0600d' 0 > log.txt; trap '' XFSZ; ulimit -f 1; exec 2>>log.txt; ") is { } run)
         {
             Assert.Equal((0, ""), (run.Code, run.Error));
             Assert.Equal(["done"], run.Output);
@@ -413,7 +434,7 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
             "Log.Information(\"a\")\nPut(\"" + new string('0', 430) + "\") else {\n    IoError e => print(e)\n}\n\n" +
             "Log.Information(\"b\")\nPut(\"\") else {\n    IoError e => print(e)\n}\n\nLog.Information(\"c\")\nprint(\"done\")\n";
         var before = DateTime.UtcNow;
-        if (Ran(text, "log-cut", "printf '%0600d' 0 > log.txt; trap '' XFSZ; ulimit -f 1; exec 2>>log.txt; ") is { } run)
+        if (Ran(text, "log-cut", setup: "printf '%0600d' 0 > log.txt; trap '' XFSZ; ulimit -f 1; exec 2>>log.txt; ") is { } run)
         {
             Assert.Equal((0, ""), (run.Code, run.Error));
             Assert.Equal(["done"], run.Output);
@@ -428,7 +449,7 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     {
         // Y10 with F14 of issue 586, comment 6993110710: in the build of `kurz test` the time of a line reads the clock `advance` moved,
         // a line the program writes and the line of an actor's crash (U24), and the next test's line reads the clock with no offset
-        // (F6); on Windows no program with a log call builds, nor one with `advance`
+        // (F6)
         const string text = """
             actor Crasher {
                 pub void Fail() {
@@ -450,12 +471,6 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
 
             """;
         var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true, tests: true);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.Null(compilation.Program);
-            return;
-        }
-
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "log-advanced");
         var before = DateTime.UtcNow;
@@ -475,19 +490,18 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     {
         // the corpus's runner takes the variable away (`Toolchain.Run`), so that a case with a log call runs at P3's default level; a
         // program another suite starts meanwhile inherits the variable, which only a program with a log call reads, and this suite's take
-        // it away; on Windows no program with a log call builds
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.Null(Builder.Compile(SourceText.FromString("program.kz", "Log.Information(\"x\")\n"), [], toolchain.Runtime, testBuild: true).Program);
-            return;
-        }
-
+        // it away; a program's line at `Debug`, which `Trace` turns on and the default leaves off, shows the variable on every system,
+        // Windows among them, which has no `/usr/bin/env`
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", "Log.Debug(\"x\")\n"), [], toolchain.Runtime, testBuild: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, "log-suite-variable");
         var was = Environment.GetEnvironmentVariable("KURZ_LOG");
         Environment.SetEnvironmentVariable("KURZ_LOG", "Trace");
         try
         {
-            Assert.Contains("KURZ_LOG=Trace", Processes.Capture("/usr/bin/env", [], null, TimeSpan.FromSeconds(30)).Output.Split('\n')); // the positive control
-            Assert.DoesNotContain(Toolchain.Run("/usr/bin/env", null).Output, line => line.StartsWith("KURZ_LOG=", StringComparison.Ordinal));
+            Assert.EndsWith(" Debug program: x\n", Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30)).Error, StringComparison.Ordinal); // the positive control
+            var run = Toolchain.Run(executable, null);
+            Assert.Equal((0, ""), (run.Code, run.Error));
         }
         finally
         {
