@@ -2284,10 +2284,14 @@ long Writable(int fd) {
 // The file `fd` closed: 0, or the failure of `close`, of which an interrupt is none: Linux lets go of
 // the descriptor before the signal, so that it is not closed again, as Rust's standard library does
 // not close it again. A socket's mark is taken off (`Mark`), since its number is the next descriptor's, and so are the cut calls
-// that stand on the descriptor (`CutDropped`).
+// that stand on the descriptor and ended (`CutDropped`); where a cut call on it still runs, the close returns 0 at once and the
+// number is closed when the last such call ends (`JobEnded`), its failure dropped.
 pub long CloseFile(int fd) {
     Mark(fd, false)
-    CutDropped(fd)
+    if CutDropped(fd) {
+        return 0
+    }
+
     mut long result = 0
     raw {
         int* error = __errno_location()
@@ -3968,17 +3972,59 @@ void JobRun(byte* job) {
 
 // A job of the pool `at` whose end a call after it can wait for, a read's, a write's or the wait for a child's (`JobRun`), marked
 // ended under the pool's mutex, 1 at 72, and the calls that wait for an end woken (`Behind`, `ChildCut`), before the job leaves the
-// thread of the pool, after which the scheduler can give it back.
+// thread of the pool, after which the scheduler can give it back. A cut call whose descriptor was closed while it ran, 16 at 72,
+// closes the number where it is the last such call on it to end (`CutDropped`, `Closing`).
 void JobEnded(byte* at, byte* job) {
     raw {
         long kind = *Ptr<long>(job + 8)
         if kind == 1 || kind == 2 || kind == 4 {
             pthread_mutex_lock(Ptr<void>(at))
             *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 1
+            mut long closing = -1
+            if (*Ptr<int>(job + 72) & 16) != 0 {
+                closing = Closing(at, *Ptr<long>(job + 40))
+            }
+
             pthread_cond_broadcast(Ptr<void>(at + 256))
             pthread_mutex_unlock(Ptr<void>(at))
+            if closing >= 0 {
+                close(int(closing))
+            }
         }
     }
+}
+
+// The descriptor `fd`, closed while cut calls on it ran (`CutDropped`), where none of them still runs: its cut calls taken out of the
+// list of the pool `at`, under its mutex, before the number is closed, so that no call that comes on a descriptor that takes the
+// number waits for them (`Behind`), and the number, to close: -1 where one of them still runs.
+long Closing(byte* at, long fd) {
+    mut long result = fd
+    raw {
+        mut byte* each = *Ptr<byte*>(at + 200)
+        while each != null && result >= 0 {
+            if *Ptr<long>(each + 40) == fd && (*Ptr<int>(each + 72) & 17) == 16 {
+                result = -1
+            }
+
+            each = *Ptr<byte*>(each + 64)
+        }
+
+        if result < 0 {
+            return result
+        }
+
+        each = *Ptr<byte*>(at + 200)
+        while each != null {
+            byte* following = *Ptr<byte*>(each + 64)
+            if *Ptr<long>(each + 40) == fd {
+                Unlisted(at, each)
+            }
+
+            each = following
+        }
+    }
+
+    return result
 }
 
 // Issue 39, Q-a of comment 7635109698 (the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"): a call
@@ -4207,14 +4253,18 @@ bool CutBefore(int fd) {
     return found
 }
 
-// The cut calls on the descriptor `fd` taken out of the list of the pool where it is closed (`CloseFile`), since no call after them
-// on that handle follows and a descriptor that takes its number after the close is another, and the calls that wait for them
-// woken (`Behind`).
-void CutDropped(int fd) {
+// The cut calls on the descriptor `fd` where it is closed (`CloseFile`): those that ended taken out of the list of the pool, since no
+// call after them on that handle follows, and the calls that wait for them woken (`Behind`); those that still run, a call the pool
+// has not started among them, marked, 16 at 72, and kept in the list, so that the number stays the descriptor's to the end of the
+// last of them, which closes it (`JobEnded`), and no call of theirs reaches a descriptor that took the number (issue 772), as Tokio's
+// `File` keeps its file open in the operation in flight (assumed: Q3 of the reading of pull request 792's round, at its default; the
+// owner's answer is open): whether one still runs, so that the close returns at once.
+bool CutDropped(int fd) {
+    mut bool held = false
     raw {
         byte* at = pool
         if fd < 0 || at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
-            return
+            return false
         }
 
         pthread_mutex_lock(Ptr<void>(at))
@@ -4222,7 +4272,12 @@ void CutDropped(int fd) {
         while each != null {
             byte* following = *Ptr<byte*>(each + 64)
             if *Ptr<long>(each + 40) == long(fd) {
-                Unlisted(at, each)
+                if (*Ptr<int>(each + 72) & 1) == 0 {
+                    *Ptr<int>(each + 72) = *Ptr<int>(each + 72) | 16
+                    held = true
+                } else {
+                    Unlisted(at, each)
+                }
             }
 
             each = following
@@ -4231,6 +4286,8 @@ void CutDropped(int fd) {
         pthread_cond_broadcast(Ptr<void>(at + 256))
         pthread_mutex_unlock(Ptr<void>(at))
     }
+
+    return held
 }
 
 // The jobs of the pool of threads for blocking calls done since the last look, in the order they were done, linked at 0, taken out

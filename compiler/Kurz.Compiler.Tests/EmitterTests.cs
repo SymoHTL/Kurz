@@ -815,6 +815,38 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_close_of_a_file_whose_cut_call_still_runs_returns_at_once_and_the_last_such_call_to_end_closes_its_number()
+    {
+        // S10, U38 (issue 772; assumed: Q3 of the reading of pull request 792's round, at its default; the owner's answer is open): a
+        // close of a descriptor on which a cut call of the pool of blocking calls still runs marks those calls, 16 at 72, keeps them in
+        // the list of cut calls and returns 0 before its own `close` (`CloseFile`, `CutDropped`), and a cut call that ended is taken out
+        // of the list (`Unlisted`); a call's end, 1 at 72, reads the mark and, where no call on the descriptor runs, `(flags & 17) == 16`
+        // giving -1 (`Closing`), takes them out of the list and closes the number once the pool's mutex is let go (`JobEnded`). Read in
+        // the IR of x64 and Arm64: no program of this build closes a file while a cut call on it runs, since the crash a cut raises
+        // leaves the files of the code it ends open
+        const string text = "void | IoError Main() {\n    w = File.Create(\"x\")\n    w.Write(Bytes())\n    w.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
+        foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
+        {
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Linux, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
+            string Body(string function)
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            }
+
+            InOrder(arch, "CloseFile", Body("CloseFile"), @"call i1 @""?rt\.sys\.CutDropped\b", @"br i1 %", @"ret i64 0\b", @"call i32 @close\(");
+            InOrder(arch, "CutDropped", Body("CutDropped"), @"and i32 %[\w.]+, 1\b", @"or i32 %[\w.]+, 16\b", @"call void @""?rt\.sys\.Unlisted\b");
+            InOrder(arch, "Closing", Body("Closing"), @"and i32 %[\w.]+, 17\b", @"icmp eq i32 %[\w.]+, 16\b", @"store i64 -1, ptr %",
+                @"call void @""?rt\.sys\.Unlisted\b");
+            InOrder(arch, "JobEnded", Body("JobEnded"), @"or i32 %[\w.]+, 1\b", @"and i32 %[\w.]+, 16\b", @"call i64 @""?rt\.sys\.Closing\b",
+                @"call i32 @pthread_mutex_unlock\(", @"icmp sge i64 %[\w.]+, 0\b", @"call i32 @close\(");
+        }
+    }
+
+    [Fact]
     public void A_build_for_windows_with_a_spawn_reads_KURZ_THREADS_and_its_workers_count_the_processors_guard_their_stacks_and_spin_as_rust()
     {
         // U35, section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads", against one thread on Windows): a

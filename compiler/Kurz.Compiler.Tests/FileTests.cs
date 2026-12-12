@@ -732,7 +732,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // process on a read of a freed block: a release that freed that list the first time its walk back to front met it would read
         // it again at the other field. The text the edit searches for is the start of `CloseFile` as `runtime/linux/linux.kz` writes it,
         // its lines `Mark(fd, false)` and `CutDropped(fd)` among it, and the write of the descriptor goes at the start of its `raw` block
-        (string, string, string) close = ("runtime/linux/linux.kz", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    CutDropped(fd)\n    mut long result = 0\n    raw {\n", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    CutDropped(fd)\n    mut long result = 0\n    raw {\n        mut byte mark = byte(fd + 48)\n        Write(1, &mark, 1)\n        mark = byte(10)\n        Write(1, &mark, 1)\n");
+        (string, string, string) close = ("runtime/linux/linux.kz", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    if CutDropped(fd) {\n        return 0\n    }\n\n    mut long result = 0\n    raw {\n", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    if CutDropped(fd) {\n        return 0\n    }\n\n    mut long result = 0\n    raw {\n        mut byte mark = byte(fd + 48)\n        Write(1, &mark, 1)\n        mark = byte(10)\n        Write(1, &mark, 1)\n");
         var closes = ListTests.Edited(close);
         Ran(Ends, "ends-in-order", ["3", "4", "5", "6", "3", "4", "5", "6", "3", "4", "5", "3", "4", "5", "3", "5", "4", "6", "4", "3", "3", "4", "5", "3", "5", "7", "4", "6", "8", "3", "5", "4", "6", "3", "5", "4", "6", "3", "4"], runtimes: [closes, ListTests.Edited([.. ListTests.Fence, close])]);
 
