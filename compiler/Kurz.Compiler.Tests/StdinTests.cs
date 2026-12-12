@@ -458,6 +458,71 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void The_reads_after_two_reads_a_deadline_cut_get_the_bytes_in_the_order_of_the_stream()
+    {
+        // S10, U38 (issue 39, the reading of pull request 773, comment 7643843071, 119): a read of 64 KiB cut under `within 50ms` (A),
+        // then a read of one byte cut the same way, whose fill asks 8 KiB and waits behind A (B); the pipe's writer sends 40000 bytes
+        // in one write after a second, `x` first, `a` to byte 20000 and `b` after it. B takes the first 8192 of A's bytes, and A keeps
+        // the rest; B stands before A among the cut calls, so that the reads after the pause take B's bytes first, then A's rest, then
+        // the end of the input. With B listed after A, as it was cut, the first read got bytes 8192 to 40000 and the second the `x`
+        const string text = """
+            string Read(int count) {
+                mut bytes = Bytes()
+                n = Stdin.Read(mut bytes, count) else {
+                    IoError e => return "{e.Kind}"
+                }
+
+                if n == 0 {
+                    return "0"
+                }
+
+                return "{n} {bytes[0]} {bytes[n - 1]}"
+            }
+
+            v = attempt {
+                within 50ms {
+                    print("not cut {Read(65536)}")
+                }
+
+                return 0
+            } else {
+                Crashed c => {
+                    print(c.Reason.Kind)
+                    -1
+                }
+            }
+
+            print(v)
+            w = attempt {
+                within 50ms {
+                    print("not cut {Read(1)}")
+                }
+
+                return 0
+            } else {
+                Crashed c => {
+                    print(c.Reason.Kind)
+                    -1
+                }
+            }
+
+            print(w)
+            Environment.Sleep(2s)
+            print("after {Read(65536)}")
+            print("then {Read(65536)}")
+            print("end {Read(65536)}")
+            """;
+        const string writer = "python3 -c 'import sys, time; time.sleep(1); sys.stdout.buffer.write(bytes([120]) + bytes([97]) * 19999 + bytes([98]) * 20000); sys.stdout.flush(); time.sleep(0.5)'";
+        if (Ran(text, "stdin-cut-order", writer) is not { } run)
+        {
+            return;
+        }
+
+        Assert.Equal(["CallTimeout", "-1", "CallTimeout", "-1", "after 8192 120 97", "then 31808 97 98", "end 0"], run.Output);
+        Assert.Equal(0, run.Code);
+    }
+
+    [Fact]
     public void A_captured_program_runs_with_nothing_on_its_standard_input()
     {
         // chapter 0 with S22: `Processes.Capture`, which runs every case, gives the program an empty pipe whose writing end is closed, not the caller's
