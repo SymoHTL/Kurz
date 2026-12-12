@@ -2088,6 +2088,18 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_call_not_followed_reads_the_zero_of_an_enum_that_numbers_no_value_0()
+    {
+        // J17, Q-b of pull request 747 (comment 7543424866): a call of an interface's method is not followed, and the method reads a
+        // name of an enum before the code of its use made it, the zero of its type, for an enum that numbers no value 0 the value
+        // numbered 0, which names no case, its text that of a case, `B` (assumed: the build's reading)
+        const string program = "enum Mode {\n    A = 1,\n    B = 2\n}\n\nkeyword modename <name n> from <Mode start> {\n    Mode n = start\n}\n\n"
+            + "interface Shape {\n    int Area()\n}\n\nclass Sq : Shape {\n    pub int Area() {\n        print(chosen.Number)\n        print(\"{chosen}\")\n        return 1\n    }\n}\n\n"
+            + "int Measure(Shape s) => s.Area()\n\nMode Pick() => Mode.B\n\n" + Table + "table early from Measure(Sq())\nmodename chosen from Pick()\n\nprint(early)\nprint(chosen)\n";
+        Assert.Equal(["0", "B", "1", "B"], Printed(program, "keyword-declares-zero-enum"));
+    }
+
+    [Fact]
     public void A_declaring_use_reads_its_type_slots_the_constants_of_the_names_before_it_and_its_inner_names_as_its_own()
     {
         // J17: a declaring template reads its type slots, as every template does (J5; the owner's instruction, issue 39, comment

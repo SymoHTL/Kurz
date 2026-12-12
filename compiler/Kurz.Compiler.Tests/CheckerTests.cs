@@ -10305,6 +10305,30 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_move_of_a_field_of_a_local_from_around_the_block_of_an_attempt_is_move_reachable_alone()
+    {
+        // U47, U12: `move holder.Item` in the block of an `attempt`, to a parameter written `move`, is `move-reachable` alone at its
+        // argument, as a captured variable's, whether the local reaches a `mut` field or not, with no `capture-needs-word` beside it;
+        // its text is that of a `move` to such a parameter, which names the value held outside the function or the variable of the code
+        // around the lambda the block is (assumed: the build's reading)
+        const string grow = "class Cart(mut int Items)\n\nint Grow(move Cart c) {\n    c.Items = c.Items + 1\n    return c.Items\n}\n\nint Take(move List<int> xs) => xs.Count\n\n";
+        const string held = "`holder.Item` reaches into a value held outside the function, through a parameter not written `move`, `this`, a captured variable or a static, which the function's caller still holds";
+        (string Holder, string Made, string Call, string Why)[] forms =
+        [
+            ("class Holder(mut Cart Item)", "Holder(Cart(2))", "Grow", held),
+            ("class Holder(Cart Item, mut int Count)", "Holder(Cart(2), 1)", "Grow", held),
+            ("class Holder(mut List<int> Item)", "Holder([1, 2])", "Take", "`holder` is a variable of the code around the lambda"),
+        ];
+        foreach (var (holder, made, call, why) in forms)
+        {
+            var program = grow + holder + "\n\nholder = " + made + "\nv = attempt { " + call + "(move holder.Item) } else {\n    Crashed c => 0\n}\nprint(v)\n";
+            var error = Assert.Single(CheckSeeingStd(program).Diagnostics.Items);
+            Assert.Equal((ErrorIds.MoveReachable, 13), (error.Id, error.Line));
+            Assert.Equal($"`move holder.Item` cannot end what it sends: {why}; `copy` in place of `move` gives the parameter a copy (U12)", error.Message);
+        }
+    }
+
+    [Fact]
     public void A_move_of_a_variable_from_around_nested_blocks_is_handed_on_from_block_to_block_at_any_depth()
     {
         // U47 with Z5 (the owner, 2026-12-04, issue 519, comment 7406725057, AM6 and AM8, "Chained block to block"): `move` in an `attempt`
