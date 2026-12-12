@@ -1174,31 +1174,26 @@ public sealed class CommandTests : IDisposable
     [Fact]
     public void Run_and_exec_give_the_program_the_words_after_the_first_dashes_as_they_were_given()
     {
-        // S13; the owner, 2026-10-30, "After `--`, as cargo": a further `--`, a flag of the command and a word with a space are the program's
+        // S13; the owner, 2026-10-30, "After `--`, as cargo": a further `--`, a flag of the command and a word with a space are the program's,
+        // on Windows as the runtime splits the command line .NET quoted them into, by the rules of Microsoft's C runtime (section 12, the
+        // owner, 2026-12-12, pull request 776, comment 7651550433, Q1)
         var source = Path.Combine(root, "words.kz");
         File.WriteAllText(source, "print(args)\nprint(Environment.Args().Count)\n");
-        if (OperatingSystem.IsWindows())
-        {
-            // S11: the runtime of Windows gives no argument, and the build says so; the words reach the start of the program as
-            // `The_program_takes_the_commands_input_output_and_error_the_words_given_and_the_callers_directory` holds
-            var (code, output, error) = KurzWithPlaces("run", source, "--", "a");
-            Assert.Equal((1, ""), (code, output));
-            Assert.StartsWith($"{source}:1: not supported: ", error, StringComparison.Ordinal);
-            return;
-        }
-
         Assert.Equal((0, "[a, --, --release, b c]\n5\n", ""), KurzWithPlaces("run", source, "--", "a", "--", "--release", "b c"));
         Assert.Equal((0, "[]\n1\n", ""), KurzWithPlaces("run", "--release", source, "--"));
         Assert.Equal((0, "[]\n1\n", ""), KurzWithPlaces("run", source)); // the positive control of the split: no `--`, no word
         Assert.Equal((0, "[x]\n", ""), KurzWithPlaces("exec", "--lines", "print(args)", "--", "x"));
 
-        // S13: the program's name is the executable in the command's place, as `cargo run` gives its program the path in `target`
+        // S13: the program's name is the executable in the command's place, as `cargo run` gives its program the path in `target`, on
+        // Windows the user's places (`NoPlaceLeft`) and the executable's name with its extension
         var named = Path.Combine(root, "named.kz");
         File.WriteAllText(named, "print(Environment.Args()[0])\n");
+        var places = OperatingSystem.IsWindows() ? Place.Root()! : Path.Combine(root, "cache", "kurz");
+        var separator = Regex.Escape(Path.DirectorySeparatorChar.ToString());
         foreach (var (code, name, error) in new[] { KurzWithPlaces("run", named), KurzWithPlaces("exec", "print(Environment.Args()[0])") })
         {
             Assert.Equal((0, ""), (code, error));
-            Assert.Matches($@"^{Regex.Escape(Path.Combine(root, "cache", "kurz"))}/place-[0-9a-f]+/program\n$", name);
+            Assert.Matches($@"^{Regex.Escape(places)}{separator}place-[0-9a-f]+{separator}program{(OperatingSystem.IsWindows() ? @"\.exe" : "")}\n$", name);
         }
     }
 

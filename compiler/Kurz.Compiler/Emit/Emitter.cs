@@ -249,7 +249,7 @@ public sealed partial class Emitter
             {
                 // S13: `args`, made before the first statement, its refusal with no place (the owner, 2026-10-30, "Refused, as Rust")
                 var slot = fn.Alloca("ptr", "args");
-                fn.Emit($"store ptr {EmitArguments(1, 0, Model.ArgumentsLine)}, ptr {slot}");
+                fn.Emit($"store ptr {EmitArguments(1, 0)}, ptr {slot}");
                 slots[arguments] = slot;
                 Declare(slot, arguments.Type);
             }
@@ -599,10 +599,10 @@ public sealed partial class Emitter
         {
             EmitFunctionCore(f, d, instanceMap, name);
         }
-        catch (UnsupportedException e) when (unit.Runtime && origin > 0 && e.Construct is NotOnWindows or ProcessNotOnWindows)
+        catch (UnsupportedException e) when (unit.Runtime && origin > 0 && e.Construct is NotOnWindows)
         {
-            // S11, W1: a function of the standard library that reaches a call on a file or a socket, the command line, the environment or
-            // the clock, `HttpRequest.Read` among them, is `not supported` in a build for Windows at the program's statement that called it
+            // S11, W1: a function of the standard library that reaches a call on a file or a socket, `HttpRequest.Read` among them, is
+            // `not supported` in a build for Windows at the program's statement that called it
             throw Unsupported(origin, e.Construct);
         }
         catch (UnsupportedException e) when (unit.Runtime)

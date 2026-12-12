@@ -1634,9 +1634,6 @@ public sealed partial class Emitter
 
     // ---- the command line, the environment and the clock --------------------------------------------------
 
-    /// <summary>What a build for Windows says <c>not supported</c> with at a read of the command line, the environment or the clock (S11).</summary>
-    internal const string ProcessNotOnWindows = "a read of the command line, the environment or the clock, which the runtime of Windows does not give (S11)";
-
     /// <summary>
     /// S23: <c>Environment.Exit(code)</c> ends the process at once with <c>code</c>, through the runtime's one exit: on Linux <c>_exit</c>,
     /// which runs no handler of the C library, and Linux takes the low 8 bits of the code; on Windows <c>ExitProcess</c>, which takes the
@@ -1651,15 +1648,10 @@ public sealed partial class Emitter
     /// <summary>
     /// S28: <c>Environment.Sleep(time)</c>, the runtime's <c>Slept</c> with the duration's nanoseconds, which parks an actor's activation
     /// and runs the top-level code's queue to the deadline, and with the call's place, where a statement of a <c>parallel</c> block that
-    /// a <c>within</c> block bounds raises <c>call-timeout</c> at its deadline (Z15); a build for Windows reads no clock (S11, S25).
+    /// a <c>within</c> block bounds raises <c>call-timeout</c> at its deadline (Z15), on every target.
     /// </summary>
     private string? EmitSleep(CallExpression c, CallInfo info)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(c.Line, ProcessNotOnWindows);
-        }
-
         var time = Arguments(c, info, _ => Types.Duration, _ => false, _ => null, cConvention: false, owned: false).Single()[(Ir(Types.Duration).Length + 1)..];
         fn.Emit($"call void {RuntimeFunction("Slept")}(i64 {time}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
         return null;
@@ -1681,17 +1673,12 @@ public sealed partial class Emitter
     private static bool IsEnvError(KurzType type) => type is DataType { Symbol.Name: "EnvError" };
 
     /// <summary>
-    /// S13: the program's arguments from the one at <paramref name="skip"/> on, a list the caller holds a count of. One that is not UTF-8
-    /// raises <c>invalid-argument</c> at <paramref name="line"/>, or, where the line is 0, before the first statement, ends the process
-    /// with no place; a build for Windows says <c>not supported</c> at <paramref name="readAt"/>, or at the line where it is 0.
+    /// S13: the program's arguments from the one at <paramref name="skip"/> on, a list the caller holds a count of. One that is not UTF-8,
+    /// on Windows one whose UTF-16 holds a surrogate that is not one of a pair, raises <c>invalid-argument</c> at <paramref name="line"/>,
+    /// or, where the line is 0, before the first statement, ends the process with no place.
     /// </summary>
-    private string EmitArguments(int skip, int line, int readAt = 0)
+    private string EmitArguments(int skip, int line)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(readAt == 0 ? line : readAt, ProcessNotOnWindows);
-        }
-
         var list = fn.Alloca("ptr", "args");
         fn.Emit($"store ptr null, ptr {list}");
         var refused = fn.Value($"call i32 {SysFunction("Arguments")}(i32 {Number(skip)}, ptr {list})");
@@ -1716,15 +1703,11 @@ public sealed partial class Emitter
     /// <summary>
     /// S14: <c>Environment.Variable(name)</c>, the value of the variable or the case <c>EnvError</c> with its kind and the name, of which
     /// it holds a count: <c>NotPresent</c> where the variable is not set or the name is empty or holds <c>=</c> or a NUL byte, as Rust's
-    /// <c>var</c> reads them, and <c>NotUnicode</c> where its value is not UTF-8.
+    /// <c>var</c> reads them, and <c>NotUnicode</c> where its value is not UTF-8, on Windows where its UTF-16 holds a surrogate that is
+    /// not one of a pair; the name compares with case on every target (section 12, the owner, 2026-12-12, issue 775, Q2).
     /// </summary>
     private string EmitVariable(CallExpression c, CallInfo info)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(c.Line, ProcessNotOnWindows);
-        }
-
         var union = (UnionType)Sub(info.Result);
         var error = (DataType)union.Cases.Single(IsEnvError);
         var name = Arguments(c, info, _ => Types.String, _ => false, _ => null, cConvention: false, owned: false).Single()["%kz.str ".Length..];
@@ -1767,17 +1750,13 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// S15: <c>timestamp.Now</c>, the wall clock in nanoseconds from 1970-01-01; where the runtime cannot map the page the system writes
-    /// the time into, the process ends as an allocation the system refused does, with the bytes of the page (O11); in the build of
-    /// <c>kurz test</c> with the offset that <c>advance</c> added (<see cref="Ahead"/>; Y10).
+    /// S15: <c>timestamp.Now</c>, the wall clock in nanoseconds from 1970-01-01; where the runtime of Linux cannot map the page the system
+    /// writes the time into, the process ends as an allocation the system refused does, with the bytes of the page (O11), which the runtime
+    /// of Windows, whose clock is read into no page, never gives; in the build of <c>kurz test</c> with the offset that <c>advance</c> added
+    /// (<see cref="Ahead"/>; Y10).
     /// </summary>
-    private string EmitNow(int line)
+    private string EmitNow()
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(line, ProcessNotOnWindows);
-        }
-
         var slot = fn.Alloca("i64", "now");
         var read = fn.Label("now");
         var refused = fn.Label("now.refused");
@@ -1790,17 +1769,13 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// S25: <c>instant.Now</c>, the monotonic clock in nanoseconds; where the runtime cannot map the page the system writes the time
-    /// into, the process ends as an allocation the system refused does, with the bytes of the page (O11), as <see cref="EmitNow"/>, and
+    /// S25: <c>instant.Now</c>, the monotonic clock in nanoseconds; where the runtime of Linux cannot map the page the system writes the
+    /// time into, or the system of Windows refuses <c>QueryPerformanceCounter</c>, which Microsoft documents as never from Windows XP on,
+    /// the process ends as an allocation the system refused does, with the bytes of the page (O11), as <see cref="EmitNow"/>, and
     /// with the offset that <c>advance</c> added in the build of <c>kurz test</c> (<see cref="Ahead"/>; Y10).
     /// </summary>
-    private string EmitMonotonicNow(int line)
+    private string EmitMonotonicNow()
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(line, ProcessNotOnWindows);
-        }
-
         var slot = fn.Alloca("i64", "now");
         var read = fn.Label("now");
         var refused = fn.Label("now.refused");

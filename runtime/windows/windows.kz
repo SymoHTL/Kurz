@@ -27,6 +27,8 @@ extern "C" in "kernel32" {
     void GetSystemInfo(void* info)
     ushort* GetEnvironmentStringsW()
     int FreeEnvironmentStringsW(ushort* block)
+    ushort* GetCommandLineW()
+    uint GetModuleFileNameW(void* module, ushort* name, uint size)
 }
 
 // The wait on a word and its wake, which Windows gives in `synchronization.lib`, as Rust's futex on Windows
@@ -45,8 +47,8 @@ extern "C" in "winmm" {
 // returns the error itself. The main thread's stack takes a guarantee of 0x5000 bytes, the room the
 // system keeps on it for the handling of its overflow, as Rust's standard library sets it at its start
 // (design record, section 2); where the system refuses it the program carries on with the system's own
-// room, as Rust's released library does. The arguments are not kept: the runtime of Windows gives no
-// call that reads them (S11).
+// room, as Rust's released library does. The arguments are not kept: `Arguments` reads them from the
+// command line the system keeps (S13).
 pub void Start(int count, byte* values) {
     mut uint room = 20480
     raw {
@@ -255,9 +257,9 @@ pub void Trace() {
 pub void Crashing() {
 }
 
-// The time of the system's clock in nanoseconds since 1970, put in `nanoseconds`, for the log line of an
-// actor's crash (U24): `GetSystemTimePreciseAsFileTime`, which counts 100 ns from 1601, as Rust's
-// `SystemTime::now` reads it on Windows; true.
+// The time of the system's clock in nanoseconds since 1970, put in `nanoseconds`, for `timestamp.Now`
+// (S15) and the log line of an actor's crash (U24): `GetSystemTimePreciseAsFileTime`, which counts 100 ns
+// from 1601, as Rust's `SystemTime::now` reads it on Windows; true.
 pub bool Now(mut long nanoseconds) {
     mut long time = 0
     raw {
@@ -272,9 +274,10 @@ pub bool Now(mut long nanoseconds) {
 // since Windows reads its clocks into no page of the thread (`MonotonicNow`).
 pub bool StatusMapped() => true
 
-// The monotonic clock in nanoseconds, put in `nanoseconds`, which a restart's pause reads (U23):
-// `QueryPerformanceCounter` over `QueryPerformanceFrequency`, as Rust's `Instant::now` reads it on
-// Windows; false where the system refuses either.
+// The monotonic clock in nanoseconds, put in `nanoseconds`, for `instant.Now` and `t.Elapsed` (S25) and a
+// restart's pause (U23): `QueryPerformanceCounter` over `QueryPerformanceFrequency`, as Rust's
+// `Instant::now` reads it on Windows, which counts a time the machine was suspended (section 12, the
+// owner, 2026-12-12, issue 775, Q3, "QPC, as Rust"); false where the system refuses either.
 pub bool MonotonicNow(mut long nanoseconds) {
     mut long count = 0
     mut long frequency = 0
@@ -290,7 +293,7 @@ pub bool MonotonicNow(mut long nanoseconds) {
 }
 
 // `nanoseconds` slept, by `SleepEx`, in milliseconds rounded up (the top-level code's wait for the end of a
-// restart's pause, U23).
+// restart's pause, U23, and of a sleep, S28).
 pub void Sleep(long nanoseconds) {
     if nanoseconds <= 0 {
         return
@@ -299,6 +302,144 @@ pub void Sleep(long nanoseconds) {
     raw {
         SleepEx(uint((nanoseconds + 999999) / 1000000), 0)
     }
+}
+
+// The arguments of the process from the one at `skip` on, added to `list` in their order (S13): the command line `GetCommandLineW`
+// gives, split by the rules of Microsoft's C runtime, as Rust's standard library splits it on Windows and C#'s `Main` gets it (section
+// 12, the owner, 2026-12-12, pull request 776, comment 7651550433, Q1, "C runtime's rules"), each word's UTF-16 put in UTF-8
+// (`Added`): 0, or the number of the first whose UTF-16 holds a surrogate that is not one of a pair, counted from 1, which no UTF-8
+// holds, as an argument that is not UTF-8 is on Linux (S13; the same comment, Q2). The first word, the program's name, ends at a
+// space or a tab outside quotes, a quote turning the quotes on or off and a backslash a unit of the name; an empty line gives the
+// name of the program's file (`GetModuleFileNameW`) in its place, as Rust's split does. A word after it ends at a space or a tab
+// outside quotes, the spaces and tabs after it skipped; a run of backslashes before a quote gives half of them, rounded down, and,
+// where they are odd, the quote as a unit of the word, while a run before anything else gives them all; a quote inside quotes
+// followed by another gives one quote, before the line's end keeps the word, empty or not, and before anything else ends the quotes;
+// a quote outside them starts them. A word's units are a list, whose allocation the system refuses ends the process as every such
+// allocation does (O11; the same comment, Q3).
+pub int Arguments(int skip, mut List<string> list) {
+    mut word = List<ushort>()
+    mut int at = 0
+    raw {
+        ushort* line = GetCommandLineW()
+        mut long i = 0
+        if line == null || line[0] == 0 {
+            mut name = List<ushort>()
+            while name.Count < 32768 {
+                name.Add(ushort(0))
+            }
+
+            uint length = GetModuleFileNameW(null, name.Pointer, 32768)
+            while long(word.Count) < long(length) && length < 32768 {
+                word.Add(name[word.Count])
+            }
+
+            if !Added(word, at, skip, mut list) {
+                return at + 1
+            }
+
+            return 0
+        }
+
+        mut bool quoted = false
+        while line[i] != 0 && (quoted || (line[i] != 32 && line[i] != 9)) {
+            if line[i] == 34 {
+                quoted = !quoted
+            } else {
+                word.Add(line[i])
+            }
+
+            i = i + 1
+        }
+
+        if !Added(word, at, skip, mut list) {
+            return at + 1
+        }
+
+        at = at + 1
+        word = List<ushort>()
+        while line[i] == 32 || line[i] == 9 {
+            i = i + 1
+        }
+
+        quoted = false
+        while line[i] != 0 {
+            long unit = long(line[i])
+            if (unit == 32 || unit == 9) && !quoted {
+                if !Added(word, at, skip, mut list) {
+                    return at + 1
+                }
+
+                at = at + 1
+                word = List<ushort>()
+                while line[i] == 32 || line[i] == 9 {
+                    i = i + 1
+                }
+            } else if unit == 92 {
+                mut long run = 0
+                while line[i] == 92 {
+                    run = run + 1
+                    i = i + 1
+                }
+
+                mut long kept = run
+                if line[i] == 34 {
+                    kept = run / 2
+                }
+
+                while kept > 0 {
+                    word.Add(ushort(92))
+                    kept = kept - 1
+                }
+
+                if line[i] == 34 && run % 2 == 1 {
+                    word.Add(ushort(34))
+                    i = i + 1
+                }
+            } else if unit == 34 && quoted {
+                if line[i + 1] == 34 {
+                    word.Add(ushort(34))
+                    i = i + 1
+                } else if line[i + 1] != 0 {
+                    quoted = false
+                }
+
+                i = i + 1
+            } else if unit == 34 {
+                quoted = true
+                i = i + 1
+            } else {
+                word.Add(line[i])
+                i = i + 1
+            }
+        }
+
+        if word.Count > 0 || quoted {
+            if !Added(word, at, skip, mut list) {
+                return at + 1
+            }
+        }
+    }
+
+    return 0
+}
+
+// The word `units`, the one at `at` of the command line counted from 0, added to `list` in UTF-8 where it stands at `skip` or after
+// it (`Arguments`; S13, the program's name unchecked where `args` skips it): true, or false where its UTF-16 holds a surrogate that is
+// not one of a pair.
+bool Added(List<ushort> units, int at, int skip, mut List<string> list) {
+    if at < skip {
+        return true
+    }
+
+    mut string text = ""
+    raw {
+        if !Utf8(units.Pointer, long(units.Count), mut text) {
+            return false
+        }
+    }
+
+    list.Add(text)
+    return true
 }
 
 // The value of the environment's variable `key`, a NUL-ended name in UTF-8, put in `value` (S14): 0, 1 where the variable is not

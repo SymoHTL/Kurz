@@ -602,9 +602,6 @@ public sealed class SemanticModel
     /// </summary>
     public VariableSymbol? Arguments { get; private set; }
 
-    /// <summary>The line of the first read of <see cref="Arguments"/>, 0 where nothing reads it.</summary>
-    public int ArgumentsLine { get; private set; }
-
     /// <summary>The type of an expression, and its value where it is a constant; for a call that stands as a value, its success (O2).</summary>
     public Typed TypeOf(Expression expression) => types.TryGetValue(expression, out var t) ? t : throw Missing("expression", expression.Line);
 
@@ -949,14 +946,6 @@ public sealed class SemanticModel
     }
 
     internal void RecordArguments(VariableSymbol arguments) => Arguments = arguments;
-
-    internal void RecordArgumentsRead(int line)
-    {
-        if (ArgumentsLine == 0 || line < ArgumentsLine)
-        {
-            ArgumentsLine = line;
-        }
-    }
 
     internal void RecordType(Expression expression, Typed typed) => types[expression] = typed;
 
