@@ -366,24 +366,23 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on files and sockets, the reads of the command line, the environment and the clock, the calls on processes, the log calls, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 918 : 1125;
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 949 : 1125;
 
-    /// <summary>The cases of the calls on files and sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11).</summary>
-    private static readonly string[] FileCases =
+    /// <summary>
+    /// The cases of the calls on sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11), as
+    /// <see cref="FileTests"/> reads the build for Windows on every system; a case of files and directories runs there, but for one whose
+    /// output names a number of Linux, whose <c>system:</c> line names Linux (S1, S2, S5).
+    /// </summary>
+    internal static readonly string[] SocketCases =
     [
-        "system/bad-address.kz", "system/bind-name.kz", "system/close-twice.kz", "system/connect-refused.kz", "system/delete-rename-size.kz",
-        "system/directories.kz", "system/open-missing.kz", "system/path-with-nul.kz", "system/read-appends.kz", "system/read-negative-max.kz",
-        "system/tcp-echo.kz", "system/whole-file.kz", "system/write-read.kz", "system/file-modified.kz", "system/read-timeout.kz",
+        "system/bad-address.kz", "system/bind-name.kz", "system/connect-refused.kz",
+        "system/tcp-echo.kz", "system/read-timeout.kz",
         "system/write-timeout.kz", "system/connect-timeout.kz", "system/timeout-refused.kz", "system/accept-timeout.kz",
-        "system/lines-break-read.kz", "system/lines-empty.kz", "system/lines-invalid-utf8.kz", "system/lines-not-open-to-read.kz",
-        "system/lines-propagate.kz", "system/lines-read.kz", "system/setter-after-close.kz", "system/lines-keeps-its-file.kz", "system/shutdown-write.kz",
-        "system/read-buffer-fill.kz", "system/read-buffer-straight.kz", "system/read-buffer-zero.kz", "system/read-buffer-failed.kz",
-        "system/read-buffer-close.kz", "system/fill-consume.kz", "system/fill-held.kz", "system/fill-head.kz", "system/fill-timeout.kz",
-        "system/consume-past.kz", "system/consume-negative.kz", "system/fill-closed.kz", "system/read-buffer-zero-held.kz",
-        "system/read-buffer-limit.kz", "system/read-buffer-second.kz", "system/read-buffer-close-stream.kz", "system/consume-closed.kz",
-        "system/consume-closed-negative.kz", "system/read-buffer-zero-closed.kz",
-        "system/seek-read.kz", "system/seek-write.kz", "system/seek-fill.kz", "system/seek-negative.kz", "system/seek-stream.kz",
-        "system/seek-closed.kz", "system/read-all-lines.kz", "system/read-all-lines-bom.kz",
+        "system/setter-after-close.kz", "system/shutdown-write.kz",
+        "system/read-buffer-fill.kz", "system/read-buffer-zero.kz", "system/read-buffer-failed.kz",
+        "system/fill-head.kz", "system/fill-timeout.kz",
+        "system/read-buffer-close-stream.kz",
+        "system/seek-stream.kz",
         "http/request-read.kz", "http/request-refused.kz", "http/request-refused-unsupported.kz", "http/request-body.kz",
         "http/request-body-errors.kz", "http/request-continue.kz", "http/request-limits.kz", "http/request-trailer.kz",
         "http/response-write.kz", "http/response-head.kz", "http/response-bodiless.kz", "http/response-unwritable.kz",
@@ -395,11 +394,10 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "http/client-get.kz", "http/client-pool.kz", "http/client-errors.kz", "http/client-response.kz", "http/client-malformed.kz",
         "http/client-limits.kz", "http/client-redirects.kz", "http/client-timeout.kz", "http/client-timeout-body.kz",
         "http/http-query.kz",
-        "system/command-env-dir.kz",
         "system/park-accept-first.kz", "system/park-two-readers.kz", "system/park-read-close.kz", "system/park-read-crash.kz", "system/park-crash-deadlock.kz", "system/park-write.kz",
-        "system/park-read-write.kz", "system/park-two-accepts.kz", "system/park-busy-scheduler.kz", "system/park-file-fifo.kz", "system/park-file-crash.kz",
-        "system/park-file-fork.kz", "system/park-file-close.kz", "system/park-file-missing.kz", "system/park-file-fork-done.kz",
-        "system/park-command-pipes.kz", "system/read-within.kz", "system/park-file-fifo-within.kz",
+        "system/park-read-write.kz", "system/park-two-accepts.kz", "system/park-busy-scheduler.kz",
+        "system/park-file-fork.kz",
+        "system/read-within.kz",
         "tests/advance-read-bound.kz",
         "parallel/deadline-attempt-in-statement.kz",
     ];
@@ -434,7 +432,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
 
     /// <summary>
     /// The cases of running a program that expect a run, which a build for Windows says <c>not supported</c> to (S11, S17 to S21); a case
-    /// whose first such call is on a file, <c>system/command-env-dir.kz</c>, is among <see cref="FileCases"/>, since the build stops there.
+    /// whose first such call is on a socket is among <see cref="SocketCases"/>, since the build stops there.
     /// </summary>
     private static readonly string[] CommandCases =
     [
@@ -443,6 +441,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "system/command-words.kz", "system/spawn-input.kz", "system/spawn-kill.kz", "system/spawn-pipes.kz", "system/status-input.kz", "system/status-piped.kz",
         "system/park-command-fifo.kz", "system/park-command-crash.kz", "system/park-file-fork-wait.kz", "system/park-command-status.kz", "system/park-spawn-wait.kz",
         "system/command-within.kz",
+        "system/command-env-dir.kz", "system/park-file-fifo.kz", "system/park-file-crash.kz", "system/park-file-close.kz", "system/park-command-pipes.kz", "system/park-file-fifo-within.kz",
     ];
 
     /// <summary>Cases the checker reads in full and the emitter does not lay out, each with what the emitter says.</summary>
@@ -451,7 +450,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         ["types/string-chars.kz"] = "`s.Chars` as a list (T15)",
         ["values/text-more.kz"] = "`s.Chars` as a list (T15)",
         ["outcomes/throw-in-text-of-instantiation.kz"] = "a generic data type in a relation of inheritance, `Sub<Loud>` (D6, T19)",
-    }.Concat(OperatingSystem.IsWindows() ? FileCases.Select(c => KeyValuePair.Create(c, Emitter.NotOnWindows)) : [])
+    }.Concat(OperatingSystem.IsWindows() ? SocketCases.Select(c => KeyValuePair.Create(c, Emitter.NotOnWindows)) : [])
         .Concat(OperatingSystem.IsWindows() ? ProcessCases.Select(c => KeyValuePair.Create(c, Emitter.ProcessNotOnWindows)) : [])
         .Concat(OperatingSystem.IsWindows() ? LogCases.Select(c => KeyValuePair.Create(c, Emitter.LogNotOnWindows)) : [])
         .Concat(OperatingSystem.IsWindows() ? StdinCases.Select(c => KeyValuePair.Create(c, Emitter.StdinNotOnWindows)) : [])

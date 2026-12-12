@@ -304,15 +304,15 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void A_build_for_windows_says_not_supported_at_the_time_of_a_file_as_at_every_call_on_a_file()
+    public void A_build_for_windows_takes_the_time_of_a_file_as_every_call_on_a_file()
     {
+        // S15, S11: `File.Modified` is a call on a file, which a build for Windows lays out (the owner, 2026-12-12, issue 775, comment
+        // 7649781445), reading the time of the file's last write through `GetFileInformationByHandle`
         const string text = "print(1)\nmatch File.Modified(\"a.txt\") {\n    timestamp t => print(t)\n    IoError e => print(e)\n}\n";
-        var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
-        Assert.Null(refused.Program);
-        var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((2, Emitter.NotOnWindows), (diagnostic.Line, diagnostic.Message));
-        Assert.StartsWith("program.kz:2: not supported: a call on a file", diagnostic.At("program.kz"), StringComparison.Ordinal);
-        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        Assert.Contains("@GetFileInformationByHandle(", built.Program.Ir, StringComparison.Ordinal);
+        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program);
     }
 
     // S23 and F17: the exit code, which no corpus case pins, since a case that expects output ends with 0 (section 12, the owner,

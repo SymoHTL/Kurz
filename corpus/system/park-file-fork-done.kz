@@ -2,6 +2,7 @@
 // | child read 1:f
 // | parent read 0:
 // allow: raw native
+// system: linux
 // threads: 1
 // rules: S10
 

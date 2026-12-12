@@ -1,6 +1,7 @@
 // expect: output
 // | other (os error 9): lines-created.txt
 // | other (os error 9): lines-closed.txt
+// system: linux
 // rules: S16
 
 // a file created to write, and a closed one, give the system's error for a descriptor that is not open to read

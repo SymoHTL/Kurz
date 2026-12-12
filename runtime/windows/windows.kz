@@ -16,6 +16,23 @@ extern "C" in "kernel32" {
     uint SleepEx(uint milliseconds, int alertable)
     void* CreateThread(void* attributes, ulong stack, extern "C" (byte*) => byte* entry, byte* argument, uint creation, uint* id)
     int CloseHandle(void* handle)
+    uint GetLastError()
+    void* CreateFileW(byte* name, uint access, uint share, void* security, uint disposition, uint options, void* template)
+    int ReadFile(void* file, byte* bytes, uint count, uint* read, void* overlapped)
+    int SetFilePointerEx(void* file, long distance, long* moved, uint method)
+    int SetFileInformationByHandle(void* file, int kind, byte* information, uint size)
+    int GetFileSizeEx(void* file, long* size)
+    int GetFileInformationByHandle(void* file, byte* information)
+    int DeleteFileW(byte* name)
+    int MoveFileExW(byte* from, byte* to, uint options)
+    int CreateDirectoryW(byte* name, void* security)
+    int RemoveDirectoryW(byte* name)
+    void* FindFirstFileW(byte* name, byte* entry)
+    int FindNextFileW(void* find, byte* entry)
+    int FindClose(void* find)
+    uint GetFullPathNameW(byte* name, uint units, byte* buffer, void* part)
+    int MultiByteToWideChar(uint page, uint options, byte* text, int count, byte* wide, int units)
+    int WideCharToMultiByte(uint page, uint options, byte* wide, int units, byte* text, int count, void* fallback, void* used)
 }
 
 // The wait on a word and its wake, which Windows gives in `synchronization.lib`, as Rust's futex on Windows
@@ -356,8 +373,8 @@ pub void EventSignal(long fd) {
 pub void EventDrain(long fd) {
 }
 
-// The pool of threads for blocking calls of `runtime/common/` on Windows, where a build makes no call on a file (S11), so that no
-// call is handed to it (issue 661): no waiter is kept, no pool is made and no job is done.
+// The pool of threads for blocking calls of `runtime/common/` on Windows, where a call on a file is made on the thread that calls it
+// (`OpenFile`), so that no call is handed to it (issue 661): no waiter is kept, no pool is made and no job is done.
 pub void BlockingWaiter(extern "C" (byte*) => long wait, extern "C" () => int offloads) {
 }
 
@@ -447,4 +464,782 @@ pub long LockWake(int* word) {
     }
 
     return 0
+}
+
+// ---- files (design record, section 12) --------------------------------------------------------------
+
+// The calls on files and directories of a program built for Windows (chapter 13 of the reference, S1 to S8 and S15's `File.Modified`;
+// the owner, 2026-12-12, issue 775, comment 7649781445: "windows now gets the whole language"), which the emitted code calls as it calls
+// those of Linux, each made on the thread that calls it, since no pool of threads for blocking calls is made here (`BlockingWaiter`).
+// A descriptor is the low 32 bits of the file's `HANDLE`, the bits of a handle of the kernel that count on 64-bit Windows, as Microsoft
+// documents them, read back sign-extended (`HandleOf`). Each call takes a path as the address of its UTF-8 bytes ended by a NUL byte,
+// which it gives the system as Rust's standard library gives a path on Windows (`WidePath`), and returns a number of 0 or more, or a
+// failure below 0: the error of Windows negated (`Failed`), or -4096 for the name of a directory's entry that is no UTF-8 and for a
+// time the 64 bits of a `timestamp` do not hold, `InvalidData` with the number 0. `ErrorKind` and `ErrorCode` read a failure: the kind
+// from the table of Rust 1.82 for the codes of Windows, the number the code of Windows (the owner, 2026-12-12, issue 775, comment
+// 7649853468, Q5, "Same kinds, Windows code").
+
+// The page of each thread that `GetFileInformationByHandle` and `FindFirstFileW` fill, mapped at its first use and never given back:
+// a `BY_HANDLE_FILE_INFORMATION` at 0, 52 bytes, and a `WIN32_FIND_DATAW` at 64, 592 bytes.
+thread static mut byte* status = null
+
+// The page of the thread (`status`), mapped at its first use: null where the system refuses it.
+byte* StatusPage() {
+    raw {
+        if status == null {
+            status = Memory(4096)
+        }
+
+        return status
+    }
+}
+
+// The failure of the call of the system that failed last on this thread: the code `GetLastError` gives, negated, or -4099, `Other`
+// with the number 0, where it gives none, so that no failure reads as a success.
+long Failed() {
+    mut long code = 0
+    raw {
+        code = long(GetLastError())
+    }
+
+    if code == 0 {
+        return -4099
+    }
+
+    return -code
+}
+
+// The `HANDLE` of the descriptor `fd`: for 0, 1 and 2, as Linux numbers them, standard input's, output's and error's (`GetStdHandle`,
+// `STD_INPUT_HANDLE` the DWORD -10, the others -11 and -12), and for any other its 32 bits sign-extended, a handle of the kernel being a
+// multiple of 4 that is never 0.
+void* HandleOf(int fd) {
+    raw {
+        if fd >= 0 && fd <= 2 {
+            return GetStdHandle(uint(4294967286 - long(fd)))
+        }
+
+        return Ptr<void>(long(fd))
+    }
+}
+
+// The 16-bit unit `i` of the UTF-16 text at `text`.
+int Unit(byte* text, long i) {
+    raw {
+        return int(*Ptr<short>(text + i * 2))
+    }
+}
+
+// Whether the unit is a separator of a path, `\` or `/`.
+bool Separator(int unit) => unit == 92 || unit == 47
+
+// Whether the UTF-16 text at `text`, of `units` units with its NUL, goes to the system as it is (`WidePath`): the empty path, a path
+// that is verbatim already, `\\?\` or `\??\`, and one of fewer than 248 units, the bound of `CreateDirectoryW`, that is a drive alone,
+// starts with a drive and a separator, or starts with two separators.
+bool Kept(byte* text, long units) {
+    if units <= 1 {
+        return true
+    }
+
+    if units >= 5 && Unit(text, 0) == 92 && (Unit(text, 1) == 92 || Unit(text, 1) == 63) && Unit(text, 2) == 63 && Unit(text, 3) == 92 {
+        return true
+    }
+
+    if units >= 248 {
+        return false
+    }
+
+    if !Separator(Unit(text, 0)) && units >= 3 && Unit(text, 1) == 58 && (units == 3 || Separator(Unit(text, 2))) {
+        return true
+    }
+
+    return units >= 3 && Separator(Unit(text, 0)) && Separator(Unit(text, 1))
+}
+
+// The path at `path`, UTF-8 ended by a NUL byte, as the UTF-16 of Windows ended by a NUL unit, in memory of its own (`Memory`) that
+// holds its size at 0 and the place of the text at 8 (`WideText`, `WideFree`), as Rust 1.82's `maybe_verbatim` gives a path to the
+// system: a path `Kept` reads as one that goes as it is, as it is; any other made absolute by `GetFullPathNameW`, which takes `/` as
+// `\` and reads `.` and `..`, then given the prefix of a verbatim path, `\\?\` before a drive and in place of a device's `\\.\`,
+// `\\?\UNC\` in place of the `\\` of a share, so that a path past the 260 units of `MAX_PATH` reaches the system whole. Null where the
+// system refuses it, with the failure in `failure`, -8 (`ERROR_NOT_ENOUGH_MEMORY`) where it refuses the memory.
+byte* WidePath(byte* path, mut long failure) {
+    raw {
+        int units = MultiByteToWideChar(65001, 0, path, -1, null, 0)
+        if units <= 0 {
+            failure = Failed()
+            return null
+        }
+
+        long size = 16 + long(units) * 2
+        byte* given = Memory(size)
+        if given == null {
+            failure = -8
+            return null
+        }
+
+        *Ptr<long>(given) = size
+        *Ptr<long>(given + 8) = 16
+        MultiByteToWideChar(65001, 0, path, -1, given + 16, units)
+        if Kept(given + 16, long(units)) {
+            return given
+        }
+
+        mut uint asked = GetFullPathNameW(given + 16, 0, null, null)
+        mut byte* full = null
+        mut long wrote = 0
+        while full == null {
+            if asked == 0 {
+                failure = Failed()
+                WideFree(given)
+                return null
+            }
+
+            long room = 32 + long(asked) * 2
+            full = Memory(room)
+            if full == null {
+                WideFree(given)
+                failure = -8
+                return null
+            }
+
+            *Ptr<long>(full) = room
+            uint made = GetFullPathNameW(given + 16, asked, full + 32, null)
+            if made == 0 {
+                failure = Failed()
+                WideFree(full)
+                WideFree(given)
+                return null
+            }
+
+            if made >= asked {
+                WideFree(full)
+                full = null
+                asked = made
+            } else {
+                wrote = long(made)
+            }
+        }
+
+        WideFree(given)
+        byte* text = full + 32
+        mut long at = 32
+        if wrote >= 3 && Unit(text, 1) == 58 && Separator(Unit(text, 2)) {
+            at = 24
+            *Ptr<short>(full + 24) = 92
+            *Ptr<short>(full + 26) = 92
+            *Ptr<short>(full + 28) = 63
+            *Ptr<short>(full + 30) = 92
+        } else if wrote >= 4 && Unit(text, 0) == 92 && Unit(text, 1) == 92 && Unit(text, 2) == 46 && Unit(text, 3) == 92 {
+            *Ptr<short>(text + 4) = 63
+        } else if wrote >= 4 && Unit(text, 0) == 92 && (Unit(text, 1) == 92 || Unit(text, 1) == 63) && Unit(text, 2) == 63 && Unit(text, 3) == 92 {
+            at = 32
+        } else if wrote >= 2 && Unit(text, 0) == 92 && Unit(text, 1) == 92 {
+            at = 20
+            *Ptr<short>(full + 20) = 92
+            *Ptr<short>(full + 22) = 92
+            *Ptr<short>(full + 24) = 63
+            *Ptr<short>(full + 26) = 92
+            *Ptr<short>(full + 28) = 85
+            *Ptr<short>(full + 30) = 78
+            *Ptr<short>(full + 32) = 67
+            *Ptr<short>(full + 34) = 92
+        }
+
+        *Ptr<long>(full + 8) = at
+        return full
+    }
+}
+
+// The UTF-16 text of a path `WidePath` gave.
+byte* WideText(byte* wide) {
+    raw {
+        return wide + *Ptr<long>(wide + 8)
+    }
+}
+
+// The memory of a path `WidePath` gave, given back.
+void WideFree(byte* wide) {
+    raw {
+        Release(wide, *Ptr<long>(wide))
+    }
+}
+
+// The descriptor of the file at `path`, opened to read, or with `create` created or emptied to write, as Rust 1.82's `File::open` and
+// `File::create` open it on Windows: `CreateFileW` with `GENERIC_READ` (0x80000000) and `OPEN_EXISTING` (3), or `GENERIC_WRITE`
+// (0x40000000) and `OPEN_ALWAYS` (4) with the file's end set to 0 (`SetFileInformationByHandle` with `FileEndOfFileInfo`, 6) where it
+// was there (`ERROR_ALREADY_EXISTS`, 183), the sharing of reads, writes and deletes (7), so that a file open here can be deleted and
+// renamed as on Linux, and no attributes of security, so that no child takes the handle, as Rust opens every handle.
+pub long OpenFile(byte* path, bool create) {
+    mut long failure = 0
+    byte* wide = WidePath(path, mut failure)
+    if wide == null {
+        return failure
+    }
+
+    mut uint access = 2147483648
+    mut uint disposition = 3
+    if create {
+        access = 1073741824
+        disposition = 4
+    }
+
+    mut long result = 0
+    raw {
+        void* file = CreateFileW(WideText(wide), access, 7, null, disposition, 0, null)
+        if long(Ptr<byte>(file)) == -1 {
+            result = Failed()
+        } else {
+            result = long(Ptr<byte>(file))
+            if create && GetLastError() == 183 {
+                mut long end = 0
+                if SetFileInformationByHandle(file, 6, Ptr<byte>(&end), 8) == 0 {
+                    result = Failed()
+                    CloseHandle(file)
+                }
+            }
+        }
+
+        WideFree(wide)
+    }
+
+    return result
+}
+
+// Up to `count` bytes of the file `fd` read to `bytes` by one `ReadFile`, which takes at most the 4294967295 bytes a `uint` counts:
+// their count, 0 at the end of the file, and 0 where the writer of a pipe ended, an error of the kind `BrokenPipe` (`ERROR_BROKEN_PIPE`,
+// 109, `ERROR_NO_DATA`, 232), as Rust's `read` of a handle on Windows reads it as the end. Descriptor 0 is standard input (`HandleOf`).
+pub long ReadHandle(int fd, byte* bytes, long count) {
+    mut long chunk = count
+    if chunk > 4294967295 {
+        chunk = 4294967295
+    }
+
+    mut uint read = 0
+    mut int done = 0
+    raw {
+        done = ReadFile(HandleOf(fd), bytes, uint(chunk), &read, null)
+    }
+
+    if done == 0 {
+        long failure = Failed()
+        if failure == -109 || failure == -232 {
+            return 0
+        }
+
+        return failure
+    }
+
+    return long(read)
+}
+
+// The position of the file `fd` moved to `offset` bytes from its start, by `SetFilePointerEx` with `FILE_BEGIN` (0), as Rust's
+// `Seek::seek(SeekFrom::Start(n))` moves it on Windows (S27): 0, or the failure.
+pub long Seek(int fd, long offset) {
+    mut int done = 0
+    raw {
+        done = SetFilePointerEx(HandleOf(fd), offset, null, 0)
+    }
+
+    if done == 0 {
+        return Failed()
+    }
+
+    return 0
+}
+
+// The `count` bytes at `bytes` written to the file `fd`, `WriteFile` called again with the rest where it took a part, as Rust's
+// `write_all` does, each call taking at most the 4294967295 bytes a `uint` counts: `count`, or the bytes written before a call that
+// took none, which is `WriteZero` to the caller, or the failure of the call that failed.
+pub long WriteHandle(int fd, byte* bytes, long count) {
+    mut long done = 0
+    while done < count {
+        mut long chunk = count - done
+        if chunk > 4294967295 {
+            chunk = 4294967295
+        }
+
+        mut uint written = 0
+        mut int made = 0
+        raw {
+            made = WriteFile(HandleOf(fd), bytes + done, uint(chunk), &written, null)
+        }
+
+        if made == 0 {
+            return Failed()
+        }
+
+        if written == 0 {
+            return done
+        }
+
+        done = done + long(written)
+    }
+
+    return done
+}
+
+// The file `fd` closed, by `CloseHandle`: 0, or the failure.
+pub long CloseFile(int fd) {
+    mut int done = 0
+    raw {
+        done = CloseHandle(HandleOf(fd))
+    }
+
+    if done == 0 {
+        return Failed()
+    }
+
+    return 0
+}
+
+// The shutdown of a socket at a `Close` while calls are in flight on it (S5), which no build for Windows reaches, since it makes no
+// socket (S11): 0.
+pub long ShutdownSocket(int fd) => 0
+
+// The file at `path` deleted, by `DeleteFileW`, as Rust's `fs::remove_file` deletes it on Windows: 0, or the failure.
+pub long DeleteFile(byte* path) {
+    mut long failure = 0
+    byte* wide = WidePath(path, mut failure)
+    if wide == null {
+        return failure
+    }
+
+    mut int done = 0
+    raw {
+        done = DeleteFileW(WideText(wide))
+        if done == 0 {
+            failure = Failed()
+        }
+
+        WideFree(wide)
+    }
+
+    return failure
+}
+
+// The file at `from` moved to `to`, over a file that `to` names, by `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING` (1), as Rust 1.82's
+// `fs::rename` moves it on Windows: 0, or the failure.
+pub long RenameFile(byte* from, byte* to) {
+    mut long failure = 0
+    byte* wideFrom = WidePath(from, mut failure)
+    if wideFrom == null {
+        return failure
+    }
+
+    byte* wideTo = WidePath(to, mut failure)
+    if wideTo == null {
+        WideFree(wideFrom)
+        return failure
+    }
+
+    raw {
+        if MoveFileExW(WideText(wideFrom), WideText(wideTo), 1) == 0 {
+            failure = Failed()
+        }
+
+        WideFree(wideFrom)
+        WideFree(wideTo)
+    }
+
+    return failure
+}
+
+// The empty directory at `path` deleted, by `RemoveDirectoryW`: 0, or the failure.
+pub long DeleteDirectory(byte* path) {
+    mut long failure = 0
+    byte* wide = WidePath(path, mut failure)
+    if wide == null {
+        return failure
+    }
+
+    raw {
+        if RemoveDirectoryW(WideText(wide)) == 0 {
+            failure = Failed()
+        }
+
+        WideFree(wide)
+    }
+
+    return failure
+}
+
+// The status of what has the path, as Rust 1.82's `fs::metadata` reads it on Windows, which follows a link: the path opened with no
+// access (0) and `FILE_FLAG_BACKUP_SEMANTICS` (0x02000000), which opens a directory too, and with `read` its
+// `BY_HANDLE_FILE_INFORMATION` read into the thread's page (`StatusPage`) by `GetFileInformationByHandle`, the handle closed after: 0,
+// or the failure, -8 (`ERROR_NOT_ENOUGH_MEMORY`) where the page cannot be mapped. The page holds the attributes at byte 0, the time of
+// the last write at 20, its low half first, and the size at 32, its high half first. Without `read` the open alone, as Rust 1.82's
+// `fs::exists` opens the path on Windows.
+long Status(byte* path, bool read) {
+    byte* page = StatusPage()
+    if page == null {
+        return -8
+    }
+
+    mut long failure = 0
+    byte* wide = WidePath(path, mut failure)
+    if wide == null {
+        return failure
+    }
+
+    raw {
+        void* file = CreateFileW(WideText(wide), 0, 7, null, 3, 33554432, null)
+        if long(Ptr<byte>(file)) == -1 {
+            failure = Failed()
+        } else {
+            if read && GetFileInformationByHandle(file, page) == 0 {
+                failure = Failed()
+            }
+
+            CloseHandle(file)
+        }
+
+        WideFree(wide)
+    }
+
+    return failure
+}
+
+// Whether a failure is of the kind `NotFound` (`ErrorKind`).
+bool NotFound(long failure) => failure == -2 || failure == -3 || failure == -15 || failure == -53 || failure == -67
+
+// The size in bytes of the file at `path`, or the failure.
+pub long FileSize(byte* path) {
+    long result = Status(path, true)
+    if result < 0 {
+        return result
+    }
+
+    mut long size = 0
+    raw {
+        size = (long(*Ptr<uint>(status + 32)) << 32) | long(*Ptr<uint>(status + 36))
+    }
+
+    return size
+}
+
+// The size in bytes of the open file `fd`, by `GetFileSizeEx`, as Rust's `fs::read` asks the file it opened for its size: the size, or
+// the failure.
+pub long DescriptorSize(int fd) {
+    mut long size = 0
+    mut int done = 0
+    raw {
+        done = GetFileSizeEx(HandleOf(fd), &size)
+    }
+
+    if done == 0 {
+        return Failed()
+    }
+
+    return size
+}
+
+// Whether anything has the path, as Rust 1.82's `fs::exists` answers it on Windows: 1; 0 for a failure of the kind `NotFound`; 1 for a
+// file another process locked (`ERROR_SHARING_VIOLATION`, 32) and for a link the system cannot follow (`ERROR_CANT_ACCESS_FILE`, 1920),
+// which exist; or the failure.
+pub long FileExists(byte* path) {
+    long result = Status(path, false)
+    if NotFound(result) {
+        return 0
+    }
+
+    if result == -32 || result == -1920 {
+        return 1
+    }
+
+    if result < 0 {
+        return result
+    }
+
+    return 1
+}
+
+// The time the file at `path` was last written, in nanoseconds from 1970-01-01, put in `nanoseconds` (S15), from the time of its last
+// write, which counts 100 ns from 1601, as Rust's `modified()` reads it on Windows: 0, the failure, or -4096 for a time the 64 bits of
+// a `timestamp` do not hold, `InvalidData` to the caller, as on Linux.
+pub long FileModified(byte* path, mut long nanoseconds) {
+    long result = Status(path, true)
+    if result < 0 {
+        return result
+    }
+
+    raw {
+        long ticks = (long(*Ptr<uint>(status + 24)) << 32) | long(*Ptr<uint>(status + 20))
+        if ticks < 0 {
+            return -4096
+        }
+
+        long since = ticks - 116444736000000000
+        if since > 92233720368547758 || since < -92233720368547758 {
+            return -4096
+        }
+
+        nanoseconds = since * 100
+    }
+
+    return 0
+}
+
+// The byte of `st_mode` in the `struct stat` of Linux that the creation of a directory takes (`CreateDirectories`), which reads no
+// `struct stat` on Windows: 0.
+pub long StatModeAt() => 0
+
+// Whether a directory has the path: `FILE_ATTRIBUTE_DIRECTORY` (16) among its attributes (`Status`).
+bool IsDirectory(byte* path) {
+    if Status(path, true) < 0 {
+        return false
+    }
+
+    mut bool directory = false
+    raw {
+        directory = (*Ptr<uint>(status) & 16) != 0
+    }
+
+    return directory
+}
+
+// `CreateDirectoryW` of the path: 0 where it made the directory, or where a directory has the path and the failure is not of the kind
+// `NotFound`, as Rust's `create_dir_all` takes a directory that is there; else the failure.
+long MakeDirectory(byte* path) {
+    mut long failure = 0
+    byte* wide = WidePath(path, mut failure)
+    if wide == null {
+        return failure
+    }
+
+    raw {
+        if CreateDirectoryW(WideText(wide), null) == 0 {
+            failure = Failed()
+        }
+
+        WideFree(wide)
+    }
+
+    if failure < 0 && !NotFound(failure) && IsDirectory(path) {
+        return 0
+    }
+
+    return failure
+}
+
+// The directory at the first `count` bytes of `path` created, with every directory above it that is missing, as Rust's
+// `fs::create_dir_all` creates them, as on Linux, `\` and `/` each a separator: where `CreateDirectoryW` finds no directory above, the
+// one above is created first and the directory made again. An empty path is created already. The byte after the `count` is written
+// NUL while the call runs and given back after it, so that a path ends where the directory above ends: at its last separator with
+// bytes in front of it, without the separators at its end. `modeAt` is Linux's (`StatModeAt`), which this call does not read.
+pub long CreateDirectories(byte* path, long count, long modeAt) {
+    if count == 0 {
+        return 0
+    }
+
+    mut long result = 0
+    raw {
+        byte kept = path[count]
+        path[count] = 0
+        result = MakeDirectory(path)
+        if NotFound(result) {
+            mut long end = count
+            while end > 1 && (path[end - 1] == 47 || path[end - 1] == 92) {
+                end = end - 1
+            }
+
+            while end > 0 && path[end - 1] != 47 && path[end - 1] != 92 {
+                end = end - 1
+            }
+
+            while end > 1 && (path[end - 1] == 47 || path[end - 1] == 92) {
+                end = end - 1
+            }
+
+            result = CreateDirectories(path, end, modeAt)
+            if result == 0 {
+                result = MakeDirectory(path)
+            }
+        }
+
+        path[count] = kept
+    }
+
+    return result
+}
+
+// The names of the entries of the directory at `path` added to `names` in the order `FindFirstFileW` and `FindNextFileW` give them,
+// without `.` and `..`, as Rust 1.82's `fs::read_dir` reads them on Windows: the pattern the path joined with `*`, after a `\` where the
+// path ends in no separator and is no drive alone, an empty path `ERROR_PATH_NOT_FOUND` (3), and `ERROR_FILE_NOT_FOUND` (2) from the
+// first call a directory with no entry. 0, the failure, or -4096 for a name whose UTF-16 is no UTF-8 (`WC_ERR_INVALID_CHARS`, 128),
+// which a `string` does not hold. A name stands at byte 44 of `WIN32_FIND_DATAW`, at 64 of the thread's page.
+pub long ListDirectory(byte* path, mut List<string> names) {
+    byte* page = StatusPage()
+    if page == null {
+        return -8
+    }
+
+    mut long length = 0
+    raw {
+        while path[length] != 0 {
+            length = length + 1
+        }
+    }
+
+    if length == 0 {
+        return -3
+    }
+
+    byte* pattern = Memory(length + 3)
+    if pattern == null {
+        return -8
+    }
+
+    mut long result = 0
+    mut byte* wide = null
+    raw {
+        mut long i = 0
+        while i < length {
+            pattern[i] = path[i]
+            i = i + 1
+        }
+
+        byte last = path[length - 1]
+        if last == 47 || last == 92 || (length == 2 && path[1] == 58) {
+            pattern[length] = 42
+            pattern[length + 1] = 0
+        } else {
+            pattern[length] = 92
+            pattern[length + 1] = 42
+            pattern[length + 2] = 0
+        }
+
+        wide = WidePath(pattern, mut result)
+        Release(pattern, length + 3)
+    }
+
+    if wide == null {
+        return result
+    }
+
+    raw {
+        byte* entry = page + 64
+        void* find = FindFirstFileW(WideText(wide), entry)
+        WideFree(wide)
+        if long(Ptr<byte>(find)) == -1 {
+            long failure = Failed()
+            if failure == -2 {
+                return 0
+            }
+
+            return failure
+        }
+
+        mut bool more = true
+        while more && result == 0 {
+            byte* name = entry + 44
+            mut int units = 0
+            while units < 260 && Unit(name, long(units)) != 0 {
+                units = units + 1
+            }
+
+            bool dots = (units == 1 && Unit(name, 0) == 46) || (units == 2 && Unit(name, 0) == 46 && Unit(name, 1) == 46)
+            if !dots {
+                int count = WideCharToMultiByte(65001, 128, name, units, null, 0, null, null)
+                if count <= 0 {
+                    result = -4096
+                } else {
+                    byte* items = Bytes.Allocate(long(count))
+                    WideCharToMultiByte(65001, 128, name, units, items, count, null, null)
+                    match string.FromUtf8(Bytes.FromRaw(items, long(count))) {
+                        string text => names.Add(text)
+                        InvalidUtf8 => result = -4096
+                    }
+                }
+            }
+
+            if result == 0 && FindNextFileW(find, entry) == 0 {
+                more = false
+                long failure = Failed()
+                if failure != -18 {
+                    result = failure
+                }
+            }
+        }
+
+        FindClose(find)
+    }
+
+    return result
+}
+
+// The kind of a failure of the calls above (S1): the kind Rust 1.82's `decode_error_kind` gives the code of Windows, each abbreviation
+// written out, `AddrInUse` as `AddressInUse`, as on Linux, `Other` for a code it gives no kind, and `InvalidData` for -4096, a name that
+// is no UTF-8 or a time a `timestamp` does not hold (the owner, 2026-12-12, issue 775, comment 7649853468, Q5).
+pub IoKind ErrorKind(long failure) => match -failure {
+    2 => IoKind.NotFound
+    3 => IoKind.NotFound
+    5 => IoKind.PermissionDenied
+    8 => IoKind.OutOfMemory
+    14 => IoKind.OutOfMemory
+    15 => IoKind.NotFound
+    17 => IoKind.CrossesDevices
+    19 => IoKind.ReadOnlyFilesystem
+    39 => IoKind.StorageFull
+    53 => IoKind.NotFound
+    67 => IoKind.NotFound
+    80 => IoKind.AlreadyExists
+    87 => IoKind.InvalidInput
+    109 => IoKind.BrokenPipe
+    112 => IoKind.StorageFull
+    120 => IoKind.Unsupported
+    121 => IoKind.TimedOut
+    123 => IoKind.InvalidFilename
+    132 => IoKind.NotSeekable
+    145 => IoKind.DirectoryNotEmpty
+    161 => IoKind.InvalidFilename
+    170 => IoKind.ResourceBusy
+    183 => IoKind.AlreadyExists
+    206 => IoKind.InvalidFilename
+    223 => IoKind.FileTooLarge
+    232 => IoKind.BrokenPipe
+    258 => IoKind.TimedOut
+    267 => IoKind.NotADirectory
+    336 => IoKind.IsADirectory
+    594 => IoKind.TimedOut
+    995 => IoKind.TimedOut
+    1053 => IoKind.TimedOut
+    1121 => IoKind.TimedOut
+    1131 => IoKind.Deadlock
+    1142 => IoKind.TooManyLinks
+    1231 => IoKind.NetworkUnreachable
+    1232 => IoKind.HostUnreachable
+    1295 => IoKind.FilesystemQuotaExceeded
+    1460 => IoKind.TimedOut
+    4096 => IoKind.InvalidData
+    5910 => IoKind.TimedOut
+    7012 => IoKind.TimedOut
+    7040 => IoKind.TimedOut
+    8014 => IoKind.TimedOut
+    8226 => IoKind.TimedOut
+    9705 => IoKind.TimedOut
+    10013 => IoKind.PermissionDenied
+    10022 => IoKind.InvalidInput
+    10035 => IoKind.WouldBlock
+    10048 => IoKind.AddressInUse
+    10049 => IoKind.AddressNotAvailable
+    10050 => IoKind.NetworkDown
+    10051 => IoKind.NetworkUnreachable
+    10053 => IoKind.ConnectionAborted
+    10054 => IoKind.ConnectionReset
+    10057 => IoKind.NotConnected
+    10060 => IoKind.TimedOut
+    10061 => IoKind.ConnectionRefused
+    10065 => IoKind.HostUnreachable
+    13805 => IoKind.TimedOut
+    15402 => IoKind.TimedOut
+    15403 => IoKind.TimedOut
+    else => IoKind.Other
+}
+
+// The number of a failure of the calls above (S1): the code of Windows, or 0 for -4096 and -4099, which are no code of the system's.
+pub int ErrorCode(long failure) {
+    if failure == -4096 || failure == -4099 {
+        return 0
+    }
+
+    return int(-failure)
 }

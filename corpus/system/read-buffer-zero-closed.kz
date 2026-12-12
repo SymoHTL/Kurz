@@ -2,6 +2,7 @@
 // | 1
 // | other (os error 9): read-buffer-zero-closed.txt
 // | 1
+// system: linux
 // rules: S3, S5
 
 // a `Close` through one holder after a read of one byte filled the buffer with the file's 3 bytes: through the other holder, a `max`
