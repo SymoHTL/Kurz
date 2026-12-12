@@ -347,18 +347,26 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// E3: what a case wrote on standard error, <paramref name="written"/>, with the log line of each crash left out where its <c>rules:</c>
     /// line, <paramref name="rules"/>, names a rule of a crash, U19 to U34, the rules of <c>attempt</c>, U46 to U50, or the crash of a
     /// statement of a <c>parallel</c> block, Z7, or its stop at the deadline of a <c>within</c> block, Z15, whose <c>call-timeout</c> an
-    /// <c>attempt</c> takes as a crash, or the crash of an actor whose wait the deadline of its chain ended, U37 (issue 750), and whole in every other case, where such a line is a crash the case does not show (E3,
+    /// <c>attempt</c> takes as a crash, and where <paramref name="cutCallee"/> marks a case of <see cref="CutCallees"/>, whose callee the
+    /// deadline of its chain crashes (U37), and whole in every other case, where such a line is a crash the case does not show (E3,
     /// assumed there: the fix of T3 of the reading of issue 39, comment 6926929175, which named U19 to U24, the rules of a crash at that
     /// head, the policy and its block, U25 to U34, <c>attempt</c>, U46 to U50, Z7 and Z15 having come since). A case of a keyword whose
     /// template crashes an actor or an <c>attempt</c>, the job of <c>every</c> or the runs of <c>retry</c>, names such a rule beside the
     /// keyword's own, U24 or U46, since the keyword's rule, J14 or J15, leaves the crash line in.
     /// </summary>
-    internal static string LeftOut(string written, IReadOnlyList<string> rules) =>
-        rules.Any(r => r is "Z7" or "Z15" or "U37" || (r[0] == 'U' && int.Parse(r[1..], System.Globalization.CultureInfo.InvariantCulture) is (>= 19 and <= 34) or (>= 46 and <= 50)))
+    internal static string LeftOut(string written, IReadOnlyList<string> rules, bool cutCallee = false) =>
+        cutCallee || rules.Any(r => r is "Z7" or "Z15" || (r[0] == 'U' && int.Parse(r[1..], System.Globalization.CultureInfo.InvariantCulture) is (>= 19 and <= 34) or (>= 46 and <= 50)))
             ? CrashLine().Replace(written, string.Empty) : written;
 
+    /// <summary>
+    /// E3, U37: the cases whose callee the deadline of its chain crashes while the caller's own `call-timeout` is what the case shows,
+    /// the runner's mark of its own, so that their headers name the rules their expectations check and a case that names U37 keeps
+    /// every other crash line (issue 39, comment 7635109698, 7, 8, 19 and 36).
+    /// </summary>
+    private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
+
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on files and sockets, the reads of the command line, the environment and the clock, the calls on processes, the log calls, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 918 : 1124;
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 918 : 1125;
 
     /// <summary>The cases of the calls on files and sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11).</summary>
     private static readonly string[] FileCases =
@@ -408,7 +416,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "actors/waitline-sleeper.kz", "actors/interface-within.kz", "parallel/fall-unhooks.kz", "parallel/deadline-wait.kz", "parallel/deadline-fork.kz", "parallel/deadline-fork-no-thread.kz",
         "parallel/deadline-called-actor.kz", "parallel/deadline-called-actor-one-thread.kz", "parallel/deadline-called-function.kz", "parallel/deadline-file-lines.kz", "parallel/deadline-longer-inside.kz",
         "parallel/deadline-not-stopped.kz", "parallel/deadline-through-attempt.kz", "parallel/deadline-two-statements.kz",
-        "parallel/deadline-socket.kz", "parallel/deadline-socket-one-thread.kz",
+        "parallel/deadline-socket.kz", "parallel/deadline-socket-one-thread.kz", "parallel/deadline-attempt-in-statement.kz",
         "tests/advance-sleep.kz", "tests/advance-call-timeout.kz", "tests/advance-clock.kz", "tests/advance-negative.kz", "tests/advance-overflow.kz",
         "tests/advance-within.kz",
         "keywords/retry-deadline.kz",
@@ -665,7 +673,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         // the run sets, or with `KURZ_THREADS` taken away, the runner's own among them, on the count the build gives
         threads = header.OneThread ? "1" : threads;
         var (code, output, written) = threads is null ? Toolchain.Run(executable, null) : Toolchain.Run(executable, null, threads);
-        var all = LeftOut(written, header.Rules);
+        var all = LeftOut(written, header.Rules, CutCallees.Contains(relativePath));
         // U63, U64: in a case that names its loop, a chain's ID, which a thread draws at random (U17), stands in the header as `<chain>`,
         // where the words under a test's `FAILED` line list the loop's waits (Y5; chapter 0)
         Assert.Equal(header.OutputLines, NamesALoop(header) ? output.Select(l => Chains(l)).ToList() : output);
@@ -775,6 +783,16 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.True(!NotRun(header) && Emit(relativePath, header).Program is not null, $"{relativePath}: listed with a trace of its own, and the run does not run it as a `throws` case");
         }
 
+        // a case listed as one whose callee a cut crashes is a case of actors that expects a run and names no rule whose crash lines
+        // the run leaves out already, so that the list excuses no case from the check of its standard error but such a case
+        Assert.NotEmpty(CutCallees);
+        const string crashed = "2026-11-16T10:00:00.000Z Error Napper: Kurz.Actor: Napper#1 crashed: call-timeout at x.kz:3\n";
+        foreach (var relativePath in CutCallees)
+        {
+            var header = Header(relativePath);
+            Assert.True(header.Expectation != Expectation.Error && relativePath.StartsWith("actors/", StringComparison.Ordinal) && LeftOut(crashed, header.Rules) == crashed, $"{relativePath}: listed as a case whose callee a cut crashes, and it is no run case of actors, or its rules leave the crash lines out already");
+        }
+
         // a case listed with calls kept out is a `throws` case of `deadlock` the run runs
         Assert.NotEmpty(KeptOut);
         foreach (var (relativePath, _) in KeptOut)
@@ -824,7 +842,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     [Fact]
     public void The_runner_leaves_out_the_log_line_of_a_crash_alone_and_in_a_case_of_a_crash_alone()
     {
-        // E3: a case that names a rule of a crash, U19 to U34, U46 to U50, Z7, Z15 or U37, shows its output without the line of each crash; a line of another category
+        // E3: a case that names a rule of a crash, U19 to U34, U46 to U50, Z7 or Z15, or that the runner lists as one whose callee a cut
+        // crashes, shows its output without the line of each crash; a line of another category
         // or level stays, and so does the line of a crash in a case that names none of those rules, so that each turns its case red; the
         // crash's span of P8 holds its chain, or the type alone where the crash carries none, and a line an actor writes stays
         const string crash = "2026-11-16T10:00:00.000Z Error Shop{chain=4bf92f35a1b2c3d4e5f60718293a4b5c}: Kurz.Actor: Shop#1 crashed: thrown \"no stock\" at shop.kz:3\n";
@@ -839,11 +858,15 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         Assert.Equal(crash, LeftOut(crash, ["U35"]));
         Assert.Equal(string.Empty, LeftOut(crash, ["U46"]));
         Assert.Equal(string.Empty, LeftOut(crash, ["U50"]));
-        Assert.Equal(string.Empty, LeftOut(crash, ["U37"]));
+        // a case that names U37 keeps the line, and one the runner lists among `CutCallees`, whose callee the deadline of its chain
+        // crashes, leaves it out whatever its rules name (issue 39, comment 7635109698, 7)
+        Assert.Equal(crash, LeftOut(crash, ["U37"]));
+        Assert.Equal(string.Empty, LeftOut(crash, ["S28"], cutCallee: true));
+        Assert.Equal(crash, LeftOut(crash, ["S28"]));
         // the runtime writes an error line in pieces, so that another thread's crash line can land inside it (issue 765): the line is
         // left out there too, and the error line it split stands whole again
         Assert.Equal("error: call-timeout at shop.kz:15\n  at main in shop.kz:15\n",
-            LeftOut("error: call-timeout at shop.kz:" + crash + "15\n  at main in shop.kz:15\n", ["U37"]));
+            LeftOut("error: call-timeout at shop.kz:" + crash + "15\n  at main in shop.kz:15\n", ["U36"], cutCallee: true));
         Assert.Equal(crash, LeftOut(crash, ["U36"]));
         Assert.Equal(crash, LeftOut(crash, ["U45"]));
         Assert.Equal(crash, LeftOut(crash, ["U51"]));

@@ -1,7 +1,9 @@
-// expect: throws call-timeout at 16
-// rules: U1, U36, U37
+// expect: throws call-timeout at 18
+// rules: U1, U36
 
-// the bound a method declares holds a call through the interface too, and ends the callee's sleep, the deadline of its chain
+// the bound a method declares holds a call through the interface too: the call raises `call-timeout` in the caller at the end of
+// the method's 100 ms, long before the callee's 1 s sleep; the deadline of the callee's chain ends that sleep and crashes the
+// callee, whose crash line the runner leaves out (E3), so that this case does not show that end
 interface Napping {
     int Nap(duration d)
 }

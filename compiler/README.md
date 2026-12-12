@@ -635,7 +635,8 @@ the program sets no other time, `DefaultBound` being the one definition of the 5
 item of a call on a socket that would block), until a deadline of the monotonic clock, after which the
 call fails with -4100, `TimedOut` with the number 0, as Rust's gives no error of the system. The deadline is set
 once the addresses are known, after the lookup of a name, which it does not bound, as Rust's `connect` leaves
-`getaddrinfo`, and holds over every address tried, one bound over the addresses of a name, whose cost is that a
+`getaddrinfo`, while the deadline of a `within` block or of a chain ends the lookup's wait, the lookup made on the pool of
+threads for blocking calls (`Lookup`, S10), and holds over every address tried, one bound over the addresses of a name, whose cost is that a
 first address that never answers spends the whole bound, and the later addresses are not tried (section 12). A stream `Connect`
 made and one `Accept` gave get `SO_RCVTIMEO` and `SO_SNDTIMEO` of 5 seconds, two calls of `setsockopt` for each
 stream; a listener gets neither, so that `Accept` waits without a bound until `SetAcceptTimeout` sets its `SO_RCVTIMEO`,
@@ -1813,7 +1814,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   puts in at 208 (`BlockingWaiter`), the descriptor is no socket the runtime made (`Mark`, `Socketed`), and `BlockingOffloads`
   says so: always inside a message, and for the top-level code where something else is left to run (a queued actor, a
   timer, a wait in the poller or on the pool, a restart's pause or a child's block), since otherwise nothing could run while it
-  waits, or where a `within` block stands, so that its deadline can end the wait. The job (`Handing`) is mapped with the call's bytes or its path at 64, the bytes copied in before a write and out after
+  waits, or where a `within` block stands, so that its deadline can end the wait, or where a cut call on the descriptor still
+  runs (`CutBefore`). The lookup of a name a `Connect` or a `Bind` makes is such a job too (`Lookup`, kind 5), whose list of
+  addresses a dropped job gives back. The job (`Handing`) is mapped with the call's bytes or its path at 96, the bytes copied in before a write and out after
   a read, so that a crash of the actor frees nothing a thread of the pool writes. The scheduler's side (`BlockingWaited`) arms
   the pool's `eventfd` in the poller, queues the job (`Submit`) and parks as a socket's wait does, its block holding -1 at 40 and
   the job at 48, counted in `polled`; a thread of the pool (`PoolThread`) makes the call with the code a thread with no waiter
@@ -1821,7 +1824,14 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `PoolDrain`): each job's wait ends with 1, or the job is given back where its actor fell (`Fall`, `JobDropped`, which closes
   the descriptor an opening gave). The wait parks to the deadline of a `within` block or of the message's chain
   (`WaitDeadline`), and a wait that deadline ends unhooks the job from its block, so that the pool's call runs on and its end
-  is dropped as a fall's is, and gives -4103 (`DeadlineCut`), which the emitted code raises as `call-timeout` (`WaitCut`). The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
+  is dropped as a fall's is, and gives -4103 (`DeadlineCut`), which the emitted code raises as `call-timeout` (`WaitCut`). A cut
+  read or write stands in the pool's list of cut calls (`CutListed`), and a call on its descriptor after it waits in its thread
+  of the pool for its end (`Behind`, `JobEnded`), a read taking the bytes the cut read took, so that a write lands after the
+  cut one (issue 39, the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"); a close takes the
+  descriptor's cut calls out of the list (`CutDropped`), and a job leaves the list or the scheduler's drop, whichever comes
+  second, gives it back (`Unlisted`, `JobDropped`). A wait for a child on the pool, where the system refuses `pidfd_open`,
+  waits with `WNOWAIT` and claims the reap (`ChildReaped`), and a cut claims it first, kills the child and reaps it on the
+  caller's thread (`ChildCut`), so that no kill reaches a number a reap freed and a `Wait()` after it gets the status. The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
   stack, and ends one that waited 10 seconds idle, Tokio's defaults, under a mutex and a condition of the C library; where the
   system refuses a thread and no thread of the pool runs, the process ends with `error: thread-refused (1)`. A child of a `fork`
   drops the pool (`Forked`), and the scheduler takes the event of the pool's `eventfd` only while that descriptor is the pool's
@@ -1833,7 +1843,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   until the first event or the bound, and the waits whose event did not come taken out again (`ManyUnwait`), at a fall too;
   the output is read on the actor's thread into its heap, and the last look of a bound is a `poll` of 0 milliseconds. The
   deadline of a `within` block or of the message's chain that comes first (`WaitDeadline`) ends the wait with -4103
-  (`DeadlineCut`): the child is killed and waited for, as at its bound, and the emitted code raises `call-timeout` at the
+  (`DeadlineCut`), where a look at each descriptor (`ReadyNow`) finds none ready, as a socket's wait looks: the child is killed and waited for, as at its bound, and the emitted code raises `call-timeout` at the
   call's line (`WaitCut`), the result of the run given to it through the call's last argument. A build
   for Windows hands nothing (S11), and its runtime's functions of the pool are stubs;
 - logging (P1 to P7 and P9), in a build for Linux: a program with a log call in one of its files reads
@@ -2452,7 +2462,7 @@ xor over 1e9 turns 46 ms (116 ms in a build with no deadline, 186 ms with the co
 1e8 turns of either take 22 ms, about 0.2 ns a turn (1082 ms with a read of the clock at each turn, about
 11 ns a turn). A call's wait, a call queued past
 its deadline, a sleep (`Slept`, which a statement's deadline cuts short) and every other wait the deadline cuts (`WaitCut`:
-a socket's, one on the pool, one for a child) raise through `TimedOut`, which
+a socket's, one on the pool, a name's lookup among them, one for a child) raise through `TimedOut`, which
 marks the statement's child stopped where the deadline that passed is the statement's own; the crash of
 that child carries the mark into the reply beside the crash (`StopMarked`, in `Fell` and `FallAnswering`),
 and the code around the block, where the statement written first that did not end has the mark, or was

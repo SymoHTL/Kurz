@@ -1210,7 +1210,9 @@ deadline too and a socket's own bound holds no block past it, and the cut wait s
 block raising `call-timeout` at its line, never an `IoError` that an `else` in the statement takes (§6, the
 owner, 2026-12-11, issue 750, comment 7615190478, "Ends at deadline (Recommended)", against the wait's own
 bound ending it, and comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within", and Q3,
-"Return; kill the child"; U38). A turn learns of the deadline by a flag
+"Return; kill the child"; U38). A wait cut in the block of an `attempt` in a statement, or in a function that block calls,
+raises `call-timeout` at the call's line to that `attempt` (U46, U49), which takes it as a crash, and the statement goes on *(assumed in §6: as built, taken at its lean by
+the instruction of comment 7543506745 through the reading of issue 39, comment 7635109698, 34)*. A turn learns of the deadline by a flag
 that a timer sets when the deadline passes, a load and a branch at the turn, so that a statement stops as
 much after the deadline as the timer is late (§6, the owner, 2026-12-08, issue 39, comment 7519822150,
 "Flag set by a timer", against a read of the clock at each turn and at every 1024th turn). The child of a
@@ -2020,4 +2022,45 @@ v = attempt {
 
 print(v)
 print(start.Elapsed >= 20ms)
+```
+
+Case: [parallel/deadline-attempt-in-statement.kz](../corpus/parallel/deadline-attempt-in-statement.kz)
+```kurz
+// a read with no bound of its own, in the block of an `attempt` that is a statement of a `parallel` block under `within 50ms`,
+// ends at the deadline: the cut raises `call-timeout` at the read's line to that `attempt`, which takes it as a crash, so that its
+// `else` gives 1 and the statement goes on; the block gives its statements' values and raises nothing, and the code after the
+// `within` block runs. A read the deadline did not cut would wait without end
+void | IoError Waiting() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(null)
+    mut buffer = Bytes()
+    n = server.Read(mut buffer, 1)
+    print("read {n}")
+    client.Write("x".Bytes)
+}
+
+within 50ms {
+    parallel {
+        a = attempt {
+            Waiting() else {
+                IoError e => print("read: {e.Kind}")
+            }
+
+            return 0
+        } else {
+            Crashed c => {
+                print("inner {c.Reason.Kind} {c.Place.Line}")
+                1
+            }
+        }
+
+        b = 2
+    }
+
+    print(a + b)
+}
+
+print("after")
 ```
