@@ -3287,7 +3287,14 @@ A generic function (T19) reads the type each of its copies is made for, while th
 through members of a type parameter, as Zig's `@typeInfo` reads a type. `T.Kind` is the kind of the
 type: a number type, `string`, `bool`, a list, a map, a nullable form, a `data` type, an `enum` or a
 union, and a `match` on it tells the kinds apart; a `flags` type is of the kind `TypeKind.Enum`, as
-C#'s `[Flags]` type is an enum (§4, the owner, 2026-11-11, issue 452, "All as built"). A copy for a
+C#'s `[Flags]` type is an enum (§4, the owner, 2026-11-11, issue 452, "All as built"). A `TextBuilder` is
+of the kind `TypeKind.List`, the kind of its layout, a block as a `Bytes` (M9, X15) (§12, the owner,
+2026-12-13, issue 766, comment 7671177573, T33, "List"), so that a `match` on `T.Kind` takes its list arm
+in a copy for a builder; that arm is checked with the builder's own members, as any arm of a copy is
+checked with its type's, so that an index of the value there is `string-index` and its `Count`
+`unknown-name`, at the arm's line, while an arm that reads what a builder has, `value.Bytes` or a hole
+`{value}`, builds *(assumed, §12: the build's reading of the cost the question named, a builder has no
+index, which a list's arm may read)*. A copy for a
 `flags` type is checked as any copy, so that `<` on two `T` values in its arm `TypeKind.Enum` is
 `type-mismatch` at the `<` (D13), where the copy for an `enum` value builds (§4, the owner,
 2026-11-11, issue 452, "All as built, decided", against a refusal of a set at a generic call whose

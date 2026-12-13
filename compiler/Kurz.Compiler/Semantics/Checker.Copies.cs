@@ -157,17 +157,10 @@ public sealed partial class Checker
     /// T33 with T19: an interface type, which a value whose type is the interface gives a type parameter (Q11 of issue 605), is of no
     /// kind T33 names, so <c>T.Kind</c>, a loop over <c>T.Fields</c> and <c>T.Make</c> in a copy that binds one are <c>not supported</c>,
     /// with a text that names the interface *(assumed: a reading of the build, proposed with this record and not put to the owner)*;
-    /// a copy for a type parameter without a limit takes it as well. A <c>TextBuilder</c> is of no kind T33 names either, and is <c>not
-    /// supported</c> there in the same way (X15).
+    /// a copy for a type parameter without a limit takes it as well.
     /// </summary>
     private bool KindOfInterface(string name, string member, KurzType bound, int line)
     {
-        if (bound is TextBuilderType)
-        {
-            NotSupported(line, $"`{name}.{member}` where `{name}` is `TextBuilder`, whose kind T33 does not name (T33, X15)");
-            return true;
-        }
-
         if (bound is not InterfaceType face)
         {
             return false;
@@ -182,7 +175,7 @@ public sealed partial class Checker
     private static string KindOf(KurzType type) => type switch
     {
         PrimitiveType p => p.Kind.ToString(),
-        ListType => "List",
+        ListType or TextBuilderType => "List", // a builder of the kind of its layout, a block as a `Bytes` (M9, X15; section 12, the owner, 2026-12-13, issue 766, comment 7671177573, T33, "List")
         MapType => "Map",
         UnionType u when u.Cases.Any(c => c is NullType) => "Nullable",
         UnionType => "Union",

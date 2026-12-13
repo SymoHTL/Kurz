@@ -1536,7 +1536,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   copies nothing; `Replace` the standard library's `Replace` of a string, whose new block the builder takes;
   `Clear` a list's `Clear`; `ToString()` a string that takes a count of the builder's block, as
   `string.FromUtf8` takes one, with no check, and `ToString(startIndex, length)` that string's `Substring`; and
-  `tb.Bytes` the builder's block as a `Bytes`, `tb.Chars` as a list `not supported`, as `s.Chars` is (T15);
+  `tb.Bytes` the builder's block as a `Bytes`, `tb.Chars` as a list `not supported`, as `s.Chars` is (T15), and a
+  builder's kind for `T.Kind` `TypeKind.List`, the kind of its layout (T33);
 - list literals (M11): `[1, 2, 3]` and `[]`, read as a call of one function `List<T> Of<T>(T a, T b, T c)`, so
   that the list type where one stands, a parameter's among them, reaches the items as a parameter's type
   reaches a call's literals and lambdas, and where none stands the items infer `T` as T27 infers it (section

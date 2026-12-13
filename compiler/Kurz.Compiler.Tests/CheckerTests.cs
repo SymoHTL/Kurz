@@ -771,8 +771,16 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("data TextBuilder(int X)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("TextBuilder<int> tb = TextBuilder()\nprint(tb.ToString())"));
 
-        // T33 names no kind of it: `T.Kind` of a copy that binds it is not supported in this build
-        NotSupportedAt(2, "T33, X15", "void K<T>(T x) {\n    print(T.Kind)\n}\n\nK(TextBuilder())");
+        // T33: the kind of a list, after its layout (section 12, the owner, 2026-12-13, issue 766, comment 7671177573, T33, "List"), so
+        // that a `match` on `T.Kind` takes its list arm; that arm reads the builder's own members, an index of the value `string-index`
+        // and its `Count` `unknown-name` at the arm's line, as any arm of a copy reads its type's (assumed: the build's reading of the
+        // cost the question named, a builder has no index, which a list's arm may read)
+        static string Arm(string read) => "string Read<T>(T value) => match T.Kind {\n    TypeKind.List => \"{" + read + "}\"\n    else => \"none\"\n}\n\n"
+            + "mut tb = TextBuilder()\ntb.Append(\"ab\")\nprint(Read(tb))";
+        Clean(Arm("value"));
+        Clean(Arm("value.Bytes.Count"));
+        Assert.Equal([(ErrorIds.StringIndex, 2)], Errors(Arm("value[0]")));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors(Arm("value.Count")));
     }
 
     [Fact]
@@ -7941,6 +7949,7 @@ public sealed class CheckerTests
     [InlineData("TcpListener", "Class")]
     [InlineData("TcpStream", "Class")]
     [InlineData("Sha256", "Class")]
+    [InlineData("TextBuilder", "List")] // the kind of its layout (X15, the owner, 2026-12-13, issue 766, comment 7671177573, T33, "List")
     public void T_Kind_in_a_copy_is_the_constant_of_the_kind_of_its_type(string type, string kind)
     {
         // T33: each copy reads its type's kind, a constant of `TypeKind`, so that a `match` on it takes the arm of that value alone

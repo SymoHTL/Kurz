@@ -1606,8 +1606,11 @@ the question of comment 7664241306)*. `==` and `!=` between two builders compare
 two strings compare (T18), alone, in a field (D3) and as items (M9); a builder is no key of a `Map`:
 `Map<TextBuilder, V>` is `mutable-key`, as a class whose `equal by` names a `mut` field is (K12), and a
 key type that holds a builder is `not supported` *(assumed, §12: the default of the question of comment
-7664241306)*. `T.Kind` in a copy of a generic function made for a builder is `not supported`, since T33
-names no kind of a builder *(assumed, §12: a limit of the build)*.
+7664241306)*. `T.Kind` in a copy of a generic function made for a builder is `TypeKind.List`, the kind of
+its layout (M9, T33) (§12, the owner, 2026-12-13, issue 766, comment 7671177573, T33, "List"), and the list
+arm of a `match` on it reads the builder's own members, an index of the value there being `string-index`
+and its `Count` `unknown-name` (T33) *(assumed, §12: the build's reading of the cost the question named, a
+builder has no index, which a list's arm may read)*.
 
 Case: [strings/text-builder.kz](../corpus/strings/text-builder.kz)
 ```kurz
