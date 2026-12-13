@@ -1562,7 +1562,7 @@ print("{name:Q}")
 `TextBuilder` builds a text in place (§12, the owner, 2026-12-11, issue 766, answer 2). A builder is a
 value, as `Bytes` is (M3, M9): `mut tb = TextBuilder()`, a member that changes it takes it through a `mut`
 variable, parameter or field (M5), and `Append` gives nothing, as Rust's `push_str`, so that no call is
-chained on it (§12, answer 1); `AppendLine`, `Insert`, `Remove`, `Replace` and `Clear` give nothing
+chained on it (§12, answer 1); `AppendLine`, `AppendJoin`, `Insert`, `Remove`, `Replace` and `Clear` give nothing
 too, so that no call is chained on any of them *(assumed, §12: by answer 1)*. `ToString()` gives a string that shares the builder's block, and the
 builder's own write after it copies the block first, so that a build that ends in one `ToString()` copies
 nothing *(assumed, §12: by M3, said with the round's answers)*. Its block is a `Bytes` that holds UTF-8
@@ -1782,7 +1782,7 @@ print(tb.Bytes.Count)
 ```
 
 A member that changes a builder held without `mut` is `mut-required` (M5); `tb.Append(a).Append(b)` is
-`unknown-name`, as a call on what `AppendLine`, `Insert`, `Remove`, `Replace` or `Clear` gives is,
+`unknown-name`, as a call on what `AppendLine`, `AppendJoin`, `Insert`, `Remove`, `Replace` or `Clear` gives is,
 `tb.Clear().Append(a)` among them, the error a member of a call that gives nothing has (V10), with no id of its own; a value
 no hole takes is the error that hole gives, `no-text` or `not-visible` (A4, A5); and `TextBuilder` is a name
 every file sees, as `List` and `Bytes` are (W1), so that a file's own `TextBuilder` is `redeclared` (V9)
