@@ -1526,7 +1526,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
 - the builder of text (X15): a `TextBuilder` laid out as a `Bytes`, the address of a list's block of bytes,
   which holds UTF-8 alone, as Rust's `String` holds a `Vec<u8>`, so that its count, its copy in meaning (M3), its
   `mut` parameter, its field and its message are those of a `Bytes`; `TextBuilder()` takes no block, and
-  `TextBuilder(capacity)` one with that room where it is more than 0; `Append`, `AppendLine` and `Insert` measure
+  `TextBuilder(capacity)` one with that room where it is more than 0, and of a negative one the runtime's `NegativeCapacity`
+  writes `index-out-of-range` with the capacity on the line under its error line (X15); `Append`, `AppendLine` and `Insert` measure
   and write the value's text with the one measure and writer of an interpolation's block, an integer's digits
   written in the builder's bytes by the runtime's `WriteDigits` with no text made of them, after a room the
   standard library's `ListHasRoomFor` finds in line or `ListReserve` makes out of line, a copy of a block other

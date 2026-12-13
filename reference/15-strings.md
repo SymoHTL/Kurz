@@ -1584,7 +1584,10 @@ string's `Replace` (X5) and replaces each occurrence from the left, none overlap
 bytes, a capacity of 0 taking no block, as `TextBuilder()` takes none *(assumed, §12: the line feed, the
 members' parameters, C#'s names, and the room)*; a negative capacity raises `index-out-of-range` at the
 line of the call, as a read of a negative count does (S3) *(assumed, §12: the default of the question of
-comment 7664241306)*. A position counts bytes (X2): one outside the text, a
+comment 7664241306)*, and the line under the error line names the capacity, as X10's names a position:
+`error: index-out-of-range at a.kz:8:`, then `capacity -1 is negative` (§12, the owner, 2026-12-13, issue
+766, comment 7671177573, TB1b, "Plus a capacity line") *(assumed, §12: the words of the line, beside C#'s
+`capacity ('-1') must be a non-negative value.`, checked 2026-12-13 on .NET 10)*. A position counts bytes (X2): one outside the text, a
 negative position or length among them, raises `index-out-of-range`, and one inside a code point
 `not-char-boundary`, with X10's line, as `Substring` does, before the builder is copied or grows
 *(assumed, §12: by X2, said with the round's answers)*. A member's arguments are made in the order
@@ -1821,6 +1824,7 @@ Case: [strings/text-builder-negative-capacity.kz](../corpus/strings/text-builder
 n = 0
 tb = TextBuilder(n)
 print(tb.Bytes.Count)
+// the line under the error line names the capacity: `capacity -1 is negative`
 less = TextBuilder(n - 1)
 print(less.Bytes.Count)
 ```
