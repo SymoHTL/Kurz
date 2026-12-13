@@ -1856,6 +1856,10 @@ asked for, the 16 of the block's counts among them, where the system refuses. Th
 largest `int`, so it raises no error at the limit that a growth to the exact size would not *(assumed, §12:
 the default of Q4 of comment 7666880466)*.
 
+An append to a field of an instance or to an item of a list, `box.Text = "{box.Text}x"`, makes a block of
+its own at every append, as built, where no other value holds the field's block too: a limit of the build
+*(assumed, §12: the default of Q6 of comment 7666880466)*.
+
 Case: [strings/append.kz](../corpus/strings/append.kz)
 ```kurz
 string Echo(string text) => text
@@ -1957,4 +1961,29 @@ raw {
 }
 
 print(s)
+```
+
+Case: [strings/append-field.kz](../corpus/strings/append-field.kz)
+```kurz
+class Box(mut string Text)
+
+box = Box("a")
+box.Text = "{box.Text}b"
+box.Text = "{box.Text}c"
+mut items = ["a"]
+items[0] = "{items[0]}b"
+items[0] = "{items[0]}c"
+raw {
+    before = box.Text.Pointer
+    // the append to a field makes a block of its own, though no other value holds the field's block
+    box.Text = "{box.Text}d"
+    print(box.Text.Pointer == before)
+    held = items[0].Pointer
+    // and so does the append to an item of a list
+    items[0] = "{items[0]}d"
+    print(items[0].Pointer == held)
+}
+
+print(box.Text)
+print(items[0])
 ```
