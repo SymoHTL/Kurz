@@ -1005,7 +1005,9 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// std/ whose allocator counts the blocks each heap holds, in a word the edit adds to the heap's record after its word at 40, which
     /// holds what a heap defers (<c>Deferred</c>), its first block 16 bytes further on, one more at an allocation
     /// in the heap the entry serves and one less at the free of a block of the heap, read by the program through
-    /// <c>HttpServer.HeapLive()</c>, the count of the heap its code allocates in (design record, section 3).
+    /// <c>HttpServer.HeapLive()</c>, the count of the heap its code allocates in (design record, section 3). The runtime finds an
+    /// actor's heap 192 bytes before its state, which stands 144 bytes into the heap's first block, so that the edit moves that
+    /// distance with the block: else the free and the reset of an actor's heap are given a place 16 bytes into its record.
     /// </summary>
     private static readonly Lazy<CheckedRuntime> HeapBlocks = new(() => HeapBlocksFor(Builder.HostTarget!.Value));
 
@@ -1014,6 +1016,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         ("std/std.kz", "    long need = 64 + (first + 15) / 16 * 16\n", "    long need = 80 + (first + 15) / 16 * 16\n"),
         ("std/std.kz", "        *Ptr<long>(heap + 40) = 0\n", "        *Ptr<long>(heap + 40) = 0\n        *Ptr<long>(heap + 48) = 0\n"),
         ("std/std.kz", "        p = heap + 48\n", "        p = heap + 64\n"),
+        ("runtime/common/runtime.kz", " - 192", " - 208"),
         ("std/std.kz", "pub byte* Allocate(long size) {\n    mut byte* p = null\n", """
             pub byte* Allocate(long size) {
                 mut byte* p = null
@@ -1405,7 +1408,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [
         ("std/std.kz", "thread static mut long keptBytes = 0\n", "thread static mut long keptBytes = 0\nthread static mut long heapsLive = 0\n"),
         ("std/std.kz", "        *Ptr<long>(heap + 40) = 0\n", "        *Ptr<long>(heap + 40) = 0\n        heapsLive = heapsLive + 1\n"),
-        ("std/std.kz", "pub void HeapFree(byte* heap) {\n    sys.Entered()\n    raw {\n", "pub void HeapFree(byte* heap) {\n    sys.Entered()\n    raw {\n        heapsLive = heapsLive - 1\n"),
+        ("std/std.kz", "pub void HeapFree(byte* heap) {\n    sys.Entered()\n    HandlesClosed(heap)\n    raw {\n", "pub void HeapFree(byte* heap) {\n    sys.Entered()\n    HandlesClosed(heap)\n    raw {\n        heapsLive = heapsLive - 1\n"),
         ("std/std.kz", "pub class HttpServer {\n", """
             pub class HttpServer {
                 pub static long Heaps() {

@@ -1,0 +1,64 @@
+// expect: output
+// | warm-up -2
+// | file true, crash false: 0, 0 descriptor more
+// | file false, crash true: -1, 0 descriptor more
+// | file true, crash true: -1, 0 descriptor more
+// system: linux
+// rules: S5, U46
+
+// Issue 799's program: a `File` that the code of an `attempt` holds when it crashes, which no value lets go of, closes where the
+// heap of that code is freed, as a file whose last value lets go of it closes, so that the count of the descriptors of the process
+// in `/proc/self/fd` one second after each run is the count before it. The first two measured runs are the controls, a file whose
+// code ends with no crash and a crash with no file, and the warm-up runs each shape once first, so that what the runtime opens at
+// its first use stands on both sides of each count.
+void Fail(bool fail) {
+    xs = List<int>()
+    if fail {
+        print(xs[1])
+    }
+}
+
+void | IoError Hold(bool open, bool fail) {
+    if open {
+        f = File.Create("held.txt")
+        f.Write(Bytes())
+        Fail(fail)
+    } else {
+        Fail(fail)
+    }
+}
+
+int Run(bool open, bool fail) {
+    v = attempt {
+        Hold(open, fail) else {
+            IoError e => print(e)
+        }
+
+        return 0
+    } else {
+        Crashed c => -1
+    }
+
+    return v
+}
+
+void | IoError Measure(bool open, bool fail) {
+    before = Directory.List("/proc/self/fd").Count
+    v = Run(open, fail)
+    Environment.Sleep(1s)
+    after = Directory.List("/proc/self/fd").Count
+    print("file {open}, crash {fail}: {v}, {after - before} descriptor more")
+}
+
+void | IoError Main() {
+    warm = Run(true, false) + Run(false, true) + Run(true, true)
+    print("warm-up {warm}")
+    Measure(true, false)
+    Measure(false, true)
+    Measure(true, true)
+    File.Delete("held.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+}

@@ -367,7 +367,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>) and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1072 : 1133;
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1072 : 1138;
 
     /// <summary>The cases that call a function of Linux's C library through <c>extern "C"</c> (R16), which no library of Windows holds: built and run on Linux alone, the link of a build for Windows refusing the name. Each entry names the functions the link refuses.</summary>
     internal static readonly string[] LinuxCCases =
@@ -403,6 +403,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "system/park-command-fifo.kz", "system/park-command-crash.kz", "system/park-file-fork-wait.kz", "system/park-command-status.kz", "system/park-spawn-wait.kz",
         "system/command-within.kz",
         "system/command-env-dir.kz", "system/park-file-fifo.kz", "system/park-file-crash.kz", "system/park-file-close.kz", "system/park-command-pipes.kz", "system/park-file-fifo-within.kz",
+        "system/park-file-fell.kz",
     ];
 
     /// <summary>Cases the checker reads in full and the emitter does not lay out, each with what the emitter says.</summary>
@@ -578,7 +579,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// <summary>
     /// U35, section 6: the cases of a crash and its log line, its escalation, its restart after its pause, the end of a supervisor's
     /// children, the blocks of <c>on crash</c>, <c>attempt</c> and <c>per node</c> and the statements of a <c>parallel</c> block (Z1, Z6,
-    /// Z7), those a <c>within</c> block's deadline stops among them (Z15), run on four worker threads, where a crash, an end,
+    /// Z7), those a <c>within</c> block's deadline stops among them (Z15), and the files whose heap a crash frees, which the thread that
+    /// frees it closes (S5, issue 799), run on four worker threads, where a crash, an end,
     /// a restart and a block's decision hold only the actors they touch and a crash that passes up reaches its supervisor as a signal (the
     /// runtime's <c>HeldAlone</c>, <c>Signaled</c>), and held to their headers as on one thread; no case marked <c>// threads: 1</c> stands
     /// among them, since its header asks for one thread (chapter 0), so that <c>actors/restart-reentrant.kz</c>, whose loop the
@@ -594,7 +596,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "actors/per-node-child.kz", "actors/per-node-restart.kz", "actors/per-node-escalate.kz",
         "actors/block-reason.kz", "actors/block-type.kz", "actors/block-sample.kz", "actors/block-reason-atomic-order.kz",
         "parallel/crash.kz", "parallel/crash-in-attempt.kz", "parallel/leave-lets-go.kz", "parallel/spawn-ends.kz",
-        "parallel/crash-before-case.kz", "parallel/deadline-loop.kz", "parallel/deadline-nested.kz");
+        "parallel/crash-before-case.kz", "parallel/deadline-loop.kz", "parallel/deadline-nested.kz",
+        "system/crash-closes-file.kz", "system/parallel-file-crash.kz");
 
     [Theory]
     [MemberData(nameof(CrashPathCases))]
