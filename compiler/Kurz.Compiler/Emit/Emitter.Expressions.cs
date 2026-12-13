@@ -58,8 +58,20 @@ public sealed partial class Emitter
         if (Model.IsDeclaredName(e, out var declaredName))
         {
             // J17: a name a use at the top level declares holds a constant, which each read gives, or the value the code that made it put
-            // in its global before the top-level code (Q60)
-            return declaredName.Value is { } held ? Constant(held, type, e.Line) : fn.Value($"load {Ir(type)}, ptr {declaredGlobals[declaredName]}");
+            // in its global before the top-level code (Q60), a read in a function or an actor before that code put it ending with
+            // `unknown-name` at its line (the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's
+            // round)
+            if (declaredName.Value is { } held)
+            {
+                return Constant(held, type, e.Line);
+            }
+
+            if (fn != topLevel)
+            {
+                MadeOrRaise(declaredName, e.Line);
+            }
+
+            return fn.Value($"load {Ir(type)}, ptr {declaredGlobals[declaredName]}");
         }
 
         switch (e)
@@ -1200,8 +1212,12 @@ public sealed partial class Emitter
     /// <summary>The text of a value as <see cref="TextOf"/> makes it, a temporary of the region where it made one.</summary>
     private string Text(string value, KurzType type, int line) => MakesText(type) ? Temp(TextOf(value, type, line), Types.String) : TextOf(value, type, line);
 
-    /// <summary>Whether <see cref="TextOf"/> makes a text for a value of the type, which holds a count its caller lets go of: for every type but a string, which is its own text, and a <c>bool</c>, an enum, <c>null</c> and a hasher, whose texts are literals.</summary>
-    private static bool MakesText(KurzType type) => type is not (PrimitiveType { Kind: Primitive.String or Primitive.Bool } or EnumType or NullType or HasherType);
+    /// <summary>
+    /// Whether <see cref="TextOf"/> makes a text for a value of the type, which holds a count its caller lets go of: for every type but a
+    /// string, which is its own text, and a <c>bool</c>, <c>null</c> and a hasher, whose texts are literals; an enum's text is a
+    /// literal but for a value no case names, whose number is made (A4), and the count let go of a literal changes nothing.
+    /// </summary>
+    private static bool MakesText(KurzType type) => type is not (PrimitiveType { Kind: Primitive.String or Primitive.Bool } or NullType or HasherType);
 
     /// <summary>
     /// The text of a value as `print` and an interpolation show it (A1, L6), as a <c>%kz.str</c>, made by the runtime: a string as it

@@ -1706,8 +1706,9 @@ function's is (Q1), and the limit of its parameter is checked at every use that 
 its arguments, written or inferred, as a generic `data` type's is (Q16), `type-mismatch` with the text
 "`int` does not implement `Shape`, the limit of `T` of `Holder` (T19)", and for the limit `Crosses` `type-mismatch` too, with
 a text that starts "does not meet `Crosses`, the limit of `T` of `Cell`: it reaches" and names what the
-type reaches, but for a type that crosses only past a limit of the build or reaches one, `Cell<File>` and a class that
-holds a `File`, which is `not supported`, as for a generic function's parameter *(assumed, §6: the build's reading)*. The build says
+type reaches, but for a type that crosses only past a limit of the build, one it reaches among them, `Cell<File>` and a class that
+holds a `File`, which are `not supported`, as for a generic function's parameter, a type that reaches such a limit and
+something that does not cross being `type-mismatch`, its text naming what does not cross *(assumed, §6: the build's reading)*. The build says
 `not supported` to a type parameter of a class that holds a constant, "a type parameter that holds a
 constant, of a class (T35, T19)", and to its default, "a default of a type parameter of a class (T35,
 T19)", to a constructor in the body of a generic class, "a constructor in the body of a generic class

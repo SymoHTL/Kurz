@@ -361,7 +361,7 @@ public sealed class HashTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var windows = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
         Assert.Equal([(DiagnosticKind.Warning, 6)], windows.Diagnostics.Items.Select(d => (d.Kind, d.Line)));
-        Assert.Null(Compile("print(Stdin.ReadLine())\n", Builder.CheckRuntime(Target.Windows)).Program); // the positive control: a read of standard input is refused there (S11, S22)
+        Assert.Null(Compile("Command.New(\"true\").Status() else {\n    IoError e => print(e)\n    ExitError e => print(e)\n}\n", Builder.CheckRuntime(Target.Windows)).Program); // the positive control: a run of a program, `Command`, is refused there (S11, S17)
     }
 
     [Theory]

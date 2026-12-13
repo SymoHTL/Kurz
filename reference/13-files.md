@@ -2024,9 +2024,9 @@ calls (§12, the owner, 2026-10-30, "Readiness I/O, as Tokio"), since every prog
 top-level code as the root actor under the scheduler from its first line (§6, the owner,
 2026-11-13, #519, comment 6847932993, Q7, "both not") *(assumed, §6, §12: the reading of that answer
 said back on 2026-11-13, under which §12's "Block the thread" of 2026-10-29 describes the language as it stood
-without actors)*. In a build for Windows a call on a file is made on the thread that calls it,
-which it holds to the call's end, the runtime of Windows handing no call on a file to a pool of threads
-for blocking calls, a limit of this build of that runtime (§12). A program without actors serves one connection at a time (§12, the owner,
+without actors)*. In a build for Windows a call on a file and the lookup of a name go to the pool of
+threads for blocking calls as in a build for Linux, so that a deadline cuts their wait there too (§12, the
+owner, 2026-12-12, issue 775, comment 7649781445, and Q6b of comment 7649853468). A program without actors serves one connection at a time (§12, the owner,
 2026-10-30, "One at a time"). A wait for a child, `Command`'s run to its end (S18) and a spawned
 child's wait (S19), parks the actor in the same way, the child's pipes and the descriptor of its
 process waiting under `epoll`, with a bound (S20) or without one, with no thread of the pool for each
@@ -2067,14 +2067,16 @@ gets the bytes the cut read took, and a write lands after the cut write, so that
 (§6, the owner, 2026-12-12, issue 39, comment 7638651835, "Wait for the cut call (Recommended)", against "Keep as built,
 document it", as Tokio's `File` keeps its operation in flight, not checked at source), the wait behind a cut call being a
 wait the deadline of the code that waits cuts (U38); the cost is a word for each cut call, a check at each call on the pool,
-and a cut read with no writer holding the call after it to that call's own deadline, while a cut open holds its thread of
+and a cut read with no writer holding the call after it, to that call's own deadline or, for a call under none, with no end
+while no writer comes, while a cut open holds its thread of
 the pool *(assumed in §6: the cut calls in one list of the pool, a call the scheduler makes on its own thread handed to the
 pool where a cut call on its descriptor stands, a read taking as many of the cut read's bytes as it asks for, the bytes a
 cut read took and no read after it took serving the reads after it in turn, before any byte of the descriptor, a read
 that took a part of them standing before that cut read where its own wait is cut, before it took them or after, and going at a close of the descriptor or at a write on it, which takes that read out of the list with them,
-a write no program reaches, and a close taking the descriptor's cut calls out of the list and waiting for none of
-them)*, a cut call the pool has not started when its descriptor closes, and another descriptor takes the number, reaching
-that descriptor, a limit of this build (issue 772); the top-level code under such a block hands its calls to the pool, as an actor
+a write no program reaches)*, and a close of the descriptor returns at once and its number is closed when its last cut
+call ends, as Tokio's `File` closes its file when the operation in flight ends, so that no cut call reaches a descriptor
+that took the number (§6, the owner, 2026-12-13, issue 39, comment 7671176767, Q3 of the reading of pull request 792's round, "Close returns"; the cost is a mark on each cut call that runs at the close and a walk of the
+descriptor's cut calls at each such call's end, and a number held open past the close, with no end behind a cut read with no writer); the top-level code under such a block hands its calls to the pool, as an actor
 does, so that its wait can end at the deadline (§6, the owner, 2026-12-11, issue 762, comment 7628822743, "Hop under within").
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
@@ -3881,12 +3883,9 @@ This build of the runtime of Windows gives the calls on a file and a directory (
 7649781445), `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build
 it for Windows"), the command line, the environment and both clocks, `args`, `Environment.Args()`,
 `Environment.Variable`, `timestamp.Now`, `instant.Now` and `t.Elapsed` (S13 to S15, S25; §12, the
-owner, 2026-12-12, comment 7649781445), and `Environment.Sleep` (S28). In a build for Windows
-`Stdin` is `not supported`, and the runtime of Windows gives
-none of these calls (S22; §12, assumed): a
-limit of this build of the runtime of Windows. A build for Windows writes a log call's line as a build
+owner, 2026-12-12, comment 7649781445), and `Environment.Sleep` (S28). A build for Windows writes a log call's line as a build
 for Linux does (P6; §12, the owner, 2026-12-12, comment 7649781445). A build for any other target whose runtime lacks them says `not supported` at the
-call as well, as the record says of a call of the program that reaches a function a target's runtime
+call, as the record says of a call of the program that reaches a function a target's runtime
 lacks (§2, §12, the owner, 2026-10-30). The calls on a file and a directory, `File.Modified` and a loop over
 a file's lines among them (S1 to S8, S15, S16, S24, S27, S29), build for Windows, and the runtime of Windows
 gives them (§12, the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language,
@@ -3894,8 +3893,8 @@ everything needs to work on windows too"); so do the calls on a socket (S9, S10)
 makes through Winsock, a call that would block waiting for its socket in the poller of the thread that waits, by a
 poll of the driver of Winsock (§6, §12, the owner, 2026-12-12, issue 775, comment 7659105967, "AFD polls, as
 Tokio"), and whose bound that passed gives Windows's `WSAETIMEDOUT`, 10060, of the kind `TimedOut` (§12, the same
-comment, Q2 at its default); there the lookup of a name runs on the thread that calls, which no `within` and no
-deadline cut, a limit of this build of the runtime of Windows (§12, assumed). A case whose output names a number of Linux, the 9 of a closed handle
+comment, Q2 at its default); there the lookup of a name goes to the pool of threads for blocking calls, as a call
+on a file does, which a `within` and a deadline cut as on Linux (S10; §12, the owner, 2026-12-12, comment 7649781445). A case whose output names a number of Linux, the 9 of a closed handle
 and of a read of a file opened to write, the 11 of a socket's bound and the numbers of a socket's errors, or that reads a file of Linux's own, `/proc/self/io`, runs on
 Linux alone, its `// system:` line naming Linux (chapter 0), the bound's with a twin that runs on Windows alone with Windows's 10060; a case that calls a function of Linux's C
 library through `extern "C"`, `fork` among them, is neither built nor run for Windows, whose link
@@ -3905,6 +3904,8 @@ Rust 1.82 does there (S17 to S21; §12, the owner, 2026-12-12, issue 775, commen
 and Q5); a case that starts a program of Linux, `sh`, `printf` or `mkfifo`, runs on Linux alone, its
 `// system:` line naming Linux, and a case that starts a program of Windows, `cmd` or `ping`, runs on
 Windows alone.
+Standard input, `Stdin`, builds for Windows too, and the runtime of Windows reads it, its cases
+running there as on Linux (S22; §12, the owner, 2026-12-12, issue 775, comment 7649781445).
 
 No case: a case does not name its target (record, section 14).
 
@@ -3983,14 +3984,14 @@ backslash standing for itself, so that a line that starts with a space or a tab 
 a word after it, a run of backslashes before a quote stands for half of them and, where they are odd,
 for the quote too, a doubled quote inside quotes stands for one quote and the quotes stay on, so that
 `"a""b c"` is one word, `a"b c`, a word whose quotes are open at the line's end runs to it and is kept,
-empty or not, a quote that opens there among them, and spaces and tabs outside quotes part the words; an empty line gives the path of the program's file, as Rust's split gives it (§12, the
+empty or not, a quote that opens there among them, and spaces and tabs outside quotes part the words (§12, the
 owner, 2026-12-12, pull request 776, comment 7651550433, Q1, "C runtime's rules", which turned down
 the system's split, `CommandLineToArgvW`, which reads a doubled quote inside quotes and the first word
-by other rules). A word whose UTF-16 holds a surrogate that is not one of a pair is an argument that is
+by other rules); an empty line gives the path of the program's file whole, as Rust's split gives it, where the C
+runtime splits that path as a line *(assumed, §12)*. A word whose UTF-16 holds a surrogate that is not one of a pair is an argument that is
 not UTF-8, as Rust refuses it (Q2 of that comment, "An error, as Rust", which turned down a lossy read
 with U+FFFD), and an allocation of the split that the system refuses ends the process with
-`allocation-failed` (O11; Q3 of that comment, "allocation-failed", which turned down no arguments). *(assumed, §12: the path of the program's file, whole, for an empty line, where
-the C runtime splits that path as a line)*
+`allocation-failed` (O11; Q3 of that comment, "allocation-failed", which turned down no arguments).
 
 No case expects `invalid-argument`: a case gives its program no argument; `ProcessTests` runs a built
 program with an argument that is not UTF-8.
@@ -4126,8 +4127,9 @@ print(Process(4).Environment)
 ### S15 (decided, §12) The clock and the time of a file
 
 `timestamp.Now` is the time of the wall clock, a `timestamp` (T24), read from
-`clock_gettime(CLOCK_REALTIME)` on Linux and from `GetSystemTimePreciseAsFileTime` on Windows, whose
-100 ns from 1601 become nanoseconds from 1970 (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#"),
+`clock_gettime(CLOCK_REALTIME)` on Linux (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#") and from
+`GetSystemTimePreciseAsFileTime` on Windows, whose 100 ns from 1601 become nanoseconds from 1970 *(assumed, §12: the
+build's reading, as Rust's `SystemTime::now` reads it; the cost is that a program needs Windows 8 at least)*,
 a build for Windows building it since the owner's answer of 2026-12-12 (§12, issue 775, comment
 7649781445), and `File.Modified(path)` is the time the file at `path` was
 last written, `timestamp | IoError` (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#" and
@@ -5310,9 +5312,9 @@ break, a line that is not UTF-8 ends the read with `InvalidUtf8` (T15), `Stdin.L
 `for` loop's collection alone, a failure leaves the loop as a call's case leaves it, and the next read
 goes on where the loop stopped. A read waits until the other end writes or closes, with no bound, and
 runs as a call on a file does (S10). `Stdin` has no `Close`; its `IoError` names the path `<stdin>`; a read
-needs no grant (S12); a file's own declaration of `Stdin` is `redeclared` (V9); and a build for Windows
-says `not supported` to it (S11). *(assumed, §12: the reading of the lines as a file's, `ReadAll`'s
-result, the wait of a read, no `Close`, the path, the grant, the name and Windows)* A read of
+needs no grant (S12); and a file's own declaration of `Stdin` is `redeclared` (V9). *(assumed, §12:
+the reading of the lines as a file's, `ReadAll`'s result, the wait of a read, no `Close`, the path,
+the grant and the name)* A read of
 standard input that the system fails with its error 9 (`EBADF`), a descriptor 0 open for writing
 alone among them, is the end of the input: `ReadLine` gives `null`, `ReadAll` an empty `Bytes`,
 `Read` 0, and a loop runs no round, as Rust's `handle_ebadf` reads it *(decided, §12: the owner,
@@ -5322,6 +5324,25 @@ and a read of it is the end, as of an empty input *(decided, §12: the owner, 20
 Rust"; assumed there: Linux alone, the check, and the end of the process where `/dev/null` cannot be
 opened)*. A `ReadAll` whose read fails gives its `IoError` and consumes nothing: the bytes it took
 are the next read's *(decided, §12: the owner, 2026-11-11, "Keep for next read")*.
+
+A build for Windows reads standard input through the runtime of Windows, as it reads a file (S10,
+S11; §12, the owner, 2026-12-12, issue 775, comment 7649781445). A pipe or a file is read as bytes
+there, as on Linux, and a console by `ReadConsoleW`, its UTF-16 put in UTF-8, so that typed text
+reaches `Stdin` as UTF-8 whatever the console's code page; a Ctrl-Z ends what a read gives, so that
+one typed alone ends the input, as Rust reads a console *(decided, §12: the owner, 2026-12-12,
+comment 7650080158, "UTF-8, as Rust")*. Typed text that holds a surrogate that is not one of a pair
+is an `IoError` `InvalidData` with the number 0, and a read the console ends at Ctrl-C with no text
+is made again, as Rust's, and a read of a console whose `count` is 1 to 3 bytes, which no read of
+`Stdin` asks of the runtime, is refused with `ERROR_INVALID_PARAMETER`, where Rust keeps the rest of
+a code point for the read after it *(assumed, §12)*. The end of a pipe whose writer closed it,
+`ERROR_BROKEN_PIPE` (109) and `ERROR_NO_DATA` (232), and a handle that is not open,
+`ERROR_INVALID_HANDLE` (6), which Rust's `handle_ebadf` reads as the end there, are the end of the
+input, as error 9 is on Linux, and a console's line mode is not specified *(decided, §12: the owner,
+2026-12-12, comment 7649853468, Q6 at its default)*. A program started with no standard input reads
+its missing handle as the end, and the runtime of Windows opens no `NUL` in its place *(decided, §12:
+the owner, 2026-12-12, comment 7650080158, "Leave it missing")*. A standard input open without read
+access is an `IoError` `PermissionDenied` with Windows's 5, not the end *(decided, §12: the owner,
+2026-12-12, comment 7650080158, "PermissionDenied, as Rust")*.
 
 Both cases read the standard input a case is given, which holds nothing (chapter 0).
 
@@ -5411,7 +5432,7 @@ activation that waits for a call (U17); a `within` bound and the wait of a reply
 sleeps, so that `a.Nap(200ms) within 20ms` is `call-timeout` (U39); a call in a `test` block waits in
 real time; a `longduration` is `narrowing-conversion` (T29) and a number `type-mismatch`; no call wakes
 or cancels a sleep, and a crash of the actor ends its sleeping activation with the rest of its chain
-(U20); the call never raises. And a reading of the build that nobody was asked: the top-level code's sleep runs the
+(U20); outside a `within` block and a message's chain deadline the call never raises. And a reading of the build that nobody was asked: the top-level code's sleep runs the
 messages its wait on a call runs, to the end of the time, since every actor runs on its thread (U35); a
 top-level call that waits while an actor's activation sleeps is no `deadlock`, since that actor can still
 set the reply once it wakes, as Go reports no deadlock while a goroutine sleeps on a timer, at the cost
