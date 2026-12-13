@@ -2019,6 +2019,40 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void An_append_to_a_string_writes_into_its_block_where_the_variable_alone_holds_it_and_else_makes_a_block()
+    {
+        // X16 (section 12, the owner, 2026-12-11, issue 764, "Grow in place"): `s = "{s}{n}"` tests that the string holds a block, that
+        // one value holds it and that the variable holds it still, then writes the digits after its bytes in the room the helper of a
+        // builder's write makes, with no text made of them; where a test fails, the interpolation is made in a block of its own
+        // (`AllocateString`) and assigned, as built. A part that is a text is tested against the variable's bytes too; `s = "{n}{s}"`,
+        // whose first part is no hole of the variable, is made as built
+        string Main(string text)
+        {
+            var ir = Compile(text, Builder.CheckRuntime(Builder.HostTarget!.Value)).Program!.Ir.ReplaceLineEndings("\n");
+            return Regex.Match(ir, @"^define [^\n]*@kz\.main\([^\n]*\n(.*?)\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value;
+        }
+
+        var main = Main("mut s = \"a\"\nn = 42\ns = \"{s}{n}\"\nprint(s)\n");
+        Assert.Contains("call void @\"builder.room\"(ptr ", main, StringComparison.Ordinal);
+        Assert.Contains("WriteDigits", main, StringComparison.Ordinal);
+        Assert.DoesNotContain("TextOfLong", main, StringComparison.Ordinal);
+        Assert.Contains("AllocateString", main, StringComparison.Ordinal);
+        Assert.Matches(@"(%\S+) = icmp slt i64 %\S+, 0[^\n]*\n\s*br i1 \1, label %append\.check\.\d+, label %append\.built\.\d+", main);
+        var alone = Regex.Match(main, @"(%\S+) = getelementptr i8, ptr (%\S+), i64 -16[^\n]*\n\s*(%\S+) = load i64, ptr \1[^\n]*\n\s*(%\S+) = icmp eq i64 \3, 1[^\n]*\n");
+        Assert.True(alone.Success, "no test that one value holds the block");
+        var same = Regex.Match(main, @"(%\S+) = load %kz\.str, ptr %v\.s\.\d+[^\n]*\n\s*(%\S+) = extractvalue %kz\.str \1, 0[^\n]*\n\s*(%\S+) = icmp eq ptr \2, " + Regex.Escape(alone.Groups[2].Value) + @"[,\n]");
+        Assert.True(same.Success, "no test that the variable holds the block");
+        Assert.Contains($"= and i1 {alone.Groups[4].Value}, {same.Groups[3].Value},", main, StringComparison.Ordinal);
+
+        var text = Main("mut s = \"a\"\nt = \"b{1}\"\ns = \"{s}{t}\"\nprint(s)\n");
+        Assert.Matches(@"= icmp ne ptr %[^,\s]+, %[^,\s]+[,\n]", text);
+
+        var first = Main("mut s = \"a\"\nn = 42\ns = \"{n}{s}\"\nprint(s)\n");
+        Assert.DoesNotContain("builder.room", first, StringComparison.Ordinal);
+        Assert.Contains("AllocateString", first, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_text_of_a_builder_shares_its_block()
     {
         // X15 (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds"): `print(tb)` writes the text the builder holds from its

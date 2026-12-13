@@ -1,0 +1,29 @@
+// expect: output
+// | false
+// | false
+// | abcd
+// | abcd
+// allow: raw
+// rules: X16
+
+class Box(mut string Text)
+
+box = Box("a")
+box.Text = "{box.Text}b"
+box.Text = "{box.Text}c"
+mut items = ["a"]
+items[0] = "{items[0]}b"
+items[0] = "{items[0]}c"
+raw {
+    before = box.Text.Pointer
+    // the append to a field makes a block of its own, though no other value holds the field's block
+    box.Text = "{box.Text}d"
+    print(box.Text.Pointer == before)
+    held = items[0].Pointer
+    // and so does the append to an item of a list
+    items[0] = "{items[0]}d"
+    print(items[0].Pointer == held)
+}
+
+print(box.Text)
+print(items[0])

@@ -2281,7 +2281,11 @@ interpolation of one hole of a string takes a count of the string, a new value a
 makes one (the owner, 2026-10-29, "New value, as format!"), an interpolation of more pieces, or of one integer, writes
 them into one block of their bytes together, as Rust's `format!` writes into one `String`, an
 integer's digits in place, counted first, with no text of their own, and pieces of no bytes
-together are the empty string with no block; a hole with a format (X13) is the string the runtime's `FormatLong`, `FormatULong`, `FormatHex`, `FormatDouble`, `FormatFloat` or `FormatDecimal` makes from the value's exact digits, rounded at the cut as .NET rounds them, a temporary of its statement, after a test of null for a nullable number; the text of a `data` value, of a map's entry and of
+together are the empty string with no block; an assignment `s = "{s}{piece}"` to a variable of an interpolation whose first piece is a hole of that variable makes every piece
+first, and where the variable's block is the one that hole read, no other value holds it and no piece after the first holds its bytes,
+writes the pieces after the first after its bytes, in its room or in the room the helper of a builder's write makes by doubling, the variable keeping
+its one count, and else joins the pieces into a block of their own, as any interpolation (section 12, the owner, 2026-12-11, "Grow in
+place" and then "Both", issue 764, comment 7631531410); a hole with a format (X13) is the string the runtime's `FormatLong`, `FormatULong`, `FormatHex`, `FormatDouble`, `FormatFloat` or `FormatDecimal` makes from the value's exact digits, rounded at the cut as .NET rounds them, a temporary of its statement, after a test of null for a nullable number; the text of a `data` value, of a map's entry and of
 an `IoError`, an `EnvError` and a `HexError` is written into one block the same way, as Rust's
 `Debug` writes a value's parts into one `String`, and the helper that makes the text of a
 list or of a `data` value lets go of each text it joined after its block is written. The runtime
