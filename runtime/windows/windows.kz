@@ -45,6 +45,11 @@ extern "C" in "kernel32" {
     void WakeConditionVariable(void* condition)
     void WakeAllConditionVariable(void* condition)
     void GetSystemInfo(void* info)
+    void* GetCurrentProcess()
+    int GetProcessGroupAffinity(void* process, ushort* count, ushort* groups)
+    uint GetActiveProcessorCount(ushort group)
+    int GetProcessAffinityMask(void* process, ulong* mask, ulong* system)
+    int QueryInformationJobObject(void* job, int kind, void* information, uint size, uint* written)
     ushort* GetEnvironmentStringsW()
     int FreeEnvironmentStringsW(ushort* block)
     ushort* GetCommandLineW()
@@ -908,10 +913,23 @@ long Milliseconds(long nanoseconds) {
 // whose packet carries its key in a word of its own.
 pub long EpollDataAt() => 0
 
-// The cores the process may use (U35), as Rust's `available_parallelism` counts them on Windows (not checked at source): the
-// processors `GetSystemInfo` gives, the 32-bit `dwNumberOfProcessors` at 32 of the 48 bytes of its `SYSTEM_INFO`, the processors of
-// the process's group, with no quota of a job read *(assumed in section 6)*; where it gives 0, or the page it is read into is
-// refused, the count is 1, as tokio takes at least 1 core.
+// The cores the process may use (U35): the processors of its affinity, capped by its job's CPU limit rounded up to whole cores, as
+// .NET's `Environment.ProcessorCount` counts them on Windows since .NET 6 (section 6, the owner, 2026-12-12, issue 39, comment
+// 7657533495, "Allowed cores + CPU limit (Recommended)"), and as `GetCurrentProcessCpuCount` of .NET's `utilcode/util.cpp` counts
+// them (dotnet/runtime, read at the tag v10.0.0), where Rust's `available_parallelism` reads `GetSystemInfo` alone (rust-lang/rust,
+// `library/std/src/sys/pal/windows/thread.rs`, read at the tag 1.82.0). In a page of the process: the count starts at the processors
+// of the process's group, the 32-bit `dwNumberOfProcessors` at 32 of the 48 bytes of the `SYSTEM_INFO` that `GetSystemInfo` fills;
+// where the process spans more than one processor group, which `GetProcessGroupAffinity` gives as a failure with
+// `ERROR_INSUFFICIENT_BUFFER` (122) and more than one group, it is the active processors of every group (`GetActiveProcessorCount`
+// of `ALL_PROCESSOR_GROUPS`, 65535), as .NET counts every group's then, and else the bits of the process's affinity mask, which
+// `GetProcessAffinityMask` writes at 48; then the CPU limit of the process's job, which `QueryInformationJobObject` of
+// `JobObjectCpuRateControlInformation` (15) writes at 64, a rate in hundredths of a percent of those processors, the hard cap at 68
+// where the flags hold `JOB_OBJECT_CPU_RATE_CONTROL_ENABLE` and `JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP` (5), else the `MaxRate` at
+// 70 where they hold `ENABLE` and `JOB_OBJECT_CPU_RATE_CONTROL_MIN_MAX_RATE` (17), a rate from 1 to 9999 lowering the
+// count to that share of the processors of the process's groups, rounded up, as .NET reads it. A call that fails, a mask of no
+// processor and a count of 0 leave the count it had *(assumed: where .NET takes 1 for a failed `GetProcessAffinityMask` and 64 for a
+// mask of none, which the answer did not name)*; where the page is refused, or the count is 0, it is 1, as tokio takes at least 1
+// core.
 pub int Cores() {
     mut long count = 0
     raw {
@@ -919,6 +937,49 @@ pub int Cores() {
         if info != null {
             GetSystemInfo(Ptr<void>(info))
             count = long(*Ptr<uint>(info + 32))
+            mut long processors = count
+            mut ushort groups = 0
+            if GetProcessGroupAffinity(GetCurrentProcess(), &groups, null) == 0 && GetLastError() == 122 && groups > 1 {
+                long active = long(GetActiveProcessorCount(65535))
+                if active > 0 {
+                    count = active
+                    processors = active
+                }
+            } else if GetProcessAffinityMask(GetCurrentProcess(), Ptr<ulong>(info + 48), Ptr<ulong>(info + 56)) != 0 {
+                mut long allowed = 0
+                mut long i = 0
+                while i < 8 {
+                    mut long bits = long(info[48 + i]) & 255
+                    while bits != 0 {
+                        allowed = allowed + (bits & 1)
+                        bits = bits >> 1
+                    }
+
+                    i = i + 1
+                }
+
+                if allowed > 0 {
+                    count = allowed
+                }
+            }
+
+            if QueryInformationJobObject(null, 15, Ptr<void>(info + 64), 8, null) != 0 {
+                long control = long(*Ptr<uint>(info + 64))
+                mut long rate = 0
+                if (control & 5) == 5 {
+                    rate = long(*Ptr<uint>(info + 68))
+                } else if (control & 17) == 17 {
+                    rate = long(*Ptr<ushort>(info + 70))
+                }
+
+                if rate > 0 && rate < 10000 {
+                    long limit = (rate * processors + 9999) / 10000
+                    if limit > 0 && limit < count {
+                        count = limit
+                    }
+                }
+            }
+
             Release(info, 4096)
         }
     }
@@ -1006,7 +1067,7 @@ long* Word(long at) {
 // bytes, 1 MiB, made at the first event, its address at 0 of `sysWords`: at 0 of the table the count of events made, then each
 // event at 16 times its index, from 1, at 0 the completion port of the thread that registered it (`PollAdd`), 0 before it, and at
 // 8 its count, 1 where it was signalled since its last drain (`EventSignal`, `EventDrain`). An event is never given back, as no
-// thread record is (U35).
+// thread record is (U35), but for the event of a pool of blocking calls that lost its publication (`EventBack`).
 pub long EventNew() {
     mut long made = 0
     raw {
@@ -1042,6 +1103,31 @@ pub long EventNew() {
     }
 
     return made
+}
+
+// The event `fd`, which no thread registered and none signalled, given back to the table of the events (`EventNew`), as the event of a
+// pool of blocking calls that lost its publication is (`PoolMade`): where it is the last event the table made, the count of the
+// table goes back from its index to the one before by a compare-exchange, so that the event the table makes then takes its index;
+// where an event was made after it, its entry stays unused, since the table gives an index to one event at a time *(assumed: no list of free
+// entries, which `EventNew` keeps none of)*.
+void EventBack(long fd) {
+    raw {
+        long index = fd - 1073741824
+        long* word = Word(0)
+        if word == null || index <= 0 || index >= 65536 {
+            return
+        }
+
+        long at = AtomicLong.FromPtr(word).Load(MemoryOrder.Acquire)
+        if at == 0 {
+            return
+        }
+
+        match AtomicLong.FromPtr(Ptr<long>(at)).CompareExchange(index, index - 1, MemoryOrder.Relaxed, MemoryOrder.Relaxed) {
+            long stored => {}
+            NotExchanged<long> missed => {}
+        }
+    }
 }
 
 // The entry of the event `fd` in the table of the events (`EventNew`): its address, or null where `fd` is no event's.
@@ -1132,8 +1218,8 @@ byte* Pool() {
     }
 }
 
-// The pool of threads for blocking calls made where it is not (`Pool`), on any thread, the page of a thread that lost the
-// compare-exchange given back: 0, or the failure of the memory or of the event (`EventNew`), the system's number negated.
+// The pool of threads for blocking calls made where it is not (`Pool`), on any thread, the page and the event of a thread that lost the
+// compare-exchange given back (`EventBack`): 0, or the failure of the memory or of the event (`EventNew`), the system's number negated.
 long PoolMade() {
     raw {
         long* word = Word(8)
@@ -1160,7 +1246,10 @@ long PoolMade() {
         *Ptr<int>(made + 160) = int(event)
         match at.CompareExchange(0, long(made), MemoryOrder.AcqRel, MemoryOrder.Acquire) {
             long stored => {}
-            NotExchanged<long> missed => Release(made, 4096)
+            NotExchanged<long> missed => {
+                EventBack(event)
+                Release(made, 4096)
+            }
         }
     }
 

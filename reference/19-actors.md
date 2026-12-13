@@ -5657,7 +5657,8 @@ the message whose crash it writes, and with no field `chain` where the crash car
 plain, crash gets span (Recommended)"; §6, the owner, 2026-11-13, #519, comment
 6847932993, Q24; the owner, 2026-11-14, comment 6880404917, Q16; the owner, 2026-11-15, comment
 6902210646, Q8, "With thrown text; points stand") *(assumed: the words of the line, and `KURZ_LOG`
-read at the start of a program that spawns, so that its filter holds for the line (P4))*. The
+read at the start of a program with a log call or a `spawn`, the `spawn` so that its filter holds for
+the line (P4))*. The
 corpus runner leaves such a line out of standard error in a case that names a rule of a crash (E3),
 so that the case below shows its output alone, the restart (U19), and the words of the line are held
 by `ActorTests.The_log_line_carries_the_actor_the_id_the_place_and_the_thrown_text`.
@@ -6972,7 +6973,7 @@ test "after" {
 ### U35 (decided, §6, §8) Threads
 
 The actors' messages run on the scheduler's worker threads, as many as the cores the process may use,
-a container's CPU quota counted, where neither the line `threads = 4` of a `deploy` block in
+a container's CPU quota counted on Linux and a job's CPU limit on Windows, where neither the line `threads = 4` of a `deploy` block in
 `project.kz` nor the environment variable `KURZ_THREADS`, read at the start, sets their count, and
 `KURZ_THREADS` wins over the line (§6, §8, the owner, 2026-11-17, #519, comment 6946657505, Q4,
 "Both" and "threads = N line (Recommended)"), the line standing in a `deploy` block *(assumed in
@@ -6984,7 +6985,13 @@ reads `TOKIO_WORKER_THREADS` as a whole number and refuses an empty one; a conta
 its whole cores, rounded down and at least 1, as Rust's `available_parallelism` counts it; and a bad
 `KURZ_THREADS` ends the process before its first statement with the line `error: threads-variable
 (<the value>)` on standard error and the exit code 1, as a bad `KURZ_LOG` ends it with `log-filter`
-(P5) *(assumed in §6)*. A program built for Linux reads `KURZ_THREADS` only where it has a `spawn` or a form that
+(P5) *(assumed in §6)*. On Windows the cores the process may use are the processors of its affinity,
+capped by its job's CPU limit rounded up to whole cores, as .NET's `Environment.ProcessorCount` counts
+them there, the count of Linux staying as it was (§6, the owner, 2026-12-12, issue 39, comment
+7657533495, "Allowed cores + CPU limit (Recommended)", against the processors of its group that
+`GetSystemInfo` counts, as Rust's `available_parallelism` counts them there, and against the affinity
+alone) *(assumed in §6: a process over more than one processor group, and a call of the system that
+fails)*. A program built for Linux reads `KURZ_THREADS` only where it has a `spawn` or a form that
 splits its work, the forms that start the worker threads, as it reads `KURZ_LOG` (P5) *(assumed in
 §6: the form that splits its work)*, a build for Windows reading it so too (§6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads (Recommended)"), and a value that is not UTF-8 ends its start with `error: threads-variable (not
 unicode)` (§6, the owner, 2026-11-26, #519, comment 7189038384). A worker thread that the system refuses at its start ends the program with an
@@ -7026,7 +7033,8 @@ the order their seed draws where the count is more than 1 (Y11). Each worker
 thread has a poller and timers of its own, and a wake of an actor on another thread is a push to that
 thread's queue and one write of its `eventfd`, the wake of a thread on Linux (§6, the owner, 2026-11-26, #519, comment
 7189038384, T88), and on Windows one packet posted on that thread's completion port, its poller there (§6, the mechanism assumed
-there). A worker whose `eventfd` or record the system refuses ends the start with `thread-refused` too
+there). A worker whose `eventfd` on Linux, whose entry of the table of events or whose completion port on
+Windows, or whose record the system refuses ends the start with `thread-refused` too
 *(assumed in §6)*, and so does one whose page of the clock the system refuses at its start, where each worker maps it (§6, the owner,
 2026-11-28, issue 673, comment 7236862307, Q2), the main thread ending with `allocation-failed (4096 bytes)` at its first
 read of the clock where its page is refused *(assumed in §6)*. A message to an actor on another thread is built in a heap of its own and copied

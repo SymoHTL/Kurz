@@ -499,10 +499,12 @@ def parse_result(stdout, returncode, paths):
     if not isinstance(out, dict) or not isinstance(out.get("findings"), list):
         raise ReviewError("bad-output", "the answer carries no structured findings", cost=float(d.get("total_cost_usd") or 0))
     # A title is one line: it is listed to later passes as "already reported", one finding per line.
-    # What the model wrote is posted on a public pull request: see `public`. A title is cut before it is made public: a
-    # cut after it can end in a shape the whole title did not hold, an address cut after ".co" (issue 797).
+    # What the model wrote is posted on a public pull request: see `public`. A title is made public whole, cut, and made
+    # public again: a cut of the public title can end in a shape the whole title did not hold, an address cut after ".co"
+    # (issue 797), and a cut of the title as written can end inside a credential, whose first part no pattern matches
+    # (the round of pull request 804).
     good = [{**{k: f[k] for k in ("file", "line", "severity")}, "body": public(f["body"]),
-             "title": public(" ".join(f["title"].split())[:TITLE_CHARS])}
+             "title": public(public(" ".join(f["title"].split()))[:TITLE_CHARS])}
             for f in out["findings"] if valid_finding(f, paths)]
     return good, float(d.get("total_cost_usd") or 0), len(out["findings"]) - len(good)
 
@@ -740,7 +742,10 @@ def marker(name, payload):
     # An "@" right after an escape json.dumps wrote, for a control character or a character outside ASCII, stands after
     # that escape's letters and digits, the name of an address to held() that its text does not hold (issue 797): it is
     # written as its own escape, which reads back the same. An "@" after any other character stays, an escaped backslash
-    # and its "u" among them, so that an address the text does hold is still refused by post().
+    # and its "u" among them, so that an address the text does hold is still refused by post(). The escape of "--" runs
+    # after it: its "\u002d" before an "@" stands where the text held "--" before an "@" and a domain, an address whose
+    # name public() withholds whole, the "-" in it, and held() reads none of a documentation domain (probed in the round
+    # of pull request 804).
     safe = re.sub(r"(?<!\\)((?:\\\\)*\\(?:u[0-9a-f]{4}|[bfnrt]))@", lambda m: m.group(1) + chr(92) + "u0040", json.dumps(payload))
     safe = safe.replace("--", "-\\u002d")  # "--" inside a string would end the HTML comment early
     # A colon before an escape json.dumps wrote, for a quote, a control character or a character outside ASCII, stands
