@@ -2953,8 +2953,8 @@ void EnvironmentBlock(byte* at, byte* scratch, byte* index, ushort* block, List<
 
         // the entries in the order of their names, the first of equal names first
         mut long written = 0
-        mut long taken = 0
-        while taken < count {
+        mut long placed = 0
+        while placed < count {
             mut long least = -1
             mut long j = 0
             while j < count {
@@ -2984,7 +2984,7 @@ void EnvironmentBlock(byte* at, byte* scratch, byte* index, ushort* block, List<
 
             written = written + length + 1
             *Ptr<long>(index + least * 16 + 8) = -1
-            taken = taken + 1
+            placed = placed + 1
         }
 
         if written == 0 {

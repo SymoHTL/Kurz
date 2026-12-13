@@ -409,6 +409,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     [
         "parallel/deadline-fork.kz", // fork, waitpid
         "system/park-file-fork-done.kz", // mkfifo, fcntl, poll, usleep, __errno_location, fork, waitpid
+        "system/park-file-fork-wait.kz", // fcntl, fork, waitpid
     ];
 
     /// <summary>Whether the case is one of <see cref="LinuxCCases"/> on Windows, which the runner neither builds nor runs there.</summary>
