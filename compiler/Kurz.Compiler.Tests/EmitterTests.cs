@@ -1913,6 +1913,17 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void The_text_of_a_builder_shares_its_block()
+    {
+        // X15 (assumed: the default of the question of comment 7664241306): `print(tb)` writes the text the builder holds from its
+        // block, taking a count of it as `ToString()` does, with no string allocated for it
+        var ir = Compile("mut tb = TextBuilder()\ntb.Append(\"ab\")\nprint(tb)\n", Builder.CheckRuntime(Builder.HostTarget!.Value)).Program!.Ir.ReplaceLineEndings("\n");
+        var main = Regex.Match(ir, @"^define [^\n]*@kz\.main\([^\n]*\n(.*?)\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value;
+        Assert.Contains("ListString", main, StringComparison.Ordinal);
+        Assert.DoesNotContain("AllocateString", main, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_end_of_a_block_and_the_end_of_an_instance_let_go_of_their_fields_in_their_order()
     {
         // R1, the owner, 2026-11-04: the end of a value lets go of what its fields hold in the order of the fields, as Rust drops a

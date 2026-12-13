@@ -771,6 +771,16 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_text_builder_has_the_text_it_holds()
+    {
+        // X15 (assumed: the default of the question of comment 7664241306): `print(tb)` and a hole `{tb}` take a builder, and so
+        // does a value whose field holds one (A4)
+        Clean("mut tb = TextBuilder()\ntb.Append(1)\nprint(tb)\nprint(\"<{tb}>\")");
+        Clean("data Note(TextBuilder Body)\n\nprint(Note(TextBuilder()))\nprint([TextBuilder()])");
+        Clean("mut tb = TextBuilder()\nmut more = TextBuilder()\nmore.Append(tb)\nprint(more)");
+    }
+
+    [Fact]
     public void Bytes_become_a_string_through_FromUtf8_whose_other_case_is_InvalidUtf8()
     {
         // T15 (section 4, the owner, 2026-10-29, "Union, as Rust"): a union whose case leaves as every case does (O1, O3, O9)

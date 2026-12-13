@@ -6305,7 +6305,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // bytes while the write copies or grows its block: the text is made and held first, which shares the block, so that the write
         // copies it (M3) and reads the old one, which the text keeps; and a `ToString()` held across an `Append`, a `Remove`, a
         // `Replace` and a `Clear` keeps its text, and `tb.Bytes` held across a `Remove` its bytes, each write copying the shared block
-        // first, or letting go of it, on a block with no room and on one with room
+        // first, or letting go of it, on a block with no room and on one with room; and `tb.Append(tb)` and `tb.Insert(1, tb)`, whose
+        // text shares the block as `ToString()` does (assumed: the default of the question of comment 7664241306)
         const string BuilderBorrows = """
             mut tb = TextBuilder()
             tb.Append("ab")
@@ -6344,8 +6345,12 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             room.Append(1234567)
             print(copy.ToString())
             print(room.Bytes.Count)
+            room.Append(room)
+            room.Insert(1, room)
+            print(room.Bytes.Count)
+            print(room.ToString(0, 4))
             """;
-        Ran(BuildAndRun(BuilderBorrows, fenced, "builder-borrows-fenced"), 0, ["abab", "aababbab", "aababbab", "ababbab!", "xyzbxyzbbxyzb!", "c", "cde", "3", "de", "ähä", "häähä", "häähä", "15"], "");
+        Ran(BuildAndRun(BuilderBorrows, fenced, "builder-borrows-fenced"), 0, ["abab", "aababbab", "aababbab", "ababbab!", "xyzbxyzbbxyzb!", "c", "cde", "3", "de", "ähä", "häähä", "häähä", "15", "60", "hhä"], "");
 
         // the positive control: a write into a freed block under the same allocator ends the process, and so does one into a freed
         // block of more than 262144 bytes, which the thread keeps outside the fence

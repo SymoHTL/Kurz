@@ -1592,7 +1592,9 @@ a string, or one the system refuses, ends the process with `allocation-failed`, 
 A builder has no index and no `Length`: `tb[i]` is `string-index`, as a string's index is (T15),
 `tb.Bytes[i]` reads a byte, `tb.Chars` walks its characters (T16), and the count of its bytes is
 `tb.Bytes.Count` (§12, answer 5). The build says `not supported` to `tb.Chars` as a list, as it says
-it to `s.Chars` (T15) *(assumed, §12: a limit of the build)*.
+it to `s.Chars` (T15) *(assumed, §12: a limit of the build)*. `print(tb)` and a hole `{tb}` write the
+text the builder holds, as `ToString()` gives it, with no copy of it (A4) *(assumed, §12: the default of
+the question of comment 7664241306)*.
 
 Case: [strings/text-builder.kz](../corpus/strings/text-builder.kz)
 ```kurz
@@ -1671,6 +1673,20 @@ print(tb.ToString())
 notes = Notes(TextBuilder())
 notes.Lines.Append("one")
 print(notes.Lines.ToString())
+```
+
+Case: [strings/text-builder-text.kz](../corpus/strings/text-builder-text.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("ab")
+tb.Append(1)
+// the text it holds, as `ToString()` gives it
+print(tb)
+print("<{tb}>")
+mut twice = TextBuilder()
+twice.Append(tb)
+twice.Append(tb)
+print(twice)
 ```
 
 Case: [strings/text-builder-chars.kz](../corpus/strings/text-builder-chars.kz)

@@ -475,6 +475,7 @@ public sealed partial class Checker
         ActorType => true, // U2: its actor's name and number (Q10 of comment 6866132292)
         FlagsType => true, // A13: the names it holds, or `None`
         HasherType => true, // H6: the name of its type
+        TextBuilderType => true, // X15: the text it holds (assumed: the default of the question of comment 7664241306)
         ErrorType => true,
         ListType l => HasText(l.Element, seen),
         MapType m => HasText(m.Value, seen), // A6, M9: every type a map takes as its key has a text; a function value and a handle, which have none, are no key
