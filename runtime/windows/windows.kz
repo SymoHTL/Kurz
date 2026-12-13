@@ -119,11 +119,19 @@ pub void Start(int count, byte* values) {
     }
 }
 
-// `Write` for `print` and `eprint` (A1, A17), as it is: a refused write is `print-failed` on Windows,
-// where Linux counts a write that fails with `EBADF` as written (`WriteOut` of the Linux runtime;
-// design record, section 12, the owner's answer of 2026-11-11, with Linux alone assumed there).
+// `Write` for `print` and `eprint` (A1, A17): a write whose standard handle the caller did not give, null, which `WriteFile`
+// refuses with `ERROR_INVALID_HANDLE` (6, `Failed` -6), counted as written whole, as Linux counts a write that fails with `EBADF`
+// (`WriteOut` of the Linux runtime; design record, section 12, the owner's answer of 2026-11-11) and as Rust's `Stdout` reads
+// `ERROR_INVALID_HANDLE` (`handle_ebadf`) *(assumed: the reading of the answers cited, R1 of the reading of pull request 777's
+// round, issue 39, comment 7661447154, with the owner's answer of 2026-12-12, issue 775, comment 7649781445)*; any other refused
+// write is `print-failed`.
 pub long WriteOut(int fd, byte* bytes, long count) {
-    return Write(fd, bytes, count)
+    long written = Write(fd, bytes, count)
+    if written == -1 && Failed() == -6 {
+        return count
+    }
+
+    return written
 }
 
 // `count` bytes from `bytes` written to standard output (`fd` 1) or standard error (`fd` 2) in one
@@ -1702,7 +1710,7 @@ bool CutBefore(int fd) {
 // `runtime/linux/`'s `CutDropped` marks them (issue 772; the owner, 2026-12-13, issue 39, comment 7675992810, Q1 of the reading of
 // pull request 802's round, "Close waits, as Rust"): whether one has not ended, so that the close returns at once.
 bool CutDropped(int fd) {
-    mut bool held = false
+    mut bool marked = false
     raw {
         byte* at = Pool()
         if fd < 0 || at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
@@ -1716,7 +1724,7 @@ bool CutDropped(int fd) {
             if *Ptr<long>(each + 40) == long(fd) {
                 if (*Ptr<int>(each + 72) & 1) == 0 {
                     *Ptr<int>(each + 72) = *Ptr<int>(each + 72) | 16
-                    held = true
+                    marked = true
                 } else {
                     Unlisted(at, each)
                 }
@@ -1729,7 +1737,7 @@ bool CutDropped(int fd) {
         ReleaseSRWLockExclusive(Ptr<void>(at))
     }
 
-    return held
+    return marked
 }
 
 // The jobs of the pool of threads for blocking calls done since the last look, in the order they were done, linked at 0, taken out
@@ -1795,7 +1803,8 @@ pub void JobDropped(byte* job) {
     }
 }
 
-// The descriptor of the job `job` where it is a read or a write (`ReadHandle`, `WriteHandle`), the calls a cut puts in the list
+// The descriptor of the job `job` where it is a read or a write (`ReadHandle`, `WriteHandle`: kind 1 or 2 at 8 and the descriptor's
+// number at 40, as `Handing` lays a job out), the calls a cut puts in the list
 // of the pool (`CutListed`): -1 for another job, as `runtime/linux/`'s `JobFile` gives it.
 pub int JobFile(byte* job) {
     raw {
@@ -1810,7 +1819,7 @@ pub int JobFile(byte* job) {
 
 // The job `job` of a read or a write whose actor fell while it ran, a handle of the heaps the fall frees holding its descriptor
 // (the runtime's `FallAnswering`, `std.HandleHolds`), put among the cut calls (`CutListed`) before the free closes that handle
-// (`std.HandlesClosed`), whose `CloseFile` takes them off (`CutDropped`), as `runtime/linux/`'s `JobFell` puts it.
+// (`std.HandlesClosed`), so that the close waits for the job's end (`CutDropped`, `JobEnded`), as `runtime/linux/`'s `JobFell` puts it.
 pub void JobFell(byte* job) {
     CutListed(job)
 }
@@ -2241,7 +2250,8 @@ pub long OpenFile(byte* path, bool create) {
 
 // Up to `count` bytes of the file `fd` read to `bytes` by one `ReadFile`, which takes at most the 4294967295 bytes a `uint` counts:
 // their count, 0 at the end of the file, and 0 where the writer of a pipe ended, an error of the kind `BrokenPipe` (`ERROR_BROKEN_PIPE`,
-// 109, `ERROR_NO_DATA`, 232), as Rust's `read` of a handle on Windows reads it as the end. Descriptor 0 is standard input (`HandleOf`),
+// 109, `ERROR_NO_DATA`, 232), as Rust's `Handle::read` on Windows reads the kind `BrokenPipe`, which its `decode_error_kind` gives both
+// codes, as the end. Descriptor 0 is standard input (`HandleOf`),
 // read by `ConsoleRead` where it is a console (S22); a missing one, whose handle the system gives as null, fails as a handle that is not
 // open, 6, which the read of `Stdin` takes as the end (the owner, 2026-12-12, issue 775, comment 7650080158, "Leave it missing").
 // A socket the runtime made reads by `WSARecv` (`SocketRead`). A read the pool of threads for blocking calls makes (`Handing`) reads
@@ -2321,7 +2331,8 @@ bool Console(void* handle) {
 // line's end, and a Ctrl-Z that ends the units is dropped, so that one typed alone gives 0, the end of the input; a read the console
 // ends with no unit and `ERROR_OPERATION_ABORTED` (995), at Ctrl-C or Ctrl-Break, is made again; and `WideCharToMultiByte` puts the
 // units in UTF-8 (`CP_UTF8`, 65001) with `WC_ERR_INVALID_CHARS` (128), under which a surrogate that is not one of a pair fails, -4096,
-// `InvalidData` with the number 0, as Rust's read gives `InvalidData` there. 0 for a `count` of 0, with no read; -87,
+// `InvalidData` with the number 0, as Rust's read gives `InvalidData` there, but for a high surrogate that ends a read short of its
+// bound, before a Ctrl-Z, which fails that read where Rust keeps it for the read after it. 0 for a `count` of 0, with no read; -87,
 // `ERROR_INVALID_PARAMETER`, for one of 1 to 3, which holds no unit with the room its UTF-8 may need, and which no read of `Stdin`
 // asks for, each read into its reader's buffer of 8 KiB or straight with 8 KiB or more (S3); -8, `ERROR_NOT_ENOUGH_MEMORY`, where the
 // system refuses the memory; or the failure of the read.
@@ -2346,7 +2357,8 @@ long ConsoleRead(void* console, byte* bytes, long count) {
 
     mut long result = 0
     raw {
-        // the `CONSOLE_READCONSOLE_CONTROL` after the units: its size, 16, no unit of the line kept, and the wake at Ctrl-Z, 1 << 26
+        // the `CONSOLE_READCONSOLE_CONTROL` after the units: its size, 16, no unit of the line kept (`nInitialChars` at 4, 0 in the
+        // zeroed memory `Memory` gives), and the wake at Ctrl-Z, 1 << 26
         byte* control = units + 8192
         *Ptr<uint>(control) = 16
         *Ptr<uint>(control + 8) = 67108864
@@ -2364,11 +2376,18 @@ long ConsoleRead(void* console, byte* bytes, long count) {
 
         if result == 0 && long(read) == room && int(*Ptr<ushort>(units + 2 * (room - 1))) >= 55296 && int(*Ptr<ushort>(units + 2 * (room - 1))) <= 56319 {
             mut uint more = 0
-            if ReadConsoleW(console, units + 2 * room, 1, &more, control) == 0 {
-                result = Failed()
-            } else {
-                read = read + more
+            again = true
+            while again {
+                SetLastError(0)
+                if ReadConsoleW(console, units + 2 * room, 1, &more, control) == 0 {
+                    result = Failed()
+                    again = false
+                } else if more != 0 || GetLastError() != 995 {
+                    again = false
+                }
             }
+
+            read = read + more
         }
 
         if result == 0 && read != 0 && int(*Ptr<ushort>(units + 2 * (long(read) - 1))) == 26 {
@@ -2493,7 +2512,9 @@ pub long CloseFile(int fd) {
 }
 
 // The socket `fd` shut down for reading and writing, `SD_BOTH` (2), at a `Close` while calls are in flight on it (S5), as
-// `runtime/linux/`'s `ShutdownSocket` shuts it down, and its poll on this thread cancelled with the mark of a hang-up, so that its
+// `runtime/linux/`'s `ShutdownSocket` shuts it down, and its poll on this thread cancelled with the mark of a hang-up, the one poll a
+// call on the socket waits in, since a socket crosses into no actor and no statement of a `parallel` block (U12, Z5) and an actor
+// whose activation parked on a thread runs its calls on that thread, the `Close` among them (`QueueHeld` in `runtime/common/`), so that its
 // packet gives `EPOLLHUP` (16) and a call that waits on it ends at once (`Hangup`), whatever the driver reports of a shutdown of the
 // socket's own; 0, a failure ignored, since the `Close` that calls it succeeds.
 pub long ShutdownSocket(int fd) {
@@ -2731,7 +2752,9 @@ long MakeDirectory(byte* path) {
 // `fs::create_dir_all` creates them, as on Linux, `\` and `/` each a separator: where `CreateDirectoryW` finds no directory above, the
 // one above is created first and the directory made again. An empty path is created already. The byte after the `count` is written
 // NUL while the call runs and given back after it, so that a path ends where the directory above ends: at its last separator with
-// bytes in front of it, without the separators at its end. `modeAt` is Linux's (`StatModeAt`), which this call does not read.
+// bytes in front of it, without the separators at its end. `modeAt` is Linux's (`StatModeAt`), which this call does not read. The
+// parent of a directory in the root of a drive is the drive alone, so that on a drive that is not there the failure is the system's
+// `NotFound`, where Rust's `create_dir_all` gives `Uncategorized`.
 pub long CreateDirectories(byte* path, long count, long modeAt) {
     if count == 0 {
         return 0
@@ -2825,9 +2848,9 @@ pub long ListDirectory(byte* path, mut List<string> names) {
     raw {
         byte* entry = page + 64
         void* find = FindFirstFileW(WideText(wide), entry)
-        WideFree(wide)
         if long(Ptr<byte>(find)) == -1 {
             long failure = Failed()
+            WideFree(wide)
             if failure == -2 {
                 return 0
             }
@@ -2835,6 +2858,7 @@ pub long ListDirectory(byte* path, mut List<string> names) {
             return failure
         }
 
+        WideFree(wide)
         mut bool more = true
         while more && result == 0 {
             byte* name = entry + 44
@@ -2874,8 +2898,9 @@ pub long ListDirectory(byte* path, mut List<string> names) {
 }
 
 // The kind of a failure of the calls above (S1): the kind Rust 1.82's `decode_error_kind` gives the code of Windows, each abbreviation
-// written out, `AddrInUse` as `AddressInUse`, as on Linux, `Other` for a code it gives no kind, and `InvalidData` for -4096, a name that
-// is no UTF-8 or a time a `timestamp` does not hold (the owner, 2026-12-12, issue 775, comment 7649853468, Q5); and as on Linux,
+// written out, `AddrInUse` as `AddressInUse`, as on Linux, `Other` for a code it gives no kind (the 48 codes of its first match and the
+// 13 of Winsock at the tag 1.82.0, `WSAEDQUOT` not among them), and `InvalidData` for -4096, a name whose UTF-16 holds a lone surrogate
+// and so has no UTF-8 form or a time a `timestamp` does not hold (the owner, 2026-12-12, issue 775, comment 7649853468, Q5); and as on Linux,
 // `InvalidInput` for -4097, an address that is no host and port or gives no address, or a time of zero, and `TimedOut` for -4100, a
 // connection whose bound ran out (S9).
 pub IoKind ErrorKind(long failure) => match -failure {
