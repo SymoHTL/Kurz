@@ -781,6 +781,21 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_text_builder_compares_by_its_text_and_is_no_key_of_a_map()
+    {
+        // X15 (assumed: the default of the question of comment 7664241306): `==` and `!=` between two builders, alone, in a field and
+        // as items (D3, M9); a builder as a map's key is mutable-key, as a class whose `equal by` names a `mut` field is (K12), and a
+        // key type that holds one is not supported
+        Clean("a = TextBuilder()\nb = TextBuilder()\nprint(a == b)\nprint(a != b)");
+        Clean("data Note(TextBuilder Body)\n\nprint(Note(TextBuilder()) == Note(TextBuilder()))\nprint([TextBuilder()] == [TextBuilder()])");
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("a = TextBuilder()\nprint(a == \"\")"));
+        Assert.Equal([(ErrorIds.MutableKey, 1)], Errors("m = Map<TextBuilder, int>()\nprint(m.Count)"));
+        var held = Assert.Single(NotSupported("m = Map<List<TextBuilder>, int>()\nprint(m.Count)"));
+        Assert.StartsWith("1: ", held, StringComparison.Ordinal);
+        Assert.Contains("(K12, X15)", held, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Bytes_become_a_string_through_FromUtf8_whose_other_case_is_InvalidUtf8()
     {
         // T15 (section 4, the owner, 2026-10-29, "Union, as Rust"): a union whose case leaves as every case does (O1, O3, O9)

@@ -1280,6 +1280,13 @@ public sealed partial class Checker
             return Types.Error;
         }
 
+        if (key is TextBuilderType)
+        {
+            // X15: the one value made to change in place, refused as a key whose hash changes is (assumed: the default of the question of comment 7664241306)
+            Report(ErrorIds.MutableKey, line, "a `TextBuilder` is made to change in place, and a map holds its key by its hash: key the map by the text `ToString()` gives (K12, X15)");
+            return Types.Error;
+        }
+
         switch (KeyOf(key, [], [], []))
         {
             case (true, var why):
@@ -1324,8 +1331,10 @@ public sealed partial class Checker
                 return (false, $"the hash of {Types.A(p)}, which reads 1.5 and 1.50 as one value, is not built");
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
-            case FunctionType or HandleType or HasherType or CommandType or ChildProcessType or CFunctionType or VoidType or TextBuilderType:
+            case FunctionType or HandleType or HasherType or CommandType or ChildProcessType or CFunctionType or VoidType:
                 return (true, $"`==` takes no `{type}`");
+            case TextBuilderType:
+                return (false, "a `TextBuilder` is made to change in place, and a key type that holds one is not read (K12, X15)");
             case ClassType c when c.Symbol.EqualBy.Any(f => f.Mut):
                 return (false, $"`{c}` names a `mut` field in its `equal by`, and whether `mutable-key` reaches a key type that holds it is open (K12, section 14)");
             case ClassType c:
@@ -1434,8 +1443,10 @@ public sealed partial class Checker
                 return null;
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
-            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or TextBuilderType:
+            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType:
                 return (true, $"`==` takes no `{type}`");
+            case TextBuilderType:
+                return null; // X15: by its text (assumed: the default of the question of comment 7664241306)
             case ClassType c:
                 return ByFieldsThatCount(c, held => HeldEquality(held, seen, path, cut));
             case InterfaceType face:
@@ -1508,8 +1519,10 @@ public sealed partial class Checker
                 return u.Cases.Where(c => c is not NullType).Select(ItemEquality).FirstOrDefault(w => w is not null); // N10: `null` equals `null` alone
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
-            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or VoidType or TextBuilderType:
+            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or VoidType:
                 return (true, $"`==` takes no `{item}`");
+            case TextBuilderType:
+                return null; // X15: by its text (assumed: the default of the question of comment 7664241306)
             case ClassType or InterfaceType:
                 return HeldEquality(item, [], [], []);
             default:

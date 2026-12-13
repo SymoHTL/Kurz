@@ -583,6 +583,9 @@ public sealed partial class Emitter
                     return fn.Value($"call i1 {name}(ptr {left}, ptr {right})");
                 }
 
+            case TextBuilderType:
+                return Equal(left, right, BuilderBytes, line); // X15: by its text, the bytes of its block (assumed: the default of the question of comment 7664241306)
+
             default:
                 throw Unsupported(line, $"`==` on {Types.A(type)}");
         }

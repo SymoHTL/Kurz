@@ -1594,7 +1594,11 @@ A builder has no index and no `Length`: `tb[i]` is `string-index`, as a string's
 `tb.Bytes.Count` (§12, answer 5). The build says `not supported` to `tb.Chars` as a list, as it says
 it to `s.Chars` (T15) *(assumed, §12: a limit of the build)*. `print(tb)` and a hole `{tb}` write the
 text the builder holds, as `ToString()` gives it, with no copy of it (A4) *(assumed, §12: the default of
-the question of comment 7664241306)*.
+the question of comment 7664241306)*. `==` and `!=` between two builders compare the texts they hold, as
+two strings compare (T18), alone, in a field (D3) and as items (M9); a builder is no key of a `Map`:
+`Map<TextBuilder, V>` is `mutable-key`, as a class whose `equal by` names a `mut` field is (K12), and a
+key type that holds a builder is `not supported` *(assumed, §12: the default of the question of comment
+7664241306)*.
 
 Case: [strings/text-builder.kz](../corpus/strings/text-builder.kz)
 ```kurz
@@ -1687,6 +1691,31 @@ mut twice = TextBuilder()
 twice.Append(tb)
 twice.Append(tb)
 print(twice)
+```
+
+Case: [strings/text-builder-equal.kz](../corpus/strings/text-builder-equal.kz)
+```kurz
+data Note(TextBuilder Body)
+
+mut a = TextBuilder()
+a.Append("ab")
+mut b = TextBuilder(8)
+b.Append('a')
+b.Append("b")
+// by the text each holds, as two strings compare
+print(a == b)
+print(Note(a) == Note(b))
+b.Append("c")
+print(a == b)
+print(a != b)
+print([a, b] == [a, b])
+```
+
+Case: [strings/text-builder-key.kz](../corpus/strings/text-builder-key.kz)
+```kurz
+// a builder is made to change in place: a map is keyed by the text `ToString()` gives
+counts = Map<TextBuilder, int>()
+print(counts.Count)
 ```
 
 Case: [strings/text-builder-chars.kz](../corpus/strings/text-builder-chars.kz)
