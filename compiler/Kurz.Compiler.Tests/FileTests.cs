@@ -2932,8 +2932,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // runtime of Windows, which the build for Linux reaches none of
         string[] sockets = [
             "print(1)\nmatch TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(\"bound\")\n    IoError e => print(e)\n}\n",
-            "void | IoError Take(TcpStream? s) {\n    if s != null {\n        mut into = Bytes()\n        s.Read(mut into, 1)\n    }\n}\n\nTake(null) else {\n    IoError e => print(e)\n}\n",
-            "void | IoError Shut(TcpListener? l) {\n    if l != null {\n        l.Close()\n    }\n}\n\nShut(null) else {\n    IoError e => print(e)\n}\n",
+            "void | IoError Take() {\n    s = TcpStream.Connect(\"127.0.0.1:1\")\n    mut into = Bytes()\n    s.Read(mut into, 1)\n}\n\nTake() else {\n    IoError e => print(e)\n}\n",
+            "void | IoError Shut() {\n    l = TcpListener.Bind(\"127.0.0.1:0\")\n    l.Close()\n}\n\nShut() else {\n    IoError e => print(e)\n}\n",
         ];
         string[][] reached = [["@WSAStartup(", "@WSASocketW(", "@ioctlsocket("], ["@WSARecv("], []];
         foreach (var (text, own) in sockets.Zip(reached))
@@ -2950,6 +2950,35 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             Assert.Contains("ws2_32", socket.Program.Libraries);
             Assert.Contains("ntdll", socket.Program.Libraries);
+        }
+    }
+
+    [Fact]
+    public void A_build_for_windows_that_makes_no_socket_reaches_no_call_of_winsock_and_links_no_ws2_32()
+    {
+        // S11 (issue 775): a program for Windows that makes no socket, one that prints and one that makes every call on a file, reaches
+        // no call of Winsock and links no `ws2_32`, as Rust's standard library on Windows imports nothing of Winsock into a program that
+        // uses no socket: a call on a handle and the poller reach the calls on a socket through the function the runtime's first socket
+        // stores (`SocketCall` in `runtime/windows/`), which a program that makes a socket reaches, a listener's bind reaching a read,
+        // a write, a close, a shutdown and a `select` of a socket with it
+        foreach (var text in new[] { "print(1)\n", EveryFileCall })
+        {
+            var plain = Compile(text, Builder.CheckRuntime(Target.Windows));
+            Assert.True(plain.Program is not null, string.Join("; ", plain.Diagnostics.Sorted));
+            Assert.Contains("kernel32", plain.Program.Libraries);
+            Assert.DoesNotContain("ws2_32", plain.Program.Libraries);
+            foreach (var call in new[] { "@WSA", "@closesocket(", "@shutdown(", "@select(" })
+            {
+                Assert.DoesNotContain(call, plain.Program.Ir, StringComparison.Ordinal);
+            }
+        }
+
+        var socket = Compile("match TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(\"bound\")\n    IoError e => print(e)\n}\n", Builder.CheckRuntime(Target.Windows));
+        Assert.True(socket.Program is not null, string.Join("; ", socket.Diagnostics.Sorted));
+        Assert.Contains("ws2_32", socket.Program.Libraries);
+        foreach (var call in new[] { "@WSARecv(", "@WSASend(", "@closesocket(", "@shutdown(", "@select(" })
+        {
+            Assert.Contains(call, socket.Program.Ir, StringComparison.Ordinal);
         }
     }
 
@@ -3078,7 +3107,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // `IOCTL_AFD_POLL` (0x12024, 73764) made by `NtDeviceIoControlFile`; the bound of a socket that passed gives `WSAETIMEDOUT`, 10060; a
         // setter keeps its time in Winsock's `SO_RCVTIMEO` (0x1006, 4102) for the option Linux names 20 and in `SO_SNDTIMEO` (0x1005, 4101)
         // for any other; and the build for Linux reaches no call of the driver
-        const string text = "void | IoError Bound(TcpStream? s) {\n    if s != null {\n        s.SetReadTimeout(1s)\n        mut into = Bytes()\n        s.Read(mut into, 1)\n    }\n}\n\nBound(null) else {\n    IoError e => print(e)\n}\n";
+        const string text = "void | IoError Bound() {\n    s = TcpStream.Connect(\"127.0.0.1:1\")\n    s.SetReadTimeout(1s)\n    mut into = Bytes()\n    s.Read(mut into, 1)\n}\n\nBound() else {\n    IoError e => print(e)\n}\n";
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
         var ir = built.Program.Ir.ReplaceLineEndings("\n");

@@ -101,17 +101,15 @@ public sealed class HttpRequestTests(Toolchain toolchain) : IClassFixture<Toolch
         // lies calls deep in std/, which a build for Windows lays out through the calls of Winsock
         const string text = """
             print(1)
-            void | IoError | HttpError Show(TcpStream s) {
+            void | IoError | HttpError Show() {
+                s = TcpStream.Connect("127.0.0.1:1")
                 r = HttpRequest.Read(s)
                 print(r.Method)
             }
 
-            TcpStream? none = null
-            if none != null {
-                Show(none) else {
-                    IoError e => print(e)
-                    HttpError e => print(e.Detail)
-                }
+            Show() else {
+                IoError e => print(e)
+                HttpError e => print(e.Detail)
             }
             """;
         var windows = Compile(text, Builder.CheckRuntime(Target.Windows));

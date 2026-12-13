@@ -108,13 +108,15 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
                 {{call}}
             }
 
-            TcpListener? none = null
-            TcpStream? stream = null
-            if none != null && stream != null {
-                Run(none, stream) else {
-                    IoError e => print(e)
-                    HttpError e => print(e.Detail)
-                }
+            void | IoError | HttpError Made() {
+                l = TcpListener.Bind("127.0.0.1:0")
+                s = TcpStream.Connect("127.0.0.1:{l.Port}")
+                Run(l, s)
+            }
+
+            Made() else {
+                IoError e => print(e)
+                HttpError e => print(e.Detail)
             }
             """;
         var windows = Compile(text, Builder.CheckRuntime(Target.Windows));
