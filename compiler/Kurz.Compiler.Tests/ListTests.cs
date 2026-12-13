@@ -7939,6 +7939,32 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void An_append_to_a_string_that_grows_its_block_fails_as_a_list_s_growth_fails()
+    {
+        // X16, M9, T15 (assumed: the default of Q4 of comment 7666880466): the growth of a string's block at an append is the growth of
+        // a list's block, through its one helper. `ListReserve` refusing every growth past 64 bytes, the error names the bytes the
+        // allocator was asked for, the 16 of the block's counts among them: twice the room of 31 bytes where that holds the appended
+        // bytes, else the count and those bytes; and past the limit of the largest `int`, lowered to 3, the count of the bytes after the
+        // append, as a list's own block names the bytes of its items there
+        const string start = "mut s = \"abcdefghijklmnopqrstuvwxyz0123\"\ns = \"{s}x\"\n";
+        var past64 = Edited(("std/std.kz", "    long bytes = 16 + grown * item\n    if block != null && !shared {", "    long bytes = 16 + grown * item\n    if bytes > 64 {\n        asked = bytes\n        return null\n    }\n\n    if block != null && !shared {"));
+        (string Name, string Text, string Bytes, string Count)[] rows =
+        [
+            ("twice", start + "s = \"{s}y\"\nprint(s.Bytes.Count)\n", "78", "32"),
+            ("pieces", start + "tail = \"abcdefghijklmnopqrstuvwxyz0123456789abcd\"\ns = \"{s}{tail}\"\nprint(s.Bytes.Count)\n", "87", "71"),
+        ];
+        foreach (var (name, text, bytes, count) in rows)
+        {
+            Ran(BuildAndRun(text, past64, $"string-append-room-{name}"), 1, [], $"error: allocation-failed ({bytes} bytes)\n");
+            Ran(BuildAndRun(text, toolchain.Runtime, $"string-append-room-{name}-granted"), 0, [count], ""); // the positive control
+        }
+
+        const string limit = "mut s = \"ab\"\ns = \"{s}c\"\ns = \"{s}d\"\nprint(s)\n";
+        Ran(BuildAndRun(limit, Edited(("std/std.kz", "if count + more > 2147483647 {\n        asked = (count + more) * item", "if count + more > 3 {\n        asked = (count + more) * item")), "string-append-limit"), 1, [], "error: allocation-failed (4 bytes)\n");
+        Ran(BuildAndRun(limit, toolchain.Runtime, "string-append-within-limit"), 0, ["abcd"], ""); // the positive control
+    }
+
+    [Fact]
     public void An_AddRange_of_a_list_to_itself_keeps_no_block_it_grew_from()
     {
         // X9, M3: 3000 rounds of a list of 2000 `int`s appended to itself, the block of 8208 bytes it alone holds with the argument grown

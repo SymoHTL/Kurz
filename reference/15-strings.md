@@ -1849,6 +1849,13 @@ text in a block of its own, since a growth could free the bytes it reads *(assum
 build)*; and an interpolation whose first part is no hole of the variable it is assigned to,
 `s = "{piece}{s}"`, is made as built *(assumed, §12: the default of Q7 of comment 7666880466)*.
 
+A growth past the largest `int` of bytes, or one the system refuses, ends the process with
+`allocation-failed`, as a list's growth ends it, through the same helper, with the bytes a list's growth
+names (M9, T15): the count of the bytes after the append past the limit, and the bytes the allocator was
+asked for, the 16 of the block's counts among them, where the system refuses. The doubling stops at the
+largest `int`, so it raises no error at the limit that a growth to the exact size would not *(assumed, §12:
+the default of Q4 of comment 7666880466)*.
+
 Case: [strings/append.kz](../corpus/strings/append.kz)
 ```kurz
 string Echo(string text) => text
