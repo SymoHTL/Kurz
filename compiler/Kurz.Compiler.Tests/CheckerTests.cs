@@ -722,6 +722,55 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_text_builder_is_a_value_whose_members_are_those_of_its_rule()
+    {
+        // X15 (section 12, the owner, 2026-12-11, issue 766): a value whose members change it through `mut` alone (answer 1), whose
+        // `Append` takes any value a hole takes (answer 3), with C#'s full set (answer 4), read through `.Bytes` and `.Chars` (answer 5)
+        Assert.Equal("TextBuilder", TypeOf("mut tb = TextBuilder()\nprint(tb.Bytes.Count)", "tb"));
+        Assert.Equal("TextBuilder", TypeOf("mut tb = TextBuilder(8)\nprint(tb.Bytes.Count)", "tb"));
+        Assert.Equal("Bytes", TypeOf("tb = TextBuilder()\nb = tb.Bytes\nprint(b)", "b"));
+        Assert.Equal("byte", TypeOf("tb = TextBuilder()\nb = tb.Bytes[0]\nprint(b)", "b"));
+        Assert.Equal("List<char>", TypeOf("tb = TextBuilder()\nc = tb.Chars\nprint(c.Count)", "c"));
+        Assert.Equal("string", TypeOf("tb = TextBuilder()\ns = tb.ToString()\nprint(s)", "s"));
+        Assert.Equal("string", TypeOf("tb = TextBuilder()\ns = tb.ToString(0, 0)\nprint(s)", "s"));
+        Clean("data P(int X)\n\nmut tb = TextBuilder()\nint? n = null\ntb.Append(1)\ntb.Append(2L)\ntb.Append(byte(3))\ntb.Append(1.5)\ntb.Append('c')\n"
+            + "tb.Append(true)\ntb.Append([1, 2])\ntb.Append(P(1))\ntb.Append(n)\ntb.Append(\"s\")\ntb.AppendLine()\ntb.AppendLine(4)\n"
+            + "tb.Insert(0, 5)\ntb.Insert(0, \"a\")\ntb.Remove(0, 1)\ntb.Replace(\"a\", \"b\")\ntb.Replace('a', \"b\")\ntb.Replace('a', 'b')\n"
+            + "tb.Clear()\nprint(tb.ToString())");
+        Clean("void Add(mut TextBuilder b) {\n    b.Append(\"x\")\n}\n\nmut tb = TextBuilder()\nAdd(mut tb)\nprint(tb.ToString())");
+
+        // a member that changes it, on a builder held without `mut` (M5); `ToString` changes nothing
+        foreach (var call in (string[])["Append(1)", "AppendLine()", "AppendLine(1)", "Insert(0, 1)", "Remove(0, 0)", "Replace(\"a\", \"b\")", "Clear()"])
+        {
+            Assert.Equal([(ErrorIds.MutRequired, 2)], Errors($"tb = TextBuilder()\ntb.{call}\nprint(tb.ToString())"));
+        }
+
+        // no index, as a string has none (answer 5, T15), and no `Length`; `Append` gives nothing to chain on (answer 1, V10)
+        Assert.Equal([(ErrorIds.StringIndex, 2)], Errors("tb = TextBuilder()\nprint(tb[0])"));
+        Assert.Equal([(ErrorIds.StringIndex, 2)], Errors("TextBuilder? tb = null\nprint(tb?[0])"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("tb = TextBuilder()\nprint(tb.Length)"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("mut tb = TextBuilder()\ntb.Append(\"a\").Append(\"b\")"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("mut tb = TextBuilder()\ntb.Push(\"a\")"));
+
+        // a value no hole takes is the hole's error (A4, A9), and a call that gives nothing is no value (O10)
+        Assert.Equal([(ErrorIds.NoText, 4)], Errors("class C(int X)\n\nmut tb = TextBuilder()\ntb.Append(C(1))"));
+        Assert.Equal([(ErrorIds.NoText, 4)], Errors("class C(int X)\n\nmut tb = TextBuilder()\ntb.Insert(0, C(1))"));
+        Assert.Equal([(ErrorIds.NotVisible, 6)], Errors("data P(int X) {\n    string Text() => \"p\"\n}\n\nmut tb = TextBuilder()\ntb.AppendLine(P(1))"));
+        Assert.Equal([(ErrorIds.Syntax, 4)], Errors("void F() {\n}\nmut tb = TextBuilder()\ntb.Append(F())"));
+
+        // C#'s forms and no other, `TextBuilder` a name every file sees (W1) and a type of no type argument
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("mut tb = TextBuilder()\ntb.Remove(0)"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("mut tb = TextBuilder()\ntb.Replace(1, 2)"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 1)], Errors("tb = TextBuilder(1, 2)\nprint(tb.ToString())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 1)], Errors("tb = TextBuilder(\"a\")\nprint(tb.ToString())"));
+        Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("data TextBuilder(int X)"));
+        Assert.Equal([(ErrorIds.Syntax, 1)], Errors("TextBuilder<int> tb = TextBuilder()\nprint(tb.ToString())"));
+
+        // T33 names no kind of it: `T.Kind` of a copy that binds it is not supported in this build
+        NotSupportedAt(2, "T33, X15", "void K<T>(T x) {\n    print(T.Kind)\n}\n\nK(TextBuilder())");
+    }
+
+    [Fact]
     public void Bytes_become_a_string_through_FromUtf8_whose_other_case_is_InvalidUtf8()
     {
         // T15 (section 4, the owner, 2026-10-29, "Union, as Rust"): a union whose case leaves as every case does (O1, O3, O9)

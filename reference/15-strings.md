@@ -1556,3 +1556,204 @@ name = "Ann"
 // `Q` is no format, and a text takes none: the format is the one error
 print("{name:Q}")
 ```
+
+### X15 (decided, §12) A text built in place
+
+`TextBuilder` builds a text in place (§12, the owner, 2026-12-11, issue 766, answer 2). A builder is a
+value, as `Bytes` is (M3, M9): `mut tb = TextBuilder()`, a member that changes it takes it through a `mut`
+variable, parameter or field (M5), and `Append` gives nothing, as Rust's `push_str`, so that no call is
+chained on it (§12, answer 1). `ToString()` gives a string that shares the builder's block, and the
+builder's own write after it copies the block first, so that a build that ends in one `ToString()` copies
+nothing *(assumed, §12: by M3, said with the round's answers)*. Its block is a `Bytes` that holds UTF-8
+alone, as Rust's `String` holds a `Vec<u8>`, grown as a list grows (M9) *(assumed, §12)*.
+
+`tb.Append(value)` writes the text of any value a hole of an interpolated string takes, as the hole writes
+it (A4, A5), at the end of the builder, so that `tb.Append(n)` of an `int` writes its digits with no
+string made first (§12, answer 3). A builder has C#'s full set of members (§12, answer 4):
+`tb.AppendLine()` writes one line feed and `tb.AppendLine(value)` the value's text and one line feed, on
+every system, as `print` ends its line (A1); `tb.Insert(index, value)` writes the value's text at the byte
+`index` and moves the bytes from there after it; `tb.Remove(startIndex, length)` takes out the `length`
+bytes from `startIndex` and moves the bytes after them back; `tb.Replace` takes the three forms of a
+string's `Replace` (X5) and replaces each occurrence from the left, none overlapping the one before;
+`tb.Clear()` empties the builder and keeps its room; `tb.ToString(startIndex, length)` gives what
+`Substring` gives of its text (X2); and `TextBuilder(capacity)` makes a builder with room for `capacity`
+bytes, a capacity of 0 taking no block, as `TextBuilder()` takes none *(assumed, §12: the line feed, the
+members' parameters, C#'s names, and the room)*. A position counts bytes (X2): one outside the text, a
+negative position or length among them, raises `index-out-of-range`, and one inside a code point
+`not-char-boundary`, with X10's line, as `Substring` does, before the builder is copied or grows
+*(assumed, §12: by X2, said with the round's answers)*. A member's arguments are made in the order
+written, before the builder is read, so that `tb.Append(tb.ToString())` appends the text the builder held,
+as `xs.AddRange(xs)` appends the items the list held (X9) *(assumed, §12)*. A growth past T15's bound of
+a string, or one the system refuses, ends the process with `allocation-failed`, as a list's growth does
+(M9) *(assumed, §12)*.
+
+A builder has no index and no `Length`: `tb[i]` is `string-index`, as a string's index is (T15),
+`tb.Bytes[i]` reads a byte, `tb.Chars` walks its characters (T16), and the count of its bytes is
+`tb.Bytes.Count` (§12, answer 5). The build says `not supported` to `tb.Chars` as a list, as it says
+it to `s.Chars` (T15) *(assumed, §12: a limit of the build)*.
+
+Case: [strings/text-builder.kz](../corpus/strings/text-builder.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("ab")
+// an integer's digits go into the builder as a hole writes them, with no string made of them
+tb.Append(42)
+tb.Append(-7)
+tb.Append('c')
+// one line feed, on every system
+tb.AppendLine()
+tb.Append(true)
+tb.AppendLine(1.5)
+tb.Append("x")
+print(tb.ToString())
+// the count of its bytes, and a byte
+print(tb.Bytes.Count)
+print(tb.Bytes[0])
+```
+
+Case: [strings/text-builder-edit.kz](../corpus/strings/text-builder-edit.kz)
+```kurz
+// `h` is one byte and `ä` two: a position counts bytes, as a string's
+mut tb = TextBuilder(16)
+tb.Append("hä")
+tb.Insert(0, '<')
+tb.Insert(4, ">")
+print(tb.ToString())
+print(tb.ToString(1, 3))
+tb.Remove(0, 1)
+print(tb.ToString())
+// the three forms of a string's `Replace`
+tb.Replace("h", "H")
+tb.Replace('>', "!?")
+tb.Replace('?', '.')
+print(tb.ToString())
+// one that finds nothing keeps the text
+tb.Replace("x", "y")
+print(tb.ToString())
+tb.Insert(1, 42)
+print(tb.ToString())
+tb.Clear()
+print(tb.Bytes.Count)
+print(tb.ToString() == "")
+// one that leaves no text
+tb.Append("aa")
+tb.Replace("a", "")
+print(tb.Bytes.Count)
+```
+
+Case: [strings/text-builder-value.kz](../corpus/strings/text-builder-value.kz)
+```kurz
+void Ask(mut TextBuilder b) {
+    b.Append("?")
+}
+
+class Notes(mut TextBuilder Lines)
+
+mut tb = TextBuilder()
+tb.Append("ab")
+// the string `ToString()` gave stays as it was: the builder's write after it copies first
+s = tb.ToString()
+tb.Append("c")
+print(s)
+print(tb.ToString())
+// a builder is a value, as `Bytes` is: each copy goes its own way
+kept = tb
+mut more = tb
+more.Append("!")
+tb.Remove(0, 1)
+print(kept.ToString())
+print(more.ToString())
+print(tb.ToString())
+Ask(mut tb)
+print(tb.ToString())
+notes = Notes(TextBuilder())
+notes.Lines.Append("one")
+print(notes.Lines.ToString())
+```
+
+Case: [strings/text-builder-chars.kz](../corpus/strings/text-builder-chars.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("hä")
+// a byte through `.Bytes`, the characters through `.Chars`
+print(tb.Bytes[0])
+for c in tb.Chars {
+    print(c)
+}
+print(tb.Bytes.Count)
+```
+
+A member that changes a builder held without `mut` is `mut-required` (M5); `tb.Append(a).Append(b)` is
+`unknown-name`, the error a member of a call that gives nothing has (V10), with no id of its own; a value
+no hole takes is the error that hole gives, `no-text` or `not-visible` (A4, A5); and `TextBuilder` is a name
+every file sees, as `List` and `Bytes` are (W1), so that a file's own `TextBuilder` is `redeclared` (V9)
+*(assumed, §12: the defaults of the product pass of issue 766, comment 7664241306)*.
+
+Case: [strings/text-builder-without-mut.kz](../corpus/strings/text-builder-without-mut.kz)
+```kurz
+tb = TextBuilder()
+tb.Append("a")
+print(tb.ToString())
+```
+
+Case: [strings/text-builder-index.kz](../corpus/strings/text-builder-index.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("a")
+print(tb[0])
+```
+
+Case: [strings/text-builder-chained.kz](../corpus/strings/text-builder-chained.kz)
+```kurz
+mut tb = TextBuilder()
+// `Append` hands back nothing, as Rust's `push_str`, so nothing follows it
+tb.Append("a").Append("b")
+print(tb.ToString())
+```
+
+Case: [strings/text-builder-no-text.kz](../corpus/strings/text-builder-no-text.kz)
+```kurz
+class Plain(int X)
+
+mut tb = TextBuilder()
+tb.Append(Plain(1))
+print(tb.ToString())
+```
+
+Case: [strings/text-builder-private-text.kz](../corpus/strings/text-builder-private-text.kz)
+```kurz
+// `Point`'s `Text()` has no `pub`, so the builder reaches no text of it, as a hole reaches none (A9)
+data Point(int X, int Y) {
+    string Text() => "({X}, {Y})"
+}
+
+mut tb = TextBuilder()
+tb.Append(Point(1, 2))
+```
+
+Case: [strings/text-builder-redeclared.kz](../corpus/strings/text-builder-redeclared.kz)
+```kurz
+data TextBuilder(int X)
+
+print(1)
+```
+
+Case: [strings/text-builder-insert-outside.kz](../corpus/strings/text-builder-insert-outside.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("a")
+tb.Insert(1, "b")
+print(tb.ToString())
+tb.Insert(3, "c")
+print(tb.ToString())
+```
+
+Case: [strings/text-builder-remove-inside-char.kz](../corpus/strings/text-builder-remove-inside-char.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("hä")
+tb.Remove(0, 1)
+print(tb.ToString())
+tb.Remove(0, 1)
+print(tb.ToString())
+```

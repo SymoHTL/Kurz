@@ -1,0 +1,36 @@
+// expect: output
+// | ab
+// | abc
+// | abc
+// | abc!
+// | bc
+// | bc?
+// | one
+// rules: X15
+
+void Ask(mut TextBuilder b) {
+    b.Append("?")
+}
+
+class Notes(mut TextBuilder Lines)
+
+mut tb = TextBuilder()
+tb.Append("ab")
+// the string `ToString()` gave stays as it was: the builder's write after it copies first
+s = tb.ToString()
+tb.Append("c")
+print(s)
+print(tb.ToString())
+// a builder is a value, as `Bytes` is: each copy goes its own way
+kept = tb
+mut more = tb
+more.Append("!")
+tb.Remove(0, 1)
+print(kept.ToString())
+print(more.ToString())
+print(tb.ToString())
+Ask(mut tb)
+print(tb.ToString())
+notes = Notes(TextBuilder())
+notes.Lines.Append("one")
+print(notes.Lines.ToString())

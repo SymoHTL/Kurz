@@ -1,0 +1,6 @@
+// expect: error string-index at 6
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("a")
+print(tb[0])

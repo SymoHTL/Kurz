@@ -1376,7 +1376,8 @@ pub byte* BytesEnd(byte* block) {
 }
 
 // The count of a list raised by the `count` items put after its own, in its room: the bytes a read
-// put there, the items an `AddRange` copied; a list without a block takes none.
+// put there, the items an `AddRange` copied, the bytes a builder wrote (X15); a negative `count` lowers
+// it, by the bytes a builder's `Remove` took out; a list without a block takes none.
 pub void BytesAdded(byte* block, long count) {
     raw {
         if block != null {

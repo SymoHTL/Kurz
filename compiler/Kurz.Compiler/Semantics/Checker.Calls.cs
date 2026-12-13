@@ -315,6 +315,11 @@ public sealed partial class Checker
                         return CheckBytesConstruction(c);
                     }
 
+                    if (n.Name == "TextBuilder")
+                    {
+                        return CheckTextBuilderConstruction(c); // X15
+                    }
+
                     if (n.Name == "Map")
                     {
                         return CheckMapConstruction(c);
@@ -1319,7 +1324,7 @@ public sealed partial class Checker
                 return (false, $"the hash of {Types.A(p)}, which reads 1.5 and 1.50 as one value, is not built");
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
-            case FunctionType or HandleType or HasherType or CommandType or ChildProcessType or CFunctionType or VoidType:
+            case FunctionType or HandleType or HasherType or CommandType or ChildProcessType or CFunctionType or VoidType or TextBuilderType:
                 return (true, $"`==` takes no `{type}`");
             case ClassType c when c.Symbol.EqualBy.Any(f => f.Mut):
                 return (false, $"`{c}` names a `mut` field in its `equal by`, and whether `mutable-key` reaches a key type that holds it is open (K12, section 14)");
@@ -1429,7 +1434,7 @@ public sealed partial class Checker
                 return null;
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
-            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType:
+            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or TextBuilderType:
                 return (true, $"`==` takes no `{type}`");
             case ClassType c:
                 return ByFieldsThatCount(c, held => HeldEquality(held, seen, path, cut));
@@ -1503,7 +1508,7 @@ public sealed partial class Checker
                 return u.Cases.Where(c => c is not NullType).Select(ItemEquality).FirstOrDefault(w => w is not null); // N10: `null` equals `null` alone
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
-            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or VoidType:
+            case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or VoidType or TextBuilderType:
                 return (true, $"`==` takes no `{item}`");
             case ClassType or InterfaceType:
                 return HeldEquality(item, [], [], []);
@@ -2136,6 +2141,11 @@ public sealed partial class Checker
         if (target.Type is HasherType hasher)
         {
             return CheckHasherMethod(hasher, m, c); // H3
+        }
+
+        if (target.Type is TextBuilderType)
+        {
+            return CheckTextBuilderMethod(m, c); // X15
         }
 
         if (target.Type is CommandType)
@@ -3501,7 +3511,7 @@ public sealed partial class Checker
         if (candidates.Count > 1)
         {
             var reasons = candidates.Select(x => x.Form is { } form ? $"  `{form}`: {WhyNot(x, pres)}" : $"  `{Signature(x.Function!)}` at line {x.Function!.Line}: {WhyNot(x, pres)}");
-            var named = candidates[0].Function is { } f ? $"the functions named `{f.Name}`" : $"the forms of `{((MemberAccess)c.Callee).Member}`";
+            var named = candidates[0].Function is { } f ? $"the functions named `{f.Name}`" : $"the forms of `{(c.Callee is NameExpression type ? type.Name : ((MemberAccess)c.Callee).Member)}`"; // X15: a constructor's forms, `TextBuilder`'s
             Report(ErrorIds.ArgumentMismatch, c.Line, $"the call fits none of {named} (F13):\n{string.Join("\n", reasons)}");
             return;
         }

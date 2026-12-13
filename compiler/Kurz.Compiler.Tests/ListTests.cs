@@ -6301,6 +6301,52 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         Ran(BuildAndRun(MutPath, fenced, "mut-path-fenced"), 0, ["[1, 5]", "[2, 6]", "[1]", "[3, 5]", "[4, 6]"], "");
 
+        // X15: the builder's borrows. `tb.Append(tb.ToString())` and an `Insert` of the text `ToString()` gave read the builder's own
+        // bytes while the write copies or grows its block: the text is made and held first, which shares the block, so that the write
+        // copies it (M3) and reads the old one, which the text keeps; and a `ToString()` held across an `Append`, a `Remove`, a
+        // `Replace` and a `Clear` keeps its text, and `tb.Bytes` held across a `Remove` its bytes, each write copying the shared block
+        // first, or letting go of it, on a block with no room and on one with room
+        const string BuilderBorrows = """
+            mut tb = TextBuilder()
+            tb.Append("ab")
+            tb.Append(tb.ToString())
+            print(tb.ToString())
+            tb.Insert(1, tb.ToString())
+            print(tb.ToString())
+            s = tb.ToString()
+            tb.Append("!")
+            tb.Remove(0, 1)
+            print(s)
+            t = tb.ToString()
+            tb.Replace("a", "xyz")
+            print(t)
+            u = tb.ToString()
+            tb.Clear()
+            tb.Append('c')
+            print(u)
+            print(tb.ToString())
+            tb.Append("de")
+            v = tb.ToString()
+            bytes = tb.Bytes
+            tb.Remove(0, 1)
+            print(v)
+            print(bytes.Count)
+            print(tb.ToString())
+            mut room = TextBuilder(64)
+            room.Append("hä")
+            room.Insert(0, room.ToString(1, 2))
+            held = room.ToString()
+            room.Append(held)
+            room.Remove(0, 2)
+            print(held)
+            print(room.ToString())
+            copy = room
+            room.Append(1234567)
+            print(copy.ToString())
+            print(room.Bytes.Count)
+            """;
+        Ran(BuildAndRun(BuilderBorrows, fenced, "builder-borrows-fenced"), 0, ["abab", "aababbab", "aababbab", "ababbab!", "xyzbxyzbbxyzb!", "c", "cde", "3", "de", "ähä", "häähä", "häähä", "15"], "");
+
         // the positive control: a write into a freed block under the same allocator ends the process, and so does one into a freed
         // block of more than 262144 bytes, which the thread keeps outside the fence
         const string start = "pub void Start(int count, byte* values) {\n    sys.Start(count, values)\n";

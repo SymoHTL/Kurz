@@ -2798,6 +2798,17 @@ public sealed partial class Checker
             return new ListType(Types.Byte); // M9: the second name of a list of bytes (section 4, the owner, 2026-10-29)
         }
 
+        if (n.Name == "TextBuilder")
+        {
+            if (n.TypeArguments.Count > 0)
+            {
+                Report(ErrorIds.Syntax, n.Line, "`TextBuilder` takes no type arguments (X15, T17)");
+                return Types.Error;
+            }
+
+            return new TextBuilderType(); // X15: a name every file sees (W1)
+        }
+
         if (n.Name == "List")
         {
             if (n.TypeArguments.Count != 1)
@@ -3670,14 +3681,14 @@ public sealed partial class Checker
 
     /// <summary>
     /// The names the reference gives: <c>print</c> (A1) and <c>eprint</c> (A17), the built-in types (T2, L19), <c>List</c>, <c>Map</c> and <c>Bytes</c>
-    /// (M9), the types of files and sockets and their functions (S2, S8, S9), <c>Environment</c> (S13, S14), <c>Stdin</c> (S22), the hashes' (H1 to H4),
+    /// (M9), <c>TextBuilder</c> (X15), the types of files and sockets and their functions (S2, S8, S9), <c>Environment</c> (S13, S14), <c>Stdin</c> (S22), the hashes' (H1 to H4),
     /// <c>X86</c>, <c>Arm</c>, <c>Vector128</c> and <c>Vector256</c>, which a file's own declaration cannot take, as it cannot take
     /// <c>Environment</c> (R18, the owner, 2026-11-01), <c>Hint</c> (F18), <c>Log</c> (P1), and the atomic types and <c>Fence</c> (R19).
     /// </summary>
     private static bool IsBuiltInName(string name) =>
         BuiltInNames.Contains(name) || Types.ByName.ContainsKey(name) || IsHashName(name) || IsAtomicBuiltIn(name);
 
-    private static readonly string[] BuiltInNames = ["print", "eprint", "List", "Map", "Bytes", "File", "Directory", "TcpListener", "TcpStream", "Environment", "Stdin", "Log", "X86", "Arm", "Vector128", "Vector256", "Hint"];
+    private static readonly string[] BuiltInNames = ["print", "eprint", "List", "Map", "Bytes", "TextBuilder", "File", "Directory", "TcpListener", "TcpStream", "Environment", "Stdin", "Log", "X86", "Arm", "Vector128", "Vector256", "Hint"];
 
     /// <summary>
     /// V9, W1: the names every file sees before it declares anything, which a file's own function or type cannot take: the built-in names

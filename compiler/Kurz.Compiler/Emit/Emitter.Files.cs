@@ -684,11 +684,11 @@ public sealed partial class Emitter
         Leave(o, outer, handle);
     }
 
-    /// <summary>M9, M5: <c>list.Clear()</c>, through the place of the list's variable or of the field a path from one ends at.</summary>
+    /// <summary>M9, M5: <c>list.Clear()</c>, through the place of the list's variable or of the field a path from one ends at; a builder's, as its <c>Bytes</c>' (X15).</summary>
     private string? EmitListClear(CallExpression c)
     {
         var member = (MemberAccess)Unwrap(c.Callee);
-        var list = (ListType)TypeOf(member.Target);
+        var list = TypeOf(member.Target) is TextBuilderType ? BuilderBytes : (ListType)TypeOf(member.Target);
         var clear = Helper($"clear.{Lower.Mangle(list)}", "void", ["ptr"], () =>
         {
             // a block other values hold is let go of, and the list holds none (M3); one it alone holds lets go of its items and keeps its room

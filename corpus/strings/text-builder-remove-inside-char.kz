@@ -1,0 +1,10 @@
+// expect: throws not-char-boundary at 9
+// | ä
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("hä")
+tb.Remove(0, 1)
+print(tb.ToString())
+tb.Remove(0, 1)
+print(tb.ToString())
