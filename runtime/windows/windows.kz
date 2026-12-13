@@ -774,7 +774,7 @@ pub int ReadyNow(int fd, int events) {
     mut int ready = 0
     raw {
         byte* page = Held()
-        if page != null && EventAt(long(fd)) == null && Socketed(fd) && Selected(fd, events, 0, page) > 0 {
+        if page != null && EventAt(long(fd)) == null && SocketCalled(5, fd, page, long(events)) > 0 {
             ready = 1
         }
     }
@@ -1693,7 +1693,7 @@ pub long OpenFile(byte* path, bool create) {
 // A socket the runtime made reads by `WSARecv` (`SocketRead`).
 pub long ReadHandle(int fd, byte* bytes, long count) {
     if Socketed(fd) {
-        return SocketRead(fd, bytes, count)
+        return SocketCalled(1, fd, bytes, count)
     }
 
     mut long chunk = count
@@ -1745,7 +1745,7 @@ pub long Seek(int fd, long offset) {
 // (`SocketWrite`).
 pub long WriteHandle(int fd, byte* bytes, long count) {
     if Socketed(fd) {
-        return SocketWrite(fd, bytes, count)
+        return SocketCalled(2, fd, bytes, count)
     }
 
     mut long done = 0
@@ -1778,7 +1778,7 @@ pub long WriteHandle(int fd, byte* bytes, long count) {
 // The file `fd` closed, by `CloseHandle`: 0, or the failure; a socket the runtime made by `closesocket` (`CloseSocket`).
 pub long CloseFile(int fd) {
     if Socketed(fd) {
-        return CloseSocket(fd)
+        return SocketCalled(3, fd, null, 0)
     }
 
     mut int done = 0
@@ -1798,10 +1798,7 @@ pub long CloseFile(int fd) {
 // packet gives `EPOLLHUP` (16) and a call that waits on it ends at once (`Hangup`), whatever the driver reports of a shutdown of the
 // socket's own; 0, a failure ignored, since the `Close` that calls it succeeds.
 pub long ShutdownSocket(int fd) {
-    raw {
-        shutdown(long(fd), 2)
-    }
-
+    SocketCalled(4, fd, null, 0)
     Hangup(fd)
     return 0
 }
@@ -2273,8 +2270,8 @@ pub int ErrorCode(long failure) {
 // default). The words this section takes of the page of each thread's poller (`Held`): at 32 the thread's handle of the driver
 // (`AfdOf`), at 48 and 56 the table of its polls and its count of slots (`StateAt`), at 2112 the polls it freed (`StateNew`), and from
 // 2176 the room of its calls (`Lookup`, `Selected`, `SocketBound`); of the words of the process (`sysWords`): at 16 the table of the
-// sockets the runtime made, at 24 the count of sockets made, at 32 whether Winsock was started (`WinsockStarted`), and at 64 the lock of the
-// table (`MarkSocket`).
+// sockets the runtime made, at 24 the count of sockets made, at 32 whether Winsock was started (`WinsockStarted`), at 40 the calls on a
+// socket that the calls on a handle reach (`SocketCall`), and at 64 the lock of the table (`MarkSocket`).
 
 // Winsock started by `WSAStartup` for its version 2.2 (514) once in the process, as Rust's standard library starts it at its first
 // socket, its `WSADATA` written to 2624 of this thread's page and never read: 0, or the code it fails with negated, -8
@@ -2340,6 +2337,52 @@ long SocketSerial(int fd) {
 // Whether `fd` is a socket the runtime made, so that a read, a write, a seek and a close of it are a socket's (`ReadHandle`).
 bool Socketed(int fd) => SocketSerial(fd) != 0
 
+// The call `call` on the socket `fd` (`SocketCall`), made through the function that the first socket the runtime marked stored at 40
+// of `sysWords` (`MarkSocket`), whose store the acquire of the socket's number (`Socketed`) orders before this load, so that a call
+// on a handle and the poller reach no call of Winsock in a program that makes no socket, which then links no `ws2_32`, as Rust's
+// standard library on Windows imports nothing of Winsock into a program that uses no socket: the emitter emits a function where a call
+// it emits reaches it, whatever a test at run time says, and the address of `SocketCall` is taken by `MarkSocket` alone. The call's
+// result, or -10038 (`WSAENOTSOCK`) where `fd` is no socket the runtime made, with no call.
+long SocketCalled(int call, int fd, byte* bytes, long count) {
+    if !Socketed(fd) {
+        return -10038
+    }
+
+    raw {
+        extern "C" (int, int, byte*, long) => long calls = *Ptr<extern "C" (int, int, byte*, long) => long>(sysWords + 40)
+        return calls(call, fd, bytes, count)
+    }
+}
+
+// The calls on the socket `fd`, which the runtime made, that a call on a handle and the poller make (`SocketCalled`), `call` naming
+// which: 1 a read of up to `count` bytes to `bytes` (`SocketRead`, `ReadHandle`), 2 a write of the `count` bytes at `bytes`
+// (`SocketWrite`, `WriteHandle`), 3 its close (`CloseSocket`, `CloseFile`), 4 its shutdown for reading and writing, `SD_BOTH` (2), a
+// failure ignored (`ShutdownSocket`), and 5, every other, `select` with no wait for the events `count` of `epoll`, the page of this
+// thread at `bytes` (`Selected`, `ReadyNow`): the call's result.
+extern "C" long SocketCall(int call, int fd, byte* bytes, long count) {
+    if call == 1 {
+        return SocketRead(fd, bytes, count)
+    }
+
+    if call == 2 {
+        return SocketWrite(fd, bytes, count)
+    }
+
+    if call == 3 {
+        return CloseSocket(fd)
+    }
+
+    if call == 4 {
+        raw {
+            shutdown(long(fd), 2)
+        }
+
+        return 0
+    }
+
+    return Selected(fd, int(count), 0, bytes)
+}
+
 // The base handle of the socket `fd`, the handle of the driver of Winsock under every layer a program of the machine installed, which
 // its poll names (`PollSubmit`): by `WSAIoctl` with `SIO_BASE_HANDLE` (0x48000022), and where a layer refuses that, by
 // `SIO_BSP_HANDLE_SELECT`, `SIO_BSP_HANDLE_POLL` and `SIO_BSP_HANDLE` (0x4800001C, 0x4800001D, 0x4800001B), the first that gives a
@@ -2381,6 +2424,8 @@ long BaseHandle(int fd) {
 // gave this one, is told from this socket's (`StateMade`), under the lock at 64 of `sysWords`, the table grown to hold it, to twice its
 // slots or to its slot and 1024 more, whichever is more, the slots it held copied and the table before it kept, never given back, since
 // a thread may read it still, as `runtime/linux/`'s `Mark` grows its table: 0, or the failure, -8 where the system gives no memory.
+// The first socket it marks stores the calls on a socket at 40 of `sysWords` (`SocketCall`), once, under the lock and before the
+// number of the socket, so that only a program that makes a socket reaches them (`SocketCalled`).
 long MarkSocket(int fd) {
     long base = BaseHandle(fd)
     if base < 0 {
@@ -2426,6 +2471,10 @@ long MarkSocket(int fd) {
 
         if index < slots {
             byte* slot = Ptr<byte>(table) + 16 + index * 16
+            if *Ptr<long>(sysWords + 40) == 0 {
+                *Ptr<extern "C" (int, int, byte*, long) => long>(sysWords + 40) = SocketCall
+            }
+
             *Ptr<long>(sysWords + 24) = *Ptr<long>(sysWords + 24) + 1
             AtomicLong.FromPtr(Ptr<long>(slot + 8)).Store(base, MemoryOrder.Relaxed)
             AtomicLong.FromPtr(Ptr<long>(slot)).Store(*Ptr<long>(sysWords + 24), MemoryOrder.Release)

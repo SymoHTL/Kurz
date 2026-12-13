@@ -1747,7 +1747,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   descriptor at once, as `F_GETFD` shows, and the pull after it, the system's error 9; an assignment to the file in the block of a
   loop over its lines; and, in a build for Windows, the calls of kernel32 that a call on a file and a directory reaches, the
   closed handle's 6, the close at the last count, the table of the codes of Windows, and the calls of Winsock and of its driver
-  that a call on a socket reaches;
+  that a call on a socket reaches, and no call of Winsock in a program that makes no socket;
 - standard input (S22), in a build for Linux: `Stdin` is a handle of the layout above that the module holds, made with the program
   and never freed or closed, its descriptor 0, its path `<stdin>`, which its `IoError` names, and the one reader that every read of
   the process goes through: `Stdin.Read` reads as a file's `Read` does, `for line in Stdin.Lines()` pulls as a loop over a file's
@@ -1937,7 +1937,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   processes wait on gives either one's event to the other; with no poller `PollWait` sleeps the time it was asked for and
   gives no event, so that a child's scheduler waits on its timers. The offset of the event's data is the architecture's
   (`EpollDataAt`): 4 in x86-64's packed `struct epoll_event`, 8 in AArch64's. A thread whose page holds no waiter waits in
-  `poll` (`Blocked`); a build for Windows makes its calls on a socket through Winsock, each socket non-blocking (`FIONBIO`), and
+  `poll` (`Blocked`); a build for Windows makes its calls on a socket through Winsock, which a call on a handle and `ReadyNow` reach
+  through the function the runtime's first socket stores (`SocketCall`), so that a program that makes no socket links no `ws2_32`
+  (S11), each socket non-blocking (`FIONBIO`), and
   one that gives `WSAEWOULDBLOCK` waits through `SocketWaited` as on Linux, its registration a one-shot `IOCTL_AFD_POLL` on the
   socket's base handle made through the thread's own handle of the driver of Winsock, bound to the thread's port (`AfdOf`,
   `PollSubmit`), cancelled and made again where a wait widens the events (`SocketPoll`, `Cancel`), its packet read as the
