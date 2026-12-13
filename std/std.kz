@@ -653,6 +653,33 @@ void HandlesClosed(byte* heap) {
     }
 }
 
+// The handles the heap `heap` still holds closed before the fall or the end of the actor whose heap it is answers the code that
+// waits on it (the runtime's `FallAnswering` and `EndActor`), as `HandlesClosed` closes them at the heap's free, the error of each
+// close dropped, and each one's word of the calls in flight then set to 1, the mark of a `Close` with no call in flight, so that
+// the walk of the free leaves it and no descriptor is closed twice (design record, section 12: the owner, 2026-12-13, issue 39,
+// comment 7678817479, "Close first, as Rust", as Rust's unwinding drops the values of the frames it leaves before the point of
+// recovery). A read or a write the pool of threads for blocking calls still makes on such a descriptor stands among the cut calls
+// by then (`sys.JobFell`), so that its close waits for that call's end (`CloseFile`).
+pub void HandlesShut(byte* heap) {
+    raw {
+        long* table = *Ptr<long*>(heap + 32)
+        if table == null {
+            return
+        }
+
+        mut long at = table[15]
+        while at != 0 {
+            byte* handle = Ptr<byte>(at)
+            if *Ptr<int>(handle + 52) != 1 {
+                sys.CloseFile(*Ptr<int>(handle + 8))
+                *Ptr<int>(handle + 52) = 1
+            }
+
+            at = *Ptr<long>(handle + 64)
+        }
+    }
+}
+
 // Whether a handle of the heap `heap` (`HandleListed`) holds the descriptor `fd` that its free closes (`HandlesClosed`): one
 // whose word of the calls in flight is other than 1. The fall of an actor asks it of the heaps it frees for a call the pool of
 // threads for blocking calls still makes (the runtime's `FallAnswering`), so that the close of the descriptor waits for that call.
