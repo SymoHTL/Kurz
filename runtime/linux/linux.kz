@@ -4512,6 +4512,27 @@ pub void JobDropped(byte* job) {
     Unhanded(job)
 }
 
+// The descriptor of the job `job` where it is a read or a write (`ReadFile`, `WriteFile`), the calls a cut puts in the list of
+// the pool (`CutListed`): -1 for another job.
+pub int JobFile(byte* job) {
+    raw {
+        long kind = *Ptr<long>(job + 8)
+        if kind == 1 || kind == 2 {
+            return int(*Ptr<long>(job + 40))
+        }
+    }
+
+    return -1
+}
+
+// The job `job` of a read or a write whose actor fell while it ran, a handle of the heaps the fall frees holding its descriptor
+// (the runtime's `FallAnswering`, `std.HandleHolds`), put among the cut calls (`CutListed`) before the free closes that handle
+// (`std.HandlesClosed`), so that the close waits for the job's end (`CutDropped`, `JobEnded`) and no job the pool has not
+// started reaches a descriptor that took the number (issue 799, the owner, 2026-12-13, comment 7671177412, "List per heap").
+pub void JobFell(byte* job) {
+    CutListed(job)
+}
+
 // The call of `Drive` whose wait for its child in the poller a fall of its actor ended (`ChildPolled`), its room at `record`, 65536
 // bytes into the mapping `RunCommand` or `WaitSpawned` made: the pipes it holds to the child closed where it owns them (at 36), the
 // input's among them, as `RunCommand` closes them after `Drive`, the descriptor of the child's process (at 40) closed, which the

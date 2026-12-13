@@ -366,7 +366,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls of Linux's C library (<see cref="LinuxCCases"/>), the calls on files and sockets, the calls on processes, the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 978 : 1125;
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 978 : 1130;
 
     /// <summary>The cases of the calls on files and sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11).</summary>
     private static readonly string[] FileCases =
@@ -384,6 +384,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "system/consume-closed-negative.kz", "system/read-buffer-zero-closed.kz",
         "system/seek-read.kz", "system/seek-write.kz", "system/seek-fill.kz", "system/seek-negative.kz", "system/seek-stream.kz",
         "system/seek-closed.kz", "system/read-all-lines.kz", "system/read-all-lines-bom.kz",
+        "system/crash-closes-file.kz", "system/crash-closes-socket.kz", "system/field-file-crash-end.kz", "system/park-file-fell.kz",
+        "system/parallel-file-crash.kz",
         "http/request-read.kz", "http/request-refused.kz", "http/request-refused-unsupported.kz", "http/request-body.kz",
         "http/request-body-errors.kz", "http/request-continue.kz", "http/request-limits.kz", "http/request-trailer.kz",
         "http/response-write.kz", "http/response-head.kz", "http/response-bodiless.kz", "http/response-unwritable.kz",
@@ -603,7 +605,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// <summary>
     /// U35, section 6: the cases of a crash and its log line, its escalation, its restart after its pause, the end of a supervisor's
     /// children, the blocks of <c>on crash</c>, <c>attempt</c> and <c>per node</c> and the statements of a <c>parallel</c> block (Z1, Z6,
-    /// Z7), those a <c>within</c> block's deadline stops among them (Z15), run on four worker threads, where a crash, an end,
+    /// Z7), those a <c>within</c> block's deadline stops among them (Z15), and the files whose heap a crash frees, which the thread that
+    /// frees it closes (S5, issue 799), run on four worker threads, where a crash, an end,
     /// a restart and a block's decision hold only the actors they touch and a crash that passes up reaches its supervisor as a signal (the
     /// runtime's <c>HeldAlone</c>, <c>Signaled</c>), and held to their headers as on one thread; no case marked <c>// threads: 1</c> stands
     /// among them, since its header asks for one thread (chapter 0), so that <c>actors/restart-reentrant.kz</c>, whose loop the
@@ -619,7 +622,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "actors/per-node-child.kz", "actors/per-node-restart.kz", "actors/per-node-escalate.kz",
         "actors/block-reason.kz", "actors/block-type.kz", "actors/block-sample.kz", "actors/block-reason-atomic-order.kz",
         "parallel/crash.kz", "parallel/crash-in-attempt.kz", "parallel/leave-lets-go.kz", "parallel/spawn-ends.kz",
-        "parallel/crash-before-case.kz", "parallel/deadline-loop.kz", "parallel/deadline-nested.kz");
+        "parallel/crash-before-case.kz", "parallel/deadline-loop.kz", "parallel/deadline-nested.kz",
+        "system/crash-closes-file.kz", "system/parallel-file-crash.kz");
 
     [Theory]
     [MemberData(nameof(CrashPathCases))]

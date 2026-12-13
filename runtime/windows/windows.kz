@@ -1390,6 +1390,30 @@ pub long DeadlineCut() => -4103
 pub void JobDropped(byte* job) {
 }
 
+// The descriptor of a read or a write the pool makes, which the fall of its actor puts among the cut calls on Linux
+// (`JobFell`): -1, since a build for Windows hands no call on a descriptor to the pool (S11).
+pub int JobFile(byte* job) => -1
+
+// The job of a read or a write whose actor fell, put among the cut calls on Linux: none comes here (`JobFile`).
+pub void JobFell(byte* job) {
+}
+
+// The descriptor `fd` of a handle that the free of its heap closes (`std.HandlesClosed`) closed by `CloseHandle`, its 32 bits
+// sign-extended, a handle of the kernel being a multiple of 4 that is never 0: 0, or -1 where the system refuses. A build for
+// Windows makes no file and no socket (S11), so that no heap lists a handle there.
+pub long CloseFile(int fd) {
+    mut int done = 0
+    raw {
+        done = CloseHandle(Ptr<void>(long(fd)))
+    }
+
+    if done == 0 {
+        return -1
+    }
+
+    return 0
+}
+
 pub void ChildDropped(byte* record) {
 }
 

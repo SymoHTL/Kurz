@@ -215,6 +215,16 @@ pub byte* AllocateString(long size) {
     return p
 }
 
+// The new handle of a `File`, a listener or a stream at `handle`, a block of 80 bytes, put on the list of the heap that holds it
+// (`std.HandleListed`), so that the free of that heap closes it where no value let go of it (design record, section 12: the
+// owner, 2026-12-13, issue 799, comment 7671177412, "List per heap"). The table of that heap's size classes, which holds the
+// list, refused by the system ends the process as a refused allocation does, with its 128 bytes.
+pub void HandleListed(byte* handle) {
+    if !std.HandleListed(handle, 80) {
+        AllocationFailed(128)
+    }
+}
+
 // The end of the process for an allocation refused, and for a string asked of more bytes than the
 // largest `int` (T15; the owner, "C#'s limit" on 2026-10-23 and "allocation-failed" on 2026-10-24): `error:
 // allocation-failed (<n> bytes)` and the exit code 1, with no place and no trace (O11).
@@ -10819,11 +10829,18 @@ bool FallAnswering(byte* state, byte* header, byte* kept, byte* crash) {
             // a call handed to the pool of threads for blocking calls (`BlockingWaited`): its wait taken out of `handedWaits` and its
             // job dropped, which the pool's thread makes to its end in the job's own bytes and the scheduler gives back once it is
             // done (`PoolDrain`), or given back here where the wait's word is set, the job's end taken before the fall
-            // (`PoolDrain`, `PoolLost`)
+            // (`PoolDrain`, `PoolLost`); a read or a write on the descriptor of a handle that the free of the actor's heaps closes
+            // (`std.HandleHolds`, `Emptied`) put among the cut calls first (`sys.JobFell`), so that the close waits for its end
+            // (issue 799, comment 7671177412)
             if waited != null && *Ptr<byte*>(at + 432) == null && *Ptr<long>(waited + 40) == -1 {
                 HandedOut(waited)
                 byte* job = *Ptr<byte*>(waited + 48)
                 if *Ptr<long>(waited) == 0 {
+                    int fd = sys.JobFile(job)
+                    if fd >= 0 && (std.HandleHolds(*Ptr<byte*>(state - 64), fd) || std.HandleHolds(state - 192, fd)) {
+                        sys.JobFell(job)
+                    }
+
                     *Ptr<byte*>(job + 24) = null
                 } else {
                     sys.JobDropped(job)

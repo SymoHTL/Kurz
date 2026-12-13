@@ -12,10 +12,15 @@ namespace Kurz.Compiler.Emit;
 /// 16th byte the path or the address it was opened with, a string of which the block holds a count, from its 32nd byte the address of the
 /// buffer a file's lines are read through, null until the first pull, the position of its first byte not taken yet and the count of the
 /// bytes read into it, 4 bytes each, and the word of the lock a pull takes, 4 bytes (S16), and from its 52nd byte the word of the calls in
-/// flight on it and of the mark a <c>Close</c> leaves, 4 bytes (S5, <see cref="InFlightAt"/>); 56 bytes. A stream a listener's
+/// flight on it and of the mark a <c>Close</c> leaves, 4 bytes (S5, <see cref="InFlightAt"/>), from its 56th byte the room of its reader's
+/// buffer, 8 bytes (<see cref="ReaderRoom"/>), and from its 64th byte the handle after it and the one before it in the list of the
+/// handles of its heap, 8 bytes each (<see cref="NewHandle"/>); 80 bytes, the size the runtime's <c>HandleListed</c> names, whose
+/// list the standard library walks by the descriptor, the word of the calls in flight and the two links. A stream a listener's
 /// <c>Accept</c> gives holds the listener's address (S9). The last value that lets go of it closes the descriptor no <c>Close</c> marked, ignoring an error of the close, as Rust's
 /// <c>Drop</c> of a <c>File</c> ignores it, lets go of the path, frees the buffer and the block (S5; the owner, 2026-10-29, "At the last count, as Rust
-/// Drop"). A call on a file calls the runtime of Linux, whose result is a number of 0 or more or a failure below 0, which the runtime's
+/// Drop"), and the free of the heap that holds it closes it so where no value let go of it, at the crash of the code that held it or
+/// the end of the actor whose fields held it (section 12: the owner, 2026-12-13, issue 799, comment 7671177412, "List per heap";
+/// <c>std.HandlesClosed</c>). A call on a file calls the runtime of Linux, whose result is a number of 0 or more or a failure below 0, which the runtime's
 /// <c>ErrorKind</c> and <c>ErrorCode</c> read into an <c>IoError</c> with the path the call was about (S1); the runtime of Windows gives none of
 /// these functions, and a build for Windows says <c>not supported</c> at the call (S11; the owner, 2026-10-29, "Not supported on Windows").
 /// </summary>
@@ -28,7 +33,8 @@ public sealed partial class Emitter
     internal const string StdinNotOnWindows = "standard input, `Stdin`, which the runtime of Windows does not give (S11, S22)";
 
     /// <summary>
-    /// S22: the handle of the program's standard input, a block of a handle's layout (<see cref="HandleSize"/>) that the module holds:
+    /// S22: the handle of the program's standard input, a block of a handle's layout (<see cref="HandleSize"/>) that the module holds,
+    /// but for the links of a heap's list, since no heap holds it:
     /// descriptor 0, the path <c>&lt;stdin&gt;</c> its <c>IoError</c> names, and the one reader's state (<see cref="ReaderAt"/>) that every
     /// read and pull of the process goes through, under the reader's lock, as Rust's <c>Stdin</c> holds one <c>BufReader</c> behind a
     /// <c>Mutex</c> (section 12, the owner, 2026-11-01, "A type Stdin"). No value holds it and no <c>Close</c> marks it, so it lasts as
@@ -48,8 +54,8 @@ public sealed partial class Emitter
     /// <summary>S22: the path an <c>IoError</c> of standard input names (section 12, assumed).</summary>
     private const string StdinPath = "<stdin>";
 
-    /// <summary>The bytes of a handle's block.</summary>
-    private const string HandleSize = "64";
+    /// <summary>The bytes of a handle's block, the two links of its heap's list among them, which the runtime's <c>HandleListed</c> names too.</summary>
+    private const string HandleSize = "80";
 
     /// <summary>The bytes of the buffer a file's lines are read through, as Rust's <c>BufReader</c> reads 8 KiB at a time (S16).</summary>
     private const string LineBuffer = "8192";
@@ -1364,6 +1370,8 @@ public sealed partial class Emitter
         fn.Emit($"store i32 0, ptr {ReaderField(reader, ReaderLock)}"); // the lock, free
         fn.Emit($"store i32 0, ptr {HandleField(handle, InFlightAt)}"); // no call in flight, and no mark
         fn.Emit($"store i64 0, ptr {HandleField(handle, ReaderRoom)}"); // the buffer, when made, of the room a fill makes
+        // on the list of the handles of its heap, whose free closes it where no value let go of it (section 12, issue 799)
+        fn.Emit($"call void {RuntimeFunction("HandleListed")}(ptr {handle})");
         return handle;
     }
 
@@ -1541,6 +1549,8 @@ public sealed partial class Emitter
         }
         else
         {
+            // off the list of its heap before the close, so that no free of the heap closes the descriptor again (section 12, issue 799)
+            fn.Emit($"call void {StdFunction("HandleUnlisted")}(ptr %a0, i64 {HandleSize})");
             var word = fn.Value($"load i32, ptr {HandleField("%a0", InFlightAt)}");
             var open = fn.Label("open");
             var closed = fn.Label("closed");

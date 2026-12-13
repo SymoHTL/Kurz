@@ -5200,6 +5200,84 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         """;
 
+    /// <summary>
+    /// S5, issue 799: files the code of an <c>attempt</c> holds where it crashes, which the free of its heap closes by the list of its
+    /// handles (<c>std.HandlesClosed</c>), beside one let go of in the middle of that list by an assignment, and the files of a
+    /// <c>parallel</c> block's statements, whose heaps that code's heap takes over with their lists (<c>std.HandlesTaken</c>), beside
+    /// one let go of at the end of the joined list; the count of the descriptors of the process after the runs is the count before them.
+    /// </summary>
+    private const string HandleWalk = """
+        void Fail(bool fail) {
+            xs = List<int>()
+            if fail {
+                print(xs[1])
+            }
+        }
+
+        void | IoError Hold(bool fail) {
+            first = File.Create("walk-a.txt")
+            mut moved = File.Create("walk-b.txt")
+            last = File.Create("walk-c.txt")
+            moved = File.Create("walk-d.txt")
+            first.Write("a".Bytes)
+            moved.Write("d".Bytes)
+            last.Write("c".Bytes)
+            Fail(fail)
+        }
+
+        void | IoError Taken(bool fail) {
+            mut kept = File.Create("walk-e.txt")
+            parallel {
+                f = File.Create("walk-f.txt")
+                g = File.Create("walk-g.txt")
+            }
+
+            kept = File.Create("walk-h.txt")
+            f.Write("f".Bytes)
+            g.Write("g".Bytes)
+            kept.Write("h".Bytes)
+            Fail(fail)
+        }
+
+        int Run(bool taken, bool fail) {
+            v = attempt {
+                if taken {
+                    Taken(fail) else {
+                        IoError e => print(e)
+                    }
+                } else {
+                    Hold(fail) else {
+                        IoError e => print(e)
+                    }
+                }
+
+                return 0
+            } else {
+                Crashed c => -1
+            }
+
+            return v
+        }
+
+        void | IoError Main() {
+            warm = Run(false, true) + Run(true, true)
+            before = Directory.List("/proc/self/fd").Count
+            print("{warm} {Run(false, true)} {Run(false, false)} {Run(true, true)} {Run(true, false)}")
+            Environment.Sleep(1s)
+            after = Directory.List("/proc/self/fd").Count
+            print("{after - before} descriptors more")
+            print(File.ReadAll("walk-d.txt").Count + File.ReadAll("walk-h.txt").Count)
+            for name in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+                File.Delete("walk-{name}.txt")
+            }
+        }
+
+        Main() else {
+            IoError e => print(e)
+        }
+
+        """;
+
     [Fact]
     public void No_block_is_read_or_written_after_it_is_freed()
     {
@@ -6200,6 +6278,13 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         if (Builder.HostTarget != Target.Windows)
         {
             Ran(BuildAndRun(HandleTarget, fenced, "handle-target-fenced"), 0, ["2", "3", "0", "3", "2", "0"], "");
+            // the free of a heap reads the handles of its list before it frees a block of the heap, and the last count of a handle takes
+            // it off that list before it frees its block, so that no walk of the list reads a freed handle (S5, issue 799)
+            var walk = BuildAndRunOne(HandleWalk, fenced, "handle-walk-fenced");
+            var (walkCrashed, walkOthers) = ActorTests.Logged(walk.Error);
+            Assert.Equal(4, walkCrashed.Count);
+            Assert.All(walkCrashed, c => Assert.EndsWith(" crashed: index-out-of-range at program.kz:4", c, StringComparison.Ordinal));
+            Ran((walk.Code, walk.Output, walkOthers), 0, ["-2 -1 0 -1 0", "0 descriptors more", "2"], "");
         }
 
         // `cmd = cmd.Arg(s).Arg(Take(mut s))`, a chain appended in place (S17), whose second argument gives `s` another block while
