@@ -62,11 +62,11 @@ public sealed partial class Emitter
     private bool namesClasses;
 
     // each class whose body's defaults are queued for their function, with its name and the program's statement that first needed
-    // it, which a refusal for Windows names (K7, S11)
+    // it, which a guarded side in its code carries (K7, T40, R18)
     private readonly Queue<(ClassSymbol Class, string Name, int From)> defaultsPending = new();
 
     // each constructor of a class's body queued for its function, with its name and the program's statement that first needed it,
-    // which a refusal for Windows names (K14, S11)
+    // which a guarded side in its code carries (K14, T40, R18)
     private readonly Queue<(ConstructorSymbol Constructor, string Name, int From)> constructorsPending = new();
 
     /// <summary>

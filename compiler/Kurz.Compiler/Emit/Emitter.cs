@@ -289,8 +289,8 @@ public sealed partial class Emitter
             }
             else if (defaultsPending.Count > 0)
             {
-                // S11, W1: each queued function is emitted with the program's statement that first needed it, which a refusal for
-                // Windows of what it reaches in the standard library names, never with the statement of the function emitted before it
+                // T40, R18, W1: each queued function is emitted with the program's statement that first needed it, which a guarded side of
+                // what it reaches in the standard library carries, never with the statement of the function emitted before it
                 var (symbol, name, from) = defaultsPending.Dequeue();
                 origin = from;
                 EmitClassDefaults(symbol, name);
