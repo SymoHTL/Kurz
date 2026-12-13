@@ -1545,10 +1545,14 @@ default of `IPV6_V6ONLY`, which the runtime leaves as Rust leaves it; and a sock
 code of Winsock, of the kind Rust 1.82 gives it (S1; §12, the owner, 2026-12-12, issue 775, comment
 7649853468, Q5, "Same kinds, Windows code"). A lookup that `getaddrinfo` fails there is the code that
 `WSAGetLastError` reads after the call, as Rust 1.82's `cvt_gai` reads it on Windows, `WSAHOST_NOT_FOUND`
-(11001) and its kin, each of the kind `Other`, which Rust's table gives them *(assumed, §12: S1 of
-issue 775, comment 7662273836, its default; the owner's answer is open)*; and a write after
-`ShutdownWrite` is `WSAESHUTDOWN` (10058), of the kind `Other`, where Linux gives `BrokenPipe` with 32
-*(assumed, §12: S2 of issue 775, comment 7662273836, its default; the owner's answer is open)*.
+(11001) and its kin, each of the kind `Other`, which Rust's table gives them (§12, the owner,
+2026-12-13, issue 775, comment 7671177079, S1 of comment 7662273836, "Winsock's code"); a write
+after `ShutdownWrite` is `WSAESHUTDOWN` (10058), of the kind `Other`, where Linux gives `BrokenPipe`
+with 32 (§12, the owner, 2026-12-13, issue 775, comment 7671177079, S2 of comment 7662273836, "Other
+10058"); and a write on a socket hands `WSASend` at most 64 KiB in one call, so that the bound of a
+write holds as on Linux, where Winsock takes a whole write into its buffers at once (§12, the owner,
+2026-12-13, pull request 800, comment 7671177250, W1, "64 KiB pieces"; the cost is a call of the
+system for each 64 KiB).
 
 A read, a write and the connect of `TcpStream.Connect` on a socket wait at most 5 seconds by default,
 as long as a call of an actor waits (§6), the bound of a read and a write holding for each call of the
