@@ -315,6 +315,11 @@ public sealed partial class Checker
                         return CheckBytesConstruction(c);
                     }
 
+                    if (n.Name == "TextBuilder")
+                    {
+                        return CheckTextBuilderConstruction(c); // X15
+                    }
+
                     if (n.Name == "Map")
                     {
                         return CheckMapConstruction(c);
@@ -1275,6 +1280,14 @@ public sealed partial class Checker
             return Types.Error;
         }
 
+        if (key is TextBuilderType)
+        {
+            // X15: the one value made to change in place, refused as a key whose hash changes is (the owner, 2026-12-13, issue 766, comment 7671177573,
+            // TB3, "== by text, key refused", and TB3b, "mutable-key")
+            Report(ErrorIds.MutableKey, line, "a `TextBuilder` is made to change in place, and a map holds its key by its hash: key the map by the text `ToString()` gives (K12, X15)");
+            return Types.Error;
+        }
+
         switch (KeyOf(key, [], [], []))
         {
             case (true, var why):
@@ -1321,6 +1334,8 @@ public sealed partial class Checker
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
             case FunctionType or HandleType or HasherType or CommandType or ChildProcessType or CFunctionType or VoidType:
                 return (true, $"`==` takes no `{type}`");
+            case TextBuilderType:
+                return (false, "a `TextBuilder` is made to change in place, and a key type that holds one is not read (K12, X15)");
             case ClassType c when c.Symbol.EqualBy.Any(f => f.Mut):
                 return (false, $"`{c}` names a `mut` field in its `equal by`, and whether `mutable-key` reaches a key type that holds it is open (K12, section 14)");
             case ClassType c:
@@ -1431,6 +1446,8 @@ public sealed partial class Checker
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
             case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType:
                 return (true, $"`==` takes no `{type}`");
+            case TextBuilderType:
+                return null; // X15: by its text (the owner, 2026-12-13, issue 766, comment 7671177573, TB3, "== by text, key refused")
             case ClassType c:
                 return ByFieldsThatCount(c, held => HeldEquality(held, seen, path, cut));
             case InterfaceType face:
@@ -1505,6 +1522,8 @@ public sealed partial class Checker
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
             case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or VoidType:
                 return (true, $"`==` takes no `{item}`");
+            case TextBuilderType:
+                return null; // X15: by its text (the owner, 2026-12-13, issue 766, comment 7671177573, TB3, "== by text, key refused")
             case ClassType or InterfaceType:
                 return HeldEquality(item, [], [], []);
             default:
@@ -2136,6 +2155,11 @@ public sealed partial class Checker
         if (target.Type is HasherType hasher)
         {
             return CheckHasherMethod(hasher, m, c); // H3
+        }
+
+        if (target.Type is TextBuilderType)
+        {
+            return CheckTextBuilderMethod(m, c); // X15
         }
 
         if (target.Type is CommandType)
@@ -3501,7 +3525,7 @@ public sealed partial class Checker
         if (candidates.Count > 1)
         {
             var reasons = candidates.Select(x => x.Form is { } form ? $"  `{form}`: {WhyNot(x, pres)}" : $"  `{Signature(x.Function!)}` at line {x.Function!.Line}: {WhyNot(x, pres)}");
-            var named = candidates[0].Function is { } f ? $"the functions named `{f.Name}`" : $"the forms of `{((MemberAccess)c.Callee).Member}`";
+            var named = candidates[0].Function is { } f ? $"the functions named `{f.Name}`" : $"the forms of `{(c.Callee is NameExpression type ? type.Name : ((MemberAccess)c.Callee).Member)}`"; // X15: a constructor's forms, `TextBuilder`'s
             Report(ErrorIds.ArgumentMismatch, c.Line, $"the call fits none of {named} (F13):\n{string.Join("\n", reasons)}");
             return;
         }

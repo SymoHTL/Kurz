@@ -1,0 +1,6 @@
+// expect: error mutable-key at 5
+// rules: X15
+
+// a builder is made to change in place: a map is keyed by the text `ToString()` gives
+counts = Map<TextBuilder, int>()
+print(counts.Count)

@@ -1545,6 +1545,21 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `Sort` orders, of equal ones the first; `Aggregate` holding the value so far with a count of its own;
   and `OrderBy` a new list that holds the block of the one called on, sorted by `SortBy`'s helper, which
   copies that block before it moves an item (M3);
+- the builder of text (X15): a `TextBuilder` laid out as a `Bytes`, the address of a list's block of bytes,
+  which holds UTF-8 alone, as Rust's `String` holds a `Vec<u8>`, so that its count, its copy in meaning (M3), its
+  `mut` parameter, its field and its message are those of a `Bytes`; `TextBuilder()` takes no block, and
+  `TextBuilder(capacity)` one with that room where it is more than 0, and of a negative one the runtime's `NegativeCapacity`
+  writes `index-out-of-range` with the capacity on the line under its error line (X15); `Append`, `AppendLine` and `Insert` measure
+  and write the value's text with the one measure and writer of an interpolation's block, an integer's digits
+  written in the builder's bytes by the runtime's `WriteDigits` with no text made of them, after a room the
+  standard library's `ListHasRoomFor` finds in line or `ListReserve` makes out of line, a copy of a block other
+  values hold or a block grown as a list's `AddRange` grows it; `Insert` and `Remove` move the bytes after their
+  position with one `memmove`, after the cut is checked as `Substring`'s is (X2), and `Remove` of 0 bytes
+  copies nothing; `Replace` the standard library's `Replace` of a string, whose new block the builder takes;
+  `Clear` a list's `Clear`; `ToString()` a string that takes a count of the builder's block, as
+  `string.FromUtf8` takes one, with no check, and `ToString(startIndex, length)` that string's `Substring`; and
+  `tb.Bytes` the builder's block as a `Bytes`, `tb.Chars` as a list `not supported`, as `s.Chars` is (T15), and a
+  builder's kind for `T.Kind` `TypeKind.List`, the kind of its layout (T33);
 - list literals (M11): `[1, 2, 3]` and `[]`, read as a call of one function `List<T> Of<T>(T a, T b, T c)`, so
   that the list type where one stands, a parameter's among them, reaches the items as a parameter's type
   reaches a call's literals and lambdas, and where none stands the items infer `T` as T27 infers it (section

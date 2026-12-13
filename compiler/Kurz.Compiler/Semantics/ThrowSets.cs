@@ -11,8 +11,8 @@ namespace Kurz.Compiler.Semantics;
 /// defaults and the constructors it runs; a read of a property; a call of a function value, which reaches every lambda of the program
 /// whose type fits, and of a value of a C function type, which reaches every function of the C calling convention that a name gives as a
 /// value of that type (R17); the test of <c>Where</c> and the key of <c>SortBy</c>, which they call (M9, X8), where another built-in call
-/// that takes a function value keeps it; the <c>Text()</c> that <c>print</c>, <c>eprint</c>, a hole of an interpolation and
-/// <c>string.Join</c> call on the types they make text of, and for a generic <c>data</c> type derived from such a type the text of each
+/// that takes a function value keeps it; the <c>Text()</c> that <c>print</c>, <c>eprint</c>, a hole of an interpolation,
+/// <c>string.Join</c> and a builder's <c>Append</c>, <c>AppendLine</c> and <c>Insert</c> (X15) call on the types they make text of, and for a generic <c>data</c> type derived from such a type the text of each
 /// instantiation of it that the program builds (section 5, the owner, 2026-11-16); the construction of an actor it spawns, whose throw is
 /// its crash (U3); and the code of an actor it spawns under <c>escalate</c>, whose crash passes up whole (U25). The instantiations a
 /// program builds are found as Rust's monomorphization finds its instances: from the roots, the top-level code, every <c>pub</c>
@@ -1535,12 +1535,12 @@ public sealed class ThrowSets
                     }
 
                     break;
-                case CallKind.Print or CallKind.ErrorPrint:
+                case CallKind.Print or CallKind.ErrorPrint or CallKind.TextBuilderAppend or CallKind.TextBuilderAppendLine or CallKind.TextBuilderInsert:
                     foreach (var argument in c.Arguments)
                     {
                         if (Typed(argument.Value) is { } type)
                         {
-                            Text(type); // A1, A17
+                            Text(type); // A1, A17; X15: the text of a builder's value, as a hole's
                         }
                     }
 

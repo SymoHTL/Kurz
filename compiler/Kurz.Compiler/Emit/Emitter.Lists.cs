@@ -41,7 +41,7 @@ public sealed partial class Emitter
     /// <summary>Whether a value of the type holds the block of a list, of a map, of a string, of an instance, of a data value or of a file's handle or the environment of a lambda: a list, a map, a string, a file or a socket, a hasher, a command (S17), the block of a list of strings, a function value, an instance, a data value laid out as a block, a plain data value with a field that does, a union with a case that does.</summary>
     private bool Counted(KurzType type) => type switch
     {
-        ListType or MapType or FunctionType or HandleType or HasherType or CommandType or ChildProcessType or ClassType or InterfaceType or WeakRefType or PrimitiveType { Kind: Primitive.String } => true,
+        ListType or MapType or FunctionType or HandleType or HasherType or TextBuilderType or CommandType or ChildProcessType or ClassType or InterfaceType or WeakRefType or PrimitiveType { Kind: Primitive.String } => true,
         DataType d when layout.IsBlock(d) => true,
         DataType d => Layout.Fields(d).Any(Counted),
         UnionType u => u.Cases.Any(c => c is not VoidType && Counted(c)),
@@ -456,7 +456,7 @@ public sealed partial class Emitter
     /// <summary>One more holder of every block the value holds.</summary>
     private void Retain(string value, KurzType type)
     {
-        if (type is ListType or HasherType or CommandType) // H3: a hasher's state is the block of a list of bytes; S17: a command's, of a list of strings
+        if (type is ListType or HasherType or TextBuilderType or CommandType) // H3: a hasher's state is the block of a list of bytes; X15: a builder's text too; S17: a command's, of a list of strings
         {
             fn.Emit($"call void {StdFunction("ListRetain")}(ptr {value})");
             return;
@@ -521,9 +521,9 @@ public sealed partial class Emitter
     /// <summary>One holder less of every block the value holds; a list's block that loses its last holder lets go of its items and is freed.</summary>
     private void Release(string value, KurzType type)
     {
-        if (type is HasherType)
+        if (type is HasherType or TextBuilderType)
         {
-            Release(value, new ListType(Types.Byte)); // H3: a hasher's state is the block of a list of bytes
+            Release(value, new ListType(Types.Byte)); // H3: a hasher's state is the block of a list of bytes; X15: a builder's text too
             return;
         }
 
@@ -1262,7 +1262,8 @@ public sealed partial class Emitter
     /// and its front is appended, as Rust's <c>Vec::extend_from_within</c> reserves and copies from the vector itself
     /// (<c>ListReserveWithin</c>), and the argument's hold moves to the grown block, which the caller lets go of. Else the block is
     /// <c>ListReserve</c>'s copy (M3), whose items' own blocks it counts, or a larger block, and the items are the argument's. A block
-    /// the system refuses ends the program with <c>allocation-failed</c>.
+    /// the system refuses ends the program with <c>allocation-failed</c>. A builder's write takes room through it too, with a <c>%a2</c>
+    /// of null, whose block it never shares (X15).
     /// </summary>
     private void AddRoomBody(KurzType element)
     {
@@ -3497,7 +3498,20 @@ public sealed partial class Emitter
         var start = fn.Value($"sext i32 {arguments[0]["i32 ".Length..]} to i64");
         var length = fn.Value($"sext i32 {arguments[1]["i32 ".Length..]} to i64");
         var (bytes, n, _) = StringParts(text);
-        var cut = fn.Value($"call i64 {StdFunction("SubstringCut")}(ptr {bytes}, i64 {n}, i64 {start}, i64 {length})");
+        CutStands(bytes, n, start, length, c.Line);
+        return Piece(text, start, length);
+    }
+
+    /// <summary>
+    /// X2: the end of the actor where the part of <paramref name="length"/> bytes from <paramref name="start"/> cannot be cut from the
+    /// <paramref name="count"/> bytes at <paramref name="bytes"/>, as the standard library's <c>SubstringCut</c> reads it, the bounds first:
+    /// <c>index-out-of-range</c> for a part that reaches outside them, else <c>not-char-boundary</c>, which the runtime's
+    /// <c>NotCharBoundary</c> writes with the position under its error line (X10). The one check of a cut, of <c>Substring</c> and of a
+    /// builder's positions (X15).
+    /// </summary>
+    private void CutStands(string bytes, string count, string start, string length, int line)
+    {
+        var cut = fn.Value($"call i64 {StdFunction("SubstringCut")}(ptr {bytes}, i64 {count}, i64 {start}, i64 {length})");
         var stands = fn.Label("cut");
         var refused = fn.Label("no.cut");
         fn.CondBranch(fn.Value($"icmp eq i64 {cut}, -1"), stands, refused);
@@ -3506,12 +3520,11 @@ public sealed partial class Emitter
         var inside = fn.Label("inside");
         fn.CondBranch(fn.Value($"icmp eq i64 {cut}, -2"), outside, inside);
         fn.Block(outside);
-        Raise(ErrorIds.IndexOutOfRange, c.Line);
+        Raise(ErrorIds.IndexOutOfRange, line);
         fn.Block(inside);
-        fn.Emit($"call void {RuntimeFunction("NotCharBoundary")}(i64 {cut}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
+        fn.Emit($"call void {RuntimeFunction("NotCharBoundary")}(i64 {cut}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
         fn.Unreachable();
         fn.Block(stands);
-        return Piece(text, start, length);
     }
 
     /// <summary>

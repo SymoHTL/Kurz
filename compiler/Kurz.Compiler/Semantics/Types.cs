@@ -221,6 +221,15 @@ public sealed record HasherType(Hasher Kind) : KurzType
 }
 
 /// <summary>
+/// X15: <c>TextBuilder</c>, a text built in place, a value as <c>Bytes</c> is (M3, M9; section 12, the owner, 2026-12-11, issue 766,
+/// answer 1), laid out as the block of a list of bytes that holds UTF-8 alone, as Rust's <c>String</c> holds a <c>Vec&lt;u8&gt;</c>.
+/// </summary>
+public sealed record TextBuilderType : KurzType
+{
+    public override string Text => "TextBuilder";
+}
+
+/// <summary>
 /// A command (S17): a program to run with its arguments, its working directory, the changes of its environment and its streams, each
 /// member giving a new command (section 12, the owner, 2026-11-01, "Chain, each step a new value"), laid out as a list of strings (the
 /// emitter's choice): the program, then three strings for each member in the order of the calls. It has no text and no <c>==</c> (S17,
@@ -601,6 +610,7 @@ public static class Types
             (WeakRefType x, WeakRefType y) => ReferenceEquals(x.Target.Symbol, y.Target.Symbol),
             (HandleType x, HandleType y) => x.Kind == y.Kind,
             (HasherType x, HasherType y) => x.Kind == y.Kind,
+            (TextBuilderType, TextBuilderType) => true, // X15
             (CommandType, CommandType) => true,
             (ChildProcessType, ChildProcessType) => true,
             (UnionType { Named: not null } x, UnionType y) => ReferenceEquals(x.Named, y.Named), // D23: a named union is the same type by its name alone
