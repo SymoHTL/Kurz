@@ -175,7 +175,7 @@ public sealed partial class Checker
     private static string KindOf(KurzType type) => type switch
     {
         PrimitiveType p => p.Kind.ToString(),
-        ListType => "List",
+        ListType or TextBuilderType => "List", // a builder of the kind of its layout, a block as a `Bytes` (M9, X15; section 12, the owner, 2026-12-13, issue 766, comment 7671177573, T33, "List")
         MapType => "Map",
         UnionType u when u.Cases.Any(c => c is NullType) => "Nullable",
         UnionType => "Union",

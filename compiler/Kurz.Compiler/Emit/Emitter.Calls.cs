@@ -120,6 +120,13 @@ public sealed partial class Emitter
             CallKind.EnvironmentSleep => EmitSleep(c, info),
             CallKind.Hash or CallKind.HmacHash or CallKind.HexEncode or CallKind.HasherNew or CallKind.HmacNew or CallKind.HasherUpdate or CallKind.HasherFinish
                 or CallKind.HmacVerify or CallKind.FixedTimeEqual => EmitHashCall(c, info),
+            CallKind.TextBuilderNew => EmitTextBuilderNew(c, info), // X15
+            CallKind.TextBuilderAppend or CallKind.TextBuilderAppendLine => EmitBuilderAppend(c, info),
+            CallKind.TextBuilderInsert => EmitBuilderInsert(c, info),
+            CallKind.TextBuilderRemove => EmitBuilderRemove(c, info),
+            CallKind.TextBuilderReplace => EmitBuilderReplace(c, info),
+            CallKind.TextBuilderClear => EmitListClear(c),
+            CallKind.TextBuilderToString => EmitBuilderToString(c, info),
             _ => throw new InvalidOperationException(info.Kind.ToString()),
         };
         if (result is UnionType union && !Types.Same(TypeOf(c), union))

@@ -382,6 +382,9 @@ public sealed partial class Emitter
             case ListType list:
                 CopyBlockAt(into, from, CopyList(list));
                 return;
+            case TextBuilderType:
+                CopyAt(into, from, BuilderBytes); // X15: a builder crosses as `Bytes` does, a copy of its block (M3)
+                return;
             case MapType map:
                 CopyBlockAt(into, from, CopyMap(map));
                 return;
@@ -581,6 +584,9 @@ public sealed partial class Emitter
                     return;
                 }
 
+            case TextBuilderType:
+                AdoptAt(slot, BuilderBytes); // X15: a builder is taken as `Bytes` is
+                return;
             case PrimitiveType { Kind: Primitive.String }:
                 {
                     var value = fn.Value($"load %kz.str, ptr {slot}");

@@ -304,7 +304,8 @@ public sealed class ProgramsEndWithTheirTestAttribute : BeforeAfterTestAttribute
 /// <c>throws</c> case exits with 1, and its error stream
 /// is the one line <c>error: &lt;id&gt; at &lt;file&gt;:&lt;n&gt;</c> of the design record's section 6, with the header's id and line and
 /// the case's path under <c>corpus/</c> as the file, or for <c>thrown</c> that line ending in a colon with the thrown text below it,
-/// for <c>not-char-boundary</c> that line ending in a colon with the position of the cut below it (X10), and for a <c>deadlock</c>
+/// for <c>not-char-boundary</c> that line ending in a colon with the position of the cut below it (X10), for the <c>index-out-of-range</c>
+/// of a <c>TextBuilder</c> of a negative capacity that line ending in a colon with the capacity under it (X15, <see cref="CapacityLines"/>), and for a <c>deadlock</c>
 /// that names its loop, layer 3's or U18's, in a case whose <c>rules:</c> line names U63 or U64, that line ending in a colon with
 /// the loop's text below it, each line's chain ID read as one placeholder (<see cref="LoopTexts"/>, <see cref="Chains"/>). A case that expects an error the
 /// build raises once clang refuses the program (<see cref="CorpusTests.BuildIds"/>) is built, and its build ends with that error alone, at the
@@ -366,7 +367,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>); of the cases whose <c>system:</c> line names Linux, those of running a program start programs of Linux, such as <c>sh</c>, <c>printf</c> and <c>mkfifo</c>. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1074 : 1125;
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1082 : 1138;
 
     /// <summary>The cases that call a function of Linux's C library through <c>extern "C"</c> (R16), which no library of Windows holds: built and run on Linux alone, the link of a build for Windows refusing the name. Each entry names the functions the link refuses.</summary>
     internal static readonly string[] LinuxCCases =
@@ -397,6 +398,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     {
         ["types/string-chars.kz"] = "`s.Chars` as a list (T15)",
         ["values/text-more.kz"] = "`s.Chars` as a list (T15)",
+        ["strings/text-builder-chars.kz"] = "`tb.Chars` as a list (T15, X15)",
         ["outcomes/throw-in-text-of-instantiation.kz"] = "a generic data type in a relation of inheritance, `Sub<Loud>` (D6, T19)",
     };
 
@@ -494,6 +496,16 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             "Left#1 waits at actors/waitline-vouch.kz:12 on Right#2 in chain <chain>",
     };
 
+    /// <summary>
+    /// X15: the cases of a <c>TextBuilder</c> of a negative capacity, each with the line under its <c>index-out-of-range</c> line that
+    /// names the capacity, as X10's line names a position (section 12, the owner, 2026-12-13, issue 766, comment 7671177573, TB1b, "Plus
+    /// a capacity line"; assumed: the words of the line).
+    /// </summary>
+    private static readonly Dictionary<string, string> CapacityLines = new(StringComparer.Ordinal)
+    {
+        ["strings/text-builder-negative-capacity.kz"] = "capacity -1 is negative",
+    };
+
     /// <summary>U63, U64: a case whose <c>deadlock</c> names its loop below its error line, by its <c>rules:</c> line. A case of U64
     /// that names U22 too is U64's loop that a call an actor's start keeps out closes, whose error names that call's place and no
     /// loop (U22).</summary>
@@ -554,7 +566,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// <summary>
     /// U35, section 6: the cases of a crash and its log line, its escalation, its restart after its pause, the end of a supervisor's
     /// children, the blocks of <c>on crash</c>, <c>attempt</c> and <c>per node</c> and the statements of a <c>parallel</c> block (Z1, Z6,
-    /// Z7), those a <c>within</c> block's deadline stops among them (Z15), run on four worker threads, where a crash, an end,
+    /// Z7), those a <c>within</c> block's deadline stops among them (Z15), and the files whose heap a crash frees, which the thread that
+    /// frees it closes (S5, issue 799), run on four worker threads, where a crash, an end,
     /// a restart and a block's decision hold only the actors they touch and a crash that passes up reaches its supervisor as a signal (the
     /// runtime's <c>HeldAlone</c>, <c>Signaled</c>), and held to their headers as on one thread; no case marked <c>// threads: 1</c> stands
     /// among them, since its header asks for one thread (chapter 0), so that <c>actors/restart-reentrant.kz</c>, whose loop the
@@ -570,7 +583,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "actors/per-node-child.kz", "actors/per-node-restart.kz", "actors/per-node-escalate.kz",
         "actors/block-reason.kz", "actors/block-type.kz", "actors/block-sample.kz", "actors/block-reason-atomic-order.kz",
         "parallel/crash.kz", "parallel/crash-in-attempt.kz", "parallel/leave-lets-go.kz", "parallel/spawn-ends.kz",
-        "parallel/crash-before-case.kz", "parallel/deadline-loop.kz", "parallel/deadline-nested.kz");
+        "parallel/crash-before-case.kz", "parallel/deadline-loop.kz", "parallel/deadline-nested.kz",
+        "system/crash-closes-file.kz", "system/parallel-file-crash.kz");
 
     [Theory]
     [MemberData(nameof(CrashPathCases))]
@@ -662,6 +676,11 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         {
             // the error lines alone: the trace was split off above and is held below
             Assert.Matches($"^{Regex.Escape(line)}:\nbyte [0-9]+ is inside a code point\n$", error);
+        }
+        else if (CapacityLines.TryGetValue(relativePath, out var capacity))
+        {
+            // X15: the capacity on the line under the error line, as X10's position stands
+            Assert.Equal($"{line}:\n{capacity}\n", error);
         }
         else if (KeptOut.TryGetValue(relativePath, out var kept))
         {
@@ -769,6 +788,14 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         {
             var header = Header(relativePath);
             Assert.True(header.Expectation == Expectation.Throws && header.ErrorId == "deadlock" && !NotRun(header) && Emit(relativePath, header).Program is not null, $"{relativePath}: listed with calls kept out, and the run does not run it as a `throws` case of `deadlock`");
+        }
+
+        // a case listed with its capacity line is a `throws` case of `index-out-of-range` the run runs
+        Assert.NotEmpty(CapacityLines);
+        foreach (var (relativePath, _) in CapacityLines)
+        {
+            var header = Header(relativePath);
+            Assert.True(header.Expectation == Expectation.Throws && header.ErrorId == ErrorIds.IndexOutOfRange && !NotRun(header) && Emit(relativePath, header).Program is not null, $"{relativePath}: listed with its capacity line, and the run does not run it as a `throws` case of `index-out-of-range`");
         }
 
         // a case listed with the text of its loop is a `throws deadlock` case of U63 or U64 the run runs, where the build

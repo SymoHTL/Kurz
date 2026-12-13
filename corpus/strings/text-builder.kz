@@ -1,0 +1,23 @@
+// expect: output
+// | ab42-7c
+// | true1.5
+// | x
+// | 17
+// | 97
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("ab")
+// an integer's digits go into the builder as a hole writes them, with no string made of them
+tb.Append(42)
+tb.Append(-7)
+tb.Append('c')
+// one line feed, on every system
+tb.AppendLine()
+tb.Append(true)
+tb.AppendLine(1.5)
+tb.Append("x")
+print(tb.ToString())
+// the count of its bytes, and a byte
+print(tb.Bytes.Count)
+print(tb.Bytes[0])

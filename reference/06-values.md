@@ -751,7 +751,10 @@ the list's own counts, before the allocator rounds it up (§4); `list[i]` is the
 or beyond raises `index-out-of-range` (T14); `Where(test)` is the list of
 items that pass the test, in their order, and calls the test once for each item, in order, so that
 a test that ends the program ends it at that item and no item after it is tested (§4, the owner,
-2026-10-28). `Bytes` is a second name of `List<byte>`, and a message names that type `Bytes`; `xs[a..<b]`
+2026-10-28). `Bytes` is a second name of `List<byte>`, and a message names that type `Bytes`; a
+`TextBuilder` is a value of its own beside them, laid out as a `Bytes` that holds UTF-8 alone, with the
+members X15 gives (§12, the owner, 2026-12-11, issue 766) *(assumed, §4: its place among the
+collections)*; `xs[a..<b]`
 and `xs[a..b]` are a new list of the items from position `a` to `b`, the second with `b` included, their
 items copied (M3); a start below 0 or an end past the count raises `index-out-of-range`, and a range
 whose end lies below its start is `reversed-range` or `reversed-range-at-run-time`, as C8 says of a

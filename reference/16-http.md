@@ -8,7 +8,8 @@ owner, 2026-11-01, Q7 (b)).
 Every file sees `HttpServer`, `HttpRequest`, `HttpResponse`, `HttpHeaders`, `HttpError`, `HttpKind`,
 `HttpLimits`, `HttpClient`, `HttpClientOptions`, `HttpRequestMessage`, `Uri`, `Url`, `HttpDate`, `HttpQuery`, `HttpResponseMessage`, `HttpBody` and
 `HttpWriter`, with `UriError`, `UriKind` and `HttpRate`, as `std/`
-declares them, as it sees `File` and `TcpStream` (S2, S8). A file's own declaration of one of these
+declares them, as it sees `File` and `TcpStream` (S2, S8), and `TextBuilder`, a type the compiler holds as
+it holds `Bytes` (X15) *(assumed, §12: the default of the product pass of issue 766, comment 7664241306)*. A file's own declaration of one of these
 names that binds it in a scope, a type, a type parameter, a function, a variable, a parameter, a
 lambda's parameter, a variable in a block, a loop variable or a name an arm of `match` binds, is
 `redeclared` (V9), whether `std/` declares that type or not, so that no program stops building when

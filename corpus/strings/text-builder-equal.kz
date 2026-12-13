@@ -1,0 +1,22 @@
+// expect: output
+// | true
+// | true
+// | false
+// | true
+// | true
+// rules: X15
+
+data Note(TextBuilder Body)
+
+mut a = TextBuilder()
+a.Append("ab")
+mut b = TextBuilder(8)
+b.Append('a')
+b.Append("b")
+// by the text each holds, as two strings compare
+print(a == b)
+print(Note(a) == Note(b))
+b.Append("c")
+print(a == b)
+print(a != b)
+print([a, b] == [a, b])

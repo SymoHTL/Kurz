@@ -5200,6 +5200,84 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         """;
 
+    /// <summary>
+    /// S5, issue 799: files the code of an <c>attempt</c> holds where it crashes, which the free of its heap closes by the list of its
+    /// handles (<c>std.HandlesClosed</c>), beside one let go of in the middle of that list by an assignment, and the files of a
+    /// <c>parallel</c> block's statements, whose heaps that code's heap takes over with their lists (<c>std.HandlesTaken</c>), beside
+    /// one let go of at the end of the joined list; the count of the descriptors of the process after the runs is the count before them.
+    /// </summary>
+    private const string HandleWalk = """
+        void Fail(bool fail) {
+            xs = List<int>()
+            if fail {
+                print(xs[1])
+            }
+        }
+
+        void | IoError Hold(bool fail) {
+            first = File.Create("walk-a.txt")
+            mut moved = File.Create("walk-b.txt")
+            last = File.Create("walk-c.txt")
+            moved = File.Create("walk-d.txt")
+            first.Write("a".Bytes)
+            moved.Write("d".Bytes)
+            last.Write("c".Bytes)
+            Fail(fail)
+        }
+
+        void | IoError Taken(bool fail) {
+            mut kept = File.Create("walk-e.txt")
+            parallel {
+                f = File.Create("walk-f.txt")
+                g = File.Create("walk-g.txt")
+            }
+
+            kept = File.Create("walk-h.txt")
+            f.Write("f".Bytes)
+            g.Write("g".Bytes)
+            kept.Write("h".Bytes)
+            Fail(fail)
+        }
+
+        int Run(bool taken, bool fail) {
+            v = attempt {
+                if taken {
+                    Taken(fail) else {
+                        IoError e => print(e)
+                    }
+                } else {
+                    Hold(fail) else {
+                        IoError e => print(e)
+                    }
+                }
+
+                return 0
+            } else {
+                Crashed c => -1
+            }
+
+            return v
+        }
+
+        void | IoError Main() {
+            warm = Run(false, true) + Run(true, true)
+            before = Directory.List("/proc/self/fd").Count
+            print("{warm} {Run(false, true)} {Run(false, false)} {Run(true, true)} {Run(true, false)}")
+            Environment.Sleep(1s)
+            after = Directory.List("/proc/self/fd").Count
+            print("{after - before} descriptors more")
+            print(File.ReadAll("walk-d.txt").Count + File.ReadAll("walk-h.txt").Count)
+            for name in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+                File.Delete("walk-{name}.txt")
+            }
+        }
+
+        Main() else {
+            IoError e => print(e)
+        }
+
+        """;
+
     [Fact]
     public void No_block_is_read_or_written_after_it_is_freed()
     {
@@ -6197,6 +6275,14 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // by its name in a method (K7), takes a count held to the statement's end, so that an argument that gives the field another
         // file lets go of none the call uses: each read reads the file the field held when the call began, and the write writes it (S5)
         Ran(BuildAndRun(HandleTarget, fenced, "handle-target-fenced"), 0, ["2", "3", "0", "3", "2", "0"], "");
+        // the free of a heap reads the handles of its list before it frees a block of the heap, and the last count of a handle takes
+        // it off that list before it frees its block, so that no walk of the list reads a freed handle (S5, issue 799); Windows has no
+        // `/proc/self/fd` to count, so that there the program counts nothing and holds the walks alone
+        var walk = BuildAndRunOne(Builder.HostTarget == Target.Linux ? HandleWalk : HandleWalk.Replace("Directory.List(\"/proc/self/fd\").Count", "0", StringComparison.Ordinal), fenced, "handle-walk-fenced");
+        var (walkCrashed, walkOthers) = ActorTests.Logged(walk.Error);
+        Assert.Equal(4, walkCrashed.Count);
+        Assert.All(walkCrashed, c => Assert.EndsWith(" crashed: index-out-of-range at program.kz:4", c, StringComparison.Ordinal));
+        Ran((walk.Code, walk.Output, walkOthers), 0, ["-2 -1 0 -1 0", "0 descriptors more", "2"], "");
 
         // `cmd = cmd.Arg(s).Arg(Take(mut s))`, a chain appended in place (S17), whose second argument gives `s` another block while
         // the first argument still holds the one it read: the read is counted for the statement (`Emitter.EmitCommandInPlace`), so the
@@ -6296,6 +6382,57 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(q.B)
             """;
         Ran(BuildAndRun(MutPath, fenced, "mut-path-fenced"), 0, ["[1, 5]", "[2, 6]", "[1]", "[3, 5]", "[4, 6]"], "");
+
+        // X15: the builder's borrows. `tb.Append(tb.ToString())` and an `Insert` of the text `ToString()` gave read the builder's own
+        // bytes while the write copies or grows its block: the text is made and held first, which shares the block, so that the write
+        // copies it (M3) and reads the old one, which the text keeps; and a `ToString()` held across an `Append`, a `Remove`, a
+        // `Replace` and a `Clear` keeps its text, and `tb.Bytes` held across a `Remove` its bytes, each write copying the shared block
+        // first, or letting go of it, on a block with no room and on one with room; and `tb.Append(tb)` and `tb.Insert(1, tb)`, whose
+        // text shares the block as `ToString()` does (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds")
+        const string BuilderBorrows = """
+            mut tb = TextBuilder()
+            tb.Append("ab")
+            tb.Append(tb.ToString())
+            print(tb.ToString())
+            tb.Insert(1, tb.ToString())
+            print(tb.ToString())
+            s = tb.ToString()
+            tb.Append("!")
+            tb.Remove(0, 1)
+            print(s)
+            t = tb.ToString()
+            tb.Replace("a", "xyz")
+            print(t)
+            u = tb.ToString()
+            tb.Clear()
+            tb.Append('c')
+            print(u)
+            print(tb.ToString())
+            tb.Append("de")
+            v = tb.ToString()
+            bytes = tb.Bytes
+            tb.Remove(0, 1)
+            print(v)
+            print(bytes.Count)
+            print(tb.ToString())
+            mut room = TextBuilder(64)
+            room.Append("hä")
+            room.Insert(0, room.ToString(1, 2))
+            held = room.ToString()
+            room.Append(held)
+            room.Remove(0, 2)
+            print(held)
+            print(room.ToString())
+            copy = room
+            room.Append(1234567)
+            print(copy.ToString())
+            print(room.Bytes.Count)
+            room.Append(room)
+            room.Insert(1, room)
+            print(room.Bytes.Count)
+            print(room.ToString(0, 4))
+            """;
+        Ran(BuildAndRun(BuilderBorrows, fenced, "builder-borrows-fenced"), 0, ["abab", "aababbab", "aababbab", "ababbab!", "xyzbxyzbbxyzb!", "c", "cde", "3", "de", "ähä", "häähä", "häähä", "15", "60", "hhä"], "");
 
         // the positive control: a write into a freed block under the same allocator ends the process, and so does one into a freed
         // block of more than 262144 bytes, which the thread keeps outside the fence
