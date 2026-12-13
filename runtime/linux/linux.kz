@@ -3472,7 +3472,7 @@ static mut bool forkHeld = false
 // The poller dropped in the child of a `fork`, which shares its parent's (`pthread_atfork`): one `epoll` that two processes wait
 // on gives an event to the wait of either, with a block of the other's memory, so that the child's next registration makes a
 // poller of its own (`Poller`), as libuv's `uv_loop_fork` and libevent's `event_reinit` make the loop again in a child. The pool of
-// threads for blocking calls is dropped too (`pool`, and its word at 8 of `sysWords`), whose threads the child has none of and
+// threads for blocking calls is dropped too (its `eventfd` closed and its word at 8 of `sysWords` set to 0, `Pool`), whose threads the child has none of and
 // whose mutex a thread of the parent may have held at the `fork`, so that the child's first job makes a pool of its own
 // (`PoolMade`).
 extern "C" void Forked() {
@@ -3482,9 +3482,9 @@ extern "C" void Forked() {
             poller = -1
         }
 
-        if pool != null {
-            close(*Ptr<int>(pool + 160))
-            pool = null
+        byte* at = Pool()
+        if at != null {
+            close(*Ptr<int>(at + 160))
         }
 
         if sysWords != null {
@@ -3649,22 +3649,30 @@ pub void StopChild() {
 // reads that `eventfd` into, at 192 whether the `eventfd`'s registration in the poller is armed (`PoolFlag`), at 200 and 208 the
 // first and the last job of the cut calls (`CutListed`), and at 256 the condition a job's end signals (`JobEnded`). A job whose
 // word at 56 names the box of the jobs done of the thread that handed it, on worker threads (U35), goes to that box and wakes that
-// thread (`PoolThread`), which neither the pool's list of jobs done nor its `eventfd` hears of.
-static mut byte* pool = null
+// thread (`PoolThread`), which neither the pool's list of jobs done nor its `eventfd` hears of. Its page stands at 8 of `sysWords`
+// alone, read with acquire, so that a thread that reads the address reads the stores that filled the page before its compare-exchange
+// published it (`PoolMade`), as the runtime of Windows reads its pool: a `static` that threads store and load at once races, and a
+// load that races gives `undef` in LLVM's model (issue 39, the reading of pull request 798's round). Its page, or null before the
+// first job or where the start mapped no `sysWords`.
+byte* Pool() {
+    raw {
+        if sysWords == null {
+            return null
+        }
 
-// The pool of threads for blocking calls made where it is not (`pool`), on any thread (U35): published by a compare-exchange on
+        return Ptr<byte>(AtomicLong.FromPtr(Ptr<long>(sysWords + 8)).Load(MemoryOrder.Acquire))
+    }
+}
+
+// The pool of threads for blocking calls made where it is not (`Pool`), on any thread (U35): published by a compare-exchange on
 // the word at 8 of `sysWords`, since a `static` has no address an atomic view can take (R13), as the runtime of Windows publishes
 // its pool, so that of two threads whose first jobs make a pool at once, one pool stands and the thread that lost gives back its
-// page and closes its `eventfd`, each thread then setting `pool` to the page the word holds (issue 780). 0, or the failure of the
+// page and closes its `eventfd`, each thread then reading the page the word holds (issue 780). 0, or the failure of the
 // memory, of `eventfd`, made with `EFD_CLOEXEC | EFD_NONBLOCK` (526336), or of `pthread_atfork`, which drops the pool in the child
 // of a `fork` (`Forked`), -12 where the start mapped no `sysWords`. Two threads that meet before `forkHeld` is set each register
 // `Forked`, which then runs twice in a child and finds no pool the second time.
 long PoolMade() {
     raw {
-        if pool != null {
-            return 0
-        }
-
         if sysWords == null {
             return -12
         }
@@ -3672,7 +3680,6 @@ long PoolMade() {
         AtomicLong word = AtomicLong.FromPtr(Ptr<long>(sysWords + 8))
         long standing = word.Load(MemoryOrder.Acquire)
         if standing != 0 {
-            pool = Ptr<byte>(standing)
             return 0
         }
 
@@ -3701,11 +3708,10 @@ long PoolMade() {
 
         *Ptr<int>(made + 160) = event
         match word.CompareExchange(0, long(made), MemoryOrder.AcqRel, MemoryOrder.Acquire) {
-            long stored => pool = made
+            long stored => {}
             NotExchanged<long> missed => {
                 close(event)
                 Release(made, 4096)
-                pool = Ptr<byte>(missed.Value)
             }
         }
     }
@@ -3722,7 +3728,7 @@ pub long PoolEvent() {
     }
 
     raw {
-        return long(*Ptr<int>(pool + 160))
+        return long(*Ptr<int>(Pool() + 160))
     }
 }
 
@@ -3730,11 +3736,12 @@ pub long PoolEvent() {
 // the child of a `fork` before its first job (`Forked`), where a descriptor of the child can take the number the parent's had.
 pub long PoolHeld() {
     raw {
-        if pool == null {
+        byte* at = Pool()
+        if at == null {
             return -1
         }
 
-        return long(*Ptr<int>(pool + 160))
+        return long(*Ptr<int>(at + 160))
     }
 }
 
@@ -3742,7 +3749,7 @@ pub long PoolHeld() {
 // which the scheduler sets where it arms it and `PoolDone` clears at its event: its address, after `PoolEvent` made the pool.
 pub int* PoolFlag() {
     raw {
-        return Ptr<int>(pool + 192)
+        return Ptr<int>(Pool() + 192)
     }
 }
 
@@ -3760,7 +3767,7 @@ pub long Submit(byte* job) {
 
     mut bool start = false
     raw {
-        byte* at = pool
+        byte* at = Pool()
         pthread_mutex_lock(Ptr<void>(at))
         *Ptr<byte*>(job) = null
         if *Ptr<byte*>(at + 128) == null {
@@ -3800,7 +3807,7 @@ pub long Submit(byte* job) {
 // where the scheduler ends the process (the same comment's Q2, (a)).
 long Started(byte* job) {
     raw {
-        byte* at = pool
+        byte* at = Pool()
         byte* own = Memory(4096)
         if own != null {
             *Ptr<byte*>(own) = at
@@ -4048,7 +4055,7 @@ long Closing(byte* at, long fd) {
 long Behind(byte* job) {
     mut long took = -1
     raw {
-        byte* at = pool
+        byte* at = Pool()
         if AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
             return -1
         }
@@ -4114,7 +4121,7 @@ long Behind(byte* job) {
 // 7643843071, 118)*.
 void CutListed(byte* job) {
     raw {
-        byte* at = pool
+        byte* at = Pool()
         pthread_mutex_lock(Ptr<void>(at))
         long fd = *Ptr<long>(job + 40)
         mut byte* before = null
@@ -4235,7 +4242,7 @@ void Unlisted(byte* at, byte* job) {
 bool CutBefore(int fd) {
     mut bool found = false
     raw {
-        byte* at = pool
+        byte* at = Pool()
         if fd < 0 || at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
             return false
         }
@@ -4262,7 +4269,7 @@ bool CutBefore(int fd) {
 bool CutDropped(int fd) {
     mut bool held = false
     raw {
-        byte* at = pool
+        byte* at = Pool()
         if fd < 0 || at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
             return false
         }
@@ -4296,7 +4303,7 @@ bool CutDropped(int fd) {
 pub byte* PoolDone() {
     mut byte* done = null
     raw {
-        byte* at = pool
+        byte* at = Pool()
         if at == null {
             return null
         }
@@ -4494,7 +4501,7 @@ pub void JobDropped(byte* job) {
             freeaddrinfo(Ptr<void>(*Ptr<long>(job + 208)))
         }
 
-        byte* at = pool
+        byte* at = Pool()
         if (kind == 1 || kind == 2) && at != null {
             pthread_mutex_lock(Ptr<void>(at))
             bool listed = (*Ptr<int>(job + 72) & 2) != 0
@@ -5814,7 +5821,7 @@ long ChildReaped(byte* job) {
     mut long result = -10
     raw {
         int pid = *Ptr<int>(job + 96)
-        byte* at = pool
+        byte* at = Pool()
         pthread_mutex_lock(Ptr<void>(at))
         bool cut = *Ptr<int>(job + 88) != 0
         if !cut {
@@ -5851,7 +5858,7 @@ long ChildReaped(byte* job) {
 // runs no drain *(assumed: the build's reading, from the reading of issue 39, comment 7643843071, 120)*.
 void ChildCut(byte* job, int pid, long* reaped) {
     raw {
-        byte* at = pool
+        byte* at = Pool()
         pthread_mutex_lock(Ptr<void>(at))
         int claim = *Ptr<int>(job + 88)
         if claim == 0 {

@@ -585,6 +585,86 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_write_a_deadline_cut_lands_in_its_own_file_and_not_in_one_made_after_its_code_ended()
+    {
+        // S10, U38 (issue 772; the owner, 2026-12-13, issue 39, comment 7675992810, "Close waits, as Rust"): a write on the pool of
+        // threads for blocking calls that a deadline cut runs on after the code that made it ended, and a descriptor that code held is
+        // let go of while the write runs or waits in the pool, the handle staying open to the write's end (`CutDropped`, `JobEnded`), so
+        // that the write lands in its own file and in no file made after it, whose handle could take the number. A runtime whose pool's
+        // thread sleeps a second before each call it makes (`JobRun` on Linux, `JobMade` on Windows): the file made in the block of an
+        // `attempt` is written under `within 100ms`, the cut ends the block's child, and the top-level code makes another file and
+        // holds it open past the write's end, both files read after it. In this build the crash a cut raises leaves the files of the
+        // code it ends open, a defect against the close at the last count (S5, section 12; issue 799), so that the write's file is not
+        // let go of while the write runs; where that crash lets go of it, the case holds the close that waits for the cut call. Built
+        // on every system against each runtime, and run on the host's
+        const string text = """
+            string Text(string path) {
+                bytes = File.ReadAll(path) else {
+                    IoError e => return "{e.Kind}"
+                }
+
+                text = string.FromUtf8(bytes) else {
+                    InvalidUtf8 => "?"
+                }
+
+                return text
+            }
+
+            void | IoError Late() {
+                f = File.Create("own.txt")
+                within 100ms {
+                    f.Write("late".Bytes)
+                }
+            }
+
+            void | IoError Other() {
+                g = File.Create("other.txt")
+                g.Write("other".Bytes)
+                Environment.Sleep(2s)
+                g.Close()
+            }
+
+            v = attempt {
+                Late() else {
+                    IoError e => print(e)
+                }
+
+                return 0
+            } else {
+                Crashed c => -1
+            }
+
+            Other() else {
+                IoError e => print(e)
+            }
+
+            print("cut {v}")
+            print("own {Text("own.txt")}")
+            print("other {Text("other.txt")}")
+            """;
+        (Target, (string, string, string)[])[] slow =
+        [
+            (Target.Linux, [("runtime/linux/linux.kz", "void JobRun(byte* job) {\n    mut long result = -22\n    raw {\n",
+                "void JobRun(byte* job) {\n    mut long result = -22\n    raw {\n        poll(null, 0, 1000)\n")]),
+            (Target.Windows, [("runtime/windows/windows.kz", "    mut long result = -87\n    raw {\n        long kind = *Ptr<long>(job + 8)\n",
+                "    mut long result = -87\n    raw {\n        SleepEx(1000, 0)\n        long kind = *Ptr<long>(job + 8)\n")]),
+        ];
+        foreach (var (target, edits) in slow)
+        {
+            var compilation = Compile(text, ListTests.EditedFor(target, edits));
+            Assert.True(compilation.Program is not null, $"{target}: " + string.Join("; ", compilation.Diagnostics.Sorted));
+            if (Builder.HostTarget != target)
+            {
+                continue;
+            }
+
+            var run = Toolchain.Run(toolchain.Build(compilation.Program, "file-cut-own"));
+            Assert.Equal(["cut -1", "own late", "other other"], run.Output);
+            Assert.Equal(0, run.Code);
+        }
+    }
+
+    [Fact]
     public void A_write_after_a_write_a_deadline_cut_lands_after_it_in_a_build_for_windows()
     {
         // S10, S11, U38 (issue 39, comment 7638651835, "Wait for the cut call (Recommended)"; issue 775, comment 7649781445): in a build
@@ -2372,6 +2452,23 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var expected = !File.Exists("/proc/net/if_inet6") ? "Other 97"
             : File.ReadAllText("/proc/sys/net/ipv6/bindv6only").Trim() == "0" ? "connected" : "ConnectionRefused 111";
         Ran(text, "socket-dual-stack", [expected]);
+    }
+
+    [Fact]
+    public void A_build_for_windows_binds_a_listener_with_no_IPV6_V6ONLY_so_that_one_on_the_wildcard_of_ipv6_takes_ipv6_alone()
+    {
+        // S9 (section 12; the owner, 2026-12-13, issue 39, comment 7674428053, Q1 of the reading of pull request 800's round, "IPv6
+        // only, as Rust (Recommended)"): the runtime of Windows binds a listener with no `setsockopt` of `IPV6_V6ONLY` (the option 27 at
+        // the level `IPPROTO_IPV6`, 41), so that a listener on `[::]` takes IPv6 alone there, Windows's default, as Rust 1.82's
+        // `TcpListener::bind` leaves the option; read in the IR of a build for Windows, whose function that binds (`Attempt`) calls
+        // `bind` and `listen`, the control
+        var socket = Compile("match TcpListener.Bind(\"[::]:0\") {\n    TcpListener => print(\"bound\")\n    IoError e => print(e)\n}\n", Builder.CheckRuntime(Target.Windows));
+        Assert.True(socket.Program is not null, string.Join("; ", socket.Diagnostics.Sorted));
+        var ir = socket.Program.Ir.ReplaceLineEndings("\n");
+        var attempt = SysBody(ir, "Attempt");
+        Assert.Contains("call i32 @bind(", attempt, StringComparison.Ordinal);
+        Assert.Contains("call i32 @listen(", attempt, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"@setsockopt\([^\n)]*\bi32 27\b", ir);
     }
 
     [Fact]

@@ -1198,7 +1198,7 @@ pub void ManyWaiter(extern "C" (int*, int, long, byte*) => int wait) {
 }
 
 // The pool of threads for blocking calls of the process (issue 661; section 12, the owner, 2026-10-30, "Readiness I/O, as Tokio";
-// S10), as `runtime/linux/`'s `pool` keeps it, a page made at the first job (`PoolMade`), its address at 8 of `sysWords`: at 0 its
+// S10), as `runtime/linux/`'s `Pool` keeps it, a page made at the first job (`PoolMade`), its address at 8 of `sysWords`: at 0 its
 // lock, a slim reader/writer lock, and at 64 its condition variable, each zeroed as the system's initializers are; at 128 and 136
 // the first and the last job queued; at 144 and 176 the first and the last job done; at 152 the count of idle threads, at 156 the
 // count of threads, at 160 the event that a job done signals (`EventNew`), at 168 the count of idle threads woken for a job that
@@ -1495,17 +1495,62 @@ long JobMade(byte* job) {
 
 // A job of the pool `at` whose end a call after it can wait for, a read's or a write's (`JobMade`), marked ended under the pool's
 // lock, 1 at 72, and the calls that wait for an end woken (`Behind`), before the job leaves the thread of the pool, after which the
-// scheduler can give it back, as `runtime/linux/`'s `JobEnded` marks it.
+// scheduler can give it back, as `runtime/linux/`'s `JobEnded` marks it. A cut call whose descriptor was closed while it ran or
+// waited in the queue, 16 at 72, closes the handle where it is the last such call on it to end (`CutDropped`, `Closing`), once the
+// lock is let go, its failure dropped as the last call out drops the failure of a close (S10; the owner, 2026-12-13, issue 39,
+// comment 7675992810, Q1 of the reading of pull request 802's round, "Close waits, as Rust").
 void JobEnded(byte* at, byte* job) {
     raw {
         long kind = *Ptr<long>(job + 8)
         if kind == 1 || kind == 2 {
             AcquireSRWLockExclusive(Ptr<void>(at))
             *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 1
+            mut long closing = -1
+            if (*Ptr<int>(job + 72) & 16) != 0 {
+                closing = Closing(at, *Ptr<long>(job + 40))
+            }
+
             WakeAllConditionVariable(Ptr<void>(at + 256))
             ReleaseSRWLockExclusive(Ptr<void>(at))
+            if closing >= 0 {
+                CloseHandle(HandleOf(int(closing)))
+            }
         }
     }
+}
+
+// The descriptor `fd`, closed while cut calls on it ran or waited (`CutDropped`), where none of them has not ended: its cut calls
+// taken out of the list of the pool `at`, under its lock, before the handle is closed, so that no call on a descriptor that takes
+// the number waits for them (`Behind`), and the number, to close: -1 where one of them has not ended, as `runtime/linux/`'s
+// `Closing` gives it.
+long Closing(byte* at, long fd) {
+    mut long result = fd
+    raw {
+        mut byte* each = *Ptr<byte*>(at + 200)
+        while each != null && result >= 0 {
+            if *Ptr<long>(each + 40) == fd && (*Ptr<int>(each + 72) & 17) == 16 {
+                result = -1
+            }
+
+            each = *Ptr<byte*>(each + 64)
+        }
+
+        if result < 0 {
+            return result
+        }
+
+        each = *Ptr<byte*>(at + 200)
+        while each != null {
+            byte* following = *Ptr<byte*>(each + 64)
+            if *Ptr<long>(each + 40) == fd {
+                Unlisted(at, each)
+            }
+
+            each = following
+        }
+    }
+
+    return result
 }
 
 // Issue 39, Q-a of comment 7635109698 (the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"), as
@@ -1649,14 +1694,19 @@ bool CutBefore(int fd) {
     return found
 }
 
-// The cut calls on the descriptor `fd` taken out of the list of the pool where it is closed (`CloseFile`), since no call after them
-// on that handle follows and a handle that takes its number after the close is another, and the calls that wait for them woken
-// (`Behind`).
-void CutDropped(int fd) {
+// The cut calls on the descriptor `fd` where it is closed (`CloseFile`): those that ended taken out of the list of the pool, since no
+// call after them on that handle follows, and the calls that wait for them woken (`Behind`); those that have not ended, a call the
+// pool has not started and one that waits behind another among them, marked, 16 at 72, and kept in the list, so that the handle
+// stays the descriptor's to the end of the last of them, which closes it (`JobEnded`), and no call of theirs reaches a handle that
+// took the number, which Windows gives again ("Windows aggressively recycles handles", Microsoft's page of `SafeHandle`), as
+// `runtime/linux/`'s `CutDropped` marks them (issue 772; the owner, 2026-12-13, issue 39, comment 7675992810, Q1 of the reading of
+// pull request 802's round, "Close waits, as Rust"): whether one has not ended, so that the close returns at once.
+bool CutDropped(int fd) {
+    mut bool held = false
     raw {
         byte* at = Pool()
         if fd < 0 || at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
-            return
+            return false
         }
 
         AcquireSRWLockExclusive(Ptr<void>(at))
@@ -1664,7 +1714,12 @@ void CutDropped(int fd) {
         while each != null {
             byte* following = *Ptr<byte*>(each + 64)
             if *Ptr<long>(each + 40) == long(fd) {
-                Unlisted(at, each)
+                if (*Ptr<int>(each + 72) & 1) == 0 {
+                    *Ptr<int>(each + 72) = *Ptr<int>(each + 72) | 16
+                    held = true
+                } else {
+                    Unlisted(at, each)
+                }
             }
 
             each = following
@@ -1673,6 +1728,8 @@ void CutDropped(int fd) {
         WakeAllConditionVariable(Ptr<void>(at + 256))
         ReleaseSRWLockExclusive(Ptr<void>(at))
     }
+
+    return held
 }
 
 // The jobs of the pool of threads for blocking calls done since the last look, in the order they were done, linked at 0, taken out
@@ -2391,13 +2448,18 @@ pub long WriteHandle(int fd, byte* bytes, long count) {
 }
 
 // The file `fd` closed, by `CloseHandle`: 0, or the failure; a socket the runtime made by `closesocket` (`CloseSocket`). The cut calls
-// that stand on the descriptor are taken off first (`CutDropped`), as `runtime/linux/`'s `CloseFile` takes them off.
+// that stand on the descriptor and ended are taken off first (`CutDropped`), as `runtime/linux/`'s `CloseFile` takes them off; where
+// a cut call on it has not ended, the close returns 0 at once and the handle is closed when the last such call ends (`JobEnded`), its
+// failure dropped.
 pub long CloseFile(int fd) {
     if Socketed(fd) {
         return SocketCalled(3, fd, null, 0)
     }
 
-    CutDropped(fd)
+    if CutDropped(fd) {
+        return 0
+    }
+
     mut int done = 0
     raw {
         done = CloseHandle(HandleOf(fd))

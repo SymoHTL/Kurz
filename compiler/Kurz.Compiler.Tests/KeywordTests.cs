@@ -2105,6 +2105,25 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal((1, "", "error: unknown-name at program.kz:16\n"), Failed(program, "keyword-declares-zero-enum"));
     }
 
+    [Fact]
+    public void A_read_of_a_name_not_made_so_far_inside_an_attempt_gives_it_a_crash_of_the_kind_UnknownName()
+    {
+        // J17, U30 (the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round; the reading of
+        // pull request 798's round, entries 21 and 24): the stop at run time of a read of a name not made so far is raised as an
+        // exception of the run-time table is, so that an `attempt` around it gives `Crashed`, whose `Reason` is a `RuntimeError` of the
+        // kind `UnknownName` (std's `RuntimeErrorOf`), and the making code goes on to the names after it, where the standard library
+        // threw for an id it did not name and ended the process; the control, the same `attempt` around an index past a list's end,
+        // gives the kind `IndexOutOfRange`
+        const string shapes = "int Compute() => 5\n\ninterface Shape {\n    int Area()\n}\n\nclass Sq : Shape {\n    pub int Area() => last\n}\n\n"
+            + "int Measure(Shape s) => s.Area()\n\nint Code(RuntimeKind kind) {\n    if kind == RuntimeKind.UnknownName {\n        return -2\n    }\n\n"
+            + "    if kind == RuntimeKind.IndexOutOfRange {\n        return -3\n    }\n\n    return -1\n}\n\n";
+        const string safe = "int Safe() {\n    v = attempt {\n        return Measure(Sq())\n    } else {\n        Crashed c => Code(c.Reason.Kind)\n    }\n\n    return v\n}\n\n";
+        const string names = "table through from Safe()\ntable last from Compute()\n\nprint(\"{through} {last}\")\n";
+        Assert.Equal(["-2 5"], Printed(shapes + safe + Table + names, "keyword-declares-attempt-unmade"));
+        var index = safe.Replace("return Measure(Sq())", "xs = [1]\n        return xs[xs.Count]", StringComparison.Ordinal);
+        Assert.Equal(["-3 5"], Printed(shapes + index + Table + names, "keyword-declares-attempt-index"));
+    }
+
     /// <summary>A program that builds and fails at run time: its exit code, what it printed and its error.</summary>
     private (int Code, string Output, string Error) Failed(string program, string name)
     {

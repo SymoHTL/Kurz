@@ -15467,11 +15467,12 @@ long RegexTimes(long a, long b) {
 // The kinds of the runtime's own errors: one for each run-time error of the reference's chapter 12, in the order of its table, but
 // `thrown`, which is a `throw` of the program and not the runtime's (design record, section 5, assumed there), and after them
 // `invalid-argument` (S13), which the chapter names outside its table and an actor's read of the command line raises (assumed: its
-// place after the table's, which the order of the table does not give).
+// place after the table's, which the order of the table does not give), and `unknown-name`, the stop at run time of a read of a name
+// a use's code has not made so far (J17), whose id stands among the compile errors (assumed: its place after `invalid-argument`).
 pub enum RuntimeKind {
     Overflow, DivideByZero, IndexOutOfRange, ReversedRangeAtRunTime, InvalidOrderingAtRunTime, StackOverflow, PrintFailed, AllocationFailed, NotCharBoundary,
     RandomFailed, Deadlock, CalleeCrashed, ActorGone, RestartLimit, CallTimeout, CpuLacksSet, SettingsUnpublished, CheckFailed, InvalidInput,
-    AdvanceNegative, RetryCount, EveryInterval, ContractFailed, InvalidArgument
+    AdvanceNegative, RetryCount, EveryInterval, ContractFailed, InvalidArgument, UnknownName
 }
 
 // The runtime's own error, the one `data` type of the runtime's errors that is a member of every `Reason` (design record, section 5):
@@ -15490,9 +15491,9 @@ pub data Crashed<R>(R Reason, Place Place, string Chain)
 
 // The runtime's error of a crash that the block of `on crash` reads in its child's `Reason` (section 5): its
 // kind by the id its error line names, the first word of `id`, as the rows of the reference's run-time table
-// name them, and `invalid-argument`, which the chapter names outside its table, and the text below that
-// line, `detail`, empty where it has none. An id neither names is a defect of the runtime, which ends the
-// block with a `throw`.
+// name them, `invalid-argument`, which the chapter names outside its table, and `unknown-name`, the stop at
+// run time of a read of a name not made so far (J17), and the text below that line, `detail`, empty where it
+// has none. An id none of them names is a defect of the runtime, which ends the block with a `throw`.
 pub RuntimeError RuntimeErrorOf(string id, string detail) {
     mut string word = id
     space = id.IndexOf(" ")
@@ -15525,6 +15526,7 @@ pub RuntimeError RuntimeErrorOf(string id, string detail) {
         "every-interval" => RuntimeKind.EveryInterval
         "contract-failed" => RuntimeKind.ContractFailed
         "invalid-argument" => RuntimeKind.InvalidArgument
+        "unknown-name" => RuntimeKind.UnknownName
         else => throw "the runtime raised `{word}`, which no row of the run-time table names"
     }
 
