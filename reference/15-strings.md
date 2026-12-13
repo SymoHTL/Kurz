@@ -2043,21 +2043,28 @@ print(tb.EnsureCapacity(n - 1))
 `s = "{s}{piece}"`, an assignment to a variable, a `mut` parameter among them, of an interpolation whose
 first part is a hole of that variable and which has a part after it *(assumed, §12: the form of an
 append, which the answer names by no syntax)*, writes the parts after the first into the block the
-variable holds, after its bytes, where no other value holds that block, as Rust's `String::push_str`
-writes into its buffer (§12, the owner, 2026-12-11, "Grow in place" and then "Both", issue 764, comment
-7631531410, with `TextBuilder` (X15)); where the block has no room for them, it grows to the larger of
-twice its room and what the parts need, as a list's block grows (M9) *(assumed, §12: the default of Q1
+variable holds, after its bytes, where no other value holds that block and the variable still holds it
+once the parts are made, a part after the first that changes the variable through a `mut` parameter's
+instance having given the read a count of its own (M7), as Rust's `String::push_str` writes into its
+buffer (§12, the owner, 2026-12-11, "Grow in place", issue 763, comment 7630313591, and then "Both",
+issue 764, comment 7631531410, with `TextBuilder` (X15)); where the block has no room for them, it grows
+to the larger of twice its room and the count of the string's bytes after the append, as a list's block
+grows (M9) *(assumed, §12: the default of Q1
 of comment 7666880466)*. So a loop of such appends takes time in proportion to the text it builds,
 where a new string at each append copies the whole text each time. The cost is a test of the block's
 count at each such append, and memory: a string that grew keeps the room of its block while the block
 lives, up to about twice its text *(assumed, §12: the default of Q2 of comment 7666880466)*.
 
-What a program sees does not change (M3): the variable holds the text the interpolation makes, and every
+What a program reads of its strings does not change (M3), but for the address a `raw` block reads through
+`s.Pointer`, which an append that fits the room of the block keeps (R15, `strings/append-in-place.kz`):
+the variable holds the text the interpolation makes, and every
 part is made first, in the order written, so that `s = "{s}{s}"` doubles the text. Every other value that
 holds the block keeps its text: where a variable, a field, an item, a key of a map, a lambda's capture,
 `s.Bytes` or the string a builder's `ToString()` gave (X15) holds it too, the block is left as it is and
 the append makes a block of its own for the text alone, as every other interpolation makes one (L6); so
-does the first append to a literal or to the empty string, which hold no block (T15). The growth is the
+does the first append to a literal or to the empty string, which hold no block (T15); a block made so has
+the room of its text, no more, so that the first append to it grows it *(assumed, §12: the default of Q3 of
+comment 7666880466)*. The growth is the
 one of a list's block and of a `TextBuilder`'s, at least 8 bytes *(assumed, §12: the default of Q1 of
 comment 7666880466)*; a part after the first that holds the variable's bytes, `s = "{s}{s}"`, makes the
 text in a block of its own, since a growth could free the bytes it reads *(assumed, §12: a reading of the
@@ -2073,7 +2080,10 @@ largest `int`, so it raises no error at the limit that a growth to the exact siz
 
 An append to a field of an instance or to an item of a list, `box.Text = "{box.Text}x"`, makes a block of
 its own at every append, as built, where no other value holds the field's block too: a limit of the build
-(§12, the owner, 2026-12-13, comment 7671177721, Q6 of comment 7666880466, "Local + mut param").
+(§12, the owner, 2026-12-13, comment 7671177721, Q6 of comment 7666880466, "Local + mut param"). An append
+to a `mut` parameter writes in place whatever its caller passed, a `mut` field of the instance named alone
+in its method and a path of `data` fields among them (M7), since the callee reads the parameter alone
+*(assumed, §12: the reading of Q6's "a `mut` parameter")*.
 
 Case: [strings/append.kz](../corpus/strings/append.kz)
 ```kurz
@@ -2090,7 +2100,7 @@ t = "{t}b"
 print(t)
 t = "{t}c"
 print(t)
-// every part is made before the block grows: the text doubles
+// the second part holds the bytes of `t`: every part is made first, the text is made in a block of its own, and it doubles
 t = "{t}{t}"
 print(t)
 // and a part that reads the variable in a call reads its text before the append

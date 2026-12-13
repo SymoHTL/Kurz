@@ -20,7 +20,7 @@ t = "{t}b"
 print(t)
 t = "{t}c"
 print(t)
-// every part is made before the block grows: the text doubles
+// the second part holds the bytes of `t`: every part is made first, the text is made in a block of its own, and it doubles
 t = "{t}{t}"
 print(t)
 // and a part that reads the variable in a call reads its text before the append
