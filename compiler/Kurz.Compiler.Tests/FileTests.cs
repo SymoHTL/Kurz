@@ -387,7 +387,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // before its byte, and `print` writes on the thread that runs every actor. A runtime that made the read on that thread would
         // answer the call of `Tick` only after the byte came, past the bound of 500 milliseconds the program reads on its clock. No
         // case can give a program an input that comes late, so a test of the suite runs it behind the shell's pipe. A build for
-        // Windows says `not supported` at the first call the runtime of Windows does not give, the read of standard input (S11)
+        // Windows is held to build and not run, as `StdinTests.Ran` holds a test whose input only the shell of Linux makes (S11, S22)
         const string text = """
             string Text(Bytes bytes) {
                 text = string.FromUtf8(bytes) else {
@@ -424,9 +424,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         if (Builder.HostTarget == Target.Windows)
         {
-            var refused = Compile(text, toolchain.Runtime);
-            Assert.Null(refused.Program);
-            Assert.Equal(Emitter.StdinNotOnWindows, Assert.Single(refused.Diagnostics.Items).Message);
+            var built = Compile(text, toolchain.Runtime);
+            Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
             return;
         }
 
@@ -3019,8 +3018,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_build_for_windows_lays_out_the_cases_of_files_and_of_sockets()
     {
         // S11 (comments 7649781445 and 7659105967): read on every system from the runtime of Windows, the cases of the corpus that a build
-        // for Windows says `not supported` to and a build for Linux builds are said it at standard input or at a program run alone, at
-        // least the 31 of the run's lists of them (`RunTests`), and at no call on a socket; the cases whose program reaches a call on a file there are at least the 30 of files and directories that run there and
+        // for Windows says `not supported` to and a build for Linux builds are said it at a program run alone, at least the 29 of the
+        // run's list of them (`RunTests`), and at no call on a socket or on standard input; the cases whose program reaches a call on a file there are at least the 30 of files and directories that run there and
         // the 9 that print a number of Linux and run on Linux alone (their `system:` line), and those whose program opens a socket there
         // at least the 72 cases of sockets
         var windows = Builder.CheckRuntime(Target.Windows);
@@ -3054,8 +3053,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
         }
 
-        Assert.True(refused.Count >= 31, $"only {refused.Count} cases are refused in a build for Windows, of the 31 of standard input and of a program run");
-        Assert.All(messages, message => Assert.True(message is Emitter.StdinNotOnWindows or Emitter.CommandNotOnWindows, message));
+        Assert.True(refused.Count >= 29, $"only {refused.Count} cases are refused in a build for Windows, of the 29 of a program run");
+        Assert.All(messages, message => Assert.True(message is Emitter.CommandNotOnWindows, message));
         Assert.True(files >= 39, $"only {files} cases reach a call on a file in a build for Windows");
         Assert.True(sockets >= 72, $"only {sockets} cases open a socket in a build for Windows");
     }

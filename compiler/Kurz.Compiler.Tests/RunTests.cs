@@ -366,8 +366,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// </summary>
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
-    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>), the reads of standard input and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1070 : 1133;
+    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>) and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1072 : 1133;
 
     /// <summary>The cases that call a function of Linux's C library through <c>extern "C"</c> (R16), which no library of Windows holds: built and run on Linux alone, the link of a build for Windows refusing the name. Each entry names the functions the link refuses.</summary>
     internal static readonly string[] LinuxCCases =
@@ -392,9 +392,6 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// <summary>Whether the case is one of <see cref="LinuxCCases"/> on Windows, which the runner neither builds nor runs there.</summary>
     private static bool NotBuiltHere(string relativePath) => OperatingSystem.IsWindows() && LinuxCCases.Contains(relativePath);
 
-    /// <summary>The cases of standard input that expect a run, which a build for Windows says <c>not supported</c> to (S11, S22).</summary>
-    private static readonly string[] StdinCases = ["system/stdin-empty.kz", "system/stdin-lines.kz"];
-
     /// <summary>
     /// The cases of running a program that expect a run, which a build for Windows says <c>not supported</c> to (S11, S17 to S21).
     /// </summary>
@@ -415,8 +412,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         ["values/text-more.kz"] = "`s.Chars` as a list (T15)",
         ["strings/text-builder-chars.kz"] = "`tb.Chars` as a list (T15, X15)",
         ["outcomes/throw-in-text-of-instantiation.kz"] = "a generic data type in a relation of inheritance, `Sub<Loud>` (D6, T19)",
-    }.Concat(OperatingSystem.IsWindows() ? StdinCases.Select(c => KeyValuePair.Create(c, Emitter.StdinNotOnWindows)) : [])
-        .Concat(OperatingSystem.IsWindows() ? CommandCases.Select(c => KeyValuePair.Create(c, Emitter.CommandNotOnWindows)) : []).ToDictionary(StringComparer.Ordinal);
+    }.Concat(OperatingSystem.IsWindows() ? CommandCases.Select(c => KeyValuePair.Create(c, Emitter.CommandNotOnWindows)) : []).ToDictionary(StringComparer.Ordinal);
 
     /// <summary>
     /// Whether the case whose header is <paramref name="header"/> is built and not run on this machine: its <c>system:</c> line names a

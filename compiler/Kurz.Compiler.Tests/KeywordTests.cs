@@ -1880,15 +1880,15 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void A_build_for_windows_says_not_supported_at_the_use_whose_lambda_entry_writes_a_response_that_reads_standard_input()
+    public void A_build_for_windows_says_not_supported_at_the_use_whose_lambda_entry_writes_a_response_that_runs_a_program()
     {
         // J12, S11, W8: the function of a lambda entry is queued with the line of the use that added it, as any queued function carries
         // the line that queued it, so that a refusal inside it names that use, the one line the program's use stands on alone; the
-        // response's write reads standard input first in the library the build is given (`HttpResponseTests.ReadingStdin`), since a
-        // write to a socket builds for Windows (comment 7659105967); the control: the build for Linux
+        // response's write runs a program first in the library the build is given (`HttpResponseTests.RunningProgram`), since a
+        // write to a socket and a read of standard input build for Windows (comment 7659105967); the control: the build for Linux
         const string program = "print(1)\n\nkeyword reply into replies {\n    (TcpStream s) => {\n        HttpResponse.Text(200, \"hi\").Write(s) else {\n"
             + "            IoError e => print(e)\n        }\n    }\n}\n\nList<(TcpStream) => void> replies\n\nprint(2)\nreply\n\nprint(replies.Count)\n";
-        var refused = Builder.Compile(SourceText.FromString("program.kz", program), Granted, HttpResponseTests.ReadingStdin.Value, testBuild: true);
+        var refused = Builder.Compile(SourceText.FromString("program.kz", program), Granted, HttpResponseTests.RunningProgram.Value, testBuild: true);
         Assert.Null(refused.Program);
         var diagnostic = Assert.Single(refused.Diagnostics.Items);
         Assert.Equal((true, 14), (diagnostic.IsNotSupported, diagnostic.Line));
