@@ -130,7 +130,11 @@ caller closed is `/dev/null` from the start, into which a `print` writes and suc
 system fails with error 9, a descriptor 1 open for reading alone, counts as written whole, as Rust's
 `Stdout` reads it, and where `/dev/null` can be neither opened nor taken again by `dup` the process ends by
 `abort`, with no report, as Rust's *(decided, §12: the owner, 2026-11-11, "0, 1, 2 as Rust" and "Success,
-as Rust"; assumed there: Linux alone, and the end by `abort`)*.
+as Rust"; assumed there: Linux alone, and the end by `abort`)*. In a build for Windows no standard handle is
+opened again: a file the program opens takes a handle of its own, never standard output's or standard
+error's, so that a `print` and an `eprint` never write into it, and a write the system refuses, to a
+standard handle the caller did not give among them, raises `print-failed` (§12, assumed there: Linux
+alone).
 
 No case: every case that expects output shows it, and no case can make a write of standard output
 fail, which `print-failed` needs.
@@ -241,7 +245,7 @@ that no case names, the zero of an enum that numbers no case 0, shows its number
 `((Mode)0).ToString()` gives "0" (§4, the owner, 2026-12-12, issue 791, comment 7659754588, "Its number,
 as C# (Recommended)"); no program of this build reads such a value, since a name read before the code
 that gives it its value, which would hold it, ends the code that reads it with `unknown-name` (J17)
-*(assumed, §9: Q1 of the reading of pull request 792's round, at its default; the owner's answer is open)*. A `data`
+(§9, the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round, "unknown-name crash"). A `data`
 value without fields (D8) shows the name of its type. Null shows `null`. A `double` shows the
 shortest digits that read back as the same number: `0.5`, and `0.30000000000000004` for
 `0.1 + 0.2`.

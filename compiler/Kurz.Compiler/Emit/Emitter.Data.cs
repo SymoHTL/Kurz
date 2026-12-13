@@ -734,8 +734,8 @@ public sealed partial class Emitter
             }
 
             // a value no case names: `From` makes none (D18), and a name read before the code that makes it ends that read with
-            // `unknown-name` (J17; assumed: Q1 of the reading of pull request 792's round, at its default; the owner's answer is
-            // open), so that no program of this build reaches it, and its text is its number, as C#'s `((Mode)0).ToString()` gives
+            // `unknown-name` (J17; the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's
+            // round), so that no program of this build reaches it, and its text is its number, as C#'s `((Mode)0).ToString()` gives
             // "0" (section 4, the owner, 2026-12-12, issue 791, comment 7659754588, "Its number, as C# (Recommended)")
             fn.Block(other);
             fn.Return($"%kz.str {TextOf(EnumNumber("%a0", type), Types.Int, 0)}");

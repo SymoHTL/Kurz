@@ -1,5 +1,6 @@
 // expect: output
 // | -1 -1, 0 descriptor more
+// system: linux
 // rules: S5, U46
 
 // Two files, each opened by a statement of a `parallel` block, whose heap the heap of the code around the block takes over at

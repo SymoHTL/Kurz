@@ -817,7 +817,7 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_close_of_a_file_whose_cut_call_still_runs_returns_at_once_and_the_last_such_call_to_end_closes_its_number()
     {
-        // S10, U38 (issue 772; assumed: Q3 of the reading of pull request 792's round, at its default; the owner's answer is open): a
+        // S10, U38 (issue 772; the owner, 2026-12-13, issue 39, comment 7671176767, Q3 of the reading of pull request 792's round): a
         // close of a descriptor on which a cut call of the pool of blocking calls still runs marks those calls, 16 at 72, keeps them in
         // the list of cut calls and returns 0 before its own `close` (`CloseFile`, `CutDropped`), and a cut call that ended is taken out
         // of the list (`Unlisted`); a call's end, 1 at 72, reads the mark and, where no call on the descriptor runs, `(flags & 17) == 16`

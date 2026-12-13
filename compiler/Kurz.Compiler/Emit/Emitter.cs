@@ -90,7 +90,7 @@ public sealed partial class Emitter
     private Unit unit;
 
     // S11, W1: the line of the program's statement whose call led to the function being emitted, 0 where none did, so that a function of
-    // the standard library that reaches a call on a file or a socket is `not supported` in a build for Windows at the program's call
+    // the standard library that reaches a call on a socket is `not supported` in a build for Windows at the program's call
     private int origin;
     private IrFunction fn = null!;
 
@@ -438,8 +438,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// J17: the mark of each name a use's code makes, 0 before that code stores the name's value and 1 after it, which a read of the name
-    /// in a function or an actor tests (<see cref="MadeOrRaise"/>) (assumed: Q1 of the reading of pull request 792's round, at its
-    /// default; the owner's answer is open).
+    /// in a function or an actor tests (<see cref="MadeOrRaise"/>) (the owner, 2026-12-13, issue 39, comment 7671176767,
+    /// Q1 of the reading of pull request 792's round).
     /// </summary>
     private readonly Dictionary<DeclaredNameSymbol, string> declaredMarks = new(ReferenceEqualityComparer.Instance);
 
@@ -473,8 +473,8 @@ public sealed partial class Emitter
     /// J17: a read of a name a use's code makes, in a function or an actor, ends the code that reads it with <c>unknown-name</c> at the
     /// read's line where the use's code has not stored the name's value so far, a read in a function that a call the build does not
     /// follow reaches, through a lambda's value or an interface's method, among them (the cost of Q-b, "Build-time refusal", pull request
-    /// 747, comment 7543424866, "no answer for a call through a lambda or an interface") (assumed: Q1 of the reading of pull request
-    /// 792's round, at its default; the owner's answer is open). The mark is loaded with acquire after its store with release
+    /// 747, comment 7543424866, "no answer for a call through a lambda or an interface") (the owner, 2026-12-13, issue 39, comment
+    /// 7671176767, Q1 of the reading of pull request 792's round). The mark is loaded with acquire after its store with release
     /// (<see cref="EmitMaking"/>), so that a read that finds it set reads the value on any thread; the top-level code reads none, since
     /// it runs after every use's code.
     /// </summary>
@@ -633,7 +633,7 @@ public sealed partial class Emitter
         }
         catch (UnsupportedException e) when (unit.Runtime && origin > 0 && e.Construct is NotOnWindows)
         {
-            // S11, W1: a function of the standard library that reaches a call on a file or a socket, `HttpRequest.Read` among them, is
+            // S11, W1: a function of the standard library that reaches a call on a socket, `HttpRequest.Read` among them, is
             // `not supported` in a build for Windows at the program's statement that called it
             throw Unsupported(origin, e.Construct);
         }

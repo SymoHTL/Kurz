@@ -1684,8 +1684,8 @@ public sealed partial class Checker
     /// time at each use (the owner, 2026-12-03, issue 39, comment 7372015498, B2, "Entry-value at use"), the use's two mistakes, each at its
     /// line, as comment 7348389166 reports both (the owner's instruction, issue 39, comment 7543506745, for Q11 of the product pass of
     /// comment 7631800525), and beside <c>syntax</c> where none of that loop's breaks gives a value, the text a use as a statement gets,
-    /// since the use uses the entry, the loop's value (Q11 of comment 7394845821, "`syntax` at each use whose value is used") *(assumed:
-    /// Q2 of the reading of pull request 792's round, at its default; the owner's answer is open)*.
+    /// since the use uses the entry, the loop's value (Q11 of comment 7394845821, "`syntax` at each use whose value is used") (the owner,
+    /// 2026-12-13, issue 39, comment 7671176767, Q2 of the reading of pull request 792's round).
     /// </summary>
     private Typed CheckKeywordExpression(KeywordExpression k, KurzType? expected, bool keepCases, IReadOnlyList<KurzType>? given)
     {

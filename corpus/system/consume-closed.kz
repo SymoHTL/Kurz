@@ -1,6 +1,7 @@
 // expect: output
 // | other (os error 9): consume-closed.txt
 // | 3
+// system: linux
 // rules: S24, S5
 
 // a `Close` through one holder while the buffer holds the file's 3 bytes: through the other holder, a `Consume` of 5, past the bytes

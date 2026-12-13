@@ -4257,8 +4257,8 @@ bool CutBefore(int fd) {
 // call after them on that handle follows, and the calls that wait for them woken (`Behind`); those that still run, a call the pool
 // has not started among them, marked, 16 at 72, and kept in the list, so that the number stays the descriptor's to the end of the
 // last of them, which closes it (`JobEnded`), and no call of theirs reaches a descriptor that took the number (issue 772), as Tokio's
-// `File` keeps its file open in the operation in flight (assumed: Q3 of the reading of pull request 792's round, at its default; the
-// owner's answer is open): whether one still runs, so that the close returns at once.
+// `File` keeps its file open in the operation in flight (the owner, 2026-12-13, issue 39, comment 7671176767, Q3 of the reading of
+// pull request 792's round): whether one still runs, so that the close returns at once.
 bool CutDropped(int fd) {
     mut bool held = false
     raw {

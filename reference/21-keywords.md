@@ -1728,7 +1728,7 @@ comment 7537849984)*. A use as an expression of a keyword whose `loop` gives val
 issue 39, comment 7631800525, taken at its default by the owner's instruction of 2026-12-09, issue 39, comment
 7543506745)*, and one
 whose `loop` gives no value at its breaks is `keyword-entry` beside `syntax`, each at the line of the use, the
-use's two mistakes, as comment 7348389166 reports both *(assumed, §9: Q2 of the reading of pull request 792's round, at its default; the owner's answer is open)*.
+use's two mistakes, as comment 7348389166 reports both (§9, the owner, 2026-12-13, issue 39, comment 7671176767, Q2 of the reading of pull request 792's round, "Both errors").
 
 Case: [keywords/into-list.kz](../corpus/keywords/into-list.kz)
 ```kurz
@@ -3140,7 +3140,7 @@ read at the use, whether or not the call reaches it at run time (§9, the owner,
 747, comment 7543424866, Q-b, "Build-time refusal", and issue 39, comment 7543506745), the cost the answer names; a call
 through a lambda's value or an interface's method is not followed, and such a read ends the code that reads it with
 `unknown-name` at the read's line, at run time *(assumed, §9: the id, `unknown-name`, and the line, the use's, the
-build's; the read through a call not followed, Q1 of the reading of pull request 792's round, at its default; the owner's answer is open)*. `move` of a declared name is `move-reachable` with a text of
+build's)* (§9, the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round, "unknown-name crash", for the read through a call not followed). `move` of a declared name is `move-reachable` with a text of
 J17's own that names the declaring use and its line (§9, Q62).
 
 A name that a function, a type, a top-level variable, an actor or another use takes, whichever line

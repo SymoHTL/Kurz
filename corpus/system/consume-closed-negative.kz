@@ -1,5 +1,6 @@
-// expect: throws index-out-of-range at 19
+// expect: throws index-out-of-range at 20
 // | other (os error 9): consume-closed-negative.txt
+// system: linux
 // rules: S24, S5
 
 // a `Close` through one holder while the buffer holds the file's 3 bytes: through the other holder, a `Consume` of 0 gets the closed

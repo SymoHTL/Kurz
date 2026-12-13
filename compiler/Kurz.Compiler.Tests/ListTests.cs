@@ -6273,19 +6273,16 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(BuildAndRun(where, fenced, "list-where-fenced"), 0, ["166670"], "");
         // a call on a handle reads its target before its arguments (D11), and the read of a field of a class instance, by its path or
         // by its name in a method (K7), takes a count held to the statement's end, so that an argument that gives the field another
-        // file lets go of none the call uses: each read reads the file the field held when the call began, and the write writes it (S5);
-        // a call on a file is `not supported` in a build for Windows (S11)
-        if (Builder.HostTarget != Target.Windows)
-        {
-            Ran(BuildAndRun(HandleTarget, fenced, "handle-target-fenced"), 0, ["2", "3", "0", "3", "2", "0"], "");
-            // the free of a heap reads the handles of its list before it frees a block of the heap, and the last count of a handle takes
-            // it off that list before it frees its block, so that no walk of the list reads a freed handle (S5, issue 799)
-            var walk = BuildAndRunOne(HandleWalk, fenced, "handle-walk-fenced");
-            var (walkCrashed, walkOthers) = ActorTests.Logged(walk.Error);
-            Assert.Equal(4, walkCrashed.Count);
-            Assert.All(walkCrashed, c => Assert.EndsWith(" crashed: index-out-of-range at program.kz:4", c, StringComparison.Ordinal));
-            Ran((walk.Code, walk.Output, walkOthers), 0, ["-2 -1 0 -1 0", "0 descriptors more", "2"], "");
-        }
+        // file lets go of none the call uses: each read reads the file the field held when the call began, and the write writes it (S5)
+        Ran(BuildAndRun(HandleTarget, fenced, "handle-target-fenced"), 0, ["2", "3", "0", "3", "2", "0"], "");
+        // the free of a heap reads the handles of its list before it frees a block of the heap, and the last count of a handle takes
+        // it off that list before it frees its block, so that no walk of the list reads a freed handle (S5, issue 799); Windows has no
+        // `/proc/self/fd` to count, so that there the program counts nothing and holds the walks alone
+        var walk = BuildAndRunOne(Builder.HostTarget == Target.Linux ? HandleWalk : HandleWalk.Replace("Directory.List(\"/proc/self/fd\").Count", "0", StringComparison.Ordinal), fenced, "handle-walk-fenced");
+        var (walkCrashed, walkOthers) = ActorTests.Logged(walk.Error);
+        Assert.Equal(4, walkCrashed.Count);
+        Assert.All(walkCrashed, c => Assert.EndsWith(" crashed: index-out-of-range at program.kz:4", c, StringComparison.Ordinal));
+        Ran((walk.Code, walk.Output, walkOthers), 0, ["-2 -1 0 -1 0", "0 descriptors more", "2"], "");
 
         // `cmd = cmd.Arg(s).Arg(Take(mut s))`, a chain appended in place (S17), whose second argument gives `s` another block while
         // the first argument still holds the one it read: the read is counted for the statement (`Emitter.EmitCommandInPlace`), so the

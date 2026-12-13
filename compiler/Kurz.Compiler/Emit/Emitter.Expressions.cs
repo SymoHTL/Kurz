@@ -59,8 +59,8 @@ public sealed partial class Emitter
         {
             // J17: a name a use at the top level declares holds a constant, which each read gives, or the value the code that made it put
             // in its global before the top-level code (Q60), a read in a function or an actor before that code put it ending with
-            // `unknown-name` at its line (assumed: Q1 of the reading of pull request 792's round, at its default; the owner's answer is
-            // open)
+            // `unknown-name` at its line (the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's
+            // round)
             if (declaredName.Value is { } held)
             {
                 return Constant(held, type, e.Line);

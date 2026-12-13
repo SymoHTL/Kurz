@@ -3,6 +3,7 @@
 // | file true, crash false: 0, 0 descriptor more
 // | file false, crash true: -1, 0 descriptor more
 // | file true, crash true: -1, 0 descriptor more
+// system: linux
 // rules: S5, U46
 
 // Issue 799's program: a `File` that the code of an `attempt` holds when it crashes, which no value lets go of, closes where the
