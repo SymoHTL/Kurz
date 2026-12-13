@@ -3073,8 +3073,15 @@ long Ready(int fd, int events, int option) {
 // Up to `count` bytes of the socket `fd` read to `bytes` by `WSARecv`, at most the largest `int`, as Rust's `recv` takes them: their
 // count, 0 at the end of the stream, and 0 where the socket was shut down for reading (`WSAESHUTDOWN`, 10058), as Rust's read of a
 // socket on Windows reads it; a read that would block waits in the poller for `EPOLLIN` (1) within the socket's bound (`Ready`) and is
-// made again. The `WSABUF` at 2392 of the page, the count it read at 2408 and its flags at 2412.
+// made again. A `count` of 0 reads nothing and waits for no byte (S3): 0, with no call, as Linux's `read` of 0 bytes of a socket gives
+// 0 at once, where `WSARecv` of 0 bytes on this socket, which does not block, waited for a byte and ran out of its bound (run
+// 49053299994 of `compiler-windows`, `system/read-buffer-zero.kz`). The `WSABUF` at 2392 of the page, the count it read at 2408 and its
+// flags at 2412.
 long SocketRead(int fd, byte* bytes, long count) {
+    if count == 0 {
+        return 0
+    }
+
     mut long chunk = count
     if chunk > 2147483647 {
         chunk = 2147483647
@@ -3117,44 +3124,50 @@ long SocketRead(int fd, byte* bytes, long count) {
     return 0
 }
 
-// The `count` bytes at `bytes` written to the socket `fd` by `WSASend`, called again with the rest where it took a part, each call
-// taking at most the largest `int`: `count`, the bytes written before a call that took none, or the failure of the call that failed; a
-// write that would block waits in the poller for `EPOLLOUT` (4) within the socket's bound for its writes (`Ready`) and is made again.
+// One call of `WSASend` on the socket `fd` with at most 65536 of the `count` bytes at `bytes`: the count it took, or the code it fails
+// with negated, -10035 (`WSAEWOULDBLOCK`) where the socket's buffers hold no more, -8 where the page is refused. A call takes no more
+// than such a piece, since Winsock takes a whole send into buffers that hold less than their size, past that size (Microsoft's note on
+// the design of sends over TCP with Winsock, not checked at source): a write of 32 MiB to a peer that read none of it was taken by one
+// call at once, so that no call waited and the bound of the write held nothing (run 49053299994 of `compiler-windows`,
+// `http/serve-timeouts.kz`), where Linux's `write` takes what its buffers hold and a call after it waits; Winsock then holds at most
+// one piece past its size. The `WSABUF` at 2392 of the page and the count it took at 2408.
+long SocketSent(int fd, byte* bytes, long count) {
+    mut long chunk = count
+    if chunk > 65536 {
+        chunk = 65536
+    }
+
+    raw {
+        byte* page = Held()
+        if page == null {
+            return -8
+        }
+
+        *Ptr<uint>(page + 2392) = uint(chunk)
+        *Ptr<byte*>(page + 2400) = bytes
+        *Ptr<uint>(page + 2408) = 0
+        if WSASend(long(fd), page + 2392, 1, Ptr<uint>(page + 2408), 0, null, null) == 0 {
+            return long(*Ptr<uint>(page + 2408))
+        }
+
+        return -long(WSAGetLastError())
+    }
+}
+
+// The `count` bytes at `bytes` written to the socket `fd` a piece at a time (`SocketSent`), called again with the rest where it took a
+// part: `count`, the bytes written before a call that took none, or the failure of the call that failed; a write that would block waits
+// in the poller for `EPOLLOUT` (4) within the socket's bound for its writes (`Ready`) and is made again.
 long SocketWrite(int fd, byte* bytes, long count) {
     mut long done = 0
     while done < count {
-        mut long chunk = count - done
-        if chunk > 2147483647 {
-            chunk = 2147483647
-        }
-
-        mut long written = -1
-        mut int code = 0
-        raw {
-            byte* page = Held()
-            if page == null {
-                return -8
-            }
-
-            *Ptr<uint>(page + 2392) = uint(chunk)
-            *Ptr<byte*>(page + 2400) = bytes + done
-            *Ptr<uint>(page + 2408) = 0
-            if WSASend(long(fd), page + 2392, 1, Ptr<uint>(page + 2408), 0, null, null) == 0 {
-                written = long(*Ptr<uint>(page + 2408))
-            } else {
-                code = WSAGetLastError()
-            }
-        }
-
-        if written < 0 {
-            if code != 10035 {
-                return -long(code)
-            }
-
+        long written = SocketSent(fd, bytes + done, count - done)
+        if written == -10035 {
             long waited = Ready(fd, 4, 21)
             if waited < 0 {
                 return waited
             }
+        } else if written < 0 {
+            return written
         } else if written == 0 {
             return done
         } else {
@@ -3255,7 +3268,7 @@ pub long ShutdownWrite(int fd) {
 }
 
 // The `count` bytes at `bytes` written to the socket `fd` within `nanoseconds` for the whole write, as `runtime/linux/`'s `WriteWithin`
-// writes them: `SO_SNDTIMEO` set to what remains of that bound before each call (`SocketWrite`), -4100 where nothing remains, and the
+// writes them: `SO_SNDTIMEO` set to what remains of that bound before each call (`SocketSent`), -4100 where nothing remains, and the
 // stream's default bound set again before it returns (S9).
 pub long WriteWithin(int fd, byte* bytes, long count, long nanoseconds) {
     long done = WrittenWithin(fd, bytes, count, nanoseconds)
@@ -3267,7 +3280,9 @@ pub long WriteWithin(int fd, byte* bytes, long count, long nanoseconds) {
     return done
 }
 
-// The write of `WriteWithin`, which leaves `SO_SNDTIMEO` at the last remainder it set.
+// The write of `WriteWithin`, which leaves `SO_SNDTIMEO` at the last remainder it set: one piece a call (`SocketSent`), the wait of a
+// call that would block (`Ready`) held to what remains, set before that call, as `runtime/linux/`'s sets it before each `write`, so
+// that the pieces of one write wait no longer than its bound.
 long WrittenWithin(int fd, byte* bytes, long count, long nanoseconds) {
     long deadline = Deadline(nanoseconds)
     mut long done = 0
@@ -3282,16 +3297,19 @@ long WrittenWithin(int fd, byte* bytes, long count, long nanoseconds) {
             return set
         }
 
-        long written = SocketWrite(fd, bytes + done, count - done)
-        if written < 0 {
+        long written = SocketSent(fd, bytes + done, count - done)
+        if written == -10035 {
+            long waited = Ready(fd, 4, 21)
+            if waited < 0 {
+                return waited
+            }
+        } else if written < 0 {
             return written
-        }
-
-        if written == 0 {
+        } else if written == 0 {
             return done
+        } else {
+            done = done + written
         }
-
-        done = done + written
     }
 
     return done

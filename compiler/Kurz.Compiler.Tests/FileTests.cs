@@ -3027,6 +3027,57 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.DoesNotContain("@NtDeviceIoControlFile(", linux.Program.Ir, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_build_for_windows_reads_no_byte_for_a_max_of_0_and_writes_a_socket_a_piece_a_call_within_what_remains()
+    {
+        // S3, S9, W10 on Windows (run 49053299994 of `compiler-windows`): a read of a socket for a `max` of 0 gives 0 before any call of
+        // `WSARecv`, which waited for a byte there (`system/read-buffer-zero.kz`); a write hands `WSASend` at most 65536 bytes a call,
+        // since Winsock took a write of 32 MiB whole and its bound held nothing (`http/serve-timeouts.kz`); and a write held to a bound
+        // sets what remains of it before each such call, as the build for Linux sets it before each `write`, so that its pieces wait no
+        // longer than the bound; the build for Linux reaches none of it
+        const string text = """
+            void | IoError | HttpError Run() {
+                l = TcpListener.Bind("127.0.0.1:0")
+                s = TcpStream.Connect("127.0.0.1:{l.Port}")
+                mut into = Bytes()
+                s.Read(mut into, 0)
+                a = l.Accept()
+                HttpServer.ServeConnection(a, (HttpRequest r) => HttpResponse.Text(200, ""))
+            }
+
+            Run() else {
+                IoError e => print(e)
+                HttpError e => print(e.Detail)
+            }
+            """;
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        var ir = built.Program.Ir.ReplaceLineEndings("\n");
+        static int At(string body, string pattern) => System.Text.RegularExpressions.Regex.Match(body, pattern) is { Success: true } m ? m.Index : -1;
+
+        var read = SysBody(ir, "SocketRead");
+        var zero = At(read, @"icmp eq i64 %[\w.]+, 0\b");
+        Assert.True(zero >= 0 && zero < read.IndexOf("@WSARecv(", StringComparison.Ordinal), read);
+        var sent = SysBody(ir, "SocketSent");
+        Assert.Matches(@"icmp sgt i64 %[\w.]+, 65536\b", sent);
+        Assert.Contains("@WSASend(", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("2147483647", sent, StringComparison.Ordinal);
+        foreach (var caller in new[] { "SocketWrite", "WrittenWithin" })
+        {
+            var body = SysBody(ir, caller);
+            Assert.True(At(body, @"rt\.sys\.SocketSent\b") >= 0, body);
+            Assert.DoesNotContain("@WSASend(", body, StringComparison.Ordinal);
+        }
+
+        var within = SysBody(ir, "WrittenWithin");
+        Assert.True(At(within, @"rt\.sys\.SocketWrite\b") < 0, within);
+        var set = At(within, @"rt\.sys\.SetTimeout\b");
+        Assert.True(set >= 0 && set < At(within, @"rt\.sys\.SocketSent\b"), within);
+        var linux = Compile(text, Builder.CheckRuntime(Target.Linux)); // the positive control
+        Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
+        Assert.DoesNotContain("SocketSent", linux.Program.Ir, StringComparison.Ordinal);
+    }
+
     /// <summary>The body of the function <paramref name="function"/> of the runtime's <c>sys</c> in <paramref name="ir"/>.</summary>
     private static string SysBody(string ir, string function)
     {

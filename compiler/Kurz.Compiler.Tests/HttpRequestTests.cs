@@ -8,8 +8,8 @@ namespace Kurz.Compiler.Tests;
 /// <summary>
 /// The decisions of the server's reader of requests (W5, W6; design record, section 12) that no corpus case pins: the status the
 /// server answers each refusal with, which a program does not see, read through a function an edited std/ adds, with every limit of
-/// <c>HttpLimits()</c> at its edge as Kestrel counts it; and a build for Windows, whose runtime gives no socket, says
-/// <c>not supported</c> at the line of the program whose call reaches the socket through std/, where its author can act; and no
+/// <c>HttpLimits()</c> at its edge as Kestrel counts it; and a build for Windows, which lays out a program whose call reaches the
+/// socket through std/; and no
 /// form of <c>Read</c> that takes limits, which a case that expects a run cannot show beside its run.
 /// </summary>
 public sealed class HttpRequestTests(Toolchain toolchain) : IClassFixture<Toolchain>

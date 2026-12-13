@@ -12,8 +12,8 @@ namespace Kurz.Compiler.Tests;
 /// The decisions of the server's loop (W9; design record, section 12) that no corpus case pins: the text of the <c>Date</c> it writes,
 /// which a case cannot hold since it is the time of the run, read through a function an edited std/ adds and held to .NET's
 /// <c>"r"</c> form of the same second; a handler that throws, which ends the program at the throw, where a corpus case would name
-/// the rules of the throw and not the server's; and a build for Windows, whose runtime gives no socket, says <c>not supported</c> at
-/// the line of the program that calls <c>Serve</c> or <c>ServeConnection</c>; and the time a write of a response is given (W10), and
+/// the rules of the throw and not the server's; and a build for Windows, which lays out a program that calls <c>Serve</c> or
+/// <c>ServeConnection</c>; and the time a write of a response is given (W10), and
 /// each write of a streamed response, a write over 64 KiB given its own length at the rate, and the time its end takes (W11), which need a client beside the server's loop, a second thread
 /// no corpus case has; and the end of a chunked file's body, which goes out in the write of its last piece, where the bytes are the
 /// same either way and only the time of a client that sends each request after the whole response tells them apart; and the reads of

@@ -769,7 +769,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         }
 
         // a case listed with the text of its loop is a `throws deadlock` case of U63 or U64 the run runs, where the build
-        // builds it: a build for Windows says `not supported` to a case of sockets (S11)
+        // builds it (`NotEmitted`)
         Assert.NotEmpty(LoopTexts);
         foreach (var (relativePath, _) in LoopTexts)
         {
