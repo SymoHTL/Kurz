@@ -489,9 +489,9 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     public void A_case_runs_with_no_KURZ_LOG_of_the_environment_the_suite_runs_in()
     {
         // the corpus's runner takes the variable away (`Toolchain.Run`), so that a case with a log call runs at P3's default level; a
-        // program another suite starts meanwhile inherits the variable, which only a program with a log call reads, and this suite's take
-        // it away; a program's line at `Debug`, which `Trace` turns on and the default leaves off, shows the variable on every system,
-        // Windows among them, which has no `/usr/bin/env`
+        // program another suite starts meanwhile inherits the variable, which a program with a log call or a `spawn` reads (U24), and
+        // this suite's take it away; a program's line at `Debug`, which `Trace` turns on and the default leaves off, shows the variable on
+        // every system, Windows among them, which has no `/usr/bin/env`
         var compilation = Builder.Compile(SourceText.FromString("program.kz", "Log.Debug(\"x\")\n"), [], toolchain.Runtime, testBuild: true);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "log-suite-variable");

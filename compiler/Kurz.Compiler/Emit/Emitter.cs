@@ -225,6 +225,9 @@ public sealed partial class Emitter
             var global = $"@\"d.{unit.Prefix}.{symbol.Name}\"";
             module.Global($"{global} = internal global {Ir(symbol.Type)} {Zero(symbol.Type)}");
             declaredGlobals[symbol] = global;
+            var mark = $"@\"d.{unit.Prefix}.{symbol.Name}.made\"";
+            module.Global($"{mark} = internal global i8 0");
+            declaredMarks[symbol] = mark;
         }
 
         DeclareCaches(); // J16: the global of each cache's number, before any code that reads it
@@ -433,6 +436,13 @@ public sealed partial class Emitter
     /// <summary>J17, Q60: the global of each name a use's code makes, which that code writes once before the top-level code.</summary>
     private readonly Dictionary<DeclaredNameSymbol, string> declaredGlobals = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>
+    /// J17: the mark of each name a use's code makes, 0 before that code stores the name's value and 1 after it, which a read of the name
+    /// in a function or an actor tests (<see cref="MadeOrRaise"/>) (the owner, 2026-12-13, issue 39, comment 7671176767,
+    /// Q1 of the reading of pull request 792's round).
+    /// </summary>
+    private readonly Dictionary<DeclaredNameSymbol, string> declaredMarks = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>J17: the code of each use that makes its names, in the order of the uses (<see cref="EmitMaking"/>).</summary>
     private void EmitMakings()
     {
@@ -455,8 +465,30 @@ public sealed partial class Emitter
         {
             var ir = Ir(symbol.Type);
             fn.Emit($"store {ir} {fn.Value($"load {ir}, ptr {Place(variable, use.Line)}")}, ptr {declaredGlobals[symbol]}");
+            fn.Emit($"store atomic i8 1, ptr {declaredMarks[symbol]} release, align 1");
         }
     });
+
+    /// <summary>
+    /// J17: a read of a name a use's code makes, in a function or an actor, ends the code that reads it with <c>unknown-name</c> at the
+    /// read's line where the use's code has not stored the name's value so far, a read in a function that a call the build does not
+    /// follow reaches, through a lambda's value or an interface's method, among them (the cost of Q-b, "Build-time refusal", pull request
+    /// 747, comment 7543424866, "no answer for a call through a lambda or an interface") (the owner, 2026-12-13, issue 39, comment
+    /// 7671176767, Q1 of the reading of pull request 792's round). The mark is loaded with acquire after its store with release
+    /// (<see cref="EmitMaking"/>), so that a read that finds it set reads the value on any thread; the top-level code reads none, since
+    /// it runs after every use's code.
+    /// </summary>
+    private void MadeOrRaise(DeclaredNameSymbol name, int line)
+    {
+        var made = fn.Value($"load atomic i8, ptr {declaredMarks[name]} acquire, align 1");
+        var unmade = fn.Value($"icmp eq i8 {made}, 0");
+        var fail = fn.Label("unmade");
+        var go = fn.Label("made");
+        fn.CondBranch(unmade, fail, go);
+        fn.Block(fail);
+        Raise(ErrorIds.UnknownName, line);
+        fn.Block(go);
+    }
 
     /// <summary>R13: state outside a function is a global of the module, its constant initial value its initializer; <c>thread static</c> is the target's thread-local storage.</summary>
     private void DefineStatic(VariableDeclaration v)

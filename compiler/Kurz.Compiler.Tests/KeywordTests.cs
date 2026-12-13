@@ -1788,8 +1788,9 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // an expression of a keyword with `into` whose template ends in a `loop` whose breaks give values is `keyword-entry` beside
         // `keyword-entry-value`, each at its line (B2, comment 7372015498, "Entry-value at use", and comment 7348389166, "Both, each at its
         // line", by the instruction of comment 7543506745 for Q11 of the product pass of comment 7631800525), and one whose `loop` gives no
-        // value at its breaks, a `loop` inside it whose breaks give values among them, is `keyword-entry` alone (E1; assumed: the build's
-        // reading)
+        // value at its breaks, a `loop` inside it whose breaks give values among them, is `keyword-entry` beside `syntax`, each at the line
+        // of the use, the use's two mistakes, as comment 7348389166 reports both (the owner, 2026-12-13, issue 39,
+        // comment 7671176767, Q2 of the reading of pull request 792's round)
         const string spin = "keyword spin <int n> {\n    loop {\n        print(n)\n        break\n    }\n}\n\n";
         Assert.Equal([("syntax", 8), ("syntax", 9)], Errors(spin + "x = spin 3\ny = spin 4\nprint(x)\nprint(y)\n"));
         Assert.Empty(Errors(spin + "spin 3\n"));
@@ -1801,10 +1802,10 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         const string into = "keyword spin <int n> into nums {\n    loop {\n        print(n)\n        break\n    }\n}\n\nList<int> nums\n\n";
         Assert.Equal([("syntax", 10)], Errors(into + "spin 3\n\nprint(nums.Count)\n"));
-        Assert.Equal([("keyword-entry", 10)], Errors(into + "x = spin 3\n\nprint(nums.Count)\n"));
+        Assert.Equal([("keyword-entry", 10), ("syntax", 10)], Errors(into + "x = spin 3\n\nprint(nums.Count)\n"));
         Assert.Empty(Errors(into + "print(nums.Count)\n"));
         Assert.Equal([("keyword-entry", 9), ("keyword-entry-value", 9)], Errors("keyword spin <int n> into nums {\n    loop {\n        break n\n    }\n}\n\nList<int> nums\n\nx = spin 3\n\nprint(nums.Count)\n"));
-        Assert.Equal([("keyword-entry", 13)], Errors("keyword spin <int n> into nums {\n    loop {\n        y = loop {\n            break n\n        }\n        print(y)\n        break\n    }\n}\n\nList<int> nums\n\nx = spin 3\n\nprint(nums.Count)\n"));
+        Assert.Equal([("keyword-entry", 13), ("syntax", 13)], Errors("keyword spin <int n> into nums {\n    loop {\n        y = loop {\n            break n\n        }\n        print(y)\n        break\n    }\n}\n\nList<int> nums\n\nx = spin 3\n\nprint(nums.Count)\n"));
 
         List<(string, int)> Errors(string program) =>
             [.. Compile(program).Diagnostics.Items.Where(d => d.IsError || d.IsNotSupported).Select(d => (d.IsNotSupported ? "not supported" : d.Id, d.Line))];
@@ -2079,25 +2080,38 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // J17, Q-b of pull request 747 ("Build-time refusal", comment 7543424866): the build follows the calls of the making code, and a
         // function it reaches reads a name made by code before the use and a name a constant gives, which a use after it declares; a call
-        // of an interface's method is not followed, and the method it reaches reads the zero of a name not made so far, the cost the answer
-        // names
+        // of an interface's method is not followed, the cost the answer names, and the method it reaches, which reads a name not made so
+        // far, ends the making code with `unknown-name` at that read's line (the owner, 2026-12-13, issue 39, comment 7671176767,
+        // Q1 of the reading of pull request 792's round)
         var program = "int Compute() => 5\n\nint Early() => first\n\nint Fixed() => four\n\ninterface Shape {\n    int Area()\n}\n\n"
             + "class Sq : Shape {\n    pub int Area() => last\n}\n\nint Measure(Shape s) => s.Area()\n\n" + Table
             + "table first from Compute()\ntable second from Early() + Fixed()\ntable four from 4\ntable through from Measure(Sq())\ntable last from Compute()\n\n"
             + "print(\"{first} {second} {four} {through} {last}\")\n";
-        Assert.Equal(["5 9 4 0 5"], Printed(program, "keyword-declares-calls"));
+        var followed = program.Replace("table through from Measure(Sq())\n", "", StringComparison.Ordinal).Replace(" {through}", "", StringComparison.Ordinal);
+        Assert.Equal(["5 9 4 5"], Printed(followed, "keyword-declares-calls"));
+        Assert.Equal((1, "", "error: unknown-name at program.kz:12\n"), Failed(program, "keyword-declares-calls-unmade"));
     }
 
     [Fact]
-    public void A_call_not_followed_reads_the_zero_of_an_enum_that_numbers_no_value_0()
+    public void A_call_not_followed_that_reads_a_name_of_an_enum_not_made_so_far_ends_with_unknown_name_at_the_read()
     {
-        // J17, Q-b of pull request 747 (comment 7543424866): a call of an interface's method is not followed, and the method reads a
-        // name of an enum before the code of its use made it, the zero of its type, for an enum that numbers no value 0 the value
-        // numbered 0, which names no case, its text that of a case, `B` (assumed: the build's reading)
+        // J17, Q-b of pull request 747 (comment 7543424866): a call of an interface's method is not followed, and the method's read of a
+        // name of an enum before the code of its use made it, which would give the zero of its type, for an enum that numbers no value 0
+        // a value no case names, ends the making code with `unknown-name` at that read's line, before any line is printed (the owner,
+        // 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round)
         const string program = "enum Mode {\n    A = 1,\n    B = 2\n}\n\nkeyword modename <name n> from <Mode start> {\n    Mode n = start\n}\n\n"
             + "interface Shape {\n    int Area()\n}\n\nclass Sq : Shape {\n    pub int Area() {\n        print(chosen.Number)\n        print(\"{chosen}\")\n        return 1\n    }\n}\n\n"
             + "int Measure(Shape s) => s.Area()\n\nMode Pick() => Mode.B\n\n" + Table + "table early from Measure(Sq())\nmodename chosen from Pick()\n\nprint(early)\nprint(chosen)\n";
-        Assert.Equal(["0", "B", "1", "B"], Printed(program, "keyword-declares-zero-enum"));
+        Assert.Equal((1, "", "error: unknown-name at program.kz:16\n"), Failed(program, "keyword-declares-zero-enum"));
+    }
+
+    /// <summary>A program that builds and fails at run time: its exit code, what it printed and its error.</summary>
+    private (int Code, string Output, string Error) Failed(string program, string name)
+    {
+        var compilation = Compile(program);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var run = Toolchain.Run(toolchain.Build(compilation.Program, name), "0", "1");
+        return (run.Code, string.Join("\n", run.Output), run.Error);
     }
 
     [Fact]

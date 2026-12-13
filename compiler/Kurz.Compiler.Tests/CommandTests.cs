@@ -919,11 +919,20 @@ public sealed class CommandTests : IDisposable
         Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), one);
 
         // Y11, U35, Q5 (b) of comment 7228411861: a process that may use one core and no `KURZ_THREADS` is a count of 1 too, first in, first
-        // out under the same seed, on Linux, where `taskset` gives the process one core
+        // out under the same seed: on Linux, where `taskset` gives the process one core, and on Windows, where `start /affinity 1` gives its
+        // affinity one processor, which the count there reads (section 6, the owner, 2026-12-12, issue 39, comment 7657533495, "Allowed
+        // cores + CPU limit (Recommended)", against the processors of the group that `GetSystemInfo` counts); the CPU limit of a job, which
+        // the count of Windows reads too, no test sets
         if (OperatingSystem.IsLinux())
         {
             var core = Processes.Capture("taskset", ["-c", "0", Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
                 new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
+            Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), core);
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            var core = Processes.Capture("cmd.exe", ["/c", "start", "", "/b", "/wait", "/affinity", "1", Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null,
+                TimeSpan.FromMinutes(2), new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
             Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), core);
         }
 

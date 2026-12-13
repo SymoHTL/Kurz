@@ -302,8 +302,11 @@ before the build, and a failed test's line names it; a value that is no `ulong` 
 value>)` and the exit code 1, before the build, and a `--seed` that is the last word gets the usage (Y11).
 A draw the generator refuses gets `error: seed (the system gave no random number)` and the exit code 1,
 before the build (Y11). A count of threads of 1, `KURZ_THREADS` set to 1 or a process that may use one
-core where it is not set, runs the tests' ready actors first in, first out under any seed, on Linux and on
-Windows alike (Y11, U35). `CommandTests` holds each of these.
+core where it is not set, on Windows one whose affinity holds one processor or whose job's CPU limit rounds up
+to one core (U35), runs the tests' ready actors first in, first out under any seed, on Linux and on
+Windows alike (Y11, U35). `CommandTests` holds each of these, the one core through `taskset` on Linux and
+through `start /affinity 1` on Windows, which the `compiler-windows` job runs; no test sets the CPU limit of a
+job.
 
 With `--warnings-as-errors`, which `build`, `run`, `exec` and `test` take once among their options, before the file
 or the text, a lint no mark silences fails the build as an error does: its line is written as an error's,
@@ -2812,12 +2815,15 @@ an activation that moved meanwhile from a call's wait to a sleep or a wait in th
 block (`Onward`); and a main thread whose code
 calls nothing of the runtime takes no end a worker handed it. The process ends with every actor's heap held, freeing none, and the end
 of the process gives the memory back (section 6, comment 7194874125, 2: `EndActors`). A build for
-Windows starts them as a build for Linux does, its `Cores` the processors `GetSystemInfo` counts, each worker waiting on its
+Windows starts them as a build for Linux does, its `Cores` the processors of the process's affinity, capped by its job's CPU
+limit rounded up, as .NET's `Environment.ProcessorCount` counts them (U35; section 6, the owner, 2026-12-12, issue 39, comment
+7657533495, "Allowed cores + CPU limit (Recommended)", against the processors `GetSystemInfo` counts), each worker waiting on its
 completion port (the poller of Windows) and its stack given the guarantee of 0x5000 bytes at its start (`ThreadStart`), and
 `EmitterTests` holds those calls; the `compiler-windows` job runs the corpus there on the cores of its runner, and the cases of
 `CrashPathCases` on four worker threads. The `compiler-arm` job runs the
 suites of the actors' stacks on AArch64, and none of its tests checks the orders of the atomic operations of the worker
-threads; no ThreadSanitizer job checks them, and no run under a CPU quota of a control group checks their count.
+threads; no ThreadSanitizer job checks them, and no run under a CPU quota of a control group or a CPU limit of a job, nor on a
+machine of more than one processor group, checks their count.
 
 Of section 6 the emitter builds, in a program on one thread, the actors of that thread, each message run to its end or to a wait that parks it (Q1 (a), the
 answers of 2026-11-14, issue 519, comment 6880404917), and no case shows
@@ -2829,8 +2835,9 @@ which the owner of a reply reads after its store, hold where no worker thread ru
 (U35): the start of a program built for Linux or for Windows with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
 `KURZ_THREADS` and ends with `threads-variable`
 where U35 refuses its value, `0` among them, and otherwise keeps the count it gives, or the cores the process may use
-where it is not set, counted as Rust 1.90.0's `available_parallelism` counts them, its affinity and the CPU quota of its
-control group on Linux and the processors `GetSystemInfo` counts on Windows (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
+where it is not set, counted on Linux as Rust 1.82.0's `available_parallelism` counts them there, its affinity and the CPU quota of its
+control group, and on Windows as .NET's `Environment.ProcessorCount` counts them there, its affinity and the CPU limit of its
+job, where Rust counts the processors `GetSystemInfo` counts (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
 block where that count is more
 than 1 (`workersAsked`, `WorkersStart`; the paragraph of the worker threads), a program run with `KURZ_THREADS` set to 1 or in a
 process that may use one core, and every test of `kurz test`, running every actor on the main thread, as a case marked

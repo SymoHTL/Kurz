@@ -1,6 +1,6 @@
 ---
 name: a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold
-description: Postmortem of 2026-12-12 - review run 49030419155 of pull request 777 paid 29 passes (9.25 USD), posted its threads and its first part of lows, and ended failed when its own guard refused the note of the second part, because json.dumps had written the quote after a drive's name in a title with a backslash before it, a drive's separator to held(), inside the marker, while public() had passed the title; a post is made public as it is sent, after its joins and cuts, and the marker's JSON writes a colon before an escape and an "@" after one as escapes of their own (issue 797)
+description: Postmortem of 2026-12-12 - review run 49030419155 of pull request 777 paid 29 passes (9.25 USD), posted its threads and its first part of lows, and ended failed when its own guard refused the note of the second part, because json.dumps had written the quote after a drive's name in a title with a backslash before it, a drive's separator to held(), inside the marker, while public() had passed the title; a post is made public after its joins and cuts, and the marker's JSON writes a colon before an escape and an "@" after one as escapes of their own (issue 797)
 metadata:
   type: feedback
 ---
@@ -48,15 +48,17 @@ pieces were joined, cut and encoded. Each of those can make a shape that no piec
 - `render()` makes the joined text of a thread, a plain note and a comment of lows public as one
   text, and puts the marker's line after it: `public()` withholds a match with the rest of its line,
   which would take the marker's `-->` with it.
-- The note of a run that did not complete is made public once it is joined, and a title is cut
-  before it is made public.
+- The note of a run that did not complete is made public once it is joined, and a title is made
+  public whole, cut, and made public again: a cut of the title as written could end inside a
+  credential and post its first part, which no pattern matches (the round of pull request 804).
 - The guard in `post()` is unchanged.
 
 ## How to apply
 
-- A tool that guards what it publishes cleans the same text it checks: the one that is sent, after
-  every join, cut and encoding. Pieces cleaned one by one and a whole checked at the end let the
-  guard refuse a result that was paid for.
+- A tool that guards what it publishes cleans the text it checks after every join and cut, and
+  writes an encoding so that it holds no shape its payload does not, as the point on an encoding
+  says. Pieces cleaned one by one and a whole checked at the end let the guard refuse a result
+  that was paid for; a payload that does hold a shape is still refused, as it should be.
 - An encoding that is part of the posted text, JSON in a marker among them, is text to the guard:
   write it so that it holds no shape its payload does not, and keep a control in which a payload that
   does hold one still meets the guard.

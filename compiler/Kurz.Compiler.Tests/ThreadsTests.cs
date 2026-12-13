@@ -17,7 +17,7 @@ namespace Kurz.Compiler.Tests;
 /// <c>/bin/sh</c> with <c>KURZ_THREADS</c> set or taken away, so the tests that run a program are skipped on Windows, where <c>Ran</c>
 /// gives null and they check nothing, while
 /// the test of the marks of the worker threads' forms, which emits a program for Linux on x86-64 and optimises its IR with clang, running
-/// no program, runs on every host. The waits of a message under the deadline of its chain run with <c>KURZ_THREADS</c> set to 1 and to 4.
+/// no program, runs on every host, and so does the test of a refused value started with no shell, which builds its programs for the host. The waits of a message under the deadline of its chain run with <c>KURZ_THREADS</c> set to 1 and to 4.
 /// </summary>
 public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -271,6 +271,53 @@ public sealed class ThreadsTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("99999999999999999999")] // beyond a `long` too
     public void A_KURZ_THREADS_that_is_no_whole_number_above_0_ends_the_start_with_threads_variable_naming_the_value(string value) =>
         Refused($"export KURZ_THREADS='{value}'; ", $"error: threads-variable ({value})\n");
+
+    [Fact]
+    public void A_refused_KURZ_THREADS_ends_the_start_of_a_program_started_with_no_shell_on_every_system()
+    {
+        // U35 (on Windows, section 6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b): the value is set in the environment the
+        // program is started with and no shell starts it, so that the job `compiler-windows` runs it with a program built for Windows,
+        // which the tests through `/bin/sh` skip; a program with no `spawn` reads no `KURZ_THREADS` and runs
+        foreach (var (text, name, expected) in new[]
+        {
+            ("print(\"start\")\n" + Spawns, "threads-refused-direct", (1, "", "error: threads-variable (x)\n")),
+            ("print(\"start\")\n", "threads-refused-direct-none", (0, "start\n", "")),
+        })
+        {
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var executable = toolchain.Build(compilation.Program, name);
+            var run = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30),
+                new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = "x" });
+            Assert.Equal(expected, run);
+        }
+    }
+
+    [Fact]
+    public void Two_actors_whose_first_messages_read_a_file_at_once_on_worker_threads_make_one_pool_and_every_read_returns()
+    {
+        // S10, U35, issue 780: the pool of threads for blocking calls is made by the first job of the process, here by two actors on worker
+        // threads whose first messages read a file at once, and published by a compare-exchange, the thread that lost giving its pool back,
+        // so that both reads go to the one pool that stands and return; 500 runs of a program built once, on Linux, whose runtime alone
+        // hands a read of a file to the pool
+        if (Builder.HostTarget == Target.Windows)
+        {
+            return;
+        }
+
+        const string text = "actor Reader {\n    pub int Read() {\n        bytes = File.ReadAll(\"pool-race.txt\") else {\n            IoError e => return -1\n        }\n\n"
+            + "        return bytes.Count\n    }\n}\n\na = spawn Reader()\nb = spawn Reader()\nparallel {\n    x = a.Read()\n    y = b.Read()\n}\n\nprint(x + y)\n";
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, "pool-race");
+        var directory = Path.GetDirectoryName(executable)!;
+        File.WriteAllText(Path.Combine(directory, "pool-race.txt"), "abc");
+        for (var run = 0; run < 500; run++)
+        {
+            var ran = Processes.Capture(executable, [], directory, TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = "4" });
+            Assert.True(ran == (0, "6\n", ""), $"run {run}: {ran}");
+        }
+    }
 
     [Fact]
     public void A_KURZ_THREADS_that_is_not_UTF_8_ends_the_start_with_threads_variable_not_unicode() =>
