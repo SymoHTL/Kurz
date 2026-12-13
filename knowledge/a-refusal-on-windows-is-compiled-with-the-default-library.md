@@ -13,7 +13,7 @@ standard library has under the counting allocator alone (`ActorTests.Blocks`), a
 `runtimes: [ActorTests.Blocks.Value]`. `FileTests.Ran` (`compiler/Kurz.Compiler.Tests/FileTests.cs`)
 builds and runs the program with each runtime it is given on Linux; on Windows, whose runtime gives no
 call on a file (S11), it compiles the program once with `toolchain.Runtime`, the default library, and
-holds that compilation to the one diagnostic `Emitter.NotOnWindows`, so the runtimes it is given are
+holds that compilation to the one diagnostic `Emitter.NotOnWindows` (since issue 775, to a program laid out), so the runtimes it is given are
 not read there. The checker refused the name before the emitter reached the call on a file. The
 `gates` run of the same head, 44444912457, which runs the suite on Linux, passed.
 

@@ -781,8 +781,8 @@ time of the last write moved from 1601 to 1970; `FileExists` answers as Rust 1.8
 the system cannot follow existing; `ListDirectory` reads `FindFirstFileW` and `FindNextFileW` and gives -4096 for a name whose
 UTF-16 is no UTF-8. A failure is Windows's code negated (`GetLastError`), -4099 where it gives none, which `ErrorKind` reads by
 the table of Rust 1.82's `decode_error_kind` for Windows and `ErrorCode` gives as it is (S1; the owner, 2026-12-12, issue 775,
-comment 7649853468, Q5); a call on a handle a `Close` marked gives 6, `ERROR_INVALID_HANDLE` (S5). `ShutdownSocket` gives 0,
-since no build for Windows makes a socket.
+comment 7649853468, Q5); a call on a handle a `Close` marked gives 6, `ERROR_INVALID_HANDLE` (S5). `ShutdownSocket` ends both
+directions of a socket, `shutdown` with `SD_BOTH`, ends its waits in the poller (`Hangup`) and gives 0.
 
 The Linux file also gives the command line, the environment and the clocks (S13 to S15, S25), which the
 emitted code calls, and the Windows file gives `Arguments`, `Variable`, `Now` and `MonotonicNow` through the
@@ -1763,7 +1763,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   longer than two reads and a last `\r` with no `\n`; a pull and a read after a close; a close in the block of a loop over its lines, which releases the
   descriptor at once, as `F_GETFD` shows, and the pull after it, the system's error 9; an assignment to the file in the block of a
   loop over its lines; and, in a build for Windows, the calls of kernel32 that a call on a file and a directory reaches, the
-  closed handle's 6, the close at the last count, the table of the codes of Windows, and the refusal at a call on a socket;
+  closed handle's 6, the close at the last count, the table of the codes of Windows, and the calls of Winsock and of its driver
+  that a call on a socket reaches, and no call of Winsock in a program that makes no socket;
 - standard input (S22), in a build for Linux: `Stdin` is a handle of the layout above that the module holds, made with the program
   and never freed or closed, its descriptor 0, its path `<stdin>`, which its `IoError` names, and the one reader that every read of
   the process goes through: `Stdin.Read` reads as a file's `Read` does, `for line in Stdin.Lines()` pulls as a loop over a file's
@@ -1953,7 +1954,16 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   processes wait on gives either one's event to the other; with no poller `PollWait` sleeps the time it was asked for and
   gives no event, so that a child's scheduler waits on its timers. The offset of the event's data is the architecture's
   (`EpollDataAt`): 4 in x86-64's packed `struct epoll_event`, 8 in AArch64's. A thread whose page holds no waiter waits in
-  `poll` (`Blocked`); a build for Windows gives no call on a socket (S11), and its runtime's poller is a completion port per
+  `poll` (`Blocked`); a build for Windows makes its calls on a socket through Winsock, which a call on a handle and `ReadyNow` reach
+  through the function the runtime's first socket stores (`SocketCall`), so that a program that makes no socket links no `ws2_32`
+  (S11), each socket non-blocking (`FIONBIO`), and
+  one that gives `WSAEWOULDBLOCK` waits through `SocketWaited` as on Linux, its registration a one-shot `IOCTL_AFD_POLL` on the
+  socket's base handle made through the thread's own handle of the driver of Winsock, bound to the thread's port (`AfdOf`,
+  `PollSubmit`), cancelled and made again where a wait widens the events (`SocketPoll`, `Cancel`), its packet read as the
+  socket's events in `epoll`'s bits and its state freed at the packet of a socket that closed (`Completed`), as `mio` 1.2.6 polls a
+  socket (section 6; the owner, 2026-12-12, issue 775, comment 7659105967); `select` with no wait answers `ReadyNow`, a bound
+  that passed gives -10060, `WSAETIMEDOUT` (`WaitReady`), and the lookup of a name runs on the thread that calls (`Lookup`;
+  S9, S10, S11). Its runtime's poller is a completion port per
   thread (`Port`), which a thread waits on (`PollWait`) and another wakes by a packet (`EventSignal`), an event being an entry of a
   table of the process with the port that registered it and a count, so that a signal posts one packet where the count was 0
   and an arming posts one where the count stands (`PollAdd`); `EmitterTests` holds its calls of the system;
@@ -2696,8 +2706,7 @@ a value of an interface, and the text of a thrown value of an interface, where a
 implements the interface the value has, whose copies the emitter makes where it first needs them (C4,
 O7, T19), `SizeOf<T>()` of a
 `data` type or a union (R14), a `mut` parameter given anything but a variable, a path of `data` fields from one or a `mut` field named alone in its method, a `mut` parameter given a path of fields from a `mut` field named alone in its method, a `mut` parameter given a path of `data` fields that holds or ends at a `weak` field (the owner, 2026-11-25, issue 646, "Data fields only"), a `mut` parameter given a `weak` field named alone in its method, which the checker types as the strong `T?` its read gives (R3), so that a callee of `mut T?` would write a strong reference into the field's weak place *(assumed, M7)*, each of these with a text that names its form, an item of a list and an entry of a map sharing one text that names both *(assumed, M7)*, and a `mut` parameter of a lambda
-(M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a socket
-in a build for Windows (S11), a vector held in a list, a
+(M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a vector held in a list, a
 map, a field or a union and a lambda that reads a variable of a vector's type, whose places are not
 aligned to it, and on a 64-bit Arm machine a test of a class under `Arm`, whose intrinsics are not
 built (R18), and an `asm`, whose operands the checker reads for x86-64 alone (R11), where a `naked` function, whose
@@ -2706,10 +2715,9 @@ function holds no slot of the `loop` its caller runs (C11), a `break` or a `cont
 guarded block to a loop around the loop the block stands in, which its function does not hold (C12), and a construct of the other chapters the
 checker does not read. The line
 is the one where code first needs the construct or the type, in the words of the part the emitter
-does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a call on a socket that a
-function of `std/` makes is refused at the line of the program's statement whose call reached that function, which the queue of
-functions to emit carries with each function, so that `HttpRequest.Read(s)`, `response.Write(s)` and `HttpServer.ServeConnection(s, handler)` in a build for Windows are
-`not supported` where the program calls them (W5, W8, W9, S11).
+does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a read of standard input or
+a program run that a function of `std/` makes in a build for Windows is refused at the line of the program's statement whose call
+reached that function, which the queue of functions to emit carries with each function (W1, S11).
 The reference counting of section 3 is emitted for lists, strings, maps, the environments of lambdas,
 instances of classes, values of block types and the values that hold them (above), and a plain value and
 a union take no count of their own. Retired by the owner's answer of 2026-11-01 ("Implements section 3"):
@@ -2717,7 +2725,7 @@ the answer of 2026-10-23 ("Accept, documented"), under which the memory of a val
 never given back. The `not supported` of an instance of a class such a value holds gave that as its
 one reason, and it is lifted on 2026-11-01, since the end of a block lets go of every counted field it
 holds *(assumed: a decision of the compiler, which no answer of the owner names)*. The corpus runner
-lists every case the checker reads in full and the emitter does not emit, 3 of the 299 cases that expect a run, and on Windows the cases of sockets besides, with the words the emitter says, and refuses a stale entry; the 37 the
+lists every case the checker reads in full and the emitter does not emit, 3 of the 299 cases that expect a run, and on Windows the cases of standard input and of a program run besides, with the words the emitter says, and refuses a stale entry; the 37 the
 checker says `not supported` to are held by the checker's theory and not built. On Windows it neither builds nor
 runs the cases of `LinuxCCases`, which call a function of Linux's C library through `extern "C"`, whose name the link
 of a build for Windows refuses (R16), each a case that expects a run, declares such a function and is laid out for

@@ -1,6 +1,7 @@
 // expect: output
 // | ConnectionRefused
 // | 111
+// system: linux
 // rules: S9
 
 void | IoError Refused() {

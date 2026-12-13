@@ -743,7 +743,8 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // the key and `EPOLLIN` as the count of bytes, only where the count was 0 and a port stands; an arming stores the thread's port
         // and posts where the count stands, both sequentially consistent, so that of a signal and an arming that meet one posts; a drain
         // sets the count to 0; the wait is `GetQueuedCompletionStatusEx`, not alertable, `WAIT_TIMEOUT` (258) giving 0, each entry's
-        // key at 0 and its count of bytes at 24 of its 32 bytes; the bound in milliseconds rounded up
+        // key at 0 and its count of bytes at 24 of its 32 bytes; the bound in milliseconds rounded up; a descriptor that is no event is a
+        // socket's, which `SocketPoll` polls (the owner, 2026-12-12, issue 775, comment 7659105967, "AFD polls, as Tokio")
         foreach (var (arch, body) in WindowsBodies())
         {
             var made = body("EventNew");
@@ -761,7 +762,7 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Assert.Matches(@"store atomic i64 0, ptr %[\w.]+ seq_cst", body("EventDrain"));
 
             var add = body("PollAdd");
-            InOrder(arch, "PollAdd", add, @"ret i64 -4099\b", @"call i64 @""?rt\.sys\.Port\b", @"store atomic i64 %[\w.]+, ptr %[\w.]+ seq_cst",
+            InOrder(arch, "PollAdd", add, @"call i64 @""?rt\.sys\.SocketPoll\b", @"call i64 @""?rt\.sys\.Port\b", @"store atomic i64 %[\w.]+, ptr %[\w.]+ seq_cst",
                 @"(%[\w.]+) = load atomic i64, ptr %[\w.]+ seq_cst", @"icmp ne i64 %[\w.]+, 0", @"call i32 @PostQueuedCompletionStatus\(ptr %[\w.]+, i32 1, i64 %[\w.]+, ptr null\)");
             InOrder(arch, "Port", body("Port"), @"inttoptr i64 -1 to ptr", @"call ptr @CreateIoCompletionPort\(ptr %[\w.]+, ptr null, i64 0, i32 1\)");
 

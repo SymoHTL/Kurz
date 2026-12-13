@@ -1,6 +1,7 @@
 // expect: output
 // | Other 9 true
 // | shut 1
+// system: linux
 // rules: S10, U17
 
 // `Shut`, a call of the chain, is let in while `Run` waits in the poller on its read, and its `Close` shuts the socket down, whose
