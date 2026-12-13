@@ -2599,7 +2599,8 @@ long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err,
         *Ptr<long>(room + 8) = ChildRoom()
         long programUnits = WideAt(Ptr<byte>(program.Pointer), programBytes, texts)
         *Ptr<ushort>(texts + programUnits * 2) = ushort(0)
-        *Ptr<ushort>(texts + dirAt + WideAt(Ptr<byte>(directory.Pointer), long(directory.Bytes.Count), texts + dirAt) * 2) = ushort(0)
+        long directoryUnits = WideAt(Ptr<byte>(directory.Pointer), long(directory.Bytes.Count), texts + dirAt)
+        *Ptr<ushort>(texts + dirAt + directoryUnits * 2) = ushort(0)
         if changed {
             EnvironmentBlock(texts + envAt, texts + scratchAt, texts + indexAt, block, names, values, sets)
         }
@@ -2610,7 +2611,7 @@ long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err,
 
         // the program looked up, then the command line of a program, or of `cmd.exe` for a script of `cmd`
         mut bool script = false
-        long found = Resolved(texts, programUnits, texts + pathAt, texts + listAt, texts + envAt, changed, texts + nameAt)
+        long found = Resolved(texts, programUnits, texts + pathAt, texts + listAt, texts + envAt, changed, texts + nameAt, texts + dirAt, directoryUnits)
         if found == 1 {
             failure = -2
         } else if found == 2 {
@@ -2998,7 +2999,12 @@ void EnvironmentBlock(byte* at, byte* scratch, byte* index, ushort* block, List<
 
 // The program whose name stands at `name`, `units` units of UTF-16 and a NUL unit, looked up as Rust 1.82's `resolve_exe` looks it
 // up on Windows, its path written at `path`, ended by a NUL unit (section 12, the owner, 2026-12-12, issue 775, comment 7649853468,
-// Q4, "As Rust, hardened"): a name that ends in `/` or `\` is refused; a name that holds a separator is the path, given `.exe` where
+// Q4, "As Rust, hardened"): a name that ends in `/` or `\` is refused; a name that holds a separator is the path, joined after the
+// directory `Dir` names, `directoryUnits` units at `directory`, where that is not empty and the path is relative (`Joined`), as on
+// Linux (S21; section 12, the owner, 2026-12-13, issue 775, comment 7671177079, C1, "From Dir on both"), and 1 where the two do not
+// fit in `path`, as in `Candidate`; a path is relative where it starts neither with a drive, a `:` and a separator nor with two
+// separators, so that a path of a drive with no root, `C:x\y`, and one from the root with no drive, `\x`, are relative, as Rust
+// 1.82's `Path::is_relative` reads them on Windows *(assumed in section 12)*; the path is given `.exe` where
 // it does not end in it and the file with it is there (`GetFileAttributesW`), else as it is, for `CreateProcessW` to find or refuse;
 // a name that holds none is looked for, given `.exe` where it holds no `.`, in the directories of the `PATH` of the environment's
 // block `environment` where a member changed it, then in the directory of the program's own file, the system's directory, the
@@ -3006,7 +3012,7 @@ void EnvironmentBlock(byte* at, byte* scratch, byte* index, ushort* block, List<
 // `PATH` is read with its name in any case, as the system reads it and Rust's `EnvKey` compares it *(assumed in section 12: a
 // reading of the owner's Q2 and Q4 together)*. 0, 1 where no file was found, `NotFound`, or 2 where the name was refused,
 // `InvalidInput`. `list` and `room` hold 32768 and 128 units for the reads.
-long Resolved(byte* name, long units, byte* path, byte* list, byte* environment, bool changed, byte* room) {
+long Resolved(byte* name, long units, byte* path, byte* list, byte* environment, bool changed, byte* room, byte* directory, long directoryUnits) {
     long last = LowerUnit(name, units - 1)
     if last == 47 || last == 92 {
         return 2
@@ -3024,18 +3030,38 @@ long Resolved(byte* name, long units, byte* path, byte* list, byte* environment,
 
     raw {
         if separated {
+            long first = LowerUnit(name, 0)
+            long second = LowerUnit(name, 1)
+            long third = LowerUnit(name, 2)
+            bool rooted = second == 58 && (third == 47 || third == 92)
+            bool shared = (first == 47 || first == 92) && (second == 47 || second == 92)
+            mut long at = 0
+            if directoryUnits > 0 && !rooted && !shared {
+                if directoryUnits + units + 6 > 32768 {
+                    return 1
+                }
+
+                mut long d = 0
+                while d < directoryUnits {
+                    *Ptr<ushort>(path + d * 2) = *Ptr<ushort>(directory + d * 2)
+                    d = d + 1
+                }
+
+                at = Joined(path, directoryUnits)
+            }
+
             mut long k = 0
             while k <= units {
-                *Ptr<ushort>(path + k * 2) = *Ptr<ushort>(name + k * 2)
+                *Ptr<ushort>(path + (at + k) * 2) = *Ptr<ushort>(name + k * 2)
                 k = k + 1
             }
 
             bool exe = units >= 4 && LowerUnit(name, units - 4) == 46 && LowerUnit(name, units - 3) == 101 && LowerUnit(name, units - 2) == 120 && LowerUnit(name, units - 1) == 101
             if !exe {
-                Ascii(path, units, ".exe")
-                *Ptr<ushort>(path + (units + 4) * 2) = ushort(0)
+                Ascii(path, at + units, ".exe")
+                *Ptr<ushort>(path + (at + units + 4) * 2) = ushort(0)
                 if GetFileAttributesW(path) == 4294967295 {
-                    *Ptr<ushort>(path + units * 2) = ushort(0)
+                    *Ptr<ushort>(path + (at + units) * 2) = ushort(0)
                 }
             }
 
@@ -3129,23 +3155,16 @@ bool SearchedIn(byte* list, long count, byte* name, long units, bool dotted, byt
     return false
 }
 
-// The path of the program at `name`, `units` units, in the directory of `size` units at `path`, written there after it, as Rust
-// 1.82's `PathBuf::push` joins them, a `\` between them where the directory ends in no separator and is no drive alone, and `.exe`
-// after the name where `dotted` is false: whether a file is there (`GetFileAttributesW`, as Rust's `program_exists` reads it).
+// The path of the program at `name`, `units` units, in the directory of `size` units at `path`, written there after it (`Joined`),
+// and `.exe` after the name where `dotted` is false: whether a file is there (`GetFileAttributesW`, as Rust's `program_exists` reads
+// it).
 bool Candidate(byte* path, long size, byte* name, long units, bool dotted) {
     if size + units + 6 > 32768 {
         return false
     }
 
-    mut long at = size
-    long last = LowerUnit(path, size - 1)
-    bool drive = size == 2 && last == 58
+    mut long at = Joined(path, size)
     raw {
-        if last != 47 && last != 92 && !drive {
-            *Ptr<ushort>(path + at * 2) = ushort(92)
-            at = at + 1
-        }
-
         mut long k = 0
         while k < units {
             *Ptr<ushort>(path + (at + k) * 2) = *Ptr<ushort>(name + k * 2)
@@ -3160,6 +3179,22 @@ bool Candidate(byte* path, long size, byte* name, long units, bool dotted) {
         *Ptr<ushort>(path + at * 2) = ushort(0)
         return GetFileAttributesW(path) != 4294967295
     }
+}
+
+// The unit at which a name joins the directory of `size` units at `path`, as Rust 1.82's `PathBuf::push` joins them: after a `\`
+// written there where the directory ends in no separator and is no drive alone, else at the directory's end.
+long Joined(byte* path, long size) {
+    long last = LowerUnit(path, size - 1)
+    bool drive = size == 2 && last == 58
+    if last == 47 || last == 92 || drive {
+        return size
+    }
+
+    raw {
+        *Ptr<ushort>(path + size * 2) = ushort(92)
+    }
+
+    return size + 1
 }
 
 // The command line of a program, ended by a NUL unit, at `line`, as Rust 1.82's `make_command_line` writes it on Windows: the
