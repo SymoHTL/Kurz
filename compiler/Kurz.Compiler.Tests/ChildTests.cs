@@ -2001,8 +2001,8 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // is 1, `NotFound`; a name with a separator is the path, given `.exe` where the file with it is there and it does not end in
         // `.exe` in any case; a name that ends in a separator is 2, `InvalidInput`
         const string childPath = $"A=1\0Path={Drive}\\c1;{Drive}\\c2\0\0";
-        var text = ProcessTests.WindowsFunctions("long Resolved(", "bool SearchedIn(", "bool Candidate(", "long Joined(", "long WideAt(", "long LowerUnit(",
-            "long Ascii(", "long UnitsOf(", "bool Utf8(") + WindowsCalls + $$"""
+        var text = ProcessTests.WindowsFunctions("long Resolved(", "bool SearchedIn(", "bool Candidate(", "long Joined(", "long Prefix(", "long WideAt(",
+            "long LowerUnit(", "long Ascii(", "long UnitsOf(", "bool Utf8(") + WindowsCalls + $$"""
             void Find(string name, bool changed, List<ushort> environment) {
                 units = Filled(256, 0)
                 path = Filled(32768, 0)
@@ -2063,20 +2063,24 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void On_windows_a_relative_path_with_a_separator_is_found_from_the_directory_dir_names_as_on_linux()
     {
         // S21 with C1 of comment 7663920712, answered in comment 7671177079 ("From Dir on both"): the runtime of Windows's own `Resolved`,
-        // run on this machine, joins a relative path that holds a separator after the directory `Dir` names, a `\` between them where
-        // the directory ends in no separator and is no drive alone, as `PathBuf::push` joins them; a path of a drive with no root and one
-        // from the root with no drive are relative, as Rust 1.82's `Path::is_relative` reads them; a path rooted at a drive and one that
-        // starts with two separators are left as they are, and so is every path where no `Dir` is set; and a path the join would take
-        // past the 32768 units of the buffer is 1, `NotFound`
+        // run on this machine, joins a path that holds a separator to the directory `Dir` names as Rust 1.82's `PathBuf::push` joins
+        // them: a path with no prefix and no root after the directory, a `\` between them where the directory ends in no separator and
+        // is no drive alone; a path from the root with no prefix after the prefix of the directory, a drive or `\\server\share`, or as it
+        // stands where the directory has none; a path with a prefix, a drive with or without a root or two separators, as it stands,
+        // and so every path where no `Dir` is set; and a path the join would take past the 32768 units of the buffer is 1, `NotFound`
         var output = FoundFrom($$"""
             Find("dir\\x", "work")
             Find("dir/y", "work\\")
             Find("x\\y", "D:")
             Find("\\tools\\x", "work")
+            Find("\\tools\\x", "{{Drive}}\\work")
+            Find("/tools/x", "\\\\host\\share\\work")
             Find("D:x\\y", "work")
+            Find("D:x\\y", "{{Drive}}\\work")
             Find("{{Drive}}\\tools\\Run.EXE", "work")
             Find("{{Drive}}/tools/x", "work")
             Find("\\\\host\\share\\x", "work")
+            Find("\\\\host\\share\\x", "{{Drive}}\\work")
             Find("dir\\x", "")
             mut deep = "d"
             while deep.Bytes.Count < 32768 {
@@ -2091,10 +2095,14 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 @"look work\dir\x.exe", @"dir\x: found work\dir\x",
                 @"look work\dir/y.exe", @"dir/y: found work\dir/y",
                 @"look D:x\y.exe", @"x\y: found D:x\y",
-                @"look work\\tools\x.exe", @"\tools\x: found work\\tools\x",
-                @"look work\D:x\y.exe", @"D:x\y: found work\D:x\y",
+                @"look \tools\x.exe", @"\tools\x: found \tools\x",
+                $@"look {Drive}\tools\x.exe", $@"\tools\x: found {Drive}\tools\x",
+                @"look \\host\share/tools/x.exe", @"/tools/x: found \\host\share/tools/x",
+                @"look D:x\y.exe", @"D:x\y: found D:x\y",
+                @"look D:x\y.exe", @"D:x\y: found D:x\y",
                 $@"{Drive}\tools\Run.EXE: found {Drive}\tools\Run.EXE",
                 $"look {Drive}/tools/x.exe", $"{Drive}/tools/x: found {Drive}/tools/x",
+                @"look \\host\share\x.exe", @"\\host\share\x: found \\host\share\x",
                 @"look \\host\share\x.exe", @"\\host\share\x: found \\host\share\x",
                 @"look dir\x.exe", @"dir\x: found dir\x.exe",
                 @"dir\x: 1",
@@ -2127,8 +2135,8 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// </summary>
     private IReadOnlyList<string> FoundFrom(string finds, string name)
     {
-        var text = ProcessTests.WindowsFunctions("long Resolved(", "bool SearchedIn(", "bool Candidate(", "long Joined(", "long WideAt(", "long LowerUnit(",
-            "long Ascii(", "long UnitsOf(", "bool Utf8(") + WindowsCalls + $$"""
+        var text = ProcessTests.WindowsFunctions("long Resolved(", "bool SearchedIn(", "bool Candidate(", "long Joined(", "long Prefix(", "long WideAt(",
+            "long LowerUnit(", "long Ascii(", "long UnitsOf(", "bool Utf8(") + WindowsCalls + $$"""
             void Find(string name, string dir) {
                 units = Filled(256, 0)
                 directory = Filled(long(dir.Bytes.Count) + 1, 0)

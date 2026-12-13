@@ -5031,7 +5031,7 @@ was given; a program named without a `/` or a `\` is looked for, `.exe` added wh
 `.`, in the directories of the `PATH` the child gets where a member changed the environment, then in the
 directory of the program's own file, the system's directory, the directory of Windows and the directories
 of the program's `PATH`, and never in the working directory; a program named with a separator is that
-path, found from the directory `Dir` names where the path is relative, as on Linux (§12, the owner, 2026-12-13,
+path, found from the directory `Dir` names, as on Linux (§12, the owner, 2026-12-13,
 issue 775, comment 7671177079, C1, "From Dir on both", against the program's working directory, where Rust 1.82
 reads it), and given `.exe` where that file is there; a name that ends in a
 separator is `InvalidInput` with the number 0; and a script of `cmd`, a path that ends in `.bat` or
@@ -5043,9 +5043,9 @@ case, as on Linux (Q2, "With case, as Linux", against Windows's own compare with
 Rust's is, a variable a member set coming before one of the program's whose name differs in case alone,
 so that the child, which reads its variables without case, reads what the command set, and the `PATH`
 of the search is read the same way *(assumed, §12: the order of two names that differ in case alone, the
-`PATH` the search reads, and a path read as relative where it starts neither with a drive, a `:` and a
-separator nor with two separators, so that a path of a drive with no root, `C:x\y`, and one from the root with no
-drive, `\x`, are relative, as Rust 1.82's `Path::is_relative` reads them)*. Each stream the child gets is a pipe the program reads or writes, the
+`PATH` the search reads, and the path found from `Dir` as Rust 1.82's `PathBuf::push` joins them: a path
+with a prefix, a drive, `C:x\y` among them, or two separators, as it stands, and one from the root with no prefix,
+`\x`, on the prefix of `Dir`, or as it stands where `Dir` has none)*. Each stream the child gets is a pipe the program reads or writes, the
 device `\\.\NUL` or the program's own stream, made inheritable for the start, which takes every
 inheritable handle, under a lock of the process, so that two starts at one time hand each child its own
 streams alone. Every kind of these calls' failures is the kind of S1 for the code of Windows (Q5,

@@ -3000,11 +3000,11 @@ void EnvironmentBlock(byte* at, byte* scratch, byte* index, ushort* block, List<
 // The program whose name stands at `name`, `units` units of UTF-16 and a NUL unit, looked up as Rust 1.82's `resolve_exe` looks it
 // up on Windows, its path written at `path`, ended by a NUL unit (section 12, the owner, 2026-12-12, issue 775, comment 7649853468,
 // Q4, "As Rust, hardened"): a name that ends in `/` or `\` is refused; a name that holds a separator is the path, joined after the
-// directory `Dir` names, `directoryUnits` units at `directory`, where that is not empty and the path is relative (`Joined`), as on
-// Linux (S21; section 12, the owner, 2026-12-13, issue 775, comment 7671177079, C1, "From Dir on both"), and 1 where the two do not
-// fit in `path`, as in `Candidate`; a path is relative where it starts neither with a drive, a `:` and a separator nor with two
-// separators, so that a path of a drive with no root, `C:x\y`, and one from the root with no drive, `\x`, are relative, as Rust
-// 1.82's `Path::is_relative` reads them on Windows *(assumed in section 12)*; the path is given `.exe` where
+// directory `Dir` names, `directoryUnits` units at `directory`, where that is not empty, as on Linux (S21; section 12, the owner,
+// 2026-12-13, issue 775, comment 7671177079, C1, "From Dir on both"), as Rust 1.82's `PathBuf::push` joins them *(assumed in
+// section 12)*: a path with a prefix, a drive and its `:` or two separators, stands as it is; a path from the root with no prefix,
+// `\x` or `/x`, takes the prefix of `Dir` (`Prefix`), or stands as it is where `Dir` has none; any other path follows `Dir` and
+// the separator of `Joined`; and 1 where the two do not fit in `path`, as in `Candidate`. The path is given `.exe` where
 // it does not end in it and the file with it is there (`GetFileAttributesW`), else as it is, for `CreateProcessW` to find or refuse;
 // a name that holds none is looked for, given `.exe` where it holds no `.`, in the directories of the `PATH` of the environment's
 // block `environment` where a member changed it, then in the directory of the program's own file, the system's directory, the
@@ -3032,22 +3032,29 @@ long Resolved(byte* name, long units, byte* path, byte* list, byte* environment,
         if separated {
             long first = LowerUnit(name, 0)
             long second = LowerUnit(name, 1)
-            long third = LowerUnit(name, 2)
-            bool rooted = second == 58 && (third == 47 || third == 92)
-            bool shared = (first == 47 || first == 92) && (second == 47 || second == 92)
+            bool rooted = first == 47 || first == 92
+            bool prefixed = second == 58 || (rooted && (second == 47 || second == 92))
             mut long at = 0
-            if directoryUnits > 0 && !rooted && !shared {
-                if directoryUnits + units + 6 > 32768 {
+            if directoryUnits > 0 && !prefixed {
+                mut long kept = directoryUnits
+                if rooted {
+                    kept = Prefix(directory, directoryUnits)
+                }
+
+                if kept + units + 6 > 32768 {
                     return 1
                 }
 
                 mut long d = 0
-                while d < directoryUnits {
+                while d < kept {
                     *Ptr<ushort>(path + d * 2) = *Ptr<ushort>(directory + d * 2)
                     d = d + 1
                 }
 
-                at = Joined(path, directoryUnits)
+                at = kept
+                if !rooted {
+                    at = Joined(path, kept)
+                }
             }
 
             mut long k = 0
@@ -3195,6 +3202,41 @@ long Joined(byte* path, long size) {
     }
 
     return size + 1
+}
+
+// The count of the units of the prefix of the path of `units` units at `path`, as Rust 1.82's `parse_prefix` reads one on Windows:
+// a drive and its `:`, or two separators and the two names after them, as in `\\server\share` and `\\?\C:`; 0 where it has none.
+long Prefix(byte* path, long units) {
+    if units < 2 {
+        return 0
+    }
+
+    long first = LowerUnit(path, 0)
+    long second = LowerUnit(path, 1)
+    if second == 58 {
+        return 2
+    }
+
+    bool doubled = (first == 47 || first == 92) && (second == 47 || second == 92)
+    if !doubled {
+        return 0
+    }
+
+    mut long at = 2
+    mut long names = 0
+    while at < units {
+        long unit = LowerUnit(path, at)
+        if unit == 47 || unit == 92 {
+            names = names + 1
+            if names == 2 {
+                return at
+            }
+        }
+
+        at = at + 1
+    }
+
+    return units
 }
 
 // The command line of a program, ended by a NUL unit, at `line`, as Rust 1.82's `make_command_line` writes it on Windows: the
