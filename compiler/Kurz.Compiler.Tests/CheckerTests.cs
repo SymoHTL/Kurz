@@ -745,6 +745,11 @@ public sealed class CheckerTests
             Assert.Equal([(ErrorIds.MutRequired, 2)], Errors($"tb = TextBuilder()\ntb.{call}\nprint(tb.ToString())"));
         }
 
+        // `tb.Bytes` reads the block and writes nothing into it, on a `mut` builder too (M4, M5), so that the block holds UTF-8 alone,
+        // which `ToString()` shares unchecked
+        Assert.Equal([(ErrorIds.MutRequired, 2)], Errors("mut tb = TextBuilder()\ntb.Bytes.Add(byte(255))\nprint(tb.ToString())"));
+        Assert.Equal([(ErrorIds.AssignImmutable, 2)], Errors("mut tb = TextBuilder()\ntb.Bytes[0] = byte(255)\nprint(tb.ToString())"));
+
         // no index, as a string has none (answer 5, T15), and no `Length`; `Append` gives nothing to chain on (answer 1, V10)
         Assert.Equal([(ErrorIds.StringIndex, 2)], Errors("tb = TextBuilder()\nprint(tb[0])"));
         Assert.Equal([(ErrorIds.StringIndex, 2)], Errors("TextBuilder? tb = null\nprint(tb?[0])"));

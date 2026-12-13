@@ -1565,7 +1565,11 @@ variable, parameter or field (M5), and `Append` gives nothing, as Rust's `push_s
 chained on it (§12, answer 1). `ToString()` gives a string that shares the builder's block, and the
 builder's own write after it copies the block first, so that a build that ends in one `ToString()` copies
 nothing *(assumed, §12: by M3, said with the round's answers)*. Its block is a `Bytes` that holds UTF-8
-alone, as Rust's `String` holds a `Vec<u8>`, grown as a list grows (M9) *(assumed, §12)*.
+alone, as Rust's `String` holds a `Vec<u8>`, grown as a list grows (M9) *(assumed, §12)*. `tb.Bytes` reads that
+block and writes nothing into it: `tb.Bytes.Add(b)` is `mut-required` and `tb.Bytes[i] = b` is
+`assign-immutable`, on a `mut` builder too, as on any value that is no field of a data value (M5, M4), and a
+copy, `mut b = tb.Bytes`, changes the copy alone (M3), so that no byte that is not UTF-8 reaches the block
+`ToString()` shares *(assumed, §12: by M3, M4 and M5)*.
 
 `tb.Append(value)` writes the text of any value a hole of an interpolated string takes, as the hole writes
 it (A4, A5), at the end of the builder, so that `tb.Append(n)` of an `int` writes its digits with no
@@ -1587,7 +1591,8 @@ negative position or length among them, raises `index-out-of-range`, and one ins
 written, before the builder is read, so that `tb.Append(tb.ToString())` appends the text the builder held,
 as `xs.AddRange(xs)` appends the items the list held (X9) *(assumed, §12)*. A growth past T15's bound of
 a string, or one the system refuses, ends the process with `allocation-failed`, as a list's growth does
-(M9) *(assumed, §12)*.
+(M9) *(assumed, §12)*; no case holds it, since a case cannot make memory run out (the row of
+`allocation-failed` in the table of errors).
 
 A builder has no index and no `Length`: `tb[i]` is `string-index`, as a string's index is (T15),
 `tb.Bytes[i]` reads a byte, `tb.Chars` walks its characters (T16), and the count of its bytes is
@@ -1598,7 +1603,8 @@ the question of comment 7664241306)*. `==` and `!=` between two builders compare
 two strings compare (T18), alone, in a field (D3) and as items (M9); a builder is no key of a `Map`:
 `Map<TextBuilder, V>` is `mutable-key`, as a class whose `equal by` names a `mut` field is (K12), and a
 key type that holds a builder is `not supported` *(assumed, §12: the default of the question of comment
-7664241306)*.
+7664241306)*. `T.Kind` in a copy of a generic function made for a builder is `not supported`, since T33
+names no kind of a builder *(assumed, §12: a limit of the build)*.
 
 Case: [strings/text-builder.kz](../corpus/strings/text-builder.kz)
 ```kurz
@@ -1677,6 +1683,11 @@ print(tb.ToString())
 notes = Notes(TextBuilder())
 notes.Lines.Append("one")
 print(notes.Lines.ToString())
+// its bytes, taken as a value, are a copy: a write of the copy leaves the builder as it was
+mut bytes = tb.Bytes
+bytes.Add(byte(33))
+print(bytes.Count)
+print(tb.ToString())
 ```
 
 Case: [strings/text-builder-text.kz](../corpus/strings/text-builder-text.kz)

@@ -6,6 +6,8 @@
 // | bc
 // | bc?
 // | one
+// | 4
+// | bc?
 // rules: X15
 
 void Ask(mut TextBuilder b) {
@@ -34,3 +36,8 @@ print(tb.ToString())
 notes = Notes(TextBuilder())
 notes.Lines.Append("one")
 print(notes.Lines.ToString())
+// its bytes, taken as a value, are a copy: a write of the copy leaves the builder as it was
+mut bytes = tb.Bytes
+bytes.Add(byte(33))
+print(bytes.Count)
+print(tb.ToString())
