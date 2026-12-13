@@ -6358,7 +6358,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // `s = "{s}{s}"` and a part that reads the variable in a call, which read the bytes a growth would free; a `mut` parameter; a field,
         // as built; and a field passed as `mut` in its method, whose place a call in a part after the first assigns through the instance,
         // so that the block the first part read is no longer the parameter's while another variable holds it alone, and the field's own
-        // block goes while that variable is read again
+        // block goes while that variable is read again; and a message's argument, which the actor reads after the sender appended to
+        // the string it sent, in the room of the block, and before the sender's call that waits on the same actor
         const string Appends = """
             class Box(string Text)
 
@@ -6382,6 +6383,14 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             string Echo(string text) => text
+
+            actor Shelf {
+                pub void Keep(string text) {
+                    print("got {text}")
+                }
+
+                pub int Done() => 1
+            }
 
             mut s = "ab"
             s = "{s}c"
@@ -6457,8 +6466,16 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(mine)
             other.Text = "x"
             print(mine)
+            shelf = spawn Shelf()
+            mut sent = "ab"
+            sent = "{sent}c"
+            sent = "{sent}d"
+            send shelf.Keep(sent)
+            sent = "{sent}e"
+            print(shelf.Done())
+            print(sent)
             """;
-        Ran(BuildAndRun(Appends, fenced, "string-append-fenced"), 0, ["abc", "abcd", "abcd", "abcd", "[abcde: 1]", "abcdef", "7", "abcdefgi", "7", "tb1", "tb2", "x", "xy", string.Concat(Enumerable.Range(0, 91)), "190", "192", "384", "abcdefgh!", "abcd?", "abcd", "old?", "old", "old"], "");
+        Ran(BuildAndRun(Appends, fenced, "string-append-fenced"), 0, ["abc", "abcd", "abcd", "abcd", "[abcde: 1]", "abcdef", "7", "abcdefgi", "7", "tb1", "tb2", "x", "xy", string.Concat(Enumerable.Range(0, 91)), "190", "192", "384", "abcdefgh!", "abcd?", "abcd", "old?", "old", "old", "got abcd", "1", "abcde"], "");
 
         // the positive control: a write into a freed block under the same allocator ends the process, and so does one into a freed
         // block of more than 262144 bytes, which the thread keeps outside the fence
