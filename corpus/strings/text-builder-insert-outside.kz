@@ -1,0 +1,10 @@
+// expect: throws index-out-of-range at 9
+// | ab
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("a")
+tb.Insert(1, "b")
+print(tb.ToString())
+tb.Insert(3, "c")
+print(tb.ToString())

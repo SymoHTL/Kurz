@@ -1,0 +1,38 @@
+// expect: output
+// | <hä>
+// | hä
+// | hä>
+// | Hä!.
+// | Hä!.
+// | H42ä!.
+// | 0
+// | true
+// | 0
+// rules: X15
+
+// `h` is one byte and `ä` two: a position counts bytes, as a string's
+mut tb = TextBuilder(16)
+tb.Append("hä")
+tb.Insert(0, '<')
+tb.Insert(4, ">")
+print(tb.ToString())
+print(tb.ToString(1, 3))
+tb.Remove(0, 1)
+print(tb.ToString())
+// the three forms of a string's `Replace`
+tb.Replace("h", "H")
+tb.Replace('>', "!?")
+tb.Replace('?', '.')
+print(tb.ToString())
+// one that finds nothing keeps the text
+tb.Replace("x", "y")
+print(tb.ToString())
+tb.Insert(1, 42)
+print(tb.ToString())
+tb.Clear()
+print(tb.Bytes.Count)
+print(tb.ToString() == "")
+// one that leaves no text
+tb.Append("aa")
+tb.Replace("a", "")
+print(tb.Bytes.Count)

@@ -1990,6 +1990,46 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_builder_writes_the_digits_of_an_integer_in_its_block_and_its_ToString_shares_the_block()
+    {
+        // X15 (section 12, the owner, 2026-12-11, issue 766): `tb.Append(n)` writes the digits into the builder's bytes with no text made
+        // of them (answer 3), and `ToString()` takes a count of the block, copying nothing (answer 1, assumed there); the room is found in
+        // line and made by the helper of a list's `AddRange`, which the optimiser never inlines
+        var ir = Compile("mut tb = TextBuilder()\nn = 42\ntb.Append(n)\ns = tb.ToString()\nprint(s)\n", Builder.CheckRuntime(Builder.HostTarget!.Value)).Program!.Ir.ReplaceLineEndings("\n");
+        string Body(string start)
+        {
+            var at = ir.IndexOf(start, StringComparison.Ordinal);
+            Assert.True(at >= 0, $"no {start} in the IR");
+            return ir[at..ir.IndexOf("\n}", at, StringComparison.Ordinal)];
+        }
+
+        var main = Regex.Match(ir, @"^define [^\n]*@kz\.main\([^\n]*\n(.*?)\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value;
+        Assert.Contains("WriteDigits", main, StringComparison.Ordinal);
+        Assert.Contains("ListString", main, StringComparison.Ordinal);
+        Assert.DoesNotContain("TextOfLong", main, StringComparison.Ordinal);
+        Assert.DoesNotContain("AllocateString", main, StringComparison.Ordinal);
+        Assert.Contains("call void @\"builder.room\"(ptr ", main, StringComparison.Ordinal);
+        var room = Body("define internal void @\"builder.room\"(");
+        Assert.Contains("ListHasRoomFor", room, StringComparison.Ordinal);
+        Assert.DoesNotContain("ListReserve", room, StringComparison.Ordinal);
+        Assert.Contains("call ptr @\"addroom.", room, StringComparison.Ordinal);
+        var reserve = Body("define internal ptr @\"addroom.");
+        Assert.Contains(" noinline cold ", reserve.Split('\n')[0], StringComparison.Ordinal);
+        Assert.Contains("ListReserve", reserve, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_text_of_a_builder_shares_its_block()
+    {
+        // X15 (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds"): `print(tb)` writes the text the builder holds from its
+        // block, taking a count of it as `ToString()` does, with no string allocated for it
+        var ir = Compile("mut tb = TextBuilder()\ntb.Append(\"ab\")\nprint(tb)\n", Builder.CheckRuntime(Builder.HostTarget!.Value)).Program!.Ir.ReplaceLineEndings("\n");
+        var main = Regex.Match(ir, @"^define [^\n]*@kz\.main\([^\n]*\n(.*?)\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value;
+        Assert.Contains("ListString", main, StringComparison.Ordinal);
+        Assert.DoesNotContain("AllocateString", main, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_end_of_a_block_and_the_end_of_an_instance_let_go_of_their_fields_in_their_order()
     {
         // R1, the owner, 2026-11-04: the end of a value lets go of what its fields hold in the order of the fields, as Rust drops a

@@ -465,27 +465,8 @@ public sealed partial class Emitter
     /// </summary>
     private string InOneBlock(List<InterpolationPiece> pieces)
     {
-        var counts = new List<string>();
-        var digits = new List<(string Magnitude, string Count, string? Negative)>();
-        foreach (var piece in pieces)
-        {
-            if (piece.Signed is null)
-            {
-                // the count of a text's bytes, without the highest bit, which marks a text that holds a block (T15)
-                counts.Add(fn.Value($"and i64 {fn.Value($"extractvalue %kz.str {piece.Value}, 1")}, 9223372036854775807"));
-                digits.Add((string.Empty, string.Empty, null));
-                continue;
-            }
-
-            // the magnitude of a negative number as an unsigned one, which holds that of the smallest `long`
-            var negative = piece.Signed.Value ? fn.Value($"icmp slt i64 {piece.Value}, 0") : null;
-            var magnitude = negative is null ? piece.Value : fn.Value($"select i1 {negative}, i64 {fn.Value($"sub i64 0, {piece.Value}")}, i64 {piece.Value}");
-            var count = fn.Value($"call i64 {RuntimeFunction("DigitCount")}(i64 {magnitude})");
-            counts.Add(negative is null ? count : fn.Value($"add i64 {count}, {fn.Value($"zext i1 {negative} to i64")}"));
-            digits.Add((magnitude, count, negative));
-        }
-
-        var total = counts.Aggregate((sum, count) => fn.Value($"add i64 {sum}, {count}"));
+        var measured = Measured(pieces);
+        var total = measured.Total;
         if (pieces.Any(p => p.Bytes))
         {
             return Written();
@@ -507,31 +488,74 @@ public sealed partial class Emitter
         string Written()
         {
             var bytes = fn.Value($"call ptr {RuntimeFunction("AllocateString")}(i64 {total})");
-            module.Declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
-            var at = "0";
-            for (var i = 0; i < pieces.Count; i++)
-            {
-                var to = fn.Value($"getelementptr i8, ptr {bytes}, i64 {at}");
-                if (pieces[i].Signed is null)
-                {
-                    fn.Emit($"call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {fn.Value($"extractvalue %kz.str {pieces[i].Value}, 0")}, i64 {counts[i]}, i1 false)");
-                }
-                else if (digits[i].Negative is { } negative)
-                {
-                    // the `-` written where a number that is not negative writes its first digit over it
-                    fn.Emit($"store i8 45, ptr {to}");
-                    var after = fn.Value($"getelementptr i8, ptr {to}, i64 {fn.Value($"zext i1 {negative} to i64")}");
-                    fn.Emit($"call void {RuntimeFunction("WriteDigits")}(ptr {after}, i64 {digits[i].Magnitude}, i32 {fn.Value($"trunc i64 {digits[i].Count} to i32")})");
-                }
-                else
-                {
-                    fn.Emit($"call void {RuntimeFunction("WriteDigits")}(ptr {to}, i64 {digits[i].Magnitude}, i32 {fn.Value($"trunc i64 {digits[i].Count} to i32")})");
-                }
+            WritePieces(bytes, pieces, measured);
+            return TakenOver(bytes, total);
+        }
+    }
 
-                at = fn.Value($"add i64 {at}, {counts[i]}");
+    /// <summary>The bytes each piece takes, a text's count or an integer's digits with its <c>-</c>, the digits' own, and their total (<see cref="InOneBlock"/>).</summary>
+    private sealed record PieceCounts(List<string> Counts, List<(string Magnitude, string Count, string? Negative)> Digits, string Total);
+
+    /// <summary>
+    /// The count of the bytes of each piece, as <see cref="WritePieces"/> writes them: a text's count, and an integer's digits counted by the
+    /// runtime's <c>DigitCount</c>, one more for the <c>-</c> of a negative one, and the total of them. The one measure of the pieces of an
+    /// interpolation's block and of a builder's write (X15).
+    /// </summary>
+    private PieceCounts Measured(List<InterpolationPiece> pieces)
+    {
+        var counts = new List<string>();
+        var digits = new List<(string Magnitude, string Count, string? Negative)>();
+        foreach (var piece in pieces)
+        {
+            if (piece.Signed is null)
+            {
+                // the count of a text's bytes, without the highest bit, which marks a text that holds a block (T15)
+                counts.Add(fn.Value($"and i64 {fn.Value($"extractvalue %kz.str {piece.Value}, 1")}, 9223372036854775807"));
+                digits.Add((string.Empty, string.Empty, null));
+                continue;
             }
 
-            return TakenOver(bytes, total);
+            // the magnitude of a negative number as an unsigned one, which holds that of the smallest `long`
+            var negative = piece.Signed.Value ? fn.Value($"icmp slt i64 {piece.Value}, 0") : null;
+            var magnitude = negative is null ? piece.Value : fn.Value($"select i1 {negative}, i64 {fn.Value($"sub i64 0, {piece.Value}")}, i64 {piece.Value}");
+            var count = fn.Value($"call i64 {RuntimeFunction("DigitCount")}(i64 {magnitude})");
+            counts.Add(negative is null ? count : fn.Value($"add i64 {count}, {fn.Value($"zext i1 {negative} to i64")}"));
+            digits.Add((magnitude, count, negative));
+        }
+
+        return new PieceCounts(counts, digits, counts.Aggregate((sum, count) => fn.Value($"add i64 {sum}, {count}")));
+    }
+
+    /// <summary>
+    /// The pieces written from <paramref name="bytes"/> on, each after the one before: a text copied, an integer's digits written in place by
+    /// the runtime's <c>WriteDigits</c>, a <c>-</c> before those of a negative one (A2). The one writer of an interpolation's block and of a
+    /// builder's bytes (X15).
+    /// </summary>
+    private void WritePieces(string bytes, List<InterpolationPiece> pieces, PieceCounts measured)
+    {
+        var (counts, digits, _) = measured;
+        module.Declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
+        var at = "0";
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            var to = fn.Value($"getelementptr i8, ptr {bytes}, i64 {at}");
+            if (pieces[i].Signed is null)
+            {
+                fn.Emit($"call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {fn.Value($"extractvalue %kz.str {pieces[i].Value}, 0")}, i64 {counts[i]}, i1 false)");
+            }
+            else if (digits[i].Negative is { } negative)
+            {
+                // the `-` written where a number that is not negative writes its first digit over it
+                fn.Emit($"store i8 45, ptr {to}");
+                var after = fn.Value($"getelementptr i8, ptr {to}, i64 {fn.Value($"zext i1 {negative} to i64")}");
+                fn.Emit($"call void {RuntimeFunction("WriteDigits")}(ptr {after}, i64 {digits[i].Magnitude}, i32 {fn.Value($"trunc i64 {digits[i].Count} to i32")})");
+            }
+            else
+            {
+                fn.Emit($"call void {RuntimeFunction("WriteDigits")}(ptr {to}, i64 {digits[i].Magnitude}, i32 {fn.Value($"trunc i64 {digits[i].Count} to i32")})");
+            }
+
+            at = fn.Value($"add i64 {at}, {counts[i]}");
         }
     }
 
@@ -578,6 +602,18 @@ public sealed partial class Emitter
                 return Temp(StringBytes(target()), new ListType(Types.Byte));
             case PrimitiveType { Kind: Primitive.String } when m.Member == "Chars":
                 throw Unsupported(m.Line, "`s.Chars` as a list (T15)");
+            case ListType when m.Member == "Count" && Unwrap(m.Target) is MemberAccess { Member: "Bytes" } built && TypeOf(built.Target) is TextBuilderType:
+                return ListCount(EmitExpression(built.Target)); // X15: the count of a builder's bytes, read from its block
+            case TextBuilderType when m.Member == "Bytes":
+                {
+                    // X15: its block, held once more, which a write of the builder after it copies first (M3)
+                    var block = target();
+                    Retain(block, BuilderBytes);
+                    return Temp(block, BuilderBytes);
+                }
+
+            case TextBuilderType when m.Member == "Chars":
+                throw Unsupported(m.Line, "`tb.Chars` as a list (T15, X15)");
             case ListType when m.Member == "Count":
                 return ListCount(target());
             case MapType when m.Member == "Count":
@@ -1280,6 +1316,8 @@ public sealed partial class Emitter
                 return StringValue(type.Text); // H6: the name of its type and nothing of its state
             case ActorType:
                 return fn.Value($"call %kz.str {RuntimeFunction("ActorText")}(%kz.str {StringValue(type.Text)}, i64 {fn.Value($"extractvalue %kz.actor {value}, 1")})"); // U2: `Counter#1`, of the number
+            case TextBuilderType:
+                return SharedText(value, fn.Value($"sext i32 {ListCount(value)} to i64")); // X15: the text it holds, its block shared as `ToString()` shares it (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds")
             case ListType list:
                 return ListText(value, list, line);
             case MapType map:

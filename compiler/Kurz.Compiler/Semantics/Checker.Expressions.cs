@@ -409,25 +409,9 @@ public sealed partial class Checker
                         CheckFormat(format, t.Type, hole.Expression.Line);
                     }
                 }
-                else if (HoldsVector(t.Type))
+                else
                 {
-                    NotSupported(hole.Expression.Line, VectorText);
-                }
-                else if (!HasText(t.Type))
-                {
-                    Report(ErrorIds.NoText, hole.Expression.Line, $"{Types.A(t.Type)} has no text to put into a string (A4, A7, A10)");
-                }
-                else if (PrivateText(t.Type, hole.Expression.Line))
-                {
-                    // A9, A15: reported
-                }
-                else if (HoldsInstance(t.Type, []))
-                {
-                    CallRan(); // N9: the text of an instance is its `Text()`, a call (A5)
-                }
-                else if (HoldsRaw(t.Type, []))
-                {
-                    NotSupported(hole.Expression.Line, "the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)");
+                    HoleValue(t.Type, hole.Expression.Line);
                 }
             }
             else
@@ -437,6 +421,44 @@ public sealed partial class Checker
         }
 
         return new Typed(Types.String, text is null ? null : new StringConstant(text.ToString()));
+    }
+
+    /// <summary>
+    /// L6, A2 to A15: whether a value of the type takes a hole without a format, each error at <paramref name="line"/>: a vector is <c>not
+    /// supported</c>, a type with no text <c>no-text</c>, a text that is a <c>Text()</c> without <c>pub</c> <c>not-visible</c>, and a raw
+    /// pointer or a C function value <c>not supported</c>; an instance's text is a call (N9). The one reading of a hole's value, which a
+    /// builder's <c>Append</c> and <c>Insert</c> take too (X15; the owner, 2026-12-11, issue 766, answer 3).
+    /// </summary>
+    private bool HoleValue(KurzType type, int line)
+    {
+        if (HoldsVector(type))
+        {
+            NotSupported(line, VectorText);
+            return false;
+        }
+
+        if (!HasText(type))
+        {
+            Report(ErrorIds.NoText, line, $"{Types.A(type)} has no text to put into a string (A4, A7, A10)");
+            return false;
+        }
+
+        if (PrivateText(type, line))
+        {
+            return false; // A9, A15: reported
+        }
+
+        if (HoldsInstance(type, []))
+        {
+            CallRan(); // N9: the text of an instance is its `Text()`, a call (A5)
+        }
+        else if (HoldsRaw(type, []))
+        {
+            NotSupported(line, "the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)");
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>A2 to A15: whether a value of the type has a text for <c>print</c> and an interpolation. The error type has one, so that nothing more is reported.</summary>
@@ -453,6 +475,7 @@ public sealed partial class Checker
         ActorType => true, // U2: its actor's name and number (Q10 of comment 6866132292)
         FlagsType => true, // A13: the names it holds, or `None`
         HasherType => true, // H6: the name of its type
+        TextBuilderType => true, // X15: the text it holds (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds")
         ErrorType => true,
         ListType l => HasText(l.Element, seen),
         MapType m => HasText(m.Value, seen), // A6, M9: every type a map takes as its key has a text; a function value and a handle, which have none, are no key
@@ -658,7 +681,7 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        if (Types.ByName.ContainsKey(n.Name) || n.Name is "List" or "Map" or "Bytes" || IsAtomicName(n.Name))
+        if (Types.ByName.ContainsKey(n.Name) || n.Name is "List" or "Map" or "Bytes" or "TextBuilder" || IsAtomicName(n.Name))
         {
             Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` is a type, and no value stands here (T10; E4)");
             return Typed.Error;
@@ -925,6 +948,10 @@ public sealed partial class Checker
                 }
 
                 break;
+            case TextBuilderType when member == "Bytes":
+                return new Typed(new ListType(Types.Byte)); // X15: the bytes of its text, as a string's (T15; the owner, 2026-12-11, issue 766, answer 5)
+            case TextBuilderType when member == "Chars":
+                return new Typed(new ListType(Types.Char)); // X15: its characters, as a string's (T15)
             case ListType list:
                 if (member == "Count")
                 {
@@ -1104,6 +1131,9 @@ public sealed partial class Checker
             case PrimitiveType { Kind: Primitive.String }:
                 Report(ErrorIds.StringIndex, i.Line, "a string is indexed through `.Bytes` or `.Chars` (T15)");
                 return Typed.Error;
+            case TextBuilderType:
+                Report(ErrorIds.StringIndex, i.Line, BuilderIndexText);
+                return Typed.Error;
             case ListType l:
                 return new Typed(Types.Read(l.Element)); // R3: a `weak` item reads as a strong `T?`
             default:
@@ -1155,6 +1185,9 @@ public sealed partial class Checker
                 return Typed.Error;
             case PrimitiveType { Kind: Primitive.String }:
                 Report(ErrorIds.StringIndex, i.Line, "a string is indexed through `.Bytes` or `.Chars` (T15)");
+                return Typed.Error;
+            case TextBuilderType:
+                Report(ErrorIds.StringIndex, i.Line, BuilderIndexText);
                 return Typed.Error;
             case ListType l:
                 return new Typed(l); // an end that is no integer was reported by the range, and the part is still a list (E1)
@@ -1771,6 +1804,7 @@ public sealed partial class Checker
             ok = (left.Type is PrimitiveType { Kind: Primitive.String or Primitive.Bool } && Types.Same(left.Type, right.Type))
                 || (left.Type is DataType && right.Type is DataType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)))
                 || (left.Type is ListType && Types.Same(left.Type, right.Type))
+                || (left.Type is TextBuilderType && right.Type is TextBuilderType) // X15: two builders by their text (the owner, 2026-12-13, issue 766, comment 7671177573, TB3, "== by text, key refused")
                 || (left.Type is ClassType or InterfaceType && right.Type is ClassType or InterfaceType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)))
                 || (left.Type is UnionType && right.Type is UnionType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)));
             var refused = !ok ? null : left.Type switch

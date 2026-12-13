@@ -927,9 +927,9 @@ public sealed partial class Checker
 
         if (inner is not ListType list)
         {
-            Report(inner is PrimitiveType { Kind: Primitive.String } ? ErrorIds.StringIndex : ErrorIds.TypeMismatch, i.Line, inner is PrimitiveType { Kind: Primitive.String }
+            Report(inner is PrimitiveType { Kind: Primitive.String } or TextBuilderType ? ErrorIds.StringIndex : ErrorIds.TypeMismatch, i.Line, inner is PrimitiveType { Kind: Primitive.String }
                 ? "a string is indexed through `.Bytes` or `.Chars` (T15)"
-                : $"{Types.A(inner)} is not indexed (M9)");
+                : inner is TextBuilderType ? BuilderIndexText : $"{Types.A(inner)} is not indexed (M9)");
             return Typed.Error;
         }
 
