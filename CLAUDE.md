@@ -69,7 +69,7 @@ The commands are written for Windows; elsewhere `py -3` is `python3`, as in CI.
 - A run of the suite keeps on the disk only the programs of the tests that run at one moment. A build hands its
   IR to clang on its standard input and writes no `.ll` file (`Builder.Build`); a program's directory goes when the
   test that built it ends (`ProgramsEndWithTheirTestAttribute`), so a build kept across tests is made outside a test,
-  in a fixture's constructor or a static member, since xunit runs a class's constructor for each test; each class's `Toolchain` builds into a place of its own under `kurz-tests`
+  in a fixture's constructor, since xunit runs a class's constructor for each test; each class's `Toolchain` builds into a place of its own under `kurz-tests`
   in the temp path, on Linux `kurz-tests-` with the account's number and refused where another account owns it
   (`Place`), which `SIGTERM`, `SIGINT` and `SIGQUIT` remove, once the builds under way ended, before they end the
   run, and a new `Toolchain` removes the place a run killed outright left. On 2026-12-04 a full run kept every program to its
@@ -200,8 +200,14 @@ Each line names a trap; its evidence is in the entry it links.
    not hold ([knowledge/a-paid-result-is-printed-before-it-is-posted.md](knowledge/a-paid-result-is-printed-before-it-is-posted.md));
    on 2026-10-30 the compiler gate on Windows ended so while it printed the output of a red test
    run, before it named the failing test ([knowledge/a-windows-log-takes-the-ansi-code-page.md](knowledge/a-windows-log-takes-the-ansi-code-page.md)).
+   A text the reviewer posts is made public as it is sent, after its joins, cuts and encoding, and
+   its own guard refuses no paid result: on 2026-12-12 review run 49030419155 ended `failed` after
+   29 paid passes (9.25 USD), refusing its own note of lows, whose marker's JSON had put a backslash
+   after a drive's colon in a title that `public` had passed (issue 797,
+   [knowledge/a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold.md](knowledge/a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold.md)).
    Gate: `self-tests` (the reviewer's cases for the order, the encoding, the pace and the wait, and
-   the compiler gate's cases for the encoding, one of them through `main`).
+   of issue 797 for a post made public as it is sent, and the compiler gate's cases for the
+   encoding, one of them through `main`).
 6. **A paid run starts on a bill that was counted, not remembered.** Every review run a session
    starts spends the owner's seat: a run off the pipeline, a dispatch
    (`gh workflow run review.yml`), and the run the forge starts by itself when a session marks a

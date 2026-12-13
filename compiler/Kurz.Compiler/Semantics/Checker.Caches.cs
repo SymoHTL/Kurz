@@ -121,10 +121,16 @@ public sealed partial class Checker
     /// <summary>
     /// J16, C6: a key of a cache is refused as a <c>Map</c>'s key is (M9): a class whose <c>equal by</c> names a <c>mut</c> field is
     /// <c>mutable-key</c> (K12), a type that takes no <c>==</c> <c>type-mismatch</c> (T18), and a key the build does not read <c>not
-    /// supported</c> (assumed: C6 of issue 713, comment 7544154434); whether it refused it.
+    /// supported</c> (assumed: C6 of issue 713, comment 7544154434), a <c>weak</c> reference citing R3, as a map's key; whether it
+    /// refused it.
     /// </summary>
     private bool RefusesKey(KurzType key, CacheDeclaration d)
     {
+        if (WeakUnread(d.Line, "a key of a cache, read as a map's key is", key))
+        {
+            return true;
+        }
+
         if (key is ClassType { Symbol: var tag } && tag.EqualBy.FirstOrDefault(f => f.Mut) is { } changing)
         {
             Report(ErrorIds.MutableKey, d.Line, $"`{key}` names the `mut` field `{changing.Name}` in its `equal by`, so a key's hash changes where the field is assigned: key the cache `{d.Name}` by a copy of the field (J16, K12)");
