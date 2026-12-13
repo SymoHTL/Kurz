@@ -1004,7 +1004,9 @@ compiler reads no `// threads: 1`, so the runner builds such a case with that or
 Windows alike, and the same file run with `kurz test` by
 hand takes the order its seed draws (chapter 0; §2, the owner, 2026-11-28, issue 39, comment
 7236862019, Q1 of comment 7228411861). A build for Linux or for Windows whose count of threads is 1, `KURZ_THREADS`
-set to 1 or, where it is not set, a process that may use one core (U35), takes its ready actors first
+set to 1 or, where it is not set, a process that may use one core (U35), on Windows one whose affinity
+holds one processor or whose job's CPU limit rounds up to one core (§6, the owner, 2026-12-12, issue 39, comment 7657533495, "Allowed cores + CPU limit
+(Recommended)"), takes its ready actors first
 in, first out under any seed too (§2, the owner, 2026-11-28, issue 39, comment 7236862019, Q5 of
 comment 7228411861; for Windows, §2 and §6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b), so
 that on either system a seed replays the order of a run only with a count of 1, or of more, as it was in

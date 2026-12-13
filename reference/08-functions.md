@@ -1427,8 +1427,11 @@ declaration of its name in a function is `redeclared`, as a top-level variable r
 through the functions it calls, a name the use's code has not made when the call runs, the use's own before its code
 ended or one of a use after it, is `unknown-name` at the use (J17; §9, the owner, 2026-12-09, pull request 747, comment
 7543424866, Q-b, "Build-time refusal"), but for a call through a lambda's value or an interface's method, which the build
-does not follow, its function reading the zero of the name's type *(assumed, §9: the zero read through a call not
-followed, the build's)*.
+does not follow, the cost the option named, "no answer for a call through a lambda or an interface", where a read of
+a name not made so far ends the code that reads it with `unknown-name` at the read's line, at run time (§9, the owner,
+2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round, "unknown-name crash"). Such a name holds, in this build, a number, a `bool`, a `char`, a time or a value of an enum,
+or a `string` from a constant alone, which a function reads wherever the use stands; a name of a class's instance is
+`static-state` at the use and one of another type `not supported` there (J17, K18).
 
 Case: [functions/top-level-function-reads-no-variable.kz](../corpus/functions/top-level-function-reads-no-variable.kz)
 ```kurz

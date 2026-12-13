@@ -711,11 +711,10 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
     /// <summary>
     /// The functions of the runtime of Windows, x64 and Arm64, that a program with a <c>spawn</c> emits, each body by its name, for the
-    /// tests of the poller and of the pool of blocking calls.
+    /// tests of the poller and of the pool of blocking calls, or those the program <paramref name="text"/> emits where it is given.
     /// </summary>
-    private static IEnumerable<(Arch Arch, Func<string, string> Body)> WindowsBodies()
+    private static IEnumerable<(Arch Arch, Func<string, string> Body)> WindowsBodies(string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n")
     {
-        const string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n";
         foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
         {
             var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Windows, arch), true, cpu: () => cpu);
@@ -795,7 +794,102 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 @"call i32 @SleepConditionVariableSRW\(ptr %[\w.]+, ptr %[\w.]+, i32 10000, i32 0\)", @"icmp eq i32 %[\w.]+, 1460", @"call void @ReleaseSRWLockExclusive\(");
             InOrder(arch, "PoolDone", body("PoolDone"), @"sext i32 192 to i64", @"store i32 0, ptr %", @"call void @""?rt\.sys\.EventDrain\b",
                 @"call void @AcquireSRWLockExclusive\(");
-            Assert.Matches(@"store i64 -87, ptr %", body("JobRun"));
+            Assert.Matches(@"store i64 -87, ptr %", body("JobMade"));
+        }
+    }
+
+    [Fact]
+    public void A_build_for_windows_hands_an_opening_a_read_a_write_and_a_lookup_to_the_pool_as_a_build_for_linux_does()
+    {
+        // S10, S11 (the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language", and Q6b of comment
+        // 7649853468, "Worker threads"): in a build for Windows an opening, a read and a write of a file and the lookup of a name are
+        // jobs of the pool of threads for blocking calls of the kinds 3, 1, 2 and 5 where the thread hands a call (`Handing`, which
+        // reads whether a cut call on the descriptor stands, `CutBefore`), each job given back once its call read the result
+        // (`Unhanded`), and a cut read or write put among the cut calls (`CutListed`); the pool's thread makes those four kinds by the
+        // code a thread with no waiter runs (`JobRun`, `JobMade`), a read or a write after the cut calls on its descriptor ended
+        // (`Behind`, which waits with no bound, -1, on the condition the end of a read or a write wakes, `JobEnded`, after `JobRun`);
+        // a close takes the descriptor's cut calls out of the list before `CloseHandle` (`CutDropped`); and a job the scheduler drops
+        // closes the handle an opening gave and gives back the list a lookup gave (`JobDropped`). The pool's thread and the drop make a
+        // lookup's calls through the function its `Lookup` stores in the job before it hands it (`LookupCall`, `LookupCalled`), 1 the
+        // lookup and every other the list given back, so that a program that looks up no name links no `ws2_32` (S11)
+        const string text = "void | IoError Main() {\n    f = File.Create(\"pool.txt\")\n    f.Write(\"x\".Bytes)\n    f.Close()\n    c = TcpStream.Connect(\"db.local:5432\")\n    c.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
+        const string handed = @"call i64 @""?rt\.sys\.Handed\b";
+        const string unhanded = @"call void @""?rt\.sys\.Unhanded\b";
+        foreach (var (arch, body) in WindowsBodies(text))
+        {
+            InOrder(arch, "OpenFile", body("OpenFile"), @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 3, i32 -1, ", handed, unhanded, @"call ptr @CreateFileW\(");
+            InOrder(arch, "ReadHandle", body("ReadHandle"), @"call [^\n@]*@""?rt\.sys\.Socketed\b", @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 1, i32 %", handed,
+                @"call void @""?rt\.sys\.CutListed\b", unhanded, @"call i32 @ReadFile\(");
+            InOrder(arch, "WriteHandle", body("WriteHandle"), @"call [^\n@]*@""?rt\.sys\.Socketed\b", @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 2, i32 %", handed,
+                @"call void @""?rt\.sys\.CutListed\b", unhanded, @"call i32 @WriteFile\(");
+            InOrder(arch, "Lookup", body("Lookup"), @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 5, i32 -1, ", @"store ptr @""?rt\.sys\.LookupCall\b", handed, unhanded,
+                @"call i64 @""?rt\.sys\.Looked\b");
+            InOrder(arch, "LookupCall", body("LookupCall"), @"icmp eq i32 %[\w.]+, 1\b", @"call i64 @""?rt\.sys\.Looked\b", @"call void @freeaddrinfo\(");
+            Assert.Matches(@"call [^\n@]*@""?rt\.sys\.CutBefore\b", body("Handing"));
+
+            var made = body("JobMade");
+            foreach (var kind in new[] { 1, 2, 3, 5 })
+            {
+                Assert.Matches($@"icmp eq i64 %[\w.]+, {kind}\b", made);
+            }
+
+            InOrder(arch, "JobRun", body("JobRun"), @"call i64 @""?rt\.sys\.JobMade\b");
+            InOrder(arch, "JobMade", made, @"store i64 -87, ptr %", @"call i64 @""?rt\.sys\.Behind\b", @"call i64 @""?rt\.sys\.ReadHandle\b", @"call i64 @""?rt\.sys\.WriteHandle\b",
+                @"call i64 @""?rt\.sys\.OpenFile\b", @"call i64 @""?rt\.sys\.LookupCalled\b");
+            InOrder(arch, "PoolThread", body("PoolThread"), @"call void @""?rt\.sys\.JobRun\b", @"call void @""?rt\.sys\.JobEnded\b", @"atomicrmw xchg ptr %");
+            InOrder(arch, "JobEnded", body("JobEnded"), @"call void @AcquireSRWLockExclusive\(", @"call void @WakeAllConditionVariable\(", @"call void @ReleaseSRWLockExclusive\(");
+            InOrder(arch, "Behind", body("Behind"), @"call void @AcquireSRWLockExclusive\(", @"call i32 @SleepConditionVariableSRW\(ptr %[\w.]+, ptr %[\w.]+, i32 -1, i32 0\)",
+                @"call void @ReleaseSRWLockExclusive\(");
+            InOrder(arch, "CloseFile", body("CloseFile"), @"call void @""?rt\.sys\.CutDropped\b", @"call i32 @CloseHandle\(");
+            InOrder(arch, "JobDropped", body("JobDropped"), @"call i32 @CloseHandle\(", @"call i64 @""?rt\.sys\.LookupCalled\b", unhanded);
+        }
+    }
+
+    [Fact]
+    public void A_pool_of_windows_that_loses_its_publication_gives_back_its_event_and_its_page()
+    {
+        // S10, U35 (section 6, the mechanism assumed there): the pool is published by a compare-exchange on the word at 8 of the
+        // process's words, and a thread that lost it gives back the event it made for its pool (`EventBack`) and then the pool's page,
+        // so that no entry of the table of events stays taken for a pool nobody uses; the event goes back where it is the last the table
+        // made, the table's count lowered from its index to the one before by a compare-exchange (assumed: no list of free entries)
+        foreach (var (arch, body) in WindowsBodies())
+        {
+            InOrder(arch, "PoolMade", body("PoolMade"), @"call i64 @""?rt\.sys\.EventNew\b", @"cmpxchg ptr %[\w.]+, i64 0, i64 %[\w.]+ acq_rel acquire",
+                @"call void @""?rt\.sys\.EventBack\b[^\n(]*\(i64 %", @"call void @""?rt\.sys\.Release\b");
+            InOrder(arch, "EventBack", body("EventBack"), @"i64 1073741824\)", @"load atomic i64, ptr %[\w.]+ acquire",
+                @"cmpxchg ptr %[\w.]+, i64 %[\w.]+, i64 %[\w.]+ monotonic monotonic");
+        }
+    }
+
+    [Fact]
+    public void A_close_of_a_file_whose_cut_call_still_runs_returns_at_once_and_the_last_such_call_to_end_closes_its_number()
+    {
+        // S10, U38 (issue 772; the owner, 2026-12-13, issue 39, comment 7671176767, Q3 of the reading of pull request 792's round): a
+        // close of a descriptor on which a cut call of the pool of blocking calls still runs marks those calls, 16 at 72, keeps them in
+        // the list of cut calls and returns 0 before its own `close` (`CloseFile`, `CutDropped`), and a cut call that ended is taken out
+        // of the list (`Unlisted`); a call's end, 1 at 72, reads the mark and, where no call on the descriptor runs, `(flags & 17) == 16`
+        // giving -1 (`Closing`), takes them out of the list and closes the number once the pool's mutex is let go (`JobEnded`). Read in
+        // the IR of x64 and Arm64: no program of this build closes a file while a cut call on it runs, since the crash a cut raises
+        // leaves the files of the code it ends open
+        const string text = "void | IoError Main() {\n    w = File.Create(\"x\")\n    w.Write(Bytes())\n    w.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
+        foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
+        {
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Linux, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
+            string Body(string function)
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            }
+
+            InOrder(arch, "CloseFile", Body("CloseFile"), @"call i1 @""?rt\.sys\.CutDropped\b", @"br i1 %", @"ret i64 0\b", @"call i32 @close\(");
+            InOrder(arch, "CutDropped", Body("CutDropped"), @"and i32 %[\w.]+, 1\b", @"or i32 %[\w.]+, 16\b", @"call void @""?rt\.sys\.Unlisted\b");
+            InOrder(arch, "Closing", Body("Closing"), @"and i32 %[\w.]+, 17\b", @"icmp eq i32 %[\w.]+, 16\b", @"store i64 -1, ptr %",
+                @"call void @""?rt\.sys\.Unlisted\b");
+            InOrder(arch, "JobEnded", Body("JobEnded"), @"or i32 %[\w.]+, 1\b", @"and i32 %[\w.]+, 16\b", @"call i64 @""?rt\.sys\.Closing\b",
+                @"call i32 @pthread_mutex_unlock\(", @"icmp sge i64 %[\w.]+, 0\b", @"call i32 @close\(");
         }
     }
 
@@ -805,8 +899,15 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // U35, section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads", against one thread on Windows): a
         // build for Windows with a `spawn` reads `KURZ_THREADS` through the runtime's `Variable` before the first statement and hands it to
         // `ThreadsRead`, as a build for Linux does, and one with neither a `spawn` nor a block that splits work, the control, reads none;
-        // the cores are the 32-bit `dwNumberOfProcessors` at 32 of the struct `GetSystemInfo` fills, 1 where it gives 0; a worker's start
-        // sets the guarantee of its own stack to 0x5000 bytes, as the main thread's start does; the hint of a spin is `pause` on x64 and
+        // the cores are the processors of the process's affinity, capped by its job's CPU limit rounded up, as .NET's
+        // `Environment.ProcessorCount` counts them (section 6, the owner, 2026-12-12, issue 39, comment 7657533495, "Allowed cores + CPU
+        // limit (Recommended)", against the processors of the group that `GetSystemInfo` counts): the count starts at the 32-bit
+        // `dwNumberOfProcessors` at 32 of the struct `GetSystemInfo` fills; a process over more than one group, `GetProcessGroupAffinity`
+        // failing with `ERROR_INSUFFICIENT_BUFFER` (122) for more than one, counts the active processors of every group, and any other the
+        // bits of `GetProcessAffinityMask`; then `QueryInformationJobObject` of the process's job, `JobObjectCpuRateControlInformation` (15)
+        // in 8 bytes, caps it by the rate in hundredths of a percent of those processors, rounded up, as .NET's `GetCurrentProcessCpuCount`
+        // does (assumed there: the groups and a failed call); 1 where it gives 0; a worker's start sets the guarantee of its own stack to
+        // 0x5000 bytes, as the main thread's start does; the hint of a spin is `pause` on x64 and
         // `isb sy` on Arm64, as Rust's `spin_loop` gives them, a naked function and no body of another beside it
         const string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n";
         foreach (var (arch, cpu, hint) in new[] { (Arch.X64, Cpu.Baseline, "pause"), (Arch.Arm64, Cpu.ArmBaseline, "isb sy") })
@@ -825,7 +926,11 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             InOrder(arch, "kz.main", Body(@"kz\.main"), @"call i32 @""?rt\.sys\.Variable\b", @"call void @""?rt\.common\.ThreadsRead\b");
             Assert.DoesNotMatch(@"call void @""?rt\.common\.ThreadsRead\b", plain.Ir);
-            InOrder(arch, "Cores", Body(@"rt\.sys\.Cores"), @"call void @GetSystemInfo\(ptr %", @"sext i32 32 to i64", @"load i32, ptr %", @"ret i32 1\b");
+            InOrder(arch, "Cores", Body(@"rt\.sys\.Cores"), @"call void @GetSystemInfo\(ptr %", @"sext i32 32 to i64", @"load i32, ptr %",
+                @"call ptr @GetCurrentProcess\(\)", @"call i32 @GetProcessGroupAffinity\(ptr %[\w.]+, ptr %[\w.]+, ptr null\)", @"call i32 @GetLastError\(\)",
+                @"icmp eq i32 %[\w.]+, 122\b", @"call i32 @GetActiveProcessorCount\(i16 -1\)", @"call ptr @GetCurrentProcess\(\)",
+                @"call i32 @GetProcessAffinityMask\(ptr %[\w.]+, ptr %[\w.]+, ptr %[\w.]+\)",
+                @"call i32 @QueryInformationJobObject\(ptr null, i32 15, ptr %[\w.]+, i32 8, ptr null\)", @"\b9999\b", @"\b10000\b", @"ret i32 1\b");
             InOrder(arch, "ThreadStart", Body(@"rt\.sys\.ThreadStart"), @"store i32 20480, ptr %", @"call i32 @SetThreadStackGuarantee\(ptr %");
             Assert.Matches($@"module asm ""\\22rt\.sys\.SpinHint\b[^""\n]*\\22:""\n(?:module asm ""\.[^""\n]*""\n)*module asm ""{hint}""\nmodule asm ""ret""\n", ir);
             Assert.DoesNotMatch(@"define [^\n]*@""?rt\.sys\.SpinHint\b", ir);

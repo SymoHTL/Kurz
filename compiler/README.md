@@ -302,8 +302,11 @@ before the build, and a failed test's line names it; a value that is no `ulong` 
 value>)` and the exit code 1, before the build, and a `--seed` that is the last word gets the usage (Y11).
 A draw the generator refuses gets `error: seed (the system gave no random number)` and the exit code 1,
 before the build (Y11). A count of threads of 1, `KURZ_THREADS` set to 1 or a process that may use one
-core where it is not set, runs the tests' ready actors first in, first out under any seed, on Linux and on
-Windows alike (Y11, U35). `CommandTests` holds each of these.
+core where it is not set, on Windows one whose affinity holds one processor or whose job's CPU limit rounds up
+to one core (U35), runs the tests' ready actors first in, first out under any seed, on Linux and on
+Windows alike (Y11, U35). `CommandTests` holds each of these, the one core through `taskset` on Linux and
+through `start /affinity 1` on Windows, which the `compiler-windows` job runs; no test sets the CPU limit of a
+job.
 
 With `--warnings-as-errors`, which `build`, `run`, `exec` and `test` take once among their options, before the file
 or the text, a lint no mark silences fails the build as an error does: its line is written as an error's,
@@ -766,8 +769,9 @@ as Rust's `futex_wake` does (Rust's operations as `library/std/src/sys/sync/fute
 `BytesReserve`, `BytesPiece`, `BytesEnd` and `BytesAdded`, and `ListClear` (S3, S6, M9), and the
 block of a map, its growth and the hash of its keys (M9, below).
 
-The Windows file gives the calls on files and directories over kernel32, each made on the thread that calls it, handing none
-to a pool of threads for blocking calls (S10, S11). It gives them by the same names as the Linux file, but for the read and the
+The Windows file gives the calls on files and directories over kernel32, an opening, a read and a write handed to the pool of
+threads for blocking calls as the Linux file hands them (`Handing`) and every other call made on the thread that calls it (S10,
+S11). It gives them by the same names as the Linux file, but for the read and the
 write of a descriptor, which it gives as `ReadHandle` and `WriteHandle`, since it imports kernel32's `ReadFile` and `WriteFile` and no function of its own may take
 a name a C declaration of its package has (R16): the emitter's `SysFunction` reaches them by Linux's names, `WindowsNames` the one
 map of the two. A descriptor is the low 32 bits of the file's `HANDLE`, read back sign-extended, and 0, 1 and 2 are standard
@@ -1765,7 +1769,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   loop over its lines; and, in a build for Windows, the calls of kernel32 that a call on a file and a directory reaches, the
   closed handle's 6, the close at the last count, the table of the codes of Windows, and the calls of Winsock and of its driver
   that a call on a socket reaches, and no call of Winsock in a program that makes no socket;
-- standard input (S22), in a build for Linux: `Stdin` is a handle of the layout above that the module holds, made with the program
+- standard input (S22), in a build for Linux and for Windows: `Stdin` is a handle of the layout above that the module holds, made with the program
   and never freed or closed, its descriptor 0, its path `<stdin>`, which its `IoError` names, and the one reader that every read of
   the process goes through: `Stdin.Read` reads as a file's `Read` does, `for line in Stdin.Lines()` pulls as a loop over a file's
   lines does, and `Stdin.ReadLine()` pulls one line through the same helper, `null` where none is left, so that each goes on where
@@ -1775,12 +1779,19 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   descriptor 0 the caller closed is `/dev/null` from the start (`Standard`), which reads as empty. Where the
   read of `ReadAll` fails otherwise, the bytes it took go back to the reader's buffer from its start (`KeepRest`), made again with
   room for them where it has less, and the handle keeps that room after a handle's fields, so that the next one frees it with its
-  size. The module declares the handle where a file of the program calls a member of `Stdin`, and a build for Windows says
-  `not supported` to each such call and loop. `StdinTests` pins what no case can: lines given on standard input and read across a
+  size. The module declares the handle where a file of the program calls a member of `Stdin`. In a build for Windows the read of
+  descriptor 0 is the runtime's `ReadHandle`, on the handle `GetStdHandle` gives, which ends a pipe whose writer closed it with 0,
+  and which reads a console, one `GetConsoleMode` reads a mode of, by `ConsoleRead`: `ReadConsoleW` woken at Ctrl-Z, a Ctrl-Z that
+  ends the units dropped, a read Ctrl-C ended with no unit made again, and the units put in UTF-8 by `WideCharToMultiByte`, a
+  surrogate that is not one of a pair `InvalidData`, as Rust's `Stdin` reads a console there; the end of the input there is
+  Windows's 6, `ERROR_INVALID_HANDLE`, a missing standard input's among them (`EndAtClosedStdin`), and no `NUL` is opened in its
+  place. `StdinTests` pins what no case can: lines given on standard input and read across a
   loop, `ReadLine`, `Read` and `ReadAll`; a line that is not UTF-8; a descriptor 0 open for writing alone, and a directory, whose read fails; a
   `ReadAll` whose stream is reset after a line and more, which `python3` puts on descriptor 0, the `python3` of the image the
   `gates` job runs in, which no file pins (HAZARD #15); a closed descriptor 0, 1 or 2, which a file the program opens does not
-  take; a `print` and an `eprint` whose write fails with error 9; and the refusal for Windows. The suite runs every program with an empty pipe
+  take; a `print` and an `eprint` whose write fails with error 9; the build for Windows of each call, its end at 6 alone and its
+  read of a console; and, run on Windows alone, the lines given as text, a missing standard input, a closed one and one without
+  read access, which the program sets by kernel32's calls. The suite runs every program with an empty pipe
   whose writing end is closed as its standard input (`Processes.Capture`), as chapter 0 runs a case;
 - running a program (S17 to S21), in a build for Linux: a `Command` is the block of a list of strings, the program and then
   three strings for each member in the order of its calls, its tag and its two values, which `CommandAdd` of `runtime/common/`
@@ -1962,12 +1973,12 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `PollSubmit`), cancelled and made again where a wait widens the events (`SocketPoll`, `Cancel`), its packet read as the
   socket's events in `epoll`'s bits and its state freed at the packet of a socket that closed (`Completed`), as `mio` 1.2.6 polls a
   socket (section 6; the owner, 2026-12-12, issue 775, comment 7659105967); `select` with no wait answers `ReadyNow`, a bound
-  that passed gives -10060, `WSAETIMEDOUT` (`WaitReady`), and the lookup of a name runs on the thread that calls (`Lookup`;
-  S9, S10, S11). Its runtime's poller is a completion port per
+  that passed gives -10060, `WSAETIMEDOUT` (`WaitReady`), and the lookup of a name is a job on the pool of threads for
+  blocking calls, as on Linux (`Lookup`, `Looked`; S9, S10, S11). Its runtime's poller is a completion port per
   thread (`Port`), which a thread waits on (`PollWait`) and another wakes by a packet (`EventSignal`), an event being an entry of a
   table of the process with the port that registered it and a count, so that a signal posts one packet where the count was 0
   and an arming posts one where the count stands (`PollAdd`); `EmitterTests` holds its calls of the system;
-- the pool of threads for blocking calls (S10; issue 661), in a build for Linux: an opening, a read and a write of a file or a
+- the pool of threads for blocking calls (S10; issue 661), in a build for Linux and one for Windows: an opening, a read and a write of a file or a
   pipe, a read of standard input among them, is handed to the pool as a job where the thread's page holds the waiter `Start`
   puts in at 208 (`BlockingWaiter`), the descriptor is no socket the runtime made (`Mark`, `Socketed`), and `BlockingOffloads`
   says so: always inside a message, and for the top-level code where something else is left to run (a queued actor, a
@@ -2007,9 +2018,14 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   deadline of a `within` block or of the message's chain that comes first (`WaitDeadline`) ends the wait with -4103
   (`DeadlineCut`), where a look at each descriptor (`ReadyNow`) finds none ready, as a socket's wait looks: the child is killed and waited for, as at its bound, and the emitted code raises `call-timeout` at the
   call's line (`WaitCut`), the result of the run given to it through the call's last argument. A build
-  for Windows hands nothing (S11), and its runtime's pool takes Linux's shape, its threads started by `CreateThread` with 2 MiB of
-  stack reserved, its queue under a slim reader/writer lock and a condition variable of the system, and every kind of job given
-  -87, `ERROR_INVALID_PARAMETER` (`JobRun`); `EmitterTests` holds its calls of the system;
+  for Windows hands an opening, a read and a write of a file and the lookup of a name as a build for Linux does (S10, S11), the
+  job laid out as Linux's, the call made by the code a thread with no waiter runs (`JobMade`), the lookup's hints and list in a room at 96
+  of the job laid out as a thread's page, its name at 2464, and at 2456 the function that makes its calls, which only a lookup
+  stores, so that a program that looks up no name links no `ws2_32` (`LookupCall`); its runtime's pool takes Linux's shape, its
+  threads started by `CreateThread` with 2 MiB of
+  stack reserved, its queue, its list of cut calls and their waits under a slim reader/writer lock and condition variables of
+  the system, a handle in place of a descriptor, and every other kind of job given -87, `ERROR_INVALID_PARAMETER` (`JobRun`);
+  `EmitterTests` and `FileTests` hold its calls of the system;
 - logging (P1 to P7 and P9), in a build for Linux and one for Windows: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
   `Variable` before its first statement, after `args`, and hands it to `LogFilter`,
@@ -2719,8 +2735,8 @@ function holds no slot of the `loop` its caller runs (C11), a `break` or a `cont
 guarded block to a loop around the loop the block stands in, which its function does not hold (C12), and a construct of the other chapters the
 checker does not read. The line
 is the one where code first needs the construct or the type, in the words of the part the emitter
-does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a read of standard input or
-a program run that a function of `std/` makes in a build for Windows is refused at the line of the program's statement whose call
+does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a
+program run that a function of `std/` makes in a build for Windows is refused at the line of the program's statement whose call
 reached that function, which the queue of functions to emit carries with each function (W1, S11).
 The reference counting of section 3 is emitted for lists, strings, maps, the environments of lambdas,
 instances of classes, values of block types and the values that hold them (above), and a plain value and
@@ -2729,7 +2745,7 @@ the answer of 2026-10-23 ("Accept, documented"), under which the memory of a val
 never given back. The `not supported` of an instance of a class such a value holds gave that as its
 one reason, and it is lifted on 2026-11-01, since the end of a block lets go of every counted field it
 holds *(assumed: a decision of the compiler, which no answer of the owner names)*. The corpus runner
-lists every case the checker reads in full and the emitter does not emit, 3 of the 299 cases that expect a run, and on Windows the cases of standard input and of a program run besides, with the words the emitter says, and refuses a stale entry; the 37 the
+lists every case the checker reads in full and the emitter does not emit, 3 of the 299 cases that expect a run, and on Windows the cases of a program run besides, with the words the emitter says, and refuses a stale entry; the 37 the
 checker says `not supported` to are held by the checker's theory and not built. On Windows it neither builds nor
 runs the cases of `LinuxCCases`, which call a function of Linux's C library through `extern "C"`, whose name the link
 of a build for Windows refuses (R16), each a case that expects a run, declares such a function and is laid out for
@@ -2825,12 +2841,15 @@ an activation that moved meanwhile from a call's wait to a sleep or a wait in th
 block (`Onward`); and a main thread whose code
 calls nothing of the runtime takes no end a worker handed it. The process ends with every actor's heap held, freeing none, and the end
 of the process gives the memory back (section 6, comment 7194874125, 2: `EndActors`). A build for
-Windows starts them as a build for Linux does, its `Cores` the processors `GetSystemInfo` counts, each worker waiting on its
+Windows starts them as a build for Linux does, its `Cores` the processors of the process's affinity, capped by its job's CPU
+limit rounded up, as .NET's `Environment.ProcessorCount` counts them (U35; section 6, the owner, 2026-12-12, issue 39, comment
+7657533495, "Allowed cores + CPU limit (Recommended)", against the processors `GetSystemInfo` counts), each worker waiting on its
 completion port (the poller of Windows) and its stack given the guarantee of 0x5000 bytes at its start (`ThreadStart`), and
 `EmitterTests` holds those calls; the `compiler-windows` job runs the corpus there on the cores of its runner, and the cases of
 `CrashPathCases` on four worker threads. The `compiler-arm` job runs the
 suites of the actors' stacks on AArch64, and none of its tests checks the orders of the atomic operations of the worker
-threads; no ThreadSanitizer job checks them, and no run under a CPU quota of a control group checks their count.
+threads; no ThreadSanitizer job checks them, and no run under a CPU quota of a control group or a CPU limit of a job, nor on a
+machine of more than one processor group, checks their count.
 
 Of section 6 the emitter builds, in a program on one thread, the actors of that thread, each message run to its end or to a wait that parks it (Q1 (a), the
 answers of 2026-11-14, issue 519, comment 6880404917), and no case shows
@@ -2842,8 +2861,9 @@ which the owner of a reply reads after its store, hold where no worker thread ru
 (U35): the start of a program built for Linux or for Windows with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
 `KURZ_THREADS` and ends with `threads-variable`
 where U35 refuses its value, `0` among them, and otherwise keeps the count it gives, or the cores the process may use
-where it is not set, counted as Rust 1.90.0's `available_parallelism` counts them, its affinity and the CPU quota of its
-control group on Linux and the processors `GetSystemInfo` counts on Windows (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
+where it is not set, counted on Linux as Rust 1.82.0's `available_parallelism` counts them there, its affinity and the CPU quota of its
+control group, and on Windows as .NET's `Environment.ProcessorCount` counts them there, its affinity and the CPU limit of its
+job, where Rust counts the processors `GetSystemInfo` counts (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
 block where that count is more
 than 1 (`workersAsked`, `WorkersStart`; the paragraph of the worker threads), a program run with `KURZ_THREADS` set to 1 or in a
 process that may use one core, and every test of `kurz test`, running every actor on the main thread, as a case marked

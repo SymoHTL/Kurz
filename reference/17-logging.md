@@ -117,9 +117,10 @@ holds no line of standard error.
 
 ### P5 (decided, §12) `KURZ_LOG`
 
-`KURZ_LOG` is read before the program's first statement, and only by a program with a log call in
-one of its files, as Rust reads `RUST_LOG` only where a subscriber is set up (§12, the owner,
-2026-11-05, answers L5 and L7). Its entries are separated by commas, the spaces around an entry left out,
+`KURZ_LOG` is read before the program's first statement, and only by a program with a log call or a
+`spawn` in one of its files, as Rust reads `RUST_LOG` only where a subscriber is set up (§12, the owner,
+2026-11-05, answers L5 and L7), the `spawn` so that its filter holds for the line of a crash (U24)
+*(assumed in §6)*. Its entries are separated by commas, the spaces around an entry left out,
 and an empty `KURZ_LOG` is as none. An entry is a level, which sets the level of every category,
 or `prefix=level`. A category takes the level of the entry with the longest prefix it starts with,
 as .NET's rule selector picks a rule, and else the level of the entries without a prefix, else
