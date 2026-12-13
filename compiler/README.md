@@ -1707,7 +1707,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   not `null`, each of a stream's `ShutdownWrite` and `SetNoDelay`, and each of a listener's
   `Accept` and `Close` calls the Linux runtime's function (above), and a result below 0 makes the
   case `IoError`, its kind and number from `ErrorKind` (`SocketErrorKind` for a stream's read and write and a listener's `Accept`) and `ErrorCode` and its path the call's first,
-  whose text is the words of its kind and its path, the system's number after the words of `Other` (S1); a `File`, a `TcpListener` and a `TcpStream` are the address of a block of 56 bytes,
+  whose text is the words of its kind and its path, the system's number after the words of `Other` (S1); a `File`, a `TcpListener` and a `TcpStream` are the address of a block of 80 bytes, the last 16 the two links of the list of the handles of its heap (`std.HandleListed`),
   the count of the values that hold it, the descriptor, a listener's port, which `l.Port` reads, the path or the address, which a stream from `Accept` takes from its listener (S9), and the buffer its reads and a file's lines are read through with the position and the count of its bytes and the word of its lock (S3, S16), and the word of the calls in
   flight on it, counted as a list's block is and closed at zero where no `Close` marked it, the error of that close ignored, the buffer
   freed with the block; each `Read`, `Fill`, `Consume`, `Seek`, `Write`, `ShutdownWrite`, setter, `Accept` and pull of a line is a call in flight, which a
@@ -3035,7 +3035,22 @@ ends the actor's children from the last slot of the table down, and a child that
 message keeps no word of the supervisor whose end freed it, its crash after the wait taken by its own
 end (`EndChildren`; section 6, assumed there); a crossing
 copies every counted block it reaches, so that no actor holds a count of a block of another's heap, a
-reference to an actor naming its slot and its number (U12). Of
+reference to an actor naming its slot and its number (U12). A heap holds the list of the handles of
+files and sockets among its blocks, the first at the sixteenth word of its table of size classes, which
+no class takes, and two links in each handle (`std.HandleListed`), which the last count of a handle
+takes it off (`std.HandleUnlisted`), and its free and its reset walk that list before they free a
+block, closing each handle still open by the target's `CloseFile` (`std.HandlesClosed`), so that a
+handle held by the code a crash ends, or in a field of an actor that crashes or ends, closes there; a
+heap that takes over another takes over its list (`std.HandlesTaken`), and a read or a write that
+the pool of threads for blocking calls still makes on such a handle when its actor falls stands among
+the cut calls first, so that the close waits for the end of that call where the target's `CloseFile`
+waits for a cut call, as Linux's does (`sys.JobFell`; section 12, the owner, 2026-12-13, issue 799,
+comment 7671177412, "List per heap"); Windows's takes the cut calls off and closes at once
+(`CutDropped`), the gap of a close while a cut call runs that issue 39 holds (comment 7675952574). `RunTests` holds it with
+`system/crash-closes-file.kz`, `system/crash-closes-socket.kz`, `system/field-file-crash-end.kz`,
+`system/parallel-file-crash.kz` and `system/park-file-fell.kz`, on Linux alone, since they count the
+descriptors in `/proc/self/fd`, and the line `handle-walk-fenced` of `ListTests` the walk under the
+fenced allocator on every system, the count of the descriptors on Linux alone. Of
 the heaps two things are not built: the share of a big value by pointer outside every heap, which
 section 6 decides, every big value crossing as a copy, and the sweep of section 13, every block
 being freed at its last count (the owner, 2026-11-15, #519, comment 6902210646, Q5, "Copy all, share

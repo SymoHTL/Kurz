@@ -1,0 +1,113 @@
+// expect: output
+// | read 1 k
+// | CalleeCrashed
+// | done
+// | read running: 2 descriptors more
+// | read ended: 0 descriptors more
+// threads: 1
+// rules: S5, U21
+
+// `Napper` crashes while its read of a FIFO runs on the pool of threads for blocking calls (S10), as in
+// `system/park-file-crash.kz`: the free of its heap closes the file its frame held (S5), and the close waits for the end of the
+// read, which the fall puts among the cut calls, so that the descriptor stays open, beside the top-level code's end of the FIFO,
+// while the read runs, and is closed once the top-level code's write ends it. `Reader`'s read first makes the pool, whose
+// descriptor stands on both sides of each count.
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Helper {
+    pub void Poke(Napper n) {
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper) {
+        f = File.Open("park-file-fell") else {
+            IoError e => return -1
+        }
+
+        send helper.Poke(this)
+        mut buffer = Bytes()
+        n = f.Read(mut buffer, 1) else {
+            IoError e => return -2
+        }
+
+        return n
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+actor Caller(Napper N, Helper H) {
+    pub void Go() {
+        print(N.Outer(H))
+    }
+
+    pub string Done() => "done"
+}
+
+actor Reader {
+    pub string Read() {
+        f = File.Open("park-file-fell.txt") else {
+            IoError e => return "open {e.Kind}"
+        }
+
+        mut buffer = Bytes()
+        n = f.Read(mut buffer, 1) else {
+            IoError e => return "read {e.Kind}"
+        }
+
+        return "read {n} {Text(buffer)}"
+    }
+}
+
+int Count() {
+    names = Directory.List("/proc/self/fd") else {
+        IoError e => return -1
+    }
+
+    return names.Count
+}
+
+void | IoError | ExitError Main() {
+    k = File.Create("park-file-fell.txt")
+    k.Write("k".Bytes)
+    k.Close()
+    Command.New("mkfifo").Arg("park-file-fell").Status()
+    reader = spawn Reader()
+    print(reader.Read())
+    poker = spawn Helper() on crash stop
+    napper = spawn Napper()
+    c = spawn Caller(napper, poker) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    before = Count()
+    send c.Go()
+    w = File.Create("park-file-fell")
+    print(c.Done())
+    print("read running: {Count() - before} descriptors more")
+    w.Write("x".Bytes)
+    w.Close()
+    Environment.Sleep(1s)
+    print("read ended: {Count() - before} descriptors more")
+    File.Delete("park-file-fell")
+    File.Delete("park-file-fell.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

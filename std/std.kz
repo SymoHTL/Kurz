@@ -396,9 +396,11 @@ pub byte* HeapCurrent() {
 
 // The heap freed whole (section 3): its blocks of more than 262144 bytes to the front of the blocks the
 // thread keeps, as `Free` gives them, its pages to the pools of the thread that carved them (`Freed`).
-// Nothing may read a block of the heap after it, its record and its first block among them.
+// Nothing may read a block of the heap after it, its record and its first block among them. The handles the heap still
+// holds are closed first, while their blocks stand (`HandlesClosed`).
 pub void HeapFree(byte* heap) {
     sys.Entered()
+    HandlesClosed(heap)
     raw {
         mut byte* at = *Ptr<byte*>(heap + 24)
         while at != null {
@@ -420,9 +422,11 @@ pub void HeapFree(byte* heap) {
 
 // The heap emptied but for its first page, which keeps the heap's record and its first block and gives no
 // block again (chapter 19, U21): its blocks of more than 262144 bytes and its other pages freed as
-// `HeapFree` frees them, its size classes emptied. A block of the heap is then a block of a later page.
+// `HeapFree` frees them, its size classes emptied. A block of the heap is then a block of a later page. The handles the
+// heap holds are closed first, as `HeapFree` closes them (`HandlesClosed`).
 pub void HeapReset(byte* heap) {
     sys.Entered()
+    HandlesClosed(heap)
     raw {
         mut byte* at = *Ptr<byte*>(heap + 24)
         while at != null {
@@ -458,7 +462,8 @@ pub void HeapReset(byte* heap) {
 // `from` named `into` by the words of its piece's table and put in front of the pages of `into`, so that
 // `HeapReset`'s walk to the first page of `into` reaches it; its blocks of more than 262144 bytes named
 // `into` by their headers and put in front of those of `into`; its free blocks put in front of those of
-// `into` of each size class, or its table taken where `into` has none; and its record, the rest of its newest
+// `into` of each size class, or its table taken where `into` has none, with the handles it holds (`HandleListed`), which are
+// otherwise put in front of those of `into` (`HandlesTaken`), so that the free of `into` closes them; and its record, the rest of its newest
 // page and its table where `into` keeps its own given to the size classes of `into` (`Spread`). The bytes of
 // the newest page of `into` stay the ones its allocations take next. Nothing may use `from` after it. The
 // code that holds `into` calls it, once the code that held `from` ended.
@@ -516,7 +521,7 @@ pub void HeapTake(byte* into, byte* from) {
             }
         } else if gone != null {
             mut long k = 0
-            while k < 16 {
+            while k < 15 {
                 long taken = gone[k]
                 if taken != 0 {
                     mut long tail = taken
@@ -531,6 +536,7 @@ pub void HeapTake(byte* into, byte* from) {
                 k = k + 1
             }
 
+            HandlesTaken(heads, gone)
             Spread(heads, Ptr<byte>(gone), Ptr<byte>(gone) + 128)
         }
 
@@ -564,6 +570,134 @@ void Spread(long* heads, byte* p, byte* end) {
             heads[k] = at
             at = at + room
         }
+    }
+}
+
+// The handle at `handle`, the block of `size` bytes of a `File`, a listener or a stream, which the emitter lays out
+// (`compiler/Kurz.Compiler/Emit/Emitter.Files.cs`), put at the front of the list of the handles of the heap that holds it, so
+// that the free of that heap closes it where no value let go of it, as at the crash of the code that held it or the end of the
+// actor whose fields held it (design record, section 12: the owner, 2026-12-13, issue 799, comment 7671177412, "List per heap",
+// as Erlang closes the files a process opened when it exits): each handle holds the handle after it at its 64th byte and the
+// one before it at its 72nd, 0 where there is none, and the heap's table of size classes holds the first at its sixteenth word
+// (`Heads`), made where the heap has none. False where the system refuses that table, the handle in no list.
+pub bool HandleListed(byte* handle, long size) {
+    sys.Entered()
+    long* table = Heads(Owner(handle, size))
+    if table == null {
+        sys.Left()
+        return false
+    }
+
+    raw {
+        long first = table[15]
+        *Ptr<long>(handle + 64) = first
+        *Ptr<long>(handle + 72) = 0
+        if first != 0 {
+            *Ptr<long>(Ptr<byte>(first) + 72) = long(handle)
+        }
+
+        table[15] = long(handle)
+    }
+
+    sys.Left()
+    return true
+}
+
+// The handle at `handle`, a block of `size` bytes (`HandleListed`), taken off the list of its heap where its last count lets go
+// of it, before its descriptor is closed and its block freed, so that no free of the heap reads the block again or closes
+// the descriptor a second time.
+pub void HandleUnlisted(byte* handle, long size) {
+    sys.Entered()
+    raw {
+        long after = *Ptr<long>(handle + 64)
+        long before = *Ptr<long>(handle + 72)
+        if before == 0 {
+            Ptr<long>(*Ptr<byte*>(Owner(handle, size) + 32))[15] = after
+        } else {
+            *Ptr<long>(Ptr<byte>(before) + 64) = after
+        }
+
+        if after != 0 {
+            *Ptr<long>(Ptr<byte>(after) + 72) = before
+        }
+    }
+
+    sys.Left()
+}
+
+// The handles the heap `heap` still holds (`HandleListed`) closed where the heap is freed whole or emptied (`HeapFree`,
+// `HeapReset`), before any block of the heap is freed, each read once: a handle whose word of the calls in flight, at its
+// 52nd byte, is other than 1, the mark of a `Close` with no call in flight, which closed the descriptor, has its descriptor,
+// at its 8th byte, closed by the target's `CloseFile`, as its last count closes it (`release.File`), the error of that close
+// dropped. A call in flight on such a handle is one whose frame fell with the heap, a mark beside it a `Close` whose release
+// waits for that call's end, which never comes; a read or a write the pool of threads for blocking calls still makes on the
+// descriptor stands among the cut calls (`HandleHolds`, `sys.JobFell`), so that the close waits for its end (`CloseFile`). The
+// handle's path and buffer are blocks of the heap, freed with it. The thread that frees the heap holds what keeps it, and with
+// it every handle of its list.
+void HandlesClosed(byte* heap) {
+    raw {
+        long* table = *Ptr<long*>(heap + 32)
+        if table == null {
+            return
+        }
+
+        mut long at = table[15]
+        while at != 0 {
+            byte* handle = Ptr<byte>(at)
+            if *Ptr<int>(handle + 52) != 1 {
+                sys.CloseFile(*Ptr<int>(handle + 8))
+            }
+
+            at = *Ptr<long>(handle + 64)
+        }
+    }
+}
+
+// Whether a handle of the heap `heap` (`HandleListed`) holds the descriptor `fd` that its free closes (`HandlesClosed`): one
+// whose word of the calls in flight is other than 1. The fall of an actor asks it of the heaps it frees for a call the pool of
+// threads for blocking calls still makes (the runtime's `FallAnswering`), so that the close of the descriptor waits for that call.
+pub bool HandleHolds(byte* heap, int fd) {
+    raw {
+        long* table = *Ptr<long*>(heap + 32)
+        if table == null {
+            return false
+        }
+
+        mut long at = table[15]
+        while at != 0 {
+            byte* handle = Ptr<byte>(at)
+            if *Ptr<int>(handle + 8) == fd && *Ptr<int>(handle + 52) != 1 {
+                return true
+            }
+
+            at = *Ptr<long>(handle + 64)
+        }
+    }
+
+    return false
+}
+
+// The handles of the table `gone` of a heap taken over (`HeapTake`) put in front of those of the table `heads` of the heap
+// that takes it, so that its free closes them (`HandlesClosed`).
+void HandlesTaken(long* heads, long* gone) {
+    raw {
+        long first = gone[15]
+        if first == 0 {
+            return
+        }
+
+        mut long last = first
+        while *Ptr<long>(Ptr<byte>(last) + 64) != 0 {
+            last = *Ptr<long>(Ptr<byte>(last) + 64)
+        }
+
+        long held = heads[15]
+        *Ptr<long>(Ptr<byte>(last) + 64) = held
+        if held != 0 {
+            *Ptr<long>(Ptr<byte>(held) + 72) = last
+        }
+
+        heads[15] = first
     }
 }
 
@@ -606,7 +740,8 @@ byte* Bumped(byte* heap, long room) {
 // The table of the heap's size classes: fifteen classes, the powers of two from 16 to 262144 bytes, each
 // the address of the class's first free block, 0 where it has none, carved from the heap at its first
 // use and zeroed; null where the system refuses. A free block holds the address of the next free block of
-// its class in its first 8 bytes.
+// its class in its first 8 bytes. Its sixteenth word, which no class takes, holds the first handle of the heap's list
+// (`HandleListed`), 0 where it holds none.
 long* Heads(byte* heap) {
     mut long* table = null
     raw {

@@ -1795,6 +1795,26 @@ pub void JobDropped(byte* job) {
     }
 }
 
+// The descriptor of the job `job` where it is a read or a write (`ReadHandle`, `WriteHandle`), the calls a cut puts in the list
+// of the pool (`CutListed`): -1 for another job, as `runtime/linux/`'s `JobFile` gives it.
+pub int JobFile(byte* job) {
+    raw {
+        long kind = *Ptr<long>(job + 8)
+        if kind == 1 || kind == 2 {
+            return int(*Ptr<long>(job + 40))
+        }
+    }
+
+    return -1
+}
+
+// The job `job` of a read or a write whose actor fell while it ran, a handle of the heaps the fall frees holding its descriptor
+// (the runtime's `FallAnswering`, `std.HandleHolds`), put among the cut calls (`CutListed`) before the free closes that handle
+// (`std.HandlesClosed`), whose `CloseFile` takes them off (`CutDropped`), as `runtime/linux/`'s `JobFell` puts it.
+pub void JobFell(byte* job) {
+    CutListed(job)
+}
+
 pub void ChildDropped(byte* record) {
 }
 
