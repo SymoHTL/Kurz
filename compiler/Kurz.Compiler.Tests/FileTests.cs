@@ -34,7 +34,9 @@ namespace Kurz.Compiler.Tests;
 /// up the bytes the buffer holds, and a loop over the lines holds its file (S16); the child of a <c>fork</c> reads a descriptor that took
 /// the number of the pool's <c>eventfd</c> as its data comes, and a fall over a job whose end the scheduler took gives the job back and
 /// closes the descriptor its opening gave (S10); and a build for Windows lays out
-/// every call on a file and on a socket, a socket's wait made by a poll of the driver of Winsock (S11). Each program runs under
+/// every call on a file and on a socket, a socket's wait made by a poll of the driver of Winsock (S11), and hands an opening, a read
+/// and a write of a file and a lookup to the pool of threads for blocking calls, whose wait a deadline ends, a write after a cut one
+/// landing after it, run on Windows against a runtime of Windows that sleeps (S10, S11). Each program runs under
 /// the runtime of this machine and under the fenced allocator of <see cref="ListTests.Fenced"/>, where no other runtime is named; on
 /// Windows each is held to its build instead.
 /// </summary>
@@ -286,8 +288,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // opens the FIFO a second in, after the fall, ends with 71, so that the edit stands in the branch of a job still running. The runs
         // rest on a margin of time that no rule fixes, so that the program is no case of the corpus: the opening ends and the scheduler
         // takes its end within the 0.3 seconds between the writer's opening, 0.1 seconds in, and `Boom`'s throw, 0.4 seconds in, and a
-        // loaded machine that misses it ends the run on the edited runtime with 71. The pool is Linux's: the runtime of Windows makes
-        // each call on a file on the thread that calls it (`OpenFile` there)
+        // loaded machine that misses it ends the run on the edited runtime with 71. The program starts `mkfifo` and counts the entries
+        // of `/proc/self/fd`, both of Linux, so that it runs on Linux alone
         if (Builder.HostTarget == Target.Windows)
         {
             return;
@@ -510,12 +512,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // runs on the pool of threads for blocking calls (`Lookup`), so that the deadline of a `within` block ends its wait. A runtime
         // whose lookup sleeps 3 seconds first: `Connect` to a name under `within 100ms` raises `call-timeout` at its line once the
         // deadline passed, the lookup running on in the pool's thread. A lookup made on the calling thread would hold the run to its 3
-        // seconds
-        if (Builder.HostTarget == Target.Windows)
-        {
-            return;
-        }
-
+        // seconds. On Windows the lookup is a job on the pool too (S11), which sleeps by `SleepEx`
         const string text = """
             void | IoError Main() {
                 print("looking")
@@ -531,7 +528,13 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         const string lookup = "int looked = getaddrinfo(text, null, Ptr<void>(held + 64), Ptr<void>(held + 112))";
-        var slow = ListTests.Edited(("runtime/linux/linux.kz", lookup, "poll(null, ulong(0), 3000)\n        " + lookup));
+        const string looked = "int looked = getaddrinfo(text, null, page + 2304, page + 2352)";
+        (string, string, string)[] sleeps = [("runtime/windows/windows.kz", looked, "SleepEx(3000, 0)\n        " + looked)];
+        var windows = Compile(text, ListTests.EditedFor(Target.Windows, sleeps)); // the edit of Windows's runtime, built on every system
+        Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
+        var slow = Builder.HostTarget == Target.Windows
+            ? ListTests.Edited(sleeps)
+            : ListTests.Edited(("runtime/linux/linux.kz", lookup, "poll(null, ulong(0), 3000)\n        " + lookup));
         var compilation = Compile(text, slow);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "lookup-within");
@@ -541,6 +544,104 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(["looking"], run.Output);
         Assert.Equal((1, "error: call-timeout at program.kz:4\n"), (run.Code, run.Error));
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"the run took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public void A_call_on_a_file_that_outlasts_the_deadline_ends_at_it_in_a_build_for_windows()
+    {
+        // S10, S11, U38 (the owner, 2026-12-12, issue 775, comment 7649781445, and Q6b of comment 7649853468; issue 750, comment
+        // 7624109333, Q1 to Q3): in a build for Windows an opening, a read and a write of a file under a `within` block are jobs of the
+        // pool of threads for blocking calls, as on Linux, so that the deadline ends their wait. A runtime whose pool's thread sleeps 3
+        // seconds before each call it makes (`JobMade`): each call under `within 100ms` raises `call-timeout` at its line once the
+        // deadline passed, the call running on in the pool's thread, while the calls before the block, which the top-level code makes
+        // on its own thread with nothing else to run, sleep none. A call made on the calling thread would hold the run to its 3
+        // seconds. Built on every system against that runtime, and run on Windows alone, whose runtime it is
+        (string, string, string)[] sleeps = [("runtime/windows/windows.kz", "    mut long result = -87\n    raw {\n        long kind = *Ptr<long>(job + 8)\n",
+            "    mut long result = -87\n    raw {\n        SleepEx(3000, 0)\n        long kind = *Ptr<long>(job + 8)\n")];
+        var slow = ListTests.EditedFor(Target.Windows, sleeps);
+        (string Text, int Line)[] programs =
+        [
+            ("void | IoError Main() {\n    File.WriteAll(\"cut.txt\", \"x\".Bytes)\n    print(\"calling\")\n    within 100ms {\n        File.Open(\"cut.txt\")\n        print(\"not reached\")\n    }\n}\n", 5),
+            ("void | IoError Main() {\n    File.WriteAll(\"cut.txt\", \"x\".Bytes)\n    f = File.Open(\"cut.txt\")\n    print(\"calling\")\n    within 100ms {\n        mut into = Bytes()\n        f.Read(mut into, 1)\n        print(\"not reached\")\n    }\n}\n", 7),
+            ("void | IoError Main() {\n    f = File.Create(\"cut.txt\")\n    print(\"calling\")\n    within 100ms {\n        f.Write(\"x\".Bytes)\n        print(\"not reached\")\n    }\n}\n", 5),
+        ];
+        foreach (var (main, line) in programs)
+        {
+            var text = main + "\nMain() else {\n    IoError e => print(e)\n}\n";
+            var compilation = Compile(text, slow);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            if (Builder.HostTarget != Target.Windows)
+            {
+                continue;
+            }
+
+            var executable = toolchain.Build(compilation.Program, $"file-within-{line}-{text.Length}");
+            var clock = Stopwatch.StartNew();
+            var run = Toolchain.Run(executable);
+            clock.Stop();
+            Assert.Equal(["calling"], run.Output);
+            Assert.Equal((1, $"error: call-timeout at program.kz:{line}\n"), (run.Code, run.Error));
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"the run took {clock.Elapsed}");
+        }
+    }
+
+    [Fact]
+    public void A_write_after_a_write_a_deadline_cut_lands_after_it_in_a_build_for_windows()
+    {
+        // S10, S11, U38 (issue 39, comment 7638651835, "Wait for the cut call (Recommended)"; issue 775, comment 7649781445): in a build
+        // for Windows a write on the pool of threads for blocking calls that a deadline cut writes on, and a write on the same handle
+        // after it waits for its end (`Behind`), so that the two land in the order they were made, as on Linux. A runtime whose `print`
+        // writes through `WriteHandle` and whose write of bytes that start with an `A` sleeps a second first: the line printed in the
+        // block of an `attempt` under `within 50ms` waits on the pool and is cut, and the top-level code's line after it, which its own
+        // thread would write at once, waits on the pool for the cut write's end (`CutBefore`). A write that did not wait would land
+        // first, or alone where the process ended before the cut write. The cut ends the block's child, whose crash the `attempt` holds
+        // and writes as the one `Error` line of a crash on standard error, `print-failed` at the line of the cut `print`, whose write
+        // gave `DeadlineCut()`, in P7's layout with the span of P8 (U50, U24; `Logged` in `runtime/common/`), as a build for Linux writes
+        // it, and nothing else stands there. Built on every system against that runtime, and run on Windows alone, whose runtime it is
+        const string text = """
+            string Line(int count, int b) {
+                mut bytes = Bytes()
+                while bytes.Count < count {
+                    bytes.Add(byte(b))
+                }
+
+                text = string.FromUtf8(bytes) else {
+                    InvalidUtf8 => "?"
+                }
+
+                return text
+            }
+
+            v = attempt {
+                within 50ms {
+                    print(Line(4095, 65))
+                }
+
+                return 0
+            } else {
+                Crashed c => -1
+            }
+
+            print("BBBBB {v}")
+            """;
+        const string write = "            made = WriteFile(HandleOf(fd), bytes + done, uint(chunk), &written, null)\n";
+        (string, string, string)[] edits =
+        [
+            ("runtime/common/runtime.kz", "written = sys.WriteOut(fd, buffer + done, total - done)", "written = sys.WriteHandle(fd, buffer + done, total - done)"),
+            ("runtime/windows/windows.kz", write, "            if bytes[done] == 65 {\n                SleepEx(1000, 0)\n            }\n\n" + write),
+        ];
+        var compilation = Compile(text, ListTests.EditedFor(Target.Windows, edits));
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        if (Builder.HostTarget != Target.Windows)
+        {
+            return;
+        }
+
+        var run = Toolchain.Run(toolchain.Build(compilation.Program, "write-after-cut-windows"));
+        Assert.Equal([new string('A', 4095), "BBBBB -1"], run.Output);
+        var (crashes, rest) = ActorTests.Logged(run.Error);
+        Assert.Equal(["attempt#1 crashed: print-failed at program.kz:16"], crashes);
+        Assert.Equal((0, ""), (run.Code, rest));
     }
 
     private const string Rounds = """
@@ -2862,15 +2963,17 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // S11 (issue 775): a program for Windows that makes no socket, one that prints and one that makes every call on a file, reaches
         // no call of Winsock and links no `ws2_32`, as Rust's standard library on Windows imports nothing of Winsock into a program that
         // uses no socket: a call on a handle and the poller reach the calls on a socket through the function the runtime's first socket
-        // stores (`SocketCall` in `runtime/windows/`), which a program that makes a socket reaches, a listener's bind reaching a read,
-        // a write, a close, a shutdown and a `select` of a socket with it
+        // stores (`SocketCall` in `runtime/windows/`), and the pool's thread and the drop of a job reach the lookup of a name and the
+        // list it gave through the function the lookup stores in its job (`LookupCall`), which a program that makes a socket reaches,
+        // a listener's bind reaching a read, a write, a close, a shutdown and a `select` of a socket, `getaddrinfo` and `freeaddrinfo`
+        // with it
         foreach (var text in new[] { "print(1)\n", EveryFileCall })
         {
             var plain = Compile(text, Builder.CheckRuntime(Target.Windows));
             Assert.True(plain.Program is not null, string.Join("; ", plain.Diagnostics.Sorted));
             Assert.Contains("kernel32", plain.Program.Libraries);
             Assert.DoesNotContain("ws2_32", plain.Program.Libraries);
-            foreach (var call in new[] { "@WSA", "@closesocket(", "@shutdown(", "@select(" })
+            foreach (var call in new[] { "@WSA", "@closesocket(", "@shutdown(", "@select(", "@getaddrinfo(", "@freeaddrinfo(" })
             {
                 Assert.DoesNotContain(call, plain.Program.Ir, StringComparison.Ordinal);
             }
@@ -2879,7 +2982,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var socket = Compile("match TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(\"bound\")\n    IoError e => print(e)\n}\n", Builder.CheckRuntime(Target.Windows));
         Assert.True(socket.Program is not null, string.Join("; ", socket.Diagnostics.Sorted));
         Assert.Contains("ws2_32", socket.Program.Libraries);
-        foreach (var call in new[] { "@WSARecv(", "@WSASend(", "@closesocket(", "@shutdown(", "@select(" })
+        foreach (var call in new[] { "@WSARecv(", "@WSASend(", "@closesocket(", "@shutdown(", "@select(", "@getaddrinfo(", "@freeaddrinfo(" })
         {
             Assert.Contains(call, socket.Program.Ir, StringComparison.Ordinal);
         }
@@ -3096,7 +3199,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         const string text = "match TcpStream.Connect(\"db.local:5432\") {\n    TcpStream => print(\"connected\")\n    IoError e => print(e.Code)\n}\n";
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
-        var lookup = SysBody(built.Program.Ir.ReplaceLineEndings("\n"), "Lookup");
+        var lookup = SysBody(built.Program.Ir.ReplaceLineEndings("\n"), "Looked");
         Assert.Matches(@"call i32 @getaddrinfo\([^\n]*\n(?:[^\n]*\n)*?[^\n]*call i32 @WSAGetLastError\(\)", lookup);
         Assert.DoesNotContain("-4098", lookup, StringComparison.Ordinal);
         var linux = Compile(text, Builder.CheckRuntime(Target.Linux));
