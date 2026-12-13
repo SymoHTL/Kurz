@@ -2020,9 +2020,9 @@ calls (§12, the owner, 2026-10-30, "Readiness I/O, as Tokio"), since every prog
 top-level code as the root actor under the scheduler from its first line (§6, the owner,
 2026-11-13, #519, comment 6847932993, Q7, "both not") *(assumed, §6, §12: the reading of that answer
 said back on 2026-11-13, under which §12's "Block the thread" of 2026-10-29 describes the language as it stood
-without actors)*. In a build for Windows a call on a file is made on the thread that calls it,
-which it holds to the call's end, the runtime of Windows handing no call on a file to a pool of threads
-for blocking calls, a limit of this build of that runtime (§12). A program without actors serves one connection at a time (§12, the owner,
+without actors)*. In a build for Windows a call on a file and the lookup of a name go to the pool of
+threads for blocking calls as in a build for Linux, so that a deadline cuts their wait there too (§12, the
+owner, 2026-12-12, issue 775, comment 7649781445, and Q6b of comment 7649853468). A program without actors serves one connection at a time (§12, the owner,
 2026-10-30, "One at a time"). A wait for a child, `Command`'s run to its end (S18) and a spawned
 child's wait (S19), parks the actor in the same way, the child's pipes and the descriptor of its
 process waiting under `epoll`, with a bound (S20) or without one, with no thread of the pool for each
@@ -3821,8 +3821,8 @@ everything needs to work on windows too"); so do the calls on a socket (S9, S10)
 makes through Winsock, a call that would block waiting for its socket in the poller of the thread that waits, by a
 poll of the driver of Winsock (§6, §12, the owner, 2026-12-12, issue 775, comment 7659105967, "AFD polls, as
 Tokio"), and whose bound that passed gives Windows's `WSAETIMEDOUT`, 10060, of the kind `TimedOut` (§12, the same
-comment, Q2 at its default); there the lookup of a name runs on the thread that calls, which no `within` and no
-deadline cut, a limit of this build of the runtime of Windows (§12, assumed). A case whose output names a number of Linux, the 9 of a closed handle
+comment, Q2 at its default); there the lookup of a name goes to the pool of threads for blocking calls, as a call
+on a file does, which a `within` and a deadline cut as on Linux (S10; §12, the owner, 2026-12-12, comment 7649781445). A case whose output names a number of Linux, the 9 of a closed handle
 and of a read of a file opened to write, the 11 of a socket's bound and the numbers of a socket's errors, or that reads a file of Linux's own, `/proc/self/io`, runs on
 Linux alone, its `// system:` line naming Linux (chapter 0), the bound's with a twin that runs on Windows alone with Windows's 10060; a case that calls a function of Linux's C
 library through `extern "C"`, `fork` among them, is neither built nor run for Windows, whose link
