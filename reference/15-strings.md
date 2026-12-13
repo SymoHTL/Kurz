@@ -1828,11 +1828,13 @@ print(less.Bytes.Count)
 ### X16 (decided, §12) An append grows a string in place
 
 `s = "{s}{piece}"`, an assignment to a variable, a `mut` parameter among them, of an interpolation whose
-first part is a hole of that variable and which has a part after it, writes the parts after the first
-into the block the variable holds, after its bytes, where no other value holds that block, as Rust's
-`String::push_str` writes into its buffer; where the block has no room for them, it grows to the larger
-of twice its room and what the parts need, as a list's block grows (M9) (§12, the owner, 2026-12-11,
-issue 764, "Grow in place"). So a loop of such appends takes time in proportion to the text it builds,
+first part is a hole of that variable and which has a part after it *(assumed, §12: the form of an
+append, which the answer names by no syntax)*, writes the parts after the first into the block the
+variable holds, after its bytes, where no other value holds that block, as Rust's `String::push_str`
+writes into its buffer (§12, the owner, 2026-12-11, "Grow in place" and then "Both", issue 764, comment
+7631531410, with `TextBuilder` (X15)); where the block has no room for them, it grows to the larger of
+twice its room and what the parts need, as a list's block grows (M9) *(assumed, §12: the default of Q1
+of comment 7666880466)*. So a loop of such appends takes time in proportion to the text it builds,
 where a new string at each append copies the whole text each time. The cost is a test of the block's
 count at each such append, and memory: a string that grew keeps the room of its block while the block
 lives, up to about twice its text *(assumed, §12: the default of Q2 of comment 7666880466)*.
