@@ -305,8 +305,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
 
         var text = Drained;
-        var running = ListTests.Edited(("runtime/common/runtime.kz", "                if *Ptr<long>(waited) == 0 {\n                    *Ptr<byte*>(job + 24) = null\n",
-            "                if *Ptr<long>(waited) == 0 {\n                    sys.Exit(71)\n                    *Ptr<byte*>(job + 24) = null\n"));
+        var running = ListTests.Edited(("runtime/common/runtime.kz", "                if *Ptr<long>(waited) == 0 {\n                    int fd = sys.JobFile(job)\n",
+            "                if *Ptr<long>(waited) == 0 {\n                    sys.Exit(71)\n                    int fd = sys.JobFile(job)\n"));
         var taken = Compile(text, running);
         Assert.True(taken.Program is not null, string.Join("; ", taken.Diagnostics.Sorted));
         var run = Toolchain.Run(toolchain.Build(taken.Program, "park-file-drained-taken"), "0", "1");
