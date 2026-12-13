@@ -7958,7 +7958,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void An_append_to_a_string_that_grows_its_block_fails_as_a_list_s_growth_fails()
     {
-        // X16, M9, T15 (assumed: the default of Q4 of comment 7666880466): the growth of a string's block at an append is the growth of
+        // X16, M9, T15 (the owner, 2026-12-13, comment 7671177721, Q4 of comment 7666880466, "As a list's growth"): the growth of a
+        // string's block at an append is the growth of
         // a list's block, through its one helper. `ListReserve` refusing every growth past 64 bytes, the error names the bytes the
         // allocator was asked for, the 16 of the block's counts among them: twice the room of 31 bytes where that holds the appended
         // bytes, else the count and those bytes; and past the limit of the largest `int`, lowered to 3, the count of the bytes after the

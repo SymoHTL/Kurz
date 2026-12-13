@@ -1855,12 +1855,12 @@ A growth past the largest `int` of bytes, or one the system refuses, ends the pr
 `allocation-failed`, as a list's growth ends it, through the same helper, with the bytes a list's growth
 names (M9, T15): the count of the bytes after the append past the limit, and the bytes the allocator was
 asked for, the 16 of the block's counts among them, where the system refuses. The doubling stops at the
-largest `int`, so it raises no error at the limit that a growth to the exact size would not *(assumed, §12:
-the default of Q4 of comment 7666880466)*.
+largest `int`, so it raises no error at the limit that a growth to the exact size would not (§12, the owner,
+2026-12-13, comment 7671177721, Q4 of comment 7666880466, "As a list's growth").
 
 An append to a field of an instance or to an item of a list, `box.Text = "{box.Text}x"`, makes a block of
 its own at every append, as built, where no other value holds the field's block too: a limit of the build
-*(assumed, §12: the default of Q6 of comment 7666880466)*.
+(§12, the owner, 2026-12-13, comment 7671177721, Q6 of comment 7666880466, "Local + mut param").
 
 Case: [strings/append.kz](../corpus/strings/append.kz)
 ```kurz
