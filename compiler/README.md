@@ -158,7 +158,7 @@ so a test cannot move that directory through a child's environment
 `--verbose` stands before or after `--version`, as rustc takes `-v` and `-V` in either order (the
 owner, 2026-10-23).
 
-`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] [--report] [--timings] file.kz [-o output]` builds the program for the machine that
+`kurz build [--release] [--lines] [--cpu name] [--warnings-as-errors] [--report] [--timings] [--fine-timers] file.kz [-o output]` builds the program for the machine that
 builds, the test build unless `--release` says otherwise, a release build with the line tables a
 test build has where `--lines` says so (the owner, 2026-10-29, "build, run and exec"), into the
 executable beside the source, named
@@ -301,9 +301,9 @@ or a new one that the command draws from the system's randomness with .NET's `Ra
 before the build, and a failed test's line names it; a value that is no `ulong` gets `error: seed (<the
 value>)` and the exit code 1, before the build, and a `--seed` that is the last word gets the usage (Y11).
 A draw the generator refuses gets `error: seed (the system gave no random number)` and the exit code 1,
-before the build (Y11). On Linux a count of threads of 1, `KURZ_THREADS` set to 1 or a process that may
-use one core where it is not set, runs the tests' ready actors first in, first out under any seed (Y11,
-U35); a build for Windows reads no count and takes the seed's order. `CommandTests` holds each of these.
+before the build (Y11). A count of threads of 1, `KURZ_THREADS` set to 1 or a process that may use one
+core where it is not set, runs the tests' ready actors first in, first out under any seed, on Linux and on
+Windows alike (Y11, U35). `CommandTests` holds each of these.
 
 With `--warnings-as-errors`, which `build`, `run`, `exec` and `test` take once among their options, before the file
 or the text, a lint no mark silences fails the build as an error does: its line is written as an error's,
@@ -331,6 +331,14 @@ timed build is slower than one without the flag, and the sum of its `compile` an
 call. A build that fails writes its error and no time (Q3), and a write of the times that fails is ignored *(assumed:
 section 2)*. `CommandTests` holds each of these.
 
+With `--fine-timers`, a build for Windows makes a program whose start asks the system for a period of its timer of 1 ms, by
+`timeBeginPeriod` of `winmm`, after the runtime's start and before the first statement, so that its sleeps, its deadlines and
+the waits of its threads end within about a millisecond of their time, where the system's default period of about 15.6 ms ends
+them up to that much late; a build for another target is the build without the flag (design record, section 6: the owner,
+2026-12-12, issue 775, comment 7649853468, Q6a). `build` alone takes the flag, once, where it takes `--release`, and the period
+holds to the end of the process, a period the system refuses leaving the default *(assumed: section 6)*. `EmitterTests` holds
+the call and its place, `CommandTests` the flag and the link of `winmm`, which only a run on Windows shows.
+
 `kurz runtime-ir [--release] -o <file.ll>` writes to the file the IR of the runtime of the machine's target and of `std/` that a
 test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
 Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
@@ -350,7 +358,7 @@ failure exits with 1. `CommandTests` holds each of these.
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
-           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]
+           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
            kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
@@ -481,9 +489,9 @@ both compilers' programs of it can run to the limit of a run *(assumed)*. A diff
 each has (Q5). The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the
 `gates` job runs in, and 64-bit Arm's that count too, since stage 1's check of a case reads no machine *(assumed)*, which the job
 `compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows
-this compiler refuses stage 1, whose command reads the command line, which the runtime of Windows does not give (S11): there the gate
+this compiler refuses stage 1, whose command runs a program, which the runtime of Windows does not give (S11): there the gate
 holds that refusal, its one line, and no case, its floor 0, and a stage 1 that builds on Windows fails it, so that Windows's floor is
-measured then *(assumed: the gate on Windows, where Q1's "Floor per system" meets a runtime with no command line)*. The constructs stage 1 does not
+measured then *(assumed: the gate on Windows, where Q1's "Floor per system" meets a runtime that runs no program)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
 construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only").
@@ -758,9 +766,9 @@ as Rust's `futex_wake` does (Rust's operations as `library/std/src/sys/sync/fute
 `BytesReserve`, `BytesPiece`, `BytesEnd` and `BytesAdded`, and `ListClear` (S3, S6, M9), and the
 block of a map, its growth and the hash of its keys (M9, below).
 
-The Windows file gives the calls on files and directories by the same names, over kernel32, each made on the thread that calls
-it, since it makes no pool of threads for blocking calls (S10, S11), but for the read and the write of a descriptor, which it
-gives as `ReadHandle` and `WriteHandle`, since it imports kernel32's `ReadFile` and `WriteFile` and no function of its own may take
+The Windows file gives the calls on files and directories over kernel32, each made on the thread that calls it, handing none
+to a pool of threads for blocking calls (S10, S11). It gives them by the same names as the Linux file, but for the read and the
+write of a descriptor, which it gives as `ReadHandle` and `WriteHandle`, since it imports kernel32's `ReadFile` and `WriteFile` and no function of its own may take
 a name a C declaration of its package has (R16): the emitter's `SysFunction` reaches them by Linux's names, `WindowsNames` the one
 map of the two. A descriptor is the low 32 bits of the file's `HANDLE`, read back sign-extended, and 0, 1 and 2 are standard
 input's, output's and error's (`HandleOf`, `GetStdHandle`). A path goes to the system as Rust 1.82's `maybe_verbatim` gives it,
@@ -777,8 +785,9 @@ comment 7649853468, Q5); a call on a handle a `Close` marked gives 6, `ERROR_INV
 since no build for Windows makes a socket.
 
 The Linux file also gives the command line, the environment and the clocks (S13 to S15, S25), which the
-emitted code calls and nothing of `common/` or `std/` does, so that the Windows file gives none of them
-(S11). `Arguments` adds the arguments `Start` kept, from the one at its first parameter on, to a list,
+emitted code calls, and the Windows file gives `Arguments`, `Variable`, `Now` and `MonotonicNow` through the
+calls of Windows, a build for Windows refusing `File.Modified` as a call on a file (S11).
+`Arguments` adds the arguments `Start` kept, from the one at its first parameter on, to a list,
 each a string `FromUtf8` makes of its bytes, and gives 0, or the number of the first that is not UTF-8;
 `Variable` reads `getenv` and gives 0 with the value, 1 for a name that is empty or holds `=` and for a
 variable that is not set, as Rust's `var_os` gives none for them, and 2 for a value that is not UTF-8;
@@ -786,7 +795,18 @@ variable that is not set, as Rust's `var_os` gives none for them, and 2 for a va
 1970-01-01, and gives false where the page cannot be mapped; `MonotonicNow` reads `CLOCK_MONOTONIC` so (S25); and `FileModified` reads `st_mtim` at
 byte 88 of `struct stat`, -4096, `InvalidData`, for a time the 64 bits of a `timestamp` do not hold
 (T24). `common/`'s `InvalidArgument` writes `error: invalid-argument` and ends the process with 1,
-with no place, as `random-failed` ends it.
+with no place, as `random-failed` ends it. The Windows file's `Arguments` splits the command line
+`GetCommandLineW` gives by the rules of Microsoft's C runtime, as Rust's standard library splits it
+there, the first word by the rule of the program's name (section 12, the owner, 2026-12-12, pull
+request 776, comment 7651550433, Q1, "C runtime's rules"), an empty line giving the path
+`GetModuleFileNameW` names *(assumed, section 12)*, each word's units in a list, whose growth the system refuses ends the process with
+`allocation-failed` as every such growth does (Q3), and puts each word's UTF-16 in UTF-8 (`Added`,
+`Utf8`), giving the number of the first word that holds a surrogate that is not one of a pair, as for
+a word that is not UTF-8 (Q2); its `Variable` reads the block `GetEnvironmentStringsW` gives,
+the name compared with case, as on Linux (section 12, the owner, 2026-12-12, issue 775, comment
+7649853468, Q2, "With case, as Linux"), and gives the first entry of that name, the entries that
+start with `=` named by no name *(assumed, section 12)*; its `Now` reads `GetSystemTimePreciseAsFileTime`, and its `MonotonicNow`
+`QueryPerformanceCounter` over `QueryPerformanceFrequency`, as Rust's `Instant` does there.
 
 The text of a `float` and of a `double` is computed in `common/` from the value's bits, which the
 emitted code passes as a `uint` and a `ulong`: the fewest digits that read back as the same value,
@@ -1848,7 +1868,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   bound under the wait, a child let go of whose pipe the program still reads, a copy of a child and a command spawned again, and
   a write through a pipe whose child ended or that the program closed; the refusal for Windows; and a use of a command or a
   child outside its members and a declaration of one of its names;
-- the command line, the environment and the clocks (S13 to S15, S25), in a build for Linux: `args` is a
+- the command line, the environment and the clocks (S13 to S15, S25), in a build for Linux and for Windows: `args` is a
   slot of `kz.main`, the list `Arguments` fills from the second argument on before the first
   statement of a top-level code that names `args`, and `Environment.Args()` the list from the first
   on at its call; a number other than 0 calls `InvalidArgument` for `args` and raises
@@ -1862,7 +1882,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   and named by `args` only in a lambda's body or a branch that never runs,
   a variable set, empty, not set, not UTF-8 and of a name that is empty or holds `=` or a NUL byte,
   the clock against the test's, the time of a file and of a directory at both edges of a
-  `timestamp`, and the refusal for Windows;
+  `timestamp`, the Windows file's `Arguments` and `Variable` run here over data laid out in place of
+  the system's, the calls of Windows a build for Windows emits, and the build of `File.Modified` for
+  Windows;
 - the exit code (S23, F17), in a build for Linux and for Windows: `Environment.Exit(code)` and a `return` with an `int` among
   the top-level statements call the target's `Exit` with the code, on Linux the C library's `_exit`, which runs none of its
   handlers, on Windows `ExitProcess`, which takes the code's 32 bits, read through a pointer so that no conversion checks a
@@ -1872,15 +1894,15 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   from the top level and from a function, the low 8 bits of 256, 257 and -1 and on Windows their 32 bits, a narrower integer
   widened, a bare `return`, the lines printed before the end and none after it, the refusals, and a build for Windows of either
   form, made on any machine;
-- a wait for a time (S28), in a build for Linux: `Environment.Sleep(d)` calls the runtime's `Slept` with the nanoseconds,
+- a wait for a time (S28), in a build for Linux and for Windows: `Environment.Sleep(d)` calls the runtime's `Slept` with the nanoseconds,
   which returns at once for zero or less; inside a message the activation parks on a block of its heap shaped as a reply
   that is never set, among the thread's timers, which its header names with no message, so that a fall takes it off the
   timers and waits for no answer, and the calls of its chain run above it; the top-level code runs the loop of its wait
   on a call to the deadline (`RootLoop`), which, with nothing left to run, sleeps to the first timer or the deadline, and
   so does that wait where an actor sleeps among the timers (`Sleeping`), where it raised `deadlock` before; under a `within`
   block or the deadline of a message's chain that comes first (`WaitDeadline`; U37, U38) the sleep parks to that deadline and
-  raises `call-timeout` at its line (`TimedOut`); a build for Windows says `not supported`, as for `instant.Now`;
-- `advance d` in a test (Y10), in a build for Linux: the emitted code reads the duration, raises `advance-negative` at the
+  raises `call-timeout` at its line (`TimedOut`);
+- `advance d` in a test (Y10), in a build for Linux and for Windows: the emitted code reads the duration, raises `advance-negative` at the
   statement for one of less than zero, and calls the runtime's `Advance`, which adds it to the clock's offset `ahead`,
   refuses a sum that would move the wall clock or the monotonic clock past the range of a `long`, which the emitted code
   raises as `overflow` at the statement, and parks the test's activation among the timers to the moved clock (`Park`, which
@@ -1894,8 +1916,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `advance` passes; a child process's wait waits in the poller where the scheduler hands calls (`ManyWaited`), each turn
   of it under a deadline among the timers, which `advance` passes, and `Drive` reads the bound of the child's run (S20)
   from the system's monotonic clock after each turn, so that `advance` ends a turn of the wait and does not shorten that
-  bound, and elsewhere in `poll`, whose timeout `advance` does not reach; a build for Windows says `not supported`,
-  as for `instant.Now`;
+  bound, and elsewhere in `poll`, whose timeout `advance` does not reach;
 - a call on a socket that would block (S10), in a build for Linux: every socket is opened with `SOCK_NONBLOCK` and stays so,
   a read, a write, an `Accept` and a connect in progress are tried first, and one that fails with `EAGAIN` on a socket, which
   `getsockopt` tells from a file or a pipe that keeps its `EAGAIN` (`Ready`), waits through the
@@ -1924,7 +1945,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   processes wait on gives either one's event to the other; with no poller `PollWait` sleeps the time it was asked for and
   gives no event, so that a child's scheduler waits on its timers. The offset of the event's data is the architecture's
   (`EpollDataAt`): 4 in x86-64's packed `struct epoll_event`, 8 in AArch64's. A thread whose page holds no waiter waits in
-  `poll` (`Blocked`); a build for Windows gives no call on a socket (S11), and its runtime's functions of the poller are stubs;
+  `poll` (`Blocked`); a build for Windows gives no call on a socket (S11), and its runtime's poller is a completion port per
+  thread (`Port`), which a thread waits on (`PollWait`) and another wakes by a packet (`EventSignal`), an event being an entry of a
+  table of the process with the port that registered it and a count, so that a signal posts one packet where the count was 0
+  and an arming posts one where the count stands (`PollAdd`); `EmitterTests` holds its calls of the system;
 - the pool of threads for blocking calls (S10; issue 661), in a build for Linux: an opening, a read and a write of a file or a
   pipe, a read of standard input among them, is handed to the pool as a job where the thread's page holds the waiter `Start`
   puts in at 208 (`BlockingWaiter`), the descriptor is no socket the runtime made (`Mark`, `Socketed`), and `BlockingOffloads`
@@ -1946,8 +1970,12 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   cut one (issue 39, the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"); a close takes the
   descriptor's cut calls out of the list (`CutDropped`), and a job leaves the list or the scheduler's drop, whichever comes
   second, gives it back (`Unlisted`, `JobDropped`). A wait for a child on the pool, where the system refuses `pidfd_open`,
-  waits with `WNOWAIT` and claims the reap (`ChildReaped`), and a cut claims it first, kills the child and reaps it on the
-  caller's thread (`ChildCut`), so that no kill reaches a number a reap freed and a `Wait()` after it gets the status. The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
+  marks its wait under the pool's mutex before its `waitid` with `WNOWAIT` and reaps the child under that mutex
+  (`ChildReaped`); a cut takes the claim under the mutex: where the wait is not marked, it kills the child and reaps it on the
+  caller's thread, the job then waiting for nothing, and where it is, it kills the child under the mutex, where the job has not
+  reaped it, and waits for the job's end (`ChildCut`), so that no kill reaches a number a reap freed and no `waitid` waits on a
+  number the cut's reap freed, the race a claim read before the `waitid` left (issue 39, comment 7643843071, 106). A `Wait()`
+  after a cut gets the status the reap gave, a wait no program of the suite reaches. The pool starts a thread where none is idle and fewer than 512 run, detached and with 2 MiB of
   stack, and ends one that waited 10 seconds idle, Tokio's defaults, under a mutex and a condition of the C library; where the
   system refuses a thread and no thread of the pool runs, the process ends with `error: thread-refused (1)`. A child of a `fork`
   drops the pool (`Forked`), and the scheduler takes the event of the pool's `eventfd` only while that descriptor is the pool's
@@ -1961,8 +1989,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   deadline of a `within` block or of the message's chain that comes first (`WaitDeadline`) ends the wait with -4103
   (`DeadlineCut`), where a look at each descriptor (`ReadyNow`) finds none ready, as a socket's wait looks: the child is killed and waited for, as at its bound, and the emitted code raises `call-timeout` at the
   call's line (`WaitCut`), the result of the run given to it through the call's last argument. A build
-  for Windows hands nothing (S11), and its runtime's functions of the pool are stubs;
-- logging (P1 to P7 and P9), in a build for Linux: a program with a log call in one of its files reads
+  for Windows hands nothing (S11), and its runtime's pool takes Linux's shape, its threads started by `CreateThread` with 2 MiB of
+  stack reserved, its queue under a slim reader/writer lock and a condition variable of the system, and every kind of job given
+  -87, `ERROR_INVALID_PARAMETER` (`JobRun`); `EmitterTests` holds its calls of the system;
+- logging (P1 to P7 and P9), in a build for Linux and one for Windows: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
   `Variable` before its first statement, after `args`, and hands it to `LogFilter`,
   which keeps it, or ends the process with `error: log-filter (<entry>)`, and gives the lowest level
@@ -1986,7 +2016,8 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   the default, a site that is off and one that is on, reached twice, a generic function emitted for two
   types, the entries of `KURZ_LOG`, its refusals and a program with no log call, which reads none, and
   the lines dropped while standard error refused its writes, a line it took in part, the crash line
-  after a line, the refusal for Windows, and a case run with no `KURZ_LOG`;
+  after a line, the build for Windows, and a case run with no `KURZ_LOG`, on Windows too, but for the lines dropped, which need a
+  shell's limit of a file's size;
 - the hashes (H1 to H6), in a build for every target: each is a call of a `pub` function of `std/`, which takes the
   blocks of the lists of bytes it is given and gives a new block, null where the system refused one, which ends the
   process with `allocation-failed` as a list's refused block does (M9). A hasher is the block of a list of bytes that
@@ -2657,8 +2688,8 @@ a value of an interface, and the text of a thrown value of an interface, where a
 implements the interface the value has, whose copies the emitter makes where it first needs them (C4,
 O7, T19), `SizeOf<T>()` of a
 `data` type or a union (R14), a `mut` parameter given anything but a variable, a path of `data` fields from one or a `mut` field named alone in its method, a `mut` parameter given a path of fields from a `mut` field named alone in its method, a `mut` parameter given a path of `data` fields that holds or ends at a `weak` field (the owner, 2026-11-25, issue 646, "Data fields only"), a `mut` parameter given a `weak` field named alone in its method, which the checker types as the strong `T?` its read gives (R3), so that a callee of `mut T?` would write a strong reference into the field's weak place *(assumed, M7)*, each of these with a text that names its form, an item of a list and an entry of a map sharing one text that names both *(assumed, M7)*, and a `mut` parameter of a lambda
-(M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a socket, a read of the
-command line, the environment or the clock, and a log call, in a build for Windows (S11, P6), a vector held in a list, a
+(M7), a `label` operand of an `asm` and an `asm` output into an item of a list or a map (R11), `s.Chars` as a list (T15), a call on a socket
+in a build for Windows (S11), a vector held in a list, a
 map, a field or a union and a lambda that reads a variable of a vector's type, whose places are not
 aligned to it, and on a 64-bit Arm machine a test of a class under `Arm`, whose intrinsics are not
 built (R18), and an `asm`, whose operands the checker reads for x86-64 alone (R11), where a `naked` function, whose
@@ -2686,7 +2717,10 @@ Windows, or the list refuses it as stale. The handler of a
 stack overflow is built on Linux and not on Windows, where a stack overflow
 ends the program as the system ends it and not with its error line (section 6), so there
 `outcomes/stack-overflow.kz` and `actors/crash-overflow-restarts.kz`, whose `system:` line names Linux,
-are built and not run (chapter 0). On Windows the
+are built and not run (chapter 0). The cases of `RunTests.LinuxCCases` call a function of Linux's C
+library through `extern "C"` that no library of Windows holds, `parallel/deadline-fork.kz` `fork` and
+`waitpid`, `system/park-file-fork-done.kz` `mkfifo`, `fcntl`, `poll`, `usleep`, `__errno_location`, `fork` and
+`waitpid`: the runner builds and runs them on Linux alone. On Windows the
 runtime's `Start` sets the guarantee of the main thread's stack, the room the system keeps on it for
 the handling of its overflow, to 0x5000 bytes, 20 KiB of the 1 MiB the linker reserves for it, as
 Rust's standard library does at its start, and a program whose request the system refuses carries on
@@ -2694,7 +2728,7 @@ with the system's own room, as Rust's released library does (section 2);
 `TraceTests.A_program_on_Windows_starts_with_the_guarantee_of_its_main_threads_stack_set_to_0x5000_bytes`
 reads the guarantee in force on Windows and on Linux compiles the program alone.
 
-The worker threads of section 6 (U35) run on Linux, as many as `KURZ_THREADS` sets or, where it is not set, as the cores the
+The worker threads of section 6 (U35) run on Linux and on Windows, as many as `KURZ_THREADS` sets or, where it is not set, as the cores the
 process may use (section 6, Q4 of comment 6946532526), where that count is more than 1. A program that ran every actor on
 the main thread sees three things change, and `KURZ_THREADS=1` runs it so again (the owner, 2026-11-27, issue 519,
 comment 7216530837): the actors that are ready no longer run first in, first out, a message still running on a worker thread
@@ -2771,7 +2805,10 @@ an activation that moved meanwhile from a call's wait to a sleep or a wait in th
 block (`Onward`); and a main thread whose code
 calls nothing of the runtime takes no end a worker handed it. The process ends with every actor's heap held, freeing none, and the end
 of the process gives the memory back (section 6, comment 7194874125, 2: `EndActors`). A build for
-Windows starts no worker thread: its `Cores` gives 1 and its runtime reads no `KURZ_THREADS`. The `compiler-arm` job runs the
+Windows starts them as a build for Linux does, its `Cores` the processors `GetSystemInfo` counts, each worker waiting on its
+completion port (the poller of Windows) and its stack given the guarantee of 0x5000 bytes at its start (`ThreadStart`), and
+`EmitterTests` holds those calls; the `compiler-windows` job runs the corpus there on the cores of its runner, and the cases of
+`CrashPathCases` on four worker threads. The `compiler-arm` job runs the
 suites of the actors' stacks on AArch64, and none of its tests checks the orders of the atomic operations of the worker
 threads; no ThreadSanitizer job checks them, and no run under a CPU quota of a control group checks their count.
 
@@ -2782,17 +2819,16 @@ runtime runs, each message on a stack of its own ("The runtime"), its state word
 each reply of its calls by a swap, changed by atomic operations that hold on any number of threads ("What the
 emitter emits"), while the lifetimes of the message a crash's swap reads and of the record of the waiter's actor,
 which the owner of a reply reads after its store, hold where no worker thread runs, in a program on one thread with no line `threads`
-(U35): the start of a program built for Linux with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
+(U35): the start of a program built for Linux or for Windows with a `spawn`, or a `parallel` block of two or more statements (Z1), reads
 `KURZ_THREADS` and ends with `threads-variable`
 where U35 refuses its value, `0` among them, and otherwise keeps the count it gives, or the cores the process may use
 where it is not set, counted as Rust 1.90.0's `available_parallelism` counts them, its affinity and the CPU quota of its
-control group (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
+control group on Linux and the processors `GetSystemInfo` counts on Windows (`ThreadsRead`, `Cores`), and starts that many worker threads at its first `spawn` or statement of such a
 block where that count is more
 than 1 (`workersAsked`, `WorkersStart`; the paragraph of the worker threads), a program run with `KURZ_THREADS` set to 1 or in a
 process that may use one core, and every test of `kurz test`, running every actor on the main thread, as a case marked
 `// threads: 1` runs; `ActorTests`, whose programs hold the actors of that one thread, runs each with `KURZ_THREADS` set to 1,
-and so does the fenced program of `ListTests` whose expectation follows that thread's order; and a build for Windows reads
-no `KURZ_THREADS`, its runtime giving no variable of the environment (S14); the compiler reads no `project.kz`, so no line
+and so does the fenced program of `ListTests` whose expectation follows that thread's order; the compiler reads no `project.kz`, so no line
 of one reaches it, and in a program on one thread the top-level code's wait runs the scheduler in place on the
 main thread's stack, as U35 has it for a count of 1, where U18 has the main thread sleep beside the worker threads, and messages run only while the top-level
 code waits for a call's result, one message of each actor in turn, so that a `send` made after the
@@ -2824,8 +2860,7 @@ of the function that runs it and the one that copies it into a new heap. Chapter
 corpus runner's reading of a header (`CaseHeader`), each refusing another count, and the runner runs such a case
 with `KURZ_THREADS` set to 1, and builds one that runs its tests ordered (Y11), so that the build runs every actor
 on its one thread, the ready actors first in, first out, the top-level code's wait running them, which is U35's
-order for such a case, under the seed 0 that the runner gives every case of `kurz test`, and on Windows too, whose
-build reads no `KURZ_THREADS`. A message any of whose
+order for such a case, under the seed 0 that the runner gives every case of `kurz test`, and on Windows too. A message any of whose
 arguments can wait, one that runs a call anywhere in it, is built in a
 heap of its own (`MessageHeapNew`) and at its queueing copied by that copy into the heap its actor has
 then, its own heap freed, as Erlang builds a message in the sender's heap and copies it into the

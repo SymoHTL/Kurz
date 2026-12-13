@@ -105,7 +105,8 @@ flowchart TD
         dotnet missing or out of time; kurz --version, which it prints, exited with another code than 0 (the command
         refused the clang it found or found none, did not start or ran out of time), or exited with 0 and wrote no line
         that names a clang release in the command's one-line form. Read: the output of dotnet test, one summary per
-        test project, summed, and printed on a red run into a log that takes every character;
+        test project, summed, and printed on a red run into a log that takes every character, first the block of every
+        failed test, each cut to a bound of its own, then the last 6000 characters;
         the floor sits above the suite without either corpus theory, so a run that lost one cannot pass.
         The budget of dotnet test and of kurz --version, with what each job that runs the gate spends outside it, ends before that job's limit (a case of the gate's self-test holds it, reading a workflow with no limit or more than one as a limit of 0; the shares in JOBS are measured by hand from the logs: judgment step), so the job is not cut off before the gate prints what it saw.
         Inside the suite: the walk of every corpus case the checker reads clean, red on a node a code generator reads
@@ -119,12 +120,14 @@ flowchart TD
         and the corpus runner, which builds every case that expects a run and that the compiler emits with the
         pinned clang and runs it with `KURZ_THREADS` taken away, on the threads U35 gives a program where it is not
         set, a case marked `// threads: 1` on one, a case of `kurz test` with the seed 0 (Y11), one marked
-        `// threads: 1` built with its ready actors first in, first out, which on Windows the build alone gives, the cases of a crash and of the blocks of `on crash`, `attempt`,
-        `per node` and `parallel` that its list `CrashPathCases` names again on four worker threads (U35), which on Windows, where no
-        worker thread starts, is a run of one thread again, and every case again under an allocator that makes every
+        `// threads: 1` built with its ready actors first in, first out, the cases of a crash and of the blocks of `on crash`, `attempt`,
+        `per node` and `parallel` that its list `CrashPathCases` names again on four worker threads (U35), on Linux and on Windows alike, and every case again under an allocator that makes every
         freed block inaccessible, but for
-        the cases its list `NotFenced` names, each with why, which that run builds and does not run, red on
-        output, an exit code or an error line other than the header's, for `thrown`, `check-failed` and
+        the cases its list `NotFenced` names, each with why, which that run builds and does not run, the cases its list
+        `LinuxCCases` names, which call a function of Linux's C library through `extern "C"`, built and run on Linux
+        alone, an entry of that list that expects an error or whose file names no `extern "C"` function being red, red on
+        output, an exit code or an error line other than the header's, a case its list `OnTheSystem` names failing with
+        what of the system its output stands on, `/proc/self/timers`, for `thrown`, `check-failed` and
         `contract-failed` one that does not end in a colon with a line of text after it, what a case wrote on standard error read
         with the log line of each crash, found wherever it starts (`RunTests.CrashLine`), left out where its rules name a crash's,
         U19 to U34, an `attempt`'s, U46 to U50, the crash of a statement of a `parallel` block, Z7, or its stop at a
@@ -231,7 +234,9 @@ flowchart TD
         review.yml: an if, a checkout ref, a concurrency group or permissions other than the pinned ones,
         no start-time step first, the budget anywhere but on the review step,
         a CLI that is not at an exact version.
-        compiler-windows.yml: another label than the versioned Windows one, an if, a wider token, a second job,
+        compiler-windows.yml: pull_request types other than opened, synchronize, reopened and ready_for_review
+        (an edit of the title or the description, which the job does not read, starts no run: issue 787),
+        another label than the versioned Windows one, an if, a wider token, a second job,
         a checkout that keeps the credential, no SDK step, a second one or one with a version typed in the workflow,
         an env on the compiler step, an LLVM install that is not the pinned script (the archive checked by its
         SHA-256 before it is unpacked), an LLVM_VERSION of another major than the compiler's Clang.PinnedMajor,
@@ -276,7 +281,7 @@ flowchart TD
         The gates job reads that list with issues: read, the one grant of its token beyond the tree and the
         pull request (ci-config pins the grant); a refused read fails the gate closed.
         compiler-arm.yml: another label than the versioned Arm one, a push trigger for any branch but main,
-        a pull_request without its pinned types, an if, a token wider than contents read, a second job,
+        a pull_request with other types than the Windows job's, an if, a token wider than contents read, a second job,
         a checkout that keeps the credential, no SDK step or one with a version typed in the workflow, an LLVM
         install that is not the pinned script for Linux on Arm
         (the archive checked by its SHA-256 before it is unpacked into /usr/local), an LLVM_VERSION of another
@@ -284,11 +289,11 @@ flowchart TD
         install or one keyed by another release, and a deciding step that is not the compiler gate's Arm call.
         The gate's verdict is the one of the moment the job ran: resolving a thread starts no run"]
     end
-    subgraph C["CI: workflow compiler-windows, on the same events as the job gates"]
+    subgraph C["CI: workflow compiler-windows, on the events of the job gates but an edit of the title or the description"]
         C1["job compiler-windows: the gate compiler-tests (G10) on the versioned Windows runner label.
         Not a required check of the ruleset: a red run holds no merge. HAZARD issue 30"]
     end
-    subgraph A["CI: workflow compiler-arm, on pull requests and pushes to main"]
+    subgraph A["CI: workflow compiler-arm, on pull requests but an edit of the title or the description, and pushes to main"]
         A1["job compiler-arm: the compiler gate's Arm call on the versioned Arm runner label: the tests of the
         actors' stacks, the runtime's check for every target and architecture, the naked function and the switch
         of every pair, and the actors' corpus cases, held to their own floor, beside SelfHostTests with its
@@ -300,6 +305,7 @@ flowchart TD
         credential, usage-limit, budget, oversized, base, closed, cap, rules, empty, bad-diff, head-moved,
         wrong-model, bad-output, cli-missing, api, failed, the last also for a post the forge refused,
         a finding above low that landed as a plain note, and a rate limit with no wait left.
+        A post is made public as it is sent, after its joins, cuts and encoding, so its own guard refuses no paid result (self-tests, issue 797).
         Every finding is printed to the log, in UTF-8, before anything is posted; what was found is posted
         and what converged is stored first, so the next run continues. A finding reported on an earlier
         head is told to the model and hides nothing on this head's lines"]

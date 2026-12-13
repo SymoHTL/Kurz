@@ -30,8 +30,11 @@ test command ran out of time; `kurz --version` exited with another code than 0, 
 does where it refused the clang it found or found none, did not start or ran out of time, or exited
 with 0 and wrote no line that names a clang release in the command's form. The summary line is the one the test runner prints,
 `Passed! - Failed: 0, Passed: N, Skipped: 0, Total: N`, one per test project, and the counts are
-summed over them. The output of a red run is printed into a log that takes every character
-(knowledge/a-windows-log-takes-the-ansi-code-page.md)."""
+summed over them. On a red run the gate prints the block of every failed test, each cut to BLOCK_BOUND
+characters, then the last 6000 characters of the output, into a log that takes every character
+(knowledge/a-windows-log-takes-the-ansi-code-page.md): the last 6000 alone held the names of most failed
+tests and not their messages, and on the job compiler-windows the log is the one copy of the output
+(issue 803)."""
 import io
 import os
 import re
@@ -47,7 +50,7 @@ CWD = "compiler"  # the working directory of the command: the dotnet host reads 
 SOLUTION = "Kurz.sln"  # relative to CWD
 CONFIG = "compiler/NuGet.config"
 FLOOR = 1000  # below the tests the suites hold, above what is left without either corpus theory (over 300 cases each): a run that lost a project or a corpus theory cannot pass
-TIMEOUT = 2700  # seconds for restore, build and tests together: the Windows job's step took up to 1916 s in a run that passed, with this budget, and met 1800 twice on 2026-12-02 (runs 46976241813; 46937105718 and 46966783186), after up to 1178 s and 1200 met three times on 2026-11-24 (runs 45473510913; 45465952795, 45471979520 and 45472163974), and up to 864 s and 900 met twice on 2026-11-17 (runs 43985873704 and 43999911148)
+TIMEOUT = 3600  # seconds for restore, build and tests together: the gate's part of the Windows job took up to 1918 s in a run that passed, against 2700, on 2026-12-12 (pull requests 779, 776 and 777: 1918, 1639 and 1495 s, runs 48983192994, 48981435686 and 48987726799) and 2263 s in a run of 777 that failed (run 48974506816), while each change of issue 775 runs more tests on Windows and those changes stack in main, after up to 1916 s, with a budget of 2700, and 1800 met twice on 2026-12-02 (runs 46976241813; 46937105718 and 46966783186), after up to 1178 s and 1200 met three times on 2026-11-24 (runs 45473510913; 45465952795, 45471979520 and 45472163974), and up to 864 s and 900 met twice on 2026-11-17 (runs 43985873704 and 43999911148)
 # the workflows whose job runs this gate, each with the seconds that job spends outside it: compiler-windows and compiler-arm run it
 # alone, after the checkout, the cache of LLVM's archive and the SDK (about 100 s on 2026-11-17); gates runs it among every other
 # gate, in its container, and the slowest run seen spent 681 s outside it, 641 s of them in the replay of the red proofs (run
@@ -74,6 +77,14 @@ VERSION_TIMEOUT = 120  # seconds: the command starts and asks one clang for its 
 CLANG_RELEASE = re.compile(r"^kurz \S+ \(LLVM \d+, clang \d+\.\d+\.\d+ at .+\)$", re.M)
 SUMMARY = re.compile(r"^(Passed|Failed)!\s+-\s+Failed:\s+(\d+),\s+Passed:\s+(\d+),\s+Skipped:\s+(\d+),\s+Total:\s+(\d+)", re.M)
 ERROR_LINE = re.compile(r"^.*(?:error [A-Z]+\d+|error MSB\d+|error NU\d+).*$", re.M)
+# the line that opens a failed test's block in the output of `dotnet test`: two spaces, `Failed`, the test's name with its
+# arguments and its time in brackets, `  Failed Kurz.Compiler.Tests.ListTests.A_name [493 ms]`
+FAILED_TEST = re.compile(r"^  Failed .+ \[[^\]\n]+\]$", re.M)
+# characters of one failed test's block: the largest block the logs of the Windows runs of issue 803 hold whole, a link error
+# of 25 lines with its stack trace (run 49053336179), is about 2300; a block opens with its message, so a cut keeps the
+# message and drops the deepest frames, and a test that writes a long message or much standard output fills no more of the
+# log than this
+BLOCK_BOUND = 4000
 
 
 def config_errors(root):
@@ -167,6 +178,20 @@ def judge(code, output, floor=FLOOR):
     return errors, (failed, passed, skipped, total)
 
 
+def failed_blocks(output, bound=BLOCK_BOUND):
+    """The block of every failed test in the test command's output, in its order: the test's `  Failed <name> [<time>]`
+    line through the line before the `Failed` line of the test after it or before a summary line, each cut to its first
+    `bound` characters with a line that says how many it had past them."""
+    marks = sorted([(m.start(), True) for m in FAILED_TEST.finditer(output)] + [(m.start(), False) for m in SUMMARY.finditer(output)]
+                   + [(len(output), False)])
+    blocks = []
+    for (start, opens), (end, _) in zip(marks, marks[1:]):
+        if opens:
+            block = output[start:end].rstrip()
+            blocks.append(block if len(block) <= bound else block[:bound] + f"\n  [the block goes on for {len(block) - bound} characters past its bound of {bound}]")
+    return blocks
+
+
 def readable_log():
     # a log redirected to a pipe or a file takes the ANSI code page on Windows, and xunit marks a difference with an arrow
     # that cp1252 lacks: the print of a red run's output ended the gate before it named the failing test; every stdout
@@ -191,6 +216,8 @@ def main(root=kit.ROOT, run=subprocess.run, arm=False):
         return 1
     errors, (failed, passed, skipped, total) = judge(code, output, ARM_FLOOR if arm else FLOOR)
     if errors:
+        for block in failed_blocks(output):
+            print(block)
         print(output[-6000:])
     try:
         version_code, version_output, version_error = run_version(run=run)
@@ -297,6 +324,22 @@ def self_test():
     finally:
         sys.stdout = saved
     cases.append(("a red run's output that quotes a character outside the log's code page is printed", "↓ (pos 0)" in said, said))
+
+    def failed_test(n, time):
+        """A failed test's block as `dotnet test` prints it, its message naming the test's number."""
+        return (f"  Failed Kurz.Compiler.Tests.RunTests.A_built_case_runs_as_its_header_says(relativePath: \"case-{n}.kz\") [{time}]\n"
+                "  Error Message:\n   Assert.Equal() Failure: Collections differ\n                        ↓ (pos 0)\n"
+                f"Expected: List<string> [\"case {n} ran\"]\nActual:   string[]     [\"timed out\"]\n                        ↑ (pos 0)\n"
+                "  Stack Trace:\n" + "     at Kurz.Compiler.Tests.RunTests.RunCase(String relativePath) in RunTests.cs:line 632\n" * 16)
+
+    deep = failed_test(0, "1 s") + "   at a frame of a deep stack\n" * 100
+    blocks = failed_blocks(deep + failed_test(1, "< 1 ms") + "\n" + RED
+                           + "[xUnit.net 00:00:01.00]     Kurz.Compiler.Tests.RunTests.A_built_case_runs_as_its_header_says(relativePath: \"case-1.kz\") [FAIL]\n")
+    cases.append(("a failed test's block runs to the Failed line of the test after it or to the summary, and one longer than its bound "
+                  "is cut to it with a line that says how much it had past it",
+                  len(deep) > BLOCK_BOUND + 100 and len(blocks) == 2 and blocks[0].startswith(deep[:BLOCK_BOUND])
+                  and f"{len(deep.rstrip()) - BLOCK_BOUND} characters past" in blocks[0][BLOCK_BOUND:] and len(blocks[0]) < BLOCK_BOUND + 100
+                  and blocks[1] == failed_test(1, "< 1 ms").rstrip(), [len(b) for b in blocks]))
     with kit.scratch("compiler-gate-") as root:
         cases.append(("a missing package config is red", any("missing" in e for e in config_errors(root)), config_errors(root)))
         os.makedirs(os.path.join(root, "compiler"))
@@ -341,6 +384,27 @@ def self_test():
         cases.append(("the gate's own run prints a red run's output into a cp1252 log, and names its failing tests after it",
                       code == 1 and "↓ (pos 0)" in said and "ERROR: 5 tests failed" in said
                       and said.index("↓ (pos 0)") < said.index("ERROR: 5 tests failed"), said[-300:]))
+        many = "".join(failed_test(n, time) for n, time in enumerate(["1 s", "639 ms", "< 1 ms", "1 m 3 s", "8 s"])) + "\n" + RED
+
+        def many_failed(command, **kwargs):
+            if command is COMMAND:
+                return subprocess.CompletedProcess(command, 1, many, "")
+            return subprocess.CompletedProcess(command, 0, VERSION_OUTPUT, "")
+
+        saved = sys.stdout
+        sys.stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")  # the job's stdout on Windows
+        try:
+            code = main(root=root, run=many_failed)
+            sys.stdout.flush()
+            said = sys.stdout.buffer.getvalue().decode("utf-8")
+        except UnicodeError as e:
+            code, said = None, f"the print raised {e}"
+        finally:
+            sys.stdout = saved
+        cases.append(("a red run whose failed tests' blocks outgrow the last 6000 characters of its output prints the message of every "
+                      "failed test, the first one's among them, before it names its errors",
+                      code == 1 and '"case 0 ran"' not in many[-6000:] and all(f'"case {n} ran"' in said for n in range(5))
+                      and "ERROR: 5 tests failed" in said and said.index('"case 0 ran"') < said.index("ERROR: 5 tests failed"), said[:300]))
     good = [[], ["--arm"], ["--self-test"]]
     odd = [["--help"], ["-h"], ["--slef-test"], ["compiler"], ["--self-test", "--self-test"], ["--self-test", "-v"], ["--arm", "--self-test"], ["--Arm"]]
     cases.append(("call: no argument, --arm and --self-test are its calls, each alone; --help, -h, a mistyped option, a positional "

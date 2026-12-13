@@ -391,9 +391,9 @@ public sealed class CommandTests : IDisposable
     [InlineData(true)]
     public void Runtime_ir_writes_the_module_of_the_runtime_without_kz_main_after_the_lines_of_its_build_its_clang_its_options_and_the_names_every_file_sees(bool release)
     {
-        // section 2 (issue 763): the module a build emits, without the function the compiler written in Kurz writes, which `main` calls
-        // in this process, with a search of the test's own, so that the `; clang:` line is held to the path that search found and not
-        // to the path of a search the command also runs
+        // section 2 (issue 763): the module a build emits, without the function the compiler written in Kurz writes, which `main`
+        // calls. The test runs the command in this process with a search of clang of its own, so that the `; clang:` line is held to
+        // the path that search found and not to the path of a search the command also runs
         var path = Path.Combine(root, "rt.ll");
         var (find, clang) = Found();
         Assert.Equal((0, "", ""), release ? Run(find, "runtime-ir", "--release", "-o", path) : Run(find, "runtime-ir", "-o", path));
@@ -632,6 +632,29 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
+    public void Build_with_fine_timers_links_winmm_on_windows_and_calls_clang_as_without_it_elsewhere()
+    {
+        // section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6a, "but the option to enable the finer resolution from program
+        // start"; assumed there: a flag of `build`, where `--release` stands): the program built under the flag runs as it does without it;
+        // on Windows the link names `winmm`, whose `timeBeginPeriod` the program calls at its start, and the build without the flag, the
+        // control, names none; on another system the call of clang is the call of the build without the flag
+        var source = Path.Combine(root, "fine.kz");
+        File.WriteAllText(source, "print(\"fine\")\n");
+        var output = Path.Combine(root, OperatingSystem.IsWindows() ? "fine.exe" : "fine");
+        var calls = new List<List<string>>();
+        var find = Watched(a => calls.Add([.. a]));
+        Assert.Equal((0, "", ""), Run(find, "build", "--fine-timers", source, "-o", output));
+        Assert.Equal((0, "fine\n", ""), Processes.Capture(output, [], null, TimeSpan.FromSeconds(30)));
+        Assert.Equal((0, "", ""), Run(find, "build", source, "-o", output, "--fine-timers")); // after the file and its output
+        Assert.Equal((0, "", ""), Run(find, "build", source, "-o", output));
+        Assert.Equal(3, calls.Count);
+        Assert.Equal(OperatingSystem.IsWindows(), calls[0].Contains("-lwinmm"));
+        Assert.Equal(calls[0], calls[1]);
+        Assert.DoesNotContain("-lwinmm", calls[2]);
+        Assert.Equal(OperatingSystem.IsWindows(), !calls[0].SequenceEqual(calls[2]));
+    }
+
+    [Fact]
     public void A_write_of_the_times_that_fails_is_ignored_and_the_build_keeps_its_exit_code()
     {
         // section 2 (assumed there: the default of Q4 of the product pass of issue 760, comment 7624030244): the write was tried, the
@@ -721,6 +744,10 @@ public sealed class CommandTests : IDisposable
     [InlineData("exec", "--timings", "print(1)")]
     [InlineData("exec", "print(1)", "--timings")]
     [InlineData("test", "--timings", "a.kz")]
+    [InlineData("build", "--fine-timers", "--fine-timers", "a.kz")] // section 6: the flag once, and `build`'s alone
+    [InlineData("run", "--fine-timers", "a.kz")]
+    [InlineData("exec", "--fine-timers", "print(1)")]
+    [InlineData("test", "--fine-timers", "a.kz")]
     [InlineData("runtime-ir")] // the output by -o alone, once, and no file to read
     [InlineData("runtime-ir", "-o")]
     [InlineData("runtime-ir", "--release")]
@@ -730,7 +757,7 @@ public sealed class CommandTests : IDisposable
     [InlineData("runtime-ir", "--lines", "-o", "rt.ll")]
     public void A_command_line_the_command_cannot_read_gets_the_usage_and_exit_1(params string[] arguments) =>
         Assert.Equal(
-            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] <file.kz> [-o <output>]\n"
+            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
                 + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
                 + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
                 + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
@@ -869,7 +896,8 @@ public sealed class CommandTests : IDisposable
     public void A_seed_orders_the_actors_ready_at_a_turn_the_same_on_every_run_and_KURZ_THREADS_1_keeps_their_queue()
     {
         // Y11, Q1 b: the four actors woken at one turn print in an order their seed draws, every one once, the same for a seed on each run,
-        // and more than one order across the seeds; on Linux `KURZ_THREADS` set to 1 runs them first in, first out under any seed (U35)
+        // and more than one order across the seeds; on Linux and on Windows `KURZ_THREADS` set to 1 runs them first in, first out under any
+        // seed (U35; on Windows, section 6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b)
         var source = Path.Combine(root, "orders.kz");
         File.WriteAllText(source, Speakers + "test \"speaks\" {\n" + Spawned + "}\n");
         var orders = new List<string>();
@@ -885,21 +913,19 @@ public sealed class CommandTests : IDisposable
 
         Assert.True(orders.Distinct().Count() > 1, string.Join(" ", orders));
         Assert.Equal(orders[2], string.Concat(KurzWithPlaces("test", "--seed", "3", source).Output.Split('\n')[..4]));
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         var drawn = orders.FindIndex(o => o != "abcd") + 1;
         var one = Processes.Capture(Host, [Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
             new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = "1" });
         Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), one);
 
         // Y11, U35, Q5 (b) of comment 7228411861: a process that may use one core and no `KURZ_THREADS` is a count of 1 too, first in, first
-        // out under the same seed
-        var core = Processes.Capture("taskset", ["-c", "0", Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
-            new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
-        Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), core);
+        // out under the same seed, on Linux, where `taskset` gives the process one core
+        if (OperatingSystem.IsLinux())
+        {
+            var core = Processes.Capture("taskset", ["-c", "0", Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
+                new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
+            Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), core);
+        }
 
         // U35, Q5 (c) of comment 7205593463: `KURZ_THREADS` set to more than 1 leaves a test's actors on one thread, so the seed's order
         // holds there too
@@ -1148,31 +1174,26 @@ public sealed class CommandTests : IDisposable
     [Fact]
     public void Run_and_exec_give_the_program_the_words_after_the_first_dashes_as_they_were_given()
     {
-        // S13; the owner, 2026-10-30, "After `--`, as cargo": a further `--`, a flag of the command and a word with a space are the program's
+        // S13; the owner, 2026-10-30, "After `--`, as cargo": a further `--`, a flag of the command and a word with a space are the program's,
+        // on Windows as the runtime splits the command line .NET quoted them into, by the rules of Microsoft's C runtime (section 12, the
+        // owner, 2026-12-12, pull request 776, comment 7651550433, Q1)
         var source = Path.Combine(root, "words.kz");
         File.WriteAllText(source, "print(args)\nprint(Environment.Args().Count)\n");
-        if (OperatingSystem.IsWindows())
-        {
-            // S11: the runtime of Windows gives no argument, and the build says so; the words reach the start of the program as
-            // `The_program_takes_the_commands_input_output_and_error_the_words_given_and_the_callers_directory` holds
-            var (code, output, error) = KurzWithPlaces("run", source, "--", "a");
-            Assert.Equal((1, ""), (code, output));
-            Assert.StartsWith($"{source}:1: not supported: ", error, StringComparison.Ordinal);
-            return;
-        }
-
         Assert.Equal((0, "[a, --, --release, b c]\n5\n", ""), KurzWithPlaces("run", source, "--", "a", "--", "--release", "b c"));
         Assert.Equal((0, "[]\n1\n", ""), KurzWithPlaces("run", "--release", source, "--"));
         Assert.Equal((0, "[]\n1\n", ""), KurzWithPlaces("run", source)); // the positive control of the split: no `--`, no word
         Assert.Equal((0, "[x]\n", ""), KurzWithPlaces("exec", "--lines", "print(args)", "--", "x"));
 
-        // S13: the program's name is the executable in the command's place, as `cargo run` gives its program the path in `target`
+        // S13: the program's name is the executable in the command's place, as `cargo run` gives its program the path in `target`, on
+        // Windows the user's places (`NoPlaceLeft`) and the executable's name with its extension
         var named = Path.Combine(root, "named.kz");
         File.WriteAllText(named, "print(Environment.Args()[0])\n");
+        var places = OperatingSystem.IsWindows() ? Place.Root()! : Path.Combine(root, "cache", "kurz");
+        var separator = Regex.Escape(Path.DirectorySeparatorChar.ToString());
         foreach (var (code, name, error) in new[] { KurzWithPlaces("run", named), KurzWithPlaces("exec", "print(Environment.Args()[0])") })
         {
             Assert.Equal((0, ""), (code, error));
-            Assert.Matches($@"^{Regex.Escape(Path.Combine(root, "cache", "kurz"))}/place-[0-9a-f]+/program\n$", name);
+            Assert.Matches($@"^{Regex.Escape(places)}{separator}place-[0-9a-f]+{separator}program{(OperatingSystem.IsWindows() ? @"\.exe" : "")}\n$", name);
         }
     }
 

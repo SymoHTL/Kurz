@@ -34,7 +34,7 @@ namespace Kurz.Compiler.Tests;
 /// up the bytes the buffer holds, and a loop over the lines holds its file (S16); the child of a <c>fork</c> reads a descriptor that took
 /// the number of the pool's <c>eventfd</c> as its data comes, and a fall over a job whose end the scheduler took gives the job back and
 /// closes the descriptor its opening gave (S10); and a build for Windows says
-/// <c>not supported</c> at a call on a file or a socket, and at a loop over a file's lines (S11). Each program runs under
+/// <c>not supported</c> at a call on a socket (S11). Each program runs under
 /// the runtime of this machine and under the fenced allocator of <see cref="ListTests.Fenced"/>, where no other runtime is named; on
 /// Windows each is held to the build's refusal instead.
 /// </summary>
@@ -105,8 +105,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // that connection, which starts before the parent's byte, since the parent writes it 0.2 seconds after the child's `w`, ends as
         // the byte comes, and not at the read's bound of 5 seconds, where the scheduler gave the event of that number to the pool's
         // drain. The case `park-file-fork` shows what the run prints, and the clock holds the run alone, built first, which the bound
-        // would make 5.2 seconds at least, against a window of 4. A build for Windows makes no call on a file (S11), and the case stands
-        // among those it leaves out
+        // would make 5.2 seconds at least, against a window of 4. The case calls `fork` of Linux's C library and accepts a connection, a
+        // call on a socket, which a build for Windows does not build (S11), and stands among the cases it leaves out
         if (Builder.HostTarget == Target.Windows)
         {
             return;
@@ -341,7 +341,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // `park-spawn-wait` print as their headers say, on one thread, the wait for the child a job on the pool of threads for blocking
         // calls while that thread runs `Ticker` and the top-level code writes the FIFO; a wait in `waitpid` on that thread would wait
         // without end and meet the limit of a run. On one whose descriptor fails with `EMFILE` (24), a wait with no bound ends with
-        // that failure, `Status()`'s and `Wait()`'s, as one with a bound does (S20). A build for Windows makes no call on a file (S11),
+        // that failure, `Status()`'s and `Wait()`'s, as one with a bound does (S20). A build for Windows makes no `Command`'s calls (S11),
         // and the cases stand among those it leaves out
         if (Builder.HostTarget == Target.Windows)
         {
@@ -396,7 +396,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // before its byte, and `print` writes on the thread that runs every actor. A runtime that made the read on that thread would
         // answer the call of `Tick` only after the byte came, past the bound of 500 milliseconds the program reads on its clock. No
         // case can give a program an input that comes late, so a test of the suite runs it behind the shell's pipe. A build for
-        // Windows says `not supported` at the first call the runtime of Windows does not give, the program's read of the clock (S11)
+        // Windows is held to build and not run, as `StdinTests.Ran` holds a test whose input only the shell of Linux makes (S11, S22)
         const string text = """
             string Text(Bytes bytes) {
                 text = string.FromUtf8(bytes) else {
@@ -433,9 +433,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         if (Builder.HostTarget == Target.Windows)
         {
-            var refused = Compile(text, toolchain.Runtime);
-            Assert.Null(refused.Program);
-            Assert.Equal(Emitter.ProcessNotOnWindows, Assert.Single(refused.Diagnostics.Items).Message);
+            var built = Compile(text, toolchain.Runtime);
+            Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
             return;
         }
 
@@ -457,10 +456,13 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // (Recommended)"): a write on the pool of threads for blocking calls that a deadline cut writes on, and a write on the same
         // descriptor after it waits for its end, so that the two land in the order they were made. No program makes a call on a file
         // after a cut call on it (the block of an `attempt` takes no file, U47, and a cut anywhere else ends its statement's code), so
-        // a runtime whose `print` writes through `WriteFile` makes the writes on standard output, a pipe whose reader waits a second:
-        // the top-level code fills it to 10 bytes short of its 64 KiB, the line of 4095 bytes printed in the block of an `attempt` under
-        // `within 50ms` waits on the pool for a slot of its own and is cut, and the top-level code's line of 9 bytes after it, which
-        // the pipe's last page holds at once, waits for the cut write's end. A write that did not wait would land first
+        // a runtime whose `print` writes through `WriteFile` makes the writes on standard output, a pipe whose reader waits for the
+        // file `ready`, which the program creates right before the block, and a second after it: the top-level code fills the pipe to
+        // 10 bytes short of its 64 KiB, the line of 4095 bytes printed in the block of an `attempt` under `within 50ms` waits on the
+        // pool for a slot of its own and is cut, and the top-level code's line of 9 bytes after it, which the pipe's last page holds at
+        // once, waits for the cut write's end. A write that did not wait would land first. The reader's second runs from the file, not
+        // from the program's start, which the load of the whole suite delayed past a second once, so that the pipe was drained before
+        // the block and its write was not cut (issue 785)
         if (Builder.HostTarget == Target.Windows)
         {
             return;
@@ -480,7 +482,16 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 return text
             }
 
+            void | IoError Ready() {
+                ready = File.Create("ready")
+                ready.Close()
+            }
+
             print(Line(65525, 120))
+            Ready() else {
+                IoError e => print(e)
+            }
+
             v = attempt {
                 within 50ms {
                     print(Line(4095, 65))
@@ -497,7 +508,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var compilation = Compile(text, through);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "write-after-cut");
-        var (code, output, _) = Processes.Capture("/bin/sh", ["-c", "\"$0\" | { sleep 1; cat; }", executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
+        var (code, output, _) = Processes.Capture("/bin/sh", ["-c", "\"$0\" | { n=0; while [ ! -e ready ] && [ $n -lt 500 ]; do sleep 0.01; n=$((n+1)); done; sleep 1; cat; }", executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
         Assert.Equal(0, code);
         Assert.Equal([new string('x', 65525), new string('A', 4095), "BBBBB -1"], Toolchain.Lines(output));
     }

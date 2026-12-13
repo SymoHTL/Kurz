@@ -10,7 +10,7 @@ name: compiler-arm
 # record, section 2); zstd unpacks the archive with --long=31 first, as the Windows job's.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -22,7 +22,7 @@ jobs:
   compiler-arm:
     runs-on: ubuntu-24.04-arm
     # held above the compiler gate's budget and this job's share in JOBS by tools/compiler_gate.py --self-test
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

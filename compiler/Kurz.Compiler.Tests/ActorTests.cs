@@ -34,8 +34,8 @@ namespace Kurz.Compiler.Tests;
 /// an actor, its order among the supervisor's messages, the state it reads, its three decisions, a throw in it, the type's block, the
 /// thrown value's copy, the variables it takes after the spawn's arguments, a thrown <c>null</c>, the runtime's error, an overflow, the
 /// blocks dropped, and memory over 10,000 crashes it restarts. Each program runs with <c>KURZ_THREADS</c> set to 1, which runs that one
-/// thread (U35), since a program built for Linux where it is not set runs on as many worker threads as the cores (section 6, Q4 of
-/// comment 6946532526), a build for Windows running every actor on the main thread (U35),
+/// thread (U35), since a program built for Linux or for Windows where it is not set runs on as many worker threads as the cores
+/// (section 6, Q4 of comment 6946532526; for Windows, Q6b of issue 775, comment 7649853468),
 /// whose order and heaps these expectations do not follow, as a corpus case marked <c>// threads: 1</c> runs on one thread. The class
 /// departs from the owner's answer that a test sets it only where it follows one thread's order or counts heaps (2026-11-27, #519,
 /// comment 7215317481, Q1 of comment 7207859311) and sets it on every program, since issue 673 holds the run of the class on the cores,
@@ -3086,11 +3086,6 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal(["1"], on.Output);
         var line = Assert.Single(Toolchain.Lines(on.Error));
         Assert.Matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z Error Shop\\{chain=[0-9a-f]{32}\\}: Kurz\\.Actor: Shop#1 crashed: thrown \"no \\\\\"stock\\\\\"\" at program\\.kz:3$", line);
-        if (!OperatingSystem.IsLinux())
-        {
-            return; // the filter is read on Linux alone (P4)
-        }
-
         var off = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_LOG"] = "Kurz.Actor=None", ["KURZ_THREADS"] = "1" });
         Assert.Equal((0, "1\n", ""), (off.Code, off.Output, off.Error));
     }
@@ -5746,10 +5741,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_crash_whose_block_waits_behind_a_wait_that_parked_on_it_raises_deadlock_at_that_wait()
     {
-        if (ClockRefusedOnWindows(CrashAfterPark))
-        {
-            return;
-        }
+        BuildsForWindows(CrashAfterPark);
 
         var run = BuildAndRun(CrashAfterPark, toolchain.Runtime, "actor-block-wait-after-park");
         var (crashes, rest) = Logged(run.Error);
@@ -5977,17 +5969,14 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     // ---- the deadlines of the calls (U36 to U45; the owner, 2026-10-30, "Deadline on chain ID"; #519, comments 6967147952, 6967625156)
 
     /// <summary>
-    /// S11: the build for Windows of <paramref name="text"/>, a program that reads the clock to hold its thread or to time a wait, is
-    /// refused with one diagnostic, whose text is the emitter's refusal of such a read (<c>Emitter.ProcessNotOnWindows</c>), which this
-    /// checks on every system, on <paramref name="windows"/> where it is given, else on the runtime of Windows, and not that diagnostic's
-    /// line; whether this machine is Windows, where such a test holds that refusal alone, its run not built.
+    /// S25: the build for Windows of <paramref name="text"/>, a program that reads the clock to hold its thread or to time a wait, builds
+    /// there as on Linux (section 12, the owner, 2026-12-12, issue 775), which this checks on every system, on <paramref name="windows"/>
+    /// where it is given, else on the runtime of Windows, so that a test that runs such a program on one thread runs it on Windows too.
     /// </summary>
-    private static bool ClockRefusedOnWindows(string text, CheckedRuntime? windows = null)
+    private static void BuildsForWindows(string text, CheckedRuntime? windows = null)
     {
-        var refused = Builder.Compile(SourceText.FromString("program.kz", text), [], windows ?? Builder.CheckRuntime(Target.Windows), testBuild: true);
-        Assert.Null(refused.Program);
-        Assert.Equal(Emitter.ProcessNotOnWindows, Assert.Single(refused.Diagnostics.Items).Message);
-        return OperatingSystem.IsWindows();
+        var built = Builder.Compile(SourceText.FromString("program.kz", text), [], windows ?? Builder.CheckRuntime(Target.Windows), testBuild: true);
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
     }
 
     /// <summary>A function that holds the thread for <c>d</c> with no call and no wait, as the cases of timeouts hold it.</summary>
@@ -6153,10 +6142,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(s.Notes())
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         Ran(BuildAndRun(text, toolchain.Runtime, "actor-deadline-sends"), 0, ["0", "sent", "0"], "");
     }
@@ -6213,10 +6199,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print("{left} {ownLeft} {store.Notes()}")
 
             """;
-        if (ClockRefusedOnWindows(text, HeapBlocksFor(Target.Windows)))
-        {
-            return;
-        }
+        BuildsForWindows(text, HeapBlocksFor(Target.Windows));
 
         Ran(BuildAndRun(text, HeapBlocks.Value, "actor-deadline-drop-blocks"), 0, ["0 0 0"], "");
     }
@@ -6265,10 +6248,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(slow.Slow())
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         var run = BuildAndRun(text, toolchain.Runtime, "actor-deadline-queued");
         var (crashes, rest) = Logged(run.Error);
@@ -6315,10 +6295,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(xs.Go(ys, ws))
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         var run = BuildAndRun(text, toolchain.Runtime, "actor-deadline-side");
         var (crashes, rest) = Logged(run.Error);
@@ -6369,10 +6346,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         var run = BuildAndRun(text, short_, "actor-deadline-no-chain");
         var (crashes, rest) = Logged(run.Error);
@@ -6438,12 +6412,8 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             """;
-        var windows = ClockRefusedOnWindows(atTop);
-        ClockRefusedOnWindows(inMessage);
-        if (windows)
-        {
-            return;
-        }
+        BuildsForWindows(atTop);
+        BuildsForWindows(inMessage);
 
         Ran(BuildAndRun(atTop, toolchain.Runtime, "actor-deadline-constructor-top"), 1, [], "error: call-timeout at program.kz:12\n");
         var run = BuildAndRun(inMessage, toolchain.Runtime, "actor-deadline-constructor");
@@ -6480,10 +6450,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         var run = BuildAndRun(text, toolchain.Runtime, "actor-deadline-root-block");
         var (crashes, rest) = Logged(run.Error);
@@ -6525,10 +6492,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(start.Elapsed < 700ms)
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         var run = BuildAndRun(text, toolchain.Runtime, "actor-deadline-timer");
         var (crashes, rest) = Logged(run.Error);
@@ -6571,10 +6535,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(start.Elapsed < 700ms)
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         var run = BuildAndRun(text, toolchain.Runtime, "actor-deadline-timers-two");
         var (crashes, rest) = Logged(run.Error);
@@ -6615,10 +6576,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(caller.Go(worker))
 
             """;
-        if (ClockRefusedOnWindows(waiting))
-        {
-            return;
-        }
+        BuildsForWindows(waiting);
 
         var run = BuildAndRun(waiting, toolchain.Runtime, "actor-deadline-crashed");
         var (crashes, rest) = Logged(run.Error);
@@ -6674,10 +6632,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         Ran(BuildAndRun(text, toolchain.Runtime, "actor-deadline-within"), 1, ["1", "1"], "error: call-timeout at program.kz:33\n");
     }
@@ -6748,10 +6703,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(p.Done())
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         var run = BuildAndRun(text, toolchain.Runtime, "actor-deadline-clauses");
         var (crashes, rest) = Logged(run.Error);
@@ -6797,10 +6749,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(s.Late())
 
             """;
-        if (ClockRefusedOnWindows(text))
-        {
-            return;
-        }
+        BuildsForWindows(text);
 
         Ran(BuildAndRun(text, toolchain.Runtime, "actor-clause-order"), 1, ["argument", "bound", "2", "3"], "error: call-timeout at program.kz:30\n");
     }
@@ -7640,11 +7589,6 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // U49 (assumed: T26 of comment 6982985447): the block's message roots a chain with no deadline, so that a call of the block made past
         // the default bound of a call, 5 seconds (U36), is bounded on its own and runs
-        if (OperatingSystem.IsWindows())
-        {
-            return; // a build for Windows says `not supported` to the reads of the clock (S11)
-        }
-
         const string text = """
             // the thread held for `d`, with no call and no wait
             void Hold(duration d) {
@@ -7763,13 +7707,8 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_test_has_no_bound_of_time_so_that_it_calls_on_past_the_default_bound_of_a_call()
     {
         // D6, Y5: the test's message carries no deadline, so a test that holds its thread past the default bound of a call, here 10 ms
-        // for the run, calls on and its call is answered; a read of the clock is `not supported` in a build for Windows (S11)
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
-        var bounded = ListTests.Edited(("runtime/linux/linux.kz", "pub long DefaultBound() => 5000000000", "pub long DefaultBound() => 10000000"));
+        // for the run, calls on and its call is answered, on the runtime of this machine's target
+        var bounded = ListTests.Edited((OperatingSystem.IsWindows() ? "runtime/windows/windows.kz" : "runtime/linux/linux.kz", "pub long DefaultBound() => 5000000000", "pub long DefaultBound() => 10000000"));
         const string text = """
             actor Pinger {
                 pub int Ping() => 1
@@ -7795,7 +7734,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void The_words_of_a_tests_crash_stand_under_its_line_whatever_the_filter_of_the_log()
     {
         // Q3, F1, F3, P4: the crash of a test's own actor writes no log line, and its words stand under its `FAILED` line with the log of
-        // `Kurz.Actor` off too; the other test spawns, so that the program reads `KURZ_LOG` (P5), which it reads on Linux alone
+        // `Kurz.Actor` off too; the other test spawns, so that the program reads `KURZ_LOG` (P5)
         const string text = """
             actor Pinger {
                 pub int Ping() => 1
@@ -7816,11 +7755,6 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var executable = toolchain.Build(compilation.Program, "test-words-log-off");
         string[] lines = ["1", "test \"spawns\" ... ok", "test \"throws\" ... FAILED (seed 0)", "    thrown \"down\" at program.kz:11", "2 tests: 1 passed, 1 failed"];
         Ran(Toolchain.Run(executable, "0", "1"), 1, lines, "");
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         var off = Processes.Capture(executable, [], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0", ["KURZ_LOG"] = "Kurz.Actor=None", ["KURZ_THREADS"] = "1" });
         Assert.Equal((1, string.Join("\n", lines) + "\n", ""), (off.Code, off.Output, off.Error));
     }

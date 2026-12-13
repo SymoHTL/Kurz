@@ -91,15 +91,10 @@ public sealed partial class Emitter
     /// Y10: <c>advance d</c>, which stands in a test alone, so that only the build of <c>kurz test</c> emits it: its duration, of less than
     /// zero the run-time error <c>advance-negative</c> at the statement, the crash of the test's actor; then the runtime's <c>Advance</c>,
     /// which moves the clock's offset by it, and where a clock it moves would pass the range of a <c>long</c>, <c>overflow</c> at the
-    /// statement (section 4). On Linux alone, where the clock's reads are built (S25).
+    /// statement (section 4). On every target, as the clock's reads are built there (S25).
     /// </summary>
     private void EmitAdvance(AdvanceStatement a)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(a.Line, ProcessNotOnWindows);
-        }
-
         var duration = EmitExpression(a.Duration);
         var negative = fn.Label("advance.negative");
         var counted = fn.Label("advance.counted");
