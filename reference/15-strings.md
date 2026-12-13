@@ -1583,8 +1583,8 @@ string's `Replace` (X5) and replaces each occurrence from the left, none overlap
 `Substring` gives of its text (X2); and `TextBuilder(capacity)` makes a builder with room for `capacity`
 bytes, a capacity of 0 taking no block, as `TextBuilder()` takes none *(assumed, §12: the line feed, the
 members' parameters, C#'s names, and the room)*; a negative capacity raises `index-out-of-range` at the
-line of the call, as a read of a negative count does (S3) *(assumed, §12: the default of the question of
-comment 7664241306)*, and the line under the error line names the capacity, as X10's names a position:
+line of the call, as a read of a negative count does (S3) (§12, the owner, 2026-12-13, issue 766, comment
+7671177573, TB1, "index-out-of-range"), and the line under the error line names the capacity, as X10's names a position:
 `error: index-out-of-range at a.kz:8:`, then `capacity -1 is negative` (§12, the owner, 2026-12-13, issue
 766, comment 7671177573, TB1b, "Plus a capacity line") *(assumed, §12: the words of the line, beside C#'s
 `capacity ('-1') must be a non-negative value.`, checked 2026-12-13 on .NET 10)*. A position counts bytes (X2): one outside the text, a
@@ -1601,12 +1601,12 @@ A builder has no index and no `Length`: `tb[i]` is `string-index`, as a string's
 `tb.Bytes[i]` reads a byte, `tb.Chars` walks its characters (T16), and the count of its bytes is
 `tb.Bytes.Count` (§12, answer 5). The build says `not supported` to `tb.Chars` as a list, as it says
 it to `s.Chars` (T15) *(assumed, §12: a limit of the build)*. `print(tb)` and a hole `{tb}` write the
-text the builder holds, as `ToString()` gives it, with no copy of it (A4) *(assumed, §12: the default of
-the question of comment 7664241306)*. `==` and `!=` between two builders compare the texts they hold, as
+text the builder holds, as `ToString()` gives it, with no copy of it (A4) (§12, the owner, 2026-12-13,
+issue 766, comment 7671177573, TB2, "The text it holds"). `==` and `!=` between two builders compare the texts they hold, as
 two strings compare (T18), alone, in a field (D3) and as items (M9); a builder is no key of a `Map`:
 `Map<TextBuilder, V>` is `mutable-key`, as a class whose `equal by` names a `mut` field is (K12), and a
-key type that holds a builder is `not supported` *(assumed, §12: the default of the question of comment
-7664241306)*. `T.Kind` in a copy of a generic function made for a builder is `TypeKind.List`, the kind of
+key type that holds a builder is `not supported` (§12, the owner, 2026-12-13, issue 766, comment 7671177573,
+TB3, "== by text, key refused", and TB3b, "mutable-key"). `T.Kind` in a copy of a generic function made for a builder is `TypeKind.List`, the kind of
 its layout (M9, T33) (§12, the owner, 2026-12-13, issue 766, comment 7671177573, T33, "List"), and the list
 arm of a `match` on it reads the builder's own members, an index of the value there being `string-index`
 and its `Count` `unknown-name` (T33) *(assumed, §12: the build's reading of the cost the question named, a

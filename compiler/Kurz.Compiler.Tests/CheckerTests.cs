@@ -786,7 +786,7 @@ public sealed class CheckerTests
     [Fact]
     public void A_text_builder_has_the_text_it_holds()
     {
-        // X15 (assumed: the default of the question of comment 7664241306): `print(tb)` and a hole `{tb}` take a builder, and so
+        // X15 (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds"): `print(tb)` and a hole `{tb}` take a builder, and so
         // does a value whose field holds one (A4)
         Clean("mut tb = TextBuilder()\ntb.Append(1)\nprint(tb)\nprint(\"<{tb}>\")");
         Clean("data Note(TextBuilder Body)\n\nprint(Note(TextBuilder()))\nprint([TextBuilder()])");
@@ -796,7 +796,8 @@ public sealed class CheckerTests
     [Fact]
     public void A_text_builder_compares_by_its_text_and_is_no_key_of_a_map()
     {
-        // X15 (assumed: the default of the question of comment 7664241306): `==` and `!=` between two builders, alone, in a field and
+        // X15 (the owner, 2026-12-13, issue 766, comment 7671177573, TB3, "== by text, key refused", and TB3b, "mutable-key"): `==` and
+        // `!=` between two builders, alone, in a field and
         // as items (D3, M9); a builder as a map's key is mutable-key, as a class whose `equal by` names a `mut` field is (K12), and a
         // key type that holds one is not supported
         Clean("a = TextBuilder()\nb = TextBuilder()\nprint(a == b)\nprint(a != b)");

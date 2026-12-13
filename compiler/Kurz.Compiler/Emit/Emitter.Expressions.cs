@@ -1301,7 +1301,7 @@ public sealed partial class Emitter
             case ActorType:
                 return fn.Value($"call %kz.str {RuntimeFunction("ActorText")}(%kz.str {StringValue(type.Text)}, i64 {fn.Value($"extractvalue %kz.actor {value}, 1")})"); // U2: `Counter#1`, of the number
             case TextBuilderType:
-                return SharedText(value, fn.Value($"sext i32 {ListCount(value)} to i64")); // X15: the text it holds, its block shared as `ToString()` shares it (assumed: the default of the question of comment 7664241306)
+                return SharedText(value, fn.Value($"sext i32 {ListCount(value)} to i64")); // X15: the text it holds, its block shared as `ToString()` shares it (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds")
             case ListType list:
                 return ListText(value, list, line);
             case MapType map:

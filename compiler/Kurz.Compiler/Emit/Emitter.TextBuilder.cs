@@ -16,7 +16,7 @@ public sealed partial class Emitter
     /// <summary>
     /// X15: <c>TextBuilder()</c>, a builder with no block, as an empty list has none (M9), and <c>TextBuilder(capacity)</c>, a block with
     /// room for that many bytes, as Rust's <c>String::with_capacity</c>; a capacity of 0 takes no block, and a negative one raises
-    /// <c>index-out-of-range</c> at the line of the call, as a read of a negative count does (S3) (assumed: the default of the question of comment 7664241306),
+    /// <c>index-out-of-range</c> at the line of the call, as a read of a negative count does (S3) (the owner, 2026-12-13, issue 766, comment 7671177573, TB1, "index-out-of-range"),
     /// which the runtime's <c>NegativeCapacity</c> writes with the capacity on the line under the error line, as X10's position stands
     /// (the owner, 2026-12-13, issue 766, comment 7671177573, TB1b, "Plus a capacity line").
     /// </summary>

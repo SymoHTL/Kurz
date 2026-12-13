@@ -475,7 +475,7 @@ public sealed partial class Checker
         ActorType => true, // U2: its actor's name and number (Q10 of comment 6866132292)
         FlagsType => true, // A13: the names it holds, or `None`
         HasherType => true, // H6: the name of its type
-        TextBuilderType => true, // X15: the text it holds (assumed: the default of the question of comment 7664241306)
+        TextBuilderType => true, // X15: the text it holds (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds")
         ErrorType => true,
         ListType l => HasText(l.Element, seen),
         MapType m => HasText(m.Value, seen), // A6, M9: every type a map takes as its key has a text; a function value and a handle, which have none, are no key
@@ -1804,7 +1804,7 @@ public sealed partial class Checker
             ok = (left.Type is PrimitiveType { Kind: Primitive.String or Primitive.Bool } && Types.Same(left.Type, right.Type))
                 || (left.Type is DataType && right.Type is DataType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)))
                 || (left.Type is ListType && Types.Same(left.Type, right.Type))
-                || (left.Type is TextBuilderType && right.Type is TextBuilderType) // X15: two builders by their text (assumed: the default of the question of comment 7664241306)
+                || (left.Type is TextBuilderType && right.Type is TextBuilderType) // X15: two builders by their text (the owner, 2026-12-13, issue 766, comment 7671177573, TB3, "== by text, key refused")
                 || (left.Type is ClassType or InterfaceType && right.Type is ClassType or InterfaceType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)))
                 || (left.Type is UnionType && right.Type is UnionType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)));
             var refused = !ok ? null : left.Type switch

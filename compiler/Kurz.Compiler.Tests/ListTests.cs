@@ -6306,7 +6306,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // copies it (M3) and reads the old one, which the text keeps; and a `ToString()` held across an `Append`, a `Remove`, a
         // `Replace` and a `Clear` keeps its text, and `tb.Bytes` held across a `Remove` its bytes, each write copying the shared block
         // first, or letting go of it, on a block with no room and on one with room; and `tb.Append(tb)` and `tb.Insert(1, tb)`, whose
-        // text shares the block as `ToString()` does (assumed: the default of the question of comment 7664241306)
+        // text shares the block as `ToString()` does (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds")
         const string BuilderBorrows = """
             mut tb = TextBuilder()
             tb.Append("ab")

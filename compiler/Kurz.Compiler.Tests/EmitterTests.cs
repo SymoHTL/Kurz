@@ -1915,7 +1915,7 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void The_text_of_a_builder_shares_its_block()
     {
-        // X15 (assumed: the default of the question of comment 7664241306): `print(tb)` writes the text the builder holds from its
+        // X15 (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds"): `print(tb)` writes the text the builder holds from its
         // block, taking a count of it as `ToString()` does, with no string allocated for it
         var ir = Compile("mut tb = TextBuilder()\ntb.Append(\"ab\")\nprint(tb)\n", Builder.CheckRuntime(Builder.HostTarget!.Value)).Program!.Ir.ReplaceLineEndings("\n");
         var main = Regex.Match(ir, @"^define [^\n]*@kz\.main\([^\n]*\n(.*?)\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value;
