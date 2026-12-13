@@ -11,8 +11,8 @@ namespace Kurz.Compiler.Tests;
 /// response of a status without a body (W11), which a case cannot hold since the error line names the line of std/ that throws; the
 /// member of a stream that std/'s writer of a streamed response calls and no program sees; a file whose
 /// size changes between the head and the body, which a program cannot time, read through a function an edited std/ adds; and a
-/// build for Windows, whose runtime gives no socket, says <c>not supported</c> at the line of the program whose write reaches the
-/// socket through std/.
+/// build for Windows, which lays out a program whose write reaches the socket through std/, says <c>not supported</c> at the line of
+/// the program where that write reaches standard input through an edited std/.
 /// </summary>
 public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -48,13 +48,6 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
             print("after")
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows && make.StartsWith("Stream", StringComparison.Ordinal))
-        {
-            // the function writes on a socket, which a build for Windows says `not supported` to (S11)
-            Assert.Null(compilation.Program);
-            return;
-        }
-
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var (code, output, error) = Toolchain.Run(toolchain.Build(compilation.Program, "http-response-status"));
         Assert.Equal(1, code);
@@ -108,13 +101,6 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
             print("after")
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            // the functions write on a socket, which a build for Windows says `not supported` to (S11)
-            Assert.Null(compilation.Program);
-            return;
-        }
-
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var (code, output, error) = Toolchain.Run(toolchain.Build(compilation.Program, "http-response-stream-status"));
         Assert.Equal(1, code);
@@ -181,12 +167,6 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
             }
             """;
         var compilation = Compile(text, WithSendFile.Value);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.Null(compilation.Program);
-            return;
-        }
-
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var (code, output, error) = Toolchain.Run(toolchain.Build(compilation.Program, "http-response-changed-file"));
         Assert.Equal((0, ""), (code, error));
