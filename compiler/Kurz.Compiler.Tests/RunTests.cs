@@ -365,44 +365,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// </summary>
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
-    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the calls on sockets, the cases of Linux's C library (<see cref="LinuxCCases"/>) and the reads of standard input; of the cases whose <c>system:</c> line names Linux, those of running a program start programs of Linux, such as <c>sh</c>, <c>printf</c> and <c>mkfifo</c>. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1019 : 1125;
-
-    /// <summary>
-    /// The cases of the calls on sockets that expect a run, which a build for Windows says <c>not supported</c> to (S11), as
-    /// <see cref="FileTests"/> reads the build for Windows on every system; a case of files and directories runs there, but for one whose
-    /// output names a number of Linux or that reads a file of Linux's own, whose <c>system:</c> line names Linux (S1, S2, S5), and one of
-    /// <see cref="LinuxCCases"/>.
-    /// </summary>
-    internal static readonly string[] SocketCases =
-    [
-        "system/bad-address.kz", "system/bind-name.kz", "system/connect-refused.kz",
-        "system/tcp-echo.kz", "system/read-timeout.kz",
-        "system/write-timeout.kz", "system/connect-timeout.kz", "system/timeout-refused.kz", "system/accept-timeout.kz",
-        "system/setter-after-close.kz", "system/shutdown-write.kz",
-        "system/read-buffer-fill.kz", "system/read-buffer-zero.kz", "system/read-buffer-failed.kz",
-        "system/fill-head.kz", "system/fill-timeout.kz",
-        "system/read-buffer-close-stream.kz",
-        "system/seek-stream.kz",
-        "http/request-read.kz", "http/request-refused.kz", "http/request-refused-unsupported.kz", "http/request-body.kz",
-        "http/request-body-errors.kz", "http/request-continue.kz", "http/request-limits.kz", "http/request-trailer.kz",
-        "http/response-write.kz", "http/response-head.kz", "http/response-bodiless.kz", "http/response-unwritable.kz",
-        "http/response-transfer-encoding.kz", "http/response-large.kz",
-        "http/serve-keep-alive.kz", "http/serve-close.kz", "http/serve-refused.kz", "http/serve-head.kz", "http/serve-drain.kz",
-        "http/serve-limits.kz", "http/serve-accept.kz", "http/serve-timeouts.kz", "http/serve-close-option.kz",
-        "http/response-stream.kz", "http/serve-stream.kz", "http/serve-stream-timeouts.kz", "http/stream-handler-no-cycle.kz",
-        "http/serve-stream-length.kz",
-        "http/client-get.kz", "http/client-pool.kz", "http/client-errors.kz", "http/client-response.kz", "http/client-malformed.kz",
-        "http/client-limits.kz", "http/client-redirects.kz", "http/client-timeout.kz", "http/client-timeout-body.kz",
-        "http/http-query.kz",
-        "system/park-accept-first.kz", "system/park-two-readers.kz", "system/park-read-close.kz", "system/park-read-crash.kz", "system/park-crash-deadlock.kz", "system/park-write.kz",
-        "system/park-read-write.kz", "system/park-two-accepts.kz", "system/park-busy-scheduler.kz",
-        "system/park-file-fork.kz",
-        "system/read-within.kz",
-        "tests/advance-read-bound.kz",
-        "parallel/deadline-attempt-in-statement.kz",
-        "parallel/deadline-fork-no-thread.kz", "parallel/deadline-socket.kz", "parallel/deadline-socket-one-thread.kz",
-    ];
+    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>) and the reads of standard input; of the cases whose <c>system:</c> line names Linux, those of running a program start programs of Linux, such as <c>sh</c>, <c>printf</c> and <c>mkfifo</c>. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1072 : 1125;
 
     /// <summary>The cases that call a function of Linux's C library through <c>extern "C"</c> (R16), which no library of Windows holds: built and run on Linux alone, the link of a build for Windows refusing the name. Each entry names the functions the link refuses.</summary>
     internal static readonly string[] LinuxCCases =
@@ -410,6 +374,10 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         "parallel/deadline-fork.kz", // fork, waitpid
         "system/park-file-fork-done.kz", // mkfifo, fcntl, poll, usleep, __errno_location, fork, waitpid
         "system/park-file-fork-wait.kz", // fcntl, fork, waitpid
+        "http/client-get.kz", "http/client-limits.kz", "http/client-malformed.kz", "http/client-redirects.kz", "http/client-response.kz", // fork, kill, waitpid
+        "http/client-pool.kz", "http/client-timeout.kz", "http/client-timeout-body.kz", // fork, kill, waitpid, usleep
+        "parallel/deadline-fork-no-thread.kz", // fork, waitpid, sigaction
+        "system/park-file-fork.kz", // fork, waitpid, usleep
     ];
 
     /// <summary>
@@ -433,8 +401,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         ["types/string-chars.kz"] = "`s.Chars` as a list (T15)",
         ["values/text-more.kz"] = "`s.Chars` as a list (T15)",
         ["outcomes/throw-in-text-of-instantiation.kz"] = "a generic data type in a relation of inheritance, `Sub<Loud>` (D6, T19)",
-    }.Concat(OperatingSystem.IsWindows() ? SocketCases.Select(c => KeyValuePair.Create(c, Emitter.NotOnWindows)) : [])
-        .Concat(OperatingSystem.IsWindows() ? StdinCases.Select(c => KeyValuePair.Create(c, Emitter.StdinNotOnWindows)) : []).ToDictionary(StringComparer.Ordinal);
+    }.Concat(OperatingSystem.IsWindows() ? StdinCases.Select(c => KeyValuePair.Create(c, Emitter.StdinNotOnWindows)) : []).ToDictionary(StringComparer.Ordinal);
 
     /// <summary>
     /// Whether the case whose header is <paramref name="header"/> is built and not run on this machine: its <c>system:</c> line names a
@@ -808,7 +775,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         }
 
         // a case listed with the text of its loop is a `throws deadlock` case of U63 or U64 the run runs, where the build
-        // builds it: a build for Windows says `not supported` to a case of sockets (S11)
+        // builds it (`NotEmitted`)
         Assert.NotEmpty(LoopTexts);
         foreach (var (relativePath, _) in LoopTexts)
         {

@@ -33,10 +33,10 @@ namespace Kurz.Compiler.Tests;
 /// a line is whole across the reads of the buffer, a <c>\r</c> in front of a <c>\n</c> in the next read is not part of it, a close gives
 /// up the bytes the buffer holds, and a loop over the lines holds its file (S16); the child of a <c>fork</c> reads a descriptor that took
 /// the number of the pool's <c>eventfd</c> as its data comes, and a fall over a job whose end the scheduler took gives the job back and
-/// closes the descriptor its opening gave (S10); and a build for Windows says
-/// <c>not supported</c> at a call on a socket (S11). Each program runs under
+/// closes the descriptor its opening gave (S10); and a build for Windows lays out
+/// every call on a file and on a socket, a socket's wait made by a poll of the driver of Winsock (S11). Each program runs under
 /// the runtime of this machine and under the fenced allocator of <see cref="ListTests.Fenced"/>, where no other runtime is named; on
-/// Windows each is held to the build's refusal instead.
+/// Windows each is held to its build instead.
 /// </summary>
 public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -79,24 +79,13 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         return (code, Toolchain.Lines(output), error);
     }
 
-    private static void RefusedOnWindows(Compilation compilation)
-    {
-        Assert.Null(compilation.Program);
-        Assert.Equal(Emitter.NotOnWindows, Assert.Single(compilation.Diagnostics.Items).Message);
-    }
-
     /// <summary>
     /// What a build for Windows says to a program of this class, whose runs hold decisions of the runtime of Linux, its descriptors, its
-    /// <c>umask</c>, its numbers and its pool, and are not made on Windows: <c>not supported</c> at a call on a socket (S11), or the program
-    /// laid out, which a call on a file or a directory alone leaves it, the corpus's cases of such calls running there (<see cref="RunTests"/>).
+    /// <c>umask</c>, its numbers and its pool, and are not made on Windows: the program laid out, which a call on a file, a directory or a
+    /// socket leaves it (S11), the corpus's cases of such calls running there (<see cref="RunTests"/>).
     /// </summary>
-    private static void HeldOnWindows(Compilation compilation)
-    {
-        if (compilation.Program is null)
-        {
-            RefusedOnWindows(compilation);
-        }
-    }
+    private static void HeldOnWindows(Compilation compilation) =>
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
 
     [Fact]
     public void A_forked_childs_read_of_a_descriptor_that_took_the_number_of_the_pools_eventfd_ends_as_its_byte_comes()
@@ -105,8 +94,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // that connection, which starts before the parent's byte, since the parent writes it 0.2 seconds after the child's `w`, ends as
         // the byte comes, and not at the read's bound of 5 seconds, where the scheduler gave the event of that number to the pool's
         // drain. The case `park-file-fork` shows what the run prints, and the clock holds the run alone, built first, which the bound
-        // would make 5.2 seconds at least, against a window of 4. The case calls `fork` of Linux's C library and accepts a connection, a
-        // call on a socket, which a build for Windows does not build (S11), and stands among the cases it leaves out
+        // would make 5.2 seconds at least, against a window of 4. The case calls `fork` of Linux's C library, which a build for Windows
+        // does not link (R16), and stands among the cases it leaves out
         if (Builder.HostTarget == Target.Windows)
         {
             return;
@@ -131,7 +120,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // the parent holds too, with no bound of its own, under `within 30ms`; the deadline cuts the read, which raises `call-timeout` at
         // its line and ends the child with the exit code 1, and the parent's read after it, of the two bytes the parent's client writes
         // once the child ended, gets both, so that the cut read left the socket as it found it. A read the deadline did not cut would
-        // wait without end, and the run with it. A build for Windows makes no call on a socket (S11)
+        // wait without end, and the run with it. The program calls `fork` of Linux's C library, which a build for Windows does not link (R16)
         if (Builder.HostTarget == Target.Windows)
         {
             return;
@@ -2824,7 +2813,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         """;
 
     [Fact]
-    public void A_build_for_windows_lays_out_each_call_on_a_file_through_the_calls_of_windows_and_says_not_supported_at_a_call_on_a_socket()
+    public void A_build_for_windows_lays_out_each_call_on_a_file_through_the_calls_of_windows_and_each_call_on_a_socket_through_winsock()
     {
         // S11 (the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language"): every call on a file or a
         // directory and a loop over a file's lines are laid out for Windows, and reach the calls of kernel32 through the runtime of
@@ -2841,19 +2830,58 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Assert.DoesNotContain(call, linux.Program.Ir, StringComparison.Ordinal);
         }
 
-        // a call on a socket, a stream's read and a listener's close among them, stays `not supported` there, at its line, and the build
-        // for Linux takes each
+        // a call on a socket, a listener's bind, a stream's read and a listener's close among them, is laid out there too (the owner,
+        // 2026-12-12, issue 775, comment 7659105967), and reaches the calls of Winsock and the poll of the driver of Winsock through the
+        // runtime of Windows, which the build for Linux reaches none of
         string[] sockets = [
             "print(1)\nmatch TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(\"bound\")\n    IoError e => print(e)\n}\n",
-            "void | IoError Take(TcpStream? s) {\n    if s != null {\n        mut into = Bytes()\n        s.Read(mut into, 1)\n    }\n}\n\nTake(null) else {\n    IoError e => print(e)\n}\n",
-            "void | IoError Shut(TcpListener? l) {\n    if l != null {\n        l.Close()\n    }\n}\n\nShut(null) else {\n    IoError e => print(e)\n}\n",
+            "void | IoError Take() {\n    s = TcpStream.Connect(\"127.0.0.1:1\")\n    mut into = Bytes()\n    s.Read(mut into, 1)\n}\n\nTake() else {\n    IoError e => print(e)\n}\n",
+            "void | IoError Shut() {\n    l = TcpListener.Bind(\"127.0.0.1:0\")\n    l.Close()\n}\n\nShut() else {\n    IoError e => print(e)\n}\n",
         ];
-        foreach (var (text, line) in sockets.Zip([2, 4, 3]))
+        string[][] reached = [["@WSAStartup(", "@WSASocketW(", "@ioctlsocket("], ["@WSARecv("], []];
+        foreach (var (text, own) in sockets.Zip(reached))
         {
-            var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
-            RefusedOnWindows(refused);
-            Assert.Equal(line, Assert.Single(refused.Diagnostics.Items).Line);
-            Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+            var socket = Compile(text, Builder.CheckRuntime(Target.Windows));
+            Assert.True(socket.Program is not null, string.Join("; ", socket.Diagnostics.Sorted));
+            var plain = Compile(text, Builder.CheckRuntime(Target.Linux));
+            Assert.True(plain.Program is not null, string.Join("; ", plain.Diagnostics.Sorted));
+            foreach (var call in own.Concat(["@closesocket(", "@NtDeviceIoControlFile("]))
+            {
+                Assert.Contains(call, socket.Program.Ir, StringComparison.Ordinal);
+                Assert.DoesNotContain(call, plain.Program.Ir, StringComparison.Ordinal);
+            }
+
+            Assert.Contains("ws2_32", socket.Program.Libraries);
+            Assert.Contains("ntdll", socket.Program.Libraries);
+        }
+    }
+
+    [Fact]
+    public void A_build_for_windows_that_makes_no_socket_reaches_no_call_of_winsock_and_links_no_ws2_32()
+    {
+        // S11 (issue 775): a program for Windows that makes no socket, one that prints and one that makes every call on a file, reaches
+        // no call of Winsock and links no `ws2_32`, as Rust's standard library on Windows imports nothing of Winsock into a program that
+        // uses no socket: a call on a handle and the poller reach the calls on a socket through the function the runtime's first socket
+        // stores (`SocketCall` in `runtime/windows/`), which a program that makes a socket reaches, a listener's bind reaching a read,
+        // a write, a close, a shutdown and a `select` of a socket with it
+        foreach (var text in new[] { "print(1)\n", EveryFileCall })
+        {
+            var plain = Compile(text, Builder.CheckRuntime(Target.Windows));
+            Assert.True(plain.Program is not null, string.Join("; ", plain.Diagnostics.Sorted));
+            Assert.Contains("kernel32", plain.Program.Libraries);
+            Assert.DoesNotContain("ws2_32", plain.Program.Libraries);
+            foreach (var call in new[] { "@WSA", "@closesocket(", "@shutdown(", "@select(" })
+            {
+                Assert.DoesNotContain(call, plain.Program.Ir, StringComparison.Ordinal);
+            }
+        }
+
+        var socket = Compile("match TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(\"bound\")\n    IoError e => print(e)\n}\n", Builder.CheckRuntime(Target.Windows));
+        Assert.True(socket.Program is not null, string.Join("; ", socket.Diagnostics.Sorted));
+        Assert.Contains("ws2_32", socket.Program.Libraries);
+        foreach (var call in new[] { "@WSARecv(", "@WSASend(", "@closesocket(", "@shutdown(", "@select(" })
+        {
+            Assert.Contains(call, socket.Program.Ir, StringComparison.Ordinal);
         }
     }
 
@@ -2885,15 +2913,19 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void A_build_for_windows_says_not_supported_to_the_cases_of_sockets_and_lays_out_those_of_files()
+    public void A_build_for_windows_lays_out_the_cases_of_files_and_of_sockets()
     {
-        // S11 (comment 7649781445): read on every system from the runtime of Windows, the cases of the corpus that a build for Windows says
-        // `not supported` to at a call on a socket are the run's list of them, and no other, so that the list the run on Windows holds
-        // (`RunTests.SocketCases`) is the build's; and the cases whose program reaches a call on a file there are at least the 30 of
-        // files and directories that run there and the 9 that print a number of Linux and run on Linux alone (their `system:` line)
+        // S11 (comments 7649781445 and 7659105967): read on every system from the runtime of Windows, the cases of the corpus that a build
+        // for Windows says `not supported` to and a build for Linux builds are said it at standard input alone, at least the 2 of the
+        // run's list of them (`RunTests`), and at no call on a socket or of a program run; the cases whose program reaches a call on a file there are at least the 30 of files and directories that run there and
+        // the 9 that print a number of Linux and run on Linux alone (their `system:` line), and those whose program opens a socket there
+        // at least the 72 cases of sockets
         var windows = Builder.CheckRuntime(Target.Windows);
+        var linux = Builder.CheckRuntime(Target.Linux);
         var refused = new List<string>();
+        var messages = new List<string>();
         var files = 0;
+        var sockets = 0;
         foreach (var relativePath in CorpusTests.CaseFiles())
         {
             var header = CorpusTests.ReadCase(relativePath).Header;
@@ -2904,18 +2936,25 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             var source = SourceText.FromBytes(relativePath, File.ReadAllBytes(Path.Combine(CorpusTests.Root, "corpus", relativePath)), out _)!;
             var compilation = Builder.Compile(source, header.Grants, windows, testBuild: header.Build != Kurz.Compiler.Corpus.BuildKind.Release, tests: header.Tests, ordered: header.OneThread);
-            if (compilation.Program is null && compilation.Diagnostics.Items.Any(d => d.Message == Emitter.NotOnWindows))
+            if (compilation.Program is null)
             {
-                refused.Add(relativePath);
+                if (Builder.Compile(source, header.Grants, linux, testBuild: header.Build != Kurz.Compiler.Corpus.BuildKind.Release, tests: header.Tests, ordered: header.OneThread).Program is not null)
+                {
+                    refused.Add(relativePath);
+                    messages.AddRange(compilation.Diagnostics.Items.Select(d => d.Message));
+                }
             }
-            else if (compilation.Program?.Ir.Contains("@CreateFileW(", StringComparison.Ordinal) == true)
+            else if (compilation.Program?.Ir is { } ir)
             {
-                files++;
+                files += ir.Contains("@CreateFileW(", StringComparison.Ordinal) ? 1 : 0;
+                sockets += ir.Contains("@WSASocketW(", StringComparison.Ordinal) ? 1 : 0;
             }
         }
 
-        Assert.Equal(RunTests.SocketCases.Order(StringComparer.Ordinal), refused.Order(StringComparer.Ordinal));
+        Assert.True(refused.Count >= 2, $"only {refused.Count} cases are refused in a build for Windows, of the 2 of standard input");
+        Assert.All(messages, message => Assert.True(message is Emitter.StdinNotOnWindows, message));
         Assert.True(files >= 39, $"only {files} cases reach a call on a file in a build for Windows");
+        Assert.True(sockets >= 72, $"only {sockets} cases open a socket in a build for Windows");
     }
 
     [Fact]
@@ -2923,7 +2962,9 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // S1 with Q5 of comment 7649853468 ("Same kinds, Windows code"): `ErrorKind` of the runtime of Windows is the table of Rust 1.82's
         // `decode_error_kind` for Windows (`library/std/src/sys/pal/windows/mod.rs`), each code of `winerror.h` and `winsock2.h` by its
-        // name, each kind's abbreviation written out, `InvalidData` for -4096, which no code of Windows is, and every other number `Other`
+        // name, each kind's abbreviation written out, `InvalidData` for -4096, which no code of Windows is, the kinds Linux's runtime gives
+        // -4097 and -4100, and every other number `Other`, a lookup's `WSAHOST_NOT_FOUND` (11001) and its kin among them (S1 of issue 775,
+        // comment 7662273836, as the owner answered in comment 7671177079)
         Dictionary<int, string> rust = new()
         {
             [5] = "PermissionDenied", // ERROR_ACCESS_DENIED
@@ -2949,6 +2990,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             [10061] = "ConnectionRefused", [10054] = "ConnectionReset", [10022] = "InvalidInput", [10057] = "NotConnected", // WSAECONNREFUSED, WSAECONNRESET, WSAEINVAL, WSAENOTCONN
             [10035] = "WouldBlock", [10060] = "TimedOut", [10065] = "HostUnreachable", [10050] = "NetworkDown", [10051] = "NetworkUnreachable", // WSAEWOULDBLOCK, WSAETIMEDOUT, WSAEHOSTUNREACH, WSAENETDOWN, WSAENETUNREACH
             [4096] = "InvalidData",
+            [4097] = "InvalidInput", [4100] = "TimedOut", // the runtime's own of an address and a connection's bound, as Linux's (S9)
         };
         var text = File.ReadAllText(Path.Combine(CorpusTests.Root, "runtime", "windows", "windows.kz")).ReplaceLineEndings("\n");
         var start = text.IndexOf("pub IoKind ErrorKind(long failure) => match -failure {\n", StringComparison.Ordinal);
@@ -2961,23 +3003,105 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void A_build_for_windows_says_not_supported_at_each_setter_and_at_the_second_form_of_connect()
+    public void A_build_for_windows_waits_on_a_socket_by_a_poll_of_the_driver_of_winsock_and_keeps_its_bound_in_the_options_of_winsock()
     {
-        // S11 with S9: each new call is the first call on a socket the build reaches, so the refusal names its line
-        string[] texts = [
-            "void | IoError Bound(TcpStream? s) {\n    if s != null {\n        s.SetReadTimeout(1s)\n    }\n}\n\nBound(null) else {\n    IoError e => print(e)\n}\n",
-            "void | IoError Bound(TcpStream? s) {\n    if s != null {\n        s.SetWriteTimeout(null)\n    }\n}\n\nBound(null) else {\n    IoError e => print(e)\n}\n",
-            "void | IoError Bound(TcpListener? l) {\n    if l != null {\n        l.SetAcceptTimeout(1s)\n    }\n}\n\nBound(null) else {\n    IoError e => print(e)\n}\n",
-            "print(1)\nmatch TcpStream.Connect(\"127.0.0.1:1\", 1s) {\n    TcpStream => print(\"connected\")\n    IoError e => print(e)\n}\n",
-            "void | IoError Half(TcpStream? s) {\n    if s != null {\n        s.ShutdownWrite()\n    }\n}\n\nHalf(null) else {\n    IoError e => print(e)\n}\n",
-        ];
-        foreach (var (text, line) in texts.Zip([3, 3, 3, 2, 3]))
+        // S9, S10, S11 with section 6 (the owner, 2026-12-12, issue 775, comment 7659105967, "AFD polls, as Tokio", and its Q2 at its
+        // default): in a build for Windows a read of a stream that would block waits through a poll of the driver of Winsock,
+        // `IOCTL_AFD_POLL` (0x12024, 73764) made by `NtDeviceIoControlFile`; the bound of a socket that passed gives `WSAETIMEDOUT`, 10060; a
+        // setter keeps its time in Winsock's `SO_RCVTIMEO` (0x1006, 4102) for the option Linux names 20 and in `SO_SNDTIMEO` (0x1005, 4101)
+        // for any other; and the build for Linux reaches no call of the driver
+        const string text = "void | IoError Bound() {\n    s = TcpStream.Connect(\"127.0.0.1:1\")\n    s.SetReadTimeout(1s)\n    mut into = Bytes()\n    s.Read(mut into, 1)\n}\n\nBound() else {\n    IoError e => print(e)\n}\n";
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        var ir = built.Program.Ir.ReplaceLineEndings("\n");
+        string Sys(string function) => SysBody(ir, function);
+
+        Assert.Matches(@"call i32 @NtDeviceIoControlFile\([^\n]*, i32 73764, ", Sys("PollSubmit"));
+        Assert.Contains("-10060", Sys("WaitReady"), StringComparison.Ordinal);
+        var option = Sys("TimeOption");
+        var read = option.IndexOf("4102", StringComparison.Ordinal);
+        Assert.True(read >= 0 && read < option.IndexOf("4101", StringComparison.Ordinal), option);
+        Assert.Matches(@"icmp eq i32 %[\w.]+, 20\b", option);
+        var linux = Compile(text, Builder.CheckRuntime(Target.Linux)); // the positive control
+        Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
+        Assert.DoesNotContain("@NtDeviceIoControlFile(", linux.Program.Ir, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_build_for_windows_reads_no_byte_for_a_max_of_0_and_writes_a_socket_a_piece_a_call_within_what_remains()
+    {
+        // S3, S9, W10 on Windows (run 49053299994 of `compiler-windows`): a read of a socket for a `max` of 0 gives 0 before any call of
+        // `WSARecv`, which waited for a byte there (`system/read-buffer-zero.kz`); a write hands `WSASend` at most 65536 bytes a call,
+        // since Winsock took a write of 32 MiB whole and its bound held nothing (`http/serve-timeouts.kz`); and a write held to a bound
+        // sets what remains of it before each such call, as the build for Linux sets it before each `write`, so that its pieces wait no
+        // longer than the bound; the build for Linux reaches none of it
+        const string text = """
+            void | IoError | HttpError Run() {
+                l = TcpListener.Bind("127.0.0.1:0")
+                s = TcpStream.Connect("127.0.0.1:{l.Port}")
+                mut into = Bytes()
+                s.Read(mut into, 0)
+                a = l.Accept()
+                HttpServer.ServeConnection(a, (HttpRequest r) => HttpResponse.Text(200, ""))
+            }
+
+            Run() else {
+                IoError e => print(e)
+                HttpError e => print(e.Detail)
+            }
+            """;
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        var ir = built.Program.Ir.ReplaceLineEndings("\n");
+        static int At(string body, string pattern) => System.Text.RegularExpressions.Regex.Match(body, pattern) is { Success: true } m ? m.Index : -1;
+
+        var read = SysBody(ir, "SocketRead");
+        var zero = At(read, @"icmp eq i64 %[\w.]+, 0\b");
+        Assert.True(zero >= 0 && zero < read.IndexOf("@WSARecv(", StringComparison.Ordinal), read);
+        var sent = SysBody(ir, "SocketSent");
+        Assert.Matches(@"icmp sgt i64 %[\w.]+, 65536\b", sent);
+        Assert.Contains("@WSASend(", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("2147483647", sent, StringComparison.Ordinal);
+        foreach (var caller in new[] { "SocketWrite", "WrittenWithin" })
         {
-            var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
-            RefusedOnWindows(refused);
-            Assert.Equal(line, Assert.Single(refused.Diagnostics.Items).Line);
-            Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+            var body = SysBody(ir, caller);
+            Assert.True(At(body, @"rt\.sys\.SocketSent\b") >= 0, body);
+            Assert.DoesNotContain("@WSASend(", body, StringComparison.Ordinal);
         }
+
+        var within = SysBody(ir, "WrittenWithin");
+        Assert.True(At(within, @"rt\.sys\.SocketWrite\b") < 0, within);
+        var set = At(within, @"rt\.sys\.SetTimeout\b");
+        Assert.True(set >= 0 && set < At(within, @"rt\.sys\.SocketSent\b"), within);
+        var linux = Compile(text, Builder.CheckRuntime(Target.Linux)); // the positive control
+        Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
+        Assert.DoesNotContain("SocketSent", linux.Program.Ir, StringComparison.Ordinal);
+    }
+
+    /// <summary>The body of the function <paramref name="function"/> of the runtime's <c>sys</c> in <paramref name="ir"/>.</summary>
+    private static string SysBody(string ir, string function)
+    {
+        var body = System.Text.RegularExpressions.Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{function}\b[^\n]*\n(.*?)\n\}}",
+            System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(body.Success, $"no `{function}` of the runtime in the IR");
+        return body.Groups[1].Value;
+    }
+
+    [Fact]
+    public void A_build_for_windows_gives_a_failed_lookup_the_code_of_winsock_after_the_call()
+    {
+        // S1, S9 with S1 of issue 775, comment 7662273836, as the owner answered in comment 7671177079: in a build for Windows a lookup
+        // that `getaddrinfo` fails gives the code `WSAGetLastError` reads after the call, as Rust 1.82's `cvt_gai` reads it there, and not
+        // the number 0 of Linux's -4098 or -4099; the control: the build for Linux keeps its -4098
+        const string text = "match TcpStream.Connect(\"db.local:5432\") {\n    TcpStream => print(\"connected\")\n    IoError e => print(e.Code)\n}\n";
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        var lookup = SysBody(built.Program.Ir.ReplaceLineEndings("\n"), "Lookup");
+        Assert.Matches(@"call i32 @getaddrinfo\([^\n]*\n(?:[^\n]*\n)*?[^\n]*call i32 @WSAGetLastError\(\)", lookup);
+        Assert.DoesNotContain("-4098", lookup, StringComparison.Ordinal);
+        var linux = Compile(text, Builder.CheckRuntime(Target.Linux));
+        Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
+        Assert.Contains("-4098", linux.Program.Ir, StringComparison.Ordinal);
     }
 
     [Fact]

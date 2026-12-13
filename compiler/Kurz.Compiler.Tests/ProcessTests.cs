@@ -29,7 +29,7 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// The program built for this machine and started by <c>/bin/sh</c> as <c>exec "$0" &lt;words&gt;</c> after the shell command
     /// <paramref name="setup"/>, with <c>KURZ_TRACE</c> set to <paramref name="trace"/>, or taken away where it is null; its exit code,
     /// its lines and its error stream, with the executable's path. On Windows a <paramref name="refused"/> program, one the build says
-    /// <c>not supported</c> to (a call on a socket, S11), is held to no program built, and any other to its build; one with no setup and
+    /// <c>not supported</c> to (a read of standard input, S11, S22), is held to no program built, and any other to its build; one with no setup and
     /// no word runs there too, started with no shell, as the shell's <c>exec</c> starts it here; the others are null there.
     /// </summary>
     private (int Code, IReadOnlyList<string> Output, string Error, string Executable)? Ran(string text, string name, string words, string setup = "", string? trace = "0", bool refused = false)
@@ -681,10 +681,10 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_build_for_windows_takes_the_exit_code(string text)
     {
         // S23, F17: a build for Windows, made on any machine, emits both forms (the owner, 2026-11-11, "Build it for Windows"); the
-        // control is a call on a socket, which it still says `not supported` to, at its line (S11)
+        // control is a read of standard input, which it still says `not supported` to, at its line (S11, S22)
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
-        var refused = Compile("match TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(1)\n    IoError e => print(e)\n}\n" + text, Builder.CheckRuntime(Target.Windows));
+        var refused = Compile("print(Stdin.ReadLine())\n" + text, Builder.CheckRuntime(Target.Windows));
         Assert.Null(refused.Program);
         var diagnostic = Assert.Single(refused.Diagnostics.Items);
         Assert.Equal((DiagnosticKind.NotSupported, 1), (diagnostic.Kind, diagnostic.Line));

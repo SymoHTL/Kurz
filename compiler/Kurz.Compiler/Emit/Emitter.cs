@@ -90,7 +90,7 @@ public sealed partial class Emitter
     private Unit unit;
 
     // S11, W1: the line of the program's statement whose call led to the function being emitted, 0 where none did, so that a function of
-    // the standard library that reaches a call on a socket is `not supported` in a build for Windows at the program's call
+    // the standard library that reaches standard input is `not supported` in a build for Windows at the program's call
     private int origin;
     private IrFunction fn = null!;
 
@@ -599,10 +599,10 @@ public sealed partial class Emitter
         {
             EmitFunctionCore(f, d, instanceMap, name);
         }
-        catch (UnsupportedException e) when (unit.Runtime && origin > 0 && e.Construct is NotOnWindows)
+        catch (UnsupportedException e) when (unit.Runtime && origin > 0 && e.Construct is StdinNotOnWindows)
         {
-            // S11, W1: a function of the standard library that reaches a call on a socket, `HttpRequest.Read` among them, is
-            // `not supported` in a build for Windows at the program's statement that called it
+            // S11, W1: a function of the standard library that reaches a call the runtime of Windows does not give, standard input,
+            // is `not supported` in a build for Windows at the program's statement that called it
             throw Unsupported(origin, e.Construct);
         }
         catch (UnsupportedException e) when (unit.Runtime)
