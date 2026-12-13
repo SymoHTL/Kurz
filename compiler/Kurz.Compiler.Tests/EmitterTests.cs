@@ -2059,7 +2059,8 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void An_append_to_a_string_writes_into_its_block_where_the_variable_alone_holds_it_and_else_makes_a_block()
     {
-        // X16 (section 12, the owner, 2026-12-11, issue 764, "Grow in place"): `s = "{s}{n}"` tests that the string holds a block, that
+        // X16 (section 12, the owner, 2026-12-11, "Grow in place", recorded on issue 763, comment 7630313591, and then "Both", issue
+        // 764, comment 7631531410): `s = "{s}{n}"` tests that the string holds a block, that
         // one value holds it and that the variable holds it still, then writes the digits after its bytes in the room the helper of a
         // builder's write makes, with no text made of them; where a test fails, the interpolation is made in a block of its own
         // (`AllocateString`) and assigned, as built. A part that is a text is tested against the variable's bytes too; `s = "{n}{s}"`,

@@ -5297,6 +5297,33 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(BuildAndRun(DataBodies, fenced, "data-bodies-fenced"), 0, DataBodiesPrint, "");
         Ran(BuildAndRun(DataBodyFields, fenced, "data-body-fields-fenced"), 0, DataBodyFieldsPrint, "");
         Ran(BuildAndRun(AsmPlaces, fenced, "asm-places-fenced", "raw"), 0, AsmPlacesPrint, "");
+        // X16, M7, A5 (issue 811): the same hole in an append in place to a `mut` parameter that names the field the method assigns: the
+        // first piece borrows the bytes the field holds, which the method frees before the append reads the count of the block, and the
+        // run ends with 139 where the read of the parameter takes no count of its own
+        const string textHoleAppend = """
+            class Doc(mut string Body) {
+                pub string Text() {
+                    Body = "new"
+                    return "?"
+                }
+
+                pub void Run() {
+                    Grow(mut Body, this)
+                }
+            }
+
+            void Grow(mut string text, Doc d) {
+                text = "{text}{d}"
+            }
+
+            doc = Doc("o")
+            doc.Body = "{doc.Body}ld"
+            doc.Body = "{doc.Body}er and older still"
+            doc.Run()
+            print(doc.Body)
+
+            """;
+        Ran(BuildAndRun(textHoleAppend, fenced, "text-hole-append-fenced"), 0, ["older and older still?"], "");
         // M7, A5 (issue 811): a hole whose text a class's `Text()` makes runs that method, which assigns the field an earlier hole reads
         // through a `mut` parameter; that read takes a count of its own, as before any other call, so that the bytes the interpolation
         // copies stay alive. Without it the block the first hole read loses its last holder before the copy, and the run ends with 139
@@ -5325,6 +5352,78 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         Ran(BuildAndRun(textHole, fenced, "text-hole-fenced"), 0, ["older and older still?", "new"], "");
+        // the other values whose text runs that method (A3, A4, A10): a list, a nullable, a map, a field of a `data` value, an interface
+        // and a type parameter limited to it, each a hole after the read of a `mut` parameter that names the field the method assigns,
+        // which takes a count of its own; each line ends the run with 139 without its arm of `TextRuns`
+        const string textHoleKinds = """
+            interface Named {
+                string Text()
+            }
+
+            data Wrap(Doc Inner)
+
+            class Doc(mut string Body) : Named {
+                pub string Text() {
+                    Body = "new"
+                    return "?"
+                }
+
+                pub void Kinds() {
+                    Body = "{Body} list"
+                    InList(mut Body, [this])
+                    Body = "{Body} maybe"
+                    InMaybe(mut Body, this)
+                    Body = "{Body} map"
+                    mut m = Map<string, Doc>()
+                    m["k"] = this
+                    InMap(mut Body, m)
+                    Body = "{Body} data"
+                    InData(mut Body, Wrap(this))
+                    Body = "{Body} named"
+                    InNamed(mut Body, this)
+                    Body = "{Body} limit"
+                    InLimit(mut Body, this)
+                }
+            }
+
+            void InList(mut string text, List<Doc> ds) {
+                t = "{text}{ds}"
+                print(t)
+            }
+
+            void InMaybe(mut string text, Doc? d) {
+                t = "{text}{d}"
+                print(t)
+            }
+
+            void InMap(mut string text, Map<string, Doc> m) {
+                t = "{text}{m}"
+                print(t)
+            }
+
+            void InData(mut string text, Wrap w) {
+                t = "{text}{w}"
+                print(t)
+            }
+
+            void InNamed(mut string text, Named n) {
+                t = "{text}{n}"
+                print(t)
+            }
+
+            void InLimit<T: Named>(mut string text, T x) {
+                t = "{text}{x}"
+                print(t)
+            }
+
+            doc = Doc("o")
+            doc.Body = "{doc.Body}ld"
+            doc.Kinds()
+            print(doc.Body)
+
+            """;
+        Ran(BuildAndRun(textHoleKinds, fenced, "text-hole-kinds-fenced"), 0,
+            ["old list[?]", "new maybe?", "new map[k: ?]", "new dataWrap { Inner = ? }", "new named?", "new limit?", "new"], "");
         // a key of `SortBy` that changes the list it sorts through the instance whose field holds it, by a replacement, by an `Add` and
         // from inside a method, and of strings, whose items the replaced block lets go of: the list read is held across the keys and the
         // change stands (X8, section 12, the owner, 2026-11-01, "Change stands, as C#"); a key that frees the instance whose field holds
@@ -8035,7 +8134,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_string_appended_to_in_a_loop_moves_its_block_at_a_growth_alone_and_takes_time_near_a_Bytes()
     {
-        // X16 (section 12, the owner, 2026-12-11, issue 764, "Grow in place"; Q5 of comment 7666880466): 20,000 appends of 5 bytes to a
+        // X16 (section 12, the owner, 2026-12-11, "Grow in place", recorded on issue 763, comment 7630313591, and then "Both", issue
+        // 764, comment 7631531410; Q5 of comment 7666880466): 20,000 appends of 5 bytes to a
         // string no other value holds move its block at its first block and at a growth alone, the room doubled from 5 bytes to 163840, so
         // 16 times at most, where a new string at each append moved it 20,000 times; and the best of 5 runs of that loop takes at most 10
         // times the best of 5 runs of the same appends to a `Bytes`, and 20 ms more, a wide bound of time beside the count of moves, where
