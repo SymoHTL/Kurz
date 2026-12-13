@@ -1211,7 +1211,7 @@ block raising `call-timeout` at its line, never an `IoError` that an `else` in t
 owner, 2026-12-11, issue 750, comment 7615190478, "Ends at deadline (Recommended)", against the wait's own
 bound ending it, and comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within", and Q3,
 "Return; kill the child"; U38). A wait cut in the block of an `attempt` in a statement, or in a function that block calls,
-raises `call-timeout` at the call's line to that `attempt` (U46, U49), which takes it as a crash, and the statement goes on *(assumed in §6: as built, taken at its lean by
+raises `call-timeout` at the line of the call that waits, inside the called function too, to that `attempt` (U46, U49), which takes it as a crash, and the statement goes on *(assumed in §6: as built, taken at its lean by
 the instruction of comment 7543506745 through the reading of issue 39, comment 7635109698, 34)*. A turn learns of the deadline by a flag
 that a timer sets when the deadline passes, a load and a branch at the turn, so that a statement stops as
 much after the deadline as the timer is late (§6, the owner, 2026-12-08, issue 39, comment 7519822150,
@@ -1233,11 +1233,12 @@ called actor stay outside it, the `within` block bounding that call and its wait
 loops (§6, the owner, 2026-12-08, issue 39, comment 7524666027, Q-b, "Through attempt, not actors"). On one
 thread too no statement of such a block is dropped by the caller's deadline, and the caller gets `call-timeout` at its wait (U38;
 §6, the owner, 2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)"), where the reply has no answer
-when the caller reads its deadline, a reply that has its answer then keeping it (U36) *(assumed in §6: the turn at which the
-caller reads its deadline, the build's)*.
+when the caller reads its deadline, a reply that has its answer then keeping it (U36) *(assumed in §6: the caller reads its
+deadline at the turn of the scheduler that fired the timer of its reply, a result set after that turn raising `call-timeout`
+and one set before it kept, the build's)*.
 In the child of a `fork` the signal of the kernel's timer is 40, a real-time signal, a flag's block of 64
 bytes is one layout in the parent and in the child, which keeps the child's timer with the flag, and the
-timer runs by the system's monotonic clock, `CLOCK_MONOTONIC`, which `advance` does not move (§6, the owner,
+timer runs by a clock that `advance` does not move (§6, the owner,
 2026-12-11, issue 749, comment 7615190813, "One 64-byte layout (Recommended)" and "Both as built (Recommended)").
 The cost of that signal: in such a child a program's own wait through C (R16) that the kernel does not start again
 after a handler, `poll`, `select`, `clock_nanosleep`, `epoll_pwait` or a call on a socket with a timeout among them,
@@ -1249,7 +1250,8 @@ block's, the smaller of it and the time the running message's chain has left, re
 `parallel` block starts, and a `parallel` block in a statement takes on its statement's; the timer is a
 thread of its own beside the threads that run actors, on one thread too, at most 1 ms late beside what
 the system adds to a sleep, where the system refuses that thread each turn reads the clock; in the child
-of a `fork` the signal of the kernel's timer is taken at the child's first flag, a handler the program
+of a `fork` the kernel's timer runs by the system's monotonic clock, `CLOCK_MONOTONIC`, and its signal is taken at the
+child's first flag, a handler the program
 installed for it through C replaced there and one it installs after that replacing the runtime's, so that
 the flags of that child are set by nothing and its statements stop at no turn of a loop, a timer the system
 refuses makes each turn read the clock, and a wait of the runtime that the signal ends is made again; the block
@@ -1266,9 +1268,10 @@ not end, the one written first is raised (Z7), whether the deadline stopped it o
 that ends on the `call-timeout` of a `parallel` block inside it counts as stopped, and the block around it
 raises `call-timeout` at its own line, not at the inner block's (§6, the owner, 2026-12-09, issue 39,
 comment 7543506745, "lets do the recommended for all questions", which takes question 25 (a) of comment
-7529862319, as built), but for an inner block under a `within` of its own whose deadline stopped it, whose
-`call-timeout` stands at the inner block's line, as built *(assumed in §6: the sentence narrowed to the build,
-Q13 of the product pass of issue 39, comment 7631800525)*. In the top-level code the block's `call-timeout` ends the process,
+7529862319, as built), but for an inner block under a `within` of its own whose own bound passed before the deadline
+around it, whose `call-timeout` stands at the inner block's line, the outer block's line standing where the deadline
+around it passed first, equal bounds among them, as built *(assumed in §6: the sentence narrowed to the build,
+Q13 of the product pass of issue 39, comment 7631800525, and which deadline passed first the build's reading)*. In the top-level code the block's `call-timeout` ends the process,
 an instance a statement took with `move` with it; in the code of an actor, where this build copies such
 an instance into the statement's heap, the copy goes with that heap *(assumed in §6)*.
 
