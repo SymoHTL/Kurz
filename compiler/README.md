@@ -1989,7 +1989,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   call's line (`WaitCut`), the result of the run given to it through the call's last argument. A build
   for Windows hands an opening, a read and a write of a file and the lookup of a name as a build for Linux does (S10, S11), the
   job laid out as Linux's, the call made by the code a thread with no waiter runs (`JobMade`), the lookup's hints and list in a room at 96
-  of the job laid out as a thread's page, and its name at 2456; its runtime's pool takes Linux's shape, its threads started by `CreateThread` with 2 MiB of
+  of the job laid out as a thread's page, its name at 2464, and at 2456 the function that makes its calls, which only a lookup
+  stores, so that a program that looks up no name links no `ws2_32` (`LookupCall`); its runtime's pool takes Linux's shape, its
+  threads started by `CreateThread` with 2 MiB of
   stack reserved, its queue, its list of cut calls and their waits under a slim reader/writer lock and condition variables of
   the system, a handle in place of a descriptor, and every other kind of job given -87, `ERROR_INVALID_PARAMETER` (`JobRun`);
   `EmitterTests` and `FileTests` hold its calls of the system;

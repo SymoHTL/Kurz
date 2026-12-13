@@ -809,7 +809,9 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // code a thread with no waiter runs (`JobRun`, `JobMade`), a read or a write after the cut calls on its descriptor ended
         // (`Behind`, which waits with no bound, -1, on the condition the end of a read or a write wakes, `JobEnded`, after `JobRun`);
         // a close takes the descriptor's cut calls out of the list before `CloseHandle` (`CutDropped`); and a job the scheduler drops
-        // closes the handle an opening gave and gives back the list a lookup gave (`JobDropped`)
+        // closes the handle an opening gave and gives back the list a lookup gave (`JobDropped`). The pool's thread and the drop make a
+        // lookup's calls through the function its `Lookup` stores in the job before it hands it (`LookupCall`, `LookupCalled`), 1 the
+        // lookup and every other the list given back, so that a program that looks up no name links no `ws2_32` (S11)
         const string text = "void | IoError Main() {\n    f = File.Create(\"pool.txt\")\n    f.Write(\"x\".Bytes)\n    f.Close()\n    c = TcpStream.Connect(\"db.local:5432\")\n    c.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
         const string handed = @"call i64 @""?rt\.sys\.Handed\b";
         const string unhanded = @"call void @""?rt\.sys\.Unhanded\b";
@@ -820,7 +822,9 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 @"call void @""?rt\.sys\.CutListed\b", unhanded, @"call i32 @ReadFile\(");
             InOrder(arch, "WriteHandle", body("WriteHandle"), @"call [^\n@]*@""?rt\.sys\.Socketed\b", @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 2, i32 %", handed,
                 @"call void @""?rt\.sys\.CutListed\b", unhanded, @"call i32 @WriteFile\(");
-            InOrder(arch, "Lookup", body("Lookup"), @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 5, i32 -1, ", handed, unhanded, @"call i64 @""?rt\.sys\.Looked\b");
+            InOrder(arch, "Lookup", body("Lookup"), @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 5, i32 -1, ", @"store ptr @""?rt\.sys\.LookupCall\b", handed, unhanded,
+                @"call i64 @""?rt\.sys\.Looked\b");
+            InOrder(arch, "LookupCall", body("LookupCall"), @"icmp eq i32 %[\w.]+, 1\b", @"call i64 @""?rt\.sys\.Looked\b", @"call void @freeaddrinfo\(");
             Assert.Matches(@"call [^\n@]*@""?rt\.sys\.CutBefore\b", body("Handing"));
 
             var made = body("JobMade");
@@ -831,13 +835,13 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             InOrder(arch, "JobRun", body("JobRun"), @"call i64 @""?rt\.sys\.JobMade\b");
             InOrder(arch, "JobMade", made, @"store i64 -87, ptr %", @"call i64 @""?rt\.sys\.Behind\b", @"call i64 @""?rt\.sys\.ReadHandle\b", @"call i64 @""?rt\.sys\.WriteHandle\b",
-                @"call i64 @""?rt\.sys\.OpenFile\b", @"call i64 @""?rt\.sys\.Looked\b");
+                @"call i64 @""?rt\.sys\.OpenFile\b", @"call i64 @""?rt\.sys\.LookupCalled\b");
             InOrder(arch, "PoolThread", body("PoolThread"), @"call void @""?rt\.sys\.JobRun\b", @"call void @""?rt\.sys\.JobEnded\b", @"atomicrmw xchg ptr %");
             InOrder(arch, "JobEnded", body("JobEnded"), @"call void @AcquireSRWLockExclusive\(", @"call void @WakeAllConditionVariable\(", @"call void @ReleaseSRWLockExclusive\(");
             InOrder(arch, "Behind", body("Behind"), @"call void @AcquireSRWLockExclusive\(", @"call i32 @SleepConditionVariableSRW\(ptr %[\w.]+, ptr %[\w.]+, i32 -1, i32 0\)",
                 @"call void @ReleaseSRWLockExclusive\(");
             InOrder(arch, "CloseFile", body("CloseFile"), @"call void @""?rt\.sys\.CutDropped\b", @"call i32 @CloseHandle\(");
-            InOrder(arch, "JobDropped", body("JobDropped"), @"call i32 @CloseHandle\(", @"call void @freeaddrinfo\(", unhanded);
+            InOrder(arch, "JobDropped", body("JobDropped"), @"call i32 @CloseHandle\(", @"call i64 @""?rt\.sys\.LookupCalled\b", unhanded);
         }
     }
 

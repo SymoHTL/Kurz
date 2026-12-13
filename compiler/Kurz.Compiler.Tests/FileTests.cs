@@ -594,8 +594,10 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // writes through `WriteHandle` and whose write of bytes that start with an `A` sleeps a second first: the line printed in the
         // block of an `attempt` under `within 50ms` waits on the pool and is cut, and the top-level code's line after it, which its own
         // thread would write at once, waits on the pool for the cut write's end (`CutBefore`). A write that did not wait would land
-        // first, or alone where the process ended before the cut write. Built on every system against that runtime, and run on
-        // Windows alone, whose runtime it is
+        // first, or alone where the process ended before the cut write. The cut ends the block's child, whose crash the `attempt` holds
+        // and writes as the one `Error` line of a crash on standard error, `print-failed` at the line of the cut `print`, whose write
+        // gave `DeadlineCut()`, in P7's layout with the span of P8 (U50, U24; `Logged` in `runtime/common/`), as a build for Linux writes
+        // it, and nothing else stands there. Built on every system against that runtime, and run on Windows alone, whose runtime it is
         const string text = """
             string Line(int count, int b) {
                 mut bytes = Bytes()
@@ -637,7 +639,9 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         var run = Toolchain.Run(toolchain.Build(compilation.Program, "write-after-cut-windows"));
         Assert.Equal([new string('A', 4095), "BBBBB -1"], run.Output);
-        Assert.Equal((0, ""), (run.Code, run.Error));
+        var (crashes, rest) = ActorTests.Logged(run.Error);
+        Assert.Equal(["attempt#1 crashed: print-failed at program.kz:16"], crashes);
+        Assert.Equal((0, ""), (run.Code, rest));
     }
 
     private const string Rounds = """
@@ -2959,15 +2963,17 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // S11 (issue 775): a program for Windows that makes no socket, one that prints and one that makes every call on a file, reaches
         // no call of Winsock and links no `ws2_32`, as Rust's standard library on Windows imports nothing of Winsock into a program that
         // uses no socket: a call on a handle and the poller reach the calls on a socket through the function the runtime's first socket
-        // stores (`SocketCall` in `runtime/windows/`), which a program that makes a socket reaches, a listener's bind reaching a read,
-        // a write, a close, a shutdown and a `select` of a socket with it
+        // stores (`SocketCall` in `runtime/windows/`), and the pool's thread and the drop of a job reach the lookup of a name and the
+        // list it gave through the function the lookup stores in its job (`LookupCall`), which a program that makes a socket reaches,
+        // a listener's bind reaching a read, a write, a close, a shutdown and a `select` of a socket, `getaddrinfo` and `freeaddrinfo`
+        // with it
         foreach (var text in new[] { "print(1)\n", EveryFileCall })
         {
             var plain = Compile(text, Builder.CheckRuntime(Target.Windows));
             Assert.True(plain.Program is not null, string.Join("; ", plain.Diagnostics.Sorted));
             Assert.Contains("kernel32", plain.Program.Libraries);
             Assert.DoesNotContain("ws2_32", plain.Program.Libraries);
-            foreach (var call in new[] { "@WSA", "@closesocket(", "@shutdown(", "@select(" })
+            foreach (var call in new[] { "@WSA", "@closesocket(", "@shutdown(", "@select(", "@getaddrinfo(", "@freeaddrinfo(" })
             {
                 Assert.DoesNotContain(call, plain.Program.Ir, StringComparison.Ordinal);
             }
@@ -2976,7 +2982,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var socket = Compile("match TcpListener.Bind(\"127.0.0.1:0\") {\n    TcpListener => print(\"bound\")\n    IoError e => print(e)\n}\n", Builder.CheckRuntime(Target.Windows));
         Assert.True(socket.Program is not null, string.Join("; ", socket.Diagnostics.Sorted));
         Assert.Contains("ws2_32", socket.Program.Libraries);
-        foreach (var call in new[] { "@WSARecv(", "@WSASend(", "@closesocket(", "@shutdown(", "@select(" })
+        foreach (var call in new[] { "@WSARecv(", "@WSASend(", "@closesocket(", "@shutdown(", "@select(", "@getaddrinfo(", "@freeaddrinfo(" })
         {
             Assert.Contains(call, socket.Program.Ir, StringComparison.Ordinal);
         }
