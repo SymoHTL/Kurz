@@ -5,6 +5,7 @@
 // | BrokenPipe 32
 // | NotConnected 107
 // | Other 9
+// system: linux
 // rules: S9
 
 // the writes of one end ended through one holder: its peer reads the end of the stream, a second call passes, and the other

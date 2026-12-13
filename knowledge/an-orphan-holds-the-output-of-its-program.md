@@ -56,8 +56,8 @@ and every other run that waited for the machine waited with it.
   spaces and brackets.
 - On Windows no list of a process's handles is read, so nothing there ends a process that holds the
   streams. The run ends at its limit all the same and says `no process that holds it was found`. A
-  build for Windows says `not supported` to every call on a socket (S11), so no case of a socket forks
-  a server there.
+  case that forks a server calls `fork` of Linux's C library, which a build for Windows does not link
+  (R16), so no case of a socket forks a server there.
 - A program that forks a child that waits, a server among them, must end the child at its end and
   bound the child's wait, so that a child whose program an error ended first ends by itself.
 
