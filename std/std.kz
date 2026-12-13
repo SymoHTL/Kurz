@@ -1615,9 +1615,10 @@ pub byte* ListString(byte* block) {
 // of its bytes and the count of bytes it has room for, 4 bytes each, and from its 16th byte the bytes.
 // A string value is the address of its bytes and their count, whose highest bit marks a string that
 // holds such a block; a literal and the empty string hold none and are never freed (design record,
-// section 4). A string never changes, so no write copies a block; the emitted code counts the values
-// that hold one, and a list value that holds one copies it before it writes, as for any block other
-// values hold (M3).
+// section 4). A string never changes where another value holds its block: an append to a string whose
+// block it alone holds writes after its bytes, in the room a list's growth makes (section 12), and no
+// write copies a block; the emitted code counts the values that hold one, and a list value that holds
+// one copies it before it writes, as for any block other values hold (M3).
 
 // A block of room for `size` bytes, held by one string value: the address of its bytes, null where
 // the system refuses.

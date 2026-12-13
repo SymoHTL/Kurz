@@ -906,6 +906,11 @@ public sealed partial class Emitter
                         break; // S17: `cmd = cmd.Arg(x)` appends to the variable itself
                     }
 
+                    if (EmitAppendInPlace(a.Value, variable, type, Place(variable, a.Line)))
+                    {
+                        break; // section 12: `s = "{s}{piece}"` appends to the variable's block where it alone holds it
+                    }
+
                     var value = Owned(a.Value);
                     Store(Convert(value, TypeOf(a.Value), type, a.Value.Line), type, Place(variable, a.Line));
                     break;
