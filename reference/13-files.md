@@ -2075,8 +2075,17 @@ cut read took and no read after it took serving the reads after it in turn, befo
 that took a part of them standing before that cut read where its own wait is cut, before it took them or after, and going at a close of the descriptor or at a write on it, which takes that read out of the list with them,
 a write no program reaches)*, and a close of the descriptor returns at once and its number is closed when its last cut
 call ends, as Tokio's `File` closes its file when the operation in flight ends, so that no cut call reaches a descriptor
-that took the number (§6, the owner, 2026-12-13, issue 39, comment 7671176767, Q3 of the reading of pull request 792's round, "Close returns"; the cost is a mark on each cut call that runs at the close and a walk of the
-descriptor's cut calls at each such call's end, and a number held open past the close, with no end behind a cut read with no writer); the top-level code under such a block hands its calls to the pool, as an actor
+that took the number (§6, the owner, 2026-12-13, issue 39, comment 7671176767, Q3 of the reading of pull request 792's round, "Close returns"; the cost is a mark on each cut call that has not ended at the close, one the pool has not started among them, and a walk of the
+descriptor's cut calls at each such call's end, and a number held open past the close, with no end behind a cut read with no writer);
+such a close returns with no failure, a failure of the number's close at the end of its last cut call dropped, as Rust's
+`OwnedFd` drops a failure of its close (§6, the owner, 2026-12-13, issue 39, comment 7674428053, Q1 of the reading of pull
+request 798's round, "Dropped, as Rust (Recommended)", against a log line at `Warning` and against an `IoError` of a kind of
+its own with the number held; the cost is a failure of that close that no program sees), and a build for Windows closes such
+a handle so too, at the end of the last cut call on it, since Windows gives a closed handle's value to another (§6, §12, the
+owner, 2026-12-13, issue 39, comment 7675992810, Q1 of the reading of pull request 802's round, "Close waits, as Rust
+(Recommended)", against a mark under which a job that has not made its call makes none, a duplicate of the descriptor for
+each job, and the gap kept as a limit of the build; the cost is a descriptor that a cut call with no end keeps open to the
+program's end, and a pipe whose other end sees the close at the end of the cut call); the top-level code under such a block hands its calls to the pool, as an actor
 does, so that its wait can end at the deadline (§6, the owner, 2026-12-11, issue 762, comment 7628822743, "Hop under within").
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
@@ -5315,7 +5324,8 @@ print(a.Measured())
 
 Case: [actors/sleep-top-level-runs.kz](../corpus/actors/sleep-top-level-runs.kz)
 ```kurz
-// the top-level code's sleep runs the messages its wait on a call runs, since every actor runs on its thread
+// on one thread the top-level code's sleep runs the messages its wait on a call runs, since every actor runs on its thread (U35),
+// the message sent before it first, before the time ends
 actor Worker {
     pub void Work() {
         print("ran")

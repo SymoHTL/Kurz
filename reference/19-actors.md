@@ -6765,7 +6765,8 @@ a `RuntimeError` of its kind, with the detail its error line names, the kinds be
 `SettingsUnpublished`, `CheckFailed`, `InvalidInput` and `AdvanceNegative`, each run-time row's id of chapter 12 as one capitalised word for each of its
 parts, in the table's order, `thrown` left out, and `InvalidArgument` after them, for `invalid-argument`
 (S13), which chapter 12 names outside its table *(assumed: its place after the table's, which the order
-of the table does not give)*; the child's code is its
+of the table does not give)*, and `UnknownName` after it, for the stop at run time of `unknown-name` (J17), which chapter
+12 names among its compile errors *(assumed: its place, after `InvalidArgument`)*; the child's code is its
 construction and its methods, what they run, the construction of each actor they spawn, and the code
 of each actor they spawn under `escalate` or a block, whose crash can pass up to the child, with
 what that block throws (U32) *(assumed: as §5 marks it, the type's name, its kinds and its place,
@@ -6986,12 +6987,14 @@ its whole cores, rounded down and at least 1, as Rust's `available_parallelism` 
 `KURZ_THREADS` ends the process before its first statement with the line `error: threads-variable
 (<the value>)` on standard error and the exit code 1, as a bad `KURZ_LOG` ends it with `log-filter`
 (P5) *(assumed in §6)*. On Windows the cores the process may use are the processors of its affinity,
-capped by its job's CPU limit rounded up to whole cores, as .NET's `Environment.ProcessorCount` counts
-them there, the count of Linux staying as it was (§6, the owner, 2026-12-12, issue 39, comment
+capped by its job's CPU limit, the hard cap where the job's rate control holds one and else its largest rate, a weight
+being none, that share of the processors of its group, or of every group where it spans more than one, rounded up to whole
+cores, and at least 1, as .NET's `Environment.ProcessorCount` counts them there, the count of Linux staying as it was (§6, the owner, 2026-12-12, issue 39, comment
 7657533495, "Allowed cores + CPU limit (Recommended)", against the processors of its group that
 `GetSystemInfo` counts, as Rust's `available_parallelism` counts them there, and against the affinity
-alone) *(assumed in §6: a process over more than one processor group, and a call of the system that
-fails)*. A program built for Linux reads `KURZ_THREADS` only where it has a `spawn` or a form that
+alone) *(assumed in §6: a process over more than one processor group counting the active processors of every group, the
+job's limit a share of those, and a call of the system that fails, or an affinity mask of no processor, leaving the count
+it had, where .NET takes 1 and 64)*. A program built for Linux reads `KURZ_THREADS` only where it has a `spawn` or a form that
 splits its work, the forms that start the worker threads, as it reads `KURZ_LOG` (P5) *(assumed in
 §6: the form that splits its work)*, a build for Windows reading it so too (§6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads (Recommended)"), and a value that is not UTF-8 ends its start with `error: threads-variable (not
 unicode)` (§6, the owner, 2026-11-26, #519, comment 7189038384). A worker thread that the system refuses at its start ends the program with an

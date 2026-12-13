@@ -1,6 +1,6 @@
 ---
 name: a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold
-description: Postmortem of 2026-12-12 - review run 49030419155 of pull request 777 paid 29 passes (9.25 USD), posted its threads and its first part of lows, and ended failed when its own guard refused the note of the second part, because json.dumps had written the quote after a drive's name in a title with a backslash before it, a drive's separator to held(), inside the marker, while public() had passed the title; a post is made public after its joins and cuts, and the marker's JSON writes a colon before an escape and an "@" after one as escapes of their own (issue 797)
+description: Postmortem of 2026-12-12 - review run 49030419155 of pull request 777 paid 29 passes (9.25 USD), posted its threads and its first part of lows, and ended failed when its own guard refused the note of the second part, because json.dumps had written the quote after a drive's name in a title with a backslash before it, a drive's separator to held(), inside the marker, while public() had passed the title; a post's text is made public whole before any cut of it and again after its joins and cuts, and the marker's JSON writes a colon before an escape and an "@" after one as escapes of their own (issue 797)
 metadata:
   type: feedback
 ---
@@ -55,9 +55,9 @@ pieces were joined, cut and encoded. Each of those can make a shape that no piec
 
 ## How to apply
 
-- A tool that guards what it publishes cleans the text it checks after every join and cut, and
-  writes an encoding so that it holds no shape its payload does not, as the point on an encoding
-  says. Pieces cleaned one by one and a whole checked at the end let the guard refuse a result
+- A tool that guards what it publishes cleans the text it checks whole before any cut of it and
+  again after every join and cut, and writes an encoding so that it holds no shape its payload
+  does not, as the point on an encoding says. Pieces cleaned one by one and a whole checked at the end let the guard refuse a result
   that was paid for; a payload that does hold a shape is still refused, as it should be.
 - An encoding that is part of the posted text, JSON in a marker among them, is text to the guard:
   write it so that it holds no shape its payload does not, and keep a control in which a payload that

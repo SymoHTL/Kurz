@@ -203,7 +203,11 @@ flowchart TD
         reads it, a scope id and a port with a sign among them, on a bind of IPv6's loopback that does not give
         what the machine's kernel gives, the bound address where it holds `::1` and its error elsewhere, on a listener on IPv6's wildcard that a connection of IPv4 does not
         reach where the kernel's dual stack is on, on a write to a connection whose peer closed it that is not
-        BrokenPipe, and on a build for Windows that does not say not supported at a call on a file.
+        BrokenPipe, on a write a deadline cut that lands in a file other than its own, and on a build for Windows that does not lay
+        out each call on a file and on a socket through the calls of Windows and of Winsock, that links `ws2_32` or reaches a call
+        of Winsock in a program that makes no socket, that waits on a socket otherwise than by a poll of the driver of Winsock,
+        that sets `IPV6_V6ONLY` on a listener, or that refuses a corpus case a build for Linux builds other than at standard input
+        or a program run.
         IntrinsicTests and HashTests, which run SSE4.1, AES and SHA, the build for native AVX and the build for
         x86-64-v3 its sets, are red on a machine without them, naming the set, IntrinsicTests is red where
         fewer than 20 of the start check's sets read as present or none reads as missing, and IntrinsicTests holds the start check of a build for a named CPU against
@@ -305,7 +309,7 @@ flowchart TD
         credential, usage-limit, budget, oversized, base, closed, cap, rules, empty, bad-diff, head-moved,
         wrong-model, bad-output, cli-missing, api, failed, the last also for a post the forge refused,
         a finding above low that landed as a plain note, and a rate limit with no wait left.
-        A post is made public after its joins and cuts, and its marker holds no shape its payload does not, so its own guard refuses no paid result whose payload holds none (self-tests, issue 797).
+        A post's text is made public whole before any cut of it and again after its joins and cuts, and its marker holds no shape its payload does not, so its own guard refuses no paid result whose payload holds none (self-tests, issue 797).
         Every finding is printed to the log, in UTF-8, before anything is posted; what was found is posted
         and what converged is stored first, so the next run continues. A finding reported on an earlier
         head is told to the model and hides nothing on this head's lines"]

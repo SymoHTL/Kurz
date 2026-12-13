@@ -1997,7 +1997,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   read or write stands in the pool's list of cut calls (`CutListed`), and a call on its descriptor after it waits in its thread
   of the pool for its end (`Behind`, `JobEnded`), a read taking the bytes the cut read took, so that a write lands after the
   cut one (issue 39, the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"); a close takes the
-  descriptor's cut calls out of the list (`CutDropped`), and a job leaves the list or the scheduler's drop, whichever comes
+  descriptor's cut calls that ended out of the list and leaves the descriptor open to the end of the last of the others, which
+  closes it, its failure dropped (`CutDropped`, `JobEnded`, `Closing`; issue 39, the owner, 2026-12-13, comment 7671176767,
+  "Close returns", and comment 7674428053, "Dropped, as Rust (Recommended)"), and a job leaves the list or the scheduler's drop, whichever comes
   second, gives it back (`Unlisted`, `JobDropped`). A wait for a child on the pool, where the system refuses `pidfd_open`,
   marks its wait under the pool's mutex before its `waitid` with `WNOWAIT` and reaps the child under that mutex
   (`ChildReaped`); a cut takes the claim under the mutex: where the wait is not marked, it kills the child and reaps it on the
@@ -2024,7 +2026,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   stores, so that a program that looks up no name links no `ws2_32` (`LookupCall`); its runtime's pool takes Linux's shape, its
   threads started by `CreateThread` with 2 MiB of
   stack reserved, its queue, its list of cut calls and their waits under a slim reader/writer lock and condition variables of
-  the system, a handle in place of a descriptor, and every other kind of job given -87, `ERROR_INVALID_PARAMETER` (`JobRun`);
+  the system, a handle in place of a descriptor, and every other kind of job given -87, `ERROR_INVALID_PARAMETER` (`JobMade`,
+  whose result `JobRun` puts at 16 of the job), and a close of a handle on which a cut call has not ended leaving it open to
+  the end of the last such call, which closes it, as on Linux (`CutDropped`, `JobEnded`, `Closing`; issue 772; issue 39, the
+  owner, 2026-12-13, comment 7675992810, "Close waits, as Rust (Recommended)");
   `EmitterTests` and `FileTests` hold its calls of the system;
 - logging (P1 to P7 and P9), in a build for Linux and one for Windows: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
@@ -3955,7 +3960,7 @@ an actor's `pub` method among them, two instantiations of one type in one text, 
 keep a lambda and the corpus case of a throw in the text of an instantiation, every kind of node of the tree to the table
 `ThrowSets.Kinds`, the walk of every corpus case and of `std/`, a runtime that
 throws nothing, and a kind of `RuntimeKind` for each run-time row of the error table and one for `invalid-argument`
-after them.
+and one for `unknown-name`, the stop at run time of J17, after them.
 
 The checker reads chapter 22's `parallel` block (`Semantics/Checker.Parallel.cs`): its statements in
 the scope around it (Z2), a name a statement written after another declares standing, while that other
