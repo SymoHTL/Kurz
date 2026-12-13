@@ -175,10 +175,11 @@ What is specific to this repository:
   the same text; a failure message is withheld the same way; a post that still holds one is
   refused by the tool itself. A thread, a comment of lows and the note of a run that did not
   complete are made public once more as one text, after they are joined, with the marker's line
-  left out; the marker's JSON writes a colon that stands before one of its escapes as an escape
-  too. On 2026-12-12 a run's note of lows was refused after a paid round, since `json.dumps` put a
-  backslash before the quote that followed a drive's name in a title, the separator of a drive's
-  path to that check (issue 797).
+  left out; the marker's JSON writes a colon that stands before one of its escapes, and an `@`
+  right after one, as escapes too. On 2026-12-12 a run's note of lows was refused after a paid
+  round, since `json.dumps` put a backslash before the quote that followed a drive's name in a
+  title, the separator of a drive's path to that check (issue 797,
+  `knowledge/a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold.md`).
 
 The credential is one repository secret, `CLAUDE_CODE_OAUTH_TOKEN`. Without it the job is red: a
 review that cannot run must never look like a review that found nothing. A repository secret is

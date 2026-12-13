@@ -770,6 +770,19 @@ def suite(case):
          and [f["title"] for f in back[0][1]] == [f["title"] for f in drives], listing)
     case("posted: a marker whose title does hold a drive's path still holds it, so that post() refuses it",
          rv.held(rv.listed([finding(title=DRIVE)], HEAD)) == ["drive-path"], rv.listed([finding(title=DRIVE)], HEAD))
+    # the same for an address: json.dumps writes a character outside ASCII or a control character right before an "@" as an
+    # escape, whose letters and digits are the name of an address to held()
+    domain = MAIL[MAIL.index("@"):]
+    addressed = [finding(severity="low", title=title) for title in ("the name " + chr(0xE9) + domain + " reads as no address",
+                                                                    chr(0x1F600) + domain, "x" + chr(8) + domain)]
+    listing = rv.listed(addressed, HEAD)
+    back = rv.marked([{"user": {"login": "bot"}, "body": listing}], "bot", rv.FINDINGS_MARK)
+    case("posted: a marker holds no address that its titles do not hold, and reads back with each title as it was (issue 797)",
+         rv.held(listing) == [] and [rv.held(f["title"]) for f in addressed] == [[], [], []] and len(back) == 1
+         and [f["title"] for f in back[0][1]] == [f["title"] for f in addressed], listing)
+    kept_addresses = [rv.held(rv.listed([finding(title=title)], HEAD)) for title in (MAIL, chr(92) + "u00e9" + domain)]
+    case("posted: a marker whose title does hold an address still holds it, so that post() refuses it",
+         kept_addresses == [["email"], ["email"]], kept_addresses)
 
     # --- what to post
     anchors = {"a.md": {3, 9}, "b.md": {1}}

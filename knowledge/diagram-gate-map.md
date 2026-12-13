@@ -304,6 +304,7 @@ flowchart TD
         credential, usage-limit, budget, oversized, base, closed, cap, rules, empty, bad-diff, head-moved,
         wrong-model, bad-output, cli-missing, api, failed, the last also for a post the forge refused,
         a finding above low that landed as a plain note, and a rate limit with no wait left.
+        A post is made public as it is sent, after its joins, cuts and encoding, so its own guard refuses no paid result (self-tests, issue 797).
         Every finding is printed to the log, in UTF-8, before anything is posted; what was found is posted
         and what converged is stored first, so the next run continues. A finding reported on an earlier
         head is told to the model and hides nothing on this head's lines"]

@@ -737,7 +737,12 @@ def harmless(text):
 
 
 def marker(name, payload):
-    safe = json.dumps(payload).replace("--", "-\\u002d")  # "--" inside a string would end the HTML comment early
+    # An "@" right after an escape json.dumps wrote, for a control character or a character outside ASCII, stands after
+    # that escape's letters and digits, the name of an address to held() that its text does not hold (issue 797): it is
+    # written as its own escape, which reads back the same. An "@" after any other character stays, an escaped backslash
+    # and its "u" among them, so that an address the text does hold is still refused by post().
+    safe = re.sub(r"(?<!\\)((?:\\\\)*\\(?:u[0-9a-f]{4}|[bfnrt]))@", lambda m: m.group(1) + chr(92) + "u0040", json.dumps(payload))
+    safe = safe.replace("--", "-\\u002d")  # "--" inside a string would end the HTML comment early
     # A colon before an escape json.dumps wrote, for a quote, a control character or a character outside ASCII, stands
     # before a backslash its text does not hold: a drive's path to held(), and a post refused after a paid review (issue
     # 797, a title that named a drive in quotes). Each colon of such a run is written as its own escape, which reads back
