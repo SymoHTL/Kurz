@@ -6515,6 +6515,131 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             ["ab", "ab---", "ab---", "aab---ab---b---", "aab---ab---b---", "aab+++ab+++b+++", "aab+++ab+++b+++", "64", "128", "aab+++ab+++b+++",
                 "aab+++ab+++b+++!", "aab+++ab+++b+++!", "8", "<1<2", "lit", "lit!", "abc", "abc?"], "");
 
+        // X16: an append in place writes only a block the variable alone holds. A second variable, a field, an item, a map's key, a
+        // lambda's capture, `s.Bytes`, a string `string.FromUtf8` made of those bytes, the string a builder's `ToString()` gave and a
+        // literal each keep their text, the append making a block of its own; a growth at every append and a holder taken at every tenth;
+        // `s = "{s}{s}"` and a part that reads the variable in a call, which read the bytes a growth would free; a `mut` parameter; a field,
+        // as built; and a field passed as `mut` in its method, whose place a call in a part after the first assigns through the instance,
+        // so that the block the first part read is no longer the parameter's while another variable holds it alone, and the field's own
+        // block goes while that variable is read again; and a message's argument, which the actor reads after the sender appended to
+        // the string it sent, in the room of the block, and before the sender's call that waits on the same actor
+        const string Appends = """
+            class Box(string Text)
+
+            class Doc(mut string Text) {
+                pub string Reset() {
+                    Text = "new"
+                    return "?"
+                }
+
+                pub void Run() {
+                    Grow(mut Text, this)
+                }
+            }
+
+            void Exclaim(mut string text) {
+                text = "{text}!"
+            }
+
+            void Grow(mut string text, Doc d) {
+                text = "{text}{d.Reset()}"
+            }
+
+            string Echo(string text) => text
+
+            actor Shelf {
+                pub void Keep(string text) {
+                    print("got {text}")
+                }
+
+                pub int Done() => 1
+            }
+
+            mut s = "ab"
+            s = "{s}c"
+            kept = s
+            s = "{s}d"
+            print(kept)
+            box = Box(s)
+            items = [s]
+            doc = Doc(s)
+            s = "{s}e"
+            print(box.Text)
+            print(items[0])
+            print(doc.Text)
+            mut keys = Map<string, int>()
+            keys[s] = 1
+            s = "{s}f"
+            print(keys)
+            f = () => s
+            s = "{s}g"
+            print(f())
+            bytes = s.Bytes
+            s = "{s}h"
+            print(bytes.Count)
+            match string.FromUtf8(bytes) {
+                string t => {
+                    mut shared = t
+                    shared = "{shared}i"
+                    print(shared)
+                }
+                InvalidUtf8 e => print(e.At)
+            }
+            print(bytes.Count)
+            mut tb = TextBuilder()
+            tb.Append("tb")
+            mut made = tb.ToString()
+            made = "{made}1"
+            tb.Append("2")
+            print(made)
+            print(tb.ToString())
+            mut lit = "x"
+            lit = "{lit}y"
+            print("x")
+            print(lit)
+            mut grown = ""
+            mut held = ""
+            for i in 0..<100 {
+                grown = "{grown}{i}"
+                if i % 10 == 0 {
+                    held = grown
+                }
+            }
+            print(held)
+            print(grown.Bytes.Count)
+            mut twice = "ab"
+            twice = "{twice}c"
+            for i in 0..<6 {
+                twice = "{twice}{twice}"
+            }
+            print(twice.Bytes.Count)
+            twice = "{twice}{Echo(twice)}"
+            print(twice.Bytes.Count)
+            Exclaim(mut s)
+            print(s)
+            doc.Text = "{doc.Text}?"
+            print(doc.Text)
+            print(box.Text)
+            mut mine = "o"
+            mine = "{mine}l"
+            mine = "{mine}d"
+            other = Doc(mine)
+            other.Run()
+            print(other.Text)
+            print(mine)
+            other.Text = "x"
+            print(mine)
+            shelf = spawn Shelf()
+            mut sent = "ab"
+            sent = "{sent}c"
+            sent = "{sent}d"
+            send shelf.Keep(sent)
+            sent = "{sent}e"
+            print(shelf.Done())
+            print(sent)
+            """;
+        Ran(BuildAndRun(Appends, fenced, "string-append-fenced"), 0, ["abc", "abcd", "abcd", "abcd", "[abcde: 1]", "abcdef", "7", "abcdefgi", "7", "tb1", "tb2", "x", "xy", string.Concat(Enumerable.Range(0, 91)), "190", "192", "384", "abcdefgh!", "abcd?", "abcd", "old?", "old", "old", "got abcd", "1", "abcde"], "");
+
         // the positive control: a write into a freed block under the same allocator ends the process, and so does one into a freed
         // block of more than 262144 bytes, which the thread keeps outside the fence
         const string start = "pub void Start(int count, byte* values) {\n    sys.Start(count, values)\n";
@@ -7905,6 +8030,119 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         const string itself = "mut xs = List<long>()\nxs.Add(1)\nxs.Add(2)\nxs.AddRange(xs)\nprint(xs.Count)\n";
         Ran(BuildAndRun(itself, Edited(("std/std.kz", "if count + more > 2147483647 {\n        asked = (count + more) * item", "if count + more > 3 {\n        asked = (count + more) * item")), "add-range-itself-limit"), 1, [], "error: allocation-failed (32 bytes)\n");
         Ran(BuildAndRun(itself, toolchain.Runtime, "add-range-itself-below-limit"), 0, ["4"], ""); // the positive control
+    }
+
+    [Fact]
+    public void A_string_appended_to_in_a_loop_moves_its_block_at_a_growth_alone_and_takes_time_near_a_Bytes()
+    {
+        // X16 (section 12, the owner, 2026-12-11, issue 764, "Grow in place"; Q5 of comment 7666880466): 20,000 appends of 5 bytes to a
+        // string no other value holds move its block at its first block and at a growth alone, the room doubled from 5 bytes to 163840, so
+        // 16 times at most, where a new string at each append moved it 20,000 times; and the best of 5 runs of that loop takes at most 10
+        // times the best of 5 runs of the same appends to a `Bytes`, and 20 ms more, a wide bound of time beside the count of moves, where
+        // a new string at each append took 628.7 ms against 1.7 ms (issue 764). An append to a string another value holds makes a block of
+        // the text's size, as a copy takes the text alone (Q2 of that comment), so that the append after it grows the block, which moves it
+        // on the standard library's allocator, where a block of 262144 bytes or fewer grows into a new one
+        const string moves = """
+            mut s = ""
+            mut moved = 0
+            raw {
+                mut byte* at = s.Pointer
+                for i in 0..<20000 {
+                    s = "{s}abcde"
+                    if s.Pointer != at {
+                        moved = moved + 1
+                        at = s.Pointer
+                    }
+                }
+            }
+
+            print(moved)
+            print(s.Bytes.Count)
+            mut t = "a"
+            t = "{t}b"
+            t = "{t}c"
+            t = "{t}d"
+            kept = t
+            t = "{t}e"
+            raw {
+                made = t.Pointer
+                t = "{t}f"
+                print(t.Pointer == made)
+            }
+
+            print(kept)
+            """;
+        var run = BuildAndRun(moves, toolchain.Runtime, "string-append-moves", "raw");
+        Assert.Equal((0, ""), (run.Code, run.Error));
+        Assert.Equal(4, run.Output.Count);
+        Assert.Equal(["false", "abcd"], run.Output.Skip(2));
+        Assert.Equal("100000", run.Output[1]);
+        Assert.InRange(int.Parse(run.Output[0], System.Globalization.CultureInfo.InvariantCulture), 1, 16);
+
+        const string time = """
+            int Appended(string piece) {
+                mut s = ""
+                for i in 0..<20000 {
+                    s = "{s}{piece}"
+                }
+
+                return s.Bytes.Count
+            }
+
+            int Added(string piece) {
+                mut b = Bytes()
+                for i in 0..<20000 {
+                    b.AddRange(piece.Bytes)
+                }
+
+                return b.Count
+            }
+
+            for round in 0..<5 {
+                instant a = instant.Now
+                appended = Appended("abcde")
+                print(a.Elapsed.WholeNanoseconds)
+                instant b = instant.Now
+                added = Added("abcde")
+                print(b.Elapsed.WholeNanoseconds)
+                print(appended + added)
+            }
+            """;
+        var timed = BuildAndRun(time, toolchain.Runtime, "string-append-time");
+        Assert.Equal((0, ""), (timed.Code, timed.Error));
+        Assert.Equal(15, timed.Output.Count);
+        var rounds = Enumerable.Range(0, 5).Select(r => timed.Output.Skip(3 * r).Take(3).ToList()).ToList();
+        Assert.All(rounds, r => Assert.Equal("200000", r[2]));
+        var appending = rounds.Min(r => long.Parse(r[0], System.Globalization.CultureInfo.InvariantCulture));
+        var adding = rounds.Min(r => long.Parse(r[1], System.Globalization.CultureInfo.InvariantCulture));
+        Assert.True(appending <= 10 * adding + 20_000_000, $"appends {appending} ns, a Bytes {adding} ns");
+    }
+
+    [Fact]
+    public void An_append_to_a_string_that_grows_its_block_fails_as_a_list_s_growth_fails()
+    {
+        // X16, M9, T15 (the owner, 2026-12-13, comment 7671177721, Q4 of comment 7666880466, "As a list's growth"): the growth of a
+        // string's block at an append is the growth of
+        // a list's block, through its one helper. `ListReserve` refusing every growth past 64 bytes, the error names the bytes the
+        // allocator was asked for, the 16 of the block's counts among them: twice the room of 31 bytes where that holds the appended
+        // bytes, else the count and those bytes; and past the limit of the largest `int`, lowered to 3, the count of the bytes after the
+        // append, as a list's own block names the bytes of its items there
+        const string start = "mut s = \"abcdefghijklmnopqrstuvwxyz0123\"\ns = \"{s}x\"\n";
+        var past64 = Edited(("std/std.kz", "    long bytes = 16 + grown * item\n    if block != null && !shared {", "    long bytes = 16 + grown * item\n    if bytes > 64 {\n        asked = bytes\n        return null\n    }\n\n    if block != null && !shared {"));
+        (string Name, string Text, string Bytes, string Count)[] rows =
+        [
+            ("twice", start + "s = \"{s}y\"\nprint(s.Bytes.Count)\n", "78", "32"),
+            ("pieces", start + "tail = \"abcdefghijklmnopqrstuvwxyz0123456789abcd\"\ns = \"{s}{tail}\"\nprint(s.Bytes.Count)\n", "87", "71"),
+        ];
+        foreach (var (name, text, bytes, count) in rows)
+        {
+            Ran(BuildAndRun(text, past64, $"string-append-room-{name}"), 1, [], $"error: allocation-failed ({bytes} bytes)\n");
+            Ran(BuildAndRun(text, toolchain.Runtime, $"string-append-room-{name}-granted"), 0, [count], ""); // the positive control
+        }
+
+        const string limit = "mut s = \"ab\"\ns = \"{s}c\"\ns = \"{s}d\"\nprint(s)\n";
+        Ran(BuildAndRun(limit, Edited(("std/std.kz", "if count + more > 2147483647 {\n        asked = (count + more) * item", "if count + more > 3 {\n        asked = (count + more) * item")), "string-append-limit"), 1, [], "error: allocation-failed (4 bytes)\n");
+        Ran(BuildAndRun(limit, toolchain.Runtime, "string-append-within-limit"), 0, ["abcd"], ""); // the positive control
     }
 
     [Fact]

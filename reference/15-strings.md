@@ -2037,3 +2037,168 @@ print(tb.EnsureCapacity(n + 4))
 // the line under the error line names the capacity: `capacity -1 is negative`
 print(tb.EnsureCapacity(n - 1))
 ```
+
+### X16 (decided, §12) An append grows a string in place
+
+`s = "{s}{piece}"`, an assignment to a variable, a `mut` parameter among them, of an interpolation whose
+first part is a hole of that variable and which has a part after it *(assumed, §12: the form of an
+append, which the answer names by no syntax)*, writes the parts after the first into the block the
+variable holds, after its bytes, where no other value holds that block, as Rust's `String::push_str`
+writes into its buffer (§12, the owner, 2026-12-11, "Grow in place" and then "Both", issue 764, comment
+7631531410, with `TextBuilder` (X15)); where the block has no room for them, it grows to the larger of
+twice its room and what the parts need, as a list's block grows (M9) *(assumed, §12: the default of Q1
+of comment 7666880466)*. So a loop of such appends takes time in proportion to the text it builds,
+where a new string at each append copies the whole text each time. The cost is a test of the block's
+count at each such append, and memory: a string that grew keeps the room of its block while the block
+lives, up to about twice its text *(assumed, §12: the default of Q2 of comment 7666880466)*.
+
+What a program sees does not change (M3): the variable holds the text the interpolation makes, and every
+part is made first, in the order written, so that `s = "{s}{s}"` doubles the text. Every other value that
+holds the block keeps its text: where a variable, a field, an item, a key of a map, a lambda's capture,
+`s.Bytes` or the string a builder's `ToString()` gave (X15) holds it too, the block is left as it is and
+the append makes a block of its own for the text alone, as every other interpolation makes one (L6); so
+does the first append to a literal or to the empty string, which hold no block (T15). The growth is the
+one of a list's block and of a `TextBuilder`'s, at least 8 bytes *(assumed, §12: the default of Q1 of
+comment 7666880466)*; a part after the first that holds the variable's bytes, `s = "{s}{s}"`, makes the
+text in a block of its own, since a growth could free the bytes it reads *(assumed, §12: a reading of the
+build)*; and an interpolation whose first part is no hole of the variable it is assigned to,
+`s = "{piece}{s}"`, is made as built *(assumed, §12: the default of Q7 of comment 7666880466)*.
+
+A growth past the largest `int` of bytes, or one the system refuses, ends the process with
+`allocation-failed`, as a list's growth ends it, through the same helper, with the bytes a list's growth
+names (M9, T15): the count of the bytes after the append past the limit, and the bytes the allocator was
+asked for, the 16 of the block's counts among them, where the system refuses. The doubling stops at the
+largest `int`, so it raises no error at the limit that a growth to the exact size would not (§12, the owner,
+2026-12-13, comment 7671177721, Q4 of comment 7666880466, "As a list's growth").
+
+An append to a field of an instance or to an item of a list, `box.Text = "{box.Text}x"`, makes a block of
+its own at every append, as built, where no other value holds the field's block too: a limit of the build
+(§12, the owner, 2026-12-13, comment 7671177721, Q6 of comment 7666880466, "Local + mut param").
+
+Case: [strings/append.kz](../corpus/strings/append.kz)
+```kurz
+string Echo(string text) => text
+
+mut s = ""
+// each append writes after the bytes of the block `s` holds, which grows where it has no room
+for i in 0..<5 {
+    s = "{s}{i},"
+}
+print(s)
+mut t = "a"
+t = "{t}b"
+print(t)
+t = "{t}c"
+print(t)
+// every part is made before the block grows: the text doubles
+t = "{t}{t}"
+print(t)
+// and a part that reads the variable in a call reads its text before the append
+t = "{t}{Echo(t)}"
+print(t)
+// all the parts after the first are appended, and a first part that is no hole of the variable makes a new string
+mut w = "b"
+w = "{w}c{1}d"
+w = "a{w}"
+print(w)
+```
+
+Case: [strings/append-holders.kz](../corpus/strings/append-holders.kz)
+```kurz
+class Box(string Text)
+
+void Exclaim(mut string text) {
+    text = "{text}!"
+}
+
+mut s = "a"
+s = "{s}b"
+// every other value that holds the block keeps its text: the append makes a block of its own
+kept = s
+s = "{s}c"
+print(kept)
+print(s)
+box = Box(s)
+items = [s]
+mut keys = Map<string, int>()
+keys[s] = 1
+s = "{s}d"
+print(box.Text)
+print(items[0])
+print(keys)
+print(s)
+// a literal holds no block: the first append makes one of its own
+mut word = "x"
+word = "{word}y"
+print(word)
+print("x")
+// the string a builder's `ToString()` gave shares the builder's block, which each side keeps
+mut tb = TextBuilder()
+tb.Append("tb")
+mut made = tb.ToString()
+made = "{made}1"
+tb.Append("2")
+print(made)
+print(tb.ToString())
+// a `mut` parameter appends to the caller's variable
+Exclaim(mut s)
+print(s)
+// the bytes of a string share its block
+bytes = s.Bytes
+s = "{s}?"
+print(bytes.Count)
+print(s)
+// a lambda keeps the text it read
+f = () => s
+s = "{s}+"
+print(f())
+print(s)
+```
+
+Case: [strings/append-in-place.kz](../corpus/strings/append-in-place.kz)
+```kurz
+mut s = "a"
+// the first append to a literal makes a block of the text's size, and the one after it grows the block to twice its room, at
+// least 8 bytes
+s = "{s}b"
+s = "{s}c"
+raw {
+    before = s.Pointer
+    s = "{s}d"
+    // the bytes fit the room of the block: the same address
+    print(s.Pointer == before)
+    kept = s
+    held = s.Pointer
+    s = "{s}e"
+    // another value holds the block: the append makes a block of its own
+    print(s.Pointer == held)
+    print(kept)
+}
+
+print(s)
+```
+
+Case: [strings/append-field.kz](../corpus/strings/append-field.kz)
+```kurz
+class Box(mut string Text)
+
+box = Box("a")
+box.Text = "{box.Text}b"
+box.Text = "{box.Text}c"
+mut items = ["a"]
+items[0] = "{items[0]}b"
+items[0] = "{items[0]}c"
+raw {
+    before = box.Text.Pointer
+    // the append to a field makes a block of its own, though no other value holds the field's block
+    box.Text = "{box.Text}d"
+    print(box.Text.Pointer == before)
+    held = items[0].Pointer
+    // and so does the append to an item of a list
+    items[0] = "{items[0]}d"
+    print(items[0].Pointer == held)
+}
+
+print(box.Text)
+print(items[0])
+```

@@ -1,0 +1,33 @@
+// expect: output
+// | 0,1,2,3,4,
+// | ab
+// | abc
+// | abcabc
+// | abcabcabcabc
+// | abc1d
+// rules: X16
+
+string Echo(string text) => text
+
+mut s = ""
+// each append writes after the bytes of the block `s` holds, which grows where it has no room
+for i in 0..<5 {
+    s = "{s}{i},"
+}
+print(s)
+mut t = "a"
+t = "{t}b"
+print(t)
+t = "{t}c"
+print(t)
+// every part is made before the block grows: the text doubles
+t = "{t}{t}"
+print(t)
+// and a part that reads the variable in a call reads its text before the append
+t = "{t}{Echo(t)}"
+print(t)
+// all the parts after the first are appended, and a first part that is no hole of the variable makes a new string
+mut w = "b"
+w = "{w}c{1}d"
+w = "a{w}"
+print(w)

@@ -344,6 +344,72 @@ public sealed partial class Emitter
     }
 
     /// <summary>
+    /// <c>s = "{s}{piece}"</c>: an assignment to a <c>string</c> variable, a <c>mut</c> parameter among them, of an interpolation whose first
+    /// part is a hole of that variable and which has a part after it, appended in place where no other value holds the variable's block,
+    /// as Rust's <c>String::push_str</c> appends (section 12, the owner, 2026-12-11, issue 764, "Grow in place"). Every piece is made first,
+    /// in the order written, the first hole as the interpolation makes it (Q7 of comment 7666880466), with the interpolation's measure and
+    /// writer (<see cref="Measured"/>, <see cref="WritePieces"/>). Then, where the variable holds a block, the first hole read that block,
+    /// no other value holds it (M3) and no piece after the first holds its bytes, which a growth could free under that piece, the pieces
+    /// after the first are written after its bytes, in its room or in the room the helper of a builder's write and of a list's <c>AddRange</c> makes, twice the
+    /// room or what the pieces need, as a list grows (<see cref="BuilderRoom"/>, M9), and the variable keeps its one count of the block.
+    /// Else the interpolation is made in a block of its own and assigned, as built: from a literal or the empty string, which holds no
+    /// block, and from a block another value holds, which that value keeps. False, with nothing emitted, where the value is no such
+    /// interpolation.
+    /// </summary>
+    private bool EmitAppendInPlace(Expression assigned, VariableSymbol variable, KurzType type, string place)
+    {
+        if (type is not PrimitiveType { Kind: Primitive.String }
+            || Unwrap(assigned) is not StringLiteral { Segments: [HoleSegment { Format: null } first, _, ..] } s
+            || Unwrap(first.Expression) is not NameExpression n
+            || !Model.IsVariable(n)
+            || !ReferenceEquals(Model.VariableOf(n), variable))
+        {
+            return false;
+        }
+
+        var pieces = s.Segments.Select(segment => segment switch
+        {
+            TextSegment t => LiteralPiece(t.Text),
+            HoleSegment h => Hole(h.Expression, h.Format),
+            _ => throw new InvalidOperationException(segment.GetType().Name),
+        }).ToList();
+        var tail = pieces.Skip(1).ToList();
+        var measured = Measured(tail);
+        var bytes = fn.Value($"extractvalue %kz.str {pieces[0].Value}, 0");
+        var check = fn.Label("append.check");
+        var append = fn.Label("append");
+        var built = fn.Label("append.built");
+        var done = fn.Label("appended");
+        fn.CondBranch(fn.Value($"icmp slt i64 {fn.Value($"extractvalue %kz.str {pieces[0].Value}, 1")}, 0"), check, built); // the mark: a block
+        fn.Block(check);
+        var block = fn.Value($"getelementptr i8, ptr {bytes}, i64 -16");
+        var alone = fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {block}")}, 1");
+        var same = fn.Value($"icmp eq ptr {fn.Value($"extractvalue %kz.str {fn.Value($"load %kz.str, ptr {place}")}, 0")}, {bytes}"); // the block the variable holds
+        var test = fn.Value($"and i1 {alone}, {same}");
+        foreach (var piece in tail.Where(p => p.Signed is null && !IsLiteral(p.Value)))
+        {
+            test = fn.Value($"and i1 {test}, {fn.Value($"icmp ne ptr {fn.Value($"extractvalue %kz.str {piece.Value}, 0")}, {bytes}")}"); // `s = "{s}{s}"`
+        }
+
+        fn.CondBranch(test, append, built);
+        fn.Block(append);
+        var slot = fn.Alloca("ptr", "appended");
+        fn.Emit($"store ptr {block}, ptr {slot}");
+        fn.Emit($"call void {BuilderRoom()}(ptr {slot}, i64 {measured.Total})");
+        var room = fn.Value($"load ptr, ptr {slot}");
+        WritePieces(fn.Value($"call ptr {StdFunction("BytesEnd")}(ptr {room})"), tail, measured);
+        fn.Emit($"call void {StdFunction("BytesAdded")}(ptr {room}, i64 {measured.Total})");
+        var count = fn.Value($"zext i32 {ListCount(room)} to i64");
+        fn.Emit($"store %kz.str {MakeString(fn.Value($"call ptr {StdFunction("ListItems")}(ptr {room})"), fn.Value($"or i64 {count}, -9223372036854775808"))}, ptr {place}");
+        fn.Branch(done);
+        fn.Block(built);
+        Store(InOneBlock(pieces), type, place);
+        fn.Branch(done);
+        fn.Block(done);
+        return true;
+    }
+
+    /// <summary>
     /// A piece of an interpolation, or of a text the emitted code joins in one block: a text, or an integer whose digits the block takes
     /// without a text of their own, as a 64-bit value and whether it is signed; <paramref name="Bytes"/> says whether it holds a byte
     /// whatever the program does, as a literal that is not empty and an integer's digits do, and <paramref name="Held"/> whether the
