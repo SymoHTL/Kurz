@@ -2,6 +2,7 @@
 // | a-b
 // | 0
 // | 0
+// system: linux
 // rules: S17, S18
 
 void | IoError | ExitError | InvalidUtf8 Show() {

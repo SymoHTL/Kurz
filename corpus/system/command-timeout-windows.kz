@@ -1,0 +1,18 @@
+// expect: output
+// | timed out: ping
+// | TimedOut
+// system: windows
+// rules: S20
+
+void | IoError | ExitError Run() {
+    Command.New("ping").Args(["-n", "30", "127.0.0.1"]).Stdout(Stdio.Null).Timeout(100ms).Status()
+    print("not reached")
+}
+
+Run() else {
+    IoError e => {
+        print(e)
+        print(e.Kind)
+    }
+    ExitError e => print(e)
+}

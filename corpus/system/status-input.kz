@@ -1,5 +1,6 @@
 // expect: output
 // | hi
+// system: linux
 // rules: S19
 
 Command.New("cat").Input("hi\n".Bytes).Status() else {

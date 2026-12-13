@@ -41,6 +41,23 @@ extern "C" in "kernel32" {
     int SleepConditionVariableSRW(void* condition, void* lock, uint milliseconds, uint mode)
     void WakeConditionVariable(void* condition)
     void GetSystemInfo(void* info)
+    int CreateProcessW(byte* application, byte* line, void* processSecurity, void* threadSecurity, int inherit, uint creation, byte* environment, byte* directory, byte* startup, byte* information)
+    void* CreateNamedPipeW(byte* name, uint open, uint mode, uint instances, uint outSize, uint inSize, uint timeout, void* security)
+    int DuplicateHandle(void* sourceProcess, void* source, void* targetProcess, long* target, uint access, int inherit, uint options)
+    void* GetCurrentProcess()
+    uint GetCurrentProcessId()
+    uint WaitForSingleObject(void* handle, uint milliseconds)
+    uint WaitForMultipleObjects(uint count, byte* handles, int all, uint milliseconds)
+    int GetExitCodeProcess(void* process, uint* code)
+    int TerminateProcess(void* process, uint code)
+    void* CreateEventW(void* security, int manual, int initial, byte* name)
+    int GetOverlappedResult(void* file, void* overlapped, uint* transferred, int wait)
+    int CancelIoEx(void* file, void* overlapped)
+    uint GetFileAttributesW(byte* name)
+    uint GetSystemDirectoryW(byte* buffer, uint size)
+    uint GetWindowsDirectoryW(byte* buffer, uint size)
+    uint GetEnvironmentVariableW(byte* name, byte* buffer, uint size)
+    int CompareStringOrdinal(byte* first, int firstCount, byte* second, int secondCount, int ignoreCase)
     ushort* GetEnvironmentStringsW()
     int FreeEnvironmentStringsW(ushort* block)
     ushort* GetCommandLineW()
@@ -1263,11 +1280,16 @@ extern "C" byte* PoolThread(byte* at) {
     return null
 }
 
-// The call of the job `job` made on the thread of the pool that took it (`PoolThread`), its result put at 16: -87
-// (`ERROR_INVALID_PARAMETER`) for every kind, as `runtime/linux/`'s `JobRun` gives `EINVAL` for a kind it does not know, since a
-// build for Windows hands no call to the pool (S11).
+// The call of the job `job` made on the thread of the pool that took it (`PoolThread`), its result put at 16: kind 4 the wait for a
+// child (`ChildWaits`), and -87 (`ERROR_INVALID_PARAMETER`) for every other kind, as `runtime/linux/`'s `JobRun` gives `EINVAL` for a
+// kind it does not know, since a build for Windows hands no other call to the pool (S11).
 void JobRun(byte* job) {
     raw {
+        if *Ptr<long>(job + 8) == 4 {
+            *Ptr<long>(job + 16) = JobWaited(job)
+            return
+        }
+
         *Ptr<long>(job + 16) = -87
     }
 }
@@ -1299,7 +1321,17 @@ pub long JobUnmade() => -4102
 
 pub long DeadlineCut() => -4103
 
+// The job `job` given back by the scheduler where the call's actor fell while the job ran or where the deadline of the code that waits
+// cut its wait (`PoolDrain`, `Fall`), once the job is done, as `runtime/linux/`'s `JobDropped` gives one back: for the wait for a child,
+// kind 4, the room of its call given back too where the call's actor fell (`ChildWaits`, `RoomDropped`).
 pub void JobDropped(byte* job) {
+    raw {
+        if *Ptr<long>(job + 8) == 4 && *Ptr<byte*>(job + 112) != null {
+            RoomDropped(*Ptr<byte*>(job + 112))
+        }
+
+        Release(job, *Ptr<long>(job + 32))
+    }
 }
 
 pub void ChildDropped(byte* record) {
@@ -2068,6 +2100,2026 @@ pub long ListDirectory(byte* path, mut List<string> names) {
     }
 
     return result
+}
+
+// ---- running a program (design record, section 12) ------------------------------------------------------------------------------
+
+// A command as `runtime/common/` lays it out (`CommandNew`), run to its end and read: what its child wrote, or the case of the call
+// (S17, S18, S21), as `runtime/linux/`'s `CommandOutput` gives it. `ran` gets what the run gave, the status or the failure, which the
+// emitted code reads for `DeadlineCut()` once the call returned (`WaitCut` in `runtime/common/`; issue 750), as for each call below
+// that waits for a child.
+pub ProcessOutput | IoError | ExitError CommandOutput(List<string> command, long* ran) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    mut int at = 0
+    long result = RunCommand(command, 1, mut out, mut err, mut at, null)
+    raw {
+        *ran = result
+    }
+
+    if result < 0 {
+        return StartFailure(command, result, at)
+    }
+
+    output = ProcessOutput(ExitOf(result), out, err)
+    if !output.Status.Success {
+        return ExitError(command[0], output)
+    }
+
+    return output
+}
+
+// A command run to its end with the program's three streams, unless a member set them (S18).
+pub void | IoError | ExitError CommandStatus(List<string> command, long* ran) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    mut int at = 0
+    long result = RunCommand(command, 0, mut out, mut err, mut at, null)
+    raw {
+        *ran = result
+    }
+
+    if result < 0 {
+        return StartFailure(command, result, at)
+    }
+
+    childStatus = ExitOf(result)
+    if !childStatus.Success {
+        return ExitError(command[0], ProcessOutput(childStatus, out, err))
+    }
+}
+
+// S19: the command started beside the program, as `runtime/linux/`'s `CommandSpawn` gives it: 0, with the child's number, the low 32
+// bits of the handles of the program's ends of its piped standard input, output and error, -1 where a stream is not piped, the low 32
+// bits of the handle of its process in `spawned[5]`, and the deadline of its bound, -1 where it has none, at `spawned` (the deadline a
+// `long` from its 24th byte), or a failure below 0 with what failed in `spawned[4]`, as `RunCommand` gives them.
+pub long CommandSpawn(List<string> command, int* spawned) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    mut int at = 0
+    long result = RunCommand(command, 2, mut out, mut err, mut at, spawned)
+    raw {
+        spawned[4] = at
+    }
+
+    return result
+}
+
+// The `IoError` of a `Spawn()` that failed (S19, S21), as `StartFailure` gives it.
+pub IoError SpawnFailure(List<string> command, long result, int at) {
+    return StartFailure(command, result, at)
+}
+
+// S19: `Wait()` on the child whose state is at `state`, as the emitter lays it out: its number, whether it was waited for, 0 not, 1 yes
+// and 2 at a bound that passed, the deadline of its bound from the 8th byte, -1 where it has none, the code `GetExitCodeProcess` gave
+// from the 16th, and the low 32 bits of the handle of its process from the 20th; `program` is the path of its errors.
+pub void | IoError | ExitError ChildWait(int* state, string program, long* ran) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    long result = WaitSpawned(state, -1, null, -1, null, NoReader, null, mut out, mut err)
+    raw {
+        *ran = result
+    }
+
+    if result < 0 {
+        return CommandError(result, program)
+    }
+
+    childStatus = ExitOf(result)
+    if !childStatus.Success {
+        return ExitError(program, ProcessOutput(childStatus, out, err))
+    }
+}
+
+// S19: `WaitWithOutput()` on the child at `state`, as `runtime/linux/`'s `ChildWaitWithOutput` reads it: what the pipes `outFd` and
+// `errFd` still give, -1 where the child's `File` is `null` or closed, after the bytes their `File` read ahead, which `take` gives once
+// it took the lock of the reader at `outReader` and `errReader` (`Drive`), `locked` saying whose lock it took; a wait that gives an
+// `IoError` puts what it gathered of each pipe in `keptOut` and `keptErr`, which the caller gives back to each `File` whose lock it took.
+pub ProcessOutput | IoError | ExitError ChildWaitWithOutput(int* state, string program, int outFd, byte* outReader, int errFd, byte* errReader, extern "C" (byte*, long*) => long take, int* locked, mut Bytes keptOut, mut Bytes keptErr, long* ran) {
+    mut out = List<byte>()
+    mut err = List<byte>()
+    long result = WaitSpawned(state, outFd, outReader, errFd, errReader, take, locked, mut out, mut err)
+    raw {
+        *ran = result
+    }
+
+    if result < 0 {
+        keptOut = out
+        keptErr = err
+        return CommandError(result, program)
+    }
+
+    output = ProcessOutput(ExitOf(result), out, err)
+    if !output.Status.Success {
+        return ExitError(program, output)
+    }
+
+    return output
+}
+
+// S19: `Kill()` on the child at `state`: `TerminateProcess` with the exit code 1, as Rust 1.82's `Process::kill` ends a child on
+// Windows (`library/std/src/sys/pal/windows/process.rs`), so that a wait after it reads `exit status 1` (section 12, the owner,
+// 2026-12-12, issue 775, comment 7649853468, Q1, "Windows' own status"); `ERROR_ACCESS_DENIED` (5), which the system gives for a
+// process that ended, is no failure unless a look at the process with no wait fails too, as Rust reads it; none to a child that was
+// waited for, as on Linux.
+pub void | IoError ChildKill(int* state, string program) {
+    mut long failure = 0
+    raw {
+        if state[1] == 0 {
+            void* process = Ptr<void>(long(state[5]))
+            if TerminateProcess(process, 1) == 0 {
+                long refused = Failed()
+                if refused != -5 || WaitForSingleObject(process, 0) == 4294967295 {
+                    failure = refused
+                }
+            }
+        }
+    }
+
+    if failure < 0 {
+        return CommandError(failure, program)
+    }
+}
+
+// S19: the handle of the process of the child at `state` closed, which the emitted code calls where the last value that holds the
+// child lets go of it, with neither a wait nor a kill, so that a child let go of runs on, as Rust's `Child` that is dropped closes its
+// handle.
+pub void ChildClosed(int* state) {
+    raw {
+        if state[5] != 0 {
+            CloseHandle(Ptr<void>(long(state[5])))
+        }
+    }
+}
+
+// The `IoError` of a failure of a command or of its child, named by `path`: `TimedOut` with the number 0 for -4100, a bound that
+// passed (S20), as on Linux, and the kind and the code of Windows for any other (`ErrorKind`, `ErrorCode`).
+IoError CommandError(long failure, string path) {
+    if failure == -4100 {
+        return IoError(IoKind.TimedOut, 0, path)
+    }
+
+    return IoError(ErrorKind(failure), ErrorCode(failure), path)
+}
+
+// The `IoError` of a start that failed (S21), of a read of the child's output that failed (S18), or of a bound that passed (S20): its
+// path is the program, or the directory `Dir` named where that is what failed (`at` 1); `at` 2 is `InvalidInput` with the number 0, a
+// NUL byte in a string of the command, a name that ends in a separator, or a script of `cmd` that it would misread, as Rust gives each
+// before the start.
+IoError StartFailure(List<string> command, long result, int at) {
+    if at == 2 {
+        return IoError(IoKind.InvalidInput, 0, command[0])
+    }
+
+    mut string path = command[0]
+    if at == 1 {
+        mut int i = 1
+        while i + 2 < command.Count {
+            if command[i] == "d" {
+                path = command[i + 1]
+            }
+
+            i = i + 3
+        }
+    }
+
+    return CommandError(result, path)
+}
+
+// The code `GetExitCodeProcess` gave, its 32 bits in the low half of `code`, read as `ExitStatus` (S18): the code as an `int`, one of
+// 2147483648 or more negative, the code of an exception such as `-1073741819`, and no signal, which Windows has none of, as Rust 1.82's
+// `ExitStatus::code` reads it on Windows (section 12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1, "Windows' own status").
+ExitStatus ExitOf(long code) {
+    mut long bits = code
+    mut int value = 0
+    raw {
+        value = *Ptr<int>(Ptr<byte>(&bits))
+    }
+
+    return ExitStatus(value, null, value == 0)
+}
+
+// The low 32 bits of a handle, the descriptor a `File` holds of it, which `HandleOf` sign-extends back.
+int LowHalf(long value) {
+    mut long bits = value
+    mut int low = 0
+    raw {
+        low = *Ptr<int>(Ptr<byte>(&bits))
+    }
+
+    return low
+}
+
+// Whether the string holds a NUL byte, which no string of Windows carries (S21).
+bool HoldsNul(string text) {
+    for b in text.Bytes {
+        if b == 0 {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Where `variable` stands among the variables a command set or took away, or -1: the names compared with case, as Linux compares them
+// (section 12, the owner, 2026-12-12, issue 775, comment 7649853468, Q2, "With case, as Linux").
+int IndexOfName(List<string> names, string variable) {
+    mut int i = 0
+    while i < names.Count {
+        if names[i] == variable {
+            return i
+        }
+
+        i = i + 1
+    }
+
+    return -1
+}
+
+// The bound of `Timeout(d)` in nanoseconds, as `CommandTimeout` writes it in decimal; a bound below 0 is read as 0 (S20).
+long BoundOf(string text) {
+    mut long parsed = 0
+    for b in text.Bytes {
+        if b == 45 {
+            return 0
+        }
+
+        parsed = parsed * 10 + (long(b) - 48)
+    }
+
+    return parsed
+}
+
+// The `aheadCount` bytes at `ahead`, which a `File` read ahead of `WaitWithOutput()`, as a list of their own (S19).
+Bytes AheadBytes(byte* ahead, long aheadCount) {
+    mut gathered = List<byte>()
+    raw {
+        if aheadCount > 0 {
+            byte* items = Bytes.Allocate(aheadCount)
+            mut long i = 0
+            while i < aheadCount {
+                items[i] = ahead[i]
+                i = i + 1
+            }
+
+            gathered.AddRange(Bytes.FromRaw(items, aheadCount))
+        }
+    }
+
+    return gathered
+}
+
+// S19: the lock of the reader at `reader` tried once by `take`, which never waits on it: where it took it, the bytes the reader held
+// ahead of the program, whose address it wrote at `ahead`, added to `into`, and true.
+bool Took(byte* reader, extern "C" (byte*, long*) => long take, long* ahead, mut Bytes into) {
+    mut long count = -1
+    raw {
+        count = take(reader, ahead)
+        if count > 0 {
+            into.AddRange(AheadBytes(Ptr<byte>(*ahead), count))
+        }
+    }
+
+    return count >= 0
+}
+
+// S19: the `take` of a wait that holds no reader, `Wait()`'s and a run's of `RunCommand`, which never calls it.
+extern "C" long NoReader(byte* reader, long* ahead) {
+    return -1
+}
+
+// The size of the room of a call that waits for a child, mapped by `RunCommand` or `WaitSpawned` and given back by it, or by
+// `JobDropped` where the call's actor fell while the pool waited for it (`RoomDropped`): at 0 1 where the call owns the pipes and
+// the process, at 8 the room's size, at 16, 24 and 32 the handles of the program's ends of the child's standard input, output and
+// error, 0 where a stream has none, at 40 the handle of the child's process, at 48, 52 and 56 1 while a write or a read of each of
+// those ends is under way, at 64, 96 and 128 its `OVERLAPPED`, whose `hEvent`, at 24, is an event of its own, at 160 the handles of
+// a wait, at 192 the count of bytes an operation gave, at 208 a `SECURITY_ATTRIBUTES` whose handle is inherited, at 232 the
+// `PROCESS_INFORMATION` and at 256 the `STARTUPINFOW` of the start, whose child's ends of the three streams stand at 336, 344 and
+// 352, at 384 the address of the bytes a reader held ahead (`Took`), and from 512 the buffers of the reads of standard output and
+// standard error and of the writes of standard input, 65536 bytes each.
+long ChildRoom() => 197120
+
+// The command run: the child's exit code, 0 or above, the 32 bits of its `DWORD` (`ExitOf`), or the failure of the system negated
+// where its start or a read of its output failed, with `at` naming what failed, 0 the program, 1 the directory `Dir` named, 2 a NUL
+// byte, a name that ends in a separator or a script `cmd` would misread, `InvalidInput` (S18, S21), or -4100, `TimedOut` with the
+// number 0 and `at` 0, where the bound of `Timeout(d)` passed (S20).
+//
+// The members are applied in the order of their calls, the later one winning (S21), and the child started as Rust 1.82's `Command`
+// starts one on Windows (`library/std/src/sys/pal/windows/process.rs` and `args.rs`; section 12, the owner, 2026-12-12, issue 775,
+// comment 7649853468, Q4, "As Rust, hardened"): `CreateProcessW` with the program `Resolved` found and a command line of the words,
+// each quoted by the rules of Microsoft's C runtime (`CommandLine`), or, for a script of `cmd`, `.bat` or `.cmd`, the system's
+// `cmd.exe` with the script's line (`BatchLine`); `CREATE_UNICODE_ENVIRONMENT` (0x400); and, where a member changed the environment,
+// a block of its own (`EnvironmentBlock`): what `Env` set and the program's own variables, less each one a member named, the names
+// compared with case (section 12, the owner, 2026-12-12, issue 775, comment 7649853468, Q2, "With case, as Linux"), sorted by their
+// names without case, what the command set first of two names that differ in case alone, so that a child that reads its variables
+// without case, as Windows reads them, reads what the command set *(assumed in section 12: the order)*, and two NUL units where it
+// holds none; with no such member, none, so that the child takes the program's. The three streams the child gets are made inheritable (`StreamHandle`) and the start handed every
+// inheritable handle, all under a lock of the process at 128 of `sysWords`, so that no other child started at the same time takes
+// one, as Rust's `CREATE_PROCESS_LOCK` holds it, and the child's ends are closed before the lock is let go of.
+//
+// With `purpose` 1, `Output()`, standard input is `\\.\NUL` and standard output and standard error are pipes read to their ends into
+// `out` and `err`, both read at once, so that a child that fills one does not wait while the program reads the other, as Rust's
+// `read2` reads them on Windows; with 0, `Status()`, and 2, `Spawn()`, the child takes the program's three streams. A member's stream
+// wins over these, and a pipe the call does not read, a piped standard input among them, has the program's end closed at once (S19);
+// with 2 the program keeps the ends of every piped stream, which the call gives at `spawned` with the child's number, the handle of
+// its process and the deadline of its bound, and returns 0 once the child started, without waiting for it (`CommandSpawn`). With
+// `Input(bytes)` standard input is a pipe the program writes, in pieces of 65536 bytes, while it reads the others, and closes after the
+// last byte; a child that ends before it read the whole input leaves the rest unwritten (S19). `Input` beside a member `Stdin`, or
+// beside `Spawn()`, is `InvalidInput`, at 2 (S19). With `Timeout(d)` the bound runs from the start, read on the monotonic clock and held
+// at the largest `long` where it passes it (`Drive`, S20).
+long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err, mut int at, int* spawned) {
+    string program = command[0]
+    mut arguments = List<string>()
+    mut string directory = ""
+    mut bool moved = false
+    mut names = List<string>()
+    mut values = List<string>()
+    mut sets = List<bool>()
+    mut bool cleared = false
+    mut bool bounded = false
+    mut long bound = 0
+    mut bool fed = false
+    mut string feed = ""
+    mut bool stdinSet = false
+    mut int input = 0
+    mut int standard = 0
+    mut int error = 0
+    if purpose == 1 {
+        input = 2
+        standard = 1
+        error = 1
+    }
+
+    // S21: a NUL byte in the program, an argument, any directory `Dir` was given, or a name or a value of the environment the child
+    // gets, before any call of the system, as on Linux (the owner, 2026-11-11, "Rust's split", issue 174, comment 6802725183)
+    mut bool nul = HoldsNul(program)
+    mut int i = 1
+    while i + 2 < command.Count {
+        string tag = command[i]
+        string first = command[i + 1]
+        if tag == "a" {
+            arguments.Add(first)
+        } else if tag == "d" {
+            directory = first
+            moved = true
+            nul = nul || HoldsNul(first)
+        } else if tag == "e" || tag == "r" {
+            int earlier = IndexOfName(names, first)
+            if earlier >= 0 {
+                names.RemoveAt(earlier)
+                values.RemoveAt(earlier)
+                sets.RemoveAt(earlier)
+            }
+
+            names.Add(first)
+            values.Add(command[i + 2])
+            sets.Add(tag == "e")
+        } else if tag == "c" {
+            cleared = true
+            names = List<string>()
+            values = List<string>()
+            sets = List<bool>()
+        } else if tag == "t" {
+            bounded = true
+            bound = BoundOf(first)
+        } else if tag == "b" {
+            fed = true
+            feed = first
+        } else {
+            mut int mode = 2
+            if first == "i" {
+                mode = 0
+            } else if first == "p" {
+                mode = 1
+            }
+
+            if tag == "0" {
+                input = mode
+                stdinSet = true
+            } else if tag == "1" {
+                standard = mode
+            } else {
+                error = mode
+            }
+        }
+
+        i = i + 3
+    }
+
+    mut long longest = long(program.Bytes.Count)
+    mut long wordBytes = 0
+    for a in arguments {
+        nul = nul || HoldsNul(a)
+        wordBytes = wordBytes + long(a.Bytes.Count)
+        if long(a.Bytes.Count) > longest {
+            longest = long(a.Bytes.Count)
+        }
+    }
+
+    mut long setBytes = 0
+    i = 0
+    while i < names.Count {
+        nul = nul || (sets[i] && (HoldsNul(names[i]) || HoldsNul(values[i]))) // a variable taken away is none the child gets
+        setBytes = setBytes + long(names[i].Bytes.Count) + long(values[i].Bytes.Count) + 2
+        i = i + 1
+    }
+
+    if nul || (fed && (stdinSet || purpose == 2)) {
+        at = 2
+        return -87
+    }
+
+    if fed {
+        input = 1
+    }
+
+    if program.Bytes.Count == 0 {
+        at = 0
+        return -2 // S21: an empty program is `NotFound`, with the empty path, as on Linux
+    }
+
+    // the texts of the start, each UTF-16 ended by a NUL unit, in memory of their own: the program, the directory, the command line,
+    // the environment's block, its entries before their sort and their index, the path of the program, a list of directories, a word
+    // and the name of a pipe or a device; a text of UTF-8 takes at most as many units as it has bytes, a word of the command line at
+    // most nine units for each of its bytes and four
+    bool changed = cleared || names.Count > 0
+    long programBytes = long(program.Bytes.Count)
+    long dirAt = (programBytes + 1) * 2
+    long lineAt = dirAt + (long(directory.Bytes.Count) + 1) * 2
+    long lineUnits = 65600 + 2 * programBytes + 9 * wordBytes + 4 * long(arguments.Count)
+    long envAt = lineAt + lineUnits * 2
+    mut long inherited = 0
+    mut ushort* block = null
+    raw {
+        if changed && !cleared {
+            block = GetEnvironmentStringsW()
+            if block != null {
+                while block[inherited] != 0 {
+                    while block[inherited] != 0 {
+                        inherited = inherited + 1
+                    }
+
+                    inherited = inherited + 1
+                }
+            }
+        }
+    }
+
+    long scratchAt = envAt + (inherited + setBytes + 4) * 2
+    long indexAt = scratchAt + (inherited + setBytes + 4) * 2
+    long pathAt = indexAt + (long(names.Count) + inherited + 1) * 16
+    long listAt = pathAt + 65536
+    long wordAt = listAt + 65536
+    long nameAt = wordAt + (longest + 1) * 2
+    long textsSize = nameAt + 256
+    byte* texts = Memory(textsSize)
+    byte* room = Memory(ChildRoom())
+    if texts == null || room == null {
+        raw {
+            if block != null {
+                FreeEnvironmentStringsW(block)
+            }
+
+            if texts != null {
+                Release(texts, textsSize)
+            }
+
+            if room != null {
+                Release(room, ChildRoom())
+            }
+        }
+
+        at = 0
+        return -8
+    }
+
+    mut long failure = 0
+    mut long code = 0
+    raw {
+        *Ptr<long>(room + 8) = ChildRoom()
+        long programUnits = WideAt(Ptr<byte>(program.Pointer), programBytes, texts)
+        *Ptr<ushort>(texts + programUnits * 2) = ushort(0)
+        *Ptr<ushort>(texts + dirAt + WideAt(Ptr<byte>(directory.Pointer), long(directory.Bytes.Count), texts + dirAt) * 2) = ushort(0)
+        if changed {
+            EnvironmentBlock(texts + envAt, texts + scratchAt, texts + indexAt, block, names, values, sets)
+        }
+
+        if block != null {
+            FreeEnvironmentStringsW(block)
+        }
+
+        // the program looked up, then the command line of a program, or of `cmd.exe` for a script of `cmd`
+        mut bool script = false
+        long found = Resolved(texts, programUnits, texts + pathAt, texts + listAt, texts + envAt, changed, texts + nameAt)
+        if found == 1 {
+            failure = -2
+        } else if found == 2 {
+            failure = -87
+            at = 2
+        } else {
+            if long(*Ptr<ushort>(texts + pathAt)) == 92 && long(*Ptr<ushort>(texts + pathAt + 2)) == 92 && long(*Ptr<ushort>(texts + pathAt + 4)) == 63 && long(*Ptr<ushort>(texts + pathAt + 6)) == 92 {
+                script = Batch(texts + pathAt, UnitsOf(texts + pathAt))
+            } else {
+                uint full = GetFullPathNameW(texts + pathAt, 32768, texts + listAt, null)
+                if full == 0 || full >= 32768 {
+                    failure = Failed()
+                } else {
+                    script = Batch(texts + listAt, long(full))
+                }
+            }
+
+            if failure == 0 && script {
+                uint system = GetSystemDirectoryW(texts + listAt, 32700)
+                if system == 0 || system >= 32700 {
+                    failure = Failed()
+                } else {
+                    *Ptr<ushort>(texts + listAt + long(system) * 2) = ushort(0)
+                    Ascii(texts + listAt, long(system), "\\cmd.exe")
+                    *Ptr<ushort>(texts + listAt + (long(system) + 8) * 2) = ushort(0)
+                    if BatchLine(texts + pathAt, UnitsOf(texts + pathAt), arguments, texts + lineAt, texts + wordAt) < 0 {
+                        failure = -87
+                        at = 2
+                    }
+                }
+            } else if failure == 0 {
+                CommandLine(texts, programUnits, arguments, texts + lineAt, texts + wordAt)
+            }
+        }
+
+        // the start, under the lock of the process (`CREATE_PROCESS_LOCK`)
+        if failure == 0 {
+            byte* words = sysWords
+            if words != null {
+                AcquireSRWLockExclusive(Ptr<void>(words + 128))
+            }
+
+            *Ptr<uint>(room + 208) = 24
+            *Ptr<int>(room + 224) = 1
+            *Ptr<uint>(room + 256) = 104
+            long streamed = StreamHandle(room, 0, input, texts + nameAt)
+            if streamed < 0 {
+                failure = streamed
+            } else {
+                failure = StreamHandle(room, 1, standard, texts + nameAt)
+                if failure == 0 {
+                    failure = StreamHandle(room, 2, error, texts + nameAt)
+                }
+            }
+
+            if failure == 0 {
+                if *Ptr<long>(room + 336) != 0 || *Ptr<long>(room + 344) != 0 || *Ptr<long>(room + 352) != 0 {
+                    *Ptr<uint>(room + 316) = 256 // STARTF_USESTDHANDLES
+                }
+
+                mut byte* application = texts + pathAt
+                if script {
+                    application = texts + listAt
+                }
+
+                mut byte* environment = null
+                if changed {
+                    environment = texts + envAt
+                }
+
+                mut byte* where = null
+                if moved {
+                    where = texts + dirAt
+                }
+
+                if CreateProcessW(application, texts + lineAt, null, null, 1, 1024, environment, where, room + 256, room + 232) == 0 {
+                    failure = Failed()
+                    if failure == -267 && moved {
+                        at = 1
+                    }
+                } else {
+                    CloseHandle(Ptr<void>(*Ptr<long>(room + 240)))
+                    *Ptr<long>(room + 40) = *Ptr<long>(room + 232)
+                }
+            }
+
+            mut long k = 0
+            while k < 3 {
+                if *Ptr<long>(room + 336 + k * 8) != 0 {
+                    CloseHandle(Ptr<void>(*Ptr<long>(room + 336 + k * 8)))
+                    *Ptr<long>(room + 336 + k * 8) = 0
+                }
+
+                k = k + 1
+            }
+
+            if words != null {
+                ReleaseSRWLockExclusive(Ptr<void>(words + 128))
+            }
+        }
+
+        // the program: its ends of a pipe it does not read closed, and every end where the start failed
+        mut long k = 0
+        while k < 3 {
+            bool kept = failure == 0 && ((k == 1 && standard == 1 && purpose != 0) || (k == 2 && error == 1 && purpose != 0) || (k == 0 && (fed || (input == 1 && purpose == 2))))
+            if *Ptr<long>(room + 16 + k * 8) != 0 && !kept {
+                CloseHandle(Ptr<void>(*Ptr<long>(room + 16 + k * 8)))
+                *Ptr<long>(room + 16 + k * 8) = 0
+            }
+
+            k = k + 1
+        }
+    }
+
+    Release(texts, textsSize)
+    if failure < 0 {
+        Release(room, ChildRoom())
+        return failure
+    }
+
+    // S20: the bound from the start
+    mut long deadline = -1
+    if bounded {
+        mut long now = 0
+        MonotonicNow(mut now)
+        deadline = 9223372036854775807
+        if bound <= 9223372036854775807 - now {
+            deadline = now + bound
+        }
+    }
+
+    raw {
+        // S19: a child beside the program, its number, the low halves of the handles of the program's ends of its piped streams and of
+        // its process, and the deadline of its bound given to the caller, which waits for it and closes them
+        if purpose == 2 {
+            spawned[0] = int(long(*Ptr<uint>(room + 248)))
+            mut long k = 0
+            while k < 3 {
+                spawned[1 + k] = -1
+                if *Ptr<long>(room + 16 + k * 8) != 0 {
+                    spawned[1 + k] = LowHalf(*Ptr<long>(room + 16 + k * 8))
+                }
+
+                k = k + 1
+            }
+
+            spawned[5] = LowHalf(*Ptr<long>(room + 40))
+            *Ptr<long>(Ptr<byte>(spawned) + 24) = deadline
+            Release(room, ChildRoom())
+            return 0
+        }
+
+        failure = Drive(room, false, bounded, deadline, true, null, null, NoReader, null, feed, fed, mut out, mut err)
+        if failure == -4100 {
+            at = 0
+        }
+
+        mut long k = 0
+        while k < 3 {
+            if *Ptr<long>(room + 16 + k * 8) != 0 {
+                CloseHandle(Ptr<void>(*Ptr<long>(room + 16 + k * 8)))
+            }
+
+            k = k + 1
+        }
+
+        // the child's end waited for, as Linux's `waitpid` waits for it after `Drive`, short where `Drive` killed it
+        void* process = Ptr<void>(*Ptr<long>(room + 40))
+        mut uint exit = 0
+        if (WaitForSingleObject(process, 4294967295) == 4294967295 || GetExitCodeProcess(process, &exit) == 0) && failure == 0 {
+            failure = Failed()
+        }
+
+        code = long(exit)
+        CloseHandle(process)
+    }
+
+    Release(room, ChildRoom())
+    if failure < 0 {
+        return failure
+    }
+
+    return code
+}
+
+// The `count` bytes of UTF-8 at `text` written at `to` as the UTF-16 of Windows, which takes at most as many units as the text has
+// bytes: the count of units written.
+long WideAt(byte* text, long count, byte* to) {
+    if count <= 0 {
+        return 0
+    }
+
+    raw {
+        return long(MultiByteToWideChar(65001, 0, text, int(count), to, int(count)))
+    }
+}
+
+// The count of the units of the UTF-16 text at `text` before its NUL unit.
+long UnitsOf(byte* text) {
+    mut long count = 0
+    raw {
+        while *Ptr<ushort>(text + count * 2) != 0 {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// The unit `i` of the UTF-16 text at `text`, a letter of ASCII in its lower case.
+long LowerUnit(byte* text, long i) {
+    mut long unit = 0
+    raw {
+        unit = long(*Ptr<ushort>(text + i * 2))
+    }
+
+    if unit >= 65 && unit <= 90 {
+        return unit + 32
+    }
+
+    return unit
+}
+
+// The ASCII text `text` written at `line` as UTF-16 from the unit `at` on: the unit after it.
+long Ascii(byte* line, long at, string text) {
+    mut long i = at
+    for b in text.Bytes {
+        raw {
+            *Ptr<ushort>(line + i * 2) = ushort(b)
+        }
+
+        i = i + 1
+    }
+
+    return i
+}
+
+// `value`, 0 or above, written at `line` in decimal as UTF-16 from the unit `at` on: the unit after it.
+long Decimal(byte* line, long at, long value) {
+    mut long digits = 1
+    mut long rest = value / 10
+    while rest > 0 {
+        digits = digits + 1
+        rest = rest / 10
+    }
+
+    mut long left = value
+    mut long i = at + digits - 1
+    while i >= at {
+        raw {
+            *Ptr<ushort>(line + i * 2) = ushort(48 + left % 10)
+        }
+
+        left = left / 10
+        i = i - 1
+    }
+
+    return at + digits
+}
+
+// Whether the path of `count` units at `path` names a script of `cmd`, ends in `.bat` or `.cmd` in any case, as Rust 1.82's
+// `has_bat_extension` reads it.
+bool Batch(byte* path, long count) {
+    if count < 4 || LowerUnit(path, count - 4) != 46 {
+        return false
+    }
+
+    long a = LowerUnit(path, count - 3)
+    long b = LowerUnit(path, count - 2)
+    long c = LowerUnit(path, count - 1)
+    return (a == 98 && b == 97 && c == 116) || (a == 99 && b == 109 && c == 100)
+}
+
+// The environment's block of a command whose members changed it, at `at`, as `RunCommand` says: each variable `Env` set,
+// `name=value` and a NUL unit, and each entry of the program's own block at `block`, null where it has none or the environment was
+// cleared, whose name no member named, compared with case (`Named`), each first written at `scratch` with its place and the units of
+// its name at `index`, 16 bytes each, then copied to `at` in the order of their names compared without case (`CompareStringOrdinal`),
+// as Rust 1.82's block of `EnvKey`s is sorted and as Windows asks a block to be; of names that differ in case alone, the variables
+// `Env` set, in the order of the calls, come before the program's own *(assumed in section 12)*; then a NUL unit, two where the block
+// holds no entry, as Rust's `make_envp` ends an empty one. An entry's name runs to the first `=` after its first unit, as Rust's
+// `vars_os` reads the variable `=C:` that holds a drive's working directory.
+void EnvironmentBlock(byte* at, byte* scratch, byte* index, ushort* block, List<string> names, List<string> values, List<bool> sets) {
+    mut long end = 0
+    mut long count = 0
+    raw {
+        mut int i = 0
+        while i < names.Count {
+            if sets[i] {
+                *Ptr<long>(index + count * 16) = end
+                long nameUnits = WideAt(Ptr<byte>(names[i].Pointer), long(names[i].Bytes.Count), scratch + end * 2)
+                *Ptr<long>(index + count * 16 + 8) = nameUnits
+                end = end + nameUnits
+                *Ptr<ushort>(scratch + end * 2) = ushort(61)
+                end = end + 1
+                end = end + WideAt(Ptr<byte>(values[i].Pointer), long(values[i].Bytes.Count), scratch + end * 2)
+                *Ptr<ushort>(scratch + end * 2) = ushort(0)
+                end = end + 1
+                count = count + 1
+            }
+
+            i = i + 1
+        }
+
+        if block != null {
+            mut ushort* entry = block
+            while entry[0] != 0 {
+                mut long length = 0
+                while entry[length] != 0 {
+                    length = length + 1
+                }
+
+                mut bool named = false
+                i = 0
+                while i < names.Count && !named {
+                    named = Named(entry, Ptr<byte>(names[i].Pointer), long(names[i].Bytes.Count)) >= 0
+                    i = i + 1
+                }
+
+                if !named {
+                    mut long name = 1
+                    while name < length && entry[name] != 61 {
+                        name = name + 1
+                    }
+
+                    *Ptr<long>(index + count * 16) = end
+                    *Ptr<long>(index + count * 16 + 8) = name
+                    mut long u = 0
+                    while u <= length {
+                        *Ptr<ushort>(scratch + (end + u) * 2) = entry[u]
+                        u = u + 1
+                    }
+
+                    end = end + length + 1
+                    count = count + 1
+                }
+
+                entry = entry + length + 1
+            }
+        }
+
+        // the entries in the order of their names, the first of equal names first
+        mut long written = 0
+        mut long taken = 0
+        while taken < count {
+            mut long least = -1
+            mut long j = 0
+            while j < count {
+                long units = *Ptr<long>(index + j * 16 + 8)
+                if units >= 0 {
+                    if least < 0 {
+                        least = j
+                    } else {
+                        byte* name = scratch + *Ptr<long>(index + j * 16) * 2
+                        byte* other = scratch + *Ptr<long>(index + least * 16) * 2
+                        if CompareStringOrdinal(name, int(units), other, int(*Ptr<long>(index + least * 16 + 8)), 1) == 1 {
+                            least = j
+                        }
+                    }
+                }
+
+                j = j + 1
+            }
+
+            byte* from = scratch + *Ptr<long>(index + least * 16) * 2
+            long length = UnitsOf(from)
+            mut long u = 0
+            while u <= length {
+                *Ptr<ushort>(at + (written + u) * 2) = *Ptr<ushort>(from + u * 2)
+                u = u + 1
+            }
+
+            written = written + length + 1
+            *Ptr<long>(index + least * 16 + 8) = -1
+            taken = taken + 1
+        }
+
+        if written == 0 {
+            *Ptr<ushort>(at) = ushort(0)
+            written = 1
+        }
+
+        *Ptr<ushort>(at + written * 2) = ushort(0)
+    }
+}
+
+// The program whose name stands at `name`, `units` units of UTF-16 and a NUL unit, looked up as Rust 1.82's `resolve_exe` looks it
+// up on Windows, its path written at `path`, ended by a NUL unit (section 12, the owner, 2026-12-12, issue 775, comment 7649853468,
+// Q4, "As Rust, hardened"): a name that ends in `/` or `\` is refused; a name that holds a separator is the path, given `.exe` where
+// it does not end in it and the file with it is there (`GetFileAttributesW`), else as it is, for `CreateProcessW` to find or refuse;
+// a name that holds none is looked for, given `.exe` where it holds no `.`, in the directories of the `PATH` of the environment's
+// block `environment` where a member changed it, then in the directory of the program's own file, the system's directory, the
+// directory of Windows and the directories of the program's `PATH`, not in the working directory, the first file found taken. Each
+// `PATH` is read with its name in any case, as the system reads it and Rust's `EnvKey` compares it *(assumed in section 12: a
+// reading of the owner's Q2 and Q4 together)*. 0, 1 where no file was found, `NotFound`, or 2 where the name was refused,
+// `InvalidInput`. `list` and `room` hold 32768 and 128 units for the reads.
+long Resolved(byte* name, long units, byte* path, byte* list, byte* environment, bool changed, byte* room) {
+    long last = LowerUnit(name, units - 1)
+    if last == 47 || last == 92 {
+        return 2
+    }
+
+    mut bool separated = false
+    mut bool dotted = false
+    mut long i = 0
+    while i < units {
+        long unit = LowerUnit(name, i)
+        separated = separated || unit == 47 || unit == 92
+        dotted = dotted || unit == 46
+        i = i + 1
+    }
+
+    raw {
+        if separated {
+            mut long k = 0
+            while k <= units {
+                *Ptr<ushort>(path + k * 2) = *Ptr<ushort>(name + k * 2)
+                k = k + 1
+            }
+
+            bool exe = units >= 4 && LowerUnit(name, units - 4) == 46 && LowerUnit(name, units - 3) == 101 && LowerUnit(name, units - 2) == 120 && LowerUnit(name, units - 1) == 101
+            if !exe {
+                Ascii(path, units, ".exe")
+                *Ptr<ushort>(path + (units + 4) * 2) = ushort(0)
+                if GetFileAttributesW(path) == 4294967295 {
+                    *Ptr<ushort>(path + units * 2) = ushort(0)
+                }
+            }
+
+            return 0
+        }
+
+        // 1: the child's `PATH`, where a member changed the environment
+        if changed {
+            mut byte* entry = environment
+            while *Ptr<ushort>(entry) != 0 {
+                long length = UnitsOf(entry)
+                if length >= 5 && LowerUnit(entry, 0) == 112 && LowerUnit(entry, 1) == 97 && LowerUnit(entry, 2) == 116 && LowerUnit(entry, 3) == 104 && LowerUnit(entry, 4) == 61 {
+                    if SearchedIn(entry + 10, length - 5, name, units, dotted, path) {
+                        return 0
+                    }
+
+                    break
+                }
+
+                entry = entry + (length + 1) * 2
+            }
+        }
+
+        // 2: the directory of the program's own file, its separator kept
+        uint own = GetModuleFileNameW(null, Ptr<ushort>(path), 32768)
+        if own > 0 && own < 32768 {
+            mut long cut = long(own) - 1
+            while cut >= 0 && LowerUnit(path, cut) != 92 && LowerUnit(path, cut) != 47 {
+                cut = cut - 1
+            }
+
+            if cut >= 0 && Candidate(path, cut + 1, name, units, dotted) {
+                return 0
+            }
+        }
+
+        // 3 and 4: the system's directory and the directory of Windows
+        uint system = GetSystemDirectoryW(path, 32768)
+        if system > 0 && system < 32768 && Candidate(path, long(system), name, units, dotted) {
+            return 0
+        }
+
+        uint windows = GetWindowsDirectoryW(path, 32768)
+        if windows > 0 && windows < 32768 && Candidate(path, long(windows), name, units, dotted) {
+            return 0
+        }
+
+        // 5: the program's `PATH`, read by the system
+        Ascii(room, 0, "PATH")
+        *Ptr<ushort>(room + 8) = ushort(0)
+        uint listed = GetEnvironmentVariableW(room, list, 32768)
+        if listed > 0 && listed < 32768 && SearchedIn(list, long(listed), name, units, dotted, path) {
+            return 0
+        }
+    }
+
+    return 1
+}
+
+// The program at `name`, `units` units, looked for in each directory of the list of `count` units at `list`, `;` between two of
+// them and `"` around a part that holds one, an empty one passed over, as Rust 1.82's `split_paths` reads a `PATH` on Windows: true
+// where a file was found, its path at `path` (`Candidate`).
+bool SearchedIn(byte* list, long count, byte* name, long units, bool dotted, byte* path) {
+    mut long i = 0
+    while i < count {
+        mut long size = 0
+        mut bool quoted = false
+        while i < count && (quoted || LowerUnit(list, i) != 59) {
+            long unit = LowerUnit(list, i)
+            if unit == 34 {
+                quoted = !quoted
+            } else {
+                if size < 32760 {
+                    raw {
+                        *Ptr<ushort>(path + size * 2) = *Ptr<ushort>(list + i * 2)
+                    }
+                }
+
+                size = size + 1
+            }
+
+            i = i + 1
+        }
+
+        i = i + 1
+        if size > 0 && size < 32760 && Candidate(path, size, name, units, dotted) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The path of the program at `name`, `units` units, in the directory of `size` units at `path`, written there after it, as Rust
+// 1.82's `PathBuf::push` joins them, a `\` between them where the directory ends in no separator and is no drive alone, and `.exe`
+// after the name where `dotted` is false: whether a file is there (`GetFileAttributesW`, as Rust's `program_exists` reads it).
+bool Candidate(byte* path, long size, byte* name, long units, bool dotted) {
+    if size + units + 6 > 32768 {
+        return false
+    }
+
+    mut long at = size
+    long last = LowerUnit(path, size - 1)
+    bool drive = size == 2 && last == 58
+    raw {
+        if last != 47 && last != 92 && !drive {
+            *Ptr<ushort>(path + at * 2) = ushort(92)
+            at = at + 1
+        }
+
+        mut long k = 0
+        while k < units {
+            *Ptr<ushort>(path + (at + k) * 2) = *Ptr<ushort>(name + k * 2)
+            k = k + 1
+        }
+
+        at = at + units
+        if !dotted {
+            at = Ascii(path, at, ".exe")
+        }
+
+        *Ptr<ushort>(path + at * 2) = ushort(0)
+        return GetFileAttributesW(path) != 4294967295
+    }
+}
+
+// The command line of a program, ended by a NUL unit, at `line`, as Rust 1.82's `make_command_line` writes it on Windows: the
+// program's name, `units` units at `program`, between quotes, then each argument after a space (`Quoted`), so that Microsoft's C
+// runtime and `CommandLineToArgvW` read each word back as it was given (S21; section 12, the owner, 2026-12-12, issue 775, comment
+// 7649853468, Q4). `word` holds the units of the longest argument. The count of its units, the NUL not counted.
+long CommandLine(byte* program, long units, List<string> arguments, byte* line, byte* word) {
+    mut long at = units + 2
+    raw {
+        *Ptr<ushort>(line) = ushort(34)
+        mut long k = 0
+        while k < units {
+            *Ptr<ushort>(line + (k + 1) * 2) = *Ptr<ushort>(program + k * 2)
+            k = k + 1
+        }
+
+        *Ptr<ushort>(line + (units + 1) * 2) = ushort(34)
+    }
+
+    for a in arguments {
+        raw {
+            *Ptr<ushort>(line + at * 2) = ushort(32)
+            at = Quoted(word, WideAt(Ptr<byte>(a.Pointer), long(a.Bytes.Count), word), line, at + 1)
+        }
+    }
+
+    raw {
+        *Ptr<ushort>(line + at * 2) = ushort(0)
+    }
+
+    return at
+}
+
+// The argument of `count` units at `word` written at `line` from the unit `at` on, as Rust 1.82's `append_arg` writes it on Windows:
+// between quotes where it is empty or holds a space or a tab, each `"` after its backslashes doubled and one more, and the backslashes
+// before a closing quote doubled, by the rules of Microsoft's C runtime: the unit after it.
+long Quoted(byte* word, long count, byte* line, long at) {
+    mut bool quote = count == 0
+    mut long i = 0
+    while i < count {
+        long unit = LowerUnit(word, i)
+        quote = quote || unit == 32 || unit == 9
+        i = i + 1
+    }
+
+    mut long end = at
+    mut long backslashes = 0
+    raw {
+        if quote {
+            *Ptr<ushort>(line + end * 2) = ushort(34)
+            end = end + 1
+        }
+
+        i = 0
+        while i < count {
+            long unit = long(*Ptr<ushort>(word + i * 2))
+            if unit == 92 {
+                backslashes = backslashes + 1
+            } else {
+                if unit == 34 {
+                    mut long b = 0
+                    while b <= backslashes {
+                        *Ptr<ushort>(line + end * 2) = ushort(92)
+                        end = end + 1
+                        b = b + 1
+                    }
+                }
+
+                backslashes = 0
+            }
+
+            *Ptr<ushort>(line + end * 2) = *Ptr<ushort>(word + i * 2)
+            end = end + 1
+            i = i + 1
+        }
+
+        if quote {
+            mut long b = 0
+            while b < backslashes {
+                *Ptr<ushort>(line + end * 2) = ushort(92)
+                end = end + 1
+                b = b + 1
+            }
+
+            *Ptr<ushort>(line + end * 2) = ushort(34)
+            end = end + 1
+        }
+    }
+
+    return end
+}
+
+// The command line of `cmd.exe` that runs the script whose path, `units` units, stands at `script`, ended by a NUL unit, at `line`,
+// as Rust 1.82's `make_bat_command_line` writes it: `cmd.exe /e:ON /v:OFF /d /c "`, the script between quotes, each argument after a
+// space (`BatchQuoted`), and a closing quote. The count of its units, or -1, `InvalidInput`, where the script's path holds a `"` or ends
+// in `\`, or an argument holds a carriage return or a line feed, which would cut the line `cmd` reads (section 12, the owner,
+// 2026-12-12, issue 775, comment 7649853468, Q4, "As Rust, hardened").
+long BatchLine(byte* script, long units, List<string> arguments, byte* line, byte* word) {
+    mut long i = 0
+    while i < units {
+        if LowerUnit(script, i) == 34 {
+            return -1
+        }
+
+        i = i + 1
+    }
+
+    if units == 0 || LowerUnit(script, units - 1) == 92 {
+        return -1
+    }
+
+    mut long at = Ascii(line, 0, "cmd.exe /e:ON /v:OFF /d /c ")
+    raw {
+        *Ptr<ushort>(line + at * 2) = ushort(34)
+        *Ptr<ushort>(line + (at + 1) * 2) = ushort(34)
+        at = at + 2
+        i = 0
+        while i < units {
+            *Ptr<ushort>(line + (at + i) * 2) = *Ptr<ushort>(script + i * 2)
+            i = i + 1
+        }
+
+        at = at + units
+        *Ptr<ushort>(line + at * 2) = ushort(34)
+        at = at + 1
+    }
+
+    for a in arguments {
+        mut long count = 0
+        raw {
+            *Ptr<ushort>(line + at * 2) = ushort(32)
+            count = WideAt(Ptr<byte>(a.Pointer), long(a.Bytes.Count), word)
+        }
+
+        i = 0
+        while i < count {
+            long unit = LowerUnit(word, i)
+            if unit == 13 || unit == 10 {
+                return -1
+            }
+
+            i = i + 1
+        }
+
+        at = BatchQuoted(word, count, line, at + 1)
+    }
+
+    raw {
+        *Ptr<ushort>(line + at * 2) = ushort(34)
+        *Ptr<ushort>(line + (at + 1) * 2) = ushort(0)
+    }
+
+    return at + 1
+}
+
+// An argument of a script of `cmd`, `count` units at `word`, written at `line` from the unit `at` on, as Rust 1.82's `append_bat_arg`
+// writes it: between quotes where it is empty, ends in `\`, or holds a character of ASCII that is no letter, no digit and none of
+// `#$*+-./:?@\_`, or a control character; each `"` doubled after its backslashes doubled, and each `%` and carriage return after
+// `%%cd:~,`, so that `cmd` expands no variable in it: the unit after it.
+long BatchQuoted(byte* word, long count, byte* line, long at) {
+    mut bool quote = count == 0 || LowerUnit(word, count - 1) == 92
+    mut long i = 0
+    while i < count {
+        long unit = LowerUnit(word, i)
+        bool plain = (unit >= 48 && unit <= 57) || (unit >= 97 && unit <= 122) || unit == 35 || unit == 36 || unit == 42 || unit == 43 || unit == 45 || unit == 46 || unit == 47 || unit == 58 || unit == 63 || unit == 64 || unit == 92 || unit == 95
+        quote = quote || (unit < 128 && !plain) || (unit >= 127 && unit <= 159)
+        i = i + 1
+    }
+
+    mut long end = at
+    mut long backslashes = 0
+    raw {
+        if quote {
+            *Ptr<ushort>(line + end * 2) = ushort(34)
+            end = end + 1
+        }
+    }
+
+    i = 0
+    while i < count {
+        long unit = LowerUnit(word, i)
+        if unit == 92 {
+            backslashes = backslashes + 1
+        } else {
+            if unit == 34 {
+                raw {
+                    mut long b = 0
+                    while b < backslashes {
+                        *Ptr<ushort>(line + end * 2) = ushort(92)
+                        end = end + 1
+                        b = b + 1
+                    }
+
+                    *Ptr<ushort>(line + end * 2) = ushort(34)
+                    end = end + 1
+                }
+            } else if unit == 37 || unit == 13 {
+                end = Ascii(line, end, "%%cd:~,")
+            }
+
+            backslashes = 0
+        }
+
+        raw {
+            *Ptr<ushort>(line + end * 2) = *Ptr<ushort>(word + i * 2)
+        }
+
+        end = end + 1
+        i = i + 1
+    }
+
+    raw {
+        if quote {
+            mut long b = 0
+            while b < backslashes {
+                *Ptr<ushort>(line + end * 2) = ushort(92)
+                end = end + 1
+                b = b + 1
+            }
+
+            *Ptr<ushort>(line + end * 2) = ushort(34)
+            end = end + 1
+        }
+    }
+
+    return end
+}
+
+// The child's end of its stream `k`, 0 standard input, 1 output and 2 error, made for the mode `mode` of `RunCommand` as Rust 1.82's
+// `Stdio::to_handle` makes it on Windows, inheritable, at 336 + 8k of the room `room`, in its `STARTUPINFOW`: for 0, the program's own
+// stream duplicated (`DUPLICATE_SAME_ACCESS`, 2), null where the program has none; for 1, a pipe (`PipeMade`); for 2, the device
+// `\\.\NUL`, read for standard input and written for the others, shared to read, write and delete (7), the name written at `name`.
+// 0, or the failure.
+long StreamHandle(byte* room, long k, int mode, byte* name) {
+    raw {
+        void* current = GetCurrentProcess()
+        if mode == 0 {
+            void* own = GetStdHandle(uint(4294967286 - k))
+            long value = long(Ptr<byte>(own))
+            if value == 0 || value == -1 {
+                return 0
+            }
+
+            if DuplicateHandle(current, own, current, Ptr<long>(room + 336 + k * 8), 0, 1, 2) == 0 {
+                return Failed()
+            }
+
+            return 0
+        }
+
+        mut uint access = 1073741824 // GENERIC_WRITE
+        if k == 0 {
+            access = 2147483648 // GENERIC_READ
+        }
+
+        if mode == 2 {
+            *Ptr<ushort>(name + Ascii(name, 0, "\\\\.\\NUL") * 2) = ushort(0)
+            void* device = CreateFileW(name, access, 7, Ptr<void>(room + 208), 3, 0, null)
+            if long(Ptr<byte>(device)) == -1 {
+                return Failed()
+            }
+
+            *Ptr<long>(room + 336 + k * 8) = long(Ptr<byte>(device))
+            return 0
+        }
+
+        return PipeMade(room, k, name, access)
+    }
+}
+
+// The pipe of the stream `k` of the child (`StreamHandle`), as Rust 1.82's `anon_pipe` makes one on Windows
+// (`library/std/src/sys/pal/windows/pipe.rs`): the program's end a named pipe of one instance, created first
+// (`FILE_FLAG_FIRST_PIPE_INSTANCE`, 0x80000) for overlapped calls (`FILE_FLAG_OVERLAPPED`, 0x40000000), written for standard input
+// (`PIPE_ACCESS_OUTBOUND`, 2) and read for the others (`PIPE_ACCESS_INBOUND`, 1), in bytes, waiting, with no client of another machine
+// (`PIPE_REJECT_REMOTE_CLIENTS`, 8) and buffers of 65536 bytes, at 16 + 8k of the room, named by `PipeName` again where the name is
+// taken (`ERROR_ACCESS_DENIED`) or the flag is refused (`ERROR_INVALID_PARAMETER`, then without it), at most ten times; the child's
+// end that pipe opened by its name with `access`, shared with none, inheritable and for calls that wait, at 336 + 8k. 0, or the
+// failure, the program's end left in the room for the caller to close.
+long PipeMade(byte* room, long k, byte* name, uint access) {
+    raw {
+        mut uint open = 1074266113
+        if k == 0 {
+            open = 1074266114
+        }
+
+        mut uint reject = 8
+        mut long tries = 0
+        mut long ours = -1
+        while ours == -1 {
+            tries = tries + 1
+            PipeName(name)
+            ours = long(Ptr<byte>(CreateNamedPipeW(name, open, reject, 1, 65536, 65536, 0, null)))
+            if ours == -1 {
+                long refused = Failed()
+                if tries < 10 && refused == -87 && reject != 0 {
+                    reject = 0
+                    tries = tries - 1
+                } else if tries >= 10 || refused != -5 {
+                    return refused
+                }
+            }
+        }
+
+        *Ptr<long>(room + 16 + k * 8) = ours
+        void* theirs = CreateFileW(name, access, 0, Ptr<void>(room + 208), 3, 0, null)
+        if long(Ptr<byte>(theirs)) == -1 {
+            return Failed()
+        }
+
+        *Ptr<long>(room + 336 + k * 8) = long(Ptr<byte>(theirs))
+    }
+
+    return 0
+}
+
+// The name of a pipe of this process at `name`, `\\.\pipe\__kurz_anonymous_pipe1__.`, the process's number, `.` and the next of a count
+// of the process at 136 of `sysWords`, seeded from the system's randomness at its first use, as Rust 1.82's `anon_pipe` names one
+// (`random_number`); with no words of the process, the randomness alone.
+void PipeName(byte* name) {
+    mut long at = Ascii(name, 0, "\\\\.\\pipe\\__kurz_anonymous_pipe1__.")
+    mut long number = 0
+    raw {
+        at = Decimal(name, at, long(GetCurrentProcessId()))
+        *Ptr<ushort>(name + at * 2) = ushort(46)
+        at = at + 1
+        long* word = Word(136)
+        if word == null {
+            Random(Ptr<byte>(&number), 8)
+        } else {
+            AtomicLong count = AtomicLong.FromPtr(word)
+            if count.Load(MemoryOrder.Relaxed) == 0 {
+                Random(Ptr<byte>(&number), 8)
+                count.Store(number, MemoryOrder.Relaxed)
+            }
+
+            number = count.FetchAdd(1, MemoryOrder.Relaxed)
+        }
+
+        at = Decimal(name, at, number & 9223372036854775807)
+        *Ptr<ushort>(name + at * 2) = ushort(0)
+    }
+}
+
+// The child at `state` waited for, its pipes `outFd` and `errFd` read into `out` and `err` until their ends (`Drive`), each from the
+// wake that took the lock of its reader, at `outReader` and `errReader`, null where none is locked, by `take`, which `locked` names, under
+// its bound, as `runtime/linux/`'s `WaitSpawned` waits: the code `GetExitCodeProcess` gave, or a failure below 0, -4100 where the
+// bound passed, the child killed, and `DeadlineCut()` where the deadline of the code that waits passed first, the child killed too and
+// its code kept for a wait after it (issue 750, Q3). A child waited for before gives the code it gave, or -4100 again, with what its
+// pipes still give.
+long WaitSpawned(int* state, int outFd, byte* outReader, int errFd, byte* errReader, extern "C" (byte*, long*) => long take, int* locked, mut Bytes out, mut Bytes err) {
+    mut long failure = 0
+    raw {
+        if state[1] == 2 {
+            return -4100
+        }
+    }
+
+    byte* room = Memory(ChildRoom())
+    if room == null {
+        return -8
+    }
+
+    raw {
+        long deadline = *Ptr<long>(Ptr<byte>(state) + 8)
+        void* process = Ptr<void>(long(state[5]))
+        *Ptr<long>(room + 8) = ChildRoom()
+        *Ptr<long>(room + 40) = long(Ptr<byte>(process))
+        if outFd >= 0 {
+            *Ptr<long>(room + 24) = long(Ptr<byte>(HandleOf(outFd)))
+        }
+
+        if errFd >= 0 {
+            *Ptr<long>(room + 32) = long(Ptr<byte>(HandleOf(errFd)))
+        }
+
+        failure = Drive(room, state[1] != 0, deadline >= 0, deadline, false, outReader, errReader, take, locked, "", false, mut out, mut err)
+        if state[1] == 0 && (failure == 0 || failure == -4100 || failure == DeadlineCut()) {
+            mut uint exit = 0
+            if WaitForSingleObject(process, 4294967295) == 4294967295 || GetExitCodeProcess(process, &exit) == 0 {
+                if failure != DeadlineCut() {
+                    failure = Failed()
+                }
+            } else {
+                *Ptr<uint>(Ptr<byte>(state) + 16) = exit
+                if failure == -4100 {
+                    state[1] = 2
+                } else {
+                    state[1] = 1
+                }
+            }
+        }
+    }
+
+    Release(room, ChildRoom())
+    if failure < 0 {
+        return failure
+    }
+
+    raw {
+        return long(*Ptr<uint>(Ptr<byte>(state) + 16))
+    }
+}
+
+// The pipes of the room `room` (`ChildRoom`) read into `out` and `err` until their ends, with `fed` the input `feed` written to standard
+// input as `RunCommand` says, and the child's process watched to its end, as `runtime/linux/`'s `Drive` reads them, while a bound holds
+// until `deadline` passes on the monotonic clock, `endSeen` where the child's end was seen before: 0, the failure of the system, or
+// -4100, `TimedOut`, where the bound passed before the child's end, the child ended by `TerminateProcess` with the code 1, or
+// `DeadlineCut()`, where the deadline of the code that waits passed first, the child ended so too (issue 750, the owner, 2026-12-11,
+// comment 7624109333, Q3, "Return; kill the child"). Each pipe is read and written by overlapped calls, each with an event of its own,
+// and the wait for the first of them or of the child's end is `ChildWaits`'; a call still under way at the end is cancelled and its end
+// waited for, the bytes a read gave kept (`ReadsSettled`, `RoomSettled`), as Rust's `AsyncPipe` cancels one before its buffer goes. With `owned` a pipe read to its end is closed;
+// without, it is a `File` the program holds, which is left open (S19). A pipe whose reader is at `outReader` or `errReader` is read
+// only once `take` took the lock of that reader, which it tries at each wake and never waits on, and from then on after the bytes the
+// reader locked ahead; `locked` gets 1 for each lock it took, at the first `int` for the output's and at the second for the error's; a lock
+// it did not take is tried once more at the wake after the child's end and then no more, and that pipe is left to the holder of its
+// lock (S19, the owner, 2026-11-12, issue 174, comments 6821985043 and 6825493833).
+long Drive(byte* room, bool endSeen, bool bounded, long deadline, bool owned, byte* outReader, byte* errReader, extern "C" (byte*, long*) => long take, int* locked, string feed, bool fed, mut Bytes out, mut Bytes err) {
+    mut long failure = 0
+    raw {
+        if owned {
+            *Ptr<int>(room) = 1
+        }
+
+        void* process = Ptr<void>(*Ptr<long>(room + 40))
+        mut long k = 0
+        while k < 3 {
+            if *Ptr<long>(room + 16 + k * 8) != 0 && failure == 0 {
+                void* event = CreateEventW(null, 1, 0, null)
+                if event == null {
+                    failure = Failed()
+                }
+
+                *Ptr<long>(room + 64 + k * 32 + 24) = long(Ptr<byte>(event))
+            }
+
+            k = k + 1
+        }
+
+        mut bool polling = failure == 0
+        mut bool exited = endSeen
+        mut bool late = false
+        mut bool unread = false // a read of a pipe failed
+        mut int pending = 0
+        if *Ptr<long>(room + 24) != 0 {
+            pending = pending + 1
+        }
+
+        if *Ptr<long>(room + 32) != 0 {
+            pending = pending + 1
+        }
+
+        long* ahead = Ptr<long>(room + 384)
+        mut bool outWaits = outReader != null && *Ptr<long>(room + 24) != 0
+        mut bool errWaits = errReader != null && *Ptr<long>(room + 32) != 0
+        byte* text = Ptr<byte>(feed.Pointer)
+        long textCount = long(feed.Bytes.Count)
+        byte* staging = room + 512 + 131072
+        mut long decoded = 0
+        mut long sent = 0
+        mut long staged = 0
+        mut bool writing = fed && *Ptr<long>(room + 16) != 0
+        if writing && textCount == 0 {
+            CloseHandle(Ptr<void>(*Ptr<long>(room + 16)))
+            *Ptr<long>(room + 16) = 0
+            writing = false
+        }
+
+        while polling && (pending > 0 || writing || !exited) {
+            // S19: each lock still to take tried once at each wake, the output's first
+            if outWaits && Took(outReader, take, ahead, mut out) {
+                outWaits = false
+                locked[0] = 1
+            }
+
+            if errWaits && Took(errReader, take, ahead, mut err) {
+                errWaits = false
+                locked[1] = 1
+            }
+
+            // S19: the child's end decides: a lock the try after it did not take is given up, its pipe left to its holder
+            if exited && (outWaits || errWaits) {
+                if outWaits {
+                    outWaits = false
+                    *Ptr<long>(room + 24) = 0
+                    pending = pending - 1
+                }
+
+                if errWaits {
+                    errWaits = false
+                    *Ptr<long>(room + 32) = 0
+                    pending = pending - 1
+                }
+
+                if pending == 0 && !writing {
+                    break
+                }
+            }
+
+            // a read of each pipe whose lock is locked and that has none under way, and a write of the input
+            k = 1
+            while k < 3 && failure == 0 {
+                long pipe = *Ptr<long>(room + 16 + k * 8)
+                bool waits = (k == 1 && outWaits) || (k == 2 && errWaits)
+                if pipe != 0 && !waits && *Ptr<int>(room + 48 + k * 4) == 0 {
+                    if ReadFile(Ptr<void>(pipe), room + 512 + (k - 1) * 65536, 65536, null, Ptr<void>(room + 64 + k * 32)) != 0 {
+                        *Ptr<int>(room + 48 + k * 4) = 1
+                    } else {
+                        long started = Failed()
+                        if started == -997 {
+                            *Ptr<int>(room + 48 + k * 4) = 1
+                        } else if started == -109 {
+                            PipeEnded(room, k, owned)
+                            pending = pending - 1
+                        } else {
+                            failure = started
+                        }
+                    }
+                }
+
+                k = k + 1
+            }
+
+            if writing && failure == 0 && *Ptr<int>(room + 48) == 0 {
+                if sent == staged {
+                    sent = 0
+                    staged = 0
+                    while staged < 65536 && decoded < textCount {
+                        byte lead = text[decoded]
+                        if lead < 128 {
+                            staging[staged] = lead
+                            decoded = decoded + 1
+                        } else {
+                            staging[staged] = byte(((int(lead) & 31) << 6) | (int(text[decoded + 1]) & 63))
+                            decoded = decoded + 2
+                        }
+
+                        staged = staged + 1
+                    }
+                }
+
+                if WriteFile(Ptr<void>(*Ptr<long>(room + 16)), staging + sent, uint(staged - sent), null, Ptr<void>(room + 64)) != 0 {
+                    *Ptr<int>(room + 48) = 1
+                } else {
+                    long started = Failed()
+                    if started == -997 {
+                        *Ptr<int>(room + 48) = 1
+                    } else if started == -232 || started == -109 {
+                        PipeEnded(room, 0, true) // the child ended its input: the rest unwritten (S19)
+                        writing = false
+                    } else {
+                        failure = started
+                    }
+                }
+            }
+
+            // the time left in whole milliseconds, cut down, at least 1 and at most the largest `int`, as on Linux, the clock read
+            // again after each wait, and a last look at the bound, 0, so that a child that ended before it gives its own status
+            mut long wait = -1
+            if bounded && failure == 0 {
+                mut long now = 0
+                MonotonicNow(mut now)
+                if now >= deadline {
+                    late = true
+                    polling = false
+                }
+
+                mut long remaining = (deadline - now) / 1000000
+                if remaining < 1 {
+                    remaining = 1
+                }
+
+                if remaining > 2147483647 {
+                    remaining = 2147483647
+                }
+
+                wait = remaining
+                if late {
+                    wait = 0
+                }
+            }
+
+            // S19: while another holder holds a lock, the next wake within 4 ms
+            if (outWaits || errWaits) && (wait < 0 || wait > 4) {
+                wait = 4
+            }
+
+            if failure == 0 {
+                mut long count = 0
+                k = 0
+                while k < 3 {
+                    if *Ptr<int>(room + 48 + k * 4) != 0 {
+                        *Ptr<long>(room + 160 + count * 8) = *Ptr<long>(room + 64 + k * 32 + 24)
+                        count = count + 1
+                    }
+
+                    k = k + 1
+                }
+
+                if !exited {
+                    *Ptr<long>(room + 160 + count * 8) = long(Ptr<byte>(process))
+                    count = count + 1
+                }
+
+                long woke = ChildWaits(room, count, wait)
+                if woke < 0 {
+                    failure = woke
+                    polling = false
+                }
+            }
+
+            // what each read and write under way gave, and the child's end
+            k = 1
+            while k < 3 && failure == 0 {
+                long pipe = *Ptr<long>(room + 16 + k * 8)
+                if *Ptr<int>(room + 48 + k * 4) != 0 {
+                    if GetOverlappedResult(Ptr<void>(pipe), Ptr<void>(room + 64 + k * 32), Ptr<uint>(room + 192), 0) != 0 {
+                        *Ptr<int>(room + 48 + k * 4) = 0
+                        long n = long(*Ptr<uint>(room + 192))
+                        if n > 0 {
+                            Landed(room, k, n, mut out, mut err)
+                        } else {
+                            PipeEnded(room, k, owned)
+                            pending = pending - 1
+                        }
+                    } else {
+                        long result = Failed()
+                        if result == -109 {
+                            *Ptr<int>(room + 48 + k * 4) = 0
+                            PipeEnded(room, k, owned)
+                            pending = pending - 1
+                        } else if result != -996 {
+                            *Ptr<int>(room + 48 + k * 4) = 0
+                            failure = result
+                        }
+                    }
+                }
+
+                k = k + 1
+            }
+
+            if writing && failure == 0 && *Ptr<int>(room + 48) != 0 {
+                if GetOverlappedResult(Ptr<void>(*Ptr<long>(room + 16)), Ptr<void>(room + 64), Ptr<uint>(room + 192), 0) != 0 {
+                    *Ptr<int>(room + 48) = 0
+                    sent = sent + long(*Ptr<uint>(room + 192))
+                    if sent == staged && decoded == textCount {
+                        PipeEnded(room, 0, true)
+                        writing = false
+                    }
+                } else {
+                    long result = Failed()
+                    if result == -232 || result == -109 {
+                        *Ptr<int>(room + 48) = 0
+                        PipeEnded(room, 0, true)
+                        writing = false
+                    } else if result != -996 {
+                        *Ptr<int>(room + 48) = 0
+                        failure = result
+                    }
+                }
+            }
+
+            // S18, S19: a read or a write that fails is the call's `IoError`, as on Linux: with `owned` every pipe the call holds to
+            // the child is closed, so that a child that writes ends, and its end is still waited for under the bound (S20); without,
+            // the pipes are the program's `File`s, read no further, and the wait ends here, waiting for no child
+            if failure < 0 && failure != DeadlineCut() && polling {
+                unread = true
+                ReadsSettled(room, mut out, mut err)
+                RoomSettled(room)
+                k = 0
+                while k < 3 {
+                    if *Ptr<long>(room + 16 + k * 8) != 0 && (owned || k == 0) {
+                        CloseHandle(Ptr<void>(*Ptr<long>(room + 16 + k * 8)))
+                    }
+
+                    *Ptr<long>(room + 16 + k * 8) = 0
+                    k = k + 1
+                }
+
+                pending = 0
+                writing = false
+                if !owned {
+                    polling = false
+                } else {
+                    mut long kept = failure
+                    failure = 0
+                    while !exited && failure == 0 {
+                        mut long bound = -1
+                        if bounded {
+                            mut long now = 0
+                            MonotonicNow(mut now)
+                            bound = (deadline - now) / 1000000
+                            if bound < 0 {
+                                bound = 0
+                                late = true
+                            }
+                        }
+
+                        *Ptr<long>(room + 160) = long(Ptr<byte>(process))
+                        long woke = ChildWaits(room, 1, bound)
+                        if woke < 0 {
+                            failure = woke
+                        } else if woke == 0 {
+                            exited = true
+                        } else if late {
+                            break
+                        }
+                    }
+
+                    if failure != DeadlineCut() {
+                        failure = kept
+                    }
+
+                    polling = false
+                }
+            }
+
+            if !exited && WaitForSingleObject(process, 0) == 0 {
+                exited = true
+            }
+        }
+
+        // the child's end deciding (S20): one that ended before the bound gives its own status
+        if late && !exited && (owned || !unread) {
+            TerminateProcess(process, 1)
+            if failure == 0 {
+                failure = -4100
+            }
+        }
+
+        // the deadline of the code that waits, which ended the wait before the bound: the child killed, so that nothing the code
+        // started outlives it, as on Linux (issue 750, the owner, 2026-12-11, comment 7624109333, Q3, "Return; kill the child")
+        if failure == DeadlineCut() && !exited {
+            TerminateProcess(process, 1)
+        }
+
+        ReadsSettled(room, mut out, mut err)
+        RoomSettled(room)
+    }
+
+    return failure
+}
+
+// The `n` bytes the read of the pipe `k` of the room `room` (`ChildRoom`) gave, added to `out` for standard output, 1, and to `err` for
+// standard error, 2.
+void Landed(byte* room, long k, long n, mut Bytes out, mut Bytes err) {
+    raw {
+        byte* buffer = room + 512 + (k - 1) * 65536
+        byte* items = Bytes.Allocate(n)
+        mut long b = 0
+        while b < n {
+            items[b] = buffer[b]
+            b = b + 1
+        }
+
+        if k == 1 {
+            out.AddRange(Bytes.FromRaw(items, n))
+        } else {
+            err.AddRange(Bytes.FromRaw(items, n))
+        }
+    }
+}
+
+// Each read of the room `room` (`ChildRoom`) still under way cancelled (`CancelIoEx`) and its end waited for (`GetOverlappedResult`),
+// the bytes a read gave before the cancel reached it kept in `out` and `err` (`Landed`), so that a wait that ends before the pipes'
+// ends drops none of what they gave.
+void ReadsSettled(byte* room, mut Bytes out, mut Bytes err) {
+    mut long k = 1
+    while k < 3 {
+        mut long n = 0
+        raw {
+            long pipe = *Ptr<long>(room + 16 + k * 8)
+            if *Ptr<int>(room + 48 + k * 4) != 0 && pipe != 0 {
+                CancelIoEx(Ptr<void>(pipe), Ptr<void>(room + 64 + k * 32))
+                if GetOverlappedResult(Ptr<void>(pipe), Ptr<void>(room + 64 + k * 32), Ptr<uint>(room + 192), 1) != 0 {
+                    n = long(*Ptr<uint>(room + 192))
+                }
+            }
+
+            *Ptr<int>(room + 48 + k * 4) = 0
+        }
+
+        if n > 0 {
+            Landed(room, k, n, mut out, mut err)
+        }
+
+        k = k + 1
+    }
+}
+
+// The end of the pipe of the stream `k` in the room `room` (`ChildRoom`) reached, read or written to its end: the program's end closed
+// where the call owns it, and taken out of the room.
+void PipeEnded(byte* room, long k, bool owned) {
+    raw {
+        if owned {
+            CloseHandle(Ptr<void>(*Ptr<long>(room + 16 + k * 8)))
+        }
+
+        *Ptr<long>(room + 16 + k * 8) = 0
+    }
+}
+
+// Each read or write of the room `room` (`ChildRoom`) still under way cancelled (`CancelIoEx`) and its end waited for
+// (`GetOverlappedResult`), so that no call of the system writes the room after it, as Rust's `AsyncPipe` cancels one, and the events
+// of its pipes closed.
+void RoomSettled(byte* room) {
+    raw {
+        mut long k = 0
+        while k < 3 {
+            long pipe = *Ptr<long>(room + 16 + k * 8)
+            if *Ptr<int>(room + 48 + k * 4) != 0 && pipe != 0 {
+                CancelIoEx(Ptr<void>(pipe), Ptr<void>(room + 64 + k * 32))
+                GetOverlappedResult(Ptr<void>(pipe), Ptr<void>(room + 64 + k * 32), Ptr<uint>(room + 192), 1)
+            }
+
+            *Ptr<int>(room + 48 + k * 4) = 0
+            long event = *Ptr<long>(room + 64 + k * 32 + 24)
+            if event != 0 {
+                CloseHandle(Ptr<void>(event))
+                *Ptr<long>(room + 64 + k * 32 + 24) = 0
+            }
+
+            k = k + 1
+        }
+    }
+}
+
+// The room `room` of a call whose actor fell while the pool waited for its child (`JobDropped`): its calls under way settled
+// (`RoomSettled`), the pipes and the process closed where the call owns them, and the room given back, so that a crash over the wait
+// leaves none of them behind, the child left to run, as Rust's `Child` that is dropped leaves it (section 12 of the record,
+// *(assumed)* there, which S10 cites), as `runtime/linux/`'s `ChildDropped` gives them back.
+void RoomDropped(byte* room) {
+    RoomSettled(room)
+    raw {
+        if *Ptr<int>(room) != 0 {
+            mut long k = 0
+            while k < 4 {
+                if *Ptr<long>(room + 16 + k * 8) != 0 {
+                    CloseHandle(Ptr<void>(*Ptr<long>(room + 16 + k * 8)))
+                }
+
+                k = k + 1
+            }
+        }
+
+        Release(room, *Ptr<long>(room + 8))
+    }
+}
+
+// The wait of `Drive` on the `count` handles at 160 of its room `room` for `wait` milliseconds, -1 for no bound: on the pool of
+// threads for blocking calls where the thread's page holds its wait and the scheduler hands calls (`BlockingWaiter`'s `offloads`), so
+// that the actor that waits for its child parks while the child runs, as `runtime/linux/`'s `ChildPolled` parks it in the poller
+// (S10), a job of the kind 4 (`JobRun`) that holds a copy of each handle, which its thread closes, and the room, which a fall over the
+// wait gives back (`JobDropped`), a job whose wait the deadline of the code that waits cut left to the scheduler with no room
+// (`DeadlineCut()`); `WaitForMultipleObjects` on this thread otherwise, and for the last look of a bound, 0 milliseconds, which waits
+// for nothing. The index of the handle that ended the wait, 258 (`WAIT_TIMEOUT`) where the time ran out, or the failure of the
+// system, of the pool or of the poller, `DeadlineCut()` among them.
+long ChildWaits(byte* room, long count, long wait) {
+    raw {
+        byte* page = held
+        if page != null && wait != 0 && count > 0 && *Ptr<long>(page + 16) != 0 {
+            extern "C" () => int offloads = *Ptr<extern "C" () => int>(page + 24)
+            if offloads() != 0 {
+                byte* job = Memory(4096)
+                if job != null {
+                    *Ptr<long>(job + 8) = 4
+                    *Ptr<long>(job + 16) = JobUnmade()
+                    *Ptr<long>(job + 32) = 4096
+                    *Ptr<long>(job + 40) = -1
+                    *Ptr<long>(job + 104) = wait
+                    *Ptr<byte*>(job + 112) = room
+                    void* current = GetCurrentProcess()
+                    mut bool copied = true
+                    mut long i = 0
+                    while i < count && copied {
+                        copied = DuplicateHandle(current, Ptr<void>(*Ptr<long>(room + 160 + i * 8)), current, Ptr<long>(job + 120 + i * 8), 0, 0, 2) != 0
+                        if copied {
+                            *Ptr<long>(job + 96) = i + 1
+                        }
+
+                        i = i + 1
+                    }
+
+                    if copied {
+                        extern "C" (byte*) => long handed = *Ptr<extern "C" (byte*) => long>(page + 16)
+                        long got = handed(job)
+                        if got == DeadlineCut() {
+                            *Ptr<byte*>(job + 112) = null
+                        } else {
+                            if *Ptr<long>(job + 16) == JobUnmade() {
+                                JobHandlesClosed(job) // a job the pool never ran, its submission refused
+                            }
+
+                            Release(job, 4096)
+                        }
+
+                        return got
+                    }
+
+                    JobHandlesClosed(job)
+                    Release(job, 4096)
+                }
+            }
+        }
+
+        if count == 0 {
+            if wait > 0 {
+                SleepEx(uint(wait), 0)
+            }
+
+            return 258
+        }
+
+        mut uint milliseconds = 4294967295
+        if wait >= 0 {
+            milliseconds = uint(wait)
+        }
+
+        uint woke = WaitForMultipleObjects(uint(count), room + 160, 0, milliseconds)
+        if woke == 4294967295 {
+            return Failed()
+        }
+
+        return long(woke)
+    }
+}
+
+// The wait of the job `job` of the kind 4 (`ChildWaits`) on a thread of the pool: `WaitForMultipleObjects` on the copies of the handles
+// at 120, their count at 96, for the milliseconds at 104, -1 for no bound, the copies closed after it: the index of the handle that
+// ended the wait, 258 where the time ran out, or the failure of the system.
+long JobWaited(byte* job) {
+    mut long result = 0
+    raw {
+        long wait = *Ptr<long>(job + 104)
+        mut uint milliseconds = 4294967295
+        if wait >= 0 {
+            milliseconds = uint(wait)
+        }
+
+        uint woke = WaitForMultipleObjects(uint(*Ptr<long>(job + 96)), job + 120, 0, milliseconds)
+        result = long(woke)
+        if woke == 4294967295 {
+            result = Failed()
+        }
+    }
+
+    JobHandlesClosed(job)
+    return result
+}
+
+// The copies of the handles the job `job` of the kind 4 holds (`ChildWaits`) closed.
+void JobHandlesClosed(byte* job) {
+    raw {
+        mut long i = 0
+        while i < *Ptr<long>(job + 96) {
+            CloseHandle(Ptr<void>(*Ptr<long>(job + 120 + i * 8)))
+            i = i + 1
+        }
+
+        *Ptr<long>(job + 96) = 0
+    }
 }
 
 // The kind of a failure of the calls above (S1): the kind Rust 1.82's `decode_error_kind` gives the code of Windows, each abbreviation

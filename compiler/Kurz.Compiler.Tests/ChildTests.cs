@@ -21,11 +21,12 @@ namespace Kurz.Compiler.Tests;
 /// <c>TimedOut</c>, at the start where it is 0 or below, and a child that ends before its bound gives its own status, at the bound
 /// where a process it left behind holds a pipe; <c>Input(bytes)</c> gives the child every byte and then the end of its input, a child
 /// that ends before it read it leaves the rest unwritten, one that does not read it holds the call to its bound, and <c>Input</c>
-/// beside a member <c>Stdin</c> is <c>InvalidInput</c>; and a build for Windows says <c>not supported</c> at the first call on a
-/// command. Each program that <see cref="Ran"/> starts runs under the runtime it is given, this machine's unless a
+/// beside a member <c>Stdin</c> is <c>InvalidInput</c>; and a build for Windows lays out each call through the calls of Windows, whose
+/// command line, environment's block and search of the program the runtime of Windows makes as Rust does, read on this machine. Each
+/// program that <see cref="Ran"/> starts runs under the runtime it is given, this machine's unless a
 /// test edits it, through <c>/bin/sh</c>, whose command <c>setup</c> makes the files a
 /// program finds, so that no file the test host wrote is started (<c>knowledge/a-file-this-process-wrote-does-not-start-beside-a-fork.md</c>);
-/// on Windows the tests hold the build's refusal instead.
+/// on Windows, which has no <c>/bin/sh</c>, the tests hold that the build gives a program and run none.
 /// </summary>
 public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -36,13 +37,13 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// <paramref name="setup"/>, in the directory of its build, with <c>KURZ_TRACE=0</c> and the variables of
     /// <paramref name="variables"/>, built with the <paramref name="grants"/> under <paramref name="runtime"/>, or this machine's
     /// runtime, from its IR as <paramref name="edit"/> changes it where a test gives one; its exit code, its lines and its error
-    /// stream. Null on Windows, where the build is held to its refusal.
+    /// stream. Null on Windows, where the build is held to give a program and the program, which needs Linux's shell, is not run.
     /// </summary>
     private (int Code, IReadOnlyList<string> Output, string Error)? Ran(string text, string name, string setup = "", IReadOnlyDictionary<string, string?>? variables = null, CheckedRuntime? runtime = null, string[]? grants = null, Func<string, string>? edit = null)
     {
         if (Builder.HostTarget == Target.Windows)
         {
-            Assert.Null(Compile(text, toolchain.Runtime, grants ?? []).Program);
+            Assert.NotNull(Compile(text, toolchain.Runtime, grants ?? []).Program);
             return null;
         }
 
@@ -100,7 +101,7 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         const string shared = "base = Command.New(\"printf\").Arg(\"%s\")\nmore = base.Arg(\"x\")\nmore.Status() else {\n    IoError e => print(e)\n    ExitError e => print(e)\n}\n";
         if (Builder.HostTarget == Target.Windows)
         {
-            Assert.Null(Compile(text, toolchain.Runtime).Program);
+            Assert.NotNull(Compile(text, toolchain.Runtime).Program);
             return;
         }
 
@@ -1179,7 +1180,7 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var compilation = Compile(text, toolchain.Runtime);
         if (Builder.HostTarget == Target.Windows)
         {
-            Assert.Null(compilation.Program);
+            Assert.NotNull(compilation.Program);
             return;
         }
 
@@ -1629,21 +1630,474 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
     }
 
-    [Theory]
-    [InlineData("print(1)\nCommand.New(\"true\").Arg(\"x\").Status() else {\n    IoError e => print(e)\n    ExitError e => print(e)\n}\n", 2)]
-    [InlineData("void | IoError | ExitError Run() {\n    Command.New(\"true\").Status()\n}\n\nRun() else {\n    IoError e => print(e)\n    ExitError e => print(e)\n}\n", 2)]
-    [InlineData("void | IoError | ExitError Run() {\n    print(1)\n    out = Command.New(\"true\").Output()\n    print(out.Stdout.Count)\n}\n\nRun() else {\n    IoError e => print(e)\n    ExitError e => print(e)\n}\n", 3)]
-    [InlineData("print(1)\nCommand.New(\"sleep\").Arg(\"1\").Timeout(1s).Status() else {\n    IoError e => print(e)\n    ExitError e => print(e)\n}\n", 2)]
-    [InlineData("print(1)\nCommand.New(\"cat\").Input(\"hi\".Bytes).Status() else {\n    IoError e => print(e)\n    ExitError e => print(e)\n}\n", 2)]
-    [InlineData("print(1)\nmatch Command.New(\"cat\").Spawn() {\n    ChildProcess c => print(c.Id)\n    IoError e => print(e)\n}\n", 2)]
-    public void A_build_for_windows_says_not_supported_at_the_first_call_on_a_command(string text, int line)
+    /// <summary>A program that makes every call on a command and on a child (S17 to S21), each member among them.</summary>
+    private const string EveryCommandCall = """
+        void | IoError | ExitError | InvalidUtf8 All() {
+            out = Command.New("cmd").Args(["/c", "echo", "a b"]).Arg("c").Env("KURZ_CASE", "v").EnvRemove("OTHER").Dir(".").Stdin(Stdio.Null).Timeout(5s).Output()
+            print(string.FromUtf8(out.Stdout))
+            Command.New("cmd").EnvClear().Input("hi".Bytes).Stderr(Stdio.Null).Status()
+            child = Command.New("cmd").Stdin(Stdio.Piped).Stdout(Stdio.Piped).Stderr(Stdio.Piped).Spawn()
+            print(child.Id)
+            child.Kill()
+            child.Wait()
+            more = Command.New("cmd").Stdout(Stdio.Piped).Spawn()
+            got = more.WaitWithOutput()
+            print(got.Stdout.Count)
+        }
+
+        All() else {
+            IoError e => print(e)
+            ExitError e => print(e)
+            InvalidUtf8 u => print(u)
+        }
+
+        """;
+
+    [Fact]
+    public void A_build_for_windows_lays_out_each_call_on_a_command_through_the_calls_of_windows_and_clang_assembles_it_for_each_architecture()
     {
-        // S17 to S21 with S11: as `Stdin` is, the first call on `Command` or on a command, where the build stops
-        var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
-        Assert.Null(refused.Program);
-        var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((line, true), (diagnostic.Line, diagnostic.IsNotSupported)); // section 8: the line of an error, never its message
-        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+        // S17 to S21 with S11 (the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language"; Q5 of comment
+        // 7649853468, "Same kinds, Windows code"): every call on a command and on a child is laid out for Windows and reaches the calls of
+        // kernel32 through the runtime of Windows, which the build for Linux reaches none of; each `TerminateProcess` ends the child with
+        // the exit code 1, as Rust's `kill` does (Q1, "Windows' own status"); the last value that lets go of a child closes the handle of
+        // its process there alone; and clang assembles the program of each architecture into an object
+        string[] calls = ["@CreateProcessW(", "@TerminateProcess(", "@CreateNamedPipeW(", "@DuplicateHandle(", "@WaitForMultipleObjects(", "@WaitForSingleObject(",
+            "@GetExitCodeProcess(", "@GetOverlappedResult(", "@CancelIoEx(", "@CreateEventW(", "@GetFileAttributesW(", "@GetSystemDirectoryW(", "@GetWindowsDirectoryW(",
+            "@GetEnvironmentVariableW(", "@CompareStringOrdinal(", "@GetCurrentProcessId("];
+        var linux = Compile(EveryCommandCall, Builder.CheckRuntime(Target.Linux));
+        Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
+        Assert.DoesNotContain("ChildClosed", linux.Program.Ir, StringComparison.Ordinal);
+        foreach (var (arch, triple) in new[] { (Arch.X64, "x86_64-pc-windows-msvc"), (Arch.Arm64, "aarch64-pc-windows-msvc") })
+        {
+            var cpu = arch == Arch.X64 ? Cpu.Baseline : Cpu.ArmBaseline;
+            var windows = Builder.Compile(SourceText.FromString("program.kz", EveryCommandCall), [], Builder.CheckRuntime(Target.Windows, arch), true, cpu: () => cpu);
+            Assert.True(windows.Program is not null, $"{triple}: " + string.Join("; ", windows.Diagnostics.Sorted));
+            var ir = windows.Program.Ir;
+            foreach (var call in calls)
+            {
+                Assert.Contains(call, ir, StringComparison.Ordinal);
+                Assert.DoesNotContain(call, linux.Program.Ir, StringComparison.Ordinal);
+            }
+
+            var kills = System.Text.RegularExpressions.Regex.Matches(ir, @"call i32 @TerminateProcess\(ptr [^,]+, i32 ([^)]+)\)");
+            Assert.True(kills.Count >= 3, $"{triple}: {kills.Count} calls of TerminateProcess");
+            Assert.All(kills, kill => Assert.Equal("1", kill.Groups[1].Value));
+            var release = System.Text.RegularExpressions.Regex.Match(ir, @"@""release.ChildProcess""\(ptr %a0\)[^\n]*\n(.*?)\n\}", System.Text.RegularExpressions.RegexOptions.Singleline);
+            Assert.True(release.Success, $"{triple}: no release of a child in the IR");
+            Assert.Contains("ChildClosed", release.Groups[1].Value, StringComparison.Ordinal);
+            var directory = Path.Combine(toolchain.Directory, $"command-{triple}");
+            Directory.CreateDirectory(directory);
+            var input = Path.Combine(directory, "program.ll");
+            File.WriteAllText(input, ir);
+            var (code, _, error) = Processes.Capture(toolchain.Clang.Path, [$"--target={triple}", "-O0", "-c", input, "-o", Path.Combine(directory, "program.o")], null, TimeSpan.FromMinutes(2));
+            Assert.True(code == 0, $"{triple}: {error}");
+        }
+    }
+
+    /// <summary>A string literal of Kurz that holds <paramref name="text"/>, each character but a letter, a digit and a space written as its escape (L7).</summary>
+    private static string Kz(string text)
+    {
+        var written = new System.Text.StringBuilder("\"");
+        foreach (var rune in text.EnumerateRunes())
+        {
+            written.Append(rune.Value < 128 && (char.IsAsciiLetterOrDigit((char)rune.Value) || rune.Value == ' ') ? ((char)rune.Value).ToString() : rune.Value > 0xFFFF ? $"\\U{rune.Value:X8}" : $"\\u{rune.Value:X4}");
+        }
+
+        return written.Append('"').ToString();
+    }
+
+    /// <summary>A list of Kurz of the UTF-16 units of <paramref name="text"/>, its literal's numbers made <c>ushort</c>s by <c>Wides</c>.</summary>
+    private static string Units(string text) => $"Wides([{string.Join(", ", text.Select(c => ((int)c).ToString(System.Globalization.CultureInfo.InvariantCulture)))}])";
+
+    /// <summary>The program <paramref name="text"/>, granted <c>allow raw</c>, built for this machine and run: its exit code, its lines and its error stream.</summary>
+    private (int Code, IReadOnlyList<string> Output, string Error) RanRaw(string text, string name)
+    {
+        var compilation = Compile(text, toolchain.Runtime, "raw");
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        return Toolchain.Run(toolchain.Build(compilation.Program, name));
+    }
+
+    /// <summary>The drive of the paths of a machine of Windows these tests lay out, written in two pieces so that no path of a drive stands in
+    /// the tree (the tree gate's <c>drive-path</c>).</summary>
+    private const string Drive = "C" + ":";
+
+    /// <summary>
+    /// The calls of Windows the functions of the runtime of Windows that make a command line, an environment's block and the search of
+    /// a program reach, written in Kurz, so that a program of this machine runs those functions over the system's data it lays out:
+    /// <c>MultiByteToWideChar</c> as UTF-8 read into UTF-16, <c>CompareStringOrdinal</c> without case for the letters of ASCII alone,
+    /// each read in upper case as the system reads them, and the directories
+    /// and files of a machine of Windows, each look at a file (<c>GetFileAttributesW</c>) and at the program's <c>PATH</c> printed.
+    /// </summary>
+    private const string WindowsCalls = $$"""
+        int MultiByteToWideChar(uint page, uint options, byte* text, int count, byte* wide, int units) {
+            mut long i = 0
+            mut long u = 0
+            raw {
+                while i < long(count) {
+                    long first = long(text[i])
+                    mut long point = first
+                    mut long size = 1
+                    if first >= 240 {
+                        point = first & 7
+                        size = 4
+                    } else if first >= 224 {
+                        point = first & 15
+                        size = 3
+                    } else if first >= 192 {
+                        point = first & 31
+                        size = 2
+                    }
+
+                    mut long k = 1
+                    while k < size {
+                        point = point * 64 + (long(text[i + k]) & 63)
+                        k = k + 1
+                    }
+
+                    if point >= 65536 {
+                        *Ptr<ushort>(wide + u * 2) = ushort(55296 + (point - 65536) / 1024)
+                        *Ptr<ushort>(wide + u * 2 + 2) = ushort(56320 + (point - 65536) % 1024)
+                        u = u + 2
+                    } else {
+                        *Ptr<ushort>(wide + u * 2) = ushort(point)
+                        u = u + 1
+                    }
+
+                    i = i + size
+                }
+            }
+
+            return int(u)
+        }
+
+        long Upper(byte* text, long i) {
+            mut long unit = 0
+            raw {
+                unit = long(*Ptr<ushort>(text + i * 2))
+            }
+
+            if unit >= 97 && unit <= 122 {
+                return unit - 32
+            }
+
+            return unit
+        }
+
+        int CompareStringOrdinal(byte* first, int firstCount, byte* second, int secondCount, int ignoreCase) {
+            mut long i = 0
+            while i < long(firstCount) && i < long(secondCount) {
+                if Upper(first, i) != Upper(second, i) {
+                    if Upper(first, i) < Upper(second, i) {
+                        return 1
+                    }
+
+                    return 3
+                }
+
+                i = i + 1
+            }
+
+            if firstCount < secondCount {
+                return 1
+            }
+
+            if firstCount > secondCount {
+                return 3
+            }
+
+            return 2
+        }
+
+        uint GetFileAttributesW(byte* name) {
+            string path = Wide(name)
+            print("look {path}")
+            for file in ["{{Drive}}\\Windows\\system32\\cmd.exe", "{{Drive}}\\p3\\tool.exe", "{{Drive}}\\Windows\\system32\\tool.v2", "dir\\x.exe", "D:found.exe", "{{Drive}}\\app\\own.exe"] {
+                if file == path {
+                    return 32
+                }
+            }
+
+            return 4294967295
+        }
+
+        uint GetModuleFileNameW(void* module, ushort* name, uint size) => Put("{{Drive}}\\app\\prog.exe", Ptr<byte>(name))
+
+        uint GetSystemDirectoryW(byte* buffer, uint size) => Put("{{Drive}}\\Windows\\system32", buffer)
+
+        uint GetWindowsDirectoryW(byte* buffer, uint size) => Put("{{Drive}}\\Windows", buffer)
+
+        uint GetEnvironmentVariableW(byte* name, byte* buffer, uint size) {
+            print("variable {Wide(name)}")
+            return Put("{{Drive}}\\p1;\"{{Drive}}\\p;2\";;{{Drive}}\\p3\\;D:", buffer)
+        }
+
+        string Wide(byte* text) {
+            mut string read = ""
+            raw {
+                Utf8(Ptr<ushort>(text), UnitsOf(text), mut read)
+            }
+
+            return read
+        }
+
+        uint Put(string text, byte* buffer) {
+            mut long count = 0
+            raw {
+                count = long(MultiByteToWideChar(65001, 0, Ptr<byte>(text.Pointer), int(text.Bytes.Count), buffer, int(text.Bytes.Count)))
+                *Ptr<ushort>(buffer + count * 2) = ushort(0)
+            }
+
+            return uint(count)
+        }
+
+        List<ushort> Wides(List<int> units) {
+            mut made = List<ushort>()
+            for unit in units {
+                made.Add(ushort(unit))
+            }
+
+            return made
+        }
+
+        List<ushort> Filled(long count, int unit) {
+            mut made = List<ushort>()
+            mut long i = 0
+            while i < count {
+                made.Add(ushort(unit))
+                i = i + 1
+            }
+
+            return made
+        }
+
+        """;
+
+    [Fact]
+    public void On_windows_a_command_line_quotes_each_word_by_the_c_runtime_s_rules_and_a_script_s_line_is_rust_s_line_for_cmd()
+    {
+        // S21 with Q4 of comment 7649853468 ("As Rust, hardened"): the runtime of Windows's own `CommandLine` and `BatchLine`, run on
+        // this machine: the program's name between quotes, and each argument quoted where it is empty or holds a space or a tab, a
+        // quote after its backslashes doubled and one more, the backslashes before a closing quote doubled, as Rust 1.82's
+        // `make_command_line` writes them (the lines of its `test_make_command_line`); a script of `cmd` run by `cmd.exe /e:ON /v:OFF
+        // /d /c`, each argument quoted where it is empty, ends in `\` or holds a control character or a character of ASCII that is no
+        // letter, no digit and none of `#$*+-./:?@\_`, a quote doubled after its backslashes doubled, a `%` after `%%cd:~,`, as
+        // `make_bat_command_line` writes it, and refused, -1, where the script's path holds a quote or ends in `\` or an argument
+        // holds a carriage return or a line feed, which would cut the line `cmd` reads
+        (string Program, string[] Arguments, bool Batch, string Line)[] lines =
+        [
+            ("prog", ["aaa", "bbb", "ccc"], false, "\"prog\" aaa bbb ccc"),
+            ("prog", [$@"{Drive}\"], false, $@"""prog"" {Drive}\"),
+            ("prog", [@"2slashes\\"], false, @"""prog"" 2slashes\\"),
+            ("prog", [$@" {Drive}\"], false, $@"""prog"" "" {Drive}\\"""),
+            ("prog", [@" 2slashes\\"], false, @"""prog"" "" 2slashes\\\\"""),
+            ($@"{Drive}\Program Files\blah\blah.exe", ["aaa"], false, $@"""{Drive}\Program Files\blah\blah.exe"" aaa"),
+            ($@"{Drive}\Program Files\test", ["aa\"bb"], false, $@"""{Drive}\Program Files\test"" aa\""bb"),
+            ("echo", ["a b c"], false, "\"echo\" \"a b c\""),
+            ("echo", ["\" \\\" \\", "\\"], false, "\"echo\" \"\\\" \\\\\\\" \\\\\" \\"),
+            ("\u03c0\u042f\u97f3\u00e6\u221e", [], false, "\"\u03c0\u042f\u97f3\u00e6\u221e\""),
+            ("p", ["", "a\tb", "\U0001F600"], false, "\"p\" \"\" \"a\tb\" \U0001F600"),
+            ($@"{Drive}\dir\x.bat", ["a", "b c", "", @"d\", "50%", "say \"hi\"", "a&b", @"#$*+-./:?@\_", "\u00e4", "\u0085"], true,
+                $"cmd.exe /e:ON /v:OFF /d /c \"\"{Drive}\\dir\\x.bat\" a \"b c\" \"\" \"d\\\\\" \"50%%cd:~,%\" \"say \"\"hi\"\"\" \"a&b\" #$*+-./:?@\\_ \u00e4 \"\u0085\"\""),
+            ($@"{Drive}\dir\x.cmd", ["a\tb", @"a\""b"], true, $"cmd.exe /e:ON /v:OFF /d /c \"\"{Drive}\\dir\\x.cmd\" \"a\tb\" \"a\\\\\"\"b\"\""),
+            ($"{Drive}\\a\"b.bat", [], true, "-1"),
+            ($@"{Drive}\dir\", [], true, "-1"),
+            ($@"{Drive}\dir\x.cmd", ["a\nb"], true, "-1"),
+            ($@"{Drive}\dir\x.cmd", ["a\rb"], true, "-1"),
+        ];
+        var text = ProcessTests.WindowsFunctions("long CommandLine(", "long Quoted(", "long BatchLine(", "long BatchQuoted(", "long WideAt(", "long LowerUnit(",
+            "long Ascii(", "long UnitsOf(", "bool Utf8(") + WindowsCalls + """
+            void Line(string program, List<string> arguments, bool batch, string expected) {
+                name = Filled(256, 0)
+                line = Filled(8192, 65)
+                word = Filled(1024, 0)
+                mut string shown = "-1"
+                raw {
+                    long units = WideAt(Ptr<byte>(program.Pointer), long(program.Bytes.Count), Ptr<byte>(name.Pointer))
+                    mut long count = 0
+                    if batch {
+                        count = BatchLine(Ptr<byte>(name.Pointer), units, arguments, Ptr<byte>(line.Pointer), Ptr<byte>(word.Pointer))
+                    } else {
+                        count = CommandLine(Ptr<byte>(name.Pointer), units, arguments, Ptr<byte>(line.Pointer), Ptr<byte>(word.Pointer))
+                    }
+
+                    if count >= 0 {
+                        Utf8(line.Pointer, count, mut shown)
+                        if line.Pointer[count] != 0 {
+                            shown = "no NUL after the line"
+                        }
+                    }
+                }
+
+                if shown == expected {
+                    print("ok")
+                } else {
+                    print("got [{shown}]")
+                }
+            }
+
+            """ + string.Concat(lines.Select(l => $"Line({Kz(l.Program)}, [{string.Join(", ", l.Arguments.Select(Kz))}], {(l.Batch ? "true" : "false")}, {Kz(l.Line)})\n"));
+        var (code, output, error) = RanRaw(text.Replace("[], ", "List<string>(), ", StringComparison.Ordinal), "windows-command-line");
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(Enumerable.Repeat("ok", lines.Length), output);
+    }
+
+    [Fact]
+    public void On_windows_a_child_s_environment_is_a_block_sorted_by_name_without_case_whose_names_compare_with_case()
+    {
+        // S21 with Q2 of comment 7649853468 ("With case, as Linux"): the runtime of Windows's own `EnvironmentBlock`, run on this
+        // machine over a block laid out here in place of the program's own: a variable a member set or took away is named with case, so
+        // that `Path` stays beside a `path` set and `KZ` and `B` go; the entries are sorted by their names without case, as Rust 1.82's
+        // block of `EnvKey`s is, an entry's name read to the first `=` after its first unit (`=C:`), and of two names that differ in case
+        // alone the one a member set comes first, which a child that reads its variables without case reads (S21, assumed); the block
+        // ends in a NUL unit after the last entry's, and an empty one is two NUL units, as `make_envp` ends it
+        const string inherited = $"=C:={Drive}\\x\0Path=p\0B=2\0a=1\0KZ=old\0\0";
+        var text = ProcessTests.WindowsFunctions("void EnvironmentBlock(", "long Named(", "long WideAt(", "long UnitsOf(", "bool Utf8(") + WindowsCalls + $$"""
+            void Block(List<ushort> inherited, bool given, List<string> names, List<string> values, List<bool> sets) {
+                at = Filled(4096, 65)
+                scratch = Filled(4096, 65)
+                index = Filled(4096, 0)
+                mut shown = List<string>()
+                mut long u = 0
+                raw {
+                    mut ushort* block = null
+                    if given {
+                        block = inherited.Pointer
+                    }
+
+                    EnvironmentBlock(Ptr<byte>(at.Pointer), Ptr<byte>(scratch.Pointer), Ptr<byte>(index.Pointer), block, names, values, sets)
+                    while at.Pointer[u] != 0 {
+                        shown.Add(Wide(Ptr<byte>(at.Pointer + u)))
+                        u = u + UnitsOf(Ptr<byte>(at.Pointer + u)) + 1
+                    }
+                }
+
+                print("{shown} {at[int(u)]} {at[int(u) + 1]}")
+            }
+
+            laid = {{Units(inherited)}}
+            Block(laid, true, ["KZ", "path", "B", "Z"], ["new", "q", "", "z"], [true, true, false, true])
+            Block(laid, true, ["path", "KZ"], ["q", "new"], [true, true])
+            Block(laid, false, ["b", "A"], ["2", "1"], [true, true])
+            Block(laid, false, List<string>(), List<string>(), List<bool>())
+            Block(laid, true, ["=C:", "Path", "B", "a", "KZ"], ["", "", "", "", ""], [false, false, false, false, false])
+
+            """;
+        var (code, output, error) = RanRaw(text, "windows-environment-block");
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(
+            [$"[=C:={Drive}\\x, a=1, KZ=new, path=q, Path=p, Z=z] 0 65", $"[=C:={Drive}\\x, a=1, B=2, KZ=new, path=q, Path=p] 0 65", "[A=1, b=2] 0 65", "[] 0 0", "[] 0 0"],
+            output);
+    }
+
+    [Fact]
+    public void On_windows_a_program_named_without_a_separator_is_looked_for_as_rust_looks_for_it_and_not_in_the_working_directory()
+    {
+        // S21 with Q4 of comment 7649853468 ("As Rust, hardened"): the runtime of Windows's own `Resolved`, run on this machine over
+        // the directories and files of a machine of Windows laid out here: a name with no separator is looked for, `.exe` added where it
+        // holds no `.`, in the directories of the child's `PATH` where a member changed the environment, read with its name in any case,
+        // then in the directory of the program's file, the system's directory, the directory of Windows and the directories of the
+        // program's `PATH`, a part between quotes holding a `;`, an empty part passed over and a drive alone joined with no separator, as
+        // Rust 1.82's `resolve_exe` and `split_paths` look, never in the working directory; the first file found is the program, none
+        // is 1, `NotFound`; a name with a separator is the path, given `.exe` where the file with it is there and it does not end in
+        // `.exe` in any case; a name that ends in a separator is 2, `InvalidInput`
+        const string childPath = $"A=1\0Path={Drive}\\c1;{Drive}\\c2\0\0";
+        var text = ProcessTests.WindowsFunctions("long Resolved(", "bool SearchedIn(", "bool Candidate(", "long WideAt(", "long LowerUnit(", "long Ascii(",
+            "long UnitsOf(", "bool Utf8(") + WindowsCalls + $$"""
+            void Find(string name, bool changed, List<ushort> environment) {
+                units = Filled(256, 0)
+                path = Filled(32768, 0)
+                list = Filled(32768, 0)
+                room = Filled(128, 0)
+                mut long found = 0
+                mut string shown = ""
+                raw {
+                    long count = WideAt(Ptr<byte>(name.Pointer), long(name.Bytes.Count), Ptr<byte>(units.Pointer))
+                    found = Resolved(Ptr<byte>(units.Pointer), count, Ptr<byte>(path.Pointer), Ptr<byte>(list.Pointer), Ptr<byte>(environment.Pointer), changed, Ptr<byte>(room.Pointer))
+                    if found == 0 {
+                        shown = Wide(Ptr<byte>(path.Pointer))
+                    }
+                }
+
+                if found == 0 {
+                    print("{name}: found {shown}")
+                } else {
+                    print("{name}: {found}")
+                }
+            }
+
+            none = {{Units("\0\0")}}
+            Find("tool", true, {{Units(childPath)}})
+            Find("tool.v2", false, none)
+            Find("found", false, none)
+            Find("none", false, none)
+            Find("cmd", true, {{Units("A=1\0\0")}})
+            Find("own", true, {{Units("PATH=\0\0")}})
+            Find("dir\\x", false, none)
+            Find("dir/y", false, none)
+            Find("{{Drive}}\\tools\\Run.EXE", false, none)
+            Find("x\\", false, none)
+            Find("x/", false, none)
+
+            """;
+        var (code, output, error) = RanRaw(text, "windows-program-search");
+        Assert.Equal((0, ""), (code, error));
+        string[] system = [$@"look {Drive}\app\{{0}}", $@"look {Drive}\Windows\system32\{{0}}", $@"look {Drive}\Windows\{{0}}", "variable PATH", $@"look {Drive}\p1\{{0}}", $@"look {Drive}\p;2\{{0}}", $@"look {Drive}\p3\{{0}}", "look D:{0}"];
+        string[] Looks(string file, int count) => [.. system.Take(count).Select(l => string.Format(System.Globalization.CultureInfo.InvariantCulture, l, file))];
+        Assert.Equal(
+            [
+                $@"look {Drive}\c1\tool.exe", $@"look {Drive}\c2\tool.exe", .. Looks("tool.exe", 7), $@"tool: found {Drive}\p3\tool.exe",
+                .. Looks("tool.v2", 2), $@"tool.v2: found {Drive}\Windows\system32\tool.v2",
+                .. Looks("found.exe", 8), "found: found D:found.exe",
+                .. Looks("none.exe", 8), "none: 1",
+                .. Looks("cmd.exe", 2), $@"cmd: found {Drive}\Windows\system32\cmd.exe",
+                .. Looks("own.exe", 1), $@"own: found {Drive}\app\own.exe",
+                @"look dir\x.exe", @"dir\x: found dir\x.exe",
+                "look dir/y.exe", "dir/y: found dir/y",
+                $@"{Drive}\tools\Run.EXE: found {Drive}\tools\Run.EXE",
+                @"x\: 2", "x/: 2",
+            ],
+            output);
+    }
+
+    [Fact]
+    public void On_windows_a_script_of_cmd_ends_in_bat_or_cmd_in_any_case_and_an_exit_code_is_its_32_bits_as_an_int_with_no_signal()
+    {
+        // S21 with Q4 of comment 7649853468: a path is a script of `cmd` where it ends in `.bat` or `.cmd` in any case, as Rust 1.82's
+        // `has_bat_extension` reads it; and S18 with Q1 ("Windows' own status"): the code `GetExitCodeProcess` gives is the status's
+        // code, its 32 bits read as an `int`, an exception's code negative, with no signal, and a success only at 0
+        var text = ProcessTests.WindowsFunctions("bool Batch(", "long LowerUnit(", "ExitStatus ExitOf(", "long WideAt(", "long UnitsOf(", "bool Utf8(") + WindowsCalls + """
+            void Script(string path) {
+                units = Filled(256, 0)
+                mut bool script = false
+                raw {
+                    script = Batch(Ptr<byte>(units.Pointer), WideAt(Ptr<byte>(path.Pointer), long(path.Bytes.Count), Ptr<byte>(units.Pointer)))
+                }
+
+                print("{path} {script}")
+            }
+
+            for path in ["x.bat", "X.CMD", "dir\\y.Bat", ".bat", "x.bat.exe", "bat", "x.bat ", "xcmd"] {
+                Script(path)
+            }
+
+            void Status(long code) {
+                status = ExitOf(code)
+                print("{status.Code} {status.Signal} {status.Success}")
+            }
+
+            Status(0)
+            Status(3)
+            Status(259)
+            Status(3221225477)
+            Status(4294967295)
+
+            """;
+        var (code, output, error) = RanRaw(text, "windows-script-status");
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(
+            ["x.bat true", "X.CMD true", "dir\\y.Bat true", ".bat true", "x.bat.exe false", "bat false", "x.bat  false", "xcmd false",
+                "0 null true", "3 null false", "259 null false", "-1073741819 null false", "-1 null false"],
+            output);
     }
 
     [Theory]

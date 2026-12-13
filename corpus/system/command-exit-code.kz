@@ -5,6 +5,7 @@
 // | false
 // | out
 // | err
+// system: linux
 // rules: S18
 
 void | InvalidUtf8 Show(ExitError e) {

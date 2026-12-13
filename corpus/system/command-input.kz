@@ -2,6 +2,7 @@
 // | hi
 // | 2
 // | 1048576
+// system: linux
 // rules: S19
 
 void | IoError | ExitError | InvalidUtf8 Run() {

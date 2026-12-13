@@ -9,9 +9,6 @@ public sealed partial class Emitter
 {
     // ---- running a program (S17 to S21) ----------------------------------------------------------------
 
-    /// <summary>What a build for Windows says <c>not supported</c> with at a call on a command (S11, S17 to S21).</summary>
-    internal const string CommandNotOnWindows = "running a program, `Command`, which the runtime of Windows does not give (S11, S17 to S21)";
-
     /// <summary>Whether the data type is <c>ExitError</c>, which no file can declare beside the one every file sees (S18, V9).</summary>
     private static bool IsExitError(KurzType type) => type is DataType { Symbol.Name: "ExitError" };
 
@@ -22,15 +19,11 @@ public sealed partial class Emitter
     /// builds into one block, or a command a variable holds counted once more, so that the first <c>Add</c> copies it and the variable
     /// keeps its command (M3; section 12, the owner, 2026-11-01, P1, "Chain, each step a new value"). S18, S21: <c>Output()</c> and
     /// <c>Status()</c> are the runtime's <c>CommandOutput</c> and <c>CommandStatus</c> of the target, which start the child, wait for its
-    /// end and give the call's union. Each call is <c>not supported</c> in a build for Windows (S11).
+    /// end and give the call's union, in a build for Windows as in one for Linux (section 12, the owner, 2026-12-12, issue 775, comment
+    /// 7649853468, Q5, "Same kinds, Windows code").
     /// </summary>
     private string EmitCommandCall(CallExpression c, CallInfo info)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(c.Line, CommandNotOnWindows);
-        }
-
         var m = (MemberAccess)c.Callee;
         if (info.Kind == CallKind.CommandNew)
         {
@@ -72,7 +65,8 @@ public sealed partial class Emitter
     /// <summary>
     /// S19: the offset of the state the runtime reads and writes: the child's number, 4 bytes; whether it was waited for, 0 not, 1 yes and
     /// 2 at a bound that passed, 4 bytes; the deadline of its bound on the monotonic clock, -1 where it has none, 8 bytes; and the status
-    /// <c>waitpid</c> gave, 4 bytes.
+    /// <c>waitpid</c> gave, 4 bytes, in a build for Windows the code <c>GetExitCodeProcess</c> gave, then the low 32 bits of the handle
+    /// of the child's process, 4 bytes, sign-extended back where it is used, as a <c>File</c>'s descriptor holds a handle.
     /// </summary>
     private const int ChildPid = 48;
 
@@ -126,6 +120,11 @@ public sealed partial class Emitter
         fn.Emit($"store i32 0, ptr {HandleField(child, ChildPid + 4)}"); // not waited for
         fn.Emit($"store i64 {fn.Value($"load i64, ptr {HandleField(spawned, 24)}")}, ptr {HandleField(child, ChildPid + 8)}");
         fn.Emit($"store i32 0, ptr {HandleField(child, ChildPid + 16)}");
+        if (target == Target.Windows)
+        {
+            fn.Emit($"store i32 {fn.Value($"load i32, ptr {HandleField(spawned, 20)}")}, ptr {HandleField(child, ChildPid + 20)}"); // the process's handle
+        }
+
         fn.Emit($"store {Ir(union)} {MakeUnion(union, Types.ChildProcess, child)}, ptr {slot}");
         fn.Branch(done);
 
@@ -158,16 +157,10 @@ public sealed partial class Emitter
     /// the child ended, a lock another holder holds is tried once more at the wake after that end and then no more, and that pipe is
     /// left to its holder (the owner, 2026-11-12, issue 174, comment 6825493833, "Child's end decides"; the last try is S19's assumed
     /// reading). The call is in flight on each pipe's <c>File</c> from before the
-    /// runtime's call until after its lock is let go of (<see cref="Pipe"/>, <see cref="Leave"/>). Each call is
-    /// <c>not supported</c> in a build for Windows (S11), where no child exists.
+    /// runtime's call until after its lock is let go of (<see cref="Pipe"/>, <see cref="Leave"/>).
     /// </summary>
     private string EmitChildCall(CallExpression c, CallInfo info)
     {
-        if (target != Target.Linux)
-        {
-            throw Unsupported(c.Line, CommandNotOnWindows);
-        }
-
         var child = EmitExpression(((MemberAccess)c.Callee).Target);
         var union = Ir(Sub(info.Result));
         var program = fn.Value($"load %kz.str, ptr {HandleField(child, ChildProgram)}");
@@ -365,7 +358,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// S19: one value less holds the child's block; the last lets go of its three handles, each of which closes its pipe at its own last
-    /// holder (S5), and of its program, and frees the block, with neither a wait nor a kill, so that a child let go of runs on (S19).
+    /// holder (S5), and of its program, and frees the block, with neither a wait nor a kill, so that a child let go of runs on (S19); in a
+    /// build for Windows it closes the handle of the child's process too (the runtime's <c>ChildClosed</c>).
     /// </summary>
     private string ReleaseChild() => Helper("release.ChildProcess", "void", ["ptr"], () =>
     {
@@ -388,6 +382,11 @@ public sealed partial class Emitter
         }
 
         Release(fn.Value($"load %kz.str, ptr {HandleField("%a0", ChildProgram)}"), Types.String);
+        if (target == Target.Windows)
+        {
+            fn.Emit($"call void {SysFunction("ChildClosed")}(ptr {HandleField("%a0", ChildPid)})");
+        }
+
         fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {ChildSize})");
         fn.Return(null);
         fn.Block(held);
@@ -475,7 +474,7 @@ public sealed partial class Emitter
             value = Unwrap(((MemberAccess)c.Callee).Target);
         }
 
-        if (target != Target.Linux || chain.Count == 0 || value is not NameExpression n || !ReferenceEquals(Model.VariableOf(n), variable))
+        if (chain.Count == 0 || value is not NameExpression n || !ReferenceEquals(Model.VariableOf(n), variable))
         {
             return false;
         }

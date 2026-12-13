@@ -2,6 +2,7 @@
 // | tick
 // | read x
 // | done
+// system: linux
 // threads: 1
 // rules: S10
 

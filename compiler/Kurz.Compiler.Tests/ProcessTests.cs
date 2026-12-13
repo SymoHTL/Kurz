@@ -170,7 +170,7 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// to the line that closes it, so that a program of this machine runs their code over the system's data laid out by the program in
     /// place of the calls of Windows, which the program declares as functions of its own.
     /// </summary>
-    private static string WindowsFunctions(params string[] heads)
+    internal static string WindowsFunctions(params string[] heads)
     {
         var lines = File.ReadAllText(Path.Combine(CorpusTests.Root, "runtime", "windows", "windows.kz")).ReplaceLineEndings("\n").Split('\n');
         return string.Concat(heads.Select(head =>

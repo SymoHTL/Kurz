@@ -3,6 +3,7 @@
 // | CalleeCrashed
 // | done
 // | 0
+// system: linux
 // threads: 1
 // rules: S10, S18, U20
 

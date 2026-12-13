@@ -1,5 +1,6 @@
-// expect: throws call-timeout at 16
+// expect: throws call-timeout at 17
 // | opening
+// system: linux
 // rules: S10
 
 // the opening of a FIFO that no writer opens waits on the pool of threads for blocking calls with no bound of its own; in sequential

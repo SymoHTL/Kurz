@@ -1,0 +1,20 @@
+// expect: output
+// | a-b
+// | 0
+// | 0
+// system: windows
+// rules: S18
+
+void | IoError | ExitError | InvalidUtf8 Show() {
+    out = Command.New("cmd").Args(["/c", "echo", "a-b"]).Output()
+    text = string.FromUtf8(out.Stdout)
+    print(text.Trim())
+    print(out.Status.Code)
+    print(out.Stderr.Count)
+}
+
+Show() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+    InvalidUtf8 e => print(e)
+}
