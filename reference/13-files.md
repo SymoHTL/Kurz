@@ -5022,7 +5022,9 @@ reaches `Stdin` as UTF-8 whatever the console's code page; a Ctrl-Z ends what a 
 one typed alone ends the input, as Rust reads a console *(decided, §12: the owner, 2026-12-12,
 comment 7650080158, "UTF-8, as Rust")*. Typed text that holds a surrogate that is not one of a pair
 is an `IoError` `InvalidData` with the number 0, and a read the console ends at Ctrl-C with no text
-is made again, as Rust's *(assumed, §12)*. The end of a pipe whose writer closed it,
+is made again, as Rust's, and a read of a console whose `count` is 1 to 3 bytes, which no read of
+`Stdin` asks of the runtime, is refused with `ERROR_INVALID_PARAMETER`, where Rust keeps the rest of
+a code point for the read after it *(assumed, §12)*. The end of a pipe whose writer closed it,
 `ERROR_BROKEN_PIPE` (109) and `ERROR_NO_DATA` (232), and a handle that is not open,
 `ERROR_INVALID_HANDLE` (6), which Rust's `handle_ebadf` reads as the end there, are the end of the
 input, as error 9 is on Linux, and a console's line mode is not specified *(decided, §12: the owner,
