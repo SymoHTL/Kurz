@@ -282,6 +282,20 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 }
                 """,
         };
+        if (Builder.HostTarget == Target.Windows && fd != 0)
+        {
+            // A1, A17 on Windows: nothing opens a standard handle again, and a file the program opens takes a handle of its own, never
+            // standard output's or error's, so the line goes where its stream goes and the file stays empty; a standard handle the caller
+            // closes is a redirection of the shell of Linux, and the run with it is Linux's alone
+            var built = Compile(text, toolchain.Runtime);
+            Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+            var (code, output, error) = Toolchain.Run(toolchain.Build(built.Program, name + "-control"));
+            Assert.Equal(0, code);
+            Assert.Equal(fd == 1 ? ["a line"] : ["0"], output);
+            Assert.Equal(fd == 1 ? "0\n" : "a line\n", error);
+            return;
+        }
+
         if (Ran(text, name, "", redirect) is { } closed)
         {
             switch (fd)
