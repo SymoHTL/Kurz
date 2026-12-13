@@ -1234,8 +1234,9 @@ loops (§6, the owner, 2026-12-08, issue 39, comment 7524666027, Q-b, "Through a
 thread too no statement of such a block is dropped by the caller's deadline, and the caller gets `call-timeout` at its wait (U38;
 §6, the owner, 2026-12-11, issue 39, comment 7618949822, "Fix: actor untouched (Recommended)"), where the reply has no answer
 when the caller reads its deadline, a reply that has its answer then keeping it (U36) *(assumed in §6: the caller reads its
-deadline at the turn of the scheduler that fired the timer of its reply, a result set after that turn raising `call-timeout`
-and one set before it kept, the build's)*.
+deadline at the turn of the scheduler that fires the timer of its reply, a turn firing its timers before it runs any message,
+a result set after that firing, by a message of the same turn among them, raising `call-timeout` and one set before it
+kept, the build's)*.
 In the child of a `fork` the signal of the kernel's timer is 40, a real-time signal, a flag's block of 64
 bytes is one layout in the parent and in the child, which keeps the child's timer with the flag, and the
 timer runs by a clock that `advance` does not move (§6, the owner,
