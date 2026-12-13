@@ -15,7 +15,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// X15: <c>TextBuilder()</c>, a builder with no block, as an empty list has none (M9), and <c>TextBuilder(capacity)</c>, a block with
-    /// room for that many bytes, as Rust's <c>String::with_capacity</c>; a capacity of 0 or below takes no block.
+    /// room for that many bytes, as Rust's <c>String::with_capacity</c>; a capacity of 0 takes no block, and a negative one raises
+    /// <c>index-out-of-range</c> at the line of the call, as a read of a negative count does (S3) (assumed: the default of the question of comment 7664241306).
     /// </summary>
     private string EmitTextBuilderNew(CallExpression c, CallInfo info)
     {
@@ -25,6 +26,12 @@ public sealed partial class Emitter
         }
 
         var capacity = Arguments(c, info, _ => Types.Int, _ => false, _ => null, cConvention: false, owned: false).Single()["i32 ".Length..];
+        var room = fn.Label("capacity");
+        var negative = fn.Label("no.capacity");
+        fn.CondBranch(fn.Value($"icmp sge i32 {capacity}, 0"), room, negative);
+        fn.Block(negative);
+        Raise(ErrorIds.IndexOutOfRange, c.Line);
+        fn.Block(room);
         var made = Helper("builder.new", "ptr", ["i32"], () =>
         {
             var some = fn.Label("some");

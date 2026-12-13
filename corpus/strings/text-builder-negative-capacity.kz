@@ -1,0 +1,9 @@
+// expect: throws index-out-of-range at 8
+// | 0
+// rules: X15
+
+n = 0
+tb = TextBuilder(n)
+print(tb.Bytes.Count)
+less = TextBuilder(n - 1)
+print(less.Bytes.Count)

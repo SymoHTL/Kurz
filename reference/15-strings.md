@@ -1578,7 +1578,9 @@ string's `Replace` (X5) and replaces each occurrence from the left, none overlap
 `tb.Clear()` empties the builder and keeps its room; `tb.ToString(startIndex, length)` gives what
 `Substring` gives of its text (X2); and `TextBuilder(capacity)` makes a builder with room for `capacity`
 bytes, a capacity of 0 taking no block, as `TextBuilder()` takes none *(assumed, §12: the line feed, the
-members' parameters, C#'s names, and the room)*. A position counts bytes (X2): one outside the text, a
+members' parameters, C#'s names, and the room)*; a negative capacity raises `index-out-of-range` at the
+line of the call, as a read of a negative count does (S3) *(assumed, §12: the default of the question of
+comment 7664241306)*. A position counts bytes (X2): one outside the text, a
 negative position or length among them, raises `index-out-of-range`, and one inside a code point
 `not-char-boundary`, with X10's line, as `Substring` does, before the builder is copied or grows
 *(assumed, §12: by X2, said with the round's answers)*. A member's arguments are made in the order
@@ -1756,4 +1758,13 @@ tb.Remove(0, 1)
 print(tb.ToString())
 tb.Remove(0, 1)
 print(tb.ToString())
+```
+
+Case: [strings/text-builder-negative-capacity.kz](../corpus/strings/text-builder-negative-capacity.kz)
+```kurz
+n = 0
+tb = TextBuilder(n)
+print(tb.Bytes.Count)
+less = TextBuilder(n - 1)
+print(less.Bytes.Count)
 ```
