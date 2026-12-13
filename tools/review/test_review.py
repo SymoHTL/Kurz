@@ -555,12 +555,20 @@ def suite(case):
     kept = attempt(lambda: rv.parse_result(json.dumps(wrapped), 0, {"a.md"})[0][0])
     case("answer: what the model wrote is made public text before it is kept",
          isinstance(kept, dict) and kept["title"] == "written in [withheld: drive-path]" and kept["body"] == "first line\nthe login is [withheld: email]", kept)
-    # an address of a documentation domain is no shape, and its cut after ".co" is one (issue 797)
+    # an address of a documentation domain is no shape, and its cut after ".co" is one (issue 797): the title is made public
+    # again after its cut
     address = "owner" + "@" + "example.com"
     wrapped["structured_output"]["findings"][0].update(title="t" * (rv.TITLE_CHARS - len(address)) + " " + address, body="b")  # edited: the real title is short
     cut_title = attempt(lambda: rv.parse_result(json.dumps(wrapped), 0, {"a.md"})[0][0]["title"])
-    case("answer: a title is cut before it is made public, so that its cut ends in no shape the whole title did not hold (issue 797)",
+    case("answer: a title is made public again after its cut, so that its cut ends in no shape the whole title did not hold (issue 797)",
          isinstance(cut_title, str) and rv.held(cut_title) == [] and cut_title.endswith(" [withheld: email]") and rv.held(address) == [], cut_title)
+    # a credential the cut ends inside is withheld whole: the title is made public before its cut too (the round of pull
+    # request 804)
+    secret = "ghp_" + "a" * 36
+    wrapped["structured_output"]["findings"][0].update(title="t" * (rv.TITLE_CHARS - 10) + " " + secret, body="b")  # edited: the real title is short
+    cut_secret = attempt(lambda: rv.parse_result(json.dumps(wrapped), 0, {"a.md"})[0][0]["title"])
+    case("answer: a title is made public whole before its cut, so that a credential the cut ends inside is withheld whole (the round of pull request 804)",
+         isinstance(cut_secret, str) and "ghp_" not in cut_secret and rv.held(cut_secret) == [] and rv.held(secret) != [], cut_secret)
 
     # --- what may be posted or printed
     shown = rv.public(f"first line\nsee {DRIVE} for more\nlast line")
