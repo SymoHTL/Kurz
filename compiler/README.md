@@ -2469,7 +2469,10 @@ as Rust's `std_detect` reads them; the test holds the bits of the class and of e
 from. The branch a constant test skips is not compiled, and code that a test of a class under `Arm`
 guards is never reached. The rest of a block from a statement that a test guards for classes the
 function being compiled lacks, and the right side of `&&` or `||` that such a test guards, are
-compiled as a function of their own, `f.main.guarded.3.1` for line 3 of the top level, with LLVM's
+compiled as a function of their own, `f.main.guarded.3.1` for line 3 of the top level (a side of a
+conditional that such a test guards too, at the line of its statement, and in the code of `std/` at the
+line of the program's statement whose call reached that code, which the queue of functions to emit
+carries with each function, T40), with LLVM's
 `target-features` of those classes and every class they derive from after the features clang's driver
 passes for the CPU, since a function's features take the place of the driver's; it takes the variables
 of the function it stands in by their address, and returns how it left: fell through, returned with

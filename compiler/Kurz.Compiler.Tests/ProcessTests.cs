@@ -681,10 +681,10 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_build_for_windows_takes_the_exit_code(string text)
     {
         // S23, F17: a build for Windows, made on any machine, emits both forms (the owner, 2026-11-11, "Build it for Windows"); the
-        // control is a run of a program, `Command`, which it still says `not supported` to, at its line (S11, S17)
+        // control is what the emitter lays out on no target, `s.Chars` as a list, which it says `not supported` to, at its line (T15)
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
-        var refused = Compile("Command.New(\"true\").Status() else {\n    IoError e => print(e)\n    ExitError e => print(e)\n}\n" + text, Builder.CheckRuntime(Target.Windows));
+        var refused = Compile("print(\"ab\".Chars.Count)\n" + text, Builder.CheckRuntime(Target.Windows));
         Assert.Null(refused.Program);
         var diagnostic = Assert.Single(refused.Diagnostics.Items);
         Assert.Equal((DiagnosticKind.NotSupported, 1), (diagnostic.Kind, diagnostic.Line));

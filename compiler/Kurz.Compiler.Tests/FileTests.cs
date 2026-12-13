@@ -3024,8 +3024,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // at least the 72 cases of sockets
         var windows = Builder.CheckRuntime(Target.Windows);
         var linux = Builder.CheckRuntime(Target.Linux);
-        var refused = new List<string>();
-        var messages = new List<string>();
+        var refused = new List<string>(); // each case with what the build for Windows said
         var files = 0;
         var sockets = 0;
         foreach (var relativePath in CorpusTests.CaseFiles())
@@ -3042,8 +3041,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             {
                 if (Builder.Compile(source, header.Grants, linux, testBuild: header.Build != Kurz.Compiler.Corpus.BuildKind.Release, tests: header.Tests, ordered: header.OneThread).Program is not null)
                 {
-                    refused.Add(relativePath);
-                    messages.AddRange(compilation.Diagnostics.Items.Select(d => d.Message));
+                    refused.Add($"{relativePath}: {string.Join("; ", compilation.Diagnostics.Items.Select(d => d.Message))}");
                 }
             }
             else if (compilation.Program?.Ir is { } ir)
