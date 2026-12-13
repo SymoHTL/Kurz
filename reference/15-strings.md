@@ -1598,6 +1598,36 @@ a string, or a growth or the room of `TextBuilder(capacity)` that the system ref
 with `allocation-failed`, as a list's growth does (M9) *(assumed, §12)*; no case holds it, since a case cannot make memory run out (the row of
 `allocation-failed` in the table of errors).
 
+The set of members is C#'s that mean something for a builder of UTF-8 (§12, the owner, 2026-12-13, issue
+39, comment 7674963409, "Add the useful C# members", against the eight members alone and against the same
+with `Length`). `tb.Append(value, repeatCount)` writes the `char` `repeatCount` times;
+`tb.AppendJoin(separator, values)` writes what `string.Join` gives of the same arguments, a `string` or a
+`char` separator and a list, with its errors (X6); `tb.Insert(index, value, count)` writes the `string`
+`count` times at the byte `index`; `tb.Replace(oldValue, newValue, startIndex, count)` and
+`tb.Replace(oldChar, newChar, startIndex, count)` write the new value in place of each occurrence of the
+old one that stands whole within the `count` bytes from `startIndex`, a part read as `Substring` reads it
+(X2), and leave one that crosses the end of the part as it stands, an empty old value changing nothing,
+as in X5; `TextBuilder(value)` makes a builder that holds the text, with the room of the text's block;
+`tb.Capacity` is an `int`, the count of bytes the builder's block has room for, 0
+with no block, and `tb.Capacity = n` gives the block room for exactly `n` bytes, a room under the count of
+its bytes raising `index-out-of-range`, as C#'s setter refuses one under its `Length`; and
+`tb.EnsureCapacity(capacity)` sets `Capacity` to `capacity` where it is less and gives `Capacity` after
+it. A negative `repeatCount`, `count` or `capacity` raises `index-out-of-range` before the builder is
+copied or grows, and the line under the error line names it with C#'s name of the parameter,
+`repeatCount -1 is negative`, and `capacity` for the setter, as a negative capacity of
+`TextBuilder(capacity)` does; `Insert(index, value, count)` reads its count before its position, as C#'s
+does *(assumed, §12: C#'s names and parameters, of `Replace` with a start and a count C#'s two forms
+alone, the occurrence that crosses the end of the part and the order of `Insert`'s reads as C#'s, checked
+2026-12-13 on .NET 10, an empty old value as in X5 where C#'s throws, a negative count read as a negative
+capacity is, `capacity` where C#'s setter names `value`, an exact room, the room of a text's block where
+C#'s takes at least 16, and `Capacity` set through a path from a `mut` variable or parameter, as a field
+of a data value is set (M4), and through a field of an instance `not supported`, as an assignment into a
+value held there is (K2), a limit of the build)*. `AppendFormat` stays out, the holes of
+an interpolation giving its formats (A4), and so do `CopyTo`, `MaxCapacity` and `Length` (§12, the same
+comment). Where UTF-8 differs from C#'s UTF-16, a position, a count and a capacity count bytes, a `char`
+writes the one to four bytes of its code point for each of its copies, and a part whose start or end
+falls inside a code point is `not-char-boundary` (X2).
+
 A builder has no index: `tb[i]` is `string-index`, as a string's index is (T15),
 `tb.Bytes[i]` reads a byte, `tb.Chars` walks its characters (T16), and the count of its bytes is
 `tb.Bytes.Count` (§12, answer 5); it has no `Length` (§12, the owner, 2026-12-13, issue 39, comment
@@ -1842,4 +1872,168 @@ print(tb.Bytes.Count)
 // the line under the error line names the capacity: `capacity -1 is negative`
 less = TextBuilder(n - 1)
 print(less.Bytes.Count)
+```
+
+Case: [strings/text-builder-append-repeat.kz](../corpus/strings/text-builder-append-repeat.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("a")
+// a character written a number of times, as C#'s `Append(char, int)`
+tb.Append('-', 3)
+print(tb)
+print(tb.Bytes.Count)
+// `ä` is two bytes: each copy writes both
+tb.Append('ä', 2)
+print(tb)
+print(tb.Bytes.Count)
+// a count of 0 writes nothing
+tb.Append('x', 0)
+print(tb)
+```
+
+Case: [strings/text-builder-append-repeat-negative.kz](../corpus/strings/text-builder-append-repeat-negative.kz)
+```kurz
+n = 0
+mut tb = TextBuilder()
+tb.Append('a', n + 1)
+print(tb)
+// a negative count is read as a negative capacity is: the line under the error line names it, `repeatCount -1 is negative`
+tb.Append('b', n - 1)
+print(tb)
+```
+
+Case: [strings/text-builder-append-join.kz](../corpus/strings/text-builder-append-join.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append('<')
+// the texts of the items with the separator between two of them, as `string.Join` writes them
+tb.AppendJoin(", ", [1, 2, 3])
+tb.Append('>')
+print(tb)
+mut paths = TextBuilder()
+paths.AppendJoin('/', ["a", "b"])
+print(paths)
+// an empty list writes nothing
+mut none = TextBuilder()
+none.AppendJoin(", ", List<int>())
+print(none.Bytes.Count)
+```
+
+Case: [strings/text-builder-insert-repeat.kz](../corpus/strings/text-builder-insert-repeat.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("ab")
+// the text written a number of times at a byte, as C#'s `Insert(int, string, int)`
+tb.Insert(1, "<>", 3)
+print(tb)
+// a count of 0 writes nothing
+tb.Insert(0, "x", 0)
+print(tb)
+// `ä` is two bytes, so the end of the text is at byte 10
+tb.Append('ä')
+tb.Insert(10, "!", 2)
+print(tb)
+```
+
+Case: [strings/text-builder-insert-repeat-negative.kz](../corpus/strings/text-builder-insert-repeat-negative.kz)
+```kurz
+n = 0
+mut tb = TextBuilder()
+tb.Insert(0, "ab", n + 1)
+print(tb)
+// a negative count is read as a negative capacity is: the line under the error line names it, `count -1 is negative`
+tb.Insert(0, "c", n - 1)
+print(tb)
+```
+
+Case: [strings/text-builder-replace-range.kz](../corpus/strings/text-builder-replace-range.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("aXbXcXd")
+// within the 4 bytes from byte 0 alone, as C#'s `Replace` with a start and a count
+tb.Replace("X", "_", 0, 4)
+print(tb)
+// an occurrence that starts in the part and ends past it stays
+tb.Replace("cX", "!", 3, 2)
+print(tb)
+tb.Replace("cX", "!", 4, 2)
+print(tb)
+// a `char` by a `char`
+tb.Replace('_', '-', 0, 2)
+print(tb)
+// `ä` is two bytes: the part from byte 2 is `X` alone
+mut text = TextBuilder()
+text.Append("äXäX")
+text.Replace('X', 'y', 2, 1)
+print(text)
+```
+
+Case: [strings/text-builder-replace-range-inside-char.kz](../corpus/strings/text-builder-replace-range-inside-char.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("hä")
+print(tb)
+// the part starts at byte 2, inside `ä`: the position is read as `Substring` reads it
+tb.Replace("a", "b", 2, 1)
+print(tb)
+```
+
+Case: [strings/text-builder-of-text.kz](../corpus/strings/text-builder-of-text.kz)
+```kurz
+// a builder that starts with the text, as C#'s `StringBuilder(string)`
+mut tb = TextBuilder("hello")
+print(tb)
+s = tb.ToString()
+// it holds the text as a value: the builder's write leaves the text as it was
+mut more = TextBuilder(s)
+more.Append('!')
+print(more)
+print(s)
+print(TextBuilder("").Bytes.Count)
+```
+
+Case: [strings/text-builder-capacity.kz](../corpus/strings/text-builder-capacity.kz)
+```kurz
+data Note(TextBuilder Body)
+
+// no block, no room
+mut tb = TextBuilder()
+print(tb.Capacity)
+tb.Capacity = 16
+print(tb.Capacity)
+tb.Append("abc")
+// `EnsureCapacity` gives the room after it: 16 holds 10 bytes, and 50 grows it
+print(tb.EnsureCapacity(10))
+print(tb.EnsureCapacity(50))
+// the room set to the count of its bytes, the text kept
+tb.Capacity = 3
+print(tb.Capacity)
+print(tb)
+mut none = TextBuilder(8)
+none.Capacity = 0
+print(none.Capacity)
+// a builder in a field of a data value is set through the path, as the field is
+mut note = Note(TextBuilder())
+note.Body.Capacity = 4
+print(note.Body.Capacity)
+```
+
+Case: [strings/text-builder-capacity-under-count.kz](../corpus/strings/text-builder-capacity-under-count.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("abc")
+tb.Capacity = 3
+print(tb.Capacity)
+// a room under the count of its bytes, as C#'s setter refuses one under its `Length`
+tb.Capacity = 2
+print(tb.Capacity)
+```
+
+Case: [strings/text-builder-ensure-capacity-negative.kz](../corpus/strings/text-builder-ensure-capacity-negative.kz)
+```kurz
+n = 0
+mut tb = TextBuilder()
+print(tb.EnsureCapacity(n + 4))
+// the line under the error line names the capacity: `capacity -1 is negative`
+print(tb.EnsureCapacity(n - 1))
 ```

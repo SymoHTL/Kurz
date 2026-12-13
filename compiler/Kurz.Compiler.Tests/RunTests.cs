@@ -512,11 +512,15 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// <summary>
     /// X15: the cases of a <c>TextBuilder</c> of a negative capacity, each with the line under its <c>index-out-of-range</c> line that
     /// names the capacity, as X10's line names a position (section 12, the owner, 2026-12-13, issue 766, comment 7671177573, TB1b, "Plus
-    /// a capacity line"; assumed: the words of the line).
+    /// a capacity line"; assumed: the words of the line), and of a negative count of a member of issue 39, comment 7674963409, read as
+    /// a negative capacity is, with the name C# gives the parameter (assumed: the reading and the name).
     /// </summary>
     private static readonly Dictionary<string, string> CapacityLines = new(StringComparer.Ordinal)
     {
         ["strings/text-builder-negative-capacity.kz"] = "capacity -1 is negative",
+        ["strings/text-builder-append-repeat-negative.kz"] = "repeatCount -1 is negative",
+        ["strings/text-builder-insert-repeat-negative.kz"] = "count -1 is negative",
+        ["strings/text-builder-ensure-capacity-negative.kz"] = "capacity -1 is negative",
     };
 
     /// <summary>U63, U64: a case whose <c>deadlock</c> names its loop below its error line, by its <c>rules:</c> line. A case of U64
