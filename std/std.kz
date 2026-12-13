@@ -1548,6 +1548,88 @@ pub void BytesAdded(byte* block, long count) {
     }
 }
 
+// The count of the bytes a block of a builder has room for, its `Capacity` (X15); 0 for a builder without a block.
+pub int ListRoom(byte* block) {
+    mut int room = 0
+    raw {
+        if block != null {
+            room = *Ptr<int>(block + 12)
+        }
+    }
+
+    return room
+}
+
+// For a builder's `Capacity = room` and its `EnsureCapacity` (X15), as C#'s setter of `Capacity` sets it: the block of its bytes with
+// room for `room` bytes, no fewer than it holds. The block itself where its room is `room`, whether other values hold it or not;
+// else, for a room of 0, null, as an empty list takes no block; else a new block, held by one value, with a copy of the bytes. The
+// block it does not give is freed where no other value holds it, else held by one value less (M3), never freed here. A block the
+// system refuses gives null with `asked` set to the bytes asked for, the old block then left as it was.
+pub byte* BytesRoom(byte* block, long room, mut long asked) {
+    mut long count = 0
+    mut long had = 0
+    mut bool shared = false
+    raw {
+        if block != null {
+            count = long(*Ptr<int>(block + 8))
+            had = long(*Ptr<int>(block + 12))
+            shared = *Ptr<long>(block) != 1
+        }
+    }
+
+    if room == had {
+        return block
+    }
+
+    mut byte* p = null
+    if room > 0 {
+        long bytes = 16 + room
+        raw {
+            p = Allocate(bytes)
+            if p == null {
+                asked = bytes
+            } else {
+                *Ptr<long>(p) = 1
+                *Ptr<int>(p + 8) = int(count)
+                *Ptr<int>(p + 12) = int(room)
+                if count > 0 {
+                    Copy(p + 16, block + 16, count)
+                }
+            }
+        }
+
+        if p == null {
+            return null
+        }
+    }
+
+    if block != null && shared {
+        raw {
+            if *Ptr<long>(block) > 0 {
+                *Ptr<long>(block) = *Ptr<long>(block) - 1
+            }
+        }
+    } else if block != null {
+        ListFree(block, 1)
+    }
+
+    return p
+}
+
+// The `m` bytes at `bytes` written `count` times from `to`, for a builder's `Append(value, repeatCount)` and `Insert(index,
+// value, count)` (X15).
+pub void CopyRepeated(byte* to, byte* bytes, long m, long count) {
+    raw {
+        mut long at = 0
+        mut long i = 0
+        while i < count {
+            Copy(to + at, bytes, m)
+            at = at + m
+            i = i + 1
+        }
+    }
+}
+
 // The count of the list's items set to 0 and its room kept, for `Clear` (M9) on a list no other value
 // holds, whose items' own blocks the caller let go of; nothing for a list without a block.
 pub void ListClear(byte* block) {
@@ -2865,6 +2947,58 @@ pub byte* Replace(byte* bytes, long n, byte* old, long m, byte* replacement, lon
     }
 
     StringTakeOver(text, size)
+    made = size
+    return text
+}
+
+// A builder's `Replace(old, replacement, startIndex, count)` (X15): the bytes of a new string's block, the `n` bytes at `bytes` with
+// the `k` bytes at `replacement` in place of each `m` bytes at `old` that stands whole within the `count` bytes from `start`, found
+// from the left, none overlapping the one before, as C#'s `StringBuilder.Replace` with a start and a count changes them, with their
+// count in `made`; `made`, `asked` and null as `Replace` gives them for the whole.
+pub byte* ReplaceWithin(byte* bytes, long n, long start, long count, byte* old, long m, byte* replacement, long k, mut long made, mut long asked) {
+    mut byte* from = null
+    raw {
+        from = bytes + start
+    }
+
+    byte* part = Replace(from, count, old, m, replacement, k, mut made, mut asked)
+    if made < 0 {
+        return null
+    }
+
+    long rest = n - start - count
+    long size = start + made + rest
+    mut byte* text = null
+    if size > 2147483647 {
+        asked = size
+    } else if size > 0 {
+        text = StringBlock(size)
+        if text == null {
+            asked = 16 + size
+        }
+    }
+
+    if text != null {
+        raw {
+            Copy(text, bytes, start)
+            Copy(text + start, part, made)
+            Copy(text + start + made, bytes + start + count, rest)
+        }
+    }
+
+    if part != null && StringRelease(part) {
+        StringFree(part)
+    }
+
+    if asked != 0 {
+        made = -1
+        return null
+    }
+
+    if text != null {
+        StringTakeOver(text, size)
+    }
+
     made = size
     return text
 }

@@ -6462,6 +6462,59 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         Ran(BuildAndRun(BuilderBorrows, fenced, "builder-borrows-fenced"), 0, ["abab", "aababbab", "aababbab", "ababbab!", "xyzbxyzbbxyzb!", "c", "cde", "3", "de", "ähä", "häähä", "häähä", "15", "60", "hhä"], "");
 
+        // X15: the members of issue 39, comment 7674963409, on a block other values hold. A text held across `Append(value, repeatCount)`,
+        // an `Insert(index, value, count)` of the builder's own text, a `Replace` with a start and a count, a set `Capacity` and an
+        // `EnsureCapacity` that grows keeps its text, each write copying the shared block first or letting go of it (M3); a `Capacity`
+        // of 0 lets go of a block a copy holds; the separator of `AppendJoin` the builder's own text; and `TextBuilder(value)` holds the
+        // block of a string made while the program runs, or a new one for a literal, which the builder's write copies
+        const string BuilderMembers = """
+            mut tb = TextBuilder("ab")
+            s = tb.ToString()
+            tb.Append('-', 3)
+            print(s)
+            print(tb)
+            t = tb.ToString()
+            tb.Insert(1, tb.ToString(), 2)
+            print(t)
+            print(tb)
+            u = tb.ToString()
+            tb.Replace("-", "+", 0, tb.Bytes.Count)
+            print(u)
+            print(tb)
+            v = tb.ToString()
+            tb.Capacity = 64
+            print(v)
+            print(tb.Capacity)
+            w = tb.ToString()
+            print(tb.EnsureCapacity(128))
+            tb.Append('!')
+            print(w)
+            x = tb.ToString()
+            tb.Capacity = tb.Bytes.Count
+            print(x)
+            print(tb)
+            mut empty = TextBuilder(8)
+            kept = empty
+            empty.Capacity = 0
+            print(kept.Capacity)
+            mut joined = TextBuilder("<")
+            joined.AppendJoin(joined.ToString(), [1, 2])
+            print(joined)
+            literal = TextBuilder("lit")
+            mut more = literal
+            more.Append('!')
+            print(literal)
+            print(more)
+            made = "{s}c"
+            mut owned = TextBuilder(made)
+            owned.Append('?')
+            print(made)
+            print(owned)
+            """;
+        Ran(BuildAndRun(BuilderMembers, fenced, "builder-members-fenced"), 0,
+            ["ab", "ab---", "ab---", "aab---ab---b---", "aab---ab---b---", "aab+++ab+++b+++", "aab+++ab+++b+++", "64", "128", "aab+++ab+++b+++",
+                "aab+++ab+++b+++!", "aab+++ab+++b+++!", "8", "<1<2", "lit", "lit!", "abc", "abc?"], "");
+
         // the positive control: a write into a freed block under the same allocator ends the process, and so does one into a freed
         // block of more than 262144 bytes, which the thread keeps outside the fence
         const string start = "pub void Start(int count, byte* values) {\n    sys.Start(count, values)\n";

@@ -614,6 +614,8 @@ public sealed partial class Emitter
 
             case TextBuilderType when m.Member == "Chars":
                 throw Unsupported(m.Line, "`tb.Chars` as a list (T15, X15)");
+            case TextBuilderType when m.Member == "Capacity":
+                return fn.Value($"call i32 {StdFunction("ListRoom")}(ptr {target()})"); // X15: the room of its block, 0 with none
             case ListType when m.Member == "Count":
                 return ListCount(target());
             case MapType when m.Member == "Count":

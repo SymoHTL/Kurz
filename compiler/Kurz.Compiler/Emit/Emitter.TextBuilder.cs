@@ -17,8 +17,9 @@ public sealed partial class Emitter
     /// X15: <c>TextBuilder()</c>, a builder with no block, as an empty list has none (M9), and <c>TextBuilder(capacity)</c>, a block with
     /// room for that many bytes, as Rust's <c>String::with_capacity</c>; a capacity of 0 takes no block, and a negative one raises
     /// <c>index-out-of-range</c> at the line of the call, as a read of a negative count does (S3) (the owner, 2026-12-13, issue 766, comment 7671177573, TB1, "index-out-of-range"),
-    /// which the runtime's <c>NegativeCapacity</c> writes with the capacity on the line under the error line, as X10's position stands
-    /// (the owner, 2026-12-13, issue 766, comment 7671177573, TB1b, "Plus a capacity line").
+    /// with the capacity on the line under the error line (<see cref="NotNegative"/>). <c>TextBuilder(value)</c> holds the block of the
+    /// text, as <c>s.Bytes</c> holds it (T15): a string's block held once more, which the builder's first write copies (M3), or a new
+    /// block with the bytes of a literal, which holds none.
     /// </summary>
     private string EmitTextBuilderNew(CallExpression c, CallInfo info)
     {
@@ -27,14 +28,13 @@ public sealed partial class Emitter
             return "null";
         }
 
+        if (TypeOf(c.Arguments[0].Value) is PrimitiveType { Kind: Primitive.String })
+        {
+            return StringBytes(Arguments(c, info, _ => Types.String, _ => false, _ => null, cConvention: false, owned: false).Single()["%kz.str ".Length..]);
+        }
+
         var capacity = Arguments(c, info, _ => Types.Int, _ => false, _ => null, cConvention: false, owned: false).Single()["i32 ".Length..];
-        var room = fn.Label("capacity");
-        var negative = fn.Label("no.capacity");
-        fn.CondBranch(fn.Value($"icmp sge i32 {capacity}, 0"), room, negative);
-        fn.Block(negative);
-        fn.Emit($"call void {RuntimeFunction("NegativeCapacity")}(i64 {fn.Value($"sext i32 {capacity} to i64")}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
-        fn.Unreachable();
-        fn.Block(room);
+        NotNegative(capacity, "capacity", c.Line);
         var made = Helper("builder.new", "ptr", ["i32"], () =>
         {
             var some = fn.Label("some");
@@ -85,6 +85,52 @@ public sealed partial class Emitter
     }
 
     /// <summary>
+    /// X15: <c>tb.Append(value, repeatCount)</c>, the UTF-8 bytes of the <c>char</c> written <c>repeatCount</c> times at the end of the
+    /// builder's bytes, as C#'s <c>Append(char, int)</c> writes the character (the owner, 2026-12-13, issue 39, comment 7674963409); a
+    /// negative count raises <c>index-out-of-range</c> with the count on the line under the error line, as a negative capacity does
+    /// (<see cref="NotNegative"/>), before the builder is copied or grows. The arguments are made first, then the builder its place holds (M4, M7).
+    /// </summary>
+    private string? EmitBuilderAppendRepeated(CallExpression c, CallInfo info)
+    {
+        var member = (MemberAccess)Unwrap(c.Callee);
+        List<string> arguments = null!;
+        InRegion(() => arguments = Arguments(c, info, slot => slot == 0 ? Types.Char : Types.Int, _ => false, _ => null, cConvention: false, owned: true));
+        var value = arguments[0][(arguments[0].IndexOf(' ', StringComparison.Ordinal) + 1)..];
+        var count = arguments[1]["i32 ".Length..];
+        NotNegative(count, "repeatCount", c.Line);
+        var (bytes, m) = Needle(value, Types.Char);
+        var times = fn.Value($"sext i32 {count} to i64");
+        var total = fn.Value($"mul i64 {m}, {times}");
+        var place = CollectionPlace(member.Target);
+        fn.Emit($"call void {BuilderRoom()}(ptr {place}, i64 {total})");
+        var block = fn.Value($"load ptr, ptr {place}");
+        fn.Emit($"call void {StdFunction("CopyRepeated")}(ptr {fn.Value($"call ptr {StdFunction("BytesEnd")}(ptr {block})")}, ptr {bytes}, i64 {m}, i64 {times})");
+        fn.Emit($"call void {StdFunction("BytesAdded")}(ptr {block}, i64 {total})");
+        return null;
+    }
+
+    /// <summary>
+    /// X15: <c>tb.AppendJoin(separator, values)</c>, the text <c>string.Join</c> gives of the same arguments (X6) written at the end of the
+    /// builder's bytes, as C#'s <c>AppendJoin</c> writes what <c>string.Join</c> joins (the owner, 2026-12-13, issue 39, comment
+    /// 7674963409): the joined text is made first, by <see cref="EmitStringJoin"/>, then the builder its place holds (M4, M7), and the text
+    /// is let go of once its bytes are written.
+    /// </summary>
+    private string? EmitBuilderAppendJoin(CallExpression c, CallInfo info)
+    {
+        var member = (MemberAccess)Unwrap(c.Callee);
+        var joined = EmitStringJoin(c, info);
+        var pieces = new List<InterpolationPiece> { PieceOf(joined, Types.String, c.Line) };
+        var place = CollectionPlace(member.Target);
+        var measured = Measured(pieces);
+        fn.Emit($"call void {BuilderRoom()}(ptr {place}, i64 {measured.Total})");
+        var block = fn.Value($"load ptr, ptr {place}");
+        WritePieces(fn.Value($"call ptr {StdFunction("BytesEnd")}(ptr {block})"), pieces, measured);
+        fn.Emit($"call void {StdFunction("BytesAdded")}(ptr {block}, i64 {measured.Total})");
+        LetGoOfPieces(pieces, joined, Types.String);
+        return null;
+    }
+
+    /// <summary>
     /// X15: <c>tb.Insert(index, value)</c>, the value's text written at the byte <c>index</c>, as <c>Append</c> writes it at the end, the
     /// bytes from there on moved after it by a memmove, as Rust's <c>String::insert_str</c> moves them. A position outside the text raises
     /// <c>index-out-of-range</c>, and one inside a code point <c>not-char-boundary</c>, as a cut of <c>Substring</c> at it would (X2; the
@@ -109,6 +155,41 @@ public sealed partial class Emitter
         WritePieces(from, pieces, measured);
         fn.Emit($"call void {StdFunction("BytesAdded")}(ptr {grown}, i64 {measured.Total})");
         LetGoOfPieces(pieces, value, type);
+        return null;
+    }
+
+    /// <summary>
+    /// X15: <c>tb.Insert(index, value, count)</c>, the string's bytes written <c>count</c> times at the byte <c>index</c>, as C#'s
+    /// <c>Insert(int, string, int)</c> inserts its copies (the owner, 2026-12-13, issue 39, comment 7674963409), the bytes from there on
+    /// moved after them by a memmove, as <c>Insert(index, value)</c> moves them. The count is read first, as C#'s <c>Insert</c> reads it: a
+    /// negative one raises <c>index-out-of-range</c> with the count on the line under the error line (<see cref="NotNegative"/>); then the
+    /// position, as <c>Insert(index, value)</c> reads it (X2), each before the builder is copied or grows.
+    /// </summary>
+    private string? EmitBuilderInsertRepeated(CallExpression c, CallInfo info)
+    {
+        var member = (MemberAccess)Unwrap(c.Callee);
+        List<string> arguments = null!;
+        InRegion(() => arguments = Arguments(c, info, slot => slot == 1 ? Types.String : Types.Int, _ => false, _ => null, cConvention: false, owned: true));
+        var index = arguments[0]["i32 ".Length..];
+        var text = arguments[1]["%kz.str ".Length..];
+        var count = arguments[2]["i32 ".Length..];
+        NotNegative(count, "count", c.Line);
+        var place = CollectionPlace(member.Target);
+        var at = fn.Value($"sext i32 {index} to i64");
+        var block = fn.Value($"load ptr, ptr {place}");
+        CutStands(fn.Value($"call ptr {StdFunction("ListItems")}(ptr {block})"), fn.Value($"sext i32 {ListCount(block)} to i64"), at, "0", c.Line);
+        var (bytes, m, _) = StringParts(text);
+        var times = fn.Value($"sext i32 {count} to i64");
+        var total = fn.Value($"mul i64 {m}, {times}");
+        fn.Emit($"call void {BuilderRoom()}(ptr {place}, i64 {total})");
+        var grown = fn.Value($"load ptr, ptr {place}");
+        var from = fn.Value($"getelementptr i8, ptr {fn.Value($"call ptr {StdFunction("ListItems")}(ptr {grown})")}, i64 {at}");
+        var tail = fn.Value($"sub i64 {fn.Value($"sext i32 {ListCount(grown)} to i64")}, {at}");
+        module.Declare("declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)");
+        fn.Emit($"call void @llvm.memmove.p0.p0.i64(ptr {fn.Value($"getelementptr i8, ptr {from}, i64 {total}")}, ptr {from}, i64 {tail}, i1 false)");
+        fn.Emit($"call void {StdFunction("CopyRepeated")}(ptr {from}, ptr {bytes}, i64 {m}, i64 {times})");
+        fn.Emit($"call void {StdFunction("BytesAdded")}(ptr {grown}, i64 {total})");
+        Release(text, Types.String);
         return null;
     }
 
@@ -149,24 +230,40 @@ public sealed partial class Emitter
     /// X15: <c>tb.Replace(old, new)</c> in the three forms of a string's (X5), each occurrence of <c>old</c>, found from the left, none
     /// overlapping the one before, replaced by <c>new</c>, through the standard library's <c>Replace</c>, as Rust's <c>replace</c>: the
     /// builder takes the new block it makes, and lets go of its own; where nothing is found it keeps its block. The arguments are read
-    /// and held first, then the builder its place holds (M4, M7). A block the system refuses ends the process (M9).
+    /// and held first, then the builder its place holds (M4, M7). A block the system refuses ends the process (M9). The forms with a
+    /// start and a count, C#'s <c>Replace(string, string, int, int)</c> and <c>Replace(char, char, int, int)</c> (the owner, 2026-12-13,
+    /// issue 39, comment 7674963409), write <c>new</c> in place of the occurrences that stand whole within the <c>count</c> bytes from
+    /// <c>startIndex</c>, as C#'s do, through the library's <c>ReplaceWithin</c>, after the part is checked as <c>Substring</c>'s is (X2).
     /// </summary>
     private string? EmitBuilderReplace(CallExpression c, CallInfo info)
     {
         var member = (MemberAccess)Unwrap(c.Callee);
         var types = Enumerable.Range(0, 2).Select(slot => TypeOf(c.Arguments[info.Binding.ToList().IndexOf(slot)].Value)).ToList();
         List<string> arguments = null!;
-        InRegion(() => arguments = Arguments(c, info, slot => types[slot], _ => false, _ => null, cConvention: false, owned: true));
+        InRegion(() => arguments = Arguments(c, info, slot => slot < 2 ? types[slot] : Types.Int, _ => false, _ => null, cConvention: false, owned: true));
         var values = arguments.Select(a => a[(a.IndexOf(' ', StringComparison.Ordinal) + 1)..]).ToList();
         var (old, m) = Needle(values[0], types[0]);
         var (replacement, k) = Needle(values[1], types[1]);
         var place = CollectionPlace(member.Target);
         var block = fn.Value($"load ptr, ptr {place}");
         var items = fn.Value($"call ptr {StdFunction("ListItems")}(ptr {block})");
+        var n = fn.Value($"sext i32 {ListCount(block)} to i64");
         var made = fn.Alloca("i64", "made");
         var asked = fn.Alloca("i64", "asked");
         fn.Emit($"store i64 0, ptr {asked}");
-        var result = fn.Value($"call ptr {StdFunction("Replace")}(ptr {items}, i64 {fn.Value($"sext i32 {ListCount(block)} to i64")}, ptr {old}, i64 {m}, ptr {replacement}, i64 {k}, ptr {made}, ptr {asked})");
+        string result;
+        if (info.SlotCount == 4)
+        {
+            var start = fn.Value($"sext i32 {values[2]} to i64");
+            var length = fn.Value($"sext i32 {values[3]} to i64");
+            CutStands(items, n, start, length, c.Line);
+            result = fn.Value($"call ptr {StdFunction("ReplaceWithin")}(ptr {items}, i64 {n}, i64 {start}, i64 {length}, ptr {old}, i64 {m}, ptr {replacement}, i64 {k}, ptr {made}, ptr {asked})");
+        }
+        else
+        {
+            result = fn.Value($"call ptr {StdFunction("Replace")}(ptr {items}, i64 {n}, ptr {old}, i64 {m}, ptr {replacement}, i64 {k}, ptr {made}, ptr {asked})");
+        }
+
         Refused(fn.Value($"icmp ne i64 {fn.Value($"load i64, ptr {asked}")}, 0"), asked);
         var count = fn.Value($"load i64, ptr {made}");
         var changed = fn.Label("replaced");
@@ -236,6 +333,84 @@ public sealed partial class Emitter
         index = slot == 0 ? string.Empty : arguments[0]["i32 ".Length..];
         var value = arguments[slot];
         return (value[(value.IndexOf(' ', StringComparison.Ordinal) + 1)..], type, argument.Line);
+    }
+
+    /// <summary>
+    /// X15: <c>tb.EnsureCapacity(capacity)</c>, as C#'s: where the builder's block has room for fewer bytes than <c>capacity</c>, the room
+    /// becomes <c>capacity</c>, as the setter of <c>Capacity</c> makes it (<see cref="SetRoom"/>), and the call gives the room after it,
+    /// <c>tb.Capacity</c> (the owner, 2026-12-13, issue 39, comment 7674963409); a block with that room is kept as it is, whether other
+    /// values hold it or not. A negative capacity raises <c>index-out-of-range</c> with the capacity on the line under the error line, as
+    /// <c>TextBuilder(capacity)</c> does (<see cref="NotNegative"/>).
+    /// </summary>
+    private string EmitBuilderEnsureCapacity(CallExpression c, CallInfo info)
+    {
+        var member = (MemberAccess)Unwrap(c.Callee);
+        List<string> arguments = null!;
+        InRegion(() => arguments = Arguments(c, info, _ => Types.Int, _ => false, _ => null, cConvention: false, owned: true));
+        var capacity = arguments[0]["i32 ".Length..];
+        NotNegative(capacity, "capacity", c.Line);
+        var place = CollectionPlace(member.Target);
+        var grow = fn.Label("ensure.grow");
+        var done = fn.Label("ensure.done");
+        fn.CondBranch(fn.Value($"icmp slt i32 {fn.Value($"call i32 {StdFunction("ListRoom")}(ptr {fn.Value($"load ptr, ptr {place}")})")}, {capacity}"), grow, done);
+        fn.Block(grow);
+        SetRoom(place, capacity);
+        fn.Branch(done);
+        fn.Block(done);
+        return fn.Value($"call i32 {StdFunction("ListRoom")}(ptr {fn.Value($"load ptr, ptr {place}")})");
+    }
+
+    /// <summary>
+    /// X15: <c>tb.Capacity = capacity</c>, C#'s setter of <c>Capacity</c> (the owner, 2026-12-13, issue 39, comment 7674963409): the value
+    /// is read first, as an assignment into a path reads it (M4), then the builder its place holds; a negative capacity raises
+    /// <c>index-out-of-range</c> with the capacity on the line under the error line (<see cref="NotNegative"/>), and one under the count of
+    /// the builder's bytes <c>index-out-of-range</c>, as C#'s setter throws for one under its <c>Length</c>, before the block changes; else
+    /// the block takes room for that many bytes (<see cref="SetRoom"/>).
+    /// </summary>
+    private void EmitBuilderCapacity(Assignment a, MemberAccess m)
+    {
+        var capacity = Convert(Owned(a.Value), TypeOf(a.Value), Types.Int, a.Value.Line);
+        NotNegative(capacity, "capacity", a.Line);
+        var place = CollectionPlace(m.Target);
+        var room = fn.Label("capacity.room");
+        var under = fn.Label("capacity.under");
+        fn.CondBranch(fn.Value($"icmp slt i32 {capacity}, {ListCount(fn.Value($"load ptr, ptr {place}"))}"), under, room);
+        fn.Block(under);
+        Raise(ErrorIds.IndexOutOfRange, a.Line);
+        fn.Block(room);
+        SetRoom(place, capacity);
+    }
+
+    /// <summary>
+    /// X15: the builder at <paramref name="place"/> given a block with room for <paramref name="capacity"/> bytes, no fewer than it holds, by
+    /// the standard library's <c>BytesRoom</c>: its block where it has that room, no block for a room of 0, else a new block with its bytes,
+    /// as C#'s setter of <c>Capacity</c> allocates one; a block the system refuses ends the process with <c>allocation-failed</c> (M9).
+    /// </summary>
+    private void SetRoom(string place, string capacity)
+    {
+        var asked = fn.Alloca("i64", "asked");
+        fn.Emit($"store i64 0, ptr {asked}");
+        var block = fn.Value($"call ptr {StdFunction("BytesRoom")}(ptr {fn.Value($"load ptr, ptr {place}")}, i64 {fn.Value($"sext i32 {capacity} to i64")}, ptr {asked})");
+        Refused(fn.Value($"icmp ne i64 {fn.Value($"load i64, ptr {asked}")}, 0"), asked);
+        fn.Emit($"store ptr {block}, ptr {place}");
+    }
+
+    /// <summary>
+    /// X15: the end of the process where the <c>int</c> <paramref name="value"/> is negative, the capacity of <c>TextBuilder(capacity)</c>
+    /// (the owner, 2026-12-13, issue 766, comment 7671177573, TB1, "index-out-of-range") and the count or capacity of another member, read as
+    /// the capacity is (assumed): the runtime's <c>NegativeCount</c> writes <c>index-out-of-range</c> at <paramref name="line"/> with
+    /// <c>&lt;name&gt; &lt;value&gt; is negative</c> on the line under the error line, as X10's position stands (the owner, 2026-12-13,
+    /// issue 766, comment 7671177573, TB1b, "Plus a capacity line"), <paramref name="name"/> the name C# gives the parameter.
+    /// </summary>
+    private void NotNegative(string value, string name, int line)
+    {
+        var fine = fn.Label("not.negative");
+        var negative = fn.Label("negative");
+        fn.CondBranch(fn.Value($"icmp sge i32 {value}, 0"), fine, negative);
+        fn.Block(negative);
+        fn.Emit($"call void {RuntimeFunction("NegativeCount")}(%kz.str {StringValue(name)}, i64 {fn.Value($"sext i32 {value} to i64")}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Unreachable();
+        fn.Block(fine);
     }
 
     /// <summary>X15: the texts of the pieces a write made and the value it held, let go of once the bytes are written.</summary>

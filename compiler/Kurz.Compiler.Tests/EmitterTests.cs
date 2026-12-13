@@ -2068,6 +2068,28 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_builder_copies_a_repeat_into_its_block_and_sets_its_room_through_one_function()
+    {
+        // X15 (section 12, the owner, 2026-12-13, issue 39, comment 7674963409, "Add the useful C# members"): `Append(value, repeatCount)`
+        // and `Insert(index, value, count)` copy the bytes into the builder's block with the standard library's `CopyRepeated`, after a
+        // negative count is read by the runtime's `NegativeCount`, before the room is made, with C#'s name of the parameter; `AppendJoin`
+        // writes the text the helper of `string.Join` makes; `Capacity` reads the room with `ListRoom`, and its setter and `EnsureCapacity`
+        // set it with `BytesRoom`
+        var ir = Compile("mut tb = TextBuilder()\nn = 3\ntb.Append('-', n)\ntb.Insert(0, \"ab\", n)\ntb.AppendJoin(\",\", [1, 2])\ntb.Capacity = 32\nprint(tb.EnsureCapacity(8))\nprint(tb.Capacity)\n",
+            Builder.CheckRuntime(Builder.HostTarget!.Value)).Program!.Ir.ReplaceLineEndings("\n");
+        var main = Regex.Match(ir, @"^define [^\n]*@kz\.main\([^\n]*\n(.*?)\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value;
+        Assert.Equal(2, Regex.Count(main, "@[^ (]*CopyRepeated[^ (]*\\("));
+        Assert.Equal(4, Regex.Count(main, "@[^ (]*NegativeCount[^ (]*\\("));
+        Assert.True(main.IndexOf("NegativeCount", StringComparison.Ordinal) < main.IndexOf("@\"builder.room\"", StringComparison.Ordinal), "the count is read after the room is made");
+        Assert.Contains("c\"repeatCount\"", ir, StringComparison.Ordinal);
+        Assert.Contains("c\"count\"", ir, StringComparison.Ordinal);
+        Assert.Contains("c\"capacity\"", ir, StringComparison.Ordinal);
+        Assert.Contains("call %kz.str @\"join.", main, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Count(main, "@[^ (]*BytesRoom[^ (]*\\("));
+        Assert.Contains("ListRoom", main, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_end_of_a_block_and_the_end_of_an_instance_let_go_of_their_fields_in_their_order()
     {
         // R1, the owner, 2026-11-04: the end of a value lets go of what its fields hold in the order of the fields, as Rust drops a

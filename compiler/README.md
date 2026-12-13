@@ -1548,14 +1548,20 @@ library a block of C functions names (R16), the Linux runtime's own block among 
 - the builder of text (X15): a `TextBuilder` laid out as a `Bytes`, the address of a list's block of bytes,
   which holds UTF-8 alone, as Rust's `String` holds a `Vec<u8>`, so that its count, its copy in meaning (M3), its
   `mut` parameter, its field and its message are those of a `Bytes`; `TextBuilder()` takes no block, and
-  `TextBuilder(capacity)` one with that room where it is more than 0, and of a negative one the runtime's `NegativeCapacity`
-  writes `index-out-of-range` with the capacity on the line under its error line (X15); `Append`, `AppendLine` and `Insert` measure
+  `TextBuilder(capacity)` one with that room where it is more than 0, `TextBuilder(value)` the block of the text, as `s.Bytes`
+  takes it (T15), and of a negative capacity or count the runtime's `NegativeCount` writes `index-out-of-range` with the
+  parameter's name and the value on the line under its error line (X15); `Append(value, repeatCount)` and `Insert(index, value,
+  count)` write the bytes of the character or the text that many times with the standard library's `CopyRepeated`, and
+  `AppendJoin` the text the helper of `string.Join` makes first; `Capacity` is the room of the block, read by the standard
+  library's `ListRoom` and set by its `BytesRoom`, a block with exactly that room and a copy of the bytes, after a room under
+  the count is refused, and `EnsureCapacity` sets it so where the room is less; `Append`, `AppendLine` and `Insert` measure
   and write the value's text with the one measure and writer of an interpolation's block, an integer's digits
   written in the builder's bytes by the runtime's `WriteDigits` with no text made of them, after a room the
   standard library's `ListHasRoomFor` finds in line or `ListReserve` makes out of line, a copy of a block other
   values hold or a block grown as a list's `AddRange` grows it; `Insert` and `Remove` move the bytes after their
   position with one `memmove`, after the cut is checked as `Substring`'s is (X2), and `Remove` of 0 bytes
-  copies nothing; `Replace` the standard library's `Replace` of a string, whose new block the builder takes;
+  copies nothing; `Replace` the standard library's `Replace` of a string, and with a start and a count its
+  `ReplaceWithin`, after the part is checked as `Substring`'s is, whose new block the builder takes;
   `Clear` a list's `Clear`; `ToString()` a string that takes a count of the builder's block, as
   `string.FromUtf8` takes one, with no check, and `ToString(startIndex, length)` that string's `Substring`; and
   `tb.Bytes` the builder's block as a `Bytes`, `tb.Chars` as a list `not supported`, as `s.Chars` is (T15), and a

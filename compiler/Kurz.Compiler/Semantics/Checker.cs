@@ -4666,6 +4666,7 @@ public sealed partial class Checker
         }
 
         FieldSymbol? last = null;
+        var setter = false;
         var through = changed is null ? (NullPath?)null : new NullPath(changed, string.Empty);
         foreach (var m in members)
         {
@@ -4717,6 +4718,16 @@ public sealed partial class Checker
                 continue;
             }
 
+            if (current is TextBuilderType && m.Member == "Capacity" && ReferenceEquals(m, members[^1]))
+            {
+                // X15: C#'s setter of `Capacity`, which gives the builder's block room for that many bytes, an `int`; the builder
+                // changes, as a `mut` member changes it, through a path from a `mut` variable (M4, M5)
+                setter = true;
+                current = Types.Int;
+                model.RecordType(m, new Typed(current));
+                continue;
+            }
+
             // a member that is no field of a data value, of a data value or of any other: MemberOf reports a member the type does not have,
             // and one it has, a list's `Count` (M9), is assigned nowhere (M4)
             var member = MemberOf(current, m.Member, m.Line);
@@ -4729,7 +4740,7 @@ public sealed partial class Checker
             last = null;
         }
 
-        if (changed is not null && last is not null && !Types.IsError(current))
+        if (changed is not null && (last is not null || setter) && !Types.IsError(current))
         {
             var path = string.Join(".", members.Select(m => m.Member).Prepend(changed.Name));
             changes[a] = new Change(changed, path, a.Line, $"an assignment changes `{path}`"); // M7, in an arm inside an expression
@@ -4737,7 +4748,7 @@ public sealed partial class Checker
 
         var value = CheckExpression(a.Value, Types.IsError(current) ? Untyped(a.Value) : current, keepCases: Types.KeepsCases(current));
         EndChangeableNarrowing(); // N9: the assignment, which runs after its value, ends what was known of a path through a `mut` field
-        if (last is null || Types.IsError(current) || value.IsError)
+        if ((last is null && !setter) || Types.IsError(current) || value.IsError)
         {
             return;
         }
@@ -4749,6 +4760,11 @@ public sealed partial class Checker
         else if (!Types.Assignable(value.Type, current))
         {
             ReportMismatch(value.Type, current, a.Value.Line, $"{Types.A(value.Type)} where {Types.A(current)} is required");
+        }
+
+        if (setter)
+        {
+            return; // X15: no path is narrowed, and an `int` joins no region
         }
 
         Assigned(through, current, value); // N7, N9: a path of `data` fields is narrowed by its assignment as a variable is
