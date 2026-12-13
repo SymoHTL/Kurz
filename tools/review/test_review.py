@@ -555,6 +555,12 @@ def suite(case):
     kept = attempt(lambda: rv.parse_result(json.dumps(wrapped), 0, {"a.md"})[0][0])
     case("answer: what the model wrote is made public text before it is kept",
          isinstance(kept, dict) and kept["title"] == "written in [withheld: drive-path]" and kept["body"] == "first line\nthe login is [withheld: email]", kept)
+    # an address of a documentation domain is no shape, and its cut after ".co" is one (issue 797)
+    address = "owner" + "@" + "example.com"
+    wrapped["structured_output"]["findings"][0].update(title="t" * (rv.TITLE_CHARS - len(address)) + " " + address, body="b")  # edited: the real title is short
+    cut_title = attempt(lambda: rv.parse_result(json.dumps(wrapped), 0, {"a.md"})[0][0]["title"])
+    case("answer: a title is cut before it is made public, so that its cut ends in no shape the whole title did not hold (issue 797)",
+         isinstance(cut_title, str) and rv.held(cut_title) == [] and cut_title.endswith(" [withheld: email]") and rv.held(address) == [], cut_title)
 
     # --- what may be posted or printed
     shown = rv.public(f"first line\nsee {DRIVE} for more\nlast line")
@@ -753,6 +759,17 @@ def suite(case):
                                                          "bot", rv.FINDINGS_MARK) == [])
     state_body = rv.marker("state", {"v": 1, "key": "k", "files": {}})
     case("posted: the state marker reads back", rv.marked([{"user": {"login": "bot"}, "body": state_body}], "bot", rv.STATE_MARK)[0][1]["key"] == "k")
+    # issue 797: json.dumps writes a quote, a control character or a character outside ASCII after a drive's colon as an
+    # escape, whose backslash is the separator of a drive's path to held(); the titles are public, as a pass keeps them
+    drives = [finding(severity="low", title=title) for title in (f'takes "{DRIVE[:2]}" as the parent of "[withheld: drive-path]',
+                                                                  f'reads "{DRIVE[:2]}:" as a drive', f"the drive {DRIVE[:2]}{chr(0x2019)}s root")]
+    listing = rv.listed(drives, HEAD)
+    back = rv.marked([{"user": {"login": "bot"}, "body": listing}], "bot", rv.FINDINGS_MARK)
+    case("posted: a marker holds no drive's path that its titles do not hold, and reads back with each title as it was (issue 797)",
+         rv.held(listing) == [] and [rv.held(f["title"]) for f in drives] == [[], [], []] and len(back) == 1
+         and [f["title"] for f in back[0][1]] == [f["title"] for f in drives], listing)
+    case("posted: a marker whose title does hold a drive's path still holds it, so that post() refuses it",
+         rv.held(rv.listed([finding(title=DRIVE)], HEAD)) == ["drive-path"], rv.listed([finding(title=DRIVE)], HEAD))
 
     # --- what to post
     anchors = {"a.md": {3, 9}, "b.md": {1}}
@@ -769,6 +786,10 @@ def suite(case):
     case("plan: more findings than a thread holds are spread over several, and none is lost", sizes == [rv.THREAD_FINDINGS, 3], sizes)
     long = rv.render({"findings": [finding(title="t", body="x" * (rv.BODY_CHARS + 500))]})
     case("posted: a body longer than the limit is cut, and says so", "x" * rv.BODY_CHARS + " [cut here" in long and "x" * (rv.BODY_CHARS + 1) not in long, len(long))
+    cut = rv.render({"findings": [finding(title="t", body="x" * (rv.BODY_CHARS - len(address)) + " " + address)]}, HEAD)
+    case("posted: a thread is made public once it is joined, so that a body cut inside an address shows none, and its marker stays whole (issue 797)",
+         rv.held(cut) == [] and "x [withheld: email]\n" in cut and cut.endswith('"t", "sha": "' + HEAD + '"}] -->')
+         and len(rv.marked([{"user": {"login": "bot"}, "body": cut}], "bot", rv.FINDINGS_MARK)) == 1, cut[-300:])
     plain = [finding(line=n, title="t" * rv.TITLE_CHARS, body="b" * rv.BODY_CHARS) for n in range(1, rv.THREAD_FINDINGS + 1)]
     sized = lambda part: rv.render({"findings": part}, HEAD)
     case("posted: a thread of plain findings at the count cap is one part, and fits a comment",
@@ -1235,6 +1256,15 @@ def suite(case):
          "some one" not in out and "[withheld: drive-path]" in out and kinds(forge) == ["failed"]
          and all("some one" not in n["body"] for n in forge.notes), (out[-300:], [n["body"][:200] for n in forge.notes]))
 
+    def long_place():  # what the note says is cut at 500 characters, here after ".co" of an address (issue 797)
+        raise OSError("x" * (500 - len("OSError: ") - len(address)) + " " + address)
+    forge = MemoryForge()
+    forge.issue_comments = long_place
+    code, out = run_review(forge, scripted_model(found), ["--pr", "1"], ci=True, credential="x")
+    case("run: the note of a run that did not complete is made public once it is joined, so that its cut detail is posted with no shape (issue 797)",
+         kinds(forge) == ["failed"] and any("x [withheld: email]" in n["body"] for n in forge.notes)
+         and not any(rv.held(n["body"]) for n in forge.notes), (kinds(forge), out[-300:], [n["body"][-300:] for n in forge.notes]))
+
     class Mute(MemoryForge):
         """A forge whose notes fail in a way nobody listed."""
 
@@ -1325,6 +1355,18 @@ def suite(case):
     code, out = run_review(forge, scripted_model({**found, "new.kz": lows}), ["--pr", "1"], ci=True, credential="x")
     case("run: an issue that already collects lows is used, the oldest one, and none is opened",
          (code, forge.opened, [issue for issue, _ in forge.collected]) == (0, [], [9]), (code, forge.opened, forge.collected))
+    # issue 797: a low as run 49030419155 had it, a drive's name in quotes in its title and a path in its body, read as a pass reads it
+    named = json.loads(fixture("cli-findings.json"))
+    named["structured_output"]["findings"][0].update(file="new.kz", line=1, severity="low", title=f'takes "{DRIVE[:2]}" as the parent of "{DRIVE}"',
+                                                     body=f"the parent of {DRIVE} is cut")  # edited: the real finding names neither
+    read = attempt(lambda: rv.parse_result(json.dumps(named), 0, {"new.kz"})[0])
+    forge = MemoryForge()
+    code, out = run_review(forge, scripted_model({**found, "new.kz": read}), ["--pr", "1"], ci=True, credential="x")
+    told = [f["title"] for _, fs in rv.marked(forge.notes, "bot", rv.FINDINGS_MARK) for f in fs]
+    case("run: a low whose title names a drive and whose body a path is posted with the path withheld, and the run completes (issue 797)",
+         (code, forge.statuses, len(forge.collected)) == (0, success, 1) and "[withheld: drive-path]" in forge.collected[0][1]
+         and "some one" not in forge.collected[0][1] and f'"{DRIVE[:2]}"' in forge.collected[0][1]
+         and told == [read[0]["title"]] and not any(rv.held(n["body"]) for n in forge.notes), (code, forge.statuses, out[-300:]))
     forge, dry = MemoryForge(), scripted_model({**found, "new.kz": lows})
     code, out = run_review(forge, dry, ["--pr", "1", "--dry-run"])
     case("run: a dry run reviews and posts nothing, no thread, no note, no issue for the lows",

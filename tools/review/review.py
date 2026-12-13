@@ -499,9 +499,10 @@ def parse_result(stdout, returncode, paths):
     if not isinstance(out, dict) or not isinstance(out.get("findings"), list):
         raise ReviewError("bad-output", "the answer carries no structured findings", cost=float(d.get("total_cost_usd") or 0))
     # A title is one line: it is listed to later passes as "already reported", one finding per line.
-    # What the model wrote is posted on a public pull request: see `public`.
+    # What the model wrote is posted on a public pull request: see `public`. A title is cut before it is made public: a
+    # cut after it can end in a shape the whole title did not hold, an address cut after ".co" (issue 797).
     good = [{**{k: f[k] for k in ("file", "line", "severity")}, "body": public(f["body"]),
-             "title": public(" ".join(f["title"].split()))[:TITLE_CHARS]}
+             "title": public(" ".join(f["title"].split())[:TITLE_CHARS])}
             for f in out["findings"] if valid_finding(f, paths)]
     return good, float(d.get("total_cost_usd") or 0), len(out["findings"]) - len(good)
 
@@ -737,6 +738,11 @@ def harmless(text):
 
 def marker(name, payload):
     safe = json.dumps(payload).replace("--", "-\\u002d")  # "--" inside a string would end the HTML comment early
+    # A colon before an escape json.dumps wrote, for a quote, a control character or a character outside ASCII, stands
+    # before a backslash its text does not hold: a drive's path to held(), and a post refused after a paid review (issue
+    # 797, a title that named a drive in quotes). Each colon of such a run is written as its own escape, which reads back
+    # the same; one before an escaped backslash stays, so that a path the text does hold is still refused by post().
+    safe = re.sub(r":+(?=\\[^\\])", lambda m: (chr(92) + "u003a") * len(m.group()), safe)
     return f"<!-- kurz-review:{name} {safe} -->"
 
 
@@ -766,8 +772,12 @@ def render(thread, head=None, as_thread=True):
                   "merge for it. The run that posted it did not complete, and the next run posts these findings again."]
     else:
         lines += ["Fix the file, then resolve this thread. A finding that looks wrong is answered by an edit that makes "
-                  "the misreading impossible; on tool and workflow code a written reply also counts.", "", listed(thread["findings"], head)]
-    return "\n".join(lines)
+                  "the misreading impossible; on tool and workflow code a written reply also counts."]
+    # The text is made public as one, once it is joined: a body cut at its limit can end in a shape the whole body did not
+    # hold (issue 797). The marker's line stays out: public() withholds a match with the rest of its line, which would take
+    # the marker's end with it, and marker() writes that line with no shape its payload does not hold.
+    text = public("\n".join(lines))
+    return text if lows or not as_thread else f"{text}\n\n{listed(thread['findings'], head)}"
 
 
 def note_wanted(existing, kind, reason=None, sha=None):
@@ -1072,8 +1082,9 @@ def review(argv):
                 (f"This pull request is not reviewed: no pass was paid, so this run is no review round, and its label "
                  f"`{uncounted}` was taken off again. Run it again after the reset the message names.") if uncounted else \
                 "This pull request is not reviewed; what the run found, if anything, is in its log."
-            writes = [lambda: forge.note(f"**Automated review did not complete** on `{head[:8]}` ({kind}): {detail[:500]}\n\n"
-                                         f"{tail}\n\n{marker('note', key)}")] if key else []
+            # made public as one, once joined: the cut at 500 can end in a shape the whole detail did not hold (issue 797)
+            writes = [lambda: forge.note(public(f"**Automated review did not complete** on `{head[:8]}` ({kind}): {detail[:500]}\n\n"
+                                                f"{tail}") + f"\n\n{marker('note', key)}")] if key else []
             if in_ci and not local:  # a run off the pipeline posts no status, completed or not
                 writes.append(lambda: forge.status(head, "error", status or f"review did not complete: {kind}"
                                                    + (", before any paid pass: no round counted" if uncounted else "")))
