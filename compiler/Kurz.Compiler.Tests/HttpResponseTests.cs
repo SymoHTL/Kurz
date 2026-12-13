@@ -11,8 +11,8 @@ namespace Kurz.Compiler.Tests;
 /// response of a status without a body (W11), which a case cannot hold since the error line names the line of std/ that throws; the
 /// member of a stream that std/'s writer of a streamed response calls and no program sees; a file whose
 /// size changes between the head and the body, which a program cannot time, read through a function an edited std/ adds; and a
-/// build for Windows, whose runtime gives no socket, says <c>not supported</c> at the line of the program whose write reaches the
-/// socket through std/.
+/// build for Windows, which lays out a program whose write reaches the socket through std/, says <c>not supported</c> at the line of
+/// the program where that write reaches standard input through an edited std/.
 /// </summary>
 public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -48,13 +48,6 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
             print("after")
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows && make.StartsWith("Stream", StringComparison.Ordinal))
-        {
-            // the function writes on a socket, which a build for Windows says `not supported` to (S11)
-            Assert.Null(compilation.Program);
-            return;
-        }
-
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var (code, output, error) = Toolchain.Run(toolchain.Build(compilation.Program, "http-response-status"));
         Assert.Equal(1, code);
@@ -108,13 +101,6 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
             print("after")
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            // the functions write on a socket, which a build for Windows says `not supported` to (S11)
-            Assert.Null(compilation.Program);
-            return;
-        }
-
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var (code, output, error) = Toolchain.Run(toolchain.Build(compilation.Program, "http-response-stream-status"));
         Assert.Equal(1, code);
@@ -181,12 +167,6 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
             }
             """;
         var compilation = Compile(text, WithSendFile.Value);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.Null(compilation.Program);
-            return;
-        }
-
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var (code, output, error) = Toolchain.Run(toolchain.Build(compilation.Program, "http-response-changed-file"));
         Assert.Equal((0, ""), (code, error));
@@ -194,10 +174,10 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
     }
 
     [Fact]
-    public void A_build_for_windows_says_not_supported_at_the_line_of_the_program_whose_write_reaches_a_socket_through_std()
+    public void A_build_for_windows_lays_out_a_program_whose_write_reaches_a_socket_through_std()
     {
-        // S11 with W8: `Write` and `WriteHead` are std/'s, and their writes to the socket lie calls deep in std/; the refusal names
-        // the line of the program that called the first of them
+        // S11 with W8 (the owner, 2026-12-12, issue 775, comment 7659105967): `Write` and `WriteHead` are std/'s, and their writes to the
+        // socket lie calls deep in std/, which a build for Windows lays out through the calls of Winsock
         const string text = """
             print(1)
             void | IoError Send(TcpStream s) {
@@ -213,11 +193,10 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
                 }
             }
             """;
-        var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
-        Assert.Null(refused.Program);
-        var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((4, Emitter.NotOnWindows), (diagnostic.Line, diagnostic.Message));
-        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program); // the positive control
+        var windows = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
+        Assert.Contains("@WSASend(", windows.Program.Ir, StringComparison.Ordinal);
+        Assert.NotNull(Compile(text, Builder.CheckRuntime(Target.Linux)).Program);
     }
 
     [Theory]
@@ -226,13 +205,16 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
     [InlineData("capture", 3)]
     [InlineData("default", 9)]
     [InlineData("constructor", 9)]
-    public void A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_reaches_a_socket(string made, int line)
+    public void A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_runs_a_program(string made, int line)
     {
         // S11, W1, as the emitter's comment cites them, the response's write W8's: a lambda, one that reads a variable among them, the defaults of a class's body and a constructor are emitted
         // after the function they are made in or first needed by, and the refusal names the program's statement that made or needed
         // them, never the one of the function emitted before them, which the functions of the runtime queued after the program's last
         // statement made line 0, so that the build of the first program ended in the compiler's own error; the second reaches std/
-        // from its lambda alone, at a line no other part of the program stands on
+        // from its lambda alone, at a line no other part of the program stands on. A build for Windows lays out a write to a socket
+        // (comment 7659105967) and a read of standard input, so the standard library the build is given runs a program, which the
+        // runtime of Windows does not give, at the start of the writer's write and of the response's (`Emitter.CommandNotOnWindows`), and
+        // the unedited one lays each program out
         var stream = "HttpResponse.Stream(200, (HttpWriter w) => w.Write(\"x\"))";
         var text = made switch
         {
@@ -282,11 +264,20 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
                 print(h.R.Status)
                 """,
         };
-        var refused = Compile(text, Builder.CheckRuntime(Target.Windows));
+        var refused = Compile(text, RunningProgram.Value);
         Assert.Null(refused.Program);
         var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((line, Emitter.NotOnWindows), (diagnostic.Line, diagnostic.Message));
-        var built = Compile(text, Builder.CheckRuntime(Target.Linux)); // the positive control
+        Assert.Equal((line, Emitter.CommandNotOnWindows), (diagnostic.Line, diagnostic.Message));
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows)); // the positive control
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
     }
+
+    /// <summary>
+    /// The runtime and the standard library of Windows, the writer's <c>Write</c> of bytes and the response's <c>Write</c> to a stream starting
+    /// a program first, which a build for Windows says <c>not supported</c> to, for the line a refusal of std/ names.
+    /// </summary>
+    internal static readonly Lazy<CheckedRuntime> RunningProgram = new(() => ListTests.EditedFor(Target.Windows, [
+        ("std/std.kz", "    pub void | IoError Write(Bytes bytes) {\n        s = stream\n", "    pub void | IoError Write(Bytes bytes) {\n        print(Command.New(\"true\").Spawn().Id)\n        s = stream\n"),
+        ("std/std.kz", "    pub void | IoError Write(TcpStream stream) {\n        mut none = HttpNoBytes()\n", "    pub void | IoError Write(TcpStream stream) {\n        print(Command.New(\"true\").Spawn().Id)\n        mut none = HttpNoBytes()\n"),
+    ]));
 }

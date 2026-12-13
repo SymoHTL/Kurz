@@ -26,7 +26,7 @@ Windows floor counted nine new cases, not ten. Retired with issue 775, which bui
 read of the command line, the environment and the clock for Windows and drops `ProcessCases`: "a new
 case that sleeps joins `ProcessCases`" holds no more. What stands is its shape: a new case that meets a
 refusal of the Windows build joins, in the same change, the list whose words that refusal gives
-(`SocketCases`, `StdinCases`, `CommandCases`), and a case that names a function of Linux's C
+(`StdinCases`, `CommandCases`; `SocketCases` went when a call on a socket built for Windows, issue 775), and a case that names a function of Linux's C
 library through `extern "C"`, which meets no refusal, since the build for Windows emits it and its link
 refuses the name, joins `LinuxCCases`, which keeps it off the Windows run (`NotBuiltHere`).
 

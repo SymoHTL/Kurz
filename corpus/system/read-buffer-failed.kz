@@ -2,6 +2,7 @@
 // | TimedOut 11
 // | TimedOut 11
 // | 1 120
+// system: linux
 // rules: S3, S9
 
 void | IoError Show() {

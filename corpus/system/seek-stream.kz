@@ -2,6 +2,7 @@
 // | NotSeekable
 // | 29
 // | hello
+// system: linux
 // rules: S27
 
 string Text(Bytes bytes) {
