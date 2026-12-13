@@ -1995,8 +1995,8 @@ cut read took and no read after it took serving the reads after it in turn, befo
 that took a part of them standing before that cut read where its own wait is cut, before it took them or after, and going at a close of the descriptor or at a write on it, which takes that read out of the list with them,
 a write no program reaches)*, and a close of the descriptor returns at once and its number is closed when its last cut
 call ends, as Tokio's `File` closes its file when the operation in flight ends, so that no cut call reaches a descriptor
-that took the number *(assumed, §6: Q3 of the reading of pull request 792's round, at its default; the owner's answer is open; the cost is a mark on each cut call that runs at the close and a walk of the
-descriptor's cut calls at each such call's end, and a number held open past the close, with no end behind a cut read with no writer)*; the top-level code under such a block hands its calls to the pool, as an actor
+that took the number (§6, the owner, 2026-12-13, issue 39, comment 7671176767, Q3 of the reading of pull request 792's round, "Close returns"; the cost is a mark on each cut call that runs at the close and a walk of the
+descriptor's cut calls at each such call's end, and a number held open past the close, with no end behind a cut read with no writer); the top-level code under such a block hands its calls to the pool, as an actor
 does, so that its wait can end at the deadline (§6, the owner, 2026-12-11, issue 762, comment 7628822743, "Hop under within").
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)

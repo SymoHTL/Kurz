@@ -241,7 +241,7 @@ that no case names, the zero of an enum that numbers no case 0, shows its number
 `((Mode)0).ToString()` gives "0" (§4, the owner, 2026-12-12, issue 791, comment 7659754588, "Its number,
 as C# (Recommended)"); no program of this build reads such a value, since a name read before the code
 that gives it its value, which would hold it, ends the code that reads it with `unknown-name` (J17)
-*(assumed, §9: Q1 of the reading of pull request 792's round, at its default; the owner's answer is open)*. A `data`
+(§9, the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round, "unknown-name crash"). A `data`
 value without fields (D8) shows the name of its type. Null shows `null`. A `double` shows the
 shortest digits that read back as the same number: `0.5`, and `0.30000000000000004` for
 `0.1 + 0.2`.
