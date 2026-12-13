@@ -1541,12 +1541,14 @@ the last address tried, and the string a connection's error names)*
 
 On Windows a listener's socket sets no `SO_REUSEADDR`, as Rust's `TcpListener::bind` sets none there,
 where it lets another socket take a port in use; a listener on `[::]` takes IPv6 alone, Windows's own
-default of `IPV6_V6ONLY`, which the runtime leaves as Rust leaves it; and a lookup that `getaddrinfo`
-fails with `WSATRY_AGAIN` or `WSANO_RECOVERY`, which are `EAI_AGAIN` and `EAI_FAIL` there, is `Other`,
-and one that it fails with any other error is `NotFound`, each with the number 0, as on Linux; a
-socket's other errors carry the code of Winsock, of the kind Rust 1.82 gives it (S1; §12, the owner,
-2026-12-12, issue 775, comment 7649853468, Q5, "Same kinds, Windows code"). *(assumed, §12: the number
-0 of a lookup's failure on Windows, where `getaddrinfo` gives a code of Winsock)*
+default of `IPV6_V6ONLY`, which the runtime leaves as Rust leaves it; and a socket's errors carry the
+code of Winsock, of the kind Rust 1.82 gives it (S1; §12, the owner, 2026-12-12, issue 775, comment
+7649853468, Q5, "Same kinds, Windows code"). A lookup that `getaddrinfo` fails there is the code that
+`WSAGetLastError` reads after the call, as Rust 1.82's `cvt_gai` reads it on Windows, `WSAHOST_NOT_FOUND`
+(11001) and its kin, each of the kind `Other`, which Rust's table gives them *(assumed, §12: S1 of
+issue 775, comment 7662273836, its default; the owner's answer is open)*; and a write after
+`ShutdownWrite` is `WSAESHUTDOWN` (10058), of the kind `Other`, where Linux gives `BrokenPipe` with 32
+*(assumed, §12: S2 of issue 775, comment 7662273836, its default; the owner's answer is open)*.
 
 A read, a write and the connect of `TcpStream.Connect` on a socket wait at most 5 seconds by default,
 as long as a call of an actor waits (§6), the bound of a read and a write holding for each call of the

@@ -2180,8 +2180,8 @@ pub long ListDirectory(byte* path, mut List<string> names) {
 // The kind of a failure of the calls above (S1): the kind Rust 1.82's `decode_error_kind` gives the code of Windows, each abbreviation
 // written out, `AddrInUse` as `AddressInUse`, as on Linux, `Other` for a code it gives no kind, and `InvalidData` for -4096, a name that
 // is no UTF-8 or a time a `timestamp` does not hold (the owner, 2026-12-12, issue 775, comment 7649853468, Q5); and as on Linux,
-// `InvalidInput` for -4097, an address that is no host and port or gives no address, or a time of zero, `NotFound` for -4098, a lookup
-// that failed, and `TimedOut` for -4100, a connection whose bound ran out (S9).
+// `InvalidInput` for -4097, an address that is no host and port or gives no address, or a time of zero, and `TimedOut` for -4100, a
+// connection whose bound ran out (S9).
 pub IoKind ErrorKind(long failure) => match -failure {
     2 => IoKind.NotFound
     3 => IoKind.NotFound
@@ -2246,7 +2246,6 @@ pub IoKind ErrorKind(long failure) => match -failure {
     15402 => IoKind.TimedOut
     15403 => IoKind.TimedOut
     4097 => IoKind.InvalidInput
-    4098 => IoKind.NotFound
     4100 => IoKind.TimedOut
     else => IoKind.Other
 }
@@ -2269,7 +2268,7 @@ pub int ErrorCode(long failure) {
 // made again, as `runtime/linux/`'s calls wait on Linux (issue 658); the poller waits for it by a poll of the driver of Winsock
 // (`SocketPoll`; section 6, the owner, 2026-12-12, issue 775, comment 7659105967, "AFD polls, as Tokio"). A socket's descriptor is the
 // low 32 bits of its `SOCKET`, as a file's is of its `HANDLE` (`HandleOf`). A failure is the code of Winsock negated (`WSAGetLastError`),
-// or one of the numbers of the runtime's own that Linux's gives, -4097 to -4100, which `ErrorKind` and `ErrorCode` read; the bound of a
+// or one of the numbers of the runtime's own that Linux's gives, -4097, -4099 and -4100, which `ErrorKind` and `ErrorCode` read; the bound of a
 // socket that passed gives `WSAETIMEDOUT`, 10060, which the kinds give as `TimedOut` (issue 775, comment 7659105967, Q2 at its
 // default). The words this section takes of the page of each thread's poller (`Held`): at 32 the thread's handle of the driver
 // (`AfdOf`), at 48 and 56 the table of its polls and its count of slots (`StateAt`), at 2112 the polls it freed (`StateNew`), and from
@@ -3194,7 +3193,8 @@ pub long SetNoDelay(int fd, bool on) {
 }
 
 // The writes of the socket `fd` ended, by `shutdown` with `SD_SEND` (1), as Rust's `shutdown(Shutdown::Write)` ends them (S9): 0, or the
-// failure.
+// failure. A write after it fails with `WSAESHUTDOWN` (10058), which `ErrorKind` gives `Other`, as Rust's table gives that code no kind
+// *(assumed in section 12: S2 of issue 775, comment 7662273836, its default; the owner's answer is open)*.
 pub long ShutdownWrite(int fd) {
     raw {
         if shutdown(long(fd), 1) != 0 {
@@ -3423,9 +3423,9 @@ long Attempt(byte* address, int length, bool listening, long deadline) {
 // The lookup of the name `text`, NUL-ended, by `getaddrinfo` of Winsock on this thread, which no `within` and no deadline cuts *(assumed
 // in section 12: no lookup handed to the pool of threads on Windows)*, with the hints of `struct addrinfo` at 2304 of the page,
 // `ai_socktype` at its byte 8 `SOCK_STREAM`, the family any, as Rust's `LookupHost` asks, and the list it gives at 2352: 0 with the list
-// there, or the failure as Linux's lookup gives it (`runtime/linux/`'s `Looked`): -4099, `Other`, for `WSATRY_AGAIN` (11002) and
-// `WSANO_RECOVERY` (11003), the failures `EAI_AGAIN` and `EAI_FAIL` are on Windows, and -4098, `NotFound`, for any other, each with
-// the number 0 *(assumed in section 12: the number of a lookup's failure on Windows)*.
+// there, or the failure: the code of Winsock after the call (`WSAGetLastError`) negated, as Rust 1.82's `cvt_gai` reads it on Windows,
+// `WSAHOST_NOT_FOUND` (11001) and its kin, to which `ErrorKind` gives the kind Rust's table gives, `Other`, and -4099 where it gives
+// none *(assumed in section 12: S1 of issue 775, comment 7662273836, its default; the owner's answer is open)*.
 long Lookup(byte* text, byte* page) {
     raw {
         mut long i = 0
@@ -3437,12 +3437,13 @@ long Lookup(byte* text, byte* page) {
         *Ptr<int>(page + 2312) = 1
         *Ptr<long>(page + 2352) = 0
         int looked = getaddrinfo(text, null, page + 2304, page + 2352)
-        if looked == 11002 || looked == 11003 {
-            return -4099
-        }
-
         if looked != 0 {
-            return -4098
+            long code = long(WSAGetLastError())
+            if code == 0 {
+                return -4099
+            }
+
+            return -code
         }
     }
 

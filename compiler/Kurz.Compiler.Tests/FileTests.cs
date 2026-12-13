@@ -2934,7 +2934,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // S1 with Q5 of comment 7649853468 ("Same kinds, Windows code"): `ErrorKind` of the runtime of Windows is the table of Rust 1.82's
         // `decode_error_kind` for Windows (`library/std/src/sys/pal/windows/mod.rs`), each code of `winerror.h` and `winsock2.h` by its
         // name, each kind's abbreviation written out, `InvalidData` for -4096, which no code of Windows is, the kinds Linux's runtime gives
-        // -4097, -4098 and -4100, and every other number `Other`
+        // -4097 and -4100, and every other number `Other`, a lookup's `WSAHOST_NOT_FOUND` (11001) and its kin among them (S1 of issue 775,
+        // comment 7662273836, its default)
         Dictionary<int, string> rust = new()
         {
             [5] = "PermissionDenied", // ERROR_ACCESS_DENIED
@@ -2960,7 +2961,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             [10061] = "ConnectionRefused", [10054] = "ConnectionReset", [10022] = "InvalidInput", [10057] = "NotConnected", // WSAECONNREFUSED, WSAECONNRESET, WSAEINVAL, WSAENOTCONN
             [10035] = "WouldBlock", [10060] = "TimedOut", [10065] = "HostUnreachable", [10050] = "NetworkDown", [10051] = "NetworkUnreachable", // WSAEWOULDBLOCK, WSAETIMEDOUT, WSAEHOSTUNREACH, WSAENETDOWN, WSAENETUNREACH
             [4096] = "InvalidData",
-            [4097] = "InvalidInput", [4098] = "NotFound", [4100] = "TimedOut", // the runtime's own of an address, a lookup and a connection's bound, as Linux's (S9)
+            [4097] = "InvalidInput", [4100] = "TimedOut", // the runtime's own of an address and a connection's bound, as Linux's (S9)
         };
         var text = File.ReadAllText(Path.Combine(CorpusTests.Root, "runtime", "windows", "windows.kz")).ReplaceLineEndings("\n");
         var start = text.IndexOf("pub IoKind ErrorKind(long failure) => match -failure {\n", StringComparison.Ordinal);
@@ -2984,13 +2985,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
         var ir = built.Program.Ir.ReplaceLineEndings("\n");
-        string Sys(string function)
-        {
-            var body = System.Text.RegularExpressions.Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{function}\b[^\n]*\n(.*?)\n\}}",
-                System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Singleline);
-            Assert.True(body.Success, $"no `{function}` of the runtime of Windows in the IR");
-            return body.Groups[1].Value;
-        }
+        string Sys(string function) => SysBody(ir, function);
 
         Assert.Matches(@"call i32 @NtDeviceIoControlFile\([^\n]*, i32 73764, ", Sys("PollSubmit"));
         Assert.Contains("-10060", Sys("WaitReady"), StringComparison.Ordinal);
@@ -3001,6 +2996,32 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var linux = Compile(text, Builder.CheckRuntime(Target.Linux)); // the positive control
         Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
         Assert.DoesNotContain("@NtDeviceIoControlFile(", linux.Program.Ir, StringComparison.Ordinal);
+    }
+
+    /// <summary>The body of the function <paramref name="function"/> of the runtime's <c>sys</c> in <paramref name="ir"/>.</summary>
+    private static string SysBody(string ir, string function)
+    {
+        var body = System.Text.RegularExpressions.Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{function}\b[^\n]*\n(.*?)\n\}}",
+            System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(body.Success, $"no `{function}` of the runtime in the IR");
+        return body.Groups[1].Value;
+    }
+
+    [Fact]
+    public void A_build_for_windows_gives_a_failed_lookup_the_code_of_winsock_after_the_call()
+    {
+        // S1, S9 with S1 of issue 775, comment 7662273836, at its default (the owner's answer is open): in a build for Windows a lookup
+        // that `getaddrinfo` fails gives the code `WSAGetLastError` reads after the call, as Rust 1.82's `cvt_gai` reads it there, and not
+        // the number 0 of Linux's -4098 or -4099; the control: the build for Linux keeps its -4098
+        const string text = "match TcpStream.Connect(\"db.local:5432\") {\n    TcpStream => print(\"connected\")\n    IoError e => print(e.Code)\n}\n";
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        var lookup = SysBody(built.Program.Ir.ReplaceLineEndings("\n"), "Lookup");
+        Assert.Matches(@"call i32 @getaddrinfo\([^\n]*\n(?:[^\n]*\n)*?[^\n]*call i32 @WSAGetLastError\(\)", lookup);
+        Assert.DoesNotContain("-4098", lookup, StringComparison.Ordinal);
+        var linux = Compile(text, Builder.CheckRuntime(Target.Linux));
+        Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
+        Assert.Contains("-4098", linux.Program.Ir, StringComparison.Ordinal);
     }
 
     [Fact]
