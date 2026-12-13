@@ -28,17 +28,16 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// <summary>
     /// The program built for this machine and started by <c>/bin/sh</c> as <c>exec "$0" &lt;words&gt;</c> after the shell command
     /// <paramref name="setup"/>, with <c>KURZ_TRACE</c> set to <paramref name="trace"/>, or taken away where it is null; its exit code,
-    /// its lines and its error stream, with the executable's path. On Windows a <paramref name="refused"/> program, one the build says
-    /// <c>not supported</c> to (a read of standard input, S11, S22), is held to no program built, and any other to its build; one with no setup and
+    /// its lines and its error stream, with the executable's path. On Windows the program is held to its build; one with no setup and
     /// no word runs there too, started with no shell, as the shell's <c>exec</c> starts it here; the others are null there.
     /// </summary>
-    private (int Code, IReadOnlyList<string> Output, string Error, string Executable)? Ran(string text, string name, string words, string setup = "", string? trace = "0", bool refused = false)
+    private (int Code, IReadOnlyList<string> Output, string Error, string Executable)? Ran(string text, string name, string words, string setup = "", string? trace = "0")
     {
         if (Builder.HostTarget == Target.Windows)
         {
             var built = Compile(text, toolchain.Runtime);
-            Assert.Equal(refused, built.Program is null);
-            if (built.Program is null || setup != "" || words != "")
+            Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+            if (setup != "" || words != "")
             {
                 return null;
             }
@@ -129,7 +128,7 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
 
         // a program that reads no argument does not look at them
-        if (Ran("print(1)\n", "argument-unread", bad, refused: false) is { } unread)
+        if (Ran("print(1)\n", "argument-unread", bad) is { } unread)
         {
             Assert.Equal((0, ""), (unread.Code, unread.Error));
             Assert.Equal(["1"], unread.Output);

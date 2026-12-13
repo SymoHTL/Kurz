@@ -81,13 +81,6 @@ public sealed class HttpRequestTests(Toolchain toolchain) : IClassFixture<Toolch
             }
             """;
         var compilation = Compile(text, WithStatus.Value);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            // S11: the program's calls on a socket, which a build for Windows lays out (comment 7659105967); its run is Linux's
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
-            return;
-        }
-
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var (code, output, error) = Toolchain.Run(toolchain.Build(compilation.Program, "http-request-status"));
         Assert.Equal((0, ""), (code, error));

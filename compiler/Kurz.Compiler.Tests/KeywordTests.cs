@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
+using Kurz.Compiler.Emit;
 using Kurz.Compiler.Syntax;
 using Kurz.Compiler.Text;
 using Xunit;
@@ -1885,14 +1886,15 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // J12, S11, W8: the function of a lambda entry is queued with the line of the use that added it, as any queued function carries
         // the line that queued it, so that a refusal inside it names that use, the one line the program's use stands on alone; the
         // response's write runs a program first in the library the build is given (`HttpResponseTests.RunningProgram`), since a
-        // write to a socket and a read of standard input build for Windows (comment 7659105967); the control: the build for Linux
+        // write to a socket and a read of standard input build for Windows (comment 7659105967); the control: the unedited build for
+        // Windows
         const string program = "print(1)\n\nkeyword reply into replies {\n    (TcpStream s) => {\n        HttpResponse.Text(200, \"hi\").Write(s) else {\n"
             + "            IoError e => print(e)\n        }\n    }\n}\n\nList<(TcpStream) => void> replies\n\nprint(2)\nreply\n\nprint(replies.Count)\n";
         var refused = Builder.Compile(SourceText.FromString("program.kz", program), Granted, HttpResponseTests.RunningProgram.Value, testBuild: true);
         Assert.Null(refused.Program);
         var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((true, 14), (diagnostic.IsNotSupported, diagnostic.Line));
-        var built = Builder.Compile(SourceText.FromString("program.kz", program), Granted, Builder.CheckRuntime(Target.Linux), testBuild: true);
+        Assert.Equal((14, Emitter.CommandNotOnWindows), (diagnostic.Line, diagnostic.Message));
+        var built = Builder.Compile(SourceText.FromString("program.kz", program), Granted, Builder.CheckRuntime(Target.Windows), testBuild: true);
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
     }
 

@@ -82,11 +82,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var (code, output, error) = Toolchain.Run(toolchain.Build(compilation.Program, "http-server-throws"));
@@ -161,11 +156,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "http-server-pace");
@@ -232,11 +222,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "http-server-stream-pace");
@@ -319,11 +304,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "http-server-stream-failed-write");
@@ -402,11 +382,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "http-server-stream-big-write");
@@ -475,11 +450,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "http-server-stream-nodelay");
@@ -560,11 +530,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "http-server-coded-file");
@@ -650,11 +615,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "http-server-long-reads");
@@ -746,11 +706,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text.Replace("LIMITS", limits, StringComparison.Ordinal), toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, $"http-server-bound-{name}");
@@ -822,11 +777,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "http-server-write-bound");
@@ -905,11 +855,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, $"http-server-staged-close-{sent}-{head[6]}");
@@ -983,11 +928,6 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
             }
             """;
         var compilation = Compile(text, toolchain.Runtime);
-        if (Builder.HostTarget == Target.Windows)
-        {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
-            return;
-        }
 
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "http-server-refill-time");
@@ -1072,7 +1012,7 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
         var compilation = Builder.Compile(SourceText.FromString("program.kz", text), ["raw", "native"], toolchain.Runtime, testBuild: true);
         if (Builder.HostTarget == Target.Windows)
         {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // its program calls `fcntl` of Linux's C library (R16); its run Linux's
             return;
         }
 
@@ -1161,7 +1101,7 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
         var compilation = Compile(text, toolchain.Runtime, ["raw", "native"]);
         if (Builder.HostTarget == Target.Windows)
         {
-            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // S11: laid out there, its run Linux's
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted)); // its program calls `getsockopt` with Linux's `SOL_SOCKET` (1) and `SO_SNDTIMEO` (21) (R16); its run Linux's
             return;
         }
 
