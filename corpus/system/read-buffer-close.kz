@@ -1,6 +1,7 @@
 // expect: output
 // | 1
 // | Other 9
+// system: linux
 // rules: S3, S5
 
 void | IoError Show() {
