@@ -1,0 +1,21 @@
+// expect: output
+// | other (os error 6): twice-windows.txt
+// | 6
+// system: windows
+// rules: S5
+
+void | IoError Twice() {
+    f = File.Create("twice-windows.txt")
+    File.Delete("twice-windows.txt")
+    f.Close()
+    f.Close() else {
+        IoError e => {
+            print(e)
+            print(e.Code)
+        }
+    }
+}
+
+Twice() else {
+    IoError e => print(e)
+}

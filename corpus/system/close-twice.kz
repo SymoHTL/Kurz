@@ -1,6 +1,7 @@
 // expect: output
 // | other (os error 9): twice.txt
 // | 9
+// system: linux
 // rules: S5
 
 void | IoError Twice() {

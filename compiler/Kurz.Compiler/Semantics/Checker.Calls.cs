@@ -1282,7 +1282,8 @@ public sealed partial class Checker
 
         if (key is TextBuilderType)
         {
-            // X15: the one value made to change in place, refused as a key whose hash changes is (assumed: the default of the question of comment 7664241306)
+            // X15: the one value made to change in place, refused as a key whose hash changes is (the owner, 2026-12-13, issue 766, comment 7671177573,
+            // TB3, "== by text, key refused", and TB3b, "mutable-key")
             Report(ErrorIds.MutableKey, line, "a `TextBuilder` is made to change in place, and a map holds its key by its hash: key the map by the text `ToString()` gives (K12, X15)");
             return Types.Error;
         }
@@ -1446,7 +1447,7 @@ public sealed partial class Checker
             case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType:
                 return (true, $"`==` takes no `{type}`");
             case TextBuilderType:
-                return null; // X15: by its text (assumed: the default of the question of comment 7664241306)
+                return null; // X15: by its text (the owner, 2026-12-13, issue 766, comment 7671177573, TB3, "== by text, key refused")
             case ClassType c:
                 return ByFieldsThatCount(c, held => HeldEquality(held, seen, path, cut));
             case InterfaceType face:
@@ -1522,7 +1523,7 @@ public sealed partial class Checker
             case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or VoidType:
                 return (true, $"`==` takes no `{item}`");
             case TextBuilderType:
-                return null; // X15: by its text (assumed: the default of the question of comment 7664241306)
+                return null; // X15: by its text (the owner, 2026-12-13, issue 766, comment 7671177573, TB3, "== by text, key refused")
             case ClassType or InterfaceType:
                 return HeldEquality(item, [], [], []);
             default:

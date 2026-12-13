@@ -6195,12 +6195,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(BuildAndRun(where, fenced, "list-where-fenced"), 0, ["166670"], "");
         // a call on a handle reads its target before its arguments (D11), and the read of a field of a class instance, by its path or
         // by its name in a method (K7), takes a count held to the statement's end, so that an argument that gives the field another
-        // file lets go of none the call uses: each read reads the file the field held when the call began, and the write writes it (S5);
-        // a call on a file is `not supported` in a build for Windows (S11)
-        if (Builder.HostTarget != Target.Windows)
-        {
-            Ran(BuildAndRun(HandleTarget, fenced, "handle-target-fenced"), 0, ["2", "3", "0", "3", "2", "0"], "");
-        }
+        // file lets go of none the call uses: each read reads the file the field held when the call began, and the write writes it (S5)
+        Ran(BuildAndRun(HandleTarget, fenced, "handle-target-fenced"), 0, ["2", "3", "0", "3", "2", "0"], "");
 
         // `cmd = cmd.Arg(s).Arg(Take(mut s))`, a chain appended in place (S17), whose second argument gives `s` another block while
         // the first argument still holds the one it read: the read is counted for the statement (`Emitter.EmitCommandInPlace`), so the
@@ -6306,7 +6302,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // copies it (M3) and reads the old one, which the text keeps; and a `ToString()` held across an `Append`, a `Remove`, a
         // `Replace` and a `Clear` keeps its text, and `tb.Bytes` held across a `Remove` its bytes, each write copying the shared block
         // first, or letting go of it, on a block with no room and on one with room; and `tb.Append(tb)` and `tb.Insert(1, tb)`, whose
-        // text shares the block as `ToString()` does (assumed: the default of the question of comment 7664241306)
+        // text shares the block as `ToString()` does (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds")
         const string BuilderBorrows = """
             mut tb = TextBuilder()
             tb.Append("ab")
