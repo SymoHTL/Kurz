@@ -43,6 +43,7 @@ extern "C" in "kernel32" {
     void ReleaseSRWLockExclusive(void* lock)
     int SleepConditionVariableSRW(void* condition, void* lock, uint milliseconds, uint mode)
     void WakeConditionVariable(void* condition)
+    void WakeAllConditionVariable(void* condition)
     void GetSystemInfo(void* info)
     ushort* GetEnvironmentStringsW()
     int FreeEnvironmentStringsW(ushort* block)
@@ -1117,8 +1118,9 @@ pub void ManyWaiter(extern "C" (int*, int, long, byte*) => int wait) {
 // count of threads, at 160 the event that a job done signals (`EventNew`), at 168 the count of idle threads woken for a job that
 // have not taken one (Tokio's `num_notify`), and at 192 whether the event's registration in the poller is armed (`PoolFlag`). A job
 // whose word at 56 names the box of the jobs done of the worker thread that handed it (U35) goes to that box and wakes that thread
-// (`PoolThread`). A call on a file is made on the thread that calls it (`OpenFile`, S10), so that no call hands a job to it.
-// Its page, or null before the first job.
+// (`PoolThread`). At 200 and 208 the first and the last cut call (`CutListed`), and at 256 the condition variable the end of a read or
+// a write wakes (`JobEnded`). A call on a file and the lookup of a name hand their jobs to it (`Handing`), as `runtime/linux/` hands
+// them (S10). Its page, or null before the first job.
 byte* Pool() {
     raw {
         long* word = Word(8)
@@ -1288,7 +1290,8 @@ long Started(byte* job) {
 }
 
 // A thread of the pool of threads for blocking calls (`Started`), the pool at `at`, as `runtime/linux/`'s `PoolThread` runs: it
-// takes the queue's jobs first in, first out, makes each call outside the pool's lock (`JobRun`), and puts the job in the box of
+// takes the queue's jobs first in, first out, makes each call outside the pool's lock (`JobRun`), marks a read's or a write's end
+// (`JobEnded`), and puts the job in the box of
 // the worker thread that handed it and wakes that thread (U35), or among the jobs done and signals the pool's event; with none
 // queued it waits idle for 10 seconds, Tokio's default keep-alive (issue 661, the product pass, comment 7182792402, Q1, kept as
 // built, comment 7189038013), by `SleepConditionVariableSRW`, and ends where no job woke it within them (`ERROR_TIMEOUT`, 1460),
@@ -1307,6 +1310,7 @@ extern "C" byte* PoolThread(byte* at) {
 
                 ReleaseSRWLockExclusive(Ptr<void>(at))
                 JobRun(job)
+                JobEnded(at, job)
                 byte* box = *Ptr<byte*>(job + 56)
                 if box != null {
                     // U35: the box of the jobs done of the worker thread that handed it, a queue of many producers and one
@@ -1360,12 +1364,225 @@ extern "C" byte* PoolThread(byte* at) {
     return null
 }
 
+// The kinds 1, 2, 3 and 5, a read, a write and an opening of a file and the lookup of a name, are made by `JobMade`.
 // The call of the job `job` made on the thread of the pool that took it (`PoolThread`), its result put at 16: -87
-// (`ERROR_INVALID_PARAMETER`) for every kind, as `runtime/linux/`'s `JobRun` gives `EINVAL` for a kind it does not know, since a
-// build for Windows hands no call to the pool (S11).
+// (`ERROR_INVALID_PARAMETER`) for every other kind, as `runtime/linux/`'s `JobRun` gives `EINVAL` for a kind it does not know, since a
+// build for Windows hands no other call to the pool (S11).
 void JobRun(byte* job) {
     raw {
-        *Ptr<long>(job + 16) = -87
+        *Ptr<long>(job + 16) = JobMade(job)
+    }
+}
+
+// The call of the job `job` of a call on a file or of a lookup (`Handing`) made on the thread of the pool that took it (`JobRun`), by
+// the code that makes it on any thread, since that thread's page holds no waiter of blocking calls (`Handing`), as `runtime/linux/`'s
+// `JobRun` makes it: kind 1 a read of the descriptor at 40 into the job's bytes at 96, 2 a write of them, each made once the cut calls
+// before it on the descriptor ended, a read given the bytes a cut read before it read where they stand in place of a call of its own
+// (`Behind`), 3 the opening of the path at 96, to write where 40 holds 1, and 5 the lookup of the name at 2464, the room of its hints
+// and of its list at 96, through the function its lookup stored in the job (`LookupCalled`, `Looked`): the call's result, or -87
+// (`ERROR_INVALID_PARAMETER`) for a kind it does not make (`JobRun`).
+long JobMade(byte* job) {
+    mut long result = -87
+    raw {
+        long kind = *Ptr<long>(job + 8)
+        int fd = int(*Ptr<long>(job + 40))
+        long count = *Ptr<long>(job + 48)
+        if kind == 1 || kind == 2 {
+            result = Behind(job)
+            if result < 0 && kind == 1 {
+                result = ReadHandle(fd, job + 96, count)
+            } else if result < 0 {
+                result = WriteHandle(fd, job + 96, count)
+            }
+        } else if kind == 3 {
+            result = OpenFile(job + 96, *Ptr<long>(job + 40) == 1)
+        } else if kind == 5 {
+            result = LookupCalled(1, job)
+        }
+    }
+
+    return result
+}
+
+// A job of the pool `at` whose end a call after it can wait for, a read's or a write's (`JobMade`), marked ended under the pool's
+// lock, 1 at 72, and the calls that wait for an end woken (`Behind`), before the job leaves the thread of the pool, after which the
+// scheduler can give it back, as `runtime/linux/`'s `JobEnded` marks it.
+void JobEnded(byte* at, byte* job) {
+    raw {
+        long kind = *Ptr<long>(job + 8)
+        if kind == 1 || kind == 2 {
+            AcquireSRWLockExclusive(Ptr<void>(at))
+            *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 1
+            WakeAllConditionVariable(Ptr<void>(at + 256))
+            ReleaseSRWLockExclusive(Ptr<void>(at))
+        }
+    }
+}
+
+// Issue 39, Q-a of comment 7635109698 (the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"), as
+// `runtime/linux/`'s `Behind` waits: a call on a descriptor that the pool makes, made while a call on the same descriptor that a
+// deadline cut still runs in the pool, waits for that call's end. The cut calls of the process stand in a list of the pool, in the
+// order they were cut (`CutListed`), linked at 64 of each job, marked 2 at 72 while they stand there; the job `job`, a read or a
+// write, waits under the pool's lock, on the condition variable at 256, for the end of the first job on its descriptor listed before
+// it (`JobEnded`), and takes that job out of the list where it has nothing left to give: a write, a read that read nothing or failed,
+// or one whose bytes were taken; a read then given the bytes of a read there that has some left, from the count taken at 80, as many
+// as it asks for, in place of a call of its own: their count, or -1 where the call is its own to make, after the cut calls before it
+// ended. A job listed after it, or itself where its own wait was cut, is no job it waits for, so that no two jobs wait for each other.
+long Behind(byte* job) {
+    mut long took = -1
+    raw {
+        byte* at = Pool()
+        if at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
+            return -1
+        }
+
+        long fd = *Ptr<long>(job + 40)
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        mut bool waiting = true
+        while waiting {
+            mut byte* first = *Ptr<byte*>(at + 200)
+            while first != null && first != job && *Ptr<long>(first + 40) != fd {
+                first = *Ptr<byte*>(first + 64)
+            }
+
+            if first == null || first == job {
+                waiting = false
+            } else if (*Ptr<int>(first + 72) & 1) == 0 {
+                SleepConditionVariableSRW(Ptr<void>(at + 256), Ptr<void>(at), uint(4294967295), 0)
+            } else {
+                long already = *Ptr<long>(first + 80)
+                long left = *Ptr<long>(first + 16) - already
+                if *Ptr<long>(job + 8) == 1 && *Ptr<long>(first + 8) == 1 && left > 0 {
+                    mut long n = *Ptr<long>(job + 48)
+                    if n > left {
+                        n = left
+                    }
+
+                    mut long i = 0
+                    while i < n {
+                        job[96 + i] = first[96 + already + i]
+                        i = i + 1
+                    }
+
+                    *Ptr<long>(first + 80) = already + n
+                    if n == left {
+                        Unlisted(at, first)
+                    }
+
+                    took = n
+                    waiting = false
+                } else {
+                    Unlisted(at, first)
+                }
+            }
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+    }
+
+    return took
+}
+
+// The job `job` of a read or a write whose wait a deadline cut (`ReadHandle`, `WriteHandle`) put last among the cut calls of the pool
+// (`Behind`), so that a call on its descriptor after it waits for its end, which the scheduler gives back only once it left the list
+// (`JobDropped`).
+void CutListed(byte* job) {
+    raw {
+        byte* at = Pool()
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        *Ptr<byte*>(job + 64) = null
+        byte* last = *Ptr<byte*>(at + 208)
+        if last == null {
+            AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Store(job, MemoryOrder.Release)
+        } else {
+            *Ptr<byte*>(last + 64) = job
+        }
+
+        *Ptr<byte*>(at + 208) = job
+        *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 2
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+    }
+}
+
+// The job `job` taken out of the cut calls of the pool `at` (`Behind`), under its lock, and given back to the system where the
+// scheduler gave it up already, 4 at 72 (`JobDropped`), on whichever thread takes it out.
+void Unlisted(byte* at, byte* job) {
+    raw {
+        mut byte* before = null
+        mut byte* each = *Ptr<byte*>(at + 200)
+        while each != null && each != job {
+            before = each
+            each = *Ptr<byte*>(each + 64)
+        }
+
+        if each == null {
+            return
+        }
+
+        byte* after = *Ptr<byte*>(job + 64)
+        if before == null {
+            AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Store(after, MemoryOrder.Release)
+        } else {
+            *Ptr<byte*>(before + 64) = after
+        }
+
+        if *Ptr<byte*>(at + 208) == job {
+            *Ptr<byte*>(at + 208) = before
+        }
+
+        *Ptr<int>(job + 72) = *Ptr<int>(job + 72) & 5
+        if (*Ptr<int>(job + 72) & 4) != 0 {
+            Release(job, *Ptr<long>(job + 32))
+        }
+    }
+}
+
+// Whether a cut call on the descriptor `fd` stands in the list of the pool (`Behind`): a load of the list's first job where it is
+// empty, the check each call that the pool would not make pays, so that such a call is handed to the pool after all and waits there.
+bool CutBefore(int fd) {
+    mut bool found = false
+    raw {
+        byte* at = Pool()
+        if fd < 0 || at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
+            return false
+        }
+
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        mut byte* each = *Ptr<byte*>(at + 200)
+        while each != null && !found {
+            found = *Ptr<long>(each + 40) == long(fd)
+            each = *Ptr<byte*>(each + 64)
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+    }
+
+    return found
+}
+
+// The cut calls on the descriptor `fd` taken out of the list of the pool where it is closed (`CloseFile`), since no call after them
+// on that handle follows and a handle that takes its number after the close is another, and the calls that wait for them woken
+// (`Behind`).
+void CutDropped(int fd) {
+    raw {
+        byte* at = Pool()
+        if fd < 0 || at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
+            return
+        }
+
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        mut byte* each = *Ptr<byte*>(at + 200)
+        while each != null {
+            byte* following = *Ptr<byte*>(each + 64)
+            if *Ptr<long>(each + 40) == long(fd) {
+                Unlisted(at, each)
+            }
+
+            each = following
+        }
+
+        WakeAllConditionVariable(Ptr<void>(at + 256))
+        ReleaseSRWLockExclusive(Ptr<void>(at))
     }
 }
 
@@ -1397,10 +1614,130 @@ pub long JobUnmade() => -4102
 pub long DeadlineCut() => -4103
 
 pub void JobDropped(byte* job) {
+    raw {
+        // a call on a file or a lookup (`Handing`), given back as `runtime/linux/`'s `JobDropped` gives it back: the handle an opening
+        // gave closed, since no value holds it, and the list of addresses a lookup gave given back (`Looked`); a read or a write that
+        // stands among the cut calls marked given up, 4 at 72, and left to the call that takes it out of the list, which gives it back
+        // (`Unlisted`)
+        long kind = *Ptr<long>(job + 8)
+        if kind == 1 || kind == 2 || kind == 3 || kind == 5 {
+            if kind == 3 && *Ptr<long>(job + 16) >= 0 {
+                CloseHandle(Ptr<void>(*Ptr<long>(job + 16)))
+            }
+
+            if kind == 5 && *Ptr<long>(job + 16) == 0 {
+                LookupCalled(2, job)
+            }
+
+            byte* at = Pool()
+            if (kind == 1 || kind == 2) && at != null {
+                AcquireSRWLockExclusive(Ptr<void>(at))
+                bool listed = (*Ptr<int>(job + 72) & 2) != 0
+                if listed {
+                    *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 4
+                }
+
+                ReleaseSRWLockExclusive(Ptr<void>(at))
+                if listed {
+                    return
+                }
+            }
+
+            Unhanded(job)
+            return
+        }
+    }
 }
 
 pub void ChildDropped(byte* record) {
 }
+
+// The job of a call on `fd` (-1 for a call on a path or a lookup) handed to the pool of threads for blocking calls (`BlockingWaiter`),
+// of the kind `kind` (`JobMade`), mapped with `count` bytes of its own at 96 and laid out as `runtime/linux/`'s `Handing` lays it out: at
+// 0 the next job queued or done, at 8 its kind, at 16 its result, the mark of `JobUnmade` before a thread of the pool made the call, at
+// 24 the block of its wait, which the scheduler writes and drops where the caller's actor fell or the deadline of the code that waits
+// cut the wait (`BlockingWaited`), at 32 its size, one page where `count` fits in it, taken from `keptJobs` where one is kept, at 40
+// the descriptor, at 48 `count`, at 56 the box of the worker thread that handed it (`PoolThread`), at 64 the cut call after it
+// (`CutListed`), at 72 the marks of its end, of its place among the cut calls and of the scheduler's drop (`JobEnded`, `Unlisted`) and
+// at 80 the count of its bytes the reads after it took (`Behind`). Null where the call is made on the calling thread: a thread whose
+// page holds no waiter of blocking calls (`held`), a thread of the pool among them; a call the scheduler makes there (`offloads`: the
+// top-level code's, with nothing else left to run), but where a cut call on its descriptor still stands (`CutBefore`), which it waits
+// for in the pool; or memory the system refuses, where the call is made as it was. A socket's calls come to none (`ReadHandle`).
+byte* Handing(long kind, int fd, long count) {
+    raw {
+        byte* page = held
+        if page == null || *Ptr<long>(page + 16) == 0 {
+            return null
+        }
+
+        extern "C" () => int offloads = *Ptr<extern "C" () => int>(page + 24)
+        if offloads() == 0 && !CutBefore(fd) {
+            return null
+        }
+
+        mut long size = 96 + count
+        mut byte* job = null
+        if size <= 4096 {
+            size = 4096
+            if keptJobs != null {
+                job = keptJobs
+                keptJobs = *Ptr<byte*>(job)
+                keptJobCount = keptJobCount - 1
+            }
+        }
+
+        if job == null {
+            job = Memory(size)
+            if job == null {
+                return null
+            }
+        }
+
+        *Ptr<long>(job + 8) = kind
+        *Ptr<long>(job + 16) = JobUnmade()
+        *Ptr<long>(job + 32) = size
+        *Ptr<long>(job + 40) = long(fd)
+        *Ptr<long>(job + 48) = count
+        *Ptr<byte*>(job + 56) = null
+        *Ptr<byte*>(job + 64) = null
+        *Ptr<long>(job + 72) = 0
+        *Ptr<long>(job + 80) = 0
+        return job
+    }
+}
+
+// The call of the job `job` (`Handing`) made on the pool of threads for blocking calls while the caller parks (`BlockingWaiter`):
+// the call's result, its failure among them, or the failure of the pool or of the poller, or `DeadlineCut()`, where the deadline of
+// the code that waits ended the wait, the job then running on and the scheduler's to give back, so that the caller gives it none.
+long Handed(byte* job) {
+    raw {
+        extern "C" (byte*) => long wait = *Ptr<extern "C" (byte*) => long>(held + 16)
+        return wait(job)
+    }
+}
+
+// The job `job` given back (`Handing`) by its call once it read the result: a job of one page kept for the next (`keptJobs`), any
+// other given back to the system.
+void Unhanded(byte* job) {
+    raw {
+        if *Ptr<long>(job + 32) == 4096 && keptJobCount < 64 {
+            *Ptr<byte*>(job) = keptJobs
+            keptJobs = job
+            keptJobCount = keptJobCount + 1
+            return
+        }
+
+        Release(job, *Ptr<long>(job + 32))
+    }
+}
+
+// The jobs of one page given back (`Unhanded`) and kept for the next (`Handing`), linked at 0, at most 64 (`keptJobCount`), so that a
+// small call maps and gives back no memory, as `runtime/linux/`'s `keptJobs` keeps them; each thread's own, since a job is handed and
+// taken back by the thread whose actor makes its call, its jobs done reaching that thread on worker threads (U35, `PoolThread`).
+thread static mut byte* keptJobs = null
+
+// The count of `keptJobs`.
+thread static mut long keptJobCount = 0
 
 // The bound of a call that waits where no `within` names another, 5 seconds in nanoseconds (U36), the value
 // Linux's runtime gives its sockets and its calls, which a test holds equal.
@@ -1471,7 +1808,8 @@ pub long LockWake(int* word) {
 
 // The calls on files and directories of a program built for Windows (chapter 13 of the reference, S1 to S8 and S15's `File.Modified`;
 // the owner, 2026-12-12, issue 775, comment 7649781445: "windows now gets the whole language"), which the emitted code calls as it calls
-// those of Linux, each made on the thread that calls it, none handed to a pool of threads for blocking calls (`BlockingWaiter`).
+// those of Linux, an opening, a read and a write handed to the pool of threads for blocking calls where the scheduler hands a call
+// (`Handing`), as `runtime/linux/` hands them, and every other call made on the thread that calls it.
 // A descriptor is the low 32 bits of the file's `HANDLE`, the bits of a handle of the kernel that count on 64-bit Windows, as Microsoft
 // documents them, read back sign-extended (`HandleOf`). Each call takes a path as the address of its UTF-8 bytes ended by a NUL byte,
 // which it gives the system as Rust's standard library gives a path on Windows (`WidePath`), and returns a number of 0 or more, or a
@@ -1668,8 +2006,38 @@ void WideFree(byte* wide) {
 // `File::create` open it on Windows: `CreateFileW` with `GENERIC_READ` (0x80000000) and `OPEN_EXISTING` (3), or `GENERIC_WRITE`
 // (0x40000000) and `OPEN_ALWAYS` (4) with the file's end set to 0 (`SetFileInformationByHandle` with `FileEndOfFileInfo`, 6) where it
 // was there (`ERROR_ALREADY_EXISTS`, 183), the sharing of reads, writes and deletes (7), so that a file open here can be deleted and
-// renamed as on Linux, and no attributes of security, so that no child takes the handle, as Rust opens every handle.
+// renamed as on Linux, and no attributes of security, so that no child takes the handle, as Rust opens every handle. An opening the
+// pool of threads for blocking calls makes (`Handing`) opens the path copied into the job, as `runtime/linux/`'s `OpenFile` hands it.
 pub long OpenFile(byte* path, bool create) {
+    mut long length = 0
+    raw {
+        while int(path[length]) != 0 {
+            length = length + 1
+        }
+    }
+
+    byte* job = Handing(3, -1, length + 1)
+    if job != null {
+        raw {
+            mut long i = 0
+            while i <= length {
+                job[96 + i] = path[i]
+                i = i + 1
+            }
+
+            if create {
+                *Ptr<long>(job + 40) = 1
+            }
+        }
+
+        long opened = Handed(job)
+        if opened != DeadlineCut() {
+            Unhanded(job)
+        }
+
+        return opened
+    }
+
     mut long failure = 0
     byte* wide = WidePath(path, mut failure)
     if wide == null {
@@ -1710,10 +2078,33 @@ pub long OpenFile(byte* path, bool create) {
 // 109, `ERROR_NO_DATA`, 232), as Rust's `read` of a handle on Windows reads it as the end. Descriptor 0 is standard input (`HandleOf`),
 // read by `ConsoleRead` where it is a console (S22); a missing one, whose handle the system gives as null, fails as a handle that is not
 // open, 6, which the read of `Stdin` takes as the end (the owner, 2026-12-12, issue 775, comment 7650080158, "Leave it missing").
-// A socket the runtime made reads by `WSARecv` (`SocketRead`).
+// A socket the runtime made reads by `WSARecv` (`SocketRead`). A read the pool of threads for blocking calls makes (`Handing`) reads
+// into the job's own bytes, copied to `bytes` once it is done; where a deadline cut its wait, its job stands among the cut calls of the
+// descriptor (`CutListed`), so that a call on it after the cut waits for the job's end and a read gets the bytes the job read
+// (`Behind`), as `runtime/linux/`'s `ReadFile` hands it.
 pub long ReadHandle(int fd, byte* bytes, long count) {
     if Socketed(fd) {
         return SocketCalled(1, fd, bytes, count)
+    }
+
+    byte* job = Handing(1, fd, count)
+    if job != null {
+        long got = Handed(job)
+        if got == DeadlineCut() {
+            CutListed(job)
+            return got
+        }
+
+        raw {
+            mut long i = 0
+            while i < got {
+                bytes[i] = job[96 + i]
+                i = i + 1
+            }
+        }
+
+        Unhanded(job)
+        return got
     }
 
     mut long chunk = count
@@ -1855,10 +2246,32 @@ pub long Seek(int fd, long offset) {
 // The `count` bytes at `bytes` written to the file `fd`, `WriteFile` called again with the rest where it took a part, as Rust's
 // `write_all` does, each call taking at most the 4294967295 bytes a `uint` counts: `count`, or the bytes written before a call that
 // took none, which is `WriteZero` to the caller, or the failure of the call that failed. A socket the runtime made writes by `WSASend`
-// (`SocketWrite`).
+// (`SocketWrite`). A write the pool of threads for blocking calls makes (`Handing`) writes the job's own bytes, which `bytes` are
+// copied to first; where a deadline cut its wait, its job stands among the cut calls of the descriptor (`CutListed`), so that a call on
+// it after the cut waits for the job's end and a write lands after it (`Behind`), as `runtime/linux/`'s `WriteFile` hands it.
 pub long WriteHandle(int fd, byte* bytes, long count) {
     if Socketed(fd) {
         return SocketCalled(2, fd, bytes, count)
+    }
+
+    byte* job = Handing(2, fd, count)
+    if job != null {
+        raw {
+            mut long i = 0
+            while i < count {
+                job[96 + i] = bytes[i]
+                i = i + 1
+            }
+        }
+
+        long wrote = Handed(job)
+        if wrote == DeadlineCut() {
+            CutListed(job)
+        } else {
+            Unhanded(job)
+        }
+
+        return wrote
     }
 
     mut long done = 0
@@ -1888,12 +2301,14 @@ pub long WriteHandle(int fd, byte* bytes, long count) {
     return done
 }
 
-// The file `fd` closed, by `CloseHandle`: 0, or the failure; a socket the runtime made by `closesocket` (`CloseSocket`).
+// The file `fd` closed, by `CloseHandle`: 0, or the failure; a socket the runtime made by `closesocket` (`CloseSocket`). The cut calls
+// that stand on the descriptor are taken off first (`CutDropped`), as `runtime/linux/`'s `CloseFile` takes them off.
 pub long CloseFile(int fd) {
     if Socketed(fd) {
         return SocketCalled(3, fd, null, 0)
     }
 
+    CutDropped(fd)
     mut int done = 0
     raw {
         done = CloseHandle(HandleOf(fd))
@@ -3601,13 +4016,53 @@ long Attempt(byte* address, int length, bool listening, long deadline) {
     return long(fd)
 }
 
-// The lookup of the name `text`, NUL-ended, by `getaddrinfo` of Winsock on this thread, which no `within` and no deadline cuts *(assumed
-// in section 12: no lookup handed to the pool of threads on Windows)*, with the hints of `struct addrinfo` at 2304 of the page,
-// `ai_socktype` at its byte 8 `SOCK_STREAM`, the family any, as Rust's `LookupHost` asks, and the list it gives at 2352: 0 with the list
-// there, or the failure: the code of Winsock after the call (`WSAGetLastError`) negated, as Rust 1.82's `cvt_gai` reads it on Windows,
+// The lookup of the name `text`, NUL-ended, its list of addresses put at 2352 of the page (`EachAddress`): 0, or the failure (`Looked`).
+// It is a job on the pool of threads for blocking calls where the call is handed (`Handing`, kind 5), the room of its hints and of its
+// list at 96 of the job, the function that makes its calls at 2456 (`LookupCall`, stored before the job is handed) and the name at
+// 2464, so that the actor that waits parks while the lookup runs and the deadline of the code that waits ends its wait,
+// `DeadlineCut()`, the lookup running on in the pool's thread and the list it gives given back at its end (`JobDropped`), as
+// `runtime/linux/`'s `Lookup` hands it (issue 750, the owner, 2026-12-11, comment 7624109333, Q3; S10, U38); the lookup is made on
+// this thread where no job is handed.
+long Lookup(byte* text, byte* page) {
+    raw {
+        mut long length = 0
+        while text[length] != 0 {
+            length = length + 1
+        }
+
+        byte* job = Handing(5, -1, 2368 + length + 1)
+        if job != null {
+            *Ptr<extern "C" (int, byte*) => long>(job + 2456) = LookupCall
+            mut long i = 0
+            while i <= length {
+                job[2464 + i] = text[i]
+                i = i + 1
+            }
+
+            long got = Handed(job)
+            if got == DeadlineCut() {
+                return got
+            }
+
+            if got == 0 {
+                *Ptr<long>(page + 2352) = *Ptr<long>(job + 2448)
+            }
+
+            Unhanded(job)
+            return got
+        }
+    }
+
+    return Looked(text, page)
+}
+
+// The lookup of the name `text`, NUL-ended, by `getaddrinfo` of Winsock on this thread (`Lookup`), with the hints of `struct addrinfo`
+// at 2304 of the room `page`, the page of this thread or the room of a job (`JobMade`), `ai_socktype` at its byte 8 `SOCK_STREAM`, the
+// family any, as Rust's `LookupHost` asks, and the list it gives at 2352: 0 with the list there, or the failure: the code of Winsock
+// after the call (`WSAGetLastError`) negated, as Rust 1.82's `cvt_gai` reads it on Windows,
 // `WSAHOST_NOT_FOUND` (11001) and its kin, to which `ErrorKind` gives the kind Rust's table gives, `Other`, and -4099 where it gives
 // none (section 12: the owner, 2026-12-13, issue 775, comment 7671177079, S1 of comment 7662273836, "Winsock's code").
-long Lookup(byte* text, byte* page) {
+long Looked(byte* text, byte* page) {
     raw {
         mut long i = 0
         while i < 48 {
@@ -3626,6 +4081,33 @@ long Lookup(byte* text, byte* page) {
 
             return -code
         }
+    }
+
+    return 0
+}
+
+// The call `call` of the lookup the job `job` holds (`LookupCall`), made through the function its `Lookup` stored at 2456 of the job
+// before it handed the job, which the pool's lock hands with the job, so that the pool's thread (`JobMade`) and the drop of a job
+// (`JobDropped`), which every program reaches, reach no call of Winsock in a program that looks up no name, which then links no
+// `ws2_32`, as a call on a handle reaches none in a program that makes no socket (`SocketCalled`): the address of `LookupCall` is taken
+// by `Lookup` alone. The call's result.
+long LookupCalled(int call, byte* job) {
+    raw {
+        extern "C" (int, byte*) => long calls = *Ptr<extern "C" (int, byte*) => long>(job + 2456)
+        return calls(call, job)
+    }
+}
+
+// The calls of the lookup the job `job` holds (`LookupCalled`), `call` naming which: 1 the lookup of the name at 2464 of the job, the
+// room of its hints and of its list at 96 (`Looked`, `JobMade`), the lookup's result, and 2, every other, the list it gave given back
+// (`JobDropped`), 0.
+extern "C" long LookupCall(int call, byte* job) {
+    if call == 1 {
+        return Looked(job + 2464, job + 96)
+    }
+
+    raw {
+        freeaddrinfo(Ptr<byte>(*Ptr<long>(job + 2448)))
     }
 
     return 0

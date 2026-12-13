@@ -766,8 +766,9 @@ as Rust's `futex_wake` does (Rust's operations as `library/std/src/sys/sync/fute
 `BytesReserve`, `BytesPiece`, `BytesEnd` and `BytesAdded`, and `ListClear` (S3, S6, M9), and the
 block of a map, its growth and the hash of its keys (M9, below).
 
-The Windows file gives the calls on files and directories over kernel32, each made on the thread that calls it, handing none
-to a pool of threads for blocking calls (S10, S11). It gives them by the same names as the Linux file, but for the read and the
+The Windows file gives the calls on files and directories over kernel32, an opening, a read and a write handed to the pool of
+threads for blocking calls as the Linux file hands them (`Handing`) and every other call made on the thread that calls it (S10,
+S11). It gives them by the same names as the Linux file, but for the read and the
 write of a descriptor, which it gives as `ReadHandle` and `WriteHandle`, since it imports kernel32's `ReadFile` and `WriteFile` and no function of its own may take
 a name a C declaration of its package has (R16): the emitter's `SysFunction` reaches them by Linux's names, `WindowsNames` the one
 map of the two. A descriptor is the low 32 bits of the file's `HANDLE`, read back sign-extended, and 0, 1 and 2 are standard
@@ -1954,12 +1955,12 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `PollSubmit`), cancelled and made again where a wait widens the events (`SocketPoll`, `Cancel`), its packet read as the
   socket's events in `epoll`'s bits and its state freed at the packet of a socket that closed (`Completed`), as `mio` 1.2.6 polls a
   socket (section 6; the owner, 2026-12-12, issue 775, comment 7659105967); `select` with no wait answers `ReadyNow`, a bound
-  that passed gives -10060, `WSAETIMEDOUT` (`WaitReady`), and the lookup of a name runs on the thread that calls (`Lookup`;
-  S9, S10, S11). Its runtime's poller is a completion port per
+  that passed gives -10060, `WSAETIMEDOUT` (`WaitReady`), and the lookup of a name is a job on the pool of threads for
+  blocking calls, as on Linux (`Lookup`, `Looked`; S9, S10, S11). Its runtime's poller is a completion port per
   thread (`Port`), which a thread waits on (`PollWait`) and another wakes by a packet (`EventSignal`), an event being an entry of a
   table of the process with the port that registered it and a count, so that a signal posts one packet where the count was 0
   and an arming posts one where the count stands (`PollAdd`); `EmitterTests` holds its calls of the system;
-- the pool of threads for blocking calls (S10; issue 661), in a build for Linux: an opening, a read and a write of a file or a
+- the pool of threads for blocking calls (S10; issue 661), in a build for Linux and one for Windows: an opening, a read and a write of a file or a
   pipe, a read of standard input among them, is handed to the pool as a job where the thread's page holds the waiter `Start`
   puts in at 208 (`BlockingWaiter`), the descriptor is no socket the runtime made (`Mark`, `Socketed`), and `BlockingOffloads`
   says so: always inside a message, and for the top-level code where something else is left to run (a queued actor, a
@@ -1999,9 +2000,14 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   deadline of a `within` block or of the message's chain that comes first (`WaitDeadline`) ends the wait with -4103
   (`DeadlineCut`), where a look at each descriptor (`ReadyNow`) finds none ready, as a socket's wait looks: the child is killed and waited for, as at its bound, and the emitted code raises `call-timeout` at the
   call's line (`WaitCut`), the result of the run given to it through the call's last argument. A build
-  for Windows hands nothing (S11), and its runtime's pool takes Linux's shape, its threads started by `CreateThread` with 2 MiB of
-  stack reserved, its queue under a slim reader/writer lock and a condition variable of the system, and every kind of job given
-  -87, `ERROR_INVALID_PARAMETER` (`JobRun`); `EmitterTests` holds its calls of the system;
+  for Windows hands an opening, a read and a write of a file and the lookup of a name as a build for Linux does (S10, S11), the
+  job laid out as Linux's, the call made by the code a thread with no waiter runs (`JobMade`), the lookup's hints and list in a room at 96
+  of the job laid out as a thread's page, its name at 2464, and at 2456 the function that makes its calls, which only a lookup
+  stores, so that a program that looks up no name links no `ws2_32` (`LookupCall`); its runtime's pool takes Linux's shape, its
+  threads started by `CreateThread` with 2 MiB of
+  stack reserved, its queue, its list of cut calls and their waits under a slim reader/writer lock and condition variables of
+  the system, a handle in place of a descriptor, and every other kind of job given -87, `ERROR_INVALID_PARAMETER` (`JobRun`);
+  `EmitterTests` and `FileTests` hold its calls of the system;
 - logging (P1 to P7 and P9), in a build for Linux and one for Windows: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
   `Variable` before its first statement, after `args`, and hands it to `LogFilter`,
