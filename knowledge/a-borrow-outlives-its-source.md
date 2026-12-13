@@ -100,6 +100,16 @@ callee, which frees its heap whole, its first page with it, since the table of s
 section 6 (2026-11-16, comment 6919351399): the copy then goes into the caller's heap, as the runtime's
 `ActorHeap` gives it for a reference that finds no actor, and the queueing raises `actor-gone`.
 
+One more was found on 2026-12-13, by a probe while the review of pull request 806 was read: **a hole
+whose text a `Text()` method of the program makes.** In `t = "{text}{d}"` the hole `{text}` read the
+bytes of a field through a `mut` parameter, and the hole `{d}` ran `Doc.Text()`, which assigned that
+field, so the block the first hole read lost its last holder before the interpolation copied it: the
+run ended with the exit code 139 under the fenced allocator (issue 811). `Calls` counted the call
+`{d.Text()}`, which kept the same program clean, and not the method a hole runs to make its text.
+Since then a hole whose value is an instance of a class, or a value of a data type, an interface or a
+type parameter whose type declares a `Text()` method, counts as a call (`MadeByText` in
+`Semantics/Checker.Reads.cs`), and the fenced program `text-hole-fenced` of `ListTests` holds it.
+
 **Why:** a borrow is a claim about every path from the read to the last use, and the claim was
 checked only for the paths the author thought of. A program that frees nothing never shows the
 defect; one whose freed blocks are given out again shows it as wrong output, not as a crash.
@@ -118,7 +128,8 @@ arguments give the field another (pull request 243), and the
 count the emitter takes of a read of a copied type that the checker marks as met by a change, a
 function value beside `Swap(mut f)` (`SemanticModel.IsHeldCopy`, the owner's "Copied", 2026-10-25), and the count
 `SortBy` takes of the list it read while its keys run, and the count a read of a `mut` parameter
-takes where a call after it in the expression can reach the field it names (`Calls` in
+takes where a call after it in the expression, a hole whose text a `Text()` method makes among them,
+can reach the field it names (`Calls` in
 `Semantics/Checker.Reads.cs`), and the heap of its own a message is built in where any of its arguments
 can wait, which no crash or end of the callee frees. A construct
 that has none takes a count of what it read. A promise of another rule that no code can reach the

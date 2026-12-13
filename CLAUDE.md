@@ -441,7 +441,9 @@ Gate: review rule "rules for sessions".
   arguments were written into its callee's heap taken before an argument that waits, while the callee
   crashed or ended and its heap was freed or emptied, found on 2026-11-16 in pull request 554 (the lines
   `actor-crash-wait-fenced` and `actor-crash-wait-first-fenced` hold it, and `actor-end-wait-fenced` an end
-  that frees the first page too)
+  that frees the first page too), and a hole whose text a class's `Text()` makes, which assigned a field
+  an earlier hole of the same interpolation read through a `mut` parameter, found on 2026-12-13 by a
+  probe while the review of pull request 806 was read (issue 811; the line `text-hole-fenced` holds it)
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
   such construct has a line in a fenced program of `ListTests`, and a refusal counts every form that
   changes a place. Gate: `compiler-tests`

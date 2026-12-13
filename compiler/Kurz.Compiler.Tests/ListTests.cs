@@ -5297,6 +5297,34 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Ran(BuildAndRun(DataBodies, fenced, "data-bodies-fenced"), 0, DataBodiesPrint, "");
         Ran(BuildAndRun(DataBodyFields, fenced, "data-body-fields-fenced"), 0, DataBodyFieldsPrint, "");
         Ran(BuildAndRun(AsmPlaces, fenced, "asm-places-fenced", "raw"), 0, AsmPlacesPrint, "");
+        // M7, A5 (issue 811): a hole whose text a class's `Text()` makes runs that method, which assigns the field an earlier hole reads
+        // through a `mut` parameter; that read takes a count of its own, as before any other call, so that the bytes the interpolation
+        // copies stay alive. Without it the block the first hole read loses its last holder before the copy, and the run ends with 139
+        const string textHole = """
+            class Doc(mut string Body) {
+                pub string Text() {
+                    Body = "new"
+                    return "?"
+                }
+
+                pub void Run() {
+                    Show(mut Body, this)
+                }
+            }
+
+            void Show(mut string text, Doc d) {
+                t = "{text}{d}"
+                print(t)
+            }
+
+            doc = Doc("o")
+            doc.Body = "{doc.Body}ld"
+            doc.Body = "{doc.Body}er and older still"
+            doc.Run()
+            print(doc.Body)
+
+            """;
+        Ran(BuildAndRun(textHole, fenced, "text-hole-fenced"), 0, ["older and older still?", "new"], "");
         // a key of `SortBy` that changes the list it sorts through the instance whose field holds it, by a replacement, by an `Add` and
         // from inside a method, and of strings, whose items the replaced block lets go of: the list read is held across the keys and the
         // change stands (X8, section 12, the owner, 2026-11-01, "Change stands, as C#"); a key that frees the instance whose field holds
