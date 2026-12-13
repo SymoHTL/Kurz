@@ -40,6 +40,7 @@ extern "C" in "kernel32" {
     void ReleaseSRWLockExclusive(void* lock)
     int SleepConditionVariableSRW(void* condition, void* lock, uint milliseconds, uint mode)
     void WakeConditionVariable(void* condition)
+    void WakeAllConditionVariable(void* condition)
     void GetSystemInfo(void* info)
     void* GetCurrentProcess()
     int GetProcessGroupAffinity(void* process, ushort* count, ushort* groups)
@@ -50,6 +51,7 @@ extern "C" in "kernel32" {
     int FreeEnvironmentStringsW(ushort* block)
     ushort* GetCommandLineW()
     uint GetModuleFileNameW(void* module, ushort* name, uint size)
+    int SetFileCompletionNotificationModes(void* file, byte modes)
 }
 
 // The wait on a word and its wake, which Windows gives in `synchronization.lib`, as Rust's futex on Windows
@@ -62,6 +64,42 @@ extern "C" in "synchronization" {
 // The period of the system's timer, which Windows gives in `winmm.lib` (`FineTimers`).
 extern "C" in "winmm" {
     uint timeBeginPeriod(uint period)
+}
+
+// The calls on sockets, which Windows gives in `ws2_32.lib`, as Rust's standard library makes them on Windows
+// (`library/std/src/sys/pal/windows/net.rs`), a `SOCKET` passed as the 64 bits of its handle; `WSARecv` and `WSASend` stand for
+// `recv` and `send`, the second of whose names is a word of Kurz (`send`), and a call made with no `OVERLAPPED` reads and writes as
+// they do (`SocketRead`, `SocketWrite`).
+extern "C" in "ws2_32" {
+    int WSAStartup(ushort version, byte* room)
+    int WSAGetLastError()
+    long WSASocketW(int family, int kind, int protocol, void* info, uint group, uint options)
+    int closesocket(long socket)
+    int bind(long socket, byte* address, int length)
+    int listen(long socket, int backlog)
+    long accept(long socket, byte* address, int* length)
+    int connect(long socket, byte* address, int length)
+    int WSARecv(long socket, byte* buffers, uint count, uint* received, uint* options, void* overlapped, void* routine)
+    int WSASend(long socket, byte* buffers, uint count, uint* sent, uint options, void* overlapped, void* routine)
+    int shutdown(long socket, int how)
+    int setsockopt(long socket, int level, int option, byte* value, int length)
+    int getsockopt(long socket, int level, int option, byte* value, int* length)
+    int getsockname(long socket, byte* address, int* length)
+    int ioctlsocket(long socket, uint command, uint* argument)
+    int WSAIoctl(long socket, uint code, void* input, uint inputSize, byte* output, uint outputSize, uint* returned, void* overlapped, void* routine)
+    int select(int count, byte* reads, byte* writes, byte* errors, byte* time)
+    int inet_pton(int family, byte* text, byte* address)
+    int getaddrinfo(byte* name, byte* service, byte* hints, byte* list)
+    void freeaddrinfo(byte* list)
+}
+
+// The poll of a socket through the driver of Winsock, `\Device\Afd`, which `ntdll.lib` gives (`SocketPoll`), as Tokio's `mio`
+// calls it (`src/sys/windows/afd.rs`, at the tag v1.2.6).
+extern "C" in "ntdll" {
+    int NtCreateFile(long* file, uint access, byte* attributes, byte* status, void* size, uint fileAttributes, uint share, uint disposition, uint options, void* extended, uint length)
+    int NtDeviceIoControlFile(void* file, void* event, void* routine, byte* context, byte* status, uint code, byte* input, uint inputSize, byte* output, uint outputSize)
+    int NtCancelIoFileEx(void* file, byte* request, byte* status)
+    uint RtlNtStatusToDosError(int status)
 }
 
 // The start of the process: Windows raises no signal at a write to a closed pipe, whose `WriteFile`
@@ -688,10 +726,12 @@ byte* Held() {
 // with `INVALID_HANDLE_VALUE`, -1, and no port before it), and held to the end of the process: its handle, or 0 where the system
 // refuses it or the page (`Held`). The poller of Windows is a completion port per thread, as Linux's is an `epoll` per thread
 // (`runtime/linux/`'s `Poller`): a thread waits on its own port (`PollWait`), another thread wakes it by a packet on that port
-// (`EventSignal`), and a socket joins the poller of the thread that waits on it by a packet whose key is its descriptor and whose
-// count of bytes holds the events of `epoll` it gives, `EPOLLIN` (1), `EPOLLOUT` (4), `EPOLLERR` (8) or `EPOLLHUP` (16), so
-// that the scheduler reads it as it reads an event of `epoll_wait` (`runtime/common/`'s `Polled`) *(assumed in section 6: the
-// mechanism, which a program does not see, as Tokio's `mio` waits on a completion port on Windows, not checked at source)*.
+// (`EventSignal`), and a socket that a call on it waits for joins the poller of the thread that waits by a poll of the driver of
+// Winsock, `IOCTL_AFD_POLL`, on the socket's base handle, made through the thread's own handle of that driver, which is bound to its
+// port (`AfdOf`, `PollSubmit`), whose packet carries the poll's state, from which the poller gives the descriptor and the events of
+// `epoll` the poll reported, `EPOLLIN` (1), `EPOLLOUT` (4), `EPOLLERR` (8) or `EPOLLHUP` (16), so that the scheduler reads it as it
+// reads an event of `epoll_wait` (`runtime/common/`'s `Polled`), as Tokio's `mio`, libuv's `uv_poll` and wepoll poll a socket on
+// Windows (section 6, the owner, 2026-12-12, issue 775, comment 7659105967, "AFD polls, as Tokio").
 long Port() {
     raw {
         byte* page = Held()
@@ -723,13 +763,13 @@ pub void Waiter(extern "C" (int, int, long) => int wait) {
 // thread's port, so that a signal after it posts its packet there, and a packet posted at once where the event was signalled since
 // its last drain, so that a wake no packet carried is not lost, as an `eventfd` left readable gives its event at the arming of
 // `EPOLLONESHOT`; the store of the port and the load of the count, as the signal's swap of the count and load of the port, are
-// sequentially consistent, so that of a signal and an arming that meet, one of them posts the packet. 0, the failure of the system
-// negated (`GetLastError`), or -4099 for a descriptor that is no event, since a build for Windows makes no call on a socket (S11).
+// sequentially consistent, so that of a signal and an arming that meet, one of them posts the packet; for a socket, the poll of the
+// driver of Winsock set to `events` (`SocketPoll`). 0, or the failure of the system negated (`GetLastError`).
 pub long PollAdd(int fd, int events, long dataAt) {
     raw {
         byte* event = EventAt(long(fd))
         if event == null {
-            return -4099
+            return SocketPoll(fd, events)
         }
 
         long port = Port()
@@ -748,20 +788,46 @@ pub long PollAdd(int fd, int events, long dataAt) {
     return 0
 }
 
-// Whether `fd` is ready for `events` now: 0, since the one registration of this build is an event's, whose packet the poller gives
-// (`PollWait`), and a build for Windows makes no call on a socket (S11).
-pub int ReadyNow(int fd, int events) => 0
+// Whether `fd` is ready for `events` now, `EPOLLIN` (1) or `EPOLLOUT` (4), an error or a hang-up among what it gives: for a socket,
+// by `select` with no wait (`Selected`), 1 where it is, 0 where it is not or `select` fails, as `runtime/linux/`'s `ReadyNow` looks
+// by `poll`; 0 for an event, whose packet the poller gives (`PollWait`).
+pub int ReadyNow(int fd, int events) {
+    mut int ready = 0
+    raw {
+        byte* page = Held()
+        if page != null && EventAt(long(fd)) == null && SocketCalled(5, fd, page, long(events)) > 0 {
+            ready = 1
+        }
+    }
 
-// The registration of `fd` taken out of the poller: nothing for an event, which holds its port to the end of the process, and a
-// build for Windows makes no call on a socket (S11).
+    return ready
+}
+
+// The registration of `fd` taken out of the poller, where the last of its waits ended by its bound or by its actor's fall: nothing for
+// an event, which holds its port to the end of the process; for a socket, its poll on this thread wants no event and is cancelled
+// where it is pending (`Cancel`), its state kept for the socket's next wait.
 pub void PollRemove(int fd) {
+    raw {
+        byte* page = held
+        if page == null || EventAt(long(fd)) != null {
+            return
+        }
+
+        byte* state = StateAt(fd, page)
+        if state != null {
+            *Ptr<int>(state + 96) = 0
+            Cancel(state, page)
+        }
+    }
 }
 
 // The wait of the scheduler that has nothing to run (section 6): `GetQueuedCompletionStatusEx` on this thread's port (`Port`) for
 // at most `nanoseconds`, in whole milliseconds, rounded up so that a deadline is not passed before it comes, and at most the
 // largest `int`, as `runtime/linux/`'s `PollWait` waits in `epoll_wait`, with no wait where `nanoseconds` is 0, the look of a busy
-// scheduler, and not alertable (0), so that no call of the system's queue ends it; each packet written to `ready` as two words, its
-// key, the descriptor whose packet it is, and its count of bytes, the events it gives (`Port`), at most `count` of them and at most
+// scheduler, and not alertable (0), so that no call of the system's queue ends it; each packet written to `ready` as two words, for
+// an event its key, the descriptor whose packet it is, and its count of bytes, the events it gives, and for a poll of a socket, whose
+// packet names the poll's state, the socket's descriptor and the events the poll reported (`Completed`), a packet that reports none
+// written to no word, at most `count` of them and at most
 // 64: their count, 0 where the time ran out (`WAIT_TIMEOUT`, 258), or any other failure of the system negated. With no port, before
 // the first registration of the thread, the time asked is slept and 0 given, as Linux's does with no poller. A wait of Windows ends
 // at the resolution of the system's timer, about 15.6 ms by default, or 1 ms where the program asked for it (`FineTimers`), and may
@@ -796,11 +862,25 @@ pub long PollWait(long nanoseconds, byte* ready, long count, long dataAt) {
         }
 
         long got = long(*Ptr<uint>(page + 40))
-        while given < got {
-            byte* entry = page + 64 + given * 32
-            *Ptr<long>(ready + given * 16) = *Ptr<long>(entry)
-            *Ptr<long>(ready + given * 16 + 8) = long(*Ptr<uint>(entry + 24))
-            given = given + 1
+        mut long i = 0
+        while i < got {
+            byte* entry = page + 64 + i * 32
+            byte* state = Ptr<byte>(*Ptr<long>(entry + 8))
+            if state == null {
+                *Ptr<long>(ready + given * 16) = *Ptr<long>(entry)
+                *Ptr<long>(ready + given * 16 + 8) = long(*Ptr<uint>(entry + 24))
+                given = given + 1
+            } else {
+                long fd = *Ptr<long>(state + 64)
+                int events = Completed(state, page)
+                if events != 0 {
+                    *Ptr<long>(ready + given * 16) = fd
+                    *Ptr<long>(ready + given * 16 + 8) = long(events)
+                    given = given + 1
+                }
+            }
+
+            i = i + 1
         }
     }
 
@@ -1121,8 +1201,9 @@ pub void ManyWaiter(extern "C" (int*, int, long, byte*) => int wait) {
 // count of threads, at 160 the event that a job done signals (`EventNew`), at 168 the count of idle threads woken for a job that
 // have not taken one (Tokio's `num_notify`), and at 192 whether the event's registration in the poller is armed (`PoolFlag`). A job
 // whose word at 56 names the box of the jobs done of the worker thread that handed it (U35) goes to that box and wakes that thread
-// (`PoolThread`). A call on a file is made on the thread that calls it (`OpenFile`, S10), so that no call hands a job to it.
-// Its page, or null before the first job.
+// (`PoolThread`). At 200 and 208 the first and the last cut call (`CutListed`), and at 256 the condition variable the end of a read or
+// a write wakes (`JobEnded`). A call on a file and the lookup of a name hand their jobs to it (`Handing`), as `runtime/linux/` hands
+// them (S10). Its page, or null before the first job.
 byte* Pool() {
     raw {
         long* word = Word(8)
@@ -1295,7 +1376,8 @@ long Started(byte* job) {
 }
 
 // A thread of the pool of threads for blocking calls (`Started`), the pool at `at`, as `runtime/linux/`'s `PoolThread` runs: it
-// takes the queue's jobs first in, first out, makes each call outside the pool's lock (`JobRun`), and puts the job in the box of
+// takes the queue's jobs first in, first out, makes each call outside the pool's lock (`JobRun`), marks a read's or a write's end
+// (`JobEnded`), and puts the job in the box of
 // the worker thread that handed it and wakes that thread (U35), or among the jobs done and signals the pool's event; with none
 // queued it waits idle for 10 seconds, Tokio's default keep-alive (issue 661, the product pass, comment 7182792402, Q1, kept as
 // built, comment 7189038013), by `SleepConditionVariableSRW`, and ends where no job woke it within them (`ERROR_TIMEOUT`, 1460),
@@ -1314,6 +1396,7 @@ extern "C" byte* PoolThread(byte* at) {
 
                 ReleaseSRWLockExclusive(Ptr<void>(at))
                 JobRun(job)
+                JobEnded(at, job)
                 byte* box = *Ptr<byte*>(job + 56)
                 if box != null {
                     // U35: the box of the jobs done of the worker thread that handed it, a queue of many producers and one
@@ -1367,12 +1450,225 @@ extern "C" byte* PoolThread(byte* at) {
     return null
 }
 
+// The kinds 1, 2, 3 and 5, a read, a write and an opening of a file and the lookup of a name, are made by `JobMade`.
 // The call of the job `job` made on the thread of the pool that took it (`PoolThread`), its result put at 16: -87
-// (`ERROR_INVALID_PARAMETER`) for every kind, as `runtime/linux/`'s `JobRun` gives `EINVAL` for a kind it does not know, since a
-// build for Windows hands no call to the pool (S11).
+// (`ERROR_INVALID_PARAMETER`) for every other kind, as `runtime/linux/`'s `JobRun` gives `EINVAL` for a kind it does not know, since a
+// build for Windows hands no other call to the pool (S11).
 void JobRun(byte* job) {
     raw {
-        *Ptr<long>(job + 16) = -87
+        *Ptr<long>(job + 16) = JobMade(job)
+    }
+}
+
+// The call of the job `job` of a call on a file or of a lookup (`Handing`) made on the thread of the pool that took it (`JobRun`), by
+// the code that makes it on any thread, since that thread's page holds no waiter of blocking calls (`Handing`), as `runtime/linux/`'s
+// `JobRun` makes it: kind 1 a read of the descriptor at 40 into the job's bytes at 96, 2 a write of them, each made once the cut calls
+// before it on the descriptor ended, a read given the bytes a cut read before it read where they stand in place of a call of its own
+// (`Behind`), 3 the opening of the path at 96, to write where 40 holds 1, and 5 the lookup of the name at 2464, the room of its hints
+// and of its list at 96, through the function its lookup stored in the job (`LookupCalled`, `Looked`): the call's result, or -87
+// (`ERROR_INVALID_PARAMETER`) for a kind it does not make (`JobRun`).
+long JobMade(byte* job) {
+    mut long result = -87
+    raw {
+        long kind = *Ptr<long>(job + 8)
+        int fd = int(*Ptr<long>(job + 40))
+        long count = *Ptr<long>(job + 48)
+        if kind == 1 || kind == 2 {
+            result = Behind(job)
+            if result < 0 && kind == 1 {
+                result = ReadHandle(fd, job + 96, count)
+            } else if result < 0 {
+                result = WriteHandle(fd, job + 96, count)
+            }
+        } else if kind == 3 {
+            result = OpenFile(job + 96, *Ptr<long>(job + 40) == 1)
+        } else if kind == 5 {
+            result = LookupCalled(1, job)
+        }
+    }
+
+    return result
+}
+
+// A job of the pool `at` whose end a call after it can wait for, a read's or a write's (`JobMade`), marked ended under the pool's
+// lock, 1 at 72, and the calls that wait for an end woken (`Behind`), before the job leaves the thread of the pool, after which the
+// scheduler can give it back, as `runtime/linux/`'s `JobEnded` marks it.
+void JobEnded(byte* at, byte* job) {
+    raw {
+        long kind = *Ptr<long>(job + 8)
+        if kind == 1 || kind == 2 {
+            AcquireSRWLockExclusive(Ptr<void>(at))
+            *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 1
+            WakeAllConditionVariable(Ptr<void>(at + 256))
+            ReleaseSRWLockExclusive(Ptr<void>(at))
+        }
+    }
+}
+
+// Issue 39, Q-a of comment 7635109698 (the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"), as
+// `runtime/linux/`'s `Behind` waits: a call on a descriptor that the pool makes, made while a call on the same descriptor that a
+// deadline cut still runs in the pool, waits for that call's end. The cut calls of the process stand in a list of the pool, in the
+// order they were cut (`CutListed`), linked at 64 of each job, marked 2 at 72 while they stand there; the job `job`, a read or a
+// write, waits under the pool's lock, on the condition variable at 256, for the end of the first job on its descriptor listed before
+// it (`JobEnded`), and takes that job out of the list where it has nothing left to give: a write, a read that read nothing or failed,
+// or one whose bytes were taken; a read then given the bytes of a read there that has some left, from the count taken at 80, as many
+// as it asks for, in place of a call of its own: their count, or -1 where the call is its own to make, after the cut calls before it
+// ended. A job listed after it, or itself where its own wait was cut, is no job it waits for, so that no two jobs wait for each other.
+long Behind(byte* job) {
+    mut long took = -1
+    raw {
+        byte* at = Pool()
+        if at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
+            return -1
+        }
+
+        long fd = *Ptr<long>(job + 40)
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        mut bool waiting = true
+        while waiting {
+            mut byte* first = *Ptr<byte*>(at + 200)
+            while first != null && first != job && *Ptr<long>(first + 40) != fd {
+                first = *Ptr<byte*>(first + 64)
+            }
+
+            if first == null || first == job {
+                waiting = false
+            } else if (*Ptr<int>(first + 72) & 1) == 0 {
+                SleepConditionVariableSRW(Ptr<void>(at + 256), Ptr<void>(at), uint(4294967295), 0)
+            } else {
+                long already = *Ptr<long>(first + 80)
+                long left = *Ptr<long>(first + 16) - already
+                if *Ptr<long>(job + 8) == 1 && *Ptr<long>(first + 8) == 1 && left > 0 {
+                    mut long n = *Ptr<long>(job + 48)
+                    if n > left {
+                        n = left
+                    }
+
+                    mut long i = 0
+                    while i < n {
+                        job[96 + i] = first[96 + already + i]
+                        i = i + 1
+                    }
+
+                    *Ptr<long>(first + 80) = already + n
+                    if n == left {
+                        Unlisted(at, first)
+                    }
+
+                    took = n
+                    waiting = false
+                } else {
+                    Unlisted(at, first)
+                }
+            }
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+    }
+
+    return took
+}
+
+// The job `job` of a read or a write whose wait a deadline cut (`ReadHandle`, `WriteHandle`) put last among the cut calls of the pool
+// (`Behind`), so that a call on its descriptor after it waits for its end, which the scheduler gives back only once it left the list
+// (`JobDropped`).
+void CutListed(byte* job) {
+    raw {
+        byte* at = Pool()
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        *Ptr<byte*>(job + 64) = null
+        byte* last = *Ptr<byte*>(at + 208)
+        if last == null {
+            AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Store(job, MemoryOrder.Release)
+        } else {
+            *Ptr<byte*>(last + 64) = job
+        }
+
+        *Ptr<byte*>(at + 208) = job
+        *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 2
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+    }
+}
+
+// The job `job` taken out of the cut calls of the pool `at` (`Behind`), under its lock, and given back to the system where the
+// scheduler gave it up already, 4 at 72 (`JobDropped`), on whichever thread takes it out.
+void Unlisted(byte* at, byte* job) {
+    raw {
+        mut byte* before = null
+        mut byte* each = *Ptr<byte*>(at + 200)
+        while each != null && each != job {
+            before = each
+            each = *Ptr<byte*>(each + 64)
+        }
+
+        if each == null {
+            return
+        }
+
+        byte* after = *Ptr<byte*>(job + 64)
+        if before == null {
+            AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Store(after, MemoryOrder.Release)
+        } else {
+            *Ptr<byte*>(before + 64) = after
+        }
+
+        if *Ptr<byte*>(at + 208) == job {
+            *Ptr<byte*>(at + 208) = before
+        }
+
+        *Ptr<int>(job + 72) = *Ptr<int>(job + 72) & 5
+        if (*Ptr<int>(job + 72) & 4) != 0 {
+            Release(job, *Ptr<long>(job + 32))
+        }
+    }
+}
+
+// Whether a cut call on the descriptor `fd` stands in the list of the pool (`Behind`): a load of the list's first job where it is
+// empty, the check each call that the pool would not make pays, so that such a call is handed to the pool after all and waits there.
+bool CutBefore(int fd) {
+    mut bool found = false
+    raw {
+        byte* at = Pool()
+        if fd < 0 || at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
+            return false
+        }
+
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        mut byte* each = *Ptr<byte*>(at + 200)
+        while each != null && !found {
+            found = *Ptr<long>(each + 40) == long(fd)
+            each = *Ptr<byte*>(each + 64)
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(at))
+    }
+
+    return found
+}
+
+// The cut calls on the descriptor `fd` taken out of the list of the pool where it is closed (`CloseFile`), since no call after them
+// on that handle follows and a handle that takes its number after the close is another, and the calls that wait for them woken
+// (`Behind`).
+void CutDropped(int fd) {
+    raw {
+        byte* at = Pool()
+        if fd < 0 || at == null || AtomicPtr<byte>.FromPtr(Ptr<byte*>(at + 200)).Load(MemoryOrder.Acquire) == null {
+            return
+        }
+
+        AcquireSRWLockExclusive(Ptr<void>(at))
+        mut byte* each = *Ptr<byte*>(at + 200)
+        while each != null {
+            byte* following = *Ptr<byte*>(each + 64)
+            if *Ptr<long>(each + 40) == long(fd) {
+                Unlisted(at, each)
+            }
+
+            each = following
+        }
+
+        WakeAllConditionVariable(Ptr<void>(at + 256))
+        ReleaseSRWLockExclusive(Ptr<void>(at))
     }
 }
 
@@ -1404,19 +1700,150 @@ pub long JobUnmade() => -4102
 pub long DeadlineCut() => -4103
 
 pub void JobDropped(byte* job) {
+    raw {
+        // a call on a file or a lookup (`Handing`), given back as `runtime/linux/`'s `JobDropped` gives it back: the handle an opening
+        // gave closed, since no value holds it, and the list of addresses a lookup gave given back (`Looked`); a read or a write that
+        // stands among the cut calls marked given up, 4 at 72, and left to the call that takes it out of the list, which gives it back
+        // (`Unlisted`)
+        long kind = *Ptr<long>(job + 8)
+        if kind == 1 || kind == 2 || kind == 3 || kind == 5 {
+            if kind == 3 && *Ptr<long>(job + 16) >= 0 {
+                CloseHandle(Ptr<void>(*Ptr<long>(job + 16)))
+            }
+
+            if kind == 5 && *Ptr<long>(job + 16) == 0 {
+                LookupCalled(2, job)
+            }
+
+            byte* at = Pool()
+            if (kind == 1 || kind == 2) && at != null {
+                AcquireSRWLockExclusive(Ptr<void>(at))
+                bool listed = (*Ptr<int>(job + 72) & 2) != 0
+                if listed {
+                    *Ptr<int>(job + 72) = *Ptr<int>(job + 72) | 4
+                }
+
+                ReleaseSRWLockExclusive(Ptr<void>(at))
+                if listed {
+                    return
+                }
+            }
+
+            Unhanded(job)
+            return
+        }
+    }
 }
 
-// The descriptor of a read or a write the pool makes, which the fall of its actor puts among the cut calls on Linux
-// (`JobFell`): -1, since the runtime of Windows makes its calls on a file on the actor's own thread and hands none to a pool
-// (`JobDropped`).
-pub int JobFile(byte* job) => -1
+// The descriptor of the job `job` where it is a read or a write (`ReadHandle`, `WriteHandle`), the calls a cut puts in the list
+// of the pool (`CutListed`): -1 for another job, as `runtime/linux/`'s `JobFile` gives it.
+pub int JobFile(byte* job) {
+    raw {
+        long kind = *Ptr<long>(job + 8)
+        if kind == 1 || kind == 2 {
+            return int(*Ptr<long>(job + 40))
+        }
+    }
 
-// The job of a read or a write whose actor fell, put among the cut calls on Linux: none comes here (`JobFile`).
+    return -1
+}
+
+// The job `job` of a read or a write whose actor fell while it ran, a handle of the heaps the fall frees holding its descriptor
+// (the runtime's `FallAnswering`, `std.HandleHolds`), put among the cut calls (`CutListed`) before the free closes that handle
+// (`std.HandlesClosed`), whose `CloseFile` takes them off (`CutDropped`), as `runtime/linux/`'s `JobFell` puts it.
 pub void JobFell(byte* job) {
+    CutListed(job)
 }
 
 pub void ChildDropped(byte* record) {
 }
+
+// The job of a call on `fd` (-1 for a call on a path or a lookup) handed to the pool of threads for blocking calls (`BlockingWaiter`),
+// of the kind `kind` (`JobMade`), mapped with `count` bytes of its own at 96 and laid out as `runtime/linux/`'s `Handing` lays it out: at
+// 0 the next job queued or done, at 8 its kind, at 16 its result, the mark of `JobUnmade` before a thread of the pool made the call, at
+// 24 the block of its wait, which the scheduler writes and drops where the caller's actor fell or the deadline of the code that waits
+// cut the wait (`BlockingWaited`), at 32 its size, one page where `count` fits in it, taken from `keptJobs` where one is kept, at 40
+// the descriptor, at 48 `count`, at 56 the box of the worker thread that handed it (`PoolThread`), at 64 the cut call after it
+// (`CutListed`), at 72 the marks of its end, of its place among the cut calls and of the scheduler's drop (`JobEnded`, `Unlisted`) and
+// at 80 the count of its bytes the reads after it took (`Behind`). Null where the call is made on the calling thread: a thread whose
+// page holds no waiter of blocking calls (`held`), a thread of the pool among them; a call the scheduler makes there (`offloads`: the
+// top-level code's, with nothing else left to run), but where a cut call on its descriptor still stands (`CutBefore`), which it waits
+// for in the pool; or memory the system refuses, where the call is made as it was. A socket's calls come to none (`ReadHandle`).
+byte* Handing(long kind, int fd, long count) {
+    raw {
+        byte* page = held
+        if page == null || *Ptr<long>(page + 16) == 0 {
+            return null
+        }
+
+        extern "C" () => int offloads = *Ptr<extern "C" () => int>(page + 24)
+        if offloads() == 0 && !CutBefore(fd) {
+            return null
+        }
+
+        mut long size = 96 + count
+        mut byte* job = null
+        if size <= 4096 {
+            size = 4096
+            if keptJobs != null {
+                job = keptJobs
+                keptJobs = *Ptr<byte*>(job)
+                keptJobCount = keptJobCount - 1
+            }
+        }
+
+        if job == null {
+            job = Memory(size)
+            if job == null {
+                return null
+            }
+        }
+
+        *Ptr<long>(job + 8) = kind
+        *Ptr<long>(job + 16) = JobUnmade()
+        *Ptr<long>(job + 32) = size
+        *Ptr<long>(job + 40) = long(fd)
+        *Ptr<long>(job + 48) = count
+        *Ptr<byte*>(job + 56) = null
+        *Ptr<byte*>(job + 64) = null
+        *Ptr<long>(job + 72) = 0
+        *Ptr<long>(job + 80) = 0
+        return job
+    }
+}
+
+// The call of the job `job` (`Handing`) made on the pool of threads for blocking calls while the caller parks (`BlockingWaiter`):
+// the call's result, its failure among them, or the failure of the pool or of the poller, or `DeadlineCut()`, where the deadline of
+// the code that waits ended the wait, the job then running on and the scheduler's to give back, so that the caller gives it none.
+long Handed(byte* job) {
+    raw {
+        extern "C" (byte*) => long wait = *Ptr<extern "C" (byte*) => long>(held + 16)
+        return wait(job)
+    }
+}
+
+// The job `job` given back (`Handing`) by its call once it read the result: a job of one page kept for the next (`keptJobs`), any
+// other given back to the system.
+void Unhanded(byte* job) {
+    raw {
+        if *Ptr<long>(job + 32) == 4096 && keptJobCount < 64 {
+            *Ptr<byte*>(job) = keptJobs
+            keptJobs = job
+            keptJobCount = keptJobCount + 1
+            return
+        }
+
+        Release(job, *Ptr<long>(job + 32))
+    }
+}
+
+// The jobs of one page given back (`Unhanded`) and kept for the next (`Handing`), linked at 0, at most 64 (`keptJobCount`), so that a
+// small call maps and gives back no memory, as `runtime/linux/`'s `keptJobs` keeps them; each thread's own, since a job is handed and
+// taken back by the thread whose actor makes its call, its jobs done reaching that thread on worker threads (U35, `PoolThread`).
+thread static mut byte* keptJobs = null
+
+// The count of `keptJobs`.
+thread static mut long keptJobCount = 0
 
 // The bound of a call that waits where no `within` names another, 5 seconds in nanoseconds (U36), the value
 // Linux's runtime gives its sockets and its calls, which a test holds equal.
@@ -1487,7 +1914,8 @@ pub long LockWake(int* word) {
 
 // The calls on files and directories of a program built for Windows (chapter 13 of the reference, S1 to S8 and S15's `File.Modified`;
 // the owner, 2026-12-12, issue 775, comment 7649781445: "windows now gets the whole language"), which the emitted code calls as it calls
-// those of Linux, each made on the thread that calls it, none handed to a pool of threads for blocking calls (`BlockingWaiter`).
+// those of Linux, an opening, a read and a write handed to the pool of threads for blocking calls where the scheduler hands a call
+// (`Handing`), as `runtime/linux/` hands them, and every other call made on the thread that calls it.
 // A descriptor is the low 32 bits of the file's `HANDLE`, the bits of a handle of the kernel that count on 64-bit Windows, as Microsoft
 // documents them, read back sign-extended (`HandleOf`). Each call takes a path as the address of its UTF-8 bytes ended by a NUL byte,
 // which it gives the system as Rust's standard library gives a path on Windows (`WidePath`), and returns a number of 0 or more, or a
@@ -1684,8 +2112,38 @@ void WideFree(byte* wide) {
 // `File::create` open it on Windows: `CreateFileW` with `GENERIC_READ` (0x80000000) and `OPEN_EXISTING` (3), or `GENERIC_WRITE`
 // (0x40000000) and `OPEN_ALWAYS` (4) with the file's end set to 0 (`SetFileInformationByHandle` with `FileEndOfFileInfo`, 6) where it
 // was there (`ERROR_ALREADY_EXISTS`, 183), the sharing of reads, writes and deletes (7), so that a file open here can be deleted and
-// renamed as on Linux, and no attributes of security, so that no child takes the handle, as Rust opens every handle.
+// renamed as on Linux, and no attributes of security, so that no child takes the handle, as Rust opens every handle. An opening the
+// pool of threads for blocking calls makes (`Handing`) opens the path copied into the job, as `runtime/linux/`'s `OpenFile` hands it.
 pub long OpenFile(byte* path, bool create) {
+    mut long length = 0
+    raw {
+        while int(path[length]) != 0 {
+            length = length + 1
+        }
+    }
+
+    byte* job = Handing(3, -1, length + 1)
+    if job != null {
+        raw {
+            mut long i = 0
+            while i <= length {
+                job[96 + i] = path[i]
+                i = i + 1
+            }
+
+            if create {
+                *Ptr<long>(job + 40) = 1
+            }
+        }
+
+        long opened = Handed(job)
+        if opened != DeadlineCut() {
+            Unhanded(job)
+        }
+
+        return opened
+    }
+
     mut long failure = 0
     byte* wide = WidePath(path, mut failure)
     if wide == null {
@@ -1724,7 +2182,35 @@ pub long OpenFile(byte* path, bool create) {
 // Up to `count` bytes of the file `fd` read to `bytes` by one `ReadFile`, which takes at most the 4294967295 bytes a `uint` counts:
 // their count, 0 at the end of the file, and 0 where the writer of a pipe ended, an error of the kind `BrokenPipe` (`ERROR_BROKEN_PIPE`,
 // 109, `ERROR_NO_DATA`, 232), as Rust's `read` of a handle on Windows reads it as the end. Descriptor 0 is standard input (`HandleOf`).
+// A socket the runtime made reads by `WSARecv` (`SocketRead`). A read the pool of threads for blocking calls makes (`Handing`) reads
+// into the job's own bytes, copied to `bytes` once it is done; where a deadline cut its wait, its job stands among the cut calls of the
+// descriptor (`CutListed`), so that a call on it after the cut waits for the job's end and a read gets the bytes the job read
+// (`Behind`), as `runtime/linux/`'s `ReadFile` hands it.
 pub long ReadHandle(int fd, byte* bytes, long count) {
+    if Socketed(fd) {
+        return SocketCalled(1, fd, bytes, count)
+    }
+
+    byte* job = Handing(1, fd, count)
+    if job != null {
+        long got = Handed(job)
+        if got == DeadlineCut() {
+            CutListed(job)
+            return got
+        }
+
+        raw {
+            mut long i = 0
+            while i < got {
+                bytes[i] = job[96 + i]
+                i = i + 1
+            }
+        }
+
+        Unhanded(job)
+        return got
+    }
+
     mut long chunk = count
     if chunk > 4294967295 {
         chunk = 4294967295
@@ -1749,8 +2235,13 @@ pub long ReadHandle(int fd, byte* bytes, long count) {
 }
 
 // The position of the file `fd` moved to `offset` bytes from its start, by `SetFilePointerEx` with `FILE_BEGIN` (0), as Rust's
-// `Seek::seek(SeekFrom::Start(n))` moves it on Windows (S27): 0, or the failure.
+// `Seek::seek(SeekFrom::Start(n))` moves it on Windows (S27): 0, or the failure; -132 on a socket, `ERROR_SEEK_ON_DEVICE`, the code
+// whose kind is `NotSeekable`, as Linux gives a socket `ESPIPE`, with no call of the system *(assumed in section 12: the code)*.
 pub long Seek(int fd, long offset) {
+    if Socketed(fd) {
+        return -132
+    }
+
     mut int done = 0
     raw {
         done = SetFilePointerEx(HandleOf(fd), offset, null, 0)
@@ -1765,8 +2256,35 @@ pub long Seek(int fd, long offset) {
 
 // The `count` bytes at `bytes` written to the file `fd`, `WriteFile` called again with the rest where it took a part, as Rust's
 // `write_all` does, each call taking at most the 4294967295 bytes a `uint` counts: `count`, or the bytes written before a call that
-// took none, which is `WriteZero` to the caller, or the failure of the call that failed.
+// took none, which is `WriteZero` to the caller, or the failure of the call that failed. A socket the runtime made writes by `WSASend`
+// (`SocketWrite`). A write the pool of threads for blocking calls makes (`Handing`) writes the job's own bytes, which `bytes` are
+// copied to first; where a deadline cut its wait, its job stands among the cut calls of the descriptor (`CutListed`), so that a call on
+// it after the cut waits for the job's end and a write lands after it (`Behind`), as `runtime/linux/`'s `WriteFile` hands it.
 pub long WriteHandle(int fd, byte* bytes, long count) {
+    if Socketed(fd) {
+        return SocketCalled(2, fd, bytes, count)
+    }
+
+    byte* job = Handing(2, fd, count)
+    if job != null {
+        raw {
+            mut long i = 0
+            while i < count {
+                job[96 + i] = bytes[i]
+                i = i + 1
+            }
+        }
+
+        long wrote = Handed(job)
+        if wrote == DeadlineCut() {
+            CutListed(job)
+        } else {
+            Unhanded(job)
+        }
+
+        return wrote
+    }
+
     mut long done = 0
     while done < count {
         mut long chunk = count - done
@@ -1794,8 +2312,14 @@ pub long WriteHandle(int fd, byte* bytes, long count) {
     return done
 }
 
-// The file `fd` closed, by `CloseHandle`: 0, or the failure.
+// The file `fd` closed, by `CloseHandle`: 0, or the failure; a socket the runtime made by `closesocket` (`CloseSocket`). The cut calls
+// that stand on the descriptor are taken off first (`CutDropped`), as `runtime/linux/`'s `CloseFile` takes them off.
 pub long CloseFile(int fd) {
+    if Socketed(fd) {
+        return SocketCalled(3, fd, null, 0)
+    }
+
+    CutDropped(fd)
     mut int done = 0
     raw {
         done = CloseHandle(HandleOf(fd))
@@ -1808,9 +2332,15 @@ pub long CloseFile(int fd) {
     return 0
 }
 
-// The shutdown of a socket at a `Close` while calls are in flight on it (S5), which no build for Windows reaches, since it makes no
-// socket (S11): 0.
-pub long ShutdownSocket(int fd) => 0
+// The socket `fd` shut down for reading and writing, `SD_BOTH` (2), at a `Close` while calls are in flight on it (S5), as
+// `runtime/linux/`'s `ShutdownSocket` shuts it down, and its poll on this thread cancelled with the mark of a hang-up, so that its
+// packet gives `EPOLLHUP` (16) and a call that waits on it ends at once (`Hangup`), whatever the driver reports of a shutdown of the
+// socket's own; 0, a failure ignored, since the `Close` that calls it succeeds.
+pub long ShutdownSocket(int fd) {
+    SocketCalled(4, fd, null, 0)
+    Hangup(fd)
+    return 0
+}
 
 // The file at `path` deleted, by `DeleteFileW`, as Rust's `fs::remove_file` deletes it on Windows: 0, or the failure.
 pub long DeleteFile(byte* path) {
@@ -2185,7 +2715,9 @@ pub long ListDirectory(byte* path, mut List<string> names) {
 
 // The kind of a failure of the calls above (S1): the kind Rust 1.82's `decode_error_kind` gives the code of Windows, each abbreviation
 // written out, `AddrInUse` as `AddressInUse`, as on Linux, `Other` for a code it gives no kind, and `InvalidData` for -4096, a name that
-// is no UTF-8 or a time a `timestamp` does not hold (the owner, 2026-12-12, issue 775, comment 7649853468, Q5).
+// is no UTF-8 or a time a `timestamp` does not hold (the owner, 2026-12-12, issue 775, comment 7649853468, Q5); and as on Linux,
+// `InvalidInput` for -4097, an address that is no host and port or gives no address, or a time of zero, and `TimedOut` for -4100, a
+// connection whose bound ran out (S9).
 pub IoKind ErrorKind(long failure) => match -failure {
     2 => IoKind.NotFound
     3 => IoKind.NotFound
@@ -2249,14 +2781,1545 @@ pub IoKind ErrorKind(long failure) => match -failure {
     13805 => IoKind.TimedOut
     15402 => IoKind.TimedOut
     15403 => IoKind.TimedOut
+    4097 => IoKind.InvalidInput
+    4100 => IoKind.TimedOut
     else => IoKind.Other
 }
 
-// The number of a failure of the calls above (S1): the code of Windows, or 0 for -4096 and -4099, which are no code of the system's.
+// The number of a failure of the calls above (S1): the code of Windows, or 0 for -4096 to -4100, which are no code of the system's.
 pub int ErrorCode(long failure) {
-    if failure == -4096 || failure == -4099 {
+    if failure <= -4096 && failure >= -4100 {
         return 0
     }
 
     return int(-failure)
 }
+
+// ---- sockets (design record, section 12) ------------------------------------------------------------
+
+// The calls on sockets of a program built for Windows (chapter 13 of the reference, S9 and S10; the owner, 2026-12-12, issue 775, comment
+// 7649781445: "windows now gets the whole language"), made through Winsock, as Rust's standard library makes them on Windows: a socket
+// is opened by `WSASocketW`, with `WSA_FLAG_OVERLAPPED` and `WSA_FLAG_NO_HANDLE_INHERIT` as Rust opens it, and is made non-blocking
+// (`FIONBIO`), so that a call on it that would block (`WSAEWOULDBLOCK`, 10035) waits in the poller of the thread that called it and is
+// made again, as `runtime/linux/`'s calls wait on Linux (issue 658); the poller waits for it by a poll of the driver of Winsock
+// (`SocketPoll`; section 6, the owner, 2026-12-12, issue 775, comment 7659105967, "AFD polls, as Tokio"). A socket's descriptor is the
+// low 32 bits of its `SOCKET`, as a file's is of its `HANDLE` (`HandleOf`). A failure is the code of Winsock negated (`WSAGetLastError`),
+// or one of the numbers of the runtime's own that Linux's gives, -4097, -4099 and -4100, which `ErrorKind` and `ErrorCode` read; the bound of a
+// socket that passed gives `WSAETIMEDOUT`, 10060, which the kinds give as `TimedOut` (issue 775, comment 7659105967, Q2 at its
+// default). The words this section takes of the page of each thread's poller (`Held`): at 32 the thread's handle of the driver
+// (`AfdOf`), at 48 and 56 the table of its polls and its count of slots (`StateAt`), at 2112 the polls it freed (`StateNew`), and from
+// 2176 the room of its calls (`Lookup`, `Selected`, `SocketBound`); of the words of the process (`sysWords`): at 16 the table of the
+// sockets the runtime made, at 24 the count of sockets made, at 32 whether Winsock was started (`WinsockStarted`), at 40 the calls on a
+// socket that the calls on a handle reach (`SocketCall`), and at 64 the lock of the table (`MarkSocket`).
+
+// Winsock started by `WSAStartup` for its version 2.2 (514) once in the process, as Rust's standard library starts it at its first
+// socket, its `WSADATA` written to 2624 of this thread's page and never read: 0, or the code it fails with negated, -8
+// (`ERROR_NOT_ENOUGH_MEMORY`) where the start mapped no words of the process or the page is refused. Two threads that start it at once
+// both call it, which Winsock counts and allows.
+long WinsockStarted() {
+    raw {
+        long* word = Word(32)
+        byte* page = Held()
+        if word == null || page == null {
+            return -8
+        }
+
+        if AtomicLong.FromPtr(word).Load(MemoryOrder.Acquire) != 0 {
+            return 0
+        }
+
+        int started = WSAStartup(ushort(514), page + 2624)
+        if started != 0 {
+            return -long(started)
+        }
+
+        AtomicLong.FromPtr(word).Store(1, MemoryOrder.Release)
+    }
+
+    return 0
+}
+
+// The slot of the socket `fd` in the table of the sockets the runtime made, at 16 of `sysWords`, loaded with acquire, since another
+// thread may grow it while this reads: the count of its slots at 0, then from 16 a slot of 16 bytes for each descriptor divided by 4, a
+// handle of the kernel being a multiple of 4, at 0 the number the socket was made with, 0 for none, and at 8 its base handle
+// (`MarkSocket`); null where the table holds no slot for `fd`.
+byte* SocketSlot(int fd) {
+    raw {
+        long* word = Word(16)
+        if word == null || fd <= 2 {
+            return null
+        }
+
+        long table = AtomicLong.FromPtr(word).Load(MemoryOrder.Acquire)
+        long index = long(fd) / 4
+        if table == 0 || long(fd) % 4 != 0 || index >= *Ptr<long>(Ptr<byte>(table)) {
+            return null
+        }
+
+        return Ptr<byte>(table) + 16 + index * 16
+    }
+}
+
+// The number the socket `fd` was made with (`MarkSocket`), loaded with acquire, so that its base handle stored before it is read
+// after it: 0 where `fd` is no socket the runtime made.
+long SocketSerial(int fd) {
+    raw {
+        byte* slot = SocketSlot(fd)
+        if slot == null {
+            return 0
+        }
+
+        return AtomicLong.FromPtr(Ptr<long>(slot)).Load(MemoryOrder.Acquire)
+    }
+}
+
+// Whether `fd` is a socket the runtime made, so that a read, a write, a seek and a close of it are a socket's (`ReadHandle`).
+bool Socketed(int fd) => SocketSerial(fd) != 0
+
+// The call `call` on the socket `fd` (`SocketCall`), made through the function that the first socket the runtime marked stored at 40
+// of `sysWords` (`MarkSocket`), whose store the acquire of the socket's number (`Socketed`) orders before this load, so that a call
+// on a handle and the poller reach no call of Winsock in a program that makes no socket, which then links no `ws2_32`, as Rust's
+// standard library on Windows imports nothing of Winsock into a program that uses no socket: the emitter emits a function where a call
+// it emits reaches it, whatever a test at run time says, and the address of `SocketCall` is taken by `MarkSocket` alone. The call's
+// result, or -10038 (`WSAENOTSOCK`) where `fd` is no socket the runtime made, with no call.
+long SocketCalled(int call, int fd, byte* bytes, long count) {
+    if !Socketed(fd) {
+        return -10038
+    }
+
+    raw {
+        extern "C" (int, int, byte*, long) => long calls = *Ptr<extern "C" (int, int, byte*, long) => long>(sysWords + 40)
+        return calls(call, fd, bytes, count)
+    }
+}
+
+// The calls on the socket `fd`, which the runtime made, that a call on a handle and the poller make (`SocketCalled`), `call` naming
+// which: 1 a read of up to `count` bytes to `bytes` (`SocketRead`, `ReadHandle`), 2 a write of the `count` bytes at `bytes`
+// (`SocketWrite`, `WriteHandle`), 3 its close (`CloseSocket`, `CloseFile`), 4 its shutdown for reading and writing, `SD_BOTH` (2), a
+// failure ignored (`ShutdownSocket`), and 5, every other, `select` with no wait for the events `count` of `epoll`, the page of this
+// thread at `bytes` (`Selected`, `ReadyNow`): the call's result.
+extern "C" long SocketCall(int call, int fd, byte* bytes, long count) {
+    if call == 1 {
+        return SocketRead(fd, bytes, count)
+    }
+
+    if call == 2 {
+        return SocketWrite(fd, bytes, count)
+    }
+
+    if call == 3 {
+        return CloseSocket(fd)
+    }
+
+    if call == 4 {
+        raw {
+            shutdown(long(fd), 2)
+        }
+
+        return 0
+    }
+
+    return Selected(fd, int(count), 0, bytes)
+}
+
+// The base handle of the socket `fd`, the handle of the driver of Winsock under every layer a program of the machine installed, which
+// its poll names (`PollSubmit`): by `WSAIoctl` with `SIO_BASE_HANDLE` (0x48000022), and where a layer refuses that, by
+// `SIO_BSP_HANDLE_SELECT`, `SIO_BSP_HANDLE_POLL` and `SIO_BSP_HANDLE` (0x4800001C, 0x4800001D, 0x4800001B), the first that gives a
+// handle other than the socket's own, as `mio` finds it (`get_base_socket` in `src/sys/windows/selector.rs`, at the tag v1.2.6); the
+// handle, or the code the first call failed with negated, -8 where the page is refused.
+long BaseHandle(int fd) {
+    raw {
+        byte* page = Held()
+        if page == null {
+            return -8
+        }
+
+        if WSAIoctl(long(fd), 1207959586, null, 0, page + 2384, 8, Ptr<uint>(page + 2376), null, null) == 0 {
+            return *Ptr<long>(page + 2384)
+        }
+
+        long failure = -long(WSAGetLastError())
+        mut uint code = 1207959580
+        while code != 0 {
+            if WSAIoctl(long(fd), code, null, 0, page + 2384, 8, Ptr<uint>(page + 2376), null, null) == 0 && *Ptr<long>(page + 2384) != long(fd) {
+                return *Ptr<long>(page + 2384)
+            }
+
+            if code == 1207959580 {
+                code = 1207959581
+            } else if code == 1207959581 {
+                code = 1207959579
+            } else {
+                code = 0
+            }
+        }
+
+        return failure
+    }
+}
+
+// The socket `fd`, which the runtime made, marked in the table of the sockets (`SocketSlot`), with its base handle (`BaseHandle`) and the
+// next number of the count at 24 of `sysWords`, so that a poll state a thread kept for a socket closed since, whose handle the system
+// gave this one, is told from this socket's (`StateMade`), under the lock at 64 of `sysWords`, the table grown to hold it, to twice its
+// slots or to its slot and 1024 more, whichever is more, the slots it held copied and the table before it kept, never given back, since
+// a thread may read it still, as `runtime/linux/`'s `Mark` grows its table: 0, or the failure, -8 where the system gives no memory.
+// The first socket it marks stores the calls on a socket at 40 of `sysWords` (`SocketCall`), once, under the lock and before the
+// number of the socket, so that only a program that makes a socket reaches them (`SocketCalled`).
+long MarkSocket(int fd) {
+    long base = BaseHandle(fd)
+    if base < 0 {
+        return base
+    }
+
+    mut long result = -8
+    raw {
+        long* word = Word(16)
+        if word == null || fd <= 2 || long(fd) % 4 != 0 {
+            return result
+        }
+
+        AcquireSRWLockExclusive(Ptr<void>(sysWords + 64))
+        AtomicLong at = AtomicLong.FromPtr(word)
+        mut long table = at.Load(MemoryOrder.Relaxed)
+        mut long slots = 0
+        if table != 0 {
+            slots = *Ptr<long>(Ptr<byte>(table))
+        }
+
+        long index = long(fd) / 4
+        if index >= slots {
+            mut long grown = slots * 2
+            if grown < index + 1024 {
+                grown = index + 1024
+            }
+
+            byte* made = Memory(16 + grown * 16)
+            if made != null {
+                *Ptr<long>(made) = grown
+                mut long i = 0
+                while i < slots * 16 {
+                    *Ptr<long>(made + 16 + i) = *Ptr<long>(Ptr<byte>(table) + 16 + i)
+                    i = i + 8
+                }
+
+                at.Store(long(made), MemoryOrder.Release)
+                table = long(made)
+                slots = grown
+            }
+        }
+
+        if index < slots {
+            byte* slot = Ptr<byte>(table) + 16 + index * 16
+            if *Ptr<long>(sysWords + 40) == 0 {
+                *Ptr<extern "C" (int, int, byte*, long) => long>(sysWords + 40) = SocketCall
+            }
+
+            *Ptr<long>(sysWords + 24) = *Ptr<long>(sysWords + 24) + 1
+            AtomicLong.FromPtr(Ptr<long>(slot + 8)).Store(base, MemoryOrder.Relaxed)
+            AtomicLong.FromPtr(Ptr<long>(slot)).Store(*Ptr<long>(sysWords + 24), MemoryOrder.Release)
+            result = 0
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(sysWords + 64))
+    }
+
+    return result
+}
+
+// The mark of the socket `fd` taken off (`MarkSocket`), under the lock of the table, since its handle is the next socket's or file's.
+void UnmarkSocket(int fd) {
+    raw {
+        byte* slot = SocketSlot(fd)
+        if slot != null {
+            AcquireSRWLockExclusive(Ptr<void>(sysWords + 64))
+            AtomicLong.FromPtr(Ptr<long>(slot)).Store(0, MemoryOrder.Release)
+            ReleaseSRWLockExclusive(Ptr<void>(sysWords + 64))
+        }
+    }
+}
+
+// The socket `fd` closed by `closesocket`, its mark taken off first (`UnmarkSocket`): 0, or the code it fails with negated. A poll
+// of it still pending ends with the driver's `AFD_POLL_LOCAL_CLOSE` or as cancelled, and its packet frees nothing the socket's next
+// holder of the handle needs (`Completed`).
+long CloseSocket(int fd) {
+    UnmarkSocket(fd)
+    raw {
+        if closesocket(long(fd)) != 0 {
+            return -long(WSAGetLastError())
+        }
+    }
+
+    return 0
+}
+
+// The socket `fd`, which `WSASocketW` or `accept` gave, made non-blocking, `ioctlsocket` with `FIONBIO` (0x8004667E) and 1, as Rust's
+// `set_nonblocking` makes it, and marked (`MarkSocket`): 0, or the failure.
+long Opened(int fd) {
+    raw {
+        byte* page = Held()
+        if page == null {
+            return -8
+        }
+
+        *Ptr<uint>(page + 2372) = 1
+        if ioctlsocket(long(fd), uint(2147772030), Ptr<uint>(page + 2372)) != 0 {
+            return -long(WSAGetLastError())
+        }
+    }
+
+    return MarkSocket(fd)
+}
+
+// ---- the poll of a socket (section 6) ----------------------------------------------------------------
+
+// The poll of a socket follows Tokio's `mio` (`src/sys/windows/afd.rs` and `selector.rs`, at the tag v1.2.6), which wepoll's
+// (`wepoll.c`) it stands on: one poll state for each socket a thread waits on, at most one poll of it pending in the driver through
+// the thread's one handle of the driver (`AfdOf`), which `mio` shares between at most 32 sockets *(assumed in section 6: one handle
+// for each thread)*; a wait for events the pending poll does not ask for cancels it and polls again for them at its packet, and a
+// state is freed at its packet alone, since the driver writes it until then. A poll state is 128 bytes: at 0 the `IO_STATUS_BLOCK` of
+// its poll, at 16 its `AFD_POLL_INFO` of one handle, 32 bytes, at 48 the `IO_STATUS_BLOCK` of its cancel, at 64 the socket's
+// descriptor, at 72 the number the socket was made with (`MarkSocket`), at 80 its base handle, at 88 the state of its poll, 0 for
+// none pending, 1 for one pending and 2 for one cancelled whose packet has not come, at 92 the events of `epoll` the pending poll asks
+// for, at 96 those its waits want (`SocketPoll`), at 100 the mark of a state no table holds, which its packet frees, at 104 the mark
+// of a hang-up (`Hangup`), and at 112 the next state freed (`StateNew`). A state is made, polled, cancelled and freed by its thread
+// alone, whose port its packet comes to.
+
+// The poll state of the socket `fd` in this thread's table (`Held`, at 48, its count of slots at 56, a slot of 8 bytes for each
+// descriptor divided by 4), whatever socket it was made for, or null.
+byte* StateAt(int fd, byte* page) {
+    raw {
+        long index = long(fd) / 4
+        if fd <= 2 || index >= *Ptr<long>(page + 56) {
+            return null
+        }
+
+        return *Ptr<byte*>(*Ptr<byte*>(page + 48) + index * 8)
+    }
+}
+
+// The poll state of the socket `fd`, which the runtime made, in this thread's table, made where the table holds none, the table grown to
+// twice its slots or to the socket's slot and 256 more, whichever is more; a state the table held for a socket closed since whose handle
+// the system gave this one (`MarkSocket`) is taken where no poll of it is pending, and else left to its packet (at 100) and a new one
+// made, so that two polls of one handle never stand in one state. Null where `fd` is no socket the runtime made or the system gives no
+// memory.
+byte* StateMade(int fd, byte* page) {
+    raw {
+        byte* slot = SocketSlot(fd)
+        if slot == null {
+            return null
+        }
+
+        long serial = AtomicLong.FromPtr(Ptr<long>(slot)).Load(MemoryOrder.Acquire)
+        long base = AtomicLong.FromPtr(Ptr<long>(slot + 8)).Load(MemoryOrder.Relaxed)
+        if serial == 0 {
+            return null
+        }
+
+        long index = long(fd) / 4
+        long slots = *Ptr<long>(page + 56)
+        if index >= slots {
+            mut long grown = slots * 2
+            if grown < index + 256 {
+                grown = index + 256
+            }
+
+            byte* made = Memory(grown * 8)
+            if made == null {
+                return null
+            }
+
+            byte* table = *Ptr<byte*>(page + 48)
+            mut long i = 0
+            while i < slots {
+                *Ptr<long>(made + i * 8) = *Ptr<long>(table + i * 8)
+                i = i + 1
+            }
+
+            if table != null {
+                Release(table, slots * 8)
+            }
+
+            *Ptr<byte*>(page + 48) = made
+            *Ptr<long>(page + 56) = grown
+        }
+
+        byte* at = *Ptr<byte*>(page + 48) + index * 8
+        mut byte* state = *Ptr<byte*>(at)
+        if state != null && *Ptr<long>(state + 72) != serial {
+            if *Ptr<int>(state + 88) != 0 {
+                *Ptr<int>(state + 100) = 1
+                *Ptr<byte*>(at) = null
+                state = null
+            } else {
+                *Ptr<int>(state + 96) = 0
+                *Ptr<int>(state + 104) = 0
+            }
+        }
+
+        if state == null {
+            state = StateNew(page)
+            if state == null {
+                return null
+            }
+
+            *Ptr<byte*>(at) = state
+        }
+
+        *Ptr<long>(state + 64) = long(fd)
+        *Ptr<long>(state + 72) = serial
+        *Ptr<long>(state + 80) = base
+        return state
+    }
+}
+
+// A poll state of this thread, zeroed: the last one freed (at 2112 of the page, each freed state's next at its 112), or the first of a
+// page mapped for 32 of them, the others freed; null where the system refuses the page. A page of states is never given back, as the
+// table of the sockets is not.
+byte* StateNew(byte* page) {
+    raw {
+        byte* state = *Ptr<byte*>(page + 2112)
+        if state == null {
+            byte* states = Memory(4096)
+            if states == null {
+                return null
+            }
+
+            mut long i = 1
+            while i < 32 {
+                StateFree(states + i * 128, page)
+                i = i + 1
+            }
+
+            return states
+        }
+
+        *Ptr<byte*>(page + 2112) = *Ptr<byte*>(state + 112)
+        mut long i = 0
+        while i < 128 {
+            state[i] = 0
+            i = i + 1
+        }
+
+        return state
+    }
+}
+
+// The poll state `state` freed to this thread's list (`StateNew`).
+void StateFree(byte* state, byte* page) {
+    raw {
+        *Ptr<byte*>(state + 112) = *Ptr<byte*>(page + 2112)
+        *Ptr<byte*>(page + 2112) = state
+    }
+}
+
+// This thread's handle of the driver of Winsock, opened at its first use, as `mio` opens it: `NtCreateFile` on `\Device\Afd\Kurz`, a name
+// under the driver's device that the driver does not read, with `SYNCHRONIZE` (0x100000), shared to read and write (3) and `FILE_OPEN`
+// (1), bound to the thread's port (`Port`) with the key 0, so that each poll made through it comes to that port as a packet that names
+// its state, and with `FILE_SKIP_SET_EVENT_ON_HANDLE` (2), so that a poll's end sets no event of the handle; held to the end of the
+// process, as the port is. The handle, or the failure: the status of `NtCreateFile` as the code of Windows (`RtlNtStatusToDosError`), or
+// the failure of the port or of the binding negated. The name and the structures of the call stand at 2480 to 2600 of the page.
+long AfdOf(byte* page) {
+    string name = "/Device/Afd/Kurz"
+    raw {
+        long known = *Ptr<long>(page + 32)
+        if known != 0 {
+            return known
+        }
+
+        long port = Port()
+        if port == 0 {
+            return Failed()
+        }
+
+        mut long i = 0
+        while i < 16 {
+            mut int unit = int(name.Pointer[i])
+            if unit == 47 {
+                unit = 92
+            }
+
+            *Ptr<ushort>(page + 2560 + i * 2) = ushort(unit)
+            i = i + 1
+        }
+
+        i = 0
+        while i < 80 {
+            page[2480 + i] = 0
+            i = i + 1
+        }
+
+        // `OBJECT_ATTRIBUTES` at 2480, 48 bytes: its length, and its `ObjectName` at 16; the name's `UNICODE_STRING` at 2528: its length
+        // and the room of its buffer, in bytes, and the buffer at 8
+        *Ptr<uint>(page + 2480) = 48
+        *Ptr<byte*>(page + 2496) = page + 2528
+        *Ptr<ushort>(page + 2528) = ushort(32)
+        *Ptr<ushort>(page + 2530) = ushort(32)
+        *Ptr<byte*>(page + 2536) = page + 2560
+        *Ptr<long>(page + 2592) = 0
+        int opened = NtCreateFile(Ptr<long>(page + 2592), 1048576, page + 2480, page + 2544, null, 0, 3, 1, 0, null, 0)
+        if opened != 0 {
+            return -long(RtlNtStatusToDosError(opened))
+        }
+
+        void* afd = Ptr<void>(*Ptr<long>(page + 2592))
+        if CreateIoCompletionPort(afd, Ptr<void>(port), 0, 0) == null || SetFileCompletionNotificationModes(afd, byte(2)) == 0 {
+            long failure = Failed()
+            CloseHandle(afd)
+            return failure
+        }
+
+        *Ptr<long>(page + 32) = long(afd)
+        return long(afd)
+    }
+}
+
+// The events of the driver a poll asks for, for the events of `epoll` `events`, as wepoll maps them (`sock__epoll_events_to_afd_events`):
+// always `AFD_POLL_LOCAL_CLOSE` (0x20); for `EPOLLIN` (1) `AFD_POLL_RECEIVE` (1), `AFD_POLL_ACCEPT` (0x80) and `AFD_POLL_DISCONNECT` (8);
+// for `EPOLLOUT` (4) `AFD_POLL_SEND` (4); for `EPOLLHUP` (16) `AFD_POLL_ABORT` (0x10); for `EPOLLERR` (8) `AFD_POLL_CONNECT_FAIL` (0x100).
+int AfdEvents(int events) {
+    mut int afd = 32
+    if (events & 1) != 0 {
+        afd = afd | 137
+    }
+
+    if (events & 4) != 0 {
+        afd = afd | 4
+    }
+
+    if (events & 16) != 0 {
+        afd = afd | 16
+    }
+
+    if (events & 8) != 0 {
+        afd = afd | 256
+    }
+
+    return afd
+}
+
+// The events of `epoll` for the events of the driver `afd` a poll reported, as wepoll maps them (`sock__afd_events_to_epoll_events`):
+// `EPOLLIN` (1) for a receive, an accept or a disconnect, `EPOLLOUT` (4) for a send, `EPOLLHUP` (16) for an abort, and `EPOLLIN`,
+// `EPOLLOUT` and `EPOLLERR` (8) for a connection that failed, which Linux reports so.
+int EpollEvents(int afd) {
+    mut int events = 0
+    if (afd & 137) != 0 {
+        events = events | 1
+    }
+
+    if (afd & 4) != 0 {
+        events = events | 4
+    }
+
+    if (afd & 16) != 0 {
+        events = events | 16
+    }
+
+    if (afd & 256) != 0 {
+        events = events | 13
+    }
+
+    return events
+}
+
+// A poll of the socket of `state` made through this thread's handle of the driver (`AfdOf`) for the events its waits want (at 96), as
+// `mio` makes it: `NtDeviceIoControlFile` with `IOCTL_AFD_POLL` (0x12024), the state as the context that its packet names, its
+// `IO_STATUS_BLOCK` at 0 set to `STATUS_PENDING` (0x103) first, and its `AFD_POLL_INFO` at 16 as input and output, with no time
+// (`Timeout` the largest `long`), one handle, the socket's base handle, and not exclusive. `STATUS_SUCCESS` and `STATUS_PENDING` both
+// give a packet, the poll pending until it comes: 0, or the failure, the status as the code of Windows.
+long PollSubmit(byte* state, byte* page) {
+    long afd = AfdOf(page)
+    if afd < 0 {
+        return afd
+    }
+
+    raw {
+        *Ptr<long>(state + 16) = 9223372036854775807
+        *Ptr<uint>(state + 24) = 1
+        *Ptr<uint>(state + 28) = 0
+        *Ptr<long>(state + 32) = *Ptr<long>(state + 80)
+        *Ptr<int>(state + 40) = AfdEvents(*Ptr<int>(state + 96))
+        *Ptr<int>(state + 44) = 0
+        *Ptr<long>(state) = 259
+        *Ptr<long>(state + 8) = 0
+        int asked = NtDeviceIoControlFile(Ptr<void>(afd), null, null, state, state, 73764, state + 16, 32, state + 16, 32)
+        if asked != 0 && asked != 259 {
+            return -long(RtlNtStatusToDosError(asked))
+        }
+
+        *Ptr<int>(state + 88) = 1
+        *Ptr<int>(state + 92) = *Ptr<int>(state + 96)
+    }
+
+    return 0
+}
+
+// The pending poll of `state` cancelled, as `mio` cancels it: `NtCancelIoFileEx` on this thread's handle of the driver, its own
+// `IO_STATUS_BLOCK` at 48, where the poll's status still reads `STATUS_PENDING` (0x103), since a poll that ended has its packet on the
+// way; its state then 2, until its packet comes (`Completed`). A failure of the cancel is ignored, as the packet comes either way: at the
+// cancel, or at the poll's end.
+void Cancel(byte* state, byte* page) {
+    raw {
+        if *Ptr<int>(state + 88) != 1 {
+            return
+        }
+
+        *Ptr<int>(state + 88) = 2
+        if *Ptr<int>(state) == 259 {
+            NtCancelIoFileEx(Ptr<void>(*Ptr<long>(page + 32)), state, state + 48)
+        }
+    }
+}
+
+// The poll of the socket `fd` on this thread set to `events`, and to `EPOLLERR` (8) and `EPOLLHUP` (16), which `epoll` gives at any
+// registration, for `PollAdd`, as wepoll's `sock_update` sets it: made where none is pending (`PollSubmit`); where one is pending that asks
+// for every event the waits want, left, its packet with an event no wait wants ending none of them (`runtime/common/`'s `Polled`), which
+// poll again; where one is pending that does not, cancelled, so that its packet polls again for them (`Completed`); and where a
+// cancelled one waits for its packet, left to it. 0, or the failure: -10038 (`WSAENOTSOCK`) where `fd` is no socket the runtime made, -8
+// where the system gives no memory, or that of the poll.
+long SocketPoll(int fd, int events) {
+    raw {
+        byte* page = Held()
+        if page == null {
+            return -8
+        }
+
+        if !Socketed(fd) {
+            return -10038
+        }
+
+        byte* state = StateMade(fd, page)
+        if state == null {
+            return -8
+        }
+
+        int wanted = events | 24
+        *Ptr<int>(state + 96) = wanted
+        int phase = *Ptr<int>(state + 88)
+        if phase == 0 {
+            return PollSubmit(state, page)
+        }
+
+        int pending = *Ptr<int>(state + 92)
+        if phase == 1 && (wanted | pending) != pending {
+            Cancel(state, page)
+        }
+    }
+
+    return 0
+}
+
+// The packet of the poll of `state` read, as wepoll's `sock_feed_event` reads it, its poll no longer pending: a state no table holds
+// freed (`StateFree`) and no event given; a poll cancelled gives `EPOLLHUP` (16) where a shutdown cancelled it (`Hangup`), and none
+// else; a poll that failed gives `EPOLLERR` (8); a poll that reports the socket closed (`AFD_POLL_LOCAL_CLOSE`, 0x20) gives none, its
+// waits wanting nothing more; and a poll that reports events gives their events of `epoll` (`EpollEvents`), its waits then wanting
+// nothing until `runtime/common/` arms it again, as `EPOLLONESHOT` disarms a registration of `epoll`. A packet that gives no event while
+// the waits want events polls again for them (`PollSubmit`), and gives `EPOLLERR` where that fails, so that the waits end and their calls
+// are made again. The events, 0 for none.
+int Completed(byte* state, byte* page) {
+    raw {
+        int ended = *Ptr<int>(state)
+        bool hangup = *Ptr<int>(state + 104) != 0
+        *Ptr<int>(state + 88) = 0
+        *Ptr<int>(state + 92) = 0
+        *Ptr<int>(state + 104) = 0
+        if *Ptr<int>(state + 100) != 0 {
+            StateFree(state, page)
+            return 0
+        }
+
+        mut int events = 0
+        if ended == -1073741536 {
+            if hangup {
+                events = 16
+            }
+        } else if ended < 0 {
+            events = 8
+        } else if *Ptr<uint>(state + 24) >= 1 {
+            int afd = *Ptr<int>(state + 40)
+            if (afd & 32) != 0 {
+                *Ptr<int>(state + 96) = 0
+                return 0
+            }
+
+            events = EpollEvents(afd)
+        }
+
+        if events != 0 {
+            *Ptr<int>(state + 96) = 0
+            return events
+        }
+
+        if *Ptr<int>(state + 96) != 0 && PollSubmit(state, page) < 0 {
+            *Ptr<int>(state + 96) = 0
+            return 8
+        }
+    }
+
+    return 0
+}
+
+// The poll of the socket `fd` on this thread, where one is pending or cancelled, marked as a hang-up and cancelled (`Cancel`), so that
+// its packet gives `EPOLLHUP` (`Completed`) and the waits on it end at once, for a shutdown at a `Close` (`ShutdownSocket`).
+void Hangup(int fd) {
+    raw {
+        byte* page = held
+        if page == null {
+            return
+        }
+
+        byte* state = StateAt(fd, page)
+        if state != null && *Ptr<int>(state + 88) != 0 {
+            *Ptr<int>(state + 104) = 1
+            Cancel(state, page)
+        }
+    }
+}
+
+// `select` on the socket `fd` for `events`, `EPOLLIN` (1) in its set to read, `EPOLLOUT` (4) in its sets to write and of errors, where
+// a connection that failed stands, as Rust's `connect_timeout` waits on Windows, for at most `nanoseconds`, in whole microseconds rounded
+// up, with no bound where it is the largest `long`: the count of the sets it stands in, 0 where the time ran out, or the code it fails
+// with negated. Each `fd_set` of the page holds the count of its sockets at 0 and a socket at 8: the set to write at 2416, of errors at
+// 2432 and to read at 2448, read after the call (`Connected`), with no wait between; the `timeval` at 2464.
+long Selected(int fd, int events, long nanoseconds, byte* page) {
+    raw {
+        mut byte* reads = null
+        mut byte* writes = null
+        mut byte* errors = null
+        *Ptr<uint>(page + 2416) = 0
+        *Ptr<uint>(page + 2432) = 0
+        *Ptr<uint>(page + 2448) = 0
+        if (events & 1) != 0 {
+            reads = page + 2448
+            *Ptr<uint>(reads) = 1
+            *Ptr<long>(reads + 8) = long(fd)
+        }
+
+        if (events & 4) != 0 {
+            writes = page + 2416
+            *Ptr<uint>(writes) = 1
+            *Ptr<long>(writes + 8) = long(fd)
+            errors = page + 2432
+            *Ptr<uint>(errors) = 1
+            *Ptr<long>(errors + 8) = long(fd)
+        }
+
+        mut byte* time = null
+        if nanoseconds < 9223372036854775807 {
+            mut long micros = nanoseconds / 1000
+            if nanoseconds % 1000 != 0 {
+                micros = micros + 1
+            }
+
+            mut long seconds = micros / 1000000
+            if seconds > 2147483647 {
+                seconds = 2147483647
+            }
+
+            *Ptr<int>(page + 2464) = int(seconds)
+            *Ptr<int>(page + 2468) = int(micros % 1000000)
+            time = page + 2464
+        }
+
+        int got = select(0, reads, writes, errors, time)
+        if got < 0 {
+            return -long(WSAGetLastError())
+        }
+
+        return long(got)
+    }
+}
+
+// The call that would block on the socket `fd` waited for: in the poller where this thread's page holds a waiter (`Waiter`), which
+// `runtime/common/` gives, else by `select` (`Selected`), for the `events` of `epoll`, `EPOLLIN` (1) or `EPOLLOUT` (4), within
+// `nanoseconds`: 1 where the call is to be made again, -10060 (`WSAETIMEDOUT`) where the bound passed first (issue 775, comment
+// 7659105967, Q2 at its default), the failure of the poller, `DeadlineCut()` among them, -8 where the page is refused.
+long WaitReady(int fd, int events, long nanoseconds) {
+    mut long got = 0
+    raw {
+        byte* page = Held()
+        if page == null {
+            return -8
+        }
+
+        if *Ptr<long>(page + 8) == 0 {
+            got = Selected(fd, events, nanoseconds, page)
+        } else {
+            extern "C" (int, int, long) => int wait = *Ptr<extern "C" (int, int, long) => int>(page + 8)
+            got = long(wait(fd, events, nanoseconds))
+        }
+    }
+
+    if got == 0 {
+        return -10060
+    }
+
+    if got < 0 {
+        return got
+    }
+
+    return 1
+}
+
+// The option of Winsock for the option of Linux that the emitted code names, `SO_RCVTIMEO` (20) and `SO_SNDTIMEO` (21) of Linux, the
+// first `SO_RCVTIMEO` (0x1006) and any other `SO_SNDTIMEO` (0x1005) of Winsock.
+int TimeOption(int option) {
+    if option == 20 {
+        return 4102
+    }
+
+    return 4101
+}
+
+// The bound of the socket `fd` for its reads and its `accept`, `option` 20, or its writes, 21 (`TimeOption`), in nanoseconds: the
+// milliseconds `SetTimeout` kept in the option, which a non-blocking socket does not read and the poller's timer measures (section 12,
+// 2026-11-13, "Same bounds, poller timer"), the largest `long` where it holds none, 0, and -1 where it cannot be read; the option's
+// `DWORD` read at 2360 of the page, its length at 2368.
+long SocketBound(int fd, int option) {
+    mut long bound = 9223372036854775807
+    raw {
+        byte* page = Held()
+        if page == null {
+            return bound
+        }
+
+        *Ptr<uint>(page + 2360) = 0
+        *Ptr<int>(page + 2368) = 4
+        if getsockopt(long(fd), 65535, TimeOption(option), page + 2360, Ptr<int>(page + 2368)) == 0 {
+            long millis = long(*Ptr<uint>(page + 2360))
+            if millis != 0 {
+                bound = millis * 1000000
+            }
+        } else {
+            bound = -1
+        }
+    }
+
+    return bound
+}
+
+// The wait of a call on the socket `fd` that would block for the `events` of `epoll` within the bound that `option` names
+// (`SocketBound`, `WaitReady`): 1 where the call is to be made again, -10060 where the bound passed, the failure of the poller; -10035,
+// the `WSAEWOULDBLOCK` as the system gave it, where the bound cannot be read.
+long Ready(int fd, int events, int option) {
+    long bound = SocketBound(fd, option)
+    if bound < 0 {
+        return -10035
+    }
+
+    return WaitReady(fd, events, bound)
+}
+
+// Up to `count` bytes of the socket `fd` read to `bytes` by `WSARecv`, at most the largest `int`, as Rust's `recv` takes them: their
+// count, 0 at the end of the stream, and 0 where the socket was shut down for reading (`WSAESHUTDOWN`, 10058), as Rust's read of a
+// socket on Windows reads it; a read that would block waits in the poller for `EPOLLIN` (1) within the socket's bound (`Ready`) and is
+// made again. A `count` of 0 reads nothing and waits for no byte (S3): 0, with no call, as Linux's `read` of 0 bytes of a socket gives
+// 0 at once, where `WSARecv` of 0 bytes on this socket, which does not block, waited for a byte and ran out of its bound (run
+// 49053299994 of `compiler-windows`, `system/read-buffer-zero.kz`). The `WSABUF` at 2392 of the page, the count it read at 2408 and its
+// flags at 2412.
+long SocketRead(int fd, byte* bytes, long count) {
+    if count == 0 {
+        return 0
+    }
+
+    mut long chunk = count
+    if chunk > 2147483647 {
+        chunk = 2147483647
+    }
+
+    mut bool blocked = true
+    while blocked {
+        mut int code = 0
+        raw {
+            byte* page = Held()
+            if page == null {
+                return -8
+            }
+
+            *Ptr<uint>(page + 2392) = uint(chunk)
+            *Ptr<byte*>(page + 2400) = bytes
+            *Ptr<uint>(page + 2408) = 0
+            *Ptr<uint>(page + 2412) = 0
+            if WSARecv(long(fd), page + 2392, 1, Ptr<uint>(page + 2408), Ptr<uint>(page + 2412), null, null) == 0 {
+                return long(*Ptr<uint>(page + 2408))
+            }
+
+            code = WSAGetLastError()
+        }
+
+        if code == 10058 {
+            return 0
+        }
+
+        if code != 10035 {
+            return -long(code)
+        }
+
+        long waited = Ready(fd, 1, 20)
+        if waited < 0 {
+            return waited
+        }
+    }
+
+    return 0
+}
+
+// One call of `WSASend` on the socket `fd` with at most 65536 of the `count` bytes at `bytes`: the count it took, or the code it fails
+// with negated, -10035 (`WSAEWOULDBLOCK`) where the socket's buffers hold no more, -8 where the page is refused. A call takes no more
+// than such a piece, since Winsock takes a whole send into buffers that hold less than their size, past that size (Microsoft's note on
+// the design of sends over TCP with Winsock, not checked at source): a write of 32 MiB to a peer that read none of it was taken by one
+// call at once, so that no call waited and the bound of the write held nothing (run 49053299994 of `compiler-windows`,
+// `http/serve-timeouts.kz`), where Linux's `write` takes what its buffers hold and a call after it waits; Winsock then holds at most
+// one piece past its size (section 12: the owner, 2026-12-13, pull request 800, comment 7671177250, W1, "64 KiB pieces"). The
+// `WSABUF` at 2392 of the page and the count it took at 2408.
+long SocketSent(int fd, byte* bytes, long count) {
+    mut long chunk = count
+    if chunk > 65536 {
+        chunk = 65536
+    }
+
+    raw {
+        byte* page = Held()
+        if page == null {
+            return -8
+        }
+
+        *Ptr<uint>(page + 2392) = uint(chunk)
+        *Ptr<byte*>(page + 2400) = bytes
+        *Ptr<uint>(page + 2408) = 0
+        if WSASend(long(fd), page + 2392, 1, Ptr<uint>(page + 2408), 0, null, null) == 0 {
+            return long(*Ptr<uint>(page + 2408))
+        }
+
+        return -long(WSAGetLastError())
+    }
+}
+
+// The `count` bytes at `bytes` written to the socket `fd` a piece at a time (`SocketSent`), called again with the rest where it took a
+// part: `count`, the bytes written before a call that took none, or the failure of the call that failed; a write that would block waits
+// in the poller for `EPOLLOUT` (4) within the socket's bound for its writes (`Ready`) and is made again.
+long SocketWrite(int fd, byte* bytes, long count) {
+    mut long done = 0
+    while done < count {
+        long written = SocketSent(fd, bytes + done, count - done)
+        if written == -10035 {
+            long waited = Ready(fd, 4, 21)
+            if waited < 0 {
+                return waited
+            }
+        } else if written < 0 {
+            return written
+        } else if written == 0 {
+            return done
+        } else {
+            done = done + written
+        }
+    }
+
+    return done
+}
+
+// The monotonic clock in nanoseconds (`MonotonicNow`), 0 where the system refuses it.
+long Clock() {
+    mut long now = 0
+    MonotonicNow(mut now)
+    return now
+}
+
+// The time of the monotonic clock `nanoseconds` from now, or the largest `long` where that passes it.
+long Deadline(long nanoseconds) {
+    long now = Clock()
+    if nanoseconds > 9223372036854775807 - now {
+        return 9223372036854775807
+    }
+
+    return now + nanoseconds
+}
+
+// The time of the reads of the socket `fd`, and of its `accept` where it listens, with `option` 20, or of its writes, with 21
+// (`TimeOption`), set to `nanoseconds`, or to no bound, 0, where `bounded` is false, as Rust's `set_timeout` sets it on Windows
+// (`dur2timeout`): whole milliseconds rounded up, and `INFINITE`, the largest `DWORD`, past it. A time of zero or below is -4097,
+// `InvalidInput` with the number 0, as Rust refuses a zero `Duration` before it calls the system. 0, or the failure.
+pub long SetTimeout(int fd, int option, long nanoseconds, bool bounded) {
+    if bounded && nanoseconds <= 0 {
+        return -4097
+    }
+
+    mut long millis = 0
+    if bounded {
+        millis = nanoseconds / 1000000
+        if nanoseconds % 1000000 != 0 {
+            millis = millis + 1
+        }
+
+        if millis > 4294967295 {
+            millis = 4294967295
+        }
+    }
+
+    raw {
+        byte* page = Held()
+        if page == null {
+            return -8
+        }
+
+        *Ptr<uint>(page + 2360) = uint(millis)
+        if setsockopt(long(fd), 65535, TimeOption(option), page + 2360, 4) != 0 {
+            return -long(WSAGetLastError())
+        }
+    }
+
+    return 0
+}
+
+// The `TCP_NODELAY` (1), at the level `IPPROTO_TCP` (6), of the socket `fd` set to `on`, as `runtime/linux/`'s `SetNoDelay` sets it (W11):
+// 0, or the failure.
+pub long SetNoDelay(int fd, bool on) {
+    mut uint value = 0
+    if on {
+        value = 1
+    }
+
+    raw {
+        byte* page = Held()
+        if page == null {
+            return -8
+        }
+
+        *Ptr<uint>(page + 2360) = value
+        if setsockopt(long(fd), 6, 1, page + 2360, 4) != 0 {
+            return -long(WSAGetLastError())
+        }
+    }
+
+    return 0
+}
+
+// The writes of the socket `fd` ended, by `shutdown` with `SD_SEND` (1), as Rust's `shutdown(Shutdown::Write)` ends them (S9): 0, or the
+// failure. A write after it fails with `WSAESHUTDOWN` (10058), which `ErrorKind` gives `Other`, as Rust's table gives that code no kind
+// (section 12: the owner, 2026-12-13, issue 775, comment 7671177079, S2 of comment 7662273836, "Other 10058").
+pub long ShutdownWrite(int fd) {
+    raw {
+        if shutdown(long(fd), 1) != 0 {
+            return -long(WSAGetLastError())
+        }
+    }
+
+    return 0
+}
+
+// The `count` bytes at `bytes` written to the socket `fd` within `nanoseconds` for the whole write, as `runtime/linux/`'s `WriteWithin`
+// writes them: `SO_SNDTIMEO` set to what remains of that bound before each call (`SocketSent`), -4100 where nothing remains, and the
+// stream's default bound set again before it returns (S9).
+pub long WriteWithin(int fd, byte* bytes, long count, long nanoseconds) {
+    long done = WrittenWithin(fd, bytes, count, nanoseconds)
+    long reset = SetTimeout(fd, 21, DefaultBound(), true)
+    if done >= 0 && reset < 0 {
+        return reset
+    }
+
+    return done
+}
+
+// The write of `WriteWithin`, which leaves `SO_SNDTIMEO` at the last remainder it set: one piece a call (`SocketSent`), the wait of a
+// call that would block (`Ready`) held to what remains, set before that call, as `runtime/linux/`'s sets it before each `write`, so
+// that the pieces of one write wait no longer than its bound.
+long WrittenWithin(int fd, byte* bytes, long count, long nanoseconds) {
+    long deadline = Deadline(nanoseconds)
+    mut long done = 0
+    while done < count {
+        long left = deadline - Clock()
+        if left <= 0 {
+            return -4100
+        }
+
+        long set = SetTimeout(fd, 21, left, true)
+        if set < 0 {
+            return set
+        }
+
+        long written = SocketSent(fd, bytes + done, count - done)
+        if written == -10035 {
+            long waited = Ready(fd, 4, 21)
+            if waited < 0 {
+                return waited
+            }
+        } else if written < 0 {
+            return written
+        } else if written == 0 {
+            return done
+        } else {
+            done = done + written
+        }
+    }
+
+    return done
+}
+
+// The default bound set on the reads and the writes of the stream `fd`, which `Connect` or `Accept` made (S9): 0, or the failure.
+long Bounded(int fd) {
+    long reads = SetTimeout(fd, 20, DefaultBound(), true)
+    if reads < 0 {
+        return reads
+    }
+
+    return SetTimeout(fd, 21, DefaultBound(), true)
+}
+
+// The connection in progress on the socket `fd` waited for until `deadline`, a time of `Clock`, as Rust's `connect_timeout` waits for it on
+// Windows: a wait in the poller for `EPOLLOUT` (4) for the time left (`WaitReady`), then `select` with no time on its sets to write and
+// of errors (`Selected`), made again where it stands in neither, until the time runs out; a socket in the set of errors is the error
+// `SO_ERROR` (0x1007) gives, and one in the set to write the connection made. 0; -4100 where the time ran out; the failure of the poller,
+// of `select` or of the connection; or -4099, `Other` with the number 0, where `SO_ERROR` holds none. The wait lets the calls of the
+// activation's chain run above it (U17), and they may use the page: nothing written to it before the wait is read after it.
+long Connected(int fd, long deadline) {
+    mut bool waiting = true
+    while waiting {
+        long now = Clock()
+        if now >= deadline {
+            return -4100
+        }
+
+        long waited = WaitReady(fd, 4, deadline - now)
+        if waited == -10060 {
+            return -4100
+        }
+
+        if waited < 0 {
+            return waited
+        }
+
+        raw {
+            byte* page = Held()
+            long got = Selected(fd, 4, 0, page)
+            if got < 0 {
+                return got
+            }
+
+            if *Ptr<uint>(page + 2432) != 0 {
+                *Ptr<int>(page + 2360) = 0
+                *Ptr<int>(page + 2368) = 4
+                if getsockopt(long(fd), 65535, 4103, page + 2360, Ptr<int>(page + 2368)) != 0 {
+                    return -long(WSAGetLastError())
+                }
+
+                int code = *Ptr<int>(page + 2360)
+                if code != 0 {
+                    return -long(code)
+                }
+
+                return -4099
+            }
+
+            if *Ptr<uint>(page + 2416) != 0 {
+                waiting = false
+            }
+        }
+    }
+
+    return 0
+}
+
+// The port written in the `count` bytes at `text`: a number from 0 to 65535 in decimal digits, after a `+` that may stand first, as Rust
+// reads a `u16`, or -1, as `runtime/linux/`'s `PortOf` reads it.
+long PortOf(byte* text, long count) {
+    mut long port = -1
+    raw {
+        mut long i = 0
+        if count > 0 && text[0] == 43 {
+            i = 1
+        }
+
+        if i < count {
+            port = 0
+        }
+
+        while i < count && port >= 0 {
+            long digit = long(text[i]) - 48
+            if digit < 0 || digit > 9 {
+                port = -1
+            } else {
+                port = port * 10 + digit
+                if port > 65535 {
+                    port = -1
+                }
+            }
+
+            i = i + 1
+        }
+    }
+
+    return port
+}
+
+// The scope id written in the `count` bytes at `text`, after the `%` of an address of IPv6: a number from 0 to 4294967295 in decimal
+// digits, zeros in front taken, or -1, as `runtime/linux/`'s `ScopeOf` reads it.
+long ScopeOf(byte* text, long count) {
+    mut long scope = -1
+    raw {
+        if count > 0 {
+            scope = 0
+        }
+
+        mut long i = 0
+        while i < count && scope >= 0 {
+            long digit = long(text[i]) - 48
+            if digit < 0 || digit > 9 {
+                scope = -1
+            } else {
+                scope = scope * 10 + digit
+                if scope > 4294967295 {
+                    scope = -1
+                }
+            }
+
+            i = i + 1
+        }
+    }
+
+    return scope
+}
+
+// A socket of the family of the address at `address`, of `length` bytes, for TCP (`SOCK_STREAM`, 1), opened by `WSASocketW` with
+// `WSA_FLAG_OVERLAPPED` (1) and `WSA_FLAG_NO_HANDLE_INHERIT` (0x80), as Rust opens it on Windows, and made non-blocking and marked
+// (`Opened`); with `listening`, bound to the address and listening with room for 128 connections that wait, as Rust's `TcpListener::bind`
+// sets them on Windows, with no `SO_REUSEADDR`, which Rust sets on no socket of Windows, where it lets another socket take a port in
+// use; else connected to it by `deadline`, a time of `Clock`, a connection in progress (`WSAEWOULDBLOCK`, 10035) waited for by
+// `Connected` and a socket that is connected already (`WSAEISCONN`, 10056) taken, then the default bound set on its reads and writes
+// (`Bounded`): the descriptor, or the failure with the socket closed.
+long Attempt(byte* address, int length, bool listening, long deadline) {
+    mut long made = -1
+    raw {
+        int family = int(address[0]) + int(address[1]) * 256
+        made = WSASocketW(family, 1, 0, null, 0, 129)
+        if made == -1 {
+            return -long(WSAGetLastError())
+        }
+    }
+
+    int fd = int(made)
+    mut long failure = Opened(fd)
+    if failure == 0 {
+        raw {
+            if listening {
+                if bind(made, address, length) != 0 || listen(made, 128) != 0 {
+                    failure = -long(WSAGetLastError())
+                }
+            } else if connect(made, address, length) != 0 {
+                int code = WSAGetLastError()
+                if code == 10035 {
+                    failure = Connected(fd, deadline)
+                } else if code != 10056 {
+                    failure = -long(code)
+                }
+            }
+        }
+
+        if failure == 0 && !listening {
+            failure = Bounded(fd)
+        }
+    }
+
+    if failure != 0 {
+        CloseSocket(fd)
+        return failure
+    }
+
+    return long(fd)
+}
+
+// The lookup of the name `text`, NUL-ended, its list of addresses put at 2352 of the page (`EachAddress`): 0, or the failure (`Looked`).
+// It is a job on the pool of threads for blocking calls where the call is handed (`Handing`, kind 5), the room of its hints and of its
+// list at 96 of the job, the function that makes its calls at 2456 (`LookupCall`, stored before the job is handed) and the name at
+// 2464, so that the actor that waits parks while the lookup runs and the deadline of the code that waits ends its wait,
+// `DeadlineCut()`, the lookup running on in the pool's thread and the list it gives given back at its end (`JobDropped`), as
+// `runtime/linux/`'s `Lookup` hands it (issue 750, the owner, 2026-12-11, comment 7624109333, Q3; S10, U38); the lookup is made on
+// this thread where no job is handed.
+long Lookup(byte* text, byte* page) {
+    raw {
+        mut long length = 0
+        while text[length] != 0 {
+            length = length + 1
+        }
+
+        byte* job = Handing(5, -1, 2368 + length + 1)
+        if job != null {
+            *Ptr<extern "C" (int, byte*) => long>(job + 2456) = LookupCall
+            mut long i = 0
+            while i <= length {
+                job[2464 + i] = text[i]
+                i = i + 1
+            }
+
+            long got = Handed(job)
+            if got == DeadlineCut() {
+                return got
+            }
+
+            if got == 0 {
+                *Ptr<long>(page + 2352) = *Ptr<long>(job + 2448)
+            }
+
+            Unhanded(job)
+            return got
+        }
+    }
+
+    return Looked(text, page)
+}
+
+// The lookup of the name `text`, NUL-ended, by `getaddrinfo` of Winsock on this thread (`Lookup`), with the hints of `struct addrinfo`
+// at 2304 of the room `page`, the page of this thread or the room of a job (`JobMade`), `ai_socktype` at its byte 8 `SOCK_STREAM`, the
+// family any, as Rust's `LookupHost` asks, and the list it gives at 2352: 0 with the list there, or the failure: the code of Winsock
+// after the call (`WSAGetLastError`) negated, as Rust 1.82's `cvt_gai` reads it on Windows,
+// `WSAHOST_NOT_FOUND` (11001) and its kin, to which `ErrorKind` gives the kind Rust's table gives, `Other`, and -4099 where it gives
+// none (section 12: the owner, 2026-12-13, issue 775, comment 7671177079, S1 of comment 7662273836, "Winsock's code").
+long Looked(byte* text, byte* page) {
+    raw {
+        mut long i = 0
+        while i < 48 {
+            page[2304 + i] = 0
+            i = i + 1
+        }
+
+        *Ptr<int>(page + 2312) = 1
+        *Ptr<long>(page + 2352) = 0
+        int looked = getaddrinfo(text, null, page + 2304, page + 2352)
+        if looked != 0 {
+            long code = long(WSAGetLastError())
+            if code == 0 {
+                return -4099
+            }
+
+            return -code
+        }
+    }
+
+    return 0
+}
+
+// The call `call` of the lookup the job `job` holds (`LookupCall`), made through the function its `Lookup` stored at 2456 of the job
+// before it handed the job, which the pool's lock hands with the job, so that the pool's thread (`JobMade`) and the drop of a job
+// (`JobDropped`), which every program reaches, reach no call of Winsock in a program that looks up no name, which then links no
+// `ws2_32`, as a call on a handle reaches none in a program that makes no socket (`SocketCalled`): the address of `LookupCall` is taken
+// by `Lookup` alone. The call's result.
+long LookupCalled(int call, byte* job) {
+    raw {
+        extern "C" (int, byte*) => long calls = *Ptr<extern "C" (int, byte*) => long>(job + 2456)
+        return calls(call, job)
+    }
+}
+
+// The calls of the lookup the job `job` holds (`LookupCalled`), `call` naming which: 1 the lookup of the name at 2464 of the job, the
+// room of its hints and of its list at 96 (`Looked`, `JobMade`), the lookup's result, and 2, every other, the list it gave given back
+// (`JobDropped`), 0.
+extern "C" long LookupCall(int call, byte* job) {
+    if call == 1 {
+        return Looked(job + 2464, job + 96)
+    }
+
+    raw {
+        freeaddrinfo(Ptr<byte>(*Ptr<long>(job + 2448)))
+    }
+
+    return 0
+}
+
+// `Attempt` on each address of `text`, a host and a port after its last `:`, NUL-ended, in which the call writes a NUL over that `:`
+// while it runs and gives it back after, as `runtime/linux/`'s `EachAddress` reads it (S9), Winsock started first (`WinsockStarted`): the
+// descriptor of the first that binds or connects, or the failure. A literal of IPv4 or of IPv6 is read by `inet_pton` of Winsock into a
+// `sockaddr_in` or a `sockaddr_in6` at 2176 of the page, whose family of IPv6 is 23 on Windows, and any other host is looked up
+// (`Lookup`), each `struct addrinfo` of the list holding `ai_addrlen` at its byte 16, `ai_addr` at 32 and `ai_next` at 40 on 64-bit
+// Windows. A connection is bounded by `nanoseconds` from the moment its addresses are known, over every address tried; once it runs out,
+// -4100 ends the call, as the deadline of the code that connects does, `DeadlineCut`.
+long EachAddress(byte* text, bool listening, long nanoseconds) {
+    long started = WinsockStarted()
+    if started < 0 {
+        return started
+    }
+
+    mut long result = -8
+    raw {
+        byte* page = Held()
+        if page == null {
+            return result
+        }
+
+        mut long count = 0
+        while text[count] != 0 {
+            count = count + 1
+        }
+
+        mut long colon = count - 1
+        while colon >= 0 && text[colon] != 58 {
+            colon = colon - 1
+        }
+
+        if colon < 0 {
+            return -4097
+        }
+
+        long port = PortOf(text + colon + 1, count - colon - 1)
+        if port < 0 {
+            return -4097
+        }
+
+        byte portHigh = byte(port / 256)
+        byte portLow = byte(port % 256)
+        byte* address = page + 2176
+        mut long i = 0
+        while i < 128 {
+            address[i] = 0
+            i = i + 1
+        }
+
+        text[colon] = 0
+        mut int length = 0
+        if colon >= 2 && text[0] == 91 && text[colon - 1] == 93 && text[colon + 1] != 43 {
+            // `sockaddr_in6`: the family, `AF_INET6` (23), the port at its byte 2, the address at 8 and the scope id after a `%` at
+            // 24, as Rust's parse of a socket address reads them, which takes no `+` before the port
+            text[colon - 1] = 0
+            mut long percent = 1
+            while text[percent] != 0 && text[percent] != 37 {
+                percent = percent + 1
+            }
+
+            mut long scope = 0
+            if text[percent] == 37 {
+                text[percent] = 0
+                scope = ScopeOf(text + percent + 1, colon - 2 - percent)
+            }
+
+            if scope >= 0 && inet_pton(23, text + 1, address + 8) == 1 {
+                address[0] = 23
+                address[24] = byte(scope % 256)
+                address[25] = byte(scope / 256 % 256)
+                address[26] = byte(scope / 65536 % 256)
+                address[27] = byte(scope / 16777216)
+                length = 28
+            }
+
+            if percent < colon - 1 {
+                text[percent] = 37
+            }
+
+            text[colon - 1] = 93
+        } else if inet_pton(2, text, address + 4) == 1 {
+            // `sockaddr_in`: the family, `AF_INET` (2), the port at its byte 2 and the address at 4
+            address[0] = 2
+            length = 16
+        }
+
+        if length > 0 {
+            address[2] = portHigh
+            address[3] = portLow
+            result = Attempt(address, length, listening, Deadline(nanoseconds))
+        } else {
+            result = Lookup(text, page)
+            if result == 0 {
+                byte* list = Ptr<byte>(*Ptr<long>(page + 2352))
+                mut byte* entry = list
+                long deadline = Deadline(nanoseconds)
+                result = -4097
+                while entry != null && result < 0 && result != -4100 && result != DeadlineCut() {
+                    byte* at = Ptr<byte>(*Ptr<long>(entry + 32))
+                    at[2] = portHigh
+                    at[3] = portLow
+                    result = Attempt(at, int(*Ptr<long>(entry + 16)), listening, deadline)
+                    entry = Ptr<byte>(*Ptr<long>(entry + 40))
+                }
+
+                freeaddrinfo(list)
+            }
+        }
+
+        text[colon] = 58
+    }
+
+    return result
+}
+
+// A socket listening on the address `text` (S9): its descriptor, with the port it is bound to written to `port`, read by `getsockname`
+// into 2176 of the page as Rust's `local_addr` reads it, which the system picks for the port 0; or the failure, the socket closed.
+pub long Listen(byte* text, int* port) {
+    long fd = EachAddress(text, true, 0)
+    if fd < 0 {
+        return fd
+    }
+
+    mut long result = fd
+    raw {
+        byte* page = Held()
+        *Ptr<int>(page + 2368) = 128
+        if getsockname(fd, page + 2176, Ptr<int>(page + 2368)) != 0 {
+            result = -long(WSAGetLastError())
+        } else {
+            *port = int(page[2178]) * 256 + int(page[2179])
+        }
+    }
+
+    if result < 0 {
+        CloseSocket(int(fd))
+    }
+
+    return result
+}
+
+// A socket connected to the address `text` within the default bound (S9): its descriptor, or the failure.
+pub long Connect(byte* text) => EachAddress(text, false, DefaultBound())
+
+// A socket connected to the address `text` within `nanoseconds`, the time of the second form of `Connect` (S9): its descriptor, or the
+// failure; a time of zero or below is -4097, `InvalidInput` with the number 0, as Rust's `connect_timeout` refuses a zero `Duration`.
+pub long ConnectWithin(byte* text, long nanoseconds) {
+    if nanoseconds <= 0 {
+        return -4097
+    }
+
+    return EachAddress(text, false, nanoseconds)
+}
+
+// A connection that waits on the listening socket `fd`, taken by `accept`, as Rust's `accept` takes it on Windows, made non-blocking and
+// marked (`Opened`), with the default bound set on its reads and writes (`Bounded`): its descriptor, or the failure with the connection
+// closed. An `accept` that would block (`WSAEWOULDBLOCK`, 10035) waits in the poller for `EPOLLIN` (1) within the listener's bound and is
+// made again.
+pub long Accept(int fd) {
+    mut long accepted = -1
+    mut bool blocked = true
+    while blocked {
+        mut int code = 0
+        raw {
+            accepted = accept(long(fd), null, null)
+            if accepted == -1 {
+                code = WSAGetLastError()
+            }
+        }
+
+        if accepted != -1 {
+            blocked = false
+        } else if code != 10035 {
+            return -long(code)
+        } else {
+            long waited = Ready(fd, 1, 20)
+            if waited < 0 {
+                return waited
+            }
+        }
+    }
+
+    int stream = int(accepted)
+    mut long failure = Opened(stream)
+    if failure == 0 {
+        failure = Bounded(stream)
+    }
+
+    if failure != 0 {
+        CloseSocket(stream)
+        return failure
+    }
+
+    return long(stream)
+}
+
+// The kind of a failure of a stream's read or write, or of a listener's `Accept` (S9): the kind `ErrorKind` gives, since the bound of a
+// socket that passed is `WSAETIMEDOUT`, 10060, whose kind is `TimedOut` (`WaitReady`), where Linux's runtime gives the `EAGAIN` it keeps
+// the kind `TimedOut`.
+pub IoKind SocketErrorKind(long failure) => ErrorKind(failure)

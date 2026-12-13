@@ -3,6 +3,7 @@
 // | sockets true, crash false: 0, 0 descriptors more
 // | sockets false, crash true: -1, 0 descriptors more
 // | sockets true, crash true: -1, 0 descriptors more
+// system: linux
 // rules: S5, U46
 
 // The shape of `system/crash-closes-file.kz` with a listener and the two streams of one connection, three handles of one heap: the

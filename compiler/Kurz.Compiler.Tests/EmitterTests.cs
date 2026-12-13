@@ -711,11 +711,10 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
     /// <summary>
     /// The functions of the runtime of Windows, x64 and Arm64, that a program with a <c>spawn</c> emits, each body by its name, for the
-    /// tests of the poller and of the pool of blocking calls.
+    /// tests of the poller and of the pool of blocking calls, or those the program <paramref name="text"/> emits where it is given.
     /// </summary>
-    private static IEnumerable<(Arch Arch, Func<string, string> Body)> WindowsBodies()
+    private static IEnumerable<(Arch Arch, Func<string, string> Body)> WindowsBodies(string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n")
     {
-        const string text = "actor A {\n    pub int Get() => 1\n}\n\na = spawn A()\nprint(a.Get())\n";
         foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
         {
             var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Windows, arch), true, cpu: () => cpu);
@@ -743,7 +742,8 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // the key and `EPOLLIN` as the count of bytes, only where the count was 0 and a port stands; an arming stores the thread's port
         // and posts where the count stands, both sequentially consistent, so that of a signal and an arming that meet one posts; a drain
         // sets the count to 0; the wait is `GetQueuedCompletionStatusEx`, not alertable, `WAIT_TIMEOUT` (258) giving 0, each entry's
-        // key at 0 and its count of bytes at 24 of its 32 bytes; the bound in milliseconds rounded up
+        // key at 0 and its count of bytes at 24 of its 32 bytes; the bound in milliseconds rounded up; a descriptor that is no event is a
+        // socket's, which `SocketPoll` polls (the owner, 2026-12-12, issue 775, comment 7659105967, "AFD polls, as Tokio")
         foreach (var (arch, body) in WindowsBodies())
         {
             var made = body("EventNew");
@@ -761,7 +761,7 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Assert.Matches(@"store atomic i64 0, ptr %[\w.]+ seq_cst", body("EventDrain"));
 
             var add = body("PollAdd");
-            InOrder(arch, "PollAdd", add, @"ret i64 -4099\b", @"call i64 @""?rt\.sys\.Port\b", @"store atomic i64 %[\w.]+, ptr %[\w.]+ seq_cst",
+            InOrder(arch, "PollAdd", add, @"call i64 @""?rt\.sys\.SocketPoll\b", @"call i64 @""?rt\.sys\.Port\b", @"store atomic i64 %[\w.]+, ptr %[\w.]+ seq_cst",
                 @"(%[\w.]+) = load atomic i64, ptr %[\w.]+ seq_cst", @"icmp ne i64 %[\w.]+, 0", @"call i32 @PostQueuedCompletionStatus\(ptr %[\w.]+, i32 1, i64 %[\w.]+, ptr null\)");
             InOrder(arch, "Port", body("Port"), @"inttoptr i64 -1 to ptr", @"call ptr @CreateIoCompletionPort\(ptr %[\w.]+, ptr null, i64 0, i32 1\)");
 
@@ -794,7 +794,54 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 @"call i32 @SleepConditionVariableSRW\(ptr %[\w.]+, ptr %[\w.]+, i32 10000, i32 0\)", @"icmp eq i32 %[\w.]+, 1460", @"call void @ReleaseSRWLockExclusive\(");
             InOrder(arch, "PoolDone", body("PoolDone"), @"sext i32 192 to i64", @"store i32 0, ptr %", @"call void @""?rt\.sys\.EventDrain\b",
                 @"call void @AcquireSRWLockExclusive\(");
-            Assert.Matches(@"store i64 -87, ptr %", body("JobRun"));
+            Assert.Matches(@"store i64 -87, ptr %", body("JobMade"));
+        }
+    }
+
+    [Fact]
+    public void A_build_for_windows_hands_an_opening_a_read_a_write_and_a_lookup_to_the_pool_as_a_build_for_linux_does()
+    {
+        // S10, S11 (the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language", and Q6b of comment
+        // 7649853468, "Worker threads"): in a build for Windows an opening, a read and a write of a file and the lookup of a name are
+        // jobs of the pool of threads for blocking calls of the kinds 3, 1, 2 and 5 where the thread hands a call (`Handing`, which
+        // reads whether a cut call on the descriptor stands, `CutBefore`), each job given back once its call read the result
+        // (`Unhanded`), and a cut read or write put among the cut calls (`CutListed`); the pool's thread makes those four kinds by the
+        // code a thread with no waiter runs (`JobRun`, `JobMade`), a read or a write after the cut calls on its descriptor ended
+        // (`Behind`, which waits with no bound, -1, on the condition the end of a read or a write wakes, `JobEnded`, after `JobRun`);
+        // a close takes the descriptor's cut calls out of the list before `CloseHandle` (`CutDropped`); and a job the scheduler drops
+        // closes the handle an opening gave and gives back the list a lookup gave (`JobDropped`). The pool's thread and the drop make a
+        // lookup's calls through the function its `Lookup` stores in the job before it hands it (`LookupCall`, `LookupCalled`), 1 the
+        // lookup and every other the list given back, so that a program that looks up no name links no `ws2_32` (S11)
+        const string text = "void | IoError Main() {\n    f = File.Create(\"pool.txt\")\n    f.Write(\"x\".Bytes)\n    f.Close()\n    c = TcpStream.Connect(\"db.local:5432\")\n    c.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
+        const string handed = @"call i64 @""?rt\.sys\.Handed\b";
+        const string unhanded = @"call void @""?rt\.sys\.Unhanded\b";
+        foreach (var (arch, body) in WindowsBodies(text))
+        {
+            InOrder(arch, "OpenFile", body("OpenFile"), @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 3, i32 -1, ", handed, unhanded, @"call ptr @CreateFileW\(");
+            InOrder(arch, "ReadHandle", body("ReadHandle"), @"call [^\n@]*@""?rt\.sys\.Socketed\b", @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 1, i32 %", handed,
+                @"call void @""?rt\.sys\.CutListed\b", unhanded, @"call i32 @ReadFile\(");
+            InOrder(arch, "WriteHandle", body("WriteHandle"), @"call [^\n@]*@""?rt\.sys\.Socketed\b", @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 2, i32 %", handed,
+                @"call void @""?rt\.sys\.CutListed\b", unhanded, @"call i32 @WriteFile\(");
+            InOrder(arch, "Lookup", body("Lookup"), @"call ptr @""?rt\.sys\.Handing\b[^\n(]*\(i64 5, i32 -1, ", @"store ptr @""?rt\.sys\.LookupCall\b", handed, unhanded,
+                @"call i64 @""?rt\.sys\.Looked\b");
+            InOrder(arch, "LookupCall", body("LookupCall"), @"icmp eq i32 %[\w.]+, 1\b", @"call i64 @""?rt\.sys\.Looked\b", @"call void @freeaddrinfo\(");
+            Assert.Matches(@"call [^\n@]*@""?rt\.sys\.CutBefore\b", body("Handing"));
+
+            var made = body("JobMade");
+            foreach (var kind in new[] { 1, 2, 3, 5 })
+            {
+                Assert.Matches($@"icmp eq i64 %[\w.]+, {kind}\b", made);
+            }
+
+            InOrder(arch, "JobRun", body("JobRun"), @"call i64 @""?rt\.sys\.JobMade\b");
+            InOrder(arch, "JobMade", made, @"store i64 -87, ptr %", @"call i64 @""?rt\.sys\.Behind\b", @"call i64 @""?rt\.sys\.ReadHandle\b", @"call i64 @""?rt\.sys\.WriteHandle\b",
+                @"call i64 @""?rt\.sys\.OpenFile\b", @"call i64 @""?rt\.sys\.LookupCalled\b");
+            InOrder(arch, "PoolThread", body("PoolThread"), @"call void @""?rt\.sys\.JobRun\b", @"call void @""?rt\.sys\.JobEnded\b", @"atomicrmw xchg ptr %");
+            InOrder(arch, "JobEnded", body("JobEnded"), @"call void @AcquireSRWLockExclusive\(", @"call void @WakeAllConditionVariable\(", @"call void @ReleaseSRWLockExclusive\(");
+            InOrder(arch, "Behind", body("Behind"), @"call void @AcquireSRWLockExclusive\(", @"call i32 @SleepConditionVariableSRW\(ptr %[\w.]+, ptr %[\w.]+, i32 -1, i32 0\)",
+                @"call void @ReleaseSRWLockExclusive\(");
+            InOrder(arch, "CloseFile", body("CloseFile"), @"call void @""?rt\.sys\.CutDropped\b", @"call i32 @CloseHandle\(");
+            InOrder(arch, "JobDropped", body("JobDropped"), @"call i32 @CloseHandle\(", @"call i64 @""?rt\.sys\.LookupCalled\b", unhanded);
         }
     }
 

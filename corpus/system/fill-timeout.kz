@@ -1,6 +1,7 @@
 // expect: output
 // | TimedOut 11
 // | 1 120
+// system: linux
 // rules: S24, S9
 
 // a fill that waits on a stream with nothing sent runs out of time as a read does, stores nothing, and lets the next fill in

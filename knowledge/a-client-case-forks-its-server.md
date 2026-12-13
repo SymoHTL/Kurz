@@ -55,6 +55,6 @@ so neither runs a server beside the client.
 - A case of the pool tells connections apart by a number the child writes into each answer: the
   server's number of its connection, counted at each `Accept`.
 
-The gate is `compiler-tests`: the client's cases under `corpus/http/` run on Linux, and Windows says
-`not supported` to them at their first call on a socket (`SocketCases` in `RunTests`). That a new case
+The gate is `compiler-tests`: the client's cases under `corpus/http/` run on Linux, and Windows neither
+builds nor runs them, since they call `fork` of Linux's C library (`LinuxCCases` in `RunTests`). That a new case
 follows this recipe is a `judgment step` for its author.

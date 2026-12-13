@@ -853,7 +853,8 @@ it, as C# and Rust allow it; a file `File.Create` made seeking too, since a writ
 with no buffer of its own (S4); the seek a call in flight on the handle (S5) that takes the buffer's
 lock, so that a fill through another holder puts no bytes of the old position after it; a failed
 seek keeping the buffer, as `BufReader::seek` keeps it where the inner seek fails; and in a build for
-Windows `not supported` on a stream, as every call on a socket, S11)* An `offset` below 0 stops the program with
+Windows on a stream `ERROR_SEEK_ON_DEVICE`, 132, of the kind `NotSeekable`, with no call of the system, as
+Linux's `ESPIPE` is, S11)* An `offset` below 0 stops the program with
 `index-out-of-range` before the call enters the handle, as a `Read`'s `max` below 0 does (§12, the
 owner, 2026-11-09, #110, comment 6735258248, G5 Q3, "index-out-of-range", against the system's
 `EINVAL` as an `IoError` of the kind `InvalidInput`).
@@ -1934,6 +1935,21 @@ grammar of the port and of a literal, the NUL byte, the errors of an address, `I
 lookup that succeeds with no address, the error of the system `EAI_SYSTEM` passes on, the error of
 the last address tried, and the string a connection's error names)*
 
+On Windows a listener's socket sets no `SO_REUSEADDR`, as Rust's `TcpListener::bind` sets none there,
+where it lets another socket take a port in use; a listener on `[::]` takes IPv6 alone, Windows's own
+default of `IPV6_V6ONLY`, which the runtime leaves as Rust leaves it; and a socket's errors carry the
+code of Winsock, of the kind Rust 1.82 gives it (S1; §12, the owner, 2026-12-12, issue 775, comment
+7649853468, Q5, "Same kinds, Windows code"). A lookup that `getaddrinfo` fails there is the code that
+`WSAGetLastError` reads after the call, as Rust 1.82's `cvt_gai` reads it on Windows, `WSAHOST_NOT_FOUND`
+(11001) and its kin, each of the kind `Other`, which Rust's table gives them (§12, the owner,
+2026-12-13, issue 775, comment 7671177079, S1 of comment 7662273836, "Winsock's code"); a write
+after `ShutdownWrite` is `WSAESHUTDOWN` (10058), of the kind `Other`, where Linux gives `BrokenPipe`
+with 32 (§12, the owner, 2026-12-13, issue 775, comment 7671177079, S2 of comment 7662273836, "Other
+10058"); and a write on a socket hands `WSASend` at most 64 KiB in one call, so that the bound of a
+write holds as on Linux, where Winsock takes a whole write into its buffers at once (§12, the owner,
+2026-12-13, pull request 800, comment 7671177250, W1, "64 KiB pieces"; the cost is a call of the
+system for each 64 KiB).
+
 A read, a write and the connect of `TcpStream.Connect` on a socket wait at most 5 seconds by default,
 as long as a call of an actor waits (§6), the bound of a read and a write holding for each call of the
 system and that of `Connect` starting after the lookup of a name (below), and the time of a read and a write can be set for each socket, as
@@ -2125,6 +2141,36 @@ Case: [system/read-timeout.kz](../corpus/system/read-timeout.kz)
 // poller's timer counts in whole milliseconds; the stream stays open, and the next read takes what the peer wrote. The time it took lies between the
 // poller's timer's floor, the 50 ms it was given, which it waits at least, and 4 s, a margin no rule fixes, set below the 5 s of the default, so that a setter that set
 // nothing, whose read would run out at the default with the same `TimedOut 11`, prints `false`
+void | IoError Wait() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.SetReadTimeout(50ms)
+    mut buffer = Bytes()
+    start = timestamp.Now
+    match client.Read(mut buffer, 1) {
+        int n => print(n)
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+
+    elapsed = timestamp.Now - start
+    print(elapsed >= 40ms && elapsed < 4s)
+    server.Write("x".Bytes)
+    print(client.Read(mut buffer, 1))
+}
+
+Wait() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/read-timeout-windows.kz](../corpus/system/read-timeout-windows.kz)
+```kurz
+// `read-timeout.kz` on Windows: a read whose time runs out is `TimedOut`, with the number of `WSAETIMEDOUT`, 10060, which the runtime
+// of Windows gives (section 12, issue 775, comment 7659105967, Q2 at its default), after its time, which the poller's timer
+// counts in whole milliseconds; the stream stays open, and the next read takes what the peer wrote. The time it took lies between the
+// poller's timer's floor, the 50 ms it was given, which it waits at least, and 4 s, a margin no rule fixes, set below the 5 s of the
+// default, so that a setter that set nothing, whose read would run out at the default with the same `TimedOut 10060`, prints `false`
 void | IoError Wait() {
     listener = TcpListener.Bind("127.0.0.1:0")
     client = TcpStream.Connect("127.0.0.1:{listener.Port}")
@@ -2374,9 +2420,9 @@ calls (§12, the owner, 2026-10-30, "Readiness I/O, as Tokio"), since every prog
 top-level code as the root actor under the scheduler from its first line (§6, the owner,
 2026-11-13, #519, comment 6847932993, Q7, "both not") *(assumed, §6, §12: the reading of that answer
 said back on 2026-11-13, under which §12's "Block the thread" of 2026-10-29 describes the language as it stood
-without actors)*. In a build for Windows a call on a file is made on the thread that calls it,
-which it holds to the call's end, the runtime of Windows handing no call on a file to a pool of threads
-for blocking calls, a limit of this build of that runtime (§12). A program without actors serves one connection at a time (§12, the owner,
+without actors)*. In a build for Windows a call on a file and the lookup of a name go to the pool of
+threads for blocking calls as in a build for Linux, so that a deadline cuts their wait there too (§12, the
+owner, 2026-12-12, issue 775, comment 7649781445, and Q6b of comment 7649853468). A program without actors serves one connection at a time (§12, the owner,
 2026-10-30, "One at a time"). A wait for a child, `Command`'s run to its end (S18) and a spawned
 child's wait (S19), parks the actor in the same way, the child's pipes and the descriptor of its
 process waiting under `epoll`, with a bound (S20) or without one, with no thread of the pool for each
@@ -2916,6 +2962,70 @@ test "a read's bound of an hour passes at the advance" {
 
                     advance 1h
                     check c.Got() == "TimedOut 11"
+                    server.Close() else {
+                        IoError e => print(e)
+                    }
+                }
+                IoError e => print(e)
+            }
+        }
+        IoError e => print(e)
+    }
+}
+```
+
+Case: [tests/advance-read-bound-windows.kz](../corpus/tests/advance-read-bound-windows.kz)
+```kurz
+// `advance-read-bound.kz` on Windows: the client's read of a connection that sends nothing waits in the poller with its bound of an
+// hour among the runtime's timers, so that the `advance` of an hour passes it and the read ends with `TimedOut` and the number of
+// `WSAETIMEDOUT`, 10060, which the runtime of Windows gives (section 12, issue 775, comment 7659105967, Q2 at its default), at the
+// scheduler's turn after it, in milliseconds (Y10, S10, S9); a read that blocked in the kernel would wait the hour out. The test's calls
+// are of its chain, which the client's waiting activation lets in (U17), so that the loop reads "reading" once the read waits, and the
+// `advance` comes after the read's bound stands among the timers. The value is printed before its check, so that a run where the check
+// fails shows it whole
+actor Client {
+    mut string got = "none"
+
+    pub void Run(int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => {
+                got = "connect {e.Kind}"
+                return
+            }
+        }
+
+        stream.SetReadTimeout(1h) else {
+            IoError e => {
+                got = "bound {e.Kind}"
+                return
+            }
+        }
+
+        got = "reading"
+        mut buffer = Bytes()
+        match stream.Read(mut buffer, 1) {
+            int n => got = "read {n}"
+            IoError e => got = "{e.Kind} {e.Code}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+test "a read's bound of an hour passes at the advance" {
+    match TcpListener.Bind("127.0.0.1:0") {
+        TcpListener listener => {
+            c = spawn Client()
+            send c.Run(listener.Port)
+            match listener.Accept() {
+                TcpStream server => {
+                    while c.Got() != "reading" {
+                        Environment.Sleep(1ms)
+                    }
+
+                    advance 1h
+                    print(c.Got())
+                    check c.Got() == "TimedOut 10060"
                     server.Close() else {
                         IoError e => print(e)
                     }
@@ -4169,19 +4279,23 @@ This build of the runtime of Windows gives the calls on a file and a directory (
 7649781445), `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build
 it for Windows"), the command line, the environment and both clocks, `args`, `Environment.Args()`,
 `Environment.Variable`, `timestamp.Now`, `instant.Now` and `t.Elapsed` (S13 to S15, S25; §12, the
-owner, 2026-12-12, comment 7649781445), and `Environment.Sleep` (S28). In a build for Windows a call on
-a socket is `not supported`, and the runtime of Windows gives
-none of these calls (§12), and so are a `Command`'s calls and `Stdin` (S17 to S22; §12, assumed): a
+owner, 2026-12-12, comment 7649781445), and `Environment.Sleep` (S28). In a build for Windows a
+`Command`'s calls and `Stdin` are `not supported`, and the runtime of Windows gives
+none of these calls (S17 to S22; §12, assumed): a
 limit of this build of the runtime of Windows. A build for Windows writes a log call's line as a build
 for Linux does (P6; §12, the owner, 2026-12-12, comment 7649781445). A build for any other target whose runtime lacks them says `not supported` at the
 call as well, as the record says of a call of the program that reaches a function a target's runtime
 lacks (§2, §12, the owner, 2026-10-30). The calls on a file and a directory, `File.Modified` and a loop over
 a file's lines among them (S1 to S8, S15, S16, S24, S27, S29), build for Windows, and the runtime of Windows
 gives them (§12, the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language,
-everything needs to work on windows too"); a call on a socket stays `not supported` there, a limit of this
-build of the runtime of Windows. A case whose output names a number of Linux, the 9 of a closed handle
-and of a read of a file opened to write, or that reads a file of Linux's own, `/proc/self/io`, runs on
-Linux alone, its `// system:` line naming Linux (chapter 0); a case that calls a function of Linux's C
+everything needs to work on windows too"); so do the calls on a socket (S9, S10), which the runtime of Windows
+makes through Winsock, a call that would block waiting for its socket in the poller of the thread that waits, by a
+poll of the driver of Winsock (§6, §12, the owner, 2026-12-12, issue 775, comment 7659105967, "AFD polls, as
+Tokio"), and whose bound that passed gives Windows's `WSAETIMEDOUT`, 10060, of the kind `TimedOut` (§12, the same
+comment, Q2 at its default); there the lookup of a name goes to the pool of threads for blocking calls, as a call
+on a file does, which a `within` and a deadline cut as on Linux (S10; §12, the owner, 2026-12-12, comment 7649781445). A case whose output names a number of Linux, the 9 of a closed handle
+and of a read of a file opened to write, the 11 of a socket's bound and the numbers of a socket's errors, or that reads a file of Linux's own, `/proc/self/io`, runs on
+Linux alone, its `// system:` line naming Linux (chapter 0), the bound's with a twin that runs on Windows alone with Windows's 10060; a case that calls a function of Linux's C
 library through `extern "C"`, `fork` among them, is neither built nor run for Windows, whose link
 refuses the name (R16); and a case of the closed handle runs on Windows alone with Windows's 6 (S5).
 
