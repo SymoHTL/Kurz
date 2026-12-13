@@ -105,7 +105,8 @@ flowchart TD
         dotnet missing or out of time; kurz --version, which it prints, exited with another code than 0 (the command
         refused the clang it found or found none, did not start or ran out of time), or exited with 0 and wrote no line
         that names a clang release in the command's one-line form. Read: the output of dotnet test, one summary per
-        test project, summed, and printed on a red run into a log that takes every character;
+        test project, summed, and printed on a red run into a log that takes every character, first the block of every
+        failed test, each cut to a bound of its own, then the last 6000 characters;
         the floor sits above the suite without either corpus theory, so a run that lost one cannot pass.
         The budget of dotnet test and of kurz --version, with what each job that runs the gate spends outside it, ends before that job's limit (a case of the gate's self-test holds it, reading a workflow with no limit or more than one as a limit of 0; the shares in JOBS are measured by hand from the logs: judgment step), so the job is not cut off before the gate prints what it saw.
         Inside the suite: the walk of every corpus case the checker reads clean, red on a node a code generator reads
