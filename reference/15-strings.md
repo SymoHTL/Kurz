@@ -1562,7 +1562,8 @@ print("{name:Q}")
 `TextBuilder` builds a text in place (§12, the owner, 2026-12-11, issue 766, answer 2). A builder is a
 value, as `Bytes` is (M3, M9): `mut tb = TextBuilder()`, a member that changes it takes it through a `mut`
 variable, parameter or field (M5), and `Append` gives nothing, as Rust's `push_str`, so that no call is
-chained on it (§12, answer 1). `ToString()` gives a string that shares the builder's block, and the
+chained on it (§12, answer 1); `AppendLine`, `Insert`, `Remove`, `Replace` and `Clear` give nothing
+too, so that no call is chained on any of them *(assumed, §12: by answer 1)*. `ToString()` gives a string that shares the builder's block, and the
 builder's own write after it copies the block first, so that a build that ends in one `ToString()` copies
 nothing *(assumed, §12: by M3, said with the round's answers)*. Its block is a `Bytes` that holds UTF-8
 alone, as Rust's `String` holds a `Vec<u8>`, grown as a list grows (M9) *(assumed, §12)*. `tb.Bytes` reads that
@@ -1589,27 +1590,30 @@ line of the call, as a read of a negative count does (S3) (§12, the owner, 2026
 766, comment 7671177573, TB1b, "Plus a capacity line") *(assumed, §12: the words of the line, beside C#'s
 `capacity ('-1') must be a non-negative value.`, checked 2026-12-13 on .NET 10)*. A position counts bytes (X2): one outside the text, a
 negative position or length among them, raises `index-out-of-range`, and one inside a code point
-`not-char-boundary`, with X10's line, as `Substring` does, before the builder is copied or grows
-*(assumed, §12: by X2, said with the round's answers)*. A member's arguments are made in the order
+`not-char-boundary`, with X10's line, as `Substring` does, the bounds read first (X2), before the builder
+is copied or grows *(assumed, §12: by X2, said with the round's answers)*. A member's arguments are made in the order
 written, before the builder is read, so that `tb.Append(tb.ToString())` appends the text the builder held,
 as `xs.AddRange(xs)` appends the items the list held (X9) *(assumed, §12)*. A growth past T15's bound of
-a string, or one the system refuses, ends the process with `allocation-failed`, as a list's growth does
-(M9) *(assumed, §12)*; no case holds it, since a case cannot make memory run out (the row of
+a string, or a growth or the room of `TextBuilder(capacity)` that the system refuses, ends the process
+with `allocation-failed`, as a list's growth does (M9) *(assumed, §12)*; no case holds it, since a case cannot make memory run out (the row of
 `allocation-failed` in the table of errors).
 
-A builder has no index and no `Length`: `tb[i]` is `string-index`, as a string's index is (T15),
+A builder has no index: `tb[i]` is `string-index`, as a string's index is (T15),
 `tb.Bytes[i]` reads a byte, `tb.Chars` walks its characters (T16), and the count of its bytes is
-`tb.Bytes.Count` (§12, answer 5). The build says `not supported` to `tb.Chars` as a list, as it says
+`tb.Bytes.Count` (§12, answer 5); it has no `Length` (§12, the owner, 2026-12-13, issue 39, comment
+7674963409, "Add the useful C# members", against the same members with `Length`). The build says `not supported` to `tb.Chars` as a list, as it says
 it to `s.Chars` (T15) *(assumed, §12: a limit of the build)*. `print(tb)` and a hole `{tb}` write the
 text the builder holds, as `ToString()` gives it, with no copy of it (A4) (§12, the owner, 2026-12-13,
 issue 766, comment 7671177573, TB2, "The text it holds"). `==` and `!=` between two builders compare the texts they hold, as
-two strings compare (T18), alone, in a field (D3) and as items (M9); a builder is no key of a `Map`:
+two strings compare (T18), alone, in a field (D3) and as items (M9), while `==` and `!=` between a
+builder and a string, and `<`, `<=`, `>` and `>=` between two builders, are `type-mismatch`, as an
+operator on two values it does not take is (T18) *(assumed, §12: by T18)*; a builder is no key of a `Map`:
 `Map<TextBuilder, V>` is `mutable-key`, as a class whose `equal by` names a `mut` field is (K12), and a
 key type that holds a builder is `not supported` (§12, the owner, 2026-12-13, issue 766, comment 7671177573,
 TB3, "== by text, key refused", and TB3b, "mutable-key"). `T.Kind` in a copy of a generic function made for a builder is `TypeKind.List`, the kind of
 its layout (M9, T33) (§12, the owner, 2026-12-13, issue 766, comment 7671177573, T33, "List"), and the list
-arm of a `match` on it reads the builder's own members, an index of the value there being `string-index`
-and its `Count` `unknown-name` (T33) *(assumed, §12: the build's reading of the cost the question named, a
+arm of a `match` on it reads the builder's own members, an index of the value there being `string-index`,
+its `Count` `unknown-name`, a `for` over it `type-mismatch` (C6) and `T.Fields` `kind-not-read` (T33) *(assumed, §12: the build's reading of the cost the question named, a
 builder has no index, which a list's arm may read)*.
 
 Case: [strings/text-builder.kz](../corpus/strings/text-builder.kz)
@@ -1748,7 +1752,8 @@ print(tb.Bytes.Count)
 ```
 
 A member that changes a builder held without `mut` is `mut-required` (M5); `tb.Append(a).Append(b)` is
-`unknown-name`, the error a member of a call that gives nothing has (V10), with no id of its own; a value
+`unknown-name`, as a call on what `AppendLine`, `Insert`, `Remove`, `Replace` or `Clear` gives is,
+`tb.Clear().Append(a)` among them, the error a member of a call that gives nothing has (V10), with no id of its own; a value
 no hole takes is the error that hole gives, `no-text` or `not-visible` (A4, A5); and `TextBuilder` is a name
 every file sees, as `List` and `Bytes` are (W1), so that a file's own `TextBuilder` is `redeclared` (V9)
 *(assumed, §12: the defaults of the product pass of issue 766, comment 7664241306)*.
@@ -1757,6 +1762,13 @@ Case: [strings/text-builder-without-mut.kz](../corpus/strings/text-builder-witho
 ```kurz
 tb = TextBuilder()
 tb.Append("a")
+print(tb.ToString())
+```
+
+Case: [strings/text-builder-bytes-assign.kz](../corpus/strings/text-builder-bytes-assign.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Bytes[0] = byte(255)
 print(tb.ToString())
 ```
 

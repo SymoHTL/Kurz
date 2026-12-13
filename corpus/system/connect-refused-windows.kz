@@ -1,0 +1,23 @@
+// expect: output
+// | ConnectionRefused
+// | 10061
+// system: windows
+// rules: S9
+
+// `connect-refused.kz` on Windows: the refused connect is `ConnectionRefused` with `WSAECONNREFUSED`, 10061, the kind Rust 1.82's table gives it (section 12, issue 775, comment 7649853468, Q5)
+void | IoError Refused() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    port = listener.Port
+    listener.Close()
+    match TcpStream.Connect("127.0.0.1:{port}") {
+        TcpStream => print("connected")
+        IoError e => {
+            print(e.Kind)
+            print(e.Code)
+        }
+    }
+}
+
+Refused() else {
+    IoError e => print(e)
+}

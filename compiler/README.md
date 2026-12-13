@@ -3043,10 +3043,12 @@ block, closing each handle still open by the target's `CloseFile` (`std.HandlesC
 handle held by the code a crash ends, or in a field of an actor that crashes or ends, closes there; a
 heap that takes over another takes over its list (`std.HandlesTaken`), and a read or a write that
 the pool of threads for blocking calls still makes on such a handle when its actor falls stands among
-the cut calls first, so that the close waits for the end of that call where the target's `CloseFile`
-waits for a cut call, as Linux's does (`sys.JobFell`; section 12, the owner, 2026-12-13, issue 799,
-comment 7671177412, "List per heap"); Windows's takes the cut calls off and closes at once
-(`CutDropped`), the gap of a close while a cut call runs that issue 39 holds (comment 7675952574). `RunTests` holds it with
+the cut calls first, so that the close waits for the end of that call, as the target's `CloseFile`
+waits for a cut call on Linux and on Windows (`sys.JobFell`, `CutDropped`, `JobEnded`; section 12,
+the owner, 2026-12-13, issue 799, comment 7671177412, "List per heap", and issue 39, comment
+7675992810, "Close waits, as Rust"); the fall and the end of an actor close the handles of the heaps
+they free before their first answer (`std.HandlesShut`; issue 39, comment 7678817479, "Close first,
+as Rust"). `RunTests` holds it with
 `system/crash-closes-file.kz`, `system/crash-closes-socket.kz`, `system/field-file-crash-end.kz`,
 `system/parallel-file-crash.kz` and `system/park-file-fell.kz`, on Linux alone, since they count the
 descriptors in `/proc/self/fd`, and the line `handle-walk-fenced` of `ListTests` the walk under the

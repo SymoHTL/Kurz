@@ -35,6 +35,11 @@ description, "Tests"); `first`, whose line the lambda's mutation passed, is red 
 a lambda that reads no variable the line 0 in its enqueue (`Origin = origin` to 0 in `Emitter.Lambdas.cs`), run
 on 2026-11-18 on the tree of pull request 584's commit `dc1fe751`, whose `Emitter.Lambdas.cs` is that of
 581's squash `3993b7ee`, which turned `first`, `lambda`, `default` and
-`constructor` red. Since a call on a socket and a read of standard input build for Windows (issue 775, comment
-7659105967), the theory gives the build a library whose writes of a response start a program first
-(`HttpResponseTests.RunningProgram`), so that the refusal it holds is that of a `Command`.
+`constructor` red, each of those runs on the test's earlier form, whose rows held the refusal of a call
+on a socket. Since a call on a socket and a read of standard input build for Windows (issue 775, comment
+7649781445, and comment 7659105967 for a socket's wait), the theory gives the build a library whose
+writes of a response start a program first (`HttpResponseTests.RunningProgram`), so that the refusal it
+holds is that of a `Command`; under pull request 800's library, whose writes read standard input first,
+the five rows were red under the mutation that keeps the program's line from a refusal of standard
+input (`StdinNotOnWindows` taken out of the `catch` in `Emitter.cs`), and no mutation of a queue was
+run again.

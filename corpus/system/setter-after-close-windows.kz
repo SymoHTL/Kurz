@@ -1,0 +1,26 @@
+// expect: output
+// | Other 6
+// | Other 6
+// system: windows
+// rules: S5, S9
+
+// `setter-after-close.kz` on Windows: the error of a handle that is not open is `Other` with `ERROR_INVALID_HANDLE`, 6 (S5; section 12, issue 775, comment 7649853468, Q5)
+// a stream's setter and a listener's on a handle closed before get the system's error of a descriptor that is not open, as every
+// call after `Close` does
+void | IoError Closed() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    client.Close()
+    client.SetReadTimeout(1s) else {
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+
+    listener.Close()
+    listener.SetAcceptTimeout(1s) else {
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+}
+
+Closed() else {
+    IoError e => print(e)
+}
