@@ -200,8 +200,14 @@ Each line names a trap; its evidence is in the entry it links.
    not hold ([knowledge/a-paid-result-is-printed-before-it-is-posted.md](knowledge/a-paid-result-is-printed-before-it-is-posted.md));
    on 2026-10-30 the compiler gate on Windows ended so while it printed the output of a red test
    run, before it named the failing test ([knowledge/a-windows-log-takes-the-ansi-code-page.md](knowledge/a-windows-log-takes-the-ansi-code-page.md)).
+   A text the reviewer posts is made public as it is sent, after its joins, cuts and encoding, and
+   its own guard refuses no paid result: on 2026-12-12 review run 49030419155 ended `failed` after
+   29 paid passes (9.25 USD), refusing its own note of lows, whose marker's JSON had put a backslash
+   after a drive's colon in a title that `public` had passed (issue 797,
+   [knowledge/a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold.md](knowledge/a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold.md)).
    Gate: `self-tests` (the reviewer's cases for the order, the encoding, the pace and the wait, and
-   the compiler gate's cases for the encoding, one of them through `main`).
+   of issue 797 for a post made public as it is sent, and the compiler gate's cases for the
+   encoding, one of them through `main`).
 6. **A paid run starts on a bill that was counted, not remembered.** Every review run a session
    starts spends the owner's seat: a run off the pipeline, a dispatch
    (`gh workflow run review.yml`), and the run the forge starts by itself when a session marks a
