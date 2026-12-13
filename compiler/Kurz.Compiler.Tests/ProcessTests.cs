@@ -331,6 +331,57 @@ public sealed class ProcessTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void On_windows_a_sleep_is_whole_milliseconds_rounded_up_and_a_wait_past_the_longest_call_is_slept_in_several()
+    {
+        // S28: the runtime of Windows's own `Sleep`, run on this machine over a `SleepEx` laid out here, which counts the milliseconds it
+        // is given and sleeps none: whole milliseconds rounded up, which the system's wait ends at its resolution (section 12, the owner,
+        // 2026-12-12, issue 775, comment 7649853468, Q6a), at most 4294967294 at a call, since 4294967295 is `INFINITE`, a wait that
+        // never ends, the calls after it sleeping the rest, the longest a `long` of nanoseconds holds among them (assumed: the build's
+        // reading); no time, or less, calls nothing
+        long[] waits = [0, -5, 1, 1000000, 1000001, 4294967294L * 1000000, 4294967295L * 1000000, 4294967296L * 1000000, 50L * 86400 * 1000000000, long.MaxValue];
+        var text = WindowsFunctions("pub void Sleep(") + $$"""
+            static mut long calls = 0
+            static mut long slept = 0
+            static mut long longest = 0
+
+            uint SleepEx(uint milliseconds, int alertable) {
+                raw {
+                    calls = calls + 1
+                    slept = slept + long(milliseconds)
+                    if long(milliseconds) > longest {
+                        longest = long(milliseconds)
+                    }
+                }
+
+                return 0
+            }
+
+            void Slept(long nanoseconds) {
+                raw {
+                    calls = 0
+                    slept = 0
+                    longest = 0
+                }
+
+                Sleep(nanoseconds)
+                raw {
+                    print("{calls} {slept} {longest}")
+                }
+            }
+
+            {{string.Concat(waits.Select(w => $"Slept({w.ToString(CultureInfo.InvariantCulture)})\n"))}}
+            """;
+        var (code, output, error) = RanRaw(text, "windows-sleep");
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(
+            [
+                "0 0 0", "0 0 0", "1 1 1", "1 1 1", "1 2 2", "1 4294967294 4294967294", "2 4294967295 4294967294", "2 4294967296 4294967294",
+                "2 4320000000 4294967294", "2148 9223372036855 4294967294",
+            ],
+            output);
+    }
+
+    [Fact]
     public void The_arguments_and_a_variable_reach_a_program_started_with_no_shell_as_the_system_gives_them()
     {
         // S13, S14 on the runtime of this machine, with no shell between: on Windows the runtime's split of the command line by the

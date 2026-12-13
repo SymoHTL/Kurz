@@ -3067,7 +3067,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // `decode_error_kind` for Windows (`library/std/src/sys/pal/windows/mod.rs`), each code of `winerror.h` and `winsock2.h` by its
         // name, each kind's abbreviation written out, `InvalidData` for -4096, which no code of Windows is, the kinds Linux's runtime gives
         // -4097 and -4100, and every other number `Other`, a lookup's `WSAHOST_NOT_FOUND` (11001) and its kin among them (S1 of issue 775,
-        // comment 7662273836, its default)
+        // comment 7662273836, as the owner answered in comment 7671177079)
         Dictionary<int, string> rust = new()
         {
             [5] = "PermissionDenied", // ERROR_ACCESS_DENIED
@@ -3193,7 +3193,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_build_for_windows_gives_a_failed_lookup_the_code_of_winsock_after_the_call()
     {
-        // S1, S9 with S1 of issue 775, comment 7662273836, at its default (the owner's answer is open): in a build for Windows a lookup
+        // S1, S9 with S1 of issue 775, comment 7662273836, as the owner answered in comment 7671177079: in a build for Windows a lookup
         // that `getaddrinfo` fails gives the code `WSAGetLastError` reads after the call, as Rust 1.82's `cvt_gai` reads it there, and not
         // the number 0 of Linux's -4098 or -4099; the control: the build for Linux keeps its -4098
         const string text = "match TcpStream.Connect(\"db.local:5432\") {\n    TcpStream => print(\"connected\")\n    IoError e => print(e.Code)\n}\n";

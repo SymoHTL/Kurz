@@ -11375,7 +11375,9 @@ pub void Rebuilt(byte* state) {
 // `instant.Now` does: a worker thread maps that page at its start (`WorkerMain`), so on worker threads only the main thread's first
 // read ends so (the owner, 2026-11-28, issue 673, comment 7236862307, Q2, against a clock of 0 whose deadlines a worker read as
 // passed). Windows reads it into no such page, and its `QueryPerformanceCounter` fails on no Windows since XP, as its documentation
-// says (not checked at source).
+// says (not checked at source); where it fails, the process ends with that line too, naming the bytes of Linux's page (assumed:
+// the build's reading of Q3 of pull request 776, comment 7651550433, "allocation-failed", which answers a split of the command
+// line that fails).
 long PauseClock() {
     mut long now = 0
     if !sys.MonotonicNow(mut now) {

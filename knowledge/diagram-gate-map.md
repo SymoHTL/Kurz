@@ -123,8 +123,11 @@ flowchart TD
         `// threads: 1` built with its ready actors first in, first out, the cases of a crash and of the blocks of `on crash`, `attempt`,
         `per node` and `parallel` that its list `CrashPathCases` names again on four worker threads (U35), on Linux and on Windows alike, and every case again under an allocator that makes every
         freed block inaccessible, but for
-        the cases its list `NotFenced` names, each with why, which that run builds and does not run, red on
-        output, an exit code or an error line other than the header's, for `thrown`, `check-failed` and
+        the cases its list `NotFenced` names, each with why, which that run builds and does not run, the cases its list
+        `LinuxCCases` names, which call a function of Linux's C library through `extern "C"`, built and run on Linux
+        alone, an entry of that list that expects an error or whose file names no `extern "C"` function being red, red on
+        output, an exit code or an error line other than the header's, a case its list `OnTheSystem` names failing with
+        what of the system its output stands on, `/proc/self/timers`, for `thrown`, `check-failed` and
         `contract-failed` one that does not end in a colon with a line of text after it, what a case wrote on standard error read
         with the log line of each crash, found wherever it starts (`RunTests.CrashLine`), left out where its rules name a crash's,
         U19 to U34, an `attempt`'s, U46 to U50, the crash of a statement of a `parallel` block, Z7, or its stop at a
@@ -302,6 +305,7 @@ flowchart TD
         credential, usage-limit, budget, oversized, base, closed, cap, rules, empty, bad-diff, head-moved,
         wrong-model, bad-output, cli-missing, api, failed, the last also for a post the forge refused,
         a finding above low that landed as a plain note, and a rate limit with no wait left.
+        A post is made public as it is sent, after its joins, cuts and encoding, so its own guard refuses no paid result (self-tests, issue 797).
         Every finding is printed to the log, in UTF-8, before anything is posted; what was found is posted
         and what converged is stored first, so the next run continues. A finding reported on an earlier
         head is told to the model and hides nothing on this head's lines"]

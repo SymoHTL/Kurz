@@ -1545,10 +1545,14 @@ default of `IPV6_V6ONLY`, which the runtime leaves as Rust leaves it; and a sock
 code of Winsock, of the kind Rust 1.82 gives it (S1; §12, the owner, 2026-12-12, issue 775, comment
 7649853468, Q5, "Same kinds, Windows code"). A lookup that `getaddrinfo` fails there is the code that
 `WSAGetLastError` reads after the call, as Rust 1.82's `cvt_gai` reads it on Windows, `WSAHOST_NOT_FOUND`
-(11001) and its kin, each of the kind `Other`, which Rust's table gives them *(assumed, §12: S1 of
-issue 775, comment 7662273836, its default; the owner's answer is open)*; and a write after
-`ShutdownWrite` is `WSAESHUTDOWN` (10058), of the kind `Other`, where Linux gives `BrokenPipe` with 32
-*(assumed, §12: S2 of issue 775, comment 7662273836, its default; the owner's answer is open)*.
+(11001) and its kin, each of the kind `Other`, which Rust's table gives them (§12, the owner,
+2026-12-13, issue 775, comment 7671177079, S1 of comment 7662273836, "Winsock's code"); a write
+after `ShutdownWrite` is `WSAESHUTDOWN` (10058), of the kind `Other`, where Linux gives `BrokenPipe`
+with 32 (§12, the owner, 2026-12-13, issue 775, comment 7671177079, S2 of comment 7662273836, "Other
+10058"); and a write on a socket hands `WSASend` at most 64 KiB in one call, so that the bound of a
+write holds as on Linux, where Winsock takes a whole write into its buffers at once (§12, the owner,
+2026-12-13, pull request 800, comment 7671177250, W1, "64 KiB pieces"; the cost is a call of the
+system for each 64 KiB).
 
 A read, a write and the connect of `TcpStream.Connect` on a socket wait at most 5 seconds by default,
 as long as a call of an actor waits (§6), the bound of a read and a write holding for each call of the
@@ -2061,11 +2065,16 @@ and queueing a job past them, and a cut wait for a child costs a kill and a reap
 serves, made while a call on the same descriptor that a deadline cut runs on in the pool, waits for that call's end: a read
 gets the bytes the cut read took, and a write lands after the cut write, so that the result dropped is the cut call's alone
 (§6, the owner, 2026-12-12, issue 39, comment 7638651835, "Wait for the cut call (Recommended)", against "Keep as built,
-document it", as Tokio's `File` keeps its operation in flight, not checked at source); the cost is a word for each cut call,
-a check at each call on the pool, and a cut call that never ends, a FIFO's open or read with no writer, holding the call
-after it *(assumed in §6: the cut calls in one list of the pool, a call the scheduler makes on its own thread handed to the
-pool where a cut call on its descriptor stands, a read taking as many of the cut read's bytes as it asks for, and a close
-taking the descriptor's cut calls out of the list)*; the top-level code under such a block hands its calls to the pool, as an actor
+document it", as Tokio's `File` keeps its operation in flight, not checked at source), the wait behind a cut call being a
+wait the deadline of the code that waits cuts (U38); the cost is a word for each cut call, a check at each call on the pool,
+and a cut read with no writer holding the call after it to that call's own deadline, while a cut open holds its thread of
+the pool *(assumed in §6: the cut calls in one list of the pool, a call the scheduler makes on its own thread handed to the
+pool where a cut call on its descriptor stands, a read taking as many of the cut read's bytes as it asks for, the bytes a
+cut read took and no read after it took serving the reads after it in turn, before any byte of the descriptor, a read
+that took a part of them standing before that cut read where its own wait is cut, before it took them or after, and going at a close of the descriptor or at a write on it, which takes that read out of the list with them,
+a write no program reaches, and a close taking the descriptor's cut calls out of the list and waiting for none of
+them)*, a cut call the pool has not started when its descriptor closes, and another descriptor takes the number, reaching
+that descriptor, a limit of this build (issue 772); the top-level code under such a block hands its calls to the pool, as an actor
 does, so that its wait can end at the deadline (§6, the owner, 2026-12-11, issue 762, comment 7628822743, "Hop under within").
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
@@ -3862,7 +3871,7 @@ Main() else {
 }
 ```
 
-### S11 (decided, §12) Not on Windows
+### S11 (decided, §12) The whole language on Windows
 
 Windows gets the whole language: every feature that runs on Linux runs on Windows (§12, the owner,
 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language, everything needs to
@@ -3965,10 +3974,11 @@ On Windows the arguments are the words of the command line the system keeps, `Ge
 the owner, 2026-12-12, issue 775), split by the runtime by the rules of Microsoft's C runtime, as Rust's
 standard library and C#'s `Main` take them, each word's UTF-16 put in UTF-8: the first word, the
 program's name, runs to a space or a tab outside quotes, a quote turning the quotes on or off and a
-backslash standing for itself; in a word after it, a run of backslashes before a quote stands for half
-of them and, where they are odd, for the quote too, a doubled quote inside quotes for one quote, a
-quote at the line's end inside quotes keeps its word, empty or not, and spaces and tabs outside quotes
-part the words; an empty line gives the path of the program's file, as Rust's split gives it (§12, the
+backslash standing for itself, so that a line that starts with a space or a tab gives an empty name; in
+a word after it, a run of backslashes before a quote stands for half of them and, where they are odd,
+for the quote too, a doubled quote inside quotes stands for one quote and the quotes stay on, so that
+`"a""b c"` is one word, `a"b c`, a word whose quotes are open at the line's end runs to it and is kept,
+empty or not, a quote that opens there among them, and spaces and tabs outside quotes part the words; an empty line gives the path of the program's file, as Rust's split gives it (§12, the
 owner, 2026-12-12, pull request 776, comment 7651550433, Q1, "C runtime's rules", which turned down
 the system's split, `CommandLineToArgvW`, which reads a doubled quote inside quotes and the first word
 by other rules). A word whose UTF-16 holds a surrogate that is not one of a pair is an argument that is
@@ -4112,7 +4122,9 @@ print(Process(4).Environment)
 
 `timestamp.Now` is the time of the wall clock, a `timestamp` (T24), read from
 `clock_gettime(CLOCK_REALTIME)` on Linux and from `GetSystemTimePreciseAsFileTime` on Windows, whose
-100 ns from 1601 become nanoseconds from 1970 (§12, the owner, 2026-12-12, issue 775), and `File.Modified(path)` is the time the file at `path` was
+100 ns from 1601 become nanoseconds from 1970 (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#"),
+a build for Windows building it since the owner's answer of 2026-12-12 (§12, issue 775, comment
+7649781445), and `File.Modified(path)` is the time the file at `path` was
 last written, `timestamp | IoError` (§12, the owner, 2026-10-30, "`Timestamp.Now`, as C#" and
 "`timestamp.Now`"). The clock goes back where the system's clock is set back; a directory gives its
 time; and a time the 64 bits of a `timestamp` do not hold is an `IoError` of the kind `InvalidData`.
@@ -4168,7 +4180,12 @@ clock. A reading's text is its time since the clock's zero in the text of a dura
 there, which counts a time the machine was suspended, where Linux's clock counts none (§12, the owner,
 2026-12-12, issue 775, comment 7649853468, Q3, "QPC, as Rust"), which reverses the answer of
 2026-11-04, Q6 (a), by which both were `not supported` in a build for Windows, as `timestamp.Now` was
-(§12, the same answer of 2026-11-04). *(assumed, §12: the defaults of that round, not
+(§12, the same answer of 2026-11-04). Where the system of Windows refuses `QueryPerformanceCounter` or
+`QueryPerformanceFrequency`, which Microsoft documents as never from Windows XP on, the process ends with
+`error: allocation-failed (4096 bytes)`, the line a refused page of the clock gives on Linux *(assumed,
+§12: the build's reading of Q3 of pull request 776, comment 7651550433, "allocation-failed
+(Recommended)", which answers a split of the command line that fails; the size names the page of
+Linux and no allocation on Windows)*. *(assumed, §12: the defaults of that round, not
 objected to: `t.Elapsed` is `instant.Now - t`; two readings may be equal, since the clock need not
 move between two reads; the zero is one the record does not name, on Linux the boot; and
 `instant.Now` reads the runtime's one monotonic clock, which the bounds of `Connect` read too.)*
@@ -4940,14 +4957,21 @@ child under a `within` block or a message's chain deadline (U37, U38) ends at th
 a run with no bound among them: under `Output()`, `Status()`, `Wait()` and `WaitWithOutput()` the child is killed and waited
 for, as at the bound, and the call raises `call-timeout` at its line, never an `IoError` (§6, the owner, 2026-12-11, issue
 750, comment 7624109333, Q1, "call-timeout, stopped", Q2, "Every within", and Q3, "Return; kill the child", as Go's
-`exec.CommandContext` kills it), the kill reaching the child the cut wait was for alone, so that a child the code did not
-wait for and the processes a killed child started outlive the cut *(assumed in §6: the killed child's status kept for a
+`exec.CommandContext` kills it). The kill reaches the child the cut wait was for alone, as built (§6, the owner,
+2026-12-12, issue 39, comment 7649733269, Q1, "Waited child only (Recommended)", against the child's process group, at the
+cost of a call at each spawn, and against every child the block started, at the cost of a list for each block): it needs
+no call at a spawn, and its cost is that a child the block started and did not wait for, and the processes a killed child
+started, outlive the block *(assumed in §6: the killed child's status kept for a
 `Wait()` of a spawned child after the kill)*. Where the system refuses `pidfd_open` to a wait with no bound of its own, which
-then waits on the pool of threads for blocking calls (S10), the deadline cuts that wait too: the call that waited kills the
-child and reaps it on its own thread, the pool's wait leaving the child unreaped and the reap made by whichever of the
-call and the pool claims it first, so that no kill reaches a number a reap freed for another process, and the status the reap gives is the child's for a
-`Wait()` after it, as where `pidfd_open` serves *(assumed in §6: as built, taken at its lean by the instruction of comment
-7543506745 through the reading of issue 39, comment 7635109698, 22, 40, 41 and 43)*.
+then waits on the pool of threads for blocking calls (S10), the deadline cuts that wait too, and the call and the pool's job
+claim the child under the pool's mutex: where the call claims it first, the job makes no wait, and the call kills the child
+and reaps it on its own thread; where the job marked its wait first, its `waitid` leaving the child unreaped, the call kills
+the child under that mutex, the job reaps it under the same mutex, and the call waits for the job's end; and where the job
+reaped a child that ended first, no kill is made. So no kill reaches a number a reap freed for another process, and no
+wait of the pool reaches a child the call reaped; in each case the call raises `call-timeout` at its line, and the status
+the reap gives, the killed child's or that of a child that ended first, is the child's for a `Wait()` after it, as where
+`pidfd_open` serves *(assumed in §6: as built, taken at its lean by the instruction of comment 7543506745 through the
+reading of issue 39, comment 7635109698, 22, 40, 41 and 43, and the reading of comment 7643843071, 30 and 106)*.
 
 Case: [system/command-timeout.kz](../corpus/system/command-timeout.kz)
 ```kurz
@@ -5191,8 +5215,7 @@ activation that waits for a call (U17); a `within` bound and the wait of a reply
 sleeps, so that `a.Nap(200ms) within 20ms` is `call-timeout` (U39); a call in a `test` block waits in
 real time; a `longduration` is `narrowing-conversion` (T29) and a number `type-mismatch`; no call wakes
 or cancels a sleep, and a crash of the actor ends its sleeping activation with the rest of its chain
-(U20); the call never raises; a build for Windows builds it, as it builds `instant.Now`
-(S11, S25). And a reading of the build that nobody was asked: the top-level code's sleep runs the
+(U20); the call never raises. And a reading of the build that nobody was asked: the top-level code's sleep runs the
 messages its wait on a call runs, to the end of the time, since every actor runs on its thread (U35); a
 top-level call that waits while an actor's activation sleeps is no `deadlock`, since that actor can still
 set the reply once it wakes, as Go reports no deadlock while a goroutine sleeps on a timer, at the cost
@@ -5201,7 +5224,10 @@ past the clock's range sleeps without end, as Rust's `thread::sleep` sleeps in p
 whole time.)* A sleep under a `within` block or a message's chain deadline ends at that deadline where it
 comes first and raises `call-timeout` at its line, which stops a statement of a `parallel` block as Z15
 says (§6, §12, the owner, 2026-12-11, issue 750, comment 7624109333, Q1, "call-timeout, stopped", and Q2,
-"Every within"; U38), the one raise of the call.
+"Every within"; U38), the one raise of the call. A build for Windows builds it, as it builds `instant.Now` (S11, S25; §12,
+the owner, 2026-12-12, issue 775, comment 7649781445): its runtime sleeps by `SleepEx`, which takes whole milliseconds
+*(assumed, §12: the time put in whole milliseconds rounded up, and a wait longer than 4294967294 milliseconds, the most one
+call of `SleepEx` waits short of its value of no end, made of several calls; the build's reading)*.
 On Windows the wait ends at the resolution of the system's timer, its default of about 15.6 ms, so that
 it can end up to about 15 ms past `d`, and a program built with `kurz build --fine-timers` asks the
 system for a period of 1 ms at its start (§6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6a,
