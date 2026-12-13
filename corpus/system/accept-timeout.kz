@@ -2,6 +2,7 @@
 // | TimedOut 11
 // | true
 // | 1
+// system: linux
 // rules: S9
 
 // an `Accept` whose time runs out is `TimedOut`, with the number of `EAGAIN`, 11, which the runtime gives as it gives a read's (S9),

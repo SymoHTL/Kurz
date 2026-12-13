@@ -1,6 +1,7 @@
 // expect: output
 // | TimedOut 11
 // | true
+// system: linux
 // rules: S9
 
 // a peer that never reads: the writes fill what the system holds for it, and the one that waits longer than its time is `TimedOut`.

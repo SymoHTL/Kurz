@@ -117,11 +117,9 @@ public sealed class HttpTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         if (Builder.HostTarget == Target.Windows)
         {
-            // S11: the program reads its request from a socket, which the runtime of Windows does not give; the refusal names the
-            // program's first call on a socket, line 2, so that no other failure of the build passes for it
+            // S11: the program reads its request from a socket, which a build for Windows lays out (comment 7659105967); its run is Linux's
             var compilation = Builder.Compile(SourceText.FromString("program.kz", program), [], toolchain.Runtime, testBuild: true);
-            Assert.Null(compilation.Program);
-            Assert.Equal((2, Emitter.NotOnWindows), (Assert.Single(compilation.Diagnostics.Items).Line, Assert.Single(compilation.Diagnostics.Items).Message));
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
             return;
         }
 
